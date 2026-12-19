@@ -1,0 +1,71 @@
+name: CI
+# Synthetic fixture for scripts/intelligence/check-inventory.test.mjs. Not a real workflow.
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.route.outputs.full || 'true' }}
+    steps:
+      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567 # v1.2.3
+        with:
+          persist-credentials: false
+      - id: route
+        run: echo "full=true" >> "$GITHUB_OUTPUT"
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567 # v1.2.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@89abcdef0123456789abcdef0123456789abcdef # v2.0.0
+        with:
+          node-version: 22
+      - run: node --test tools/*.test.mjs
+      - run: bash tools/extra.sh
+
+  unit:
+    name: Unit tests
+    runs-on: [ubuntu-latest]
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567 # v1.2.3
+        with:
+          persist-credentials: false
+      - run: npm test
+      - name: Print a summary
+        if: always()
+        run: |
+          echo "shard ${{ matrix.shard }}"
+          echo "done"
+
+  ci-gate:
+    if: always()
+    needs: [changes, lint, unit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567 # v1.2.3
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: node scripts/ci/gate.mjs

@@ -1,0 +1,15 @@
+{
+  "schema": "sceno.intelligence.manifest/v1",
+  "repository": "Scenographist/scenographist",
+  "testedSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+  "workflow": {
+    "path": ".github/workflows/ci.yml",
+    "runId": "555",
+    "runAttempt": 1,
+    "job": "studio-e2e-shard"
+  },
+  "artifact": {
+    "name": "studio-e2e-1"
+  },
+  "members": []
+}

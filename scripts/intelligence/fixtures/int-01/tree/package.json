@@ -1,0 +1,8 @@
+{
+  "name": "check-inventory-fixture",
+  "private": true,
+  "scripts": {
+    "test": "vitest run",
+    "unused": "node --test misc/never.test.mjs"
+  }
+}

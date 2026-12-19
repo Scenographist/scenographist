@@ -1,0 +1,223 @@
+{
+  "schema": "scenographist.native-step-port/v1",
+  "source": {
+    "id": "native-rig",
+    "revision": 7,
+    "authority": "caller-supplied-recipe-port",
+    "frozenTake": false
+  },
+  "units": "mm",
+  "axes": "X=x,Y=z,Z=y",
+  "orientation": "P R P^-1",
+  "provenance": "authored",
+  "fidelity": "unreviewed",
+  "stepSha256": "52d7cd5fb4c86f4df71dae4d180ab0d3d377b5c32624eb6b7f38c6825022febb",
+  "recipeSha256": "bc42d626cf78f770c5d5143138f495c4e5ac86d43135d464455c1bbfe5a25b43",
+  "definitions": [
+    {
+      "id": "base-def",
+      "featureIds": [
+        "base",
+        "base-profile",
+        "base-depth"
+      ],
+      "recipeId": "base",
+      "recipeRevision": 4,
+      "recipeSha256": "675ba6072b53217058cdcfeda467169c24fc47559ffaf74b00b7c8a998e6019a",
+      "volumeM3": 0.018,
+      "surfaceAreaM2": 0.5400000000000001,
+      "centroidM": [
+        5.551115123125783e-17,
+        0,
+        0.049999999999999996
+      ]
+    },
+    {
+      "id": "panel-def",
+      "featureIds": [
+        "panel",
+        "offset-bore"
+      ],
+      "recipeId": "panel",
+      "recipeRevision": 9,
+      "recipeSha256": "e59ec030b312bccfaef18315b6e9f4ba53ef0fe7a03ca9b94a111cb3165430dc",
+      "volumeM3": 0.0033716814692820412,
+      "surfaceAreaM2": 0.3857345175425634,
+      "centroidM": [
+        -0.009317584363207232,
+        0,
+        0.01
+      ]
+    }
+  ],
+  "occurrences": [
+    {
+      "id": "rig",
+      "name": "Rig",
+      "parentId": null,
+      "definitionId": null,
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "translationMm": [
+        0,
+        0,
+        0
+      ],
+      "axes": {
+        "x": [
+          1,
+          0,
+          0
+        ],
+        "z": [
+          0,
+          0,
+          1
+        ]
+      }
+    },
+    {
+      "id": "base-instance",
+      "name": "Base",
+      "parentId": "rig",
+      "definitionId": "base-def",
+      "position": [
+        -1,
+        0.2,
+        2
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "translationMm": [
+        -1000,
+        2000,
+        200
+      ],
+      "axes": {
+        "x": [
+          1,
+          0,
+          0
+        ],
+        "z": [
+          0,
+          0,
+          1
+        ]
+      }
+    },
+    {
+      "id": "panel-a",
+      "name": "Panel",
+      "parentId": "rig",
+      "definitionId": "panel-def",
+      "position": [
+        1,
+        2,
+        3
+      ],
+      "rotation": [
+        15,
+        25,
+        35
+      ],
+      "translationMm": [
+        1000,
+        3000,
+        2000
+      ],
+      "axes": {
+        "x": [
+          0.7424038765061041,
+          -0.42261826174069944,
+          0.5198367907256845
+        ],
+        "z": [
+          -0.4644320869650906,
+          0.23456971600980447,
+          0.853978855082683
+        ]
+      }
+    },
+    {
+      "id": "rotated-group",
+      "name": "Rotated group",
+      "parentId": "rig",
+      "definitionId": null,
+      "position": [
+        10,
+        0,
+        5
+      ],
+      "rotation": [
+        0,
+        90,
+        0
+      ],
+      "translationMm": [
+        10000,
+        5000,
+        0
+      ],
+      "axes": {
+        "x": [
+          6.123233995736766e-17,
+          -1,
+          0
+        ],
+        "z": [
+          0,
+          0,
+          1
+        ]
+      }
+    },
+    {
+      "id": "panel-b",
+      "name": "Panel",
+      "parentId": "rotated-group",
+      "definitionId": "panel-def",
+      "position": [
+        0.25,
+        0.75,
+        1.5
+      ],
+      "rotation": [
+        20,
+        30,
+        40
+      ],
+      "translationMm": [
+        250,
+        1500,
+        750
+      ],
+      "axes": {
+        "x": [
+          0.6634139481689384,
+          -0.49999999999999994,
+          0.5566703992264194
+        ],
+        "z": [
+          -0.47302145844036114,
+          0.29619813272602386,
+          0.8297694655894313
+        ]
+      }
+    }
+  ],
+  "notices": [
+    "No native release/admission, structural certification or receiving-application compatibility is implied."
+  ]
+}

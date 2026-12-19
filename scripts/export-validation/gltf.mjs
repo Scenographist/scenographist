@@ -1,5 +1,6 @@
 /** Official Khronos validator, with deliberate corruptions proving the gate fails. */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import validator from "gltf-validator";
@@ -20,7 +21,10 @@ const options = { maxIssues: 0, writeTimestamp: false,
   severityOverrides: { ACCESSOR_INDEX_TRIANGLE_DEGENERATE: 0 } };
 const results = [];
 for (const file of await files(directory)) {
-  const report = await validator.validateBytes(new Uint8Array(await readFile(file)), { ...options, uri: relative(directory, file) });
+  const bytes = new Uint8Array(await readFile(file));
+  const report = await validator.validateBytes(bytes, { ...options, uri: relative(directory, file) });
+  // sha256 binds the report to the exact bytes validated (SCENO-INT-10 receipts, #590).
+  report.sha256 = createHash("sha256").update(bytes).digest("hex");
   results.push(report);
   console.log(`${report.uri}: ${report.issues.numErrors} errors, ${report.issues.numWarnings} warnings`);
 }

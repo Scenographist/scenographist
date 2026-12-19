@@ -129,6 +129,8 @@ jobs:
       - run: node --import tsx --test scripts/intelligence/domain/oracles/audio-interop/*.test.ts
       - run: node --import tsx scripts/export-fixtures.ts test-results/export-validation
       - run: node scripts/export-validation/gltf.mjs test-results/export-validation
+      # SCENO-INT-10 (#590): one domain receipt per GLB from the report above (not uploaded: the artifact allows *report.json only). Exits non-zero unless every receipt passed.
+      - run: node scripts/intelligence/export-receipts.mjs test-results/export-validation --out test-results/export-validation/receipts --tested-sha "$(git rev-parse HEAD)"
       - run: npm run build
       # Advisory build-size report (#497): job summary only, never fails the job.
       - run: node scripts/ci/build-size.mjs ci
@@ -277,6 +279,8 @@ jobs:
       - run: python scripts/check-cad-step.py test-results/cad/templates --self-test --report test-results/cad/templates/readback.json
       - run: node --import tsx scripts/native-cad/assembly-fixture.ts test-results/cad/native
       - run: python scripts/native-cad/verify-assembly.py test-results/cad/native --self-test --report test-results/cad/native/readback.json
+      # SCENO-INT-09 (#589): domain receipts from the readbacks above, uploaded with them. Exits non-zero unless every receipt passed.
+      - run: node scripts/intelligence/cad-receipts.mjs test-results/cad --out test-results/cad/receipts --tested-sha "$(git rev-parse HEAD)"
       - id: artifact
         if: always()
         run: node scripts/ci/artifact-check.mjs cad-readback

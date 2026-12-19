@@ -1,0 +1,7 @@
+{
+  "provenance": { "source": "owner-export", "exportedBy": "repository owner", "exportedAt": "2026-13-45T25:61:61Z", "method": "Synthetic fixture: a time with the right shape that is no time" },
+  "branch": "main",
+  "requiredChecks": [
+    { "check": "ci-gate", "required": true, "mechanism": "ruleset" }
+  ]
+}

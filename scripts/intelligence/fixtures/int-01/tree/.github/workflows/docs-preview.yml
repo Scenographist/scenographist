@@ -1,0 +1,28 @@
+name: Docs preview
+on:
+  pull_request:
+    paths:
+      - 'docs/**'
+      - '!docs/private/**'
+  schedule:
+    - cron: '15 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      reason:
+        type: string
+permissions:
+  contents: read
+jobs:
+  preview:
+    name: Preview docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ fromJSON(vars.DOCS_TIMEOUT || '5') }}
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567 # v1.2.3
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/preview
+      - uses: docker://example.invalid/tool@sha256:0000000000000000000000000000000000000000000000000000000000000001

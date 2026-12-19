@@ -1,0 +1,794 @@
+{
+  "comment": "Negative cases for check-inventory.test.mjs. Each starts from the positive tree (tree/ plus overlay.json), applies `set` (path to text, or null to remove) and `replace` (the `find` text must occur exactly once), and must give exactly the listed findings, or the named error.",
+  "cases": [
+    {
+      "name": "job missing from the gate table",
+      "replace": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "find": "\n  ci-gate:\n",
+          "with": "\n  extra:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: echo extra\n\n  ci-gate:\n"
+        }
+      ],
+      "expect": {
+        "findings": [
+          {
+            "code": "GATE_JOB_NOT_IN_TABLE",
+            "subject": ".github/workflows/ci.yml#extra"
+          }
+        ]
+      }
+    },
+    {
+      "name": "gate table names a job the workflow does not have",
+      "replace": [
+        {
+          "path": "scripts/ci/gate.mjs",
+          "find": "export const ALWAYS = ['changes', 'lint'];",
+          "with": "export const ALWAYS = ['changes', 'lint', 'ghost'];"
+        }
+      ],
+      "expect": {
+        "findings": [
+          {
+            "code": "GATE_NEEDS_MISMATCH",
+            "subject": ".github/workflows/ci.yml#ci-gate"
+          },
+          {
+            "code": "GATE_TABLE_JOB_MISSING",
+            "subject": "scripts/ci/gate.mjs#ghost"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ci-gate does not need a job of the table",
+      "replace": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "find": "needs: [changes, lint, unit]",
+          "with": "needs: [changes, unit]"
+        }
+      ],
+      "expect": {
+        "findings": [
+          {
+            "code": "GATE_NEEDS_MISMATCH",
+            "subject": ".github/workflows/ci.yml#ci-gate"
+          }
+        ]
+      }
+    },
+    {
+      "name": "unpinned action",
+      "replace": [
+        {
+          "path": ".github/workflows/design-acceptance.yml",
+          "find": "- uses: actions/checkout@0123456789abcdef0123456789abcdef01234567 # v1.2.3",
+          "with": "- uses: actions/checkout@v1"
+        }
+      ],
+      "expect": {
+        "findings": [
+          {
+            "code": "ACTION_NOT_PINNED",
+            "subject": ".github/workflows/design-acceptance.yml#design-coverage"
+          },
+          {
+            "code": "ACTION_PIN_PROBLEM",
+            "subject": ".github/workflows/design-acceptance.yml:13"
+          }
+        ]
+      }
+    },
+    {
+      "name": "action on a branch",
+      "replace": [
+        {
+          "path": ".github/workflows/design-acceptance.yml",
+          "find": "- uses: actions/checkout@0123456789abcdef0123456789abcdef01234567 # v1.2.3",
+          "with": "- uses: actions/checkout@main"
+        }
+      ],
+      "expect": {
+        "findings": [
+          {
+            "code": "ACTION_NOT_PINNED",
+            "subject": ".github/workflows/design-acceptance.yml#design-coverage"
+          },
+          {
+            "code": "ACTION_PIN_PROBLEM",
+            "subject": ".github/workflows/design-acceptance.yml:13"
+          }
+        ]
+      }
+    },
+    {
+      "name": "test file not run",
+      "set": {
+        "tools/deep/orphan.test.mjs": "// nothing runs this\n"
+      },
+      "expect": {
+        "findings": [
+          {
+            "code": "TEST_NOT_RUN",
+            "subject": "tools/deep/orphan.test.mjs"
+          }
+        ]
+      }
+    },
+    {
+      "name": "test file named only by an npm script no workflow calls",
+      "set": {
+        "misc/never.test.mjs": "// only the unused npm script names this\n"
+      },
+      "expect": {
+        "findings": [
+          {
+            "code": "TEST_NOT_RUN",
+            "subject": "misc/never.test.mjs"
+          }
+        ]
+      }
+    },
+    {
+      "name": "declared gap entry that is gone",
+      "set": {
+        "native/gap.test.ts": null
+      },
+      "expect": {
+        "findings": [
+          {
+            "code": "TEST_GAP_STALE",
+            "subject": "native/gap.test.ts"
+          }
+        ]
+      }
+    },
+    {
+      "name": "missing timeout",
+      "replace": [
+        {
+          "path": ".github/workflows/experience-geometry.yml",
+          "find": "    timeout-minutes: 5\n",
+          "with": ""
+        }
+      ],
+      "expect": {
+        "findings": [
+          {
+            "code": "JOB_TIMEOUT_MISSING",
+            "subject": ".github/workflows/experience-geometry.yml#experience-geometry"
+          }
+        ]
+      }
+    },
+    {
+      "name": "required-check candidate absent",
+      "set": {
+        ".github/workflows/experience-geometry.yml": null
+      },
+      "expect": {
+        "findings": [
+          {
+            "code": "REQUIRED_CHECK_CANDIDATE_ABSENT",
+            "subject": "experience-geometry"
+          }
+        ]
+      }
+    },
+    {
+      "name": "required-check candidate behind a path filter",
+      "replace": [
+        {
+          "path": ".github/workflows/design-acceptance.yml",
+          "find": "  pull_request:\n",
+          "with": "  pull_request:\n    paths:\n      - 'docs/**'\n"
+        }
+      ],
+      "expect": {
+        "findings": [
+          {
+            "code": "REQUIRED_CHECK_PATH_FILTERED",
+            "subject": "design-coverage"
+          }
+        ]
+      }
+    },
+    {
+      "name": "gate table module absent",
+      "set": {
+        "scripts/ci/gate.mjs": null
+      },
+      "expect": {
+        "findings": [
+          {
+            "code": "GATE_TABLE_ABSENT",
+            "subject": "scripts/ci/gate.mjs"
+          }
+        ]
+      }
+    },
+    {
+      "name": "gate job absent",
+      "replace": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "find": "\n  ci-gate:\n",
+          "with": "\n  not-the-gate:\n"
+        }
+      ],
+      "expect": {
+        "findings": [
+          {
+            "code": "GATE_JOB_ABSENT",
+            "subject": ".github/workflows/ci.yml#ci-gate"
+          },
+          {
+            "code": "GATE_JOB_NOT_IN_TABLE",
+            "subject": ".github/workflows/ci.yml#not-the-gate"
+          },
+          {
+            "code": "REQUIRED_CHECK_CANDIDATE_ABSENT",
+            "subject": "ci-gate"
+          }
+        ]
+      }
+    },
+    {
+      "name": "unparseable workflow: anchor",
+      "set": {
+        ".github/workflows/broken.yml": "name: Broken\non: push\njobs:\n  a: &shared\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: echo a\n  b: *shared\n"
+      },
+      "expect": {
+        "error": "WORKFLOW_UNPARSEABLE",
+        "yamlCode": "UNSUPPORTED_ANCHOR",
+        "line": 4
+      }
+    },
+    {
+      "name": "unparseable workflow: flow mapping",
+      "set": {
+        ".github/workflows/broken.yml": "name: Broken\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - { run: echo a }\n"
+      },
+      "expect": {
+        "error": "WORKFLOW_UNPARSEABLE",
+        "yamlCode": "UNSUPPORTED_FLOW_MAPPING",
+        "line": 8
+      }
+    },
+    {
+      "name": "unparseable workflow: scalar continued on the next line",
+      "set": {
+        ".github/workflows/broken.yml": "name: Broken\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: echo a\n          and more\n"
+      },
+      "expect": {
+        "error": "WORKFLOW_UNPARSEABLE",
+        "yamlCode": "UNSUPPORTED_MULTILINE_SCALAR",
+        "line": 9
+      }
+    },
+    {
+      "name": "workflow step with neither uses nor run",
+      "set": {
+        ".github/workflows/broken.yml": "name: Broken\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - name: nothing\n"
+      },
+      "expect": {
+        "error": "WORKFLOW_SHAPE"
+      }
+    },
+    {
+      "name": "runs-on as a mapping",
+      "set": {
+        ".github/workflows/broken.yml": "name: Broken\non: push\njobs:\n  a:\n    runs-on:\n      group: big\n    timeout-minutes: 5\n    steps:\n      - run: echo a\n"
+      },
+      "expect": {
+        "error": "WORKFLOW_SHAPE"
+      }
+    },
+    {
+      "name": "no workflows",
+      "set": {
+        ".github/workflows/ci.yml": null,
+        ".github/workflows/design-acceptance.yml": null,
+        ".github/workflows/experience-geometry.yml": null,
+        ".github/workflows/docs-preview.yml": null
+      },
+      "expect": {
+        "error": "NO_WORKFLOWS"
+      }
+    },
+    {
+      "name": "bad revision: abbreviated",
+      "revision": "1111111",
+      "expect": {
+        "error": "BAD_REVISION"
+      }
+    },
+    {
+      "name": "bad revision: upper case",
+      "revision": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "expect": {
+        "error": "BAD_REVISION"
+      }
+    },
+    {
+      "name": "bad revision: a branch name",
+      "revision": "main",
+      "expect": {
+        "error": "BAD_REVISION"
+      }
+    },
+    {
+      "name": "bad generated-at",
+      "generatedAt": "yesterday",
+      "expect": {
+        "error": "BAD_GENERATED_AT"
+      }
+    },
+    {
+      "name": "settings claiming enforcement without provenance",
+      "settings": "inputs/settings-no-provenance.json",
+      "expect": {
+        "error": "SETTINGS_PROVENANCE_MISSING"
+      }
+    },
+    {
+      "name": "settings: required without a mechanism",
+      "settings": "inputs/settings-mechanism-mismatch.json",
+      "expect": {
+        "error": "SETTINGS_INVALID"
+      }
+    },
+    {
+      "name": "duplicate claim for one issue",
+      "claims": "inputs/claims-duplicate.json",
+      "expect": {
+        "error": "CLAIM_DUPLICATE_ISSUE"
+      }
+    },
+    {
+      "name": "claims that do not match the schema",
+      "claims": "inputs/claims-invalid.json",
+      "expect": {
+        "error": "CLAIMS_INVALID"
+      }
+    },
+    {
+      "name": "gate table that is not a list of strings",
+      "replace": [
+        {
+          "path": "scripts/ci/gate.mjs",
+          "find": "export const ALWAYS = ['changes', 'lint'];",
+          "with": "export const ALWAYS = makeList();"
+        }
+      ],
+      "expect": {
+        "error": "GATE_TABLE_UNREADABLE"
+      }
+    },
+    {
+      "name": "gate table with a job in both lists",
+      "replace": [
+        {
+          "path": "scripts/ci/gate.mjs",
+          "find": "export const ALWAYS = ['changes', 'lint'];",
+          "with": "export const ALWAYS = ['changes', 'lint', 'unit'];"
+        }
+      ],
+      "expect": {
+        "error": "GATE_TABLE_UNREADABLE"
+      }
+    },
+    {
+      "name": "test gap that cannot be read",
+      "replace": [
+        {
+          "path": "scripts/ci/test-discovery.mjs",
+          "find": "export const NOT_RUN_BY_CI = [",
+          "with": "export const NOT_RUN_BY_CI = other.concat(["
+        },
+        {
+          "path": "scripts/ci/test-discovery.mjs",
+          "find": "];",
+          "with": "]);"
+        }
+      ],
+      "expect": {
+        "error": "TEST_GAP_UNREADABLE"
+      }
+    },
+    {
+      "name": "wrangler migration with a key that is not read",
+      "replace": [
+        {
+          "path": "wrangler.toml",
+          "find": "deleted_classes = [\"Alpha\"]",
+          "with": "renamed_classes = [{ from = \"Alpha\", to = \"Omega\" }]"
+        }
+      ],
+      "expect": {
+        "error": "WRANGLER_UNREADABLE"
+      }
+    },
+    {
+      "name": "wrangler migration without a tag",
+      "replace": [
+        {
+          "path": "wrangler.toml",
+          "find": "tag = \"p1\"\n",
+          "with": ""
+        }
+      ],
+      "expect": {
+        "error": "WRANGLER_UNREADABLE"
+      }
+    },
+    {
+      "name": "package.json that is not JSON",
+      "set": {
+        "package.json": "{ not json"
+      },
+      "expect": {
+        "error": "PACKAGE_JSON_UNREADABLE"
+      }
+    },
+    {
+      "name": "wrangler migrations in inline form",
+      "replace": [
+        {
+          "path": "wrangler.toml",
+          "find": "name = \"check-inventory-fixture\"\n",
+          "with": "name = \"check-inventory-fixture\"\nmigrations = [ { tag = \"v0\", new_sqlite_classes = [\"Zero\"] } ]\n"
+        }
+      ],
+      "expect": {
+        "error": "WRANGLER_UNREADABLE"
+      }
+    },
+    {
+      "name": "wrangler d1_databases in inline form",
+      "replace": [
+        {
+          "path": "wrangler.toml",
+          "find": "name = \"check-inventory-fixture-preview\"\n",
+          "with": "name = \"check-inventory-fixture-preview\"\nd1_databases = [ { binding = \"DB\", migrations_dir = \"db\" } ]\n"
+        }
+      ],
+      "expect": {
+        "error": "WRANGLER_UNREADABLE"
+      }
+    },
+    {
+      "name": "wrangler.jsonc beside wrangler.toml",
+      "set": {
+        "wrangler.jsonc": "{ \"migrations\": [ { \"tag\": \"v9\" } ] }\n"
+      },
+      "expect": {
+        "error": "WRANGLER_UNREADABLE"
+      }
+    },
+    {
+      "name": "file in a D1 migrations directory that is not a migration",
+      "set": {
+        "migrations/README.md": "Synthetic note.\n",
+        "migrations/archive/0000_old.sql": "SELECT 1;\n"
+      },
+      "expect": {
+        "findings": [
+          {
+            "code": "D1_DIR_UNEXPECTED_FILE",
+            "subject": "migrations/README.md"
+          },
+          {
+            "code": "D1_DIR_UNEXPECTED_FILE",
+            "subject": "migrations/archive/0000_old.sql"
+          }
+        ]
+      }
+    },
+    {
+      "name": "timeout in the wrong unit",
+      "replace": [
+        {
+          "path": ".github/workflows/experience-geometry.yml",
+          "find": "timeout-minutes: 5",
+          "with": "timeout-minutes: 30m"
+        }
+      ],
+      "expect": {
+        "error": "WORKFLOW_SHAPE"
+      }
+    },
+    {
+      "name": "timeout of zero",
+      "replace": [
+        {
+          "path": ".github/workflows/experience-geometry.yml",
+          "find": "timeout-minutes: 5",
+          "with": "timeout-minutes: 0"
+        }
+      ],
+      "expect": {
+        "error": "WORKFLOW_SHAPE"
+      }
+    },
+    {
+      "name": "negative timeout",
+      "replace": [
+        {
+          "path": ".github/workflows/experience-geometry.yml",
+          "find": "timeout-minutes: 5",
+          "with": "timeout-minutes: -5"
+        }
+      ],
+      "expect": {
+        "error": "WORKFLOW_SHAPE"
+      }
+    },
+    {
+      "name": "needs names a job the workflow does not have",
+      "replace": [
+        {
+          "path": ".github/workflows/experience-geometry.yml",
+          "find": "    timeout-minutes: 5\n",
+          "with": "    timeout-minutes: 5\n    needs: [ghost]\n"
+        }
+      ],
+      "expect": {
+        "error": "WORKFLOW_SHAPE"
+      }
+    },
+    {
+      "name": "reusable workflow job that also has steps",
+      "replace": [
+        {
+          "path": ".github/workflows/experience-geometry.yml",
+          "find": "    timeout-minutes: 5\n",
+          "with": "    timeout-minutes: 5\n    uses: ./.github/workflows/other.yml\n"
+        }
+      ],
+      "expect": {
+        "error": "WORKFLOW_SHAPE"
+      }
+    },
+    {
+      "name": "two jobs report one candidate check name",
+      "set": {
+        ".github/workflows/lookalike.yml": "name: Lookalike\non: pull_request_target\npermissions: read-all\njobs:\n  lookalike:\n    name: ci-gate\n    runs-on: ubuntu-latest\n    timeout-minutes: 1\n    steps:\n      - run: echo synthetic\n"
+      },
+      "expect": {
+        "findings": [
+          {
+            "code": "REQUIRED_CHECK_NAME_AMBIGUOUS",
+            "subject": "ci-gate"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bad generated-at: an impossible date",
+      "generatedAt": "2026-13-45T25:61:61Z",
+      "expect": {
+        "error": "BAD_GENERATED_AT"
+      }
+    },
+    {
+      "name": "settings with an impossible export time",
+      "settings": "inputs/settings-impossible-time.json",
+      "expect": {
+        "error": "SETTINGS_INVALID"
+      }
+    },
+    {
+      "name": "claims with a key given twice",
+      "claims": "inputs/claims-duplicate-key.json",
+      "expect": {
+        "error": "CLAIMS_INVALID"
+      }
+    },
+    {
+      "name": "wrangler migrations nested in an inline env table",
+      "replace": [
+        {
+          "path": "wrangler.toml",
+          "find": "name = \"check-inventory-fixture\"\n",
+          "with": "name = \"check-inventory-fixture\"\nenv = { staging = { migrations = [ { tag = \"s1\", new_classes = [\"Zero\"] } ] } }\n"
+        }
+      ],
+      "expect": {
+        "error": "WRANGLER_UNREADABLE"
+      }
+    },
+    {
+      "name": "wrangler d1_databases inline under an [env] table",
+      "set": {
+        "db/0001_extra.sql": "SELECT 1;\n"
+      },
+      "replace": [
+        {
+          "path": "wrangler.toml",
+          "find": "[env.preview]\n",
+          "with": "[env]\nstaging = { d1_databases = [ { binding = \"DB\", migrations_dir = \"db\" } ] }\n\n[env.preview]\n"
+        }
+      ],
+      "expect": {
+        "error": "WRANGLER_UNREADABLE"
+      }
+    },
+    {
+      "name": "wrangler migrations_dir given twice",
+      "replace": [
+        {
+          "path": "wrangler.toml",
+          "find": "migrations_dir = \"migrations\"\n",
+          "with": "migrations_dir = \"migrations\"\nmigrations_dir = \"db\"\n"
+        }
+      ],
+      "expect": {
+        "error": "WRANGLER_UNREADABLE"
+      }
+    },
+    {
+      "name": "wrangler migrations_dir outside the tree",
+      "replace": [
+        {
+          "path": "wrangler.toml",
+          "find": "migrations_dir = \"migrations\"\n",
+          "with": "migrations_dir = \"../outside\"\n"
+        }
+      ],
+      "expect": {
+        "error": "WRANGLER_UNREADABLE"
+      }
+    },
+    {
+      "name": "needs names the job itself",
+      "replace": [
+        {
+          "path": ".github/workflows/experience-geometry.yml",
+          "find": "    timeout-minutes: 5\n",
+          "with": "    timeout-minutes: 5\n    needs: [experience-geometry]\n"
+        }
+      ],
+      "expect": {
+        "error": "WORKFLOW_SHAPE"
+      }
+    },
+    {
+      "name": "two jobs that need each other",
+      "set": {
+        ".github/workflows/cycle.yml": "name: Cycle\non: push\njobs:\n  a:\n    needs: b\n    runs-on: ubuntu-latest\n    timeout-minutes: 1\n    steps:\n      - run: echo a\n  b:\n    needs: a\n    runs-on: ubuntu-latest\n    timeout-minutes: 1\n    steps:\n      - run: echo b\n"
+      },
+      "expect": {
+        "error": "WORKFLOW_SHAPE"
+      }
+    },
+    {
+      "name": "candidate job id with a different reported name",
+      "replace": [
+        {
+          "path": ".github/workflows/design-acceptance.yml",
+          "find": "  design-coverage:\n",
+          "with": "  design-coverage:\n    name: other\n"
+        }
+      ],
+      "expect": {
+        "findings": [
+          {
+            "code": "REQUIRED_CHECK_CANDIDATE_ABSENT",
+            "subject": "design-coverage"
+          },
+          {
+            "code": "REQUIRED_CHECK_NAME_MISMATCH",
+            "subject": "design-coverage"
+          }
+        ]
+      }
+    },
+    {
+      "name": "candidate job is a matrix job",
+      "replace": [
+        {
+          "path": ".github/workflows/design-acceptance.yml",
+          "find": "  design-coverage:\n",
+          "with": "  design-coverage:\n    strategy:\n      matrix:\n        shard: [1, 2]\n"
+        }
+      ],
+      "expect": {
+        "findings": [
+          {
+            "code": "REQUIRED_CHECK_CANDIDATE_ABSENT",
+            "subject": "design-coverage"
+          },
+          {
+            "code": "REQUIRED_CHECK_NAME_MISMATCH",
+            "subject": "design-coverage"
+          }
+        ]
+      }
+    },
+    {
+      "name": "candidate job calls a reusable workflow",
+      "set": {
+        ".github/workflows/experience-geometry.yml": "name: Experience geometry\non: [pull_request, push]\npermissions: read-all\njobs:\n  experience-geometry:\n    uses: ./.github/workflows/design-acceptance.yml\n"
+      },
+      "expect": {
+        "findings": [
+          {
+            "code": "REQUIRED_CHECK_CANDIDATE_ABSENT",
+            "subject": "experience-geometry"
+          },
+          {
+            "code": "REQUIRED_CHECK_NAME_MISMATCH",
+            "subject": "experience-geometry"
+          }
+        ]
+      }
+    },
+    {
+      "name": "candidate job id with an expression for its name",
+      "replace": [
+        {
+          "path": ".github/workflows/design-acceptance.yml",
+          "find": "  design-coverage:\n",
+          "with": "  design-coverage:\n    name: design-coverage-${{ github.event_name }}\n"
+        }
+      ],
+      "expect": {
+        "findings": [
+          {
+            "code": "REQUIRED_CHECK_CANDIDATE_ABSENT",
+            "subject": "design-coverage"
+          },
+          {
+            "code": "REQUIRED_CHECK_NAME_MISMATCH",
+            "subject": "design-coverage",
+            "messageIncludes": "is an expression, so the check name is whatever it evaluates to"
+          }
+        ]
+      }
+    },
+    {
+      "name": "candidate job calls nested reusable workflows",
+      "set": {
+        ".github/workflows/experience-geometry.yml": "name: Experience geometry\non: [pull_request, push]\npermissions: read-all\njobs:\n  experience-geometry:\n    uses: ./.github/workflows/mid.yml\n",
+        ".github/workflows/mid.yml": "name: X\non:\n  workflow_call:\npermissions: read-all\njobs:\n  mid:\n    uses: ./.github/workflows/leaf.yml\n",
+        ".github/workflows/leaf.yml": "name: X\non:\n  workflow_call:\npermissions: read-all\njobs:\n  leaf:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: echo leaf\n"
+      },
+      "expect": {
+        "findings": [
+          {
+            "code": "REQUIRED_CHECK_CANDIDATE_ABSENT",
+            "subject": "experience-geometry"
+          },
+          {
+            "code": "REQUIRED_CHECK_NAME_MISMATCH",
+            "subject": "experience-geometry",
+            "messageIncludes": "GitHub reports \"experience-geometry / mid / leaf\""
+          }
+        ]
+      }
+    },
+    {
+      "name": "candidate job calls a reusable workflow that calls itself",
+      "set": {
+        ".github/workflows/experience-geometry.yml": "name: Experience geometry\non: [pull_request, push]\npermissions: read-all\njobs:\n  experience-geometry:\n    uses: ./.github/workflows/loop.yml\n",
+        ".github/workflows/loop.yml": "name: X\non:\n  workflow_call:\npermissions: read-all\njobs:\n  again:\n    uses: ./.github/workflows/loop.yml\n"
+      },
+      "expect": {
+        "findings": [
+          {
+            "code": "REQUIRED_CHECK_CANDIDATE_ABSENT",
+            "subject": "experience-geometry"
+          },
+          {
+            "code": "REQUIRED_CHECK_NAME_MISMATCH",
+            "subject": "experience-geometry",
+            "messageIncludes": "GitHub reports \"experience-geometry / again / <called job>\""
+          }
+        ]
+      }
+    }
+  ]
+}

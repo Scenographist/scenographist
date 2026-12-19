@@ -1,0 +1,63 @@
+{
+  "reader": "cadquery-ocp",
+  "version": "7.9.3.1.1",
+  "contractVersion": 1,
+  "source": {
+    "kind": "authored-custom",
+    "dimensionReview": "unreviewed",
+    "structuralCertification": false
+  },
+  "axes": "Piece-local X=scene X, Y=scene Z, Z=scene Y; this axis permutation reverses handedness",
+  "fixtures": [
+    {
+      "file": "part-0.step",
+      "sha256": "91ca58bffd668251955c703927418ae8d3fe52f54c46300d4cc54244dea1a90c",
+      "valid": true,
+      "solids": 1,
+      "faces": 6,
+      "volumeMm3": 400000000.0,
+      "dimensionsMm": [
+        2000.0000002,
+        1000.0000001999999,
+        200.0000002
+      ],
+      "boundsMm": [
+        -1000.0000001,
+        -1e-07,
+        -1e-07,
+        1000.0000001,
+        1000.0000001,
+        200.0000001
+      ]
+    },
+    {
+      "file": "platform.step",
+      "sha256": "a3b26256bc4b74f151646022b11b912130be1959cabf8701ec056e096eee9ff6",
+      "valid": true,
+      "solids": 2,
+      "faces": 12,
+      "volumeMm3": 1152000000.0,
+      "dimensionsMm": [
+        2400.0000002,
+        1200.0000002000002,
+        400.00000020000004
+      ],
+      "boundsMm": [
+        -1200.0000001,
+        -1e-07,
+        -1e-07,
+        1200.0000001,
+        1200.0000001,
+        400.0000001
+      ]
+    }
+  ],
+  "rejectedMutations": [
+    "volume",
+    "dimensions",
+    "placement",
+    "missing file"
+  ],
+  "providerCalls": 0,
+  "structuralCertification": false
+}

@@ -1,0 +1,88 @@
+{
+  "schema": "sceno.intelligence.test-events/v1",
+  "repository": "Scenographist/scenographist",
+  "testedSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+  "suite": "worker",
+  "run": null,
+  "counts": {
+    "files": 2,
+    "assertions": 5,
+    "passed": 2,
+    "skipped": 1,
+    "todo": 0,
+    "assertionFailures": 0,
+    "setupFailures": 1,
+    "setupBlocked": 2
+  },
+  "files": [
+    {
+      "file": "worker/test/fixture/routes.test.ts",
+      "outcome": "passed"
+    },
+    {
+      "file": "worker/test/fixture/setup.test.ts",
+      "outcome": "setup-failure"
+    }
+  ],
+  "events": [
+    {
+      "id": "a_65ee405ae9c71b0949d13cbee0133f24",
+      "file": "worker/test/fixture/routes.test.ts",
+      "titlePath": [
+        "routes",
+        "skipped for [REDACTED:email]"
+      ],
+      "occurrence": 1,
+      "outcome": "skipped",
+      "durationMs": null
+    },
+    {
+      "id": "a_8434095eafd71130c065a63c8fa651c2",
+      "file": "worker/test/fixture/routes.test.ts",
+      "titlePath": [
+        "routes",
+        "repeats a title"
+      ],
+      "occurrence": 1,
+      "outcome": "passed",
+      "durationMs": 4
+    },
+    {
+      "id": "a_de168436a7bdc269d67015b7f1221229",
+      "file": "worker/test/fixture/routes.test.ts",
+      "titlePath": [
+        "routes",
+        "repeats a title"
+      ],
+      "occurrence": 2,
+      "outcome": "passed",
+      "durationMs": 3
+    },
+    {
+      "id": "a_9b945ba5fd6beef46c091abd4b11a94e",
+      "file": "worker/test/fixture/setup.test.ts",
+      "titlePath": [
+        "setup",
+        "reads [REDACTED:path] then [REDACTED:secret-key]"
+      ],
+      "occurrence": 1,
+      "outcome": "setup-blocked",
+      "durationMs": null
+    },
+    {
+      "id": "a_be801f90d54ea0c05285b2ea20a55417",
+      "file": "worker/test/fixture/setup.test.ts",
+      "titlePath": [
+        "[REDACTED:token]",
+        "never ran"
+      ],
+      "occurrence": 1,
+      "outcome": "setup-blocked",
+      "durationMs": null
+    }
+  ],
+  "check": {
+    "ok": true,
+    "problems": []
+  }
+}
