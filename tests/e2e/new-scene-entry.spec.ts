@@ -80,7 +80,7 @@ test('a direct /projects/new opens one sheet, leaves no /projects/new history en
   await expect(sheet(page)).toHaveCount(0);
 });
 
-test('from Studio, the header New scene and the N shortcut each open one Brief sheet in the scene\'s project, return focus, and send no breakdown request', async ({ page, context }) => {
+test('from Studio, the header New scene and the N shortcut each open one creation sheet in the scene\'s project, return focus, and send no breakdown request', async ({ page, context }) => {
   test.setTimeout(90_000);
   await fixtureOwner(context, 'new-scene-entry');
   const project = await (await context.request.post('/api/projects', { data: { title: 'Studio entry', category: 'stage-design', chatType: 'concept' } })).json() as { id: string };
@@ -88,7 +88,8 @@ test('from Studio, the header New scene and the N shortcut each open one Brief s
   const calls: string[] = [];
   page.on('request', (r) => { if (r.method() !== 'GET' && new URL(r.url()).pathname.startsWith('/api/breakdowns')) calls.push(r.url()); });
   await countOpens(page);
-  const brief = sheet(page).getByLabel('Design brief or script page');
+  // #353: the shared creation sheet, with the scene's project as its selected destination.
+  const creation = sheet(page).getByTestId('creation-panel');
   await page.goto(`/studio/${scene.id}`);
   // In Studio the header slot holds Studio's own New scene, bound to N.
   const header = page.getByRole('main').getByRole('button', { name: /^\+ New scene/ });
@@ -107,9 +108,9 @@ test('from Studio, the header New scene and the N shortcut each open one Brief s
     await page.evaluate(() => document.querySelectorAll('[data-entry-opener]').forEach((e) => e.removeAttribute('data-entry-opener')));
     await enter();
     await expect(sheet(page)).toHaveCount(1);
-    await expect(brief).toBeVisible();
+    await expect(creation).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`/studio/${scene.id}$`));
-    await expect(sheet(page).getByRole('combobox', { name: 'Project' })).toHaveValue(project.id);
+    await expect(creation.getByTestId('creation-destination')).toHaveText('Studio entry');
     expect(await sheet(page).evaluate((d) => d.contains(document.activeElement))).toBe(true);
     await settle(page);
     expect(await opens(page)).toBe(i + 1);

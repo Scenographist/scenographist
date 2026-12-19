@@ -61,11 +61,11 @@ export function optionsFor(kind: PackKind, options: PackOptions): PackOptions {
 }
 export const optionKeysFor = (kind: PackKind) => PACK_OPTION_KEYS[kind];
 
-export const PACKS: { kind: PackKind; title: string; description: string }[] = [
-  { kind: "previs", title: "Previs pack", description: "USD scene with layout and asset layers, generated meshes; cameras, shot list and plan views follow the Film lens." },
-  { kind: "stage", title: "Stage pack", description: "Layout as DXF and cut lists as CSV; plans at 1:50 and MVR with GDTF follow the Stage lens." },
-  { kind: "engine", title: "Engine pack", description: "GLB layout, generated meshes and a manifest for Unreal Engine 5, Unity 6 or Godot 4." },
-  { kind: "bim", title: "BIM pack", description: "IFC4 and DXF with exact geometry and measured boxes for generated objects, and a schedule as CSV." },
+export const PACKS: { kind: PackKind; short: string; title: string; description: string }[] = [
+  { kind: "previs", short: "Previs", title: "Previs pack", description: "USD scene with layout and asset layers, generated meshes; cameras, shot list and plan views follow the Film lens." },
+  { kind: "stage", short: "Stage", title: "Stage pack", description: "Layout as DXF and cut lists as CSV; plans at 1:50 and MVR with GDTF follow the Stage lens." },
+  { kind: "engine", short: "Engine", title: "Engine pack", description: "GLB layout, generated meshes and a manifest for Unreal Engine 5, Unity 6 or Godot 4." },
+  { kind: "bim", short: "BIM", title: "BIM pack", description: "IFC4 and DXF with exact geometry and measured boxes for generated objects, and a schedule as CSV." },
 ];
 export const ENGINES = [
   { value: "ue5", label: "Unreal Engine 5" },
