@@ -15,6 +15,7 @@ import { execFileSync } from 'node:child_process';
 import { fixtureOwner } from './fixture-auth';
 // @ts-expect-error plain ESM helper without type declarations
 import { SCHEMA, validate, score } from '../../scripts/study/score.mjs';
+import { briefDestinationKnown, openBrief } from './brief-destination';
 
 test.skip(process.env.STUDY_DRY_RUN !== '1', 'opt-in: STUDY_DRY_RUN=1');
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -47,6 +48,8 @@ test('one complete synthetic journey and one blocked journey, scored as a dry ru
 
   // Start event: the dashboard Brief field is enabled. Every time below is measured from here.
   await page.goto('/dashboard');
+  // #362: the Brief is From brief, one of the Scenes starts.
+  await openBrief(page);
   const brief = page.getByRole('textbox', { name: 'Brief' });
   await expect(brief).toBeEnabled();
   // One session clock on the observer's side: the page's own clock restarts on every navigation.
@@ -55,14 +58,14 @@ test('one complete synthetic journey and one blocked journey, scored as a dry ru
   const tasks: Record<string, unknown>[] = [];
   const observations: Record<string, unknown> = {};
 
-  // T1, first route tried: the header New scene. With no projects, #353 leaves this sheet without a project to choose.
+  // T1, first route tried: the header New scene. Before #353 an account with no projects was blocked here; it now proposes the project and scene together.
   let start = await now();
   const start0 = start;
   await page.getByTestId('button-new-scene-header').click();
   const sheet = page.getByRole('dialog', { name: 'New scene' });
   await expect(sheet).toBeVisible();
-  await expect(sheet.getByText('No model call for an empty scene')).toBeVisible();
-  await sheet.getByRole('button', { name: 'Create empty scene' }).click();
+  await expect(sheet.getByText('Proposed together · no project to pick')).toBeVisible();
+  await sheet.getByRole('button', { name: /^Create project and scene/ }).click();
   const refused = sheet.getByText('Choose a project for the scene');
   await expect(refused.or(page.getByTestId('blockout-empty'))).toBeVisible();
   observations.headerEntryBlocked = await refused.isVisible();
@@ -75,6 +78,7 @@ test('one complete synthetic journey and one blocked journey, scored as a dry ru
 
   // T1, the route that works today: a brief on the dashboard, then Create empty scene, which names a new project from the brief.
   if (observations.headerEntryBlocked) {
+    await briefDestinationKnown(page);
     await brief.fill('Pavilion entry hall');
     await brief.press('ControlOrMeta+Enter');
     await expect(sheet).toBeVisible();
@@ -145,6 +149,7 @@ test('one complete synthetic journey and one blocked journey, scored as a dry ru
   await page.getByRole('button', { name: 'Export', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Export', exact: true });
   await dialog.getByTestId('pack-engine').click();
+  await dialog.getByText('Check files', { exact: true }).click();
   await expect(dialog.getByTestId('export-file-tree')).toBeVisible();
   observations.engineTargetsShown = await dialog.getByText(/Unreal|UE5|ue5/).count();
   tasks.push({ id: 'T6-format', status: 'success', help: 'none', startMs: start, endMs: await now() });
@@ -167,6 +172,7 @@ test('one complete synthetic journey and one blocked journey, scored as a dry ru
   // T8, T9 · say the price of the paid path, then leave it without paying.
   start = await now();
   await page.goto('/dashboard');
+  await briefDestinationKnown(page);
   await brief.fill('Gallery room with three plinths and a projection wall');
   await brief.press('ControlOrMeta+Enter');
   await expect(sheet).toBeVisible();
