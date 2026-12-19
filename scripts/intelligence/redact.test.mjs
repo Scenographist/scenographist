@@ -1,0 +1,172 @@
+// SCENO-INT-07 (#587): redaction before persistence.
+// Secret-shaped values are assembled here from parts, so no token-shaped literal is committed
+// (secret scanning would flag one, and a real-looking token in the tree is itself a finding).
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { parseJsonl } from './bounded-input.mjs';
+import { MARK, PATTERNS, assertNoSecrets, isSensitiveKey, prepareJsonl, redactString, redactValue, writeRedactedJsonl } from './redact.mjs';
+
+const fixture = (name) => readFileSync(new URL(`./fixtures/bounded-input/${name}`, import.meta.url), 'utf8');
+// Deterministic filler: hex of a fixed hash, so values look random but never change.
+const filler = (seed, n, alphabet = 'base62') => {
+  let out = '';
+  for (let k = 0; out.length < n; k++) out += createHash('sha256').update(`${seed}:${k}`).digest(alphabet === 'hex' ? 'hex' : 'base64url').replace(/[-_]/g, '');
+  return out.slice(0, n);
+};
+const SECRETS = {
+  GITHUB: ['gh', 'p_', filler('gh', 36)].join(''),
+  AWS: ['AK', 'IA', filler('aws', 16).toUpperCase().replace(/[^A-Z0-9]/g, 'Q')].join(''),
+  BEARER: filler('bearer', 40),
+  PASSWORD: filler('pw', 18),
+  OPAQUE: filler('opaque', 24),
+  ANTHROPIC: ['sk', '-ant-', filler('ant', 48)].join(''),
+  JWT: ['ey', 'J', filler('h', 20), '.ey', 'J', filler('p', 40), '.', filler('s', 43)].join(''),
+  PEM_BODY: filler('pem', 64),
+};
+const fill = (text) => text.replace(/\{\{([A-Z_]+)\}\}/g, (_, k) => SECRETS[k]);
+
+test('the secrets fixture redacts to the expected file exactly, and the residue check passes', () => {
+  const records = parseJsonl(fill(fixture('secrets.template.jsonl')));
+  const { text, redactions } = prepareJsonl(records);
+  assert.equal(text, fixture('secrets.expected.jsonl'));
+  for (const s of Object.values(SECRETS)) assert.ok(!text.includes(s), 'a secret survived');
+  assert.deepEqual(redactions, {
+    'api-key': 1,
+    'authorization-header': 1,
+    'aws-access-key': 1,
+    email: 1,
+    'github-token': 2,
+    jwt: 1,
+    'private-key': 1,
+    'sensitive-field': 2,
+    'url-credentials': 1,
+  });
+});
+
+test('the clean fixture passes through unchanged: hashes, ids, counters and ordinary prose are not secrets', () => {
+  const text = fixture('clean.jsonl');
+  const out = prepareJsonl(parseJsonl(text));
+  assert.equal(out.text, text);
+  assert.deepEqual(out.redactions, {});
+});
+
+test('redaction is deterministic and idempotent', () => {
+  const records = parseJsonl(fill(fixture('secrets.template.jsonl')));
+  const once = prepareJsonl(records);
+  assert.equal(prepareJsonl(records).text, once.text);
+  const twice = prepareJsonl(once.records);
+  assert.equal(twice.text, once.text);
+  assert.deepEqual(twice.redactions, {});
+});
+
+test('credential-named keys are recognised across naming styles, and look-alikes are not', () => {
+  for (const k of ['password', 'apiKey', 'api_key', 'API-KEY', 'clientSecret', 'Authorization', 'set-cookie', 'privateKey', 'credentials', 'githubToken', 'session_id'])
+    assert.ok(isSensitiveKey(k), k);
+  for (const k of ['tokens', 'tokenCount', 'token_count', 'secretSanta', 'keyboard', 'monkey', 'passwordPolicy', 'author', 'cookieConsent']) assert.equal(isSensitiveKey(k), false, k);
+});
+
+test('a credential-named key with a non-string value keeps its value; an empty string stays empty', () => {
+  const { value } = redactValue({ token: 3, password: '', secret: { nested: 'plain' }, apiKey: null });
+  assert.deepEqual(value, { token: 3, password: '', secret: { nested: 'plain' }, apiKey: null });
+});
+
+test('redactValue does not modify its input and keeps colliding keys apart', () => {
+  const input = { [SECRETS.GITHUB]: 1, [SECRETS.GITHUB.replace(/.$/, 'Z')]: 2 };
+  const frozen = structuredClone(input);
+  const { value } = redactValue(input);
+  assert.deepEqual(input, frozen);
+  assert.deepEqual(Object.values(value), [1, 2]);
+  assert.equal(Object.keys(value).length, 2);
+});
+
+test('assertNoSecrets fails closed with the kind and JSON path, never the secret', () => {
+  for (const [value, kind, path] of [
+    [{ a: [`x ${SECRETS.GITHUB}`] }, 'github-token', '$.a[0]'],
+    [{ b: { password: 'hunter22' } }, 'sensitive-field', '$.b.password'],
+    [{ [SECRETS.AWS]: 1 }, 'aws-access-key', '$.<key>'],
+  ]) {
+    assert.throws(
+      () => assertNoSecrets(value),
+      (e) => e.code === 'secret-residue' && e.kind === kind && e.path === path && !e.message.includes('hunter22') && !e.message.includes(SECRETS.GITHUB),
+    );
+  }
+  assert.doesNotThrow(() => assertNoSecrets({ a: MARK('github-token'), password: MARK('sensitive-field') }));
+});
+
+test('every pattern has a positive case in the fixture or here, and each kind is named once', () => {
+  const kinds = PATTERNS.map((p) => p.kind);
+  assert.equal(new Set(kinds).size, kinds.length);
+  const extra = {
+    'slack-token': ['xo', 'xb-', filler('sl', 24)].join(''),
+    'stripe-key': ['sk', '_live_', filler('st', 24)].join(''),
+    'google-api-key': ['AI', 'za', filler('g', 35)].join(''),
+    'npm-token': ['np', 'm_', filler('n', 36)].join(''),
+    assignment: `DB_PASSWORD=${filler('db', 12)}`,
+  };
+  for (const [kind, sample] of Object.entries(extra)) assert.deepEqual(redactString(`value ${sample} end`).redactions, { [kind]: 1 }, kind);
+  const covered = new Set([...Object.keys(extra), ...Object.keys(prepareJsonl(parseJsonl(fill(fixture('secrets.template.jsonl')))).redactions)]);
+  for (const kind of kinds) assert.ok(covered.has(kind), `no positive case for ${kind}`);
+});
+
+test('worst-case strings at the 256 KiB string limit are scanned in linear time', () => {
+  const n = 256 * 1024;
+  const inputs = [
+    'a'.repeat(n - 1) + '@',
+    'a@'.repeat(n / 2),
+    'password='.repeat(Math.floor(n / 9)),
+    '-----BEGIN RSA PRIVATE KEY-----' + 'A'.repeat(n - 40),
+    'eyJ' + 'a'.repeat(n - 10) + '.',
+    'https://' + 'u:'.repeat((n - 8) / 2),
+    'x'.repeat(n),
+  ];
+  for (const s of inputs) {
+    const started = performance.now();
+    redactString(s);
+    const ms = performance.now() - started;
+    assert.ok(ms < 1000, `${ms.toFixed(0)} ms for ${s.slice(0, 12)}…`);
+  }
+});
+
+test('writeRedactedJsonl writes only redacted text, atomically, mode 0600, and writes nothing when the check fails', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'int07-'));
+  try {
+    const path = join(dir, 'events.jsonl');
+    const records = parseJsonl(fill(fixture('secrets.template.jsonl')));
+    const { bytes, redactions } = writeRedactedJsonl(path, records);
+    const written = readFileSync(path, 'utf8');
+    assert.equal(written, fixture('secrets.expected.jsonl'));
+    assert.equal(bytes, Buffer.byteLength(written));
+    assert.equal(redactions['github-token'], 2);
+    if (process.platform !== 'win32') assert.equal(statSync(path).mode & 0o777, 0o600);
+    assert.deepEqual(readdirSync(dir), ['events.jsonl']);
+
+    const refused = join(dir, 'refused.jsonl');
+    assert.throws(() => writeRedactedJsonl(refused, [{ ok: 1 }, 'not an object']), TypeError);
+    assert.throws(() => writeRedactedJsonl(refused, [{ a: '\u001b[2K' }]), (e) => e.code === 'control-character');
+    assert.ok(!existsSync(refused));
+    assert.deepEqual(readdirSync(dir), ['events.jsonl']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a value that only starts with a mark is not treated as redacted (marker-prefix bypass)', () => {
+  const pw = filler('bypass', 14);
+  const inputs = [
+    { password: `[REDACTED:sensitive-field]${pw}` },
+    { env: `PASSWORD=[REDACTED:assignment]${pw}` },
+    { url: `https://[REDACTED:x]u:${pw}@host.example.test/` },
+    { header: `Authorization: Bearer [REDACTED:x]${pw}` },
+  ];
+  for (const input of inputs) {
+    assert.throws(() => assertNoSecrets(input), (e) => e.code === 'secret-residue' && !e.message.includes(pw), JSON.stringify(Object.keys(input)));
+    const { text } = prepareJsonl([input]);
+    assert.ok(!text.includes(pw), text);
+  }
+  // A whole mark followed by a delimiter is already redacted and is left as it is.
+  assert.equal(prepareJsonl([{ env: 'PASSWORD=[REDACTED:assignment] next' }]).text, '{"env":"PASSWORD=[REDACTED:assignment] next"}\n');
+});
