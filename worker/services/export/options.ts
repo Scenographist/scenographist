@@ -12,6 +12,7 @@ import { gamesSettings } from "../../../shared/lens/games/schema";
 import { layout, type Shape } from "../../../shared/export/drawing";
 import { filmPlanShapes, stagePlanShapes, stageSectionShapes } from "../../../shared/export/plans";
 import { MVR_HIERARCHIES } from "../../../shared/export/mvr";
+import { omittedObjects } from "../../../shared/export/omitted";
 
 export const PLAN_SCALES = [20, 25, 50, 100, 200] as const;
 export const PAPER_SIZES = ["A4", "A3", "A2", "A1", "A0"] as const;
@@ -53,24 +54,9 @@ export function packOptions(options: Record<string, unknown> | undefined): PackO
 export function exportScene(scene: Scene, options: Record<string, unknown> | undefined): Scene {
   const o = packOptions(options);
   let out = scene;
-  const drop = new Set<string>();
-  for (const obj of scene.objects) {
-    if (o.blockout === "omit" && obj.status === "blockout") drop.add(obj.id);
-    if (o.visualOnly === "omit" && (obj.provenance !== "exact" || obj.asset !== null)) drop.add(obj.id);
-  }
-  if (drop.size) {
-    // Children of a removed object go with it (parts, openings in a wall).
-    let grew = true;
-    while (grew) {
-      grew = false;
-      for (const obj of scene.objects)
-        if (!drop.has(obj.id) && obj.parentId && drop.has(obj.parentId)) {
-          drop.add(obj.id);
-          grew = true;
-        }
-    }
-    out = { ...out, objects: scene.objects.filter((x) => !drop.has(x.id)) };
-  }
+  // The same objects the Export sheet names before confirming an exclusion.
+  const drop = new Set(omittedObjects(scene, o).map((x) => x.id));
+  if (drop.size) out = { ...out, objects: scene.objects.filter((x) => !drop.has(x.id)) };
   if (o.lods && scene.settings["lens-games"] !== undefined) {
     const games = gamesSettings(scene);
     const keep = o.lods === "lod0" ? 0 : 2;

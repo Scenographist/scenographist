@@ -145,6 +145,7 @@ test('one complete synthetic journey and one blocked journey, scored as a dry ru
   await page.getByRole('button', { name: 'Export', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Export', exact: true });
   await dialog.getByTestId('pack-engine').click();
+  await dialog.getByText('Check files', { exact: true }).click();
   await expect(dialog.getByTestId('export-file-tree')).toBeVisible();
   observations.engineTargetsShown = await dialog.getByText(/Unreal|UE5|ue5/).count();
   tasks.push({ id: 'T6-format', status: 'success', help: 'none', startMs: start, endMs: await now() });

@@ -130,6 +130,8 @@ test('keyboard focus, Projects recovery and established interfaces remain usable
     await expect(page.getByRole('dialog', { name: 'Export', exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.getByTestId('pack-stage').click();
+    // File fidelity and targets sit under Check files (#140).
+    await page.getByRole('dialog', { name: 'Export', exact: true }).getByText('Check files', { exact: true }).click();
     await expect(page.getByRole('dialog', { name: 'Export', exact: true }).getByText('exact', { exact: true }).first()).toBeVisible();
     await expect(page.getByRole('dialog', { name: 'Export', exact: true }).getByText('Built in', { exact: true }).first()).toBeVisible();
     await testInfo.attach(`${viewport.name}-export`, { body: await page.screenshot(), contentType: 'image/png' });
