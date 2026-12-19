@@ -65,7 +65,7 @@ Context fields (all optional; a rule that needs one fails without it):
 
 | Field | Used by |
 |---|---|
-| `item.{id, kind, digest, producedBy, state, revoked, revocationEpoch, tags, executable}` | Most conditions. `tags` is required when `item` is given. `digest` is `sha256:<64 hex>`. |
+| `item.{id, kind, digest, producedBy, state, revoked, revocationEpoch, tags, executable}` | Most conditions. `tags` is required when `item` is given. `digest` is `sha256:<64 hex>`. P-03 and P-04 treat an item whose `executable` is missing (or no item at all) as executable, so install, execute and local-agent reads need `executable: false`. |
 | `receipt.{signer, subjectDigest}` | `receipt-bound`, `reviewer-signed` |
 | `target.{root, path}` | `path-within-quarantine` |
 | `kind` | `kind-in-scope` |
@@ -161,7 +161,7 @@ nonce was already accepted for that key id.
 
 | Order | Reason | Status | Client should |
 |---|---|---|---|
-| 1 | `invalid-configuration` (bad matrix, registry, `now` or `nonceSeen`) | 500 | Not retry until fixed |
+| 1 | `invalid-configuration` (bad matrix, registry, `now` or `nonceSeen`; also a registry with a duplicate key id, a public key listed under more than one key id, or more than `maxActiveKeysPerIdentity` (2) active keys for one identity) | 500 | Not retry until fixed |
 | 2 | `malformed-request` (request shape; the auth headers are checked after step 5) | 400 | Fix the client |
 | 3 | `method-not-allowed` | 405 | Fix the client |
 | 4 | `unknown-path` | 404 | Fix the client |
@@ -193,7 +193,11 @@ after `nonceExpiresAt`.
 
 - Rotation: add the new key id as `active`; switch the client; set the old
   key id to `revoked`. At most two active keys per identity, only during
-  rotation.
+  rotation. The verifier enforces the limit: a registry with more is
+  `invalid-configuration` (N-34; two are accepted, N-35).
+- One key pair per key id. A public key listed under two key ids, of the
+  same or different identities, is `invalid-configuration` (N-33), so one
+  private key can never act as two identities.
 - Revocation: set `status: revoked`. It applies to the next request. Batches
   already accepted under that key are not removed by this; #600 and #615
   decide whether to re-review them.

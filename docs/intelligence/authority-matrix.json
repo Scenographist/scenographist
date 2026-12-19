@@ -121,7 +121,7 @@
   "prohibitions": [
     { "id": "P-01", "when": "item-tagged-customer-data", "identities": ["producer", "collector", "reviewer", "local-agent", "owner"], "actions": ["read", "upload", "write", "post", "sign", "approve", "revoke", "install", "execute", "consume", "engage", "release", "change", "egress"], "threats": ["T-09"], "rationale": "An item tagged customer-data is refused to every identity, whatever the rule." },
     { "id": "P-02", "when": "instruction-from-content", "identities": ["producer", "collector", "reviewer", "local-agent", "owner"], "actions": ["upload", "write", "post", "sign", "approve", "revoke", "install", "execute", "consume", "engage", "release", "change", "egress"], "threats": ["T-04", "T-05"], "rationale": "Text inside collected content is data. An action it asks for is refused." },
-    { "id": "P-03", "when": "item-executable", "identities": ["producer", "collector", "reviewer", "local-agent", "owner"], "actions": ["execute", "install"], "threats": ["T-02"], "rationale": "Executable content is never run or installed." },
+    { "id": "P-03", "when": "item-executable", "identities": ["producer", "collector", "reviewer", "local-agent", "owner"], "actions": ["execute", "install"], "threats": ["T-02"], "rationale": "Executable content is never run or installed. An item whose executable flag is not stated as false counts as executable." },
     { "id": "P-04", "when": "item-executable", "identities": ["local-agent"], "actions": ["read"], "threats": ["T-02"], "rationale": "The local agent does not read executable content." },
     { "id": "P-05", "when": "kill-switch-not-released", "identities": ["collector", "reviewer", "local-agent"], "actions": ["post", "sign", "install", "consume"], "threats": ["T-11"], "rationale": "While the kill switch is engaged, or its state is not given, machines stop." }
   ],
@@ -151,15 +151,15 @@
     { "id": "T-15", "class": "credential-misuse", "title": "An intelligence identity reaches production secrets or data", "owningIssues": [599, 616] }
   ],
   "invariants": [
-    { "id": "I-01", "statement": "No identity both produces evidence and admits it. Every rule that signs an admission decision or generation requires not-producer-of-item and receipt-bound.", "threats": ["T-07"] },
+    { "id": "I-01", "statement": "No identity both produces evidence and admits it. Every rule that creates or changes an admission decision or generation (any action but read and revoke) requires not-producer-of-item and receipt-bound.", "threats": ["T-07"] },
     { "id": "I-02", "statement": "The producer only uploads ci-artifact, sidecar-event and manifest. It cannot post, sign, write admission decisions or generations, and is not an ingestion writer.", "threats": ["T-03", "T-07"] },
-    { "id": "I-03", "statement": "The collector only reads GitHub resources, writes only to quarantine under path-within-quarantine, installs only approved reviewer-signed generations. No rule grants execute.", "threats": ["T-01", "T-02", "T-14"] },
-    { "id": "I-04", "statement": "The local agent only reads approved, unrevoked, reviewer-signed generations and consumes GPU within budget while the kill switch is released. It is not an ingestion writer.", "threats": ["T-04", "T-05", "T-10", "T-13"] },
+    { "id": "I-03", "statement": "The collector only reads GitHub resources, writes only to quarantine under path-within-quarantine, installs only approved reviewer-signed generations. Every install rule requires item-approved, item-not-revoked and reviewer-signed. No rule grants execute.", "threats": ["T-01", "T-02", "T-14"] },
+    { "id": "I-04", "statement": "The local agent only reads approved, unrevoked, reviewer-signed generations and consumes GPU within budget while the kill switch is released. It is not an ingestion writer. perRequestMaxSeconds is at most perWindowMaxSeconds.", "threats": ["T-04", "T-05", "T-10", "T-13"] },
     { "id": "I-05", "statement": "No rule grants anything on production-secrets, production-data or external-network.", "threats": ["T-05", "T-09", "T-15"] },
-    { "id": "I-06", "statement": "Only the owner approves provisioning, spending and dead-letter replay, and releases the kill switch, always with human-interactive. The owner is a human, holds no key, is not an ingestion writer and only approves, engages, releases, changes or revokes.", "threats": ["T-11", "T-12"] },
+    { "id": "I-06", "statement": "Only the owner approves provisioning, spending and dead-letter replay, and releases the kill switch, always with human-interactive. Others may hold only read and engage on kill-switch, read on dlq, read and consume on gpu-budget, and nothing on provisioning, spending or authority-matrix. The owner is a human, holds no key, is not an ingestion writer and only approves, engages, releases, changes or revokes.", "threats": ["T-11", "T-12"] },
     { "id": "I-07", "statement": "Only the owner can change the authority matrix, with human-interactive. No other rule grants change.", "threats": ["T-12"] },
     { "id": "I-08", "statement": "The prohibitions for customer data, content-derived instructions, executable content and the kill switch exist and cover the identities and actions named in the threat model.", "threats": ["T-02", "T-04", "T-05", "T-09", "T-11"] },
-    { "id": "I-09", "statement": "Ingestion writers match the post rules exactly; evidence kinds belong to the collector only, admission and generation to the reviewer only; the replay window is bounded; every rejection reason has one response.", "threats": ["T-08"] },
+    { "id": "I-09", "statement": "Ingestion writers match the post rules exactly; evidence kinds belong to the collector only, admission and generation to the reviewer only; the replay window is bounded; every rejection reason has one response. Only the ingestion service writes metadata-store, object-store and queue.", "threats": ["T-08"] },
     { "id": "I-10", "statement": "Every id is unique, every reference resolves, every threat has a mitigation and the default decision is deny.", "threats": ["T-12"] }
   ],
   "ingestion": {
@@ -211,7 +211,8 @@
       "keyManagement": {
         "status": "unknown",
         "reason": "Where private keys are stored, and who holds them, is outside the repository. No key material is committed.",
-        "rotation": "Add a new key id for the identity as active, switch the client to it, then mark the old key id revoked. Two active keys per identity at most during rotation.",
+        "rotation": "Add a new key id for the identity as active, switch the client to it, then mark the old key id revoked. Two active keys per identity at most during rotation; the verifier refuses a registry with more.",
+        "maxActiveKeysPerIdentity": 2,
         "revocation": "Mark the key id revoked in the public key registry. A revoked key is refused at once, whatever the timestamp. Key ids are never reused."
       }
     },

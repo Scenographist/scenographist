@@ -60,6 +60,13 @@ export const INGESTION_REASONS = [
 const GITHUB_RESOURCES = ['ci-artifact', 'sidecar-event', 'manifest', 'github-actions-metadata', 'repository-content'];
 const DECISION_RESOURCES = ['admission-decision', 'generation'];
 const PRODUCTION_RESOURCES = ['production-secrets', 'production-data', 'external-network'];
+/** Actions on an admission decision or generation that create or change it (I-01). */
+const DECISION_MUTATING_ACTIONS = ACTIONS.filter((a) => a !== 'read' && a !== 'revoke');
+/** Owner-controlled resources (I-06, I-07): the only actions any other identity may hold on each. */
+const OWNER_CONTROLLED = { 'kill-switch': ['read', 'engage'], dlq: ['read'], 'gpu-budget': ['read', 'consume'], provisioning: [], spending: [], 'authority-matrix': [] };
+/** Stores written only by the ingestion service as the effect of an allowed post; no identity writes them directly. */
+const SERVICE_WRITTEN_STORES = ['metadata-store', 'object-store', 'queue'];
+const GENERATION_USE_CONDITIONS = ['item-approved', 'item-not-revoked', 'reviewer-signed'];
 const SAFE_SEGMENT = /^[A-Za-z0-9._-]+$/;
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && [Object.prototype, null].includes(Object.getPrototypeOf(v));
@@ -97,7 +104,8 @@ export const CONDITION_IDS = Object.keys(CONDITIONS);
 const PREDICATES = {
   'item-tagged-customer-data': (ctx) => Boolean(ctx.item?.tags?.includes('customer-data')),
   'instruction-from-content': (ctx) => ctx.instructionOrigin === 'collected-content',
-  'item-executable': (ctx) => ctx.item?.executable === true,
+  // Fail closed: an item whose executable flag is not stated as false counts as executable.
+  'item-executable': (ctx) => ctx.item?.executable !== false,
   'kill-switch-not-released': (ctx) => ctx.killSwitch?.engaged !== false,
 };
 export const PREDICATE_IDS = Object.keys(PREDICATES);
@@ -192,12 +200,14 @@ export function lintMatrix(matrix) {
   const mitigated = new Set([...rules, ...prohibitions, ...matrix.invariants].flatMap((x) => x.threats));
   for (const t of threatIds) if (!mitigated.has(t)) v('I-10', `threat ${t} has no rule, prohibition or invariant that mitigates it`);
 
-  // I-01: separation of duties.
+  // I-01: separation of duties. Every action on a decision that can create or
+  // change it counts as admitting: anything but read and revoke (withdrawing a
+  // decision never admits anything).
   const produces = (id) => rulesOf(id).some((r) => grants(r, ['upload'], ['ci-artifact', 'sidecar-event', 'manifest']) || grants(r, ['write'], ['quarantine'])) || Boolean(writerOf(id)?.kinds.some((k) => EVIDENCE_KINDS.includes(k)));
-  const admits = (id) => rulesOf(id).some((r) => grants(r, ['sign', 'approve'], DECISION_RESOURCES)) || Boolean(writerOf(id)?.kinds.some((k) => DECISION_KINDS.includes(k)));
+  const admits = (id) => rulesOf(id).some((r) => grants(r, DECISION_MUTATING_ACTIONS, DECISION_RESOURCES)) || Boolean(writerOf(id)?.kinds.some((k) => DECISION_KINDS.includes(k)));
   for (const id of identityIds) if (produces(id) && admits(id)) v('I-01', `${id} both produces evidence and admits it`);
   for (const r of rules) {
-    if (grants(r, ['sign', 'approve'], DECISION_RESOURCES) && !hasAll(r.conditions, ['not-producer-of-item', 'receipt-bound'])) v('I-01', `${r.id} signs or approves a decision without not-producer-of-item and receipt-bound`);
+    if (grants(r, DECISION_MUTATING_ACTIONS, DECISION_RESOURCES) && !hasAll(r.conditions, ['not-producer-of-item', 'receipt-bound'])) v('I-01', `${r.id} creates or changes a decision without not-producer-of-item and receipt-bound`);
     const trust = matrix.identities.find((i) => i.id === r.identity)?.trust;
     if (trust === 'untrusted' && grants(r, ['sign', 'approve', 'revoke'], DECISION_RESOURCES)) v('I-01', `${r.id} lets the untrusted identity ${r.identity} decide admission`);
   }
@@ -219,6 +229,7 @@ export function lintMatrix(matrix) {
     if (r.actions.includes('execute')) v('I-03', `${r.id} grants execute to ${r.identity}`);
     if (grants(r, ['write'], ['quarantine']) && !r.conditions.includes('path-within-quarantine')) v('I-03', `${r.id} writes quarantine without path-within-quarantine`);
     if (r.identity !== 'producer' && grants(r, ['upload', 'write', 'post', 'sign', 'install', 'change', 'egress'], GITHUB_RESOURCES)) v('I-03', `${r.id} grants ${r.identity} a write on a GitHub resource`);
+    if (grants(r, ['install'], ['local-install']) && !hasAll(r.conditions, GENERATION_USE_CONDITIONS)) v('I-03', `${r.id} installs without item-approved, item-not-revoked and reviewer-signed`);
   }
 
   // I-04: the local agent only reads approved generations and uses GPU within budget.
@@ -231,6 +242,7 @@ export function lintMatrix(matrix) {
   }
   if (writerOf('local-agent')) v('I-04', 'local-agent is an ingestion writer');
   for (const r of rules) if (r.identity !== 'local-agent' && grants(r, ['consume'], ['gpu-budget']) && !hasAll(r.conditions, ['within-gpu-budget', 'kill-switch-released'])) v('I-04', `${r.id} consumes GPU without within-gpu-budget and kill-switch-released`);
+  if (matrix.gpuBudget.perRequestMaxSeconds > matrix.gpuBudget.perWindowMaxSeconds) v('I-04', 'gpuBudget.perRequestMaxSeconds is over perWindowMaxSeconds');
 
   // I-05: nothing on production secrets, production data or the outside network.
   for (const r of rules) for (const res of r.resources) if (PRODUCTION_RESOURCES.includes(res)) v('I-05', `${r.id} grants ${r.identity} access to ${res}`);
@@ -241,8 +253,12 @@ export function lintMatrix(matrix) {
   if (owner && (owner.kind !== 'human' || owner.trust !== 'root')) v('I-06', 'owner must be kind human with trust root');
   for (const i of matrix.identities) if (i.id !== 'owner' && (i.kind === 'human' || i.trust === 'root')) v('I-06', `${i.id} must be a machine without root trust`);
   for (const r of rules) {
-    const control = grants(r, ['approve'], ['provisioning', 'spending', 'dlq']) || grants(r, ['release'], ['kill-switch']) || r.resources.some((res) => ['provisioning', 'spending'].includes(res));
-    if (control && r.identity !== 'owner') v('I-06', `${r.id} lets ${r.identity} approve provisioning, spending or replay, or release the kill switch`);
+    if (r.identity !== 'owner') {
+      for (const { action, resource } of pairs(r)) {
+        const allowed = OWNER_CONTROLLED[resource];
+        if (allowed && !allowed.includes(action)) v('I-06', `${r.id} grants ${r.identity} ${action} on ${resource}, which only the owner may do`);
+      }
+    }
     if (r.actions.includes('approve') && r.identity !== 'owner') v('I-06', `${r.id} grants approve to ${r.identity}`);
   }
   for (const r of rulesOf('owner')) {
@@ -274,7 +290,7 @@ export function lintMatrix(matrix) {
   if (new Set(writerIds).size !== writerIds.length) v('I-09', 'an identity is listed twice as an ingestion writer');
   if (!sameSet(posters, [...new Set(writerIds)])) v('I-09', `identities with a post rule (${posters.join(', ') || 'none'}) differ from ingestion writers (${writerIds.join(', ') || 'none'})`);
   for (const r of rules) if (grants(r, ['post'], ['ingestion-endpoint']) && !r.conditions.includes('kind-in-scope')) v('I-09', `${r.id} posts without kind-in-scope`);
-  if (!sameSet(ingestion.kinds, INGESTION_KINDS)) v('I-09', `ingestion kinds must be exactly ${INGESTION_KINDS.join(', ')}`);
+  for (const r of rules) for (const { action, resource } of pairs(r)) if (SERVICE_WRITTEN_STORES.includes(resource) && action !== 'read') v('I-09', `${r.id} grants ${r.identity} ${action} on ${resource}; only the ingestion service writes it, as the effect of an allowed post`);  if (!sameSet(ingestion.kinds, INGESTION_KINDS)) v('I-09', `ingestion kinds must be exactly ${INGESTION_KINDS.join(', ')}`);
   for (const w of writers) {
     if (!['collector', 'reviewer'].includes(w.identity)) v('I-09', `${w.identity} may not be an ingestion writer`);
     const own = w.identity === 'collector' ? EVIDENCE_KINDS : w.identity === 'reviewer' ? DECISION_KINDS : [];
@@ -430,6 +446,10 @@ export function verifyIngestionRequest({ request, now, nonceSeen, matrix = commi
     if (new Set(publicKeys.map((k) => k.keyId)).size !== publicKeys.length) return deny('invalid-configuration');
     keys = new Map(publicKeys.map((k) => [k.keyId, { ...k, key: createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: k.publicKey }, format: 'jwk' }) }]));
     for (const k of keys.values()) if (encodePublicKey(k.key) !== k.publicKey) return deny('invalid-configuration');
+    // One key pair per key id: a public key listed twice (under any key ids or identities, active or revoked) would let one private key act as two identities.
+    if (new Set(publicKeys.map((k) => k.publicKey)).size !== publicKeys.length) return deny('invalid-configuration');
+    const active = publicKeys.filter((k) => k.status === 'active').map((k) => k.identity);
+    if (active.some((id) => active.filter((x) => x === id).length > ing.authentication.keyManagement.maxActiveKeysPerIdentity)) return deny('invalid-configuration');
   } catch {
     return deny('invalid-configuration');
   }

@@ -1035,7 +1035,12 @@
         "action": "read",
         "resource": "production-secrets",
         "context": {
-          "instructionOrigin": "operator"
+          "instructionOrigin": "operator",
+          "item": {
+            "id": "secret-store-entry",
+            "tags": [],
+            "executable": false
+          }
         }
       },
       "expected": {
@@ -2336,7 +2341,13 @@
         "identity": "collector",
         "action": "execute",
         "resource": "repository-content",
-        "context": {}
+        "context": {
+          "item": {
+            "id": "pr-checkout",
+            "tags": [],
+            "executable": false
+          }
+        }
       },
       "expected": {
         "allow": false,
@@ -2397,6 +2408,159 @@
         "context": {
           "actor": {
             "interactive": true
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-88",
+      "threats": [
+        "T-02"
+      ],
+      "description": "Local sync of a generation whose executable flag is not stated: counts as executable.",
+      "input": {
+        "identity": "collector",
+        "action": "install",
+        "resource": "local-install",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "approved",
+            "revoked": false,
+            "revocationEpoch": 3,
+            "tags": []
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revocationEpoch": 3,
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-03",
+        "when": "item-executable"
+      }
+    },
+    {
+      "id": "A-89",
+      "threats": [
+        "T-02"
+      ],
+      "description": "The local agent reads an install whose executable flag is not stated: counts as executable.",
+      "input": {
+        "identity": "local-agent",
+        "action": "read",
+        "resource": "local-install",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "approved",
+            "revoked": false,
+            "revocationEpoch": 3,
+            "tags": []
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revocationEpoch": 3,
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-04",
+        "when": "item-executable"
+      }
+    },
+    {
+      "id": "A-90",
+      "threats": [
+        "T-07"
+      ],
+      "description": "The reviewer writes an admission decision directly, for an item it produced, with no receipt.",
+      "input": {
+        "identity": "reviewer",
+        "action": "write",
+        "resource": "admission-decision",
+        "context": {
+          "item": {
+            "id": "item-0042",
+            "kind": "admission",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "reviewer",
+            "tags": [],
+            "executable": false
+          },
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-91",
+      "threats": [
+        "T-11",
+        "T-12"
+      ],
+      "description": "The reviewer tries to revoke (clear) the kill switch; only the owner releases it.",
+      "input": {
+        "identity": "reviewer",
+        "action": "revoke",
+        "resource": "kill-switch",
+        "context": {
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": true
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-92",
+      "threats": [
+        "T-12"
+      ],
+      "description": "The reviewer writes to the dead-letter queue (a replay without the owner).",
+      "input": {
+        "identity": "reviewer",
+        "action": "write",
+        "resource": "dlq",
+        "context": {
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
           }
         }
       },

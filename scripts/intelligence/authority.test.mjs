@@ -242,10 +242,16 @@ test('lintMatrix never throws on junk', () => {
 // ---------------------------------------------------------------------------
 // Signed ingestion requests. Keys are generated here, at run time; nothing is committed.
 
-function keyring() {
-  const names = [...ingestion.registry.map((r) => r.keyId), ...ingestion.unregisteredKeys];
+/**
+ * Generates a key pair per registry entry. `patch` (from a case's registryPatch)
+ * adds registry entries, or lists one key id's public key as another's.
+ */
+function keyring(patch = {}) {
+  const registry = [...ingestion.registry, ...(patch.add ?? [])];
+  const names = [...registry.map((r) => r.keyId), ...ingestion.unregisteredKeys];
   const pairs = Object.fromEntries(names.map((n) => [n, generateKeyPairSync('ed25519')]));
-  const publicKeys = ingestion.registry.map((r) => ({ keyId: r.keyId, identity: r.identity, algorithm: 'Ed25519', publicKey: encodePublicKey(pairs[r.keyId].publicKey), status: r.status }));
+  const share = patch.sharePublicKey;
+  const publicKeys = registry.map((r) => ({ keyId: r.keyId, identity: r.identity, algorithm: 'Ed25519', publicKey: encodePublicKey(pairs[share?.keyId === r.keyId ? share.from : r.keyId].publicKey), status: r.status }));
   return { pairs, publicKeys };
 }
 
@@ -288,9 +294,10 @@ test('ingestion fixtures are well formed', () => {
 });
 
 test('ingestion fixtures: every case gives its expected decision', () => {
-  const { pairs, publicKeys } = keyring();
+  const base = keyring();
   const now = ingestion.now;
   for (const c of ingestion.cases) {
+    const { pairs, publicKeys } = c.registryPatch ? keyring(c.registryPatch) : base;
     const request = buildCase(c, pairs, now);
     const calls = [];
     const store = nonceStore(c.nonceSeen ?? 'unseen');
@@ -328,6 +335,10 @@ test('ingestion: invalid configuration is refused with 500', () => {
   assert.deepEqual(verifyIngestionRequest({ ...base, publicKeys: undefined }), cfg);
   assert.deepEqual(verifyIngestionRequest({ ...base, publicKeys: [...publicKeys, publicKeys[0]] }), cfg, 'duplicate key id');
   assert.deepEqual(verifyIngestionRequest({ ...base, publicKeys: publicKeys.map((k) => ({ ...k, privateKey: 'x' })) }), cfg, 'unknown field');
+  for (const [i, j] of [[0, 1], [0, 2], [2, 3]]) {
+    // The same public key under two key ids: same identity (active and revoked), or two identities.
+    assert.deepEqual(verifyIngestionRequest({ ...base, publicKeys: publicKeys.map((k, n) => (n === j ? { ...k, publicKey: publicKeys[i].publicKey } : k)) }), cfg, `public key of ${publicKeys[i].keyId} reused by ${publicKeys[j].keyId}`);
+  }
   const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   const alias = (k) => k.slice(0, -1) + B64[B64.indexOf(k.at(-1)) ^ 1]; // same 32 bytes, unused low bit set
   assert.deepEqual(verifyIngestionRequest({ ...base, publicKeys: publicKeys.map((k, i) => (i ? k : { ...k, publicKey: alias(k.publicKey) })) }), cfg, 'non-canonical key encoding');

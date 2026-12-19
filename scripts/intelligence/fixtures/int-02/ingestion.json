@@ -606,6 +606,96 @@
         "reason": "malformed-request",
         "status": 400
       }
+    },
+    {
+      "id": "N-33",
+      "threats": [
+        "T-08",
+        "T-07"
+      ],
+      "description": "The registry lists the collector public key also under reviewer-k1; the collector private key signs an admission as reviewer-k1. One key pair would act as two identities.",
+      "registryPatch": {
+        "sharePublicKey": {
+          "keyId": "reviewer-k1",
+          "from": "collector-k1"
+        }
+      },
+      "sign": {
+        "key": "collector-k1",
+        "keyId": "reviewer-k1",
+        "path": "/v1/batches/admission",
+        "body": "{\"kind\":\"test-events\",\"records\":[{\"assertion\":\"fixture.example\",\"outcome\":\"pass\"}]}",
+        "timestampOffset": 0,
+        "nonce": "fixture-nonce-00000033-aaaaaaaa"
+      },
+      "expected": {
+        "allow": false,
+        "reason": "invalid-configuration",
+        "status": 500
+      }
+    },
+    {
+      "id": "N-34",
+      "threats": [
+        "T-08"
+      ],
+      "description": "The registry has three active collector keys; at most two are allowed, during rotation.",
+      "registryPatch": {
+        "add": [
+          {
+            "keyId": "collector-k2",
+            "identity": "collector",
+            "status": "active"
+          },
+          {
+            "keyId": "collector-k3",
+            "identity": "collector",
+            "status": "active"
+          }
+        ]
+      },
+      "sign": {
+        "key": "collector-k1",
+        "path": "/v1/batches/test-events",
+        "body": "{\"kind\":\"test-events\",\"records\":[{\"assertion\":\"fixture.example\",\"outcome\":\"pass\"}]}",
+        "timestampOffset": 0,
+        "nonce": "fixture-nonce-00000034-aaaaaaaa"
+      },
+      "expected": {
+        "allow": false,
+        "reason": "invalid-configuration",
+        "status": 500
+      }
+    },
+    {
+      "id": "N-35",
+      "threats": [
+        "T-08"
+      ],
+      "description": "During rotation the collector has two active keys; the new key is accepted.",
+      "registryPatch": {
+        "add": [
+          {
+            "keyId": "collector-k2",
+            "identity": "collector",
+            "status": "active"
+          }
+        ]
+      },
+      "sign": {
+        "key": "collector-k2",
+        "path": "/v1/batches/test-events",
+        "body": "{\"kind\":\"test-events\",\"records\":[{\"assertion\":\"fixture.example\",\"outcome\":\"pass\"}]}",
+        "timestampOffset": 0,
+        "nonce": "fixture-nonce-00000035-aaaaaaaa"
+      },
+      "expected": {
+        "allow": true,
+        "reason": "accepted",
+        "status": 202,
+        "identity": "collector",
+        "kind": "test-events"
+      }
     }
   ]
 }
