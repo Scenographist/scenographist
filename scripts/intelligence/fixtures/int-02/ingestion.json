@@ -696,6 +696,48 @@
         "identity": "collector",
         "kind": "test-events"
       }
+    },
+    {
+      "id": "N-36",
+      "threats": [
+        "T-08",
+        "T-11"
+      ],
+      "description": "The reviewer posts a signed kill-switch request (engage only).",
+      "sign": {
+        "key": "reviewer-k1",
+        "path": "/v1/batches/kill-switch",
+        "body": "{\"schema\":\"sceno.intelligence.kill-switch/v1\",\"action\":\"engage\",\"reasonCode\":\"unexpected-traffic\",\"requestedAt\":\"2027-01-15T08:00:00Z\",\"requester\":{\"role\":\"reviewer\",\"principal\":\"reviewer-k1\"}}",
+        "timestampOffset": 0,
+        "nonce": "fixture-nonce-00000036-aaaaaaaa"
+      },
+      "expected": {
+        "allow": true,
+        "reason": "accepted",
+        "status": 202,
+        "identity": "reviewer",
+        "kind": "kill-switch"
+      }
+    },
+    {
+      "id": "N-37",
+      "threats": [
+        "T-08",
+        "T-11"
+      ],
+      "description": "Wrong scope: the collector posts a kill-switch request; only the reviewer may.",
+      "sign": {
+        "key": "collector-k1",
+        "path": "/v1/batches/kill-switch",
+        "body": "{\"schema\":\"sceno.intelligence.kill-switch/v1\",\"action\":\"engage\",\"reasonCode\":\"unexpected-traffic\",\"requestedAt\":\"2027-01-15T08:00:00Z\",\"requester\":{\"role\":\"collector\",\"principal\":\"collector-k1\"}}",
+        "timestampOffset": 0,
+        "nonce": "fixture-nonce-00000037-aaaaaaaa"
+      },
+      "expected": {
+        "allow": false,
+        "reason": "wrong-scope",
+        "status": 403
+      }
     }
   ]
 }

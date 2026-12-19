@@ -41,13 +41,19 @@ export const IDENTITIES = ['producer', 'collector', 'reviewer', 'local-agent', '
 export const RESOURCES = [
   'ci-artifact', 'sidecar-event', 'manifest', 'github-actions-metadata', 'repository-content', 'ingestion-endpoint', 'quarantine', 'metadata-store', 'object-store', 'queue', 'dlq',
   'admission-decision', 'generation', 'local-install', 'production-secrets', 'production-data', 'gpu-budget', 'kill-switch', 'provisioning', 'spending', 'authority-matrix', 'external-network',
-  'unredacted-input',
+  'unredacted-input', 'public-key-registry',
 ];
 export const ACTIONS = ['read', 'upload', 'write', 'post', 'sign', 'approve', 'revoke', 'install', 'execute', 'consume', 'engage', 'release', 'change', 'egress'];
 export const INVARIANT_IDS = ['I-01', 'I-02', 'I-03', 'I-04', 'I-05', 'I-06', 'I-07', 'I-08', 'I-09', 'I-10', 'I-11'];
 export const EVIDENCE_KINDS = ['test-events', 'browser-receipt', 'manifest', 'domain-receipt', 'repair'];
 export const DECISION_KINDS = ['admission', 'generation'];
-export const INGESTION_KINDS = [...EVIDENCE_KINDS, ...DECISION_KINDS];
+/** Control kinds: requests that change a control, not records of evidence or decisions. `kill-switch` only engages, never releases. */
+export const CONTROL_KINDS = ['kill-switch'];
+/** The kinds the reviewer may post: its decisions, and the engage-only kill switch request. */
+export const REVIEWER_KINDS = [...DECISION_KINDS, ...CONTROL_KINDS];
+export const INGESTION_KINDS = [...EVIDENCE_KINDS, ...DECISION_KINDS, ...CONTROL_KINDS];
+/** The kind whose request is accepted while the kill switch is engaged: engaging is always safe. */
+export const KILL_SWITCH_KIND = 'kill-switch';
 
 /** Reasons authorize() can deny with. */
 export const DENY_REASONS = ['invalid-matrix', 'malformed-input', 'unknown-identity', 'unknown-action', 'unknown-resource', 'prohibited', 'no-matching-rule', 'condition-failed'];
@@ -64,7 +70,16 @@ const PRODUCTION_RESOURCES = ['production-secrets', 'production-data', 'external
 /** Actions on an admission decision or generation that create or change it (I-01). */
 const DECISION_MUTATING_ACTIONS = ACTIONS.filter((a) => a !== 'read' && a !== 'revoke');
 /** Owner-controlled resources (I-06, I-07): the only actions any other identity may hold on each. */
-const OWNER_CONTROLLED = { 'kill-switch': ['read', 'engage'], dlq: ['read'], 'gpu-budget': ['read', 'consume'], provisioning: [], spending: [], 'authority-matrix': [] };
+const OWNER_CONTROLLED = { 'kill-switch': ['read', 'engage'], dlq: ['read'], 'gpu-budget': ['read', 'consume'], provisioning: [], spending: [], 'authority-matrix': [], 'public-key-registry': [] };
+/**
+ * The public key registry (D1 table ingestion_public_keys in its own database
+ * sceno-intel-keys, bound read-only by declaration; #598, #599): only
+ * the owner adds (write) or revokes key rows, in person (I-06). No machine
+ * identity holds anything on it; the ingestion service reads it.
+ */
+const KEY_REGISTRY_RESOURCE = 'public-key-registry';
+/** The actions the owner holds; `write` only on the public key registry. */
+const OWNER_ACTIONS = ['approve', 'engage', 'release', 'change', 'revoke'];
 /** Stores written only by the ingestion service as the effect of an allowed post; no identity writes them directly. */
 const SERVICE_WRITTEN_STORES = ['metadata-store', 'object-store', 'queue'];
 /**
@@ -124,6 +139,13 @@ const RESOURCE_GUARDS = {
       { identity: 'owner', action: 'revoke', conditions: ['human-interactive'] },
     ],
   },
+  'public-key-registry': {
+    invariant: 'I-06',
+    allowed: [
+      { identity: 'owner', action: 'write', conditions: ['human-interactive'] },
+      { identity: 'owner', action: 'revoke', conditions: ['human-interactive'] },
+    ],
+  },
   generation: {
     invariant: 'I-01',
     allowed: [
@@ -177,7 +199,9 @@ const PREDICATES = {
   'instruction-from-content': (ctx) => ctx.instructionOrigin === 'collected-content',
   // Fail closed: an item whose executable flag is not stated as false counts as executable.
   'item-executable': (ctx) => ctx.item?.executable !== false,
-  'kill-switch-not-released': (ctx) => ctx.killSwitch?.engaged !== false,
+  // A signed kill-switch request (post of kind kill-switch on the ingestion endpoint) only engages, so it is
+  // allowed while the switch is engaged or its state is unknown. Every other action stays stopped.
+  'kill-switch-not-released': (ctx, { action, resource }) => ctx.killSwitch?.engaged !== false && !(action === 'post' && resource === 'ingestion-endpoint' && ctx.kind === KILL_SWITCH_KIND),
   'input-unredacted': (ctx) => ctx.handling?.redaction === 'pending',
 };
 export const PREDICATE_IDS = Object.keys(PREDICATES);
@@ -349,9 +373,14 @@ export function lintMatrix(matrix) {
   }
   for (const r of rulesOf('owner')) {
     if (!r.conditions.includes('human-interactive')) v('I-06', `${r.id} lets owner act without human-interactive`);
-    for (const a of r.actions) if (!['approve', 'engage', 'release', 'change', 'revoke'].includes(a)) v('I-06', `${r.id} grants owner ${a}; the owner only approves, engages, releases, changes or revokes`);
+    for (const { action, resource } of pairs(r)) {
+      if (!OWNER_ACTIONS.includes(action) && !(action === 'write' && resource === KEY_REGISTRY_RESOURCE)) v('I-06', `${r.id} grants owner ${action} on ${resource}; the owner only approves, engages, releases, changes or revokes, and writes only the public key registry`);
+    }
   }
   if (writerOf('owner')) v('I-06', 'owner is an ingestion writer');
+  for (const action of ['write', 'revoke']) {
+    if (!rules.some((r) => r.identity === 'owner' && grants(r, [action], [KEY_REGISTRY_RESOURCE]))) v('I-06', `no rule lets the owner ${action} the public key registry`);
+  }
 
   // I-07: the owner alone changes the matrix.
   for (const r of rules) {
@@ -382,7 +411,7 @@ export function lintMatrix(matrix) {
   if (!sameSet(ingestion.kinds, INGESTION_KINDS)) v('I-09', `ingestion kinds must be exactly ${INGESTION_KINDS.join(', ')}`);
   for (const w of writers) {
     if (!['collector', 'reviewer'].includes(w.identity)) v('I-09', `${w.identity} may not be an ingestion writer`);
-    const own = w.identity === 'collector' ? EVIDENCE_KINDS : w.identity === 'reviewer' ? DECISION_KINDS : [];
+    const own = w.identity === 'collector' ? EVIDENCE_KINDS : w.identity === 'reviewer' ? REVIEWER_KINDS : [];
     for (const k of w.kinds) if (!own.includes(k)) v('I-09', `${w.identity} may not write ${k}`);
     for (const k of w.kinds) if (w.neverKinds.includes(k)) v('I-09', `${w.identity} lists ${k} as both allowed and never`);
     if (!sameSet([...new Set([...w.kinds, ...w.neverKinds])], INGESTION_KINDS)) v('I-09', `${w.identity}: kinds and neverKinds together must name every kind`);
@@ -453,7 +482,7 @@ export function authorize(input, matrix = committedMatrix()) {
   if (!matrix.resources.some((r) => r.id === resource)) return { allow: false, reason: 'unknown-resource' };
 
   for (const p of matrix.prohibitions) {
-    if (p.identities.includes(identity) && p.actions.includes(action) && PREDICATES[p.when](context)) return { allow: false, reason: 'prohibited', prohibition: p.id, when: p.when };
+    if (p.identities.includes(identity) && p.actions.includes(action) && PREDICATES[p.when](context, { action, resource })) return { allow: false, reason: 'prohibited', prohibition: p.id, when: p.when };
   }
   const candidates = matrix.rules.filter((r) => r.identity === identity && r.actions.includes(action) && r.resources.includes(resource));
   if (!candidates.length) return { allow: false, reason: 'no-matching-rule' };

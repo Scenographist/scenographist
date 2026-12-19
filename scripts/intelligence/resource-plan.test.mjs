@@ -12,8 +12,8 @@ import { fileURLToPath } from 'node:url';
 import { committedMatrix } from './authority.mjs';
 import { checkSchema, validate } from './json-schema.mjs';
 import {
-  ERROR_CODES, EXAMPLE_PATH, FINDING_CODES, MATRIX_PATH, MAX_RETRIES, PLAN_CONTRACT, PLAN_PATH, PLAN_SCHEMA_ID, PLAN_SCHEMA_PATH, PRICE_SOURCE_DIR, PRODUCTION_SOURCES,
-  checkCommittedPlan, checkPlan, checkPlanInTree, expectedExamplePairs, findWranglerConfigs, isBoundedCron, isRepositoryPath, isSafePlaceholder, isUtcTime,
+  DAILY_CRON_INTERVAL_DAYS, ERROR_CODES, EXAMPLE_PATH, FINDING_CODES, MATRIX_PATH, MAX_DLQ_RETENTION_DAYS, MAX_KEY_CACHE_SECONDS, MAX_RETRIES, OWNER_ALERT_PLACEHOLDER, PLAN_CONTRACT, PLAN_PATH, PLAN_SCHEMA_ID, PLAN_SCHEMA_PATH, PRICE_SOURCE_DIR, PRODUCTION_SOURCES,
+  checkCommittedPlan, checkPlan, checkPlanInTree, expectedExamplePairs, findWranglerConfigs, isBoundedCron, isDailyCron, isRepositoryPath, isSafePlaceholder, isUtcTime,
   ResourcePlanError, readDotenvKeys, readEnvInterface, readProductionSources, readWranglerEntries, readWranglerPairs, run,
 } from './resource-plan.mjs';
 
@@ -111,7 +111,7 @@ test('the committed plan provisions nothing: every step is not-approved, the cei
   const { costs } = checkCommittedPlan(root);
   assert.deepEqual(costs, {
     currency: 'USD', ceiling: 0, estimatedTotal: 0, estimatedResources: [],
-    unknownResources: ['access', 'd1-metadata', 'dlq-processing', 'queue-processing', 'r2-objects', 'r2-quarantine', 'worker'],
+    unknownResources: ['access', 'd1-keys', 'd1-metadata', 'dlq-processing', 'owner-alert', 'queue-processing', 'r2-objects', 'r2-quarantine', 'worker'],
   });
   // No price is invented: every line is unknown, and every assumption is labelled as one.
   for (const line of plan.budget.lines) {
@@ -120,6 +120,38 @@ test('the committed plan provisions nothing: every step is not-approved, the cei
   }
   assert.equal(plan.killSwitch.initialState, 'engaged');
   assert.deepEqual(plan.killSwitch.release, ['owner']);
+});
+
+test('the public key registry, the kill switch request, the dead-letter retention and the owner alert are declared as the owner decided', () => {
+  // Public key registry: a D1 table in the planned metadata database, written by the owner alone, cached at most 60 s.
+  assert.deepEqual({ ...plan.publicKeyRegistry, purpose: undefined }, {
+    database: 'd1-keys', table: 'ingestion_public_keys', rowSchema: 'schemas/intelligence/ingestion-public-keys.schema.json',
+    authorityResource: 'public-key-registry', writers: ['owner'], maxCacheSeconds: 60, owningIssue: 599, purpose: undefined,
+  });
+  assert.equal(MAX_KEY_CACHE_SECONDS, 60);
+  // Its own database, bound only read-only (SELECT only, tested by #599); the metadata database is bound read-write and holds no key.
+  const keysDb = plan.databases.find((d) => d.id === plan.publicKeyRegistry.database);
+  assert.deepEqual([keysDb.name, keysDb.binding, keysDb.bindingUse, keysDb.bindingEnforcement.allowedStatements, keysDb.bindingEnforcement.enforcedBy, keysDb.authorityResource], ['sceno-intel-keys', 'INTEL_KEYS', 'read-only', 'select', 599, 'public-key-registry']);
+  assert.deepEqual(plan.databases.filter((d) => d.bindingUse === 'read-write').map((d) => d.id), ['d1-metadata']);
+  assert.doesNotMatch(plan.databases.find((d) => d.id === 'd1-metadata').purpose, /ingestion_public_keys|public key registry/);
+  assert.equal(matrix.ingestion.authentication.keyManagement.maxRegistryCacheSeconds, plan.publicKeyRegistry.maxCacheSeconds);
+  for (const action of ['write', 'revoke']) assert.deepEqual(matrix.rules.filter((r) => r.actions.includes(action) && r.resources.includes('public-key-registry')).map((r) => r.identity), ['owner'], action);
+  assert.doesNotMatch(JSON.stringify(plan), /at once|immediately/, 'revocation takes effect within the cache bound, not at once');
+  // Kill switch: the reviewer engages with the signed kill-switch kind, which only the reviewer may post.
+  assert.equal(plan.killSwitch.engageRequestKind, 'kill-switch');
+  assert.ok(matrix.ingestion.kinds.includes('kill-switch'));
+  assert.deepEqual(matrix.ingestion.writers.filter((w) => w.kinds.includes('kill-switch')).map((w) => w.identity), ['reviewer']);
+  assert.match(plan.killSwitch.mechanism, /after verifyIngestionRequest allows it and before any write/);
+  // Dead-letter queue: no consumer, owner-approved replay, 14 days' retention, a metrics-only binding and a daily status row.
+  const [dlq] = plan.deadLetterQueues;
+  assert.deepEqual([dlq.consumer, dlq.replay, dlq.messageRetentionDays, dlq.retentionSetAt], ['none', 'owner-approval', MAX_DLQ_RETENTION_DAYS, 'provisioning']);
+  assert.deepEqual([dlq.metricsBinding.binding, dlq.metricsBinding.use, dlq.metricsBinding.sendCalls, dlq.metricsBinding.enforcedBy], ['INTEL_DLQ_METRICS', 'metrics-only', 'forbidden', 601]);
+  assert.deepEqual([dlq.monitoring.cron, dlq.monitoring.statusTable, dlq.monitoring.expiryWarningDays, dlq.monitoring.alert], ['23 3 * * *', 'dlq_status', 10, 'owner-alert']);
+  // Owner alert: a placeholder address for good, codes and counts only, and its own not-approved provision step.
+  assert.equal(plan.ownerAlert.destinationAddress, OWNER_ALERT_PLACEHOLDER);
+  assert.equal(plan.ownerAlert.content, 'codes-and-counts');
+  assert.deepEqual(plan.approvals.steps.find((s) => s.id === 'provision-owner-alert'), { id: 'provision-owner-alert', action: 'provision', resources: ['owner-alert'], status: 'not-approved', approval: null });
+  assert.doesNotMatch(JSON.stringify(plan) + exampleSource, /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/, 'no email address in the plan or the example');
 });
 
 test('the plan uses the identities and kill-switch resources of the INT-02 authority matrix', () => {
@@ -333,6 +365,12 @@ test('findings are deterministic: same input, same bytes, sorted by code and pat
   assert.deepEqual(keys, [...keys].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0)));
 });
 
+test('daily cron: a fixed minute and hour, then * * *, read conservatively', () => {
+  for (const ok of ['23 3 * * *', '0 0 * * *', '59 23 * * *']) assert.equal(isDailyCron(ok), true, ok);
+  for (const bad of ['41 4 * * 0', '7 * * * *', '7 3 1 * *', '7 3 * 1 *', '7 3,15 * * *', '7 3-4 * * *', '7 */2 * * *', '60 3 * * *', '7 24 * * *', '7 3 * * 1-5', '@daily', '7  3 * * *', 5, null]) assert.equal(isDailyCron(bad), false, String(bad));
+  assert.equal(DAILY_CRON_INTERVAL_DAYS, 1);
+});
+
 test('cron bounds: a fixed minute, at most hourly', () => {
   for (const ok of ['23 3 * * *', '41 4 * * 0', '0 * * * *', '5 6 1,15 * *']) assert.equal(isBoundedCron(ok), true, ok);
   // Field values must exist and the day must exist in a listed month.
@@ -352,7 +390,10 @@ test('the example file matches the plan exactly and holds only placeholders', ()
   assert.equal(pairs.find((p) => p.key === 'workers_dev').value, false);
   assert.ok(!existsSync(join(root, plan.worker.main)), 'the example points at an entry file that does not exist yet (#599), so it cannot build');
   assert.ok(expectedExamplePairs(plan).includes('[queues.consumers] dead_letter_queue="sceno-intel-processing-dlq", max_batch_size=10, max_batch_timeout=5, max_retries=3, queue="sceno-intel-processing"'));
-  assert.deepEqual(readWranglerEntries(exampleSource, EXAMPLE_PATH).map((e) => e.table), ['', 'triggers', 'd1_databases', 'r2_buckets', 'r2_buckets', 'queues.producers', 'queues.consumers']);
+  assert.ok(expectedExamplePairs(plan).includes('[queues.producers] binding="INTEL_DLQ_METRICS", queue="sceno-intel-processing-dlq"'));
+  assert.ok(expectedExamplePairs(plan).includes(`[send_email] destination_address=${JSON.stringify(OWNER_ALERT_PLACEHOLDER)}, name="INTEL_OWNER_ALERT"`));
+  assert.equal(pairs.find((p) => p.key === 'destination_address').value, OWNER_ALERT_PLACEHOLDER);
+  assert.deepEqual(readWranglerEntries(exampleSource, EXAMPLE_PATH).map((e) => e.table), ['', 'triggers', 'd1_databases', 'd1_databases', 'r2_buckets', 'r2_buckets', 'queues.producers', 'queues.producers', 'queues.consumers', 'send_email']);
   assert.deepEqual(checkPlan(plan, { production, matrix, exampleSource, exists }).findings, []);
 });
 

@@ -119,6 +119,137 @@
       ],
       "find": "routes = []\n\n[triggers]\ncrons = [\"23 3 * * *\", \"41 4 * * 0\"]",
       "with": "routes = []\ncrons = [\"23 3 * * *\", \"41 4 * * 0\"]"
+    },
+    {
+      "id": "E-14",
+      "description": "The owner's real-looking alert address is written into the example.",
+      "expect": [
+        "example-config-drift",
+        "placeholder-real-looking"
+      ],
+      "find": "destination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"",
+      "with": "destination_address = \"owner@example.com\""
+    },
+    {
+      "id": "E-15",
+      "description": "The dead-letter metrics binding is missing from the example.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "[[queues.producers]]\nbinding = \"INTEL_DLQ_METRICS\"\nqueue = \"sceno-intel-processing-dlq\"\n",
+      "with": ""
+    },
+    {
+      "id": "E-16",
+      "description": "The metrics binding points at the processing queue, so it could send work.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "binding = \"INTEL_DLQ_METRICS\"\nqueue = \"sceno-intel-processing-dlq\"",
+      "with": "binding = \"INTEL_DLQ_METRICS\"\nqueue = \"sceno-intel-processing\""
+    },
+    {
+      "id": "E-17",
+      "description": "A second send_email binding with no destination restriction.",
+      "expect": [
+        "example-config-drift",
+        "owner-alert-invalid"
+      ],
+      "find": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"",
+      "with": "[[send_email]]\nname = \"INTEL_ANY_RECIPIENT\"\n\n[[send_email]]\nname = \"INTEL_OWNER_ALERT\""
+    },
+    {
+      "id": "E-18",
+      "description": "An address hidden in an inline table under migrations_dir in the send_email entry.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"",
+      "with": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"\nmigrations_dir = { destination_address = \"owner@example.com\" }"
+    },
+    {
+      "id": "E-19",
+      "description": "An address hidden in an inline table inside compatibility_flags in the send_email entry.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"",
+      "with": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"\ncompatibility_flags = [{ destination_address = \"owner@example.com\" }]"
+    },
+    {
+      "id": "E-20",
+      "description": "The owner alert may send to a list of other addresses.",
+      "expect": [
+        "example-config-drift",
+        "owner-alert-invalid"
+      ],
+      "find": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"",
+      "with": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"\nallowed_destination_addresses = [\"someone@example.com\"]"
+    },
+    {
+      "id": "E-21",
+      "description": "The owner alert has no destination_address, so it may send to any verified address.",
+      "expect": [
+        "example-config-drift",
+        "owner-alert-invalid"
+      ],
+      "find": "\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"",
+      "with": ""
+    },
+    {
+      "id": "E-22",
+      "description": "compatibility_date in the send_email entry, where wrangler does not read it.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"",
+      "with": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"\ncompatibility_date = \"2026-08-01\""
+    },
+    {
+      "id": "E-23",
+      "description": "migrations_dir at the top level, outside a D1 entry.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "preview_urls = false\n",
+      "with": "preview_urls = false\nmigrations_dir = \"intelligence-worker/migrations\"\n"
+    },
+    {
+      "id": "E-24",
+      "description": "compatibility_date is not a real date.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "compatibility_date = \"2026-08-01\"",
+      "with": "compatibility_date = \"2026-02-30\""
+    },
+    {
+      "id": "E-25",
+      "description": "compatibility_flags carries something other than flag names.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "compatibility_date = \"2026-08-01\"",
+      "with": "compatibility_date = \"2026-08-01\"\ncompatibility_flags = [\"nodejs_compat\", \"owner@example.com\"]"
+    },
+    {
+      "id": "E-26",
+      "description": "migrations_dir leaves the repository.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "migrations_dir = \"intelligence-worker/migrations\"",
+      "with": "migrations_dir = \"../outside/migrations\""
+    },
+    {
+      "id": "E-27",
+      "description": "Allowed sender addresses on the owner alert.",
+      "expect": [
+        "example-config-drift",
+        "owner-alert-invalid"
+      ],
+      "find": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"",
+      "with": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"\nallowed_sender_addresses = [\"alerts@example.com\"]"
     }
   ]
 }

@@ -70,7 +70,7 @@ Context fields (all optional; a rule that needs one fails without it):
 | `target.{root, path}` | `path-within-quarantine`. A path segment that ends with a dot (`.`, `..`, `...`, `name.`) is refused, because Windows strips trailing dots and the collector's OS is not fixed. |
 | `kind` | `kind-in-scope` |
 | `gpu.{requestedSeconds, usedSeconds}` | `within-gpu-budget` |
-| `killSwitch.engaged` | `kill-switch-released`, P-05. Missing counts as engaged. |
+| `killSwitch.engaged` | `kill-switch-released`, P-05. Missing counts as engaged. P-05 does not apply to a `post` on `ingestion-endpoint` with `kind: kill-switch`: that request only engages, so it is allowed while the switch is engaged (A-146, A-147); `kind` exempts nothing else (A-151, A-152). |
 | `instructionOrigin` | P-02: `collected-content` denies every action but `read`. |
 | `actor.interactive` | `human-interactive` |
 | `revocationEpoch` | `item-not-revoked`: the current epoch. |
@@ -84,12 +84,14 @@ I-11. Run it on any proposed matrix before use.
 
 The lint judges the sensitive resources by resource, not by verb. For
 `ingestion-endpoint`, `quarantine`, `local-install`, `admission-decision`,
-`generation` and `unredacted-input` (I-11: collector `read` in memory only) it holds a whitelist of (identity, action, required
+`generation`, `unredacted-input` (I-11: collector `read` in memory only) and
+`public-key-registry` (I-06: owner `write` and `revoke` with
+`human-interactive` only) it holds a whitelist of (identity, action, required
 conditions). A rule granting any other action on one of them, by any
 identity, fails the lint, so a new verb (`write` or `upload` instead of
 `post`) cannot bypass a check. `kill-switch`, `dlq`, `gpu-budget`,
-`provisioning`, `spending` and `authority-matrix` are checked the same way
-(I-06), and `metadata-store`, `object-store` and `queue` allow only `read`
+`provisioning`, `spending`, `authority-matrix` and `public-key-registry` are
+checked the same way (I-06), and `metadata-store`, `object-store` and `queue` allow only `read`
 (I-09).
 
 ## Ingestion interface for #599
@@ -101,13 +103,13 @@ This section is the contract. #599 implements it in the Worker; the collector
 
 `POST /v1/batches/<kind>`, where `<kind>` is one of `test-events`,
 `browser-receipt`, `manifest`, `domain-receipt`, `repair`, `admission`,
-`generation` (the record kinds of #583). The path is matched exactly: no
-query string, no trailing slash, no encoding.
+`generation`, `kill-switch` (the record kinds of #583). The path is matched
+exactly: no query string, no trailing slash, no encoding.
 
 | Identity | May post | Never posts |
 |---|---|---|
-| `collector` | `test-events`, `browser-receipt`, `manifest`, `domain-receipt`, `repair` | `admission`, `generation` |
-| `reviewer` | `admission`, `generation` | all evidence kinds |
+| `collector` | `test-events`, `browser-receipt`, `manifest`, `domain-receipt`, `repair` | `admission`, `generation`, `kill-switch` |
+| `reviewer` | `admission`, `generation`, `kill-switch` | all evidence kinds |
 | `producer`, `local-agent`, `owner` | nothing | everything |
 
 No CI job posts. CI jobs upload artifacts; the collector pulls them.
@@ -115,6 +117,33 @@ No CI job posts. CI jobs upload artifacts; the collector pulls them.
 The body is at most 1 048 576 bytes. After authentication, #599 must still
 validate every record in the body against the schema of `<kind>` (#583) and
 check that the records are of that kind.
+
+### The kill switch request
+
+`POST /v1/batches/kill-switch` is how the reviewer engages the kill switch
+(rule R-11). It is signed with `sceno-ed25519-v1` like every other kind and
+verified by the same `verifyIngestionRequest` (N-36; a collector key gets
+`wrong-scope`, N-37). The body is one
+`sceno.intelligence.kill-switch/v1` record
+(`schemas/intelligence/kill-switch.v1.schema.json`): `action` is always
+`engage`, `reasonCode` comes from a closed list, and there is no free text.
+No request of any kind can release the switch; the owner releases it after an
+interactive Access sign-in (R-15).
+
+The Worker (#599) handles the switch in this order:
+
+1. `verifyIngestionRequest` runs first, with no D1 read of the switch, so
+   unauthenticated traffic causes no switch read.
+2. A `kill-switch` request that is allowed is accepted whatever the switch
+   state: engaging an engaged switch changes nothing (idempotent) and is
+   always safe. The Worker then alerts the owner (`INTEL_OWNER_ALERT`, see
+   [resource-plan.md](resource-plan.md)).
+3. Every other allowed request reads the switch next, before anything is
+   written, and is refused while it is engaged. The nonce it carried is
+   already claimed, so the client re-signs once the switch is released.
+
+`authorize` agrees: P-05 exempts only a `post` of kind `kill-switch` on the
+ingestion endpoint, and `kind-in-scope` keeps that kind to the reviewer.
 
 ### Headers
 
@@ -151,7 +180,31 @@ whole signed request.
 An array of `{ keyId, identity, algorithm: "Ed25519", publicKey, status }`.
 `publicKey` is the base64url of the 32-byte raw key (the JWK `x`). `status`
 is `active` or `revoked`. A key id is never reused. The registry holds no
-private key; where it is stored in the Worker is #599's choice.
+private key.
+
+It is stored in the D1 table `ingestion_public_keys` of its own database,
+`sceno-intel-keys` (`publicKeyRegistry` in
+[resource-plan.json](resource-plan.json)), one row per key. The matrix
+resource is `public-key-registry`: only the owner adds (`write`) or revokes
+key rows (R-19, `human-interactive`). No machine identity holds a rule on it
+(A-138 to A-145), and the lint fails a matrix that grants one, or drops the
+owner's `write` or `revoke` (I-06, M-94 to M-100, M-103).
+
+What is enforced where: the matrix gives no machine identity a write rule on
+`public-key-registry` (lint I-06), which is policy. A D1 binding covers the
+whole database and cannot be made read-only, so the registry has a database
+of its own, `sceno-intel-keys`, bound by the Worker only as `INTEL_KEYS` and
+declared read-only: the Worker runs only `SELECT` through it, and #599 owns a
+static test that fails on any other statement through `INTEL_KEYS`. The
+Worker's read-write binding `INTEL_DB` reaches `sceno-intel-metadata` only,
+so a bug or an injection in the batch write path cannot touch keys. The
+residual risk is a Worker code bug that writes through `INTEL_KEYS`; #599's
+static test and code review cover it. The owner writes key rows
+interactively, in the D1 console after a dashboard sign-in.
+
+The ingestion Worker reads the
+table and may cache it per isolate for at most
+`keyManagement.maxRegistryCacheSeconds` (60) seconds.
 
 In a Worker:
 
@@ -219,16 +272,18 @@ the batch, #599 must still validate the body against the schema of `kind`.
 
 ### Rotation and revocation
 
-- Rotation: add the new key id as `active`; switch the client; set the old
-  key id to `revoked`. At most two active keys per identity, only during
+- Rotation: the owner adds the new key id as `active`; the client switches;
+  the owner sets the old key id to `revoked`. At most two active keys per identity, only during
   rotation. The verifier enforces the limit: a registry with more is
   `invalid-configuration` (N-34; two are accepted, N-35).
 - One key pair per key id. A public key listed under two key ids, of the
   same or different identities, is `invalid-configuration` (N-33), so one
   private key can never act as two identities.
-- Revocation: set `status: revoked`. It applies to the next request. Batches
-  already accepted under that key are not removed by this; #600 and #615
-  decide whether to re-review them.
+- Revocation: the owner sets `status: revoked` on the key row. Because the
+  Worker may cache the registry for up to 60 seconds, a revoked key is
+  refused within 60 seconds of the change, not at once. Batches already
+  accepted under that key are not removed by this; #600 and #615 decide
+  whether to re-review them.
 
 ## Failure handling
 

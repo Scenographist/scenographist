@@ -9,7 +9,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ADMISSION_TRANSITIONS, ERROR_CODES, FREE_TEXT_FIELDS, KINDS, REDACTION_MARKER, SCHEMA_IDS, SCHEMA_NAMES, SCHEMA_PATHS, UNITS,
+  ADMISSION_TRANSITIONS, CONTROL_KINDS, ERROR_CODES, FREE_TEXT_FIELDS, KINDS, REDACTION_MARKER, SCHEMA_IDS, SCHEMA_NAMES, SCHEMA_PATHS, UNITS,
   admissionId, assertValidRecord, assertionId, canonicalJson, kindOf, loadSchema, manifestDigest, recordDigest, repairId, unsignedDigest, validate, verifyManifest,
 } from './schemas.mjs';
 import { checkSchema } from './json-schema.mjs';
@@ -47,7 +47,9 @@ test('every schema is closed, enforceable by json-schema.mjs, and carries its id
     assert.equal(schema.$schema, 'https://json-schema.org/draft/2020-12/schema');
     assert.deepEqual(schema.properties.schema, { const: SCHEMA_NAMES[kind] });
     assert.equal(SCHEMA_NAMES[kind], `sceno.intelligence.${kind}/v1`);
-    assert.ok(schema.required.includes('schema') && schema.required.includes('repository') && schema.required.includes('testedSha'), kind);
+    // Records about a revision carry repository and testedSha; a control request (kill-switch) is about no revision.
+    if (CONTROL_KINDS.includes(kind)) assert.ok(schema.required.includes('schema') && !('repository' in schema.properties) && !('testedSha' in schema.properties), kind);
+    else assert.ok(schema.required.includes('schema') && schema.required.includes('repository') && schema.required.includes('testedSha'), kind);
     assert.deepEqual(schema.required, Object.keys(schema.properties), `${kind}: every top-level field is required`);
   }
 });
@@ -82,6 +84,13 @@ test('the tables mirror their sources: authority matrix, shard TEST_ID, e2e diag
   assert.deepEqual(admission.properties.subject.properties.kind.enum, collector, 'only evidence kinds are admitted');
   assert.equal(admission.$defs.principal.pattern, matrix.ingestion.authentication.keyIdPattern);
   assert.equal(admission.$defs.signature.properties.keyId.pattern, matrix.ingestion.authentication.keyIdPattern);
+  // The kill-switch request: roles are the matrix identities, the principal is a key id, and only the reviewer may send it.
+  const killSwitch = loadSchema('kill-switch');
+  assert.deepEqual(killSwitch.$defs.role.enum, roles, 'kill-switch roles are the matrix identities');
+  assert.equal(killSwitch.$defs.principal.pattern, matrix.ingestion.authentication.keyIdPattern);
+  assert.deepEqual(matrix.ingestion.writers.filter((w) => w.kinds.includes('kill-switch')).map((w) => w.identity), ['reviewer'], 'only the reviewer posts kill-switch');
+  assert.deepEqual(killSwitch.properties.action, { const: 'engage' }, 'a kill-switch request only engages');
+  assert.deepEqual([...CONTROL_KINDS], ['kill-switch']);
 
   const browser = loadSchema('browser-receipt');
   assert.equal(browser.$defs.testId.pattern, TEST_ID.source);
