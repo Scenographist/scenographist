@@ -1,0 +1,518 @@
+{
+  "version": 1,
+  "units": "m",
+  "journeys": {
+    "routes": [
+      {
+        "id": "route-0",
+        "lengthM": 18,
+        "waypoints": [
+          {
+            "index": 0,
+            "position": {
+              "x": -9,
+              "z": 0
+            },
+            "chainageM": 0
+          },
+          {
+            "index": 1,
+            "position": {
+              "x": 9,
+              "z": 0
+            },
+            "chainageM": 18
+          }
+        ],
+        "startZoneIds": [],
+        "endZoneIds": [],
+        "visits": [
+          {
+            "zoneId": "zone-0",
+            "startM": 1,
+            "endM": 9,
+            "location": "inside"
+          },
+          {
+            "zoneId": "zone-1",
+            "startM": 7,
+            "endM": 15,
+            "location": "inside"
+          }
+        ],
+        "poiConnections": [
+          {
+            "pointId": "entry",
+            "kind": "arrival",
+            "startDistanceM": 0,
+            "endDistanceM": 18
+          },
+          {
+            "pointId": "exit",
+            "kind": "exit",
+            "startDistanceM": 18,
+            "endDistanceM": 0
+          }
+        ],
+        "conflicts": []
+      },
+      {
+        "id": "route-1",
+        "lengthM": 18,
+        "waypoints": [
+          {
+            "index": 0,
+            "position": {
+              "x": 0,
+              "z": -9
+            },
+            "chainageM": 0
+          },
+          {
+            "index": 1,
+            "position": {
+              "x": 0,
+              "z": 9
+            },
+            "chainageM": 18
+          }
+        ],
+        "startZoneIds": [],
+        "endZoneIds": [],
+        "visits": [
+          {
+            "zoneId": "zone-0",
+            "startM": 5,
+            "endM": 13,
+            "location": "boundary"
+          },
+          {
+            "zoneId": "zone-1",
+            "startM": 5,
+            "endM": 13,
+            "location": "inside"
+          }
+        ],
+        "poiConnections": [
+          {
+            "pointId": "entry",
+            "kind": "arrival",
+            "startDistanceM": 12.727922061357857,
+            "endDistanceM": 12.727922061357857
+          },
+          {
+            "pointId": "exit",
+            "kind": "exit",
+            "startDistanceM": 12.727922061357857,
+            "endDistanceM": 12.727922061357857
+          }
+        ],
+        "conflicts": [
+          {
+            "objectId": "screen",
+            "clearanceM": 0,
+            "corridorIntersects": true,
+            "centrelineIntersects": true,
+            "approximation": "yaw box",
+            "provenance": "visual only"
+          }
+        ]
+      }
+    ],
+    "intersections": [
+      {
+        "a": "route-0",
+        "b": "route-1",
+        "segmentA": 0,
+        "segmentB": 0,
+        "kind": "crossing",
+        "points": [
+          {
+            "x": 0,
+            "z": 0
+          }
+        ],
+        "chainageA": [
+          9,
+          9
+        ],
+        "chainageB": [
+          9,
+          9
+        ]
+      }
+    ],
+    "intersectionCount": 1,
+    "intersectionsTruncated": false,
+    "routePairs": [
+      {
+        "a": "route-0",
+        "b": "route-1",
+        "centrelineGapM": 0,
+        "halfWidthSumM": 2,
+        "corridorRelationship": "overlap"
+      }
+    ],
+    "routePairCount": 1,
+    "routePairsTruncated": false,
+    "notice": "Plan segment contacts and assumed-width corridors only. Contacts at shared route vertices may appear per segment; no time, pedestrian behavior, capacity, accessibility or fire-safety model."
+  },
+  "exhibition": {
+    "venue": [
+      {
+        "x": -10,
+        "z": -10
+      },
+      {
+        "x": 10,
+        "z": -10
+      },
+      {
+        "x": 10,
+        "z": 10
+      },
+      {
+        "x": -10,
+        "z": 10
+      }
+    ],
+    "stands": [
+      {
+        "id": "zone-0",
+        "widthM": 8,
+        "depthM": 8,
+        "areaM2": 64,
+        "perimeterM": 32,
+        "boundsType": "world-axis extents",
+        "insideVenueM2": 64,
+        "withinVenue": true,
+        "gridVertices": [
+          {
+            "index": 0,
+            "snapped": {
+              "x": -8,
+              "z": -4
+            },
+            "offsetM": 0
+          },
+          {
+            "index": 1,
+            "snapped": {
+              "x": 0,
+              "z": -4
+            },
+            "offsetM": 0
+          },
+          {
+            "index": 2,
+            "snapped": {
+              "x": 0,
+              "z": 4
+            },
+            "offsetM": 0
+          },
+          {
+            "index": 3,
+            "snapped": {
+              "x": -8,
+              "z": 4
+            },
+            "offsetM": 0
+          }
+        ]
+      },
+      {
+        "id": "zone-1",
+        "widthM": 8,
+        "depthM": 8,
+        "areaM2": 64,
+        "perimeterM": 32,
+        "boundsType": "world-axis extents",
+        "insideVenueM2": 64,
+        "withinVenue": true,
+        "gridVertices": [
+          {
+            "index": 0,
+            "snapped": {
+              "x": -2,
+              "z": -4
+            },
+            "offsetM": 0
+          },
+          {
+            "index": 1,
+            "snapped": {
+              "x": 6,
+              "z": -4
+            },
+            "offsetM": 0
+          },
+          {
+            "index": 2,
+            "snapped": {
+              "x": 6,
+              "z": 4
+            },
+            "offsetM": 0
+          },
+          {
+            "index": 3,
+            "snapped": {
+              "x": -2,
+              "z": 4
+            },
+            "offsetM": 0
+          }
+        ]
+      }
+    ],
+    "utilization": {
+      "venueAreaM2": 400,
+      "allocatedAreaM2": 112,
+      "unallocatedAreaM2": 288,
+      "fraction": 0.28,
+      "summedStandAreaM2": 128,
+      "method": "union of stand polygons clipped to venue"
+    },
+    "dwellAreas": [
+      {
+        "id": "zone-2",
+        "widthM": 3,
+        "depthM": 3,
+        "areaM2": 9,
+        "perimeterM": 12,
+        "boundsType": "world-axis extents"
+      }
+    ],
+    "relationships": [
+      {
+        "a": "zone-0",
+        "b": "zone-1",
+        "relationship": "overlap",
+        "overlapAreaM2": 16,
+        "sharedBoundaryM": 4,
+        "gapM": 0
+      },
+      {
+        "a": "zone-0",
+        "b": "zone-2",
+        "relationship": "separate",
+        "overlapAreaM2": 0,
+        "sharedBoundaryM": 0,
+        "gapM": 5.099019513592785
+      },
+      {
+        "a": "zone-1",
+        "b": "zone-2",
+        "relationship": "separate",
+        "overlapAreaM2": 0,
+        "sharedBoundaryM": 0,
+        "gapM": 1
+      }
+    ],
+    "relationshipCount": 3,
+    "relationshipsTruncated": false,
+    "equipment": [
+      {
+        "id": "e-graphic",
+        "objectId": "graphic",
+        "zoneId": "zone-0",
+        "withinVenue": true,
+        "withinAssignedZone": true,
+        "position": {
+          "x": -7,
+          "y": 1.2,
+          "z": -3
+        },
+        "visible": true,
+        "approximation": "yaw box",
+        "provenance": "exact"
+      },
+      {
+        "id": "e-screen",
+        "objectId": "screen",
+        "zoneId": "zone-1",
+        "withinVenue": true,
+        "withinAssignedZone": false,
+        "position": {
+          "x": -1,
+          "y": 1,
+          "z": -3
+        },
+        "visible": true,
+        "approximation": "yaw box",
+        "provenance": "visual only"
+      },
+      {
+        "id": "e-speaker",
+        "objectId": "speaker",
+        "zoneId": "zone-2",
+        "withinVenue": true,
+        "withinAssignedZone": true,
+        "position": {
+          "x": 6,
+          "y": 0.5,
+          "z": 6
+        },
+        "visible": true,
+        "approximation": "yaw box",
+        "provenance": "exact"
+      },
+      {
+        "id": "e-stand",
+        "objectId": "stand",
+        "zoneId": "zone-2",
+        "withinVenue": true,
+        "withinAssignedZone": true,
+        "position": {
+          "x": 6,
+          "y": 0.5,
+          "z": 6
+        },
+        "visible": true,
+        "approximation": "yaw box",
+        "provenance": "exact"
+      }
+    ],
+    "graphics": [
+      {
+        "id": "e-graphic",
+        "objectId": "graphic",
+        "name": "Arrival graphic",
+        "widthM": 2,
+        "heightM": 2.4,
+        "faceAreaM2": 4.8,
+        "provenance": "exact",
+        "measurement": "local bounding face"
+      }
+    ],
+    "routes": [
+      {
+        "id": "route-0",
+        "lengthM": 18,
+        "withinVenueM": 18,
+        "withinVenue": true,
+        "boundaryDistanceM": 1,
+        "assumedCorridorWithinVenue": true
+      },
+      {
+        "id": "route-1",
+        "lengthM": 18,
+        "withinVenueM": 18,
+        "withinVenue": true,
+        "boundaryDistanceM": 1,
+        "assumedCorridorWithinVenue": true
+      }
+    ],
+    "notice": "Nominal plan polygons and bounding footprints only; unallocated area is not certified circulation space. Dwell extents are not an inscribed usable rectangle or crowd capacity. Graphic faces are not print-ready artwork dimensions."
+  },
+  "av": {
+    "surface": {
+      "corners": [
+        {
+          "x": -2,
+          "y": 0.875,
+          "z": 0
+        },
+        {
+          "x": 2,
+          "y": 0.875,
+          "z": 0
+        },
+        {
+          "x": 2,
+          "y": 3.125,
+          "z": 0
+        },
+        {
+          "x": -2,
+          "y": 3.125,
+          "z": 0
+        }
+      ],
+      "normal": {
+        "x": 0,
+        "y": 0,
+        "z": 1
+      },
+      "areaM2": 9,
+      "aspectRatio": 1.7777777777777777,
+      "diagonalM": 4.589389937671455
+    },
+    "viewing": {
+      "distanceM": 8,
+      "normalDistanceM": 8,
+      "side": "front",
+      "incidenceDegrees": 0,
+      "horizontalSpanDegrees": 28.072486935852954,
+      "verticalSpanDegrees": 16.009457714585714,
+      "projectedPointOnSurface": true,
+      "notice": "Angular spans are orthogonal horizontal/vertical projections, not a solid angle, sightline/occlusion test or viewing-quality recommendation."
+    },
+    "projection": {
+      "distanceRangeM": {
+        "min": 4.8,
+        "max": 8
+      },
+      "normalDistanceM": 6,
+      "lensToCentreM": 6,
+      "onAxisLensPositions": {
+        "front": {
+          "min": {
+            "x": 0,
+            "y": 2,
+            "z": 4.8
+          },
+          "max": {
+            "x": 0,
+            "y": 2,
+            "z": 8
+          }
+        },
+        "back": {
+          "min": {
+            "x": 0,
+            "y": 2,
+            "z": -4.8
+          },
+          "max": {
+            "x": 0,
+            "y": 2,
+            "z": -8
+          }
+        }
+      },
+      "impliedOnAxisThrowRatio": 1.5,
+      "onAxis": true,
+      "side": "front",
+      "withinInputRatioRange": true,
+      "inputEvidence": {
+        "kind": "explicit-input",
+        "reference": "Synthetic analytic fixture; not equipment manufacturer specifications"
+      },
+      "notice": "Ideal flat on-axis distance/width geometry only. Manufacturer-labelled evidence is caller-supplied, not verified by this function. Lens offsets, optical zoom/focus, shift, keystone, distortion, mirrors, brightness and real model compatibility are unverified."
+    },
+    "led": {
+      "columns": 6,
+      "rows": 4,
+      "cabinetCount": 24,
+      "widthM": 3,
+      "heightM": 2,
+      "areaM2": 6,
+      "aspectRatio": 1.5,
+      "resolution": {
+        "width": 1536,
+        "height": 1024
+      },
+      "pixelPitchMm": {
+        "x": 1.953125,
+        "y": 1.953125
+      },
+      "inputEvidence": {
+        "kind": "explicit-input",
+        "reference": "Synthetic analytic fixture; not equipment manufacturer specifications"
+      },
+      "notice": "Rectangular coplanar cabinet tiling only; seams, curvature, processors, electrical demand, rigging and viewing-performance acceptance are not calculated."
+    }
+  }
+}

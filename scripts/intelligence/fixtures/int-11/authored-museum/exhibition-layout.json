@@ -1,0 +1,180 @@
+{
+  "version": 1,
+  "units": "m",
+  "grid": {
+    "origin": {
+      "x": 0,
+      "z": 0
+    },
+    "spacing": 1
+  },
+  "zones": [
+    {
+      "id": "zone-0",
+      "name": "Arrival stand",
+      "kind": "booth",
+      "outline": [
+        {
+          "x": -8,
+          "z": -4
+        },
+        {
+          "x": -4,
+          "z": -4
+        },
+        {
+          "x": -4,
+          "z": 0
+        },
+        {
+          "x": -8,
+          "z": 0
+        }
+      ],
+      "objectIds": [
+        "graphic"
+      ],
+      "notes": "Original analytic fixture; not a measured venue or compliance assessment",
+      "areaM2": 16,
+      "visualOnly": false
+    },
+    {
+      "id": "zone-1",
+      "name": "Experience stand",
+      "kind": "experience",
+      "outline": [
+        {
+          "x": -4,
+          "z": -4
+        },
+        {
+          "x": 4,
+          "z": -4
+        },
+        {
+          "x": 4,
+          "z": 4
+        },
+        {
+          "x": -4,
+          "z": 4
+        }
+      ],
+      "objectIds": [
+        "screen"
+      ],
+      "notes": "Original analytic fixture; not a measured venue or compliance assessment",
+      "areaM2": 64,
+      "visualOnly": true
+    },
+    {
+      "id": "zone-2",
+      "name": "Dwell",
+      "kind": "dwell",
+      "outline": [
+        {
+          "x": 4,
+          "z": -4
+        },
+        {
+          "x": 8,
+          "z": -4
+        },
+        {
+          "x": 8,
+          "z": 0
+        },
+        {
+          "x": 4,
+          "z": 0
+        }
+      ],
+      "objectIds": [
+        "speaker",
+        "stand"
+      ],
+      "notes": "Original analytic fixture; not a measured venue or compliance assessment",
+      "areaM2": 16,
+      "visualOnly": false
+    }
+  ],
+  "routes": [
+    {
+      "id": "route-0",
+      "name": "Authored route 0",
+      "points": [
+        {
+          "x": -9,
+          "z": -2
+        },
+        {
+          "x": -2,
+          "z": -2
+        },
+        {
+          "x": 6,
+          "z": -2
+        },
+        {
+          "x": 9,
+          "z": -2
+        }
+      ],
+      "targetWidthM": 2,
+      "assumedSpeedMps": null,
+      "lengthM": 18,
+      "clearanceM": 0.5,
+      "centredCorridorWidthM": 1,
+      "underTarget": true,
+      "assumedTravelSeconds": null
+    }
+  ],
+  "pointsOfInterest": [
+    {
+      "id": "entry",
+      "name": "Entry reference",
+      "position": {
+        "x": -9,
+        "z": -2
+      },
+      "zoneId": null,
+      "objectId": null,
+      "kind": "arrival",
+      "assumedDwellSeconds": null
+    },
+    {
+      "id": "exit",
+      "name": "Exit reference",
+      "position": {
+        "x": 9,
+        "z": -2
+      },
+      "zoneId": null,
+      "objectId": null,
+      "kind": "exit",
+      "assumedDwellSeconds": null
+    }
+  ],
+  "sequence": [
+    {
+      "zoneId": "zone-0",
+      "assumedDurationSeconds": null
+    },
+    {
+      "zoneId": "zone-1",
+      "assumedDurationSeconds": null
+    },
+    {
+      "zoneId": "zone-2",
+      "assumedDurationSeconds": null
+    }
+  ],
+  "indicativePower": {
+    "knownRatedWatts": 0,
+    "unknownItems": 4,
+    "estimatedItems": 0,
+    "diversityApplied": false,
+    "circuitSizingAvailable": false
+  },
+  "notice": "Static plan-box geometry and explicitly labelled assumptions only; no fire, accessibility, crowd-capacity, electrical or structural certification."
+}
