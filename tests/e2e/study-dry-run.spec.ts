@@ -15,6 +15,7 @@ import { execFileSync } from 'node:child_process';
 import { fixtureOwner } from './fixture-auth';
 // @ts-expect-error plain ESM helper without type declarations
 import { SCHEMA, validate, score } from '../../scripts/study/score.mjs';
+import { briefDestinationKnown } from './brief-destination';
 
 test.skip(process.env.STUDY_DRY_RUN !== '1', 'opt-in: STUDY_DRY_RUN=1');
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -75,6 +76,7 @@ test('one complete synthetic journey and one blocked journey, scored as a dry ru
 
   // T1, the route that works today: a brief on the dashboard, then Create empty scene, which names a new project from the brief.
   if (observations.headerEntryBlocked) {
+    await briefDestinationKnown(page);
     await brief.fill('Pavilion entry hall');
     await brief.press('ControlOrMeta+Enter');
     await expect(sheet).toBeVisible();
@@ -167,6 +169,7 @@ test('one complete synthetic journey and one blocked journey, scored as a dry ru
   // T8, T9 · say the price of the paid path, then leave it without paying.
   start = await now();
   await page.goto('/dashboard');
+  await briefDestinationKnown(page);
   await brief.fill('Gallery room with three plinths and a projection wall');
   await brief.press('ControlOrMeta+Enter');
   await expect(sheet).toBeVisible();

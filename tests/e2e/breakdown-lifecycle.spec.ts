@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
 import compatibility from '../../evals/breakdown/compatibility.json' with { type: 'json' };
 import { fixtureOwner } from './fixture-auth';
+import { briefDestinationKnown } from './brief-destination';
 
 // #6 request lifecycle through the normal Dashboard entry. The e2e Worker has no
 // AI binding. A recorded draft is seeded in the local D1, under the project the
@@ -51,9 +52,10 @@ async function recordCreates(page: Page, context: BrowserContext, fallThrough = 
 }
 async function briefFromDashboard(page: Page, brief: string, projectId?: string) {
   await page.goto('/dashboard');
+  // #514: Start waits for the project list; with no projects it names a new one.
+  await briefDestinationKnown(page);
   if (projectId) {
-    // The Brief's default project depends on whether GET /api/projects has
-    // loaded (none: the sheet creates one; loaded: the most recent). Choose it.
+    // Choose the project explicitly rather than rely on the most recent.
     const project = page.getByRole('region', { name: 'Brief' }).getByRole('combobox', { name: 'Project' });
     await expect(project.locator(`option[value="${projectId}"]`)).toHaveCount(1);
     await project.selectOption(projectId);

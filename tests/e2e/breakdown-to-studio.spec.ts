@@ -1,4 +1,5 @@
 import { recordedAssistance } from './recorded-assistance';
+import { briefDestinationKnown } from './brief-destination';
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
@@ -50,6 +51,7 @@ test('an edited breakdown opens in Studio with its quantities, units, provenance
 
   // Normal entry: the Dashboard brief opens the New scene sheet.
   await page.goto('/dashboard');
+  await briefDestinationKnown(page);
   await page.getByRole('textbox', { name: 'Brief' }).fill(fixture.brief);
   await page.getByRole('textbox', { name: 'Brief' }).press('ControlOrMeta+Enter');
   const start = page.getByRole('button', { name: 'Start breakdown', exact: true });

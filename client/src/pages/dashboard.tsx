@@ -1,11 +1,13 @@
 // #13: scenes moving through five stages. The brief box opens the New scene
 // flow (#6) at its Breakdown step; this page creates no scene itself.
-import { useCallback, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { Link } from "wouter";
-import { useQuery } from "@tanstack/react-query";
-import { Paperclip, X } from "lucide-react";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { Check, Paperclip, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
+import { StatusLabel } from "@/components/ui/status-label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CostLine } from "@/components/ui/cost-line";
 import { SceneCard } from "@/components/dashboard/scene-card";
@@ -14,6 +16,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
 import { useShortcut } from "@/lib/shortcuts";
 import { relativeTime } from "@/lib/relative-time";
+import { briefDestination, destinationKnown, destinationReason, type BriefDestination } from "@/lib/brief-destination";
 import { disciplineSchema, type Discipline } from "@shared/scene";
 import {
   sceneStages,
@@ -51,15 +54,23 @@ const stageDescriptions: Record<SceneStage, string> = {
 /** Letter shortcuts stay off while a dialog or sheet is open over the page. */
 const noDialogOpen = () => !document.querySelector('[role="dialog"]');
 
-function BriefBox({ projects, briefRef }: { projects: Project[]; briefRef: RefObject<HTMLTextAreaElement> }) {
+function BriefBox({ projects, briefRef }: { projects: UseQueryResult<Project[], Error>; briefRef: RefObject<HTMLTextAreaElement> }) {
   const { toast } = useToast();
   const [brief, setBrief] = useState(""),
     [discipline, setDiscipline] = useState<Discipline>("stage"),
     [references, setReferences] = useState<{ key: string; name: string }[]>([]),
     [uploading, setUploading] = useState(false),
-    [projectId, setProjectId] = useState("");
+    [projectId, setProjectId] = useState(""),
+    [newName, setNewName] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
-  const chosenProject = projectId || projects[0]?.id || "";
+  const projectControl = useRef<HTMLSelectElement | HTMLInputElement | HTMLButtonElement | null>(null);
+  const destination = briefDestination(
+    { data: projects.data, error: projects.error, fetching: projects.isFetching },
+    projectId,
+    newName,
+    brief,
+  );
+  const reason = destinationReason(destination);
   async function upload(files: File[]) {
     const room = MAX_REFERENCES - references.length;
     if (files.length > room) toast({ title: `Up to ${MAX_REFERENCES} references`, variant: "destructive" });
@@ -82,16 +93,23 @@ function BriefBox({ projects, briefRef }: { projects: Project[]; briefRef: RefOb
       setUploading(false);
     }
   }
-  const canStart = !!brief.trim() && !uploading;
+  const canStart = !!brief.trim() && !uploading && destinationKnown(destination);
+  // One start per press: while the New scene sheet is open over the page, or
+  // in the moment before it renders, a second click or ⌘↵ is ignored, so a
+  // rapid double submit opens one flow.
+  const starting = useRef(false);
   function start() {
-    if (!canStart) return;
-    // A scene needs a project. With none yet, the New scene sheet creates one
-    // only when it first sends something (the breakdown or an empty scene),
-    // so a brief that fails its check, or a closed sheet, leaves no project.
+    if (!canStart || starting.current || !noDialogOpen()) return;
+    if (destination.state !== "chosen" && destination.state !== "new") return;
+    starting.current = true;
+    setTimeout(() => (starting.current = false), 300);
+    // A new project is named here and created by the New scene sheet only
+    // when it first sends something (the breakdown or an empty scene), so a
+    // brief that fails its check, or a closed sheet, leaves no project.
     openNewScene({
-      ...(chosenProject
-        ? { projectId: chosenProject }
-        : { newProject: { title: brief.trim().slice(0, 50) || "Untitled", category: categoryFor[discipline] } }),
+      ...(destination.state === "chosen"
+        ? { projectId: destination.projectId }
+        : { newProject: { title: destination.name.trim(), category: categoryFor[discipline] } }),
       brief,
       discipline,
       referenceKeys: references.map((r) => r.key),
@@ -104,6 +122,7 @@ function BriefBox({ projects, briefRef }: { projects: Project[]; briefRef: RefOb
   canStartRef.current = canStart;
   // ⌘↵ is handled in the brief field: the New scene sheet owns the
   // registry's mod+enter while it is open, and a key can be registered once.
+  // The field, the button and this command all run start(), one guard.
   useShortcut({
     id: "dashboard-start-breakdown",
     label: "Dashboard: start breakdown from the brief (⌘ / Ctrl+Enter in the brief)",
@@ -111,6 +130,14 @@ function BriefBox({ projects, briefRef }: { projects: Project[]; briefRef: RefOb
     run: useCallback(() => void startRef.current(), []),
     enabled: useCallback(() => canStartRef.current, []),
   });
+  useShortcut({
+    id: "dashboard-brief-project",
+    label: "Dashboard: choose the brief's project",
+    key: "p",
+    run: useCallback(() => projectControl.current?.focus(), []),
+    enabled: noDialogOpen,
+  });
+  const touch = "h-11 sm:h-9";
   return (
     <section className="border rounded-md p-4 space-y-3" aria-label="Brief">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -133,52 +160,182 @@ function BriefBox({ projects, briefRef }: { projects: Project[]; briefRef: RefOb
         className="min-h-24"
         aria-label="Brief"
         aria-keyshortcuts="Control+Enter Meta+Enter"
+        aria-describedby={reason ? "brief-start-reason" : undefined}
         data-testid="input-brief"
       />
       <div className="flex flex-wrap gap-2">
         {examples.map((ex) => (
-          <button key={ex} type="button" onClick={() => setBrief(ex)} className="text-xs border rounded-md px-3 py-1 hover:border-primary text-left" data-testid="example-chip">
+          <button key={ex} type="button" onClick={() => setBrief(ex)} className="text-xs border rounded-md px-3 py-1 hover:border-primary text-left min-h-11 sm:min-h-0" data-testid="example-chip">
             {ex.split(":")[0]}
           </button>
         ))}
       </div>
-      {references.length > 0 && (
-        <ul className="flex flex-wrap gap-2 text-xs font-mono">
-          {references.map((r) => (
-            <li key={r.key} className="border rounded px-2 py-0.5 flex items-center gap-1">
-              {r.name}
-              <button aria-label={`Remove ${r.name}`} onClick={() => setReferences((x) => x.filter((y) => y.key !== r.key))}>
-                <X className="h-3 w-3" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
       <div className="flex flex-wrap items-center gap-2">
-        <select aria-label="Discipline" className="border bg-background rounded p-2 text-sm capitalize" value={discipline} onChange={(e) => setDiscipline(e.target.value as Discipline)}>
-          {disciplineSchema.options.map((d) => (
-            <option key={d} value={d}>{d}</option>
-          ))}
-        </select>
-        {projects.length > 0 && (
-          <select aria-label="Project" className="border bg-background rounded p-2 text-sm max-w-48" value={chosenProject} onChange={(e) => setProjectId(e.target.value)}>
+        {references.length > 0 && (
+          <ul className="flex flex-wrap gap-2 text-xs font-mono" aria-label="References">
+            {references.map((r) => (
+              <li key={r.key} className="border rounded px-2 py-0.5 flex items-center gap-1">
+                {r.name}
+                <button aria-label={`Remove ${r.name}`} className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center" onClick={() => setReferences((x) => x.filter((y) => y.key !== r.key))}>
+                  <X className="h-3 w-3" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <input ref={file} type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" data-testid="input-reference" onChange={(e) => void upload(Array.from(e.target.files ?? []))} />
+        <Button variant="outline" size="sm" className={touch} disabled={uploading || references.length >= MAX_REFERENCES} onClick={() => file.current?.click()}>
+          <Paperclip className="h-4 w-4 mr-1" /> {uploading ? "Uploading…" : `Attach · ${references.length}/${MAX_REFERENCES}`}
+        </Button>
+      </div>
+      <BriefProjectLine
+        destination={destination}
+        projects={projects.data ?? []}
+        controlRef={projectControl}
+        onChoose={setProjectId}
+        onName={setNewName}
+        onRetry={() => void projects.refetch()}
+        touch={touch}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <details className="text-sm" data-testid="brief-options">
+          <summary className={`cursor-pointer text-xs font-mono text-muted-foreground inline-flex items-center ${touch}`}>
+            Brief options · <span className="capitalize ml-1">{discipline}</span>
+          </summary>
+          <div className="pt-2">
+            <select aria-label="Discipline" className={`border bg-background rounded p-2 text-sm capitalize ${touch}`} value={discipline} onChange={(e) => setDiscipline(e.target.value as Discipline)}>
+              {disciplineSchema.options.map((d) => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+            </select>
+          </div>
+        </details>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
+          {destinationKnown(destination) && <BriefPrice references={references.length} />}
+          <Button
+            disabled={!canStart}
+            className={touch}
+            onClick={() => void start()}
+            aria-describedby={reason ? "brief-start-reason" : undefined}
+            data-testid="button-start-breakdown"
+          >
+            {destination.state === "new" ? "Create project and start" : "Start breakdown"} <kbd aria-hidden className="ml-2 text-xs">⌘⏎</kbd>
+          </Button>
+        </div>
+      </div>
+      {reason && (
+        <p id="brief-start-reason" className="text-xs font-mono text-muted-foreground" data-testid="brief-start-reason">
+          {reason}
+          {brief.trim() || references.length
+            ? ` Your text${references.length ? ` and ${references.length} ${references.length === 1 ? "reference" : "references"}` : ""} ${references.length ? "are" : "is"} kept.`
+            : ""}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** The Brief's project line: loading, chosen, confirmed empty, failed, or choose again (#514). */
+function BriefProjectLine({
+  destination,
+  projects,
+  controlRef,
+  onChoose,
+  onName,
+  onRetry,
+  touch,
+}: {
+  destination: BriefDestination;
+  projects: Project[];
+  controlRef: MutableRefObject<HTMLSelectElement | HTMLInputElement | HTMLButtonElement | null>;
+  onChoose: (id: string) => void;
+  onName: (name: string) => void;
+  onRetry: () => void;
+  touch: string;
+}) {
+  const ref = (el: HTMLSelectElement | HTMLInputElement | HTMLButtonElement | null) => {
+    controlRef.current = el;
+  };
+  let body: ReactNode;
+  switch (destination.state) {
+    case "loading":
+      body = (
+        <StatusLabel intent="working" role="status">
+          <span aria-hidden>…</span> Loading projects · no project assumed
+        </StatusLabel>
+      );
+      break;
+    case "failed":
+      body = (
+        <>
+          <StatusLabel intent="error" role="alert">
+            <X className="h-3 w-3" aria-hidden /> Couldn't load projects
+          </StatusLabel>
+          <Button ref={ref} variant="outline" size="sm" className={touch} onClick={onRetry} aria-keyshortcuts="R">
+            Retry <kbd aria-hidden className="ml-2 text-xs">R</kbd>
+          </Button>
+          <span className="text-xs text-muted-foreground basis-full">No project is picked for you after an error. Retry reloads in place.</span>
+        </>
+      );
+      break;
+    case "new":
+      body = (
+        <>
+          <StatusLabel intent="neutral">No projects yet · confirmed</StatusLabel>
+          <label className="flex items-center gap-2 text-xs font-mono">
+            New project name
+            <Input
+              ref={ref}
+              value={destination.name}
+              maxLength={200}
+              onChange={(e) => onName(e.target.value)}
+              className={`max-w-64 ${touch}`}
+              data-testid="input-new-project-name"
+            />
+          </label>
+          <span className="text-xs text-muted-foreground basis-full">
+            The brief starts in this new project. Nothing is created or charged until the New scene flow sends it; closing it leaves nothing.
+          </span>
+        </>
+      );
+      break;
+    case "chosen":
+    case "reselect":
+      body = (
+        <>
+          <select
+            ref={ref}
+            aria-label="Project"
+            className={`border bg-background rounded p-2 text-sm max-w-64 ${touch}`}
+            value={destination.state === "chosen" ? destination.projectId : ""}
+            onChange={(e) => onChoose(e.target.value)}
+            aria-invalid={destination.state === "reselect" || undefined}
+          >
+            {destination.state === "reselect" && <option value="" disabled>Choose again</option>}
             {projects.map((p) => (
               <option key={p.id} value={p.id}>{p.title}</option>
             ))}
           </select>
-        )}
-        <input ref={file} type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" data-testid="input-reference" onChange={(e) => void upload(Array.from(e.target.files ?? []))} />
-        <Button variant="outline" size="sm" disabled={uploading || references.length >= MAX_REFERENCES} onClick={() => file.current?.click()}>
-          <Paperclip className="h-4 w-4 mr-1" /> {uploading ? "Uploading…" : `Attach · ${references.length}/${MAX_REFERENCES}`}
-        </Button>
-        <div className="ml-auto flex items-center gap-3">
-          <BriefPrice references={references.length} />
-          <Button disabled={!canStart} onClick={() => void start()} data-testid="button-start-breakdown">
-            Start breakdown <kbd aria-hidden className="ml-2 text-xs">⌘⏎</kbd>
-          </Button>
-        </div>
-      </div>
-    </section>
+          {destination.state === "chosen" ? (
+            <span className="inline-flex items-center gap-1 text-xs font-mono text-muted-foreground">
+              <Check className="h-3 w-3" aria-hidden /> {destination.explicit ? "chosen" : "most recent"}
+            </span>
+          ) : (
+            <StatusLabel intent="warning">
+              <X className="h-3 w-3" aria-hidden /> Removed or unavailable · choose again
+            </StatusLabel>
+          )}
+        </>
+      );
+      break;
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2" data-testid="brief-destination" data-state={destination.state}>
+      <span className="text-xs uppercase tracking-wider text-muted-foreground">
+        Project <kbd aria-hidden className="ml-1 normal-case">P</kbd>
+      </span>
+      {body}
+    </div>
   );
 }
 
@@ -360,9 +517,10 @@ export default function Dashboard() {
   const briefRef = useRef<HTMLTextAreaElement>(null);
   const filtersOnRef = useRef(filtersOn);
   filtersOnRef.current = filtersOn;
-  const failedRef = useRef(!!scenes.error);
-  failedRef.current = !!scenes.error;
-  const refetchScenes = scenes.refetch;
+  const failedRef = useRef({ scenes: false, projects: false });
+  failedRef.current = { scenes: !!scenes.error, projects: !!projects.error && !projects.data };
+  const refetchScenes = scenes.refetch,
+    refetchProjects = projects.refetch;
   useShortcut({
     id: "dashboard-focus-brief",
     label: "Dashboard: write a brief",
@@ -379,10 +537,13 @@ export default function Dashboard() {
   });
   useShortcut({
     id: "dashboard-retry-scenes",
-    label: "Dashboard: retry loading scenes",
+    label: "Dashboard: retry loading scenes or projects",
     key: "r",
-    run: useCallback(() => void refetchScenes(), [refetchScenes]),
-    enabled: useCallback(() => failedRef.current && noDialogOpen(), []),
+    run: useCallback(() => {
+      if (failedRef.current.scenes) void refetchScenes();
+      if (failedRef.current.projects) void refetchProjects();
+    }, [refetchScenes, refetchProjects]),
+    enabled: useCallback(() => (failedRef.current.scenes || failedRef.current.projects) && noDialogOpen(), []),
   });
   return (
     <div className="flex-1 overflow-auto">
@@ -390,7 +551,7 @@ export default function Dashboard() {
         <header>
           <h1 className="font-serif text-3xl">Scenes</h1>
         </header>
-        <BriefBox projects={projects.data ?? []} briefRef={briefRef} />
+        <BriefBox projects={projects} briefRef={briefRef} />
         {firstRun ? (
           <section className="border rounded-md p-6 md:p-10 space-y-4" data-testid="first-run" aria-labelledby="first-run-title">
             <h2 id="first-run-title" className="font-serif text-xl">Every scene moves through five stages</h2>

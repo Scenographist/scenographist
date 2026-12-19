@@ -3,6 +3,7 @@ import { buildSync } from 'esbuild';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { authSlot, fixtureOwner } from './fixture-auth';
 import { breakdownRequestFromDraft, type BriefDraft } from '../../shared/brief-draft';
+import { briefDestinationKnown } from './brief-destination';
 
 // #134 acceptance at the application boundary, without product UI (the First
 // project frames await owner sign-off). The merged typed client
@@ -105,6 +106,7 @@ test('a draft with every optional field empty submits the exact body today\'s Ne
     await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'synthetic: not sent to a model' }) });
   });
   await page.goto('/dashboard');
+  await briefDestinationKnown(page);
   await page.getByRole('textbox', { name: 'Brief' }).fill(BRIEF);
   // Ctrl/⌘+Enter on the dashboard opens New scene and starts the breakdown.
   await page.getByRole('textbox', { name: 'Brief' }).press('ControlOrMeta+Enter');

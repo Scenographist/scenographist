@@ -1,6 +1,7 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { createRequire } from 'node:module';
 import { fixtureOwner } from './fixture-auth';
+import { briefDestinationKnown } from './brief-destination';
 
 // #137: one brief-to-review task with the keyboard alone. Signing in is fixture
 // setup; every later step uses key presses on focused controls. The run fails
@@ -44,6 +45,7 @@ test(`a brief becomes a scene, a shared take and a pinned review comment (${touc
 
   // 1. Brief on the dashboard, started with Ctrl/⌘+Enter in the field.
   await page.goto('/dashboard');
+  await briefDestinationKnown(page);
   const brief = page.getByRole('textbox', { name: 'Brief' });
   await brief.focus();
   await page.keyboard.type('Pavilion entry hall with a plinth for a sculpture');

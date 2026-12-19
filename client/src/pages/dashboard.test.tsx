@@ -198,7 +198,8 @@ it("registers N, X and R with labels and opens the New scene sheet without a dup
     expect.arrayContaining([
       "n|Dashboard: write a brief",
       "x|Dashboard: clear filters",
-      "r|Dashboard: retry loading scenes",
+      "r|Dashboard: retry loading scenes or projects",
+      "p|Dashboard: choose the brief's project",
       "|Dashboard: start breakdown from the brief (⌘ / Ctrl+Enter in the brief)",
     ]),
   );
@@ -240,7 +241,10 @@ it("creates no project when a first-run brief fails its check or the sheet is cl
   serveNoProject(calls);
   renderDashboard(<NewSceneSheet />);
   await screen.findByTestId("input-brief");
+  // Start waits until the server confirms there is no project (#514).
+  await screen.findByTestId("input-new-project-name");
   fireEvent.change(screen.getByTestId("input-brief"), { target: { value: "Two chairs." } });
+  expect((screen.getByTestId("input-new-project-name") as HTMLInputElement).value).toBe("Two chairs.");
   fireEvent.click(screen.getByTestId("button-start-breakdown"));
   expect(await screen.findByTestId("brief-precheck")).toBeTruthy();
   // The sheet offers the project it would create, without creating it.
@@ -255,12 +259,200 @@ it("creates the first project once, just before the breakdown is sent", async ()
   serveNoProject(calls);
   renderDashboard(<NewSceneSheet />);
   await screen.findByTestId("input-brief");
+  await screen.findByTestId("input-new-project-name");
   fireEvent.change(screen.getByTestId("input-brief"), {
     target: { value: "A bare black-box stage for a two-hander with one table and two chairs." },
   });
-  fireEvent.click(screen.getByTestId("button-start-breakdown"));
+  fireEvent.click(screen.getByRole("button", { name: "Create project and start" }));
   await waitFor(() => expect(calls).toContain("POST /api/breakdowns"));
   expect(calls.filter((c) => c.startsWith("POST"))).toEqual(["POST /api/projects", "POST /api/breakdowns"]);
   const sent = (vi.mocked(fetch).mock.calls.find(([u, i]) => u === "/api/breakdowns" && i?.method === "POST")![1]!.body) as string;
   expect(JSON.parse(sent).projectId).toBe("p-new");
+});
+
+// #514: Start waits for a known destination. The project list can be held,
+// failed or answered, and the brief's click and ⌘↵ paths share one guard.
+type ProjectsAnswer = { id: string; title: string }[] | "fail";
+function serveProjects() {
+  const state = { answer: [] as ProjectsAnswer, gate: null as Promise<void> | null, gets: 0, posts: [] as string[] };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (method !== "GET") state.posts.push(`${method} ${url}`);
+      if (url === "/api/dashboard/scenes") return Response.json(fourScenes);
+      if (url === "/api/dashboard/needs-you") return Response.json({ reviews: null, comments: null, failedJobs: { count: 0, scenes: [] } });
+      if (url === "/api/usage/scenes") return Response.json({ available: false, unit: null, rows: [] });
+      if (url === "/api/projects") {
+        state.gets++;
+        if (state.gate) await state.gate;
+        return state.answer === "fail" ? Response.json({ error: "Synthetic outage" }, { status: 503 }) : Response.json(state.answer);
+      }
+      if (url.startsWith("/api/breakdowns/price")) return Response.json(price);
+      return new Response("not found", { status: 404 });
+    }),
+  );
+  return state;
+}
+function recordOpens() {
+  const opened: Record<string, unknown>[] = [];
+  const listener = (e: Event) => opened.push((e as CustomEvent).detail);
+  window.addEventListener("scenographist:new-scene", listener);
+  return { opened, stop: () => window.removeEventListener("scenographist:new-scene", listener) };
+}
+const destination = () => screen.getByTestId("brief-destination");
+const startButton = () => screen.getByTestId("button-start-breakdown") as HTMLButtonElement;
+const longBrief = "A bare black-box stage for a two-hander with one table and two chairs.";
+
+it("keeps typing open while projects load, blocks click and ⌘↵ alike, then starts in the most recent project", async () => {
+  const api = serveProjects();
+  let release!: () => void;
+  api.gate = new Promise<void>((r) => (release = r));
+  api.answer = [{ id: "p1", title: "Orbital Opera" }, { id: "p2", title: "Mirror pavilion" }];
+  const { opened, stop } = recordOpens();
+  renderDashboard();
+  const brief = (await screen.findByTestId("input-brief")) as HTMLTextAreaElement;
+  fireEvent.change(brief, { target: { value: longBrief } });
+  expect(destination().dataset.state).toBe("loading");
+  expect(destination().textContent).toContain("Loading projects · no project assumed");
+  expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+  expect(startButton().disabled).toBe(true);
+  expect(screen.getByTestId("brief-start-reason").textContent).toBe(
+    "Start is unavailable until the project list loads and a project is chosen. Your text is kept.",
+  );
+  expect(brief.getAttribute("aria-describedby")).toBe("brief-start-reason");
+  fireEvent.click(startButton());
+  fireEvent.keyDown(brief, { key: "Enter", ctrlKey: true });
+  expect(opened).toHaveLength(0);
+  expect(screen.queryByTestId("brief-price")).toBeNull();
+
+  release();
+  await waitFor(() => expect(destination().dataset.state).toBe("chosen"));
+  expect((screen.getByRole("combobox", { name: "Project" }) as HTMLSelectElement).value).toBe("p1");
+  expect(destination().textContent).toContain("most recent");
+  expect(brief.value).toBe(longBrief);
+  expect(screen.queryByTestId("brief-start-reason")).toBeNull();
+  fireEvent.keyDown(brief, { key: "Enter", ctrlKey: true });
+  await waitFor(() => expect(opened).toHaveLength(1));
+  expect(opened[0]).toMatchObject({ projectId: "p1", startBreakdown: true });
+  expect(opened[0]).not.toHaveProperty("newProject");
+  expect(api.posts).toEqual([]);
+  stop();
+});
+
+it("picks no project after a load failure, and Retry or R reloads in place without losing the brief", async () => {
+  const api = serveProjects();
+  api.answer = "fail";
+  const { opened, stop } = recordOpens();
+  renderDashboard();
+  const brief = (await screen.findByTestId("input-brief")) as HTMLTextAreaElement;
+  fireEvent.change(brief, { target: { value: longBrief } });
+  await waitFor(() => expect(destination().dataset.state).toBe("failed"));
+  expect(within(destination()).getByRole("alert").textContent).toContain("Couldn't load projects");
+  expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+  expect(screen.queryByTestId("input-new-project-name")).toBeNull();
+  expect(startButton().textContent).toContain("Start breakdown");
+  expect(startButton().disabled).toBe(true);
+  expect(screen.getByTestId("brief-start-reason").textContent).toBe("Start needs a project. Retry, then choose one. Your text is kept.");
+  fireEvent.click(startButton());
+  fireEvent.keyDown(brief, { key: "Enter", metaKey: true });
+  expect(opened).toHaveLength(0);
+
+  // R retries; still failing, still no project.
+  const before = api.gets;
+  key("r");
+  await waitFor(() => expect(api.gets).toBe(before + 1));
+  await waitFor(() => expect(destination().dataset.state).toBe("failed"));
+  // The Retry button reloads in place.
+  api.answer = [{ id: "p9", title: "Skyline terrace lounge" }];
+  fireEvent.click(within(destination()).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(destination().dataset.state).toBe("chosen"));
+  expect(brief.value).toBe(longBrief);
+  fireEvent.click(startButton());
+  await waitFor(() => expect(opened).toHaveLength(1));
+  expect(opened[0]).toMatchObject({ projectId: "p9" });
+  expect(api.posts).toEqual([]);
+  stop();
+});
+
+it("names a new project only after the list is confirmed empty, and needs a name to start", async () => {
+  const api = serveProjects();
+  const { opened, stop } = recordOpens();
+  renderDashboard();
+  const brief = (await screen.findByTestId("input-brief")) as HTMLTextAreaElement;
+  const name = (await screen.findByTestId("input-new-project-name")) as HTMLInputElement;
+  expect(destination().textContent).toContain("No projects yet · confirmed");
+  fireEvent.change(brief, { target: { value: "Harbour light exhibition, three rooms" } });
+  expect(name.value).toBe("Harbour light exhibition, three rooms");
+  expect(startButton().textContent).toContain("Create project and start");
+  fireEvent.change(name, { target: { value: "  " } });
+  expect(startButton().disabled).toBe(true);
+  expect(screen.getByTestId("brief-start-reason").textContent).toContain("Name the new project before starting.");
+  fireEvent.change(name, { target: { value: "Harbour light" } });
+  fireEvent.change(brief, { target: { value: "Harbour light exhibition, three rooms, one way" } });
+  expect(name.value).toBe("Harbour light"); // an edited name no longer follows the brief
+  fireEvent.keyDown(brief, { key: "Enter", ctrlKey: true });
+  await waitFor(() => expect(opened).toHaveLength(1));
+  expect(opened[0]).toMatchObject({ newProject: { title: "Harbour light", category: "stage-design" } });
+  expect(opened[0]).not.toHaveProperty("projectId");
+  // Naming is not creating: the New scene flow creates it when it first sends.
+  expect(api.posts).toEqual([]);
+  stop();
+});
+
+it("keeps an explicit project when the list reloads, and asks again when it was removed", async () => {
+  const api = serveProjects();
+  api.answer = [{ id: "p1", title: "Orbital Opera" }, { id: "p2", title: "Mirror pavilion" }];
+  const { opened, stop } = recordOpens();
+  const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <Dashboard />
+    </QueryClientProvider>,
+  );
+  const select = (await screen.findByRole("combobox", { name: "Project" })) as HTMLSelectElement;
+  fireEvent.change(select, { target: { value: "p2" } });
+  expect(destination().textContent).toContain("chosen");
+  // A reload that puts another project first keeps the explicit pick.
+  api.answer = [{ id: "p3", title: "Derelict freighter" }, { id: "p1", title: "Orbital Opera" }, { id: "p2", title: "Mirror pavilion" }];
+  await act(() => client.invalidateQueries({ queryKey: ["/api/projects"] }));
+  await waitFor(() => expect(within(screen.getByRole("combobox", { name: "Project" })).getAllByRole("option")).toHaveLength(3));
+  expect((screen.getByRole("combobox", { name: "Project" }) as HTMLSelectElement).value).toBe("p2");
+  // The chosen project goes away: no silent swap, Start waits for a new pick.
+  api.answer = [{ id: "p3", title: "Derelict freighter" }, { id: "p1", title: "Orbital Opera" }];
+  await act(() => client.invalidateQueries({ queryKey: ["/api/projects"] }));
+  await waitFor(() => expect(destination().dataset.state).toBe("reselect"));
+  expect((screen.getByRole("combobox", { name: "Project" }) as HTMLSelectElement).value).toBe("");
+  const brief = screen.getByTestId("input-brief");
+  fireEvent.change(brief, { target: { value: longBrief } });
+  expect(startButton().disabled).toBe(true);
+  expect(screen.getByTestId("brief-start-reason").textContent).toContain("The project you chose is no longer available. Choose again.");
+  fireEvent.keyDown(brief, { key: "Enter", ctrlKey: true });
+  expect(opened).toHaveLength(0);
+  fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: "p1" } });
+  fireEvent.click(startButton());
+  await waitFor(() => expect(opened).toHaveLength(1));
+  expect(opened[0]).toMatchObject({ projectId: "p1" });
+  stop();
+});
+
+it("opens one flow on a rapid double submit, by click or by ⌘↵, and P reaches the project line", async () => {
+  const api = serveProjects();
+  api.answer = [{ id: "p1", title: "Orbital Opera" }];
+  const { opened, stop } = recordOpens();
+  renderDashboard();
+  await waitFor(() => expect(destination().dataset.state).toBe("chosen"));
+  const brief = screen.getByTestId("input-brief");
+  fireEvent.change(brief, { target: { value: longBrief } });
+  fireEvent.click(startButton());
+  fireEvent.click(startButton());
+  fireEvent.keyDown(brief, { key: "Enter", ctrlKey: true });
+  expect(opened).toHaveLength(1);
+  await new Promise((r) => setTimeout(r, 350));
+  fireEvent.keyDown(brief, { key: "Enter", ctrlKey: true });
+  fireEvent.keyDown(brief, { key: "Enter", ctrlKey: true });
+  expect(opened).toHaveLength(2);
+  key("p");
+  expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Project" }));
+  stop();
 });

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { briefDestinationKnown } from './brief-destination';
 
 // #134: the keyboard brief path must survive backing out. The New scene sheet
 // opens from ⌘/Ctrl+Enter in the Brief, not from a trigger button, so closing
@@ -9,6 +10,7 @@ for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await fixtureOwner(context, `brief-sheet-focus-${width}`);
     await page.goto('/dashboard');
+    await briefDestinationKnown(page);
     const brief = page.getByRole('textbox', { name: 'Brief' });
     const dialog = page.getByRole('dialog', { name: 'New scene' });
     const text = 'Pavilion entry hall with a plinth for a sculpture';
