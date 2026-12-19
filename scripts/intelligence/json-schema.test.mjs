@@ -103,6 +103,13 @@ test('arrays: a sparse array, or one with other properties, is not a JSON value,
   Object.defineProperty(objGetter, 'a', { get: () => 1, enumerable: true });
   assert.deepEqual(keywords({ type: 'object', additionalProperties: false, properties: { a: { type: 'integer' } } }, objGetter), [':type']);
   assert.throws(() => canonicalJson(getter), /plain Array/);
+  // Regression: a non-enumerable or symbol-keyed property was seen by `required` and the semantic phase but not checked or digested.
+  const hidden = Object.defineProperty({}, 'a', { value: 5 });
+  assert.deepEqual(keywords({ type: 'object', additionalProperties: false, required: ['a'], properties: { a: { type: 'string' } } }, hidden), [':type']);
+  assert.deepEqual(keywords({ type: 'object', additionalProperties: false, properties: {} }, { [Symbol('s')]: 1 }), [':type']);
+  const hiddenIndex = [1];
+  Object.defineProperty(hiddenIndex, 0, { value: 1, enumerable: false });
+  assert.deepEqual(keywords(list, hiddenIndex), [':type']);
   // An explicit undefined is reported at its index.
   assert.deepEqual(keywords(list, [undefined]), ['/0:type']);
 });

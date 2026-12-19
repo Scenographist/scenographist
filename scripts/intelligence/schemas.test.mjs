@@ -494,6 +494,13 @@ test('a sparse array is WRONG_TYPE at the array, validate never throws or walks 
   const proto = clone(verified);
   Object.setPrototypeOf(proto.verification.evidence, Object.assign(Object.create(Array.prototype), { map() { throw new Error('boom'); } }));
   assert.deepEqual(codes(validate('repair', proto)), ['WRONG_TYPE']);
+  // Regression: a non-enumerable field passed `required`, skipped every check and the digest, so validate threw or passed unchecked data.
+  const ne = clone(verified);
+  const evidence = ne.verification.evidence;
+  delete ne.verification.evidence;
+  Object.defineProperty(ne.verification, 'evidence', { value: evidence, enumerable: false });
+  assert.deepEqual(codes(validate('repair', ne)), ['WRONG_TYPE']);
+  assert.throws(() => recordDigest(ne));
   // Regression: NaN or a lone surrogate in a non-index property was dropped, so the record validated and digested like the clean one.
   for (const bad of [NaN, '\ud800', '[REDACTED:x']) {
     const extra = clone(verified);

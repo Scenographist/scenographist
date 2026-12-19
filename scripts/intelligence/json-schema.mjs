@@ -58,8 +58,15 @@ export class ValidationError extends Error {
   }
 }
 
-/** True when every own property is a plain data property (no getter or setter), as JSON.parse makes them. */
-const ownDataOnly = (v) => Reflect.ownKeys(v).every((k) => 'value' in Reflect.getOwnPropertyDescriptor(v, k));
+/**
+ * True when every own property is as JSON.parse makes it: a string key, a data property (no
+ * getter or setter) and enumerable. An array's `length` is the one non-enumerable key allowed.
+ */
+const ownDataOnly = (v) => Reflect.ownKeys(v).every((k) => {
+  if (typeof k !== 'string') return false;
+  const d = Reflect.getOwnPropertyDescriptor(v, k);
+  return 'value' in d && (d.enumerable || (k === 'length' && Array.isArray(v)));
+});
 
 /**
  * A plain object as JSON.parse makes it: Object.prototype or null as prototype,
