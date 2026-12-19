@@ -96,6 +96,8 @@ def verify(path, rig):
                 assert all(abs(focus_rows[3][i]-target[i]) < 1e-6 for i in range(3))
                 assert focus.find('Geometries') is not None
                 fxml = next(f for f in root.findall('.//Fixture') if f.get('uuid') == str(node.uuid))
+                # The string FixtureID is what most receivers display; the numeric field alone does not cover it.
+                assert fxml.findtext('FixtureID') == str(p['channel']), (sid, fxml.findtext('FixtureID'))
                 assert int(fxml.findtext('./Addresses/Address')) == (p['universe']-1)*512+p['address']
                 alignment = fxml.find('./Alignments/Alignment')
                 assert alignment.get('geometry') == 'Beam'
