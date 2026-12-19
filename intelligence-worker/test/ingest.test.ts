@@ -15,6 +15,8 @@ import { emulatedDatabases, emulatedR2, read, type EmulatedD1, type EmulatedR2 }
 const ORIGIN = 'https://intel.invalid';
 const golden = (path: string) => JSON.stringify(JSON.parse(read(`scripts/intelligence/fixtures/int-03/${path}`))) + '\n';
 const TEST_EVENTS = golden('test-events/golden-client-mixed.json');
+// A second, different body (its digest differs), for posts that must not count as a repeat of TEST_EVENTS.
+const OTHER_EVENTS = TEST_EVENTS + TEST_EVENTS;
 const KILL_SWITCH = golden('kill-switch/golden-engage.json');
 
 type Pair = { publicKey: KeyObject; privateKey: KeyObject };
@@ -232,7 +234,7 @@ test('a reviewer kill-switch request engages the switch, alerts the owner once, 
   const row = r.env.INTEL_DB.sqlite.prepare('SELECT * FROM kill_switch').get() as Record<string, unknown>;
   assert.deepEqual([row.changed_by, row.reason_code], ['reviewer-k1', 'unexpected-traffic']);
   assert.deepEqual(r.alerts, ['kill-switch-engaged']);
-  const after = await r.post({ key: 'collector-k1', kind: 'test-events', body: TEST_EVENTS.replace('}', ',"x":1}') });
+  const after = await r.post({ key: 'collector-k1', kind: 'test-events', body: OTHER_EVENTS });
   assert.equal(after.status, 503);
   // The owner releases; the reviewer re-posts the same body: the switch is engaged again, no second alert.
   r.release();
@@ -259,8 +261,8 @@ test('the key registry is cached for at most 60 seconds: a revoked key is refuse
   assert.equal((await r.post({ key: 'collector-k1', kind: 'test-events', body: TEST_EVENTS })).status, 202);
   r.env.INTEL_KEYS.sqlite.prepare("UPDATE ingestion_public_keys SET status = 'revoked' WHERE key_id = 'collector-k1'").run();
   r.clock.now += 59;
-  const cached = await r.post({ key: 'collector-k1', kind: 'test-events', body: TEST_EVENTS.replace('}', ',"x":1}') });
-  assert.notEqual(cached.status, 401, 'still cached at 59 s');
+  const cached = await r.post({ key: 'collector-k1', kind: 'test-events', body: OTHER_EVENTS });
+  assert.equal(cached.status, 202, 'still cached at 59 s');
   r.clock.now += 1;
   const res = await r.post({ key: 'collector-k1', kind: 'test-events', body: TEST_EVENTS });
   assert.equal(res.status, 401, 'refused at 60 s');
