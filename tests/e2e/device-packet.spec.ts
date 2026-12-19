@@ -179,9 +179,18 @@ test('every listed announcement matches an accessible name in today\'s DOM (not 
     if (!/^(files-filter|apps-category|settings-section|field-chooser|field-object)-?/.test(a.id)) continue; // checked below, in their own state
     if (!page.url().endsWith(manifest.routes[a.route])) await page.goto(manifest.routes[a.route]);
     const n = name(a.expected);
-    if (a.id.startsWith('files-filter-')) await expect(page.getByRole('tablist', { name: 'File type' }).getByRole('tab', { name: n, exact: true })).toBeVisible();
-    else if (a.id.startsWith('apps-category-')) await expect(page.getByRole('group', { name: 'App categories' }).getByRole('button', { name: n, exact: true })).toBeVisible();
-    else if (a.id.startsWith('settings-section-')) await expect(page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: n, exact: true })).toBeVisible();
+    // #154: file types and app categories are radios in one Filters sheet; on a
+    // phone the Settings sections open from the Section chooser.
+    const sheet = page.getByRole('dialog', { name: 'Filters' });
+    if (a.id.startsWith('files-filter-') || a.id.startsWith('apps-category-')) {
+      if (!(await sheet.isVisible())) await page.getByTestId(a.id.startsWith('files-') ? 'files-filters-open' : 'apps-filters-open').click();
+      const group = a.id.startsWith('files-') ? 'File type' : 'App categories';
+      await expect(sheet.getByRole('radiogroup', { name: group }).getByRole('radio', { name: n, exact: true })).toBeVisible();
+    } else if (a.id.startsWith('settings-section-')) {
+      const chooser = page.getByTestId('settings-section-chooser');
+      if (await chooser.isVisible() && (await chooser.getAttribute('aria-expanded')) !== 'true') await chooser.click();
+      await expect(page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: n, exact: true })).toBeVisible();
+    }
     else if (a.id === 'field-chooser') {
       await page.getByRole('navigation', { name: 'Field actions' }).getByRole('button', { name: /^Select/ }).click();
       await expect(page.getByRole('dialog', { name: n })).toBeVisible();

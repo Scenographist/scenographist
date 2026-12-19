@@ -1,0 +1,9 @@
+{
+  "approved": [
+    {
+      "file": "harness.spec.ts",
+      "reason": "opt-in: SYNTHETIC_HARNESS=1",
+      "max": 1
+    }
+  ]
+}

@@ -22,7 +22,7 @@ implementation reference; the private design sheet remains a separate artifact.
 
 ## House rules
 
-- **Shell.** Top bar with breadcrumb, command palette and clock; left nav; bottom status bar. Add nav items only when asked.
+- **Shell.** Focused shell (#149). The rail keeps only Scenes and the active workspace (the open one, or the returning user's last one). The top bar has a compact breadcrumb (Scenes / scene / workspace chooser), the page's action, Commands (`⌘K`) and More. The chooser lists First project, Experience Studio, Review and installation, Connect and Operations; Operations stays listed with a lock for anyone without the role and is never a link for them. Apps, Draw, Voice, Jobs, Files, Tasks and the account (settings, local clock, sign out) live in More, the one disclosure for secondary controls. On phones Back replaces the rail. G then F, R or C switches workspace, S opens Studio, and every destination is also a palette command. The bottom status bar says the connection state in words. Add nav items only when asked.
 - **Visual language.** Near-black ground. Mint is used only for the primary action and the current selection. Hairline borders. Radii of 3 to 4 px. The serif is for display lines; the monospace is for all interface text at 11 to 12.5 px.
 - **Voice.** Short technical labels, real units, no marketing copy, no emoji.
 - **Content.** Real scenography, never placeholder text. The four sample scenes:
@@ -31,7 +31,7 @@ implementation reference; the private design sheet remains a separate artifact.
   - "Mirror pavilion": architecture concept
   - "Skyline terrace lounge": interior
 - **Units.** Every length is in metres with one decimal and the unit next to the number, for example `24.0 m`. Use `formatLength` from `client/src/lib/units.ts`. Workshop drawings use `formatMillimetres` from the same file. Do not write another formatter.
-- **Shortcuts.** Every new control has a keyboard shortcut and appears in the command palette. Register it with `registerShortcut` or `useShortcut` from `client/src/lib/shortcuts.ts`. Do not add a key handler, palette or overlay of your own. Registering two commands on the same key throws. The `?` overlay groups keyed shortcuts by screen, from the optional `group` field or the id prefix (`studio-…` → Studio); palette-only commands (empty key) appear only in `⌘K`.
+- **Shortcuts.** Every new control has a keyboard shortcut and appears in the command palette. Register it with `registerShortcut` or `useShortcut` from `client/src/lib/shortcuts.ts`. A key with a space is a two-key sequence (`"g f"`: G, then F within 1.5 s); its first key cannot also be a shortcut on its own. Do not add a key handler, palette or overlay of your own. Registering two commands on the same key throws. The `?` overlay groups keyed shortcuts by screen, from the optional `group` field or the id prefix (`studio-…` → Studio); palette-only commands (empty key) appear only in `⌘K`.
 - **Four states.** Every screen has an empty, working, done and failed state.
 - **Provenance.** Anything produced by a generative model carries a "visual only" tag. Anything dimension-true carries an "exact" tag. Use `ProvenanceTag` from `client/src/components/ui/provenance-tag.tsx`. That file is the only place the label strings are defined. The server derives provenance; the client only displays it. Never describe a generated mesh as to scale or fabrication-ready unless the scene placed it in a measured box.
 - **Cost before spend.** Show the cost before any action that spends credits. Use `CostLine` from `client/src/components/ui/cost-line.tsx`, in its known, estimating or unavailable state. Amounts come from `worker/services/pricing.ts`; the component computes nothing.
@@ -121,7 +121,9 @@ every-artboard certification.
 | Fixture symbol, seat-heatmap legend, budget bar | `client/src/components/ui/fixture-symbol.tsx`, `seat-legend.tsx`, `budget-bar.tsx` |
 | Package file row and badges (Built in / Add-on / Soon / Desktop only) | `client/src/components/ui/package-file-row.tsx` |
 | Job status chips and status-bar toasts (18 px above the status bar) | `client/src/components/ui/job-status.tsx` |
+| Filters button with count, removable chips with undo, one Filters sheet (`F`) (#154) | `client/src/components/ui/filter-bar.tsx` |
 | Shortcut registry, key formatting, overlay groups | `client/src/lib/shortcuts.ts` |
+| Shell: rail, breadcrumb workspace chooser, More, workspace commands | `client/src/components/app-sidebar.tsx`, `client/src/components/app-shell-nav.tsx`, `client/src/lib/workspaces.ts` |
 | Command palette and shortcuts overlay (`⌘K`, `?`) | `client/src/components/command-palette.tsx`, mounted in `client/src/App.tsx` |
 | Length formatting | `client/src/lib/units.ts`, which wraps `shared/units.ts` |
 | Component gallery (development builds only) | `client/src/pages/gallery.tsx` at `/dev/gallery` |

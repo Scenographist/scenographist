@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "total": 2,
+  "tests": 5,
+  "assignment": [
+    [
+      "aa-01|",
+      "bb-02|",
+      "cc-03|"
+    ],
+    [
+      "dd-04|",
+      "ee-05|"
+    ]
+  ],
+  "digest": "22b4946b1dd0326ba8540b59e2cfbd631b4e030571078d185d9a76fcc0d628ab"
+}

@@ -40,9 +40,9 @@ export const STEPS = [
  * from their status).
  */
 export const ANNOUNCEMENTS = [
-  ...[['all', 'All'], ['images', 'Images'], ['docs', 'Docs'], ['cad', '3D & CAD']].map(([id, name]) => ({ id: `files-filter-${id}`, name, issue: 154, route: 'files', control: `"File type" tablist`, expected: `${name}, tab, selected when active (one of 4)` })),
-  ...[['all', 'All'], ['images', 'Images'], ['videos', 'Videos'], ['cad', '3D & CAD']].map(([id, name]) => ({ id: `apps-category-${id}`, name, issue: 154, route: 'apps', control: `"App categories" group`, expected: `${name}, button, pressed when active` })),
-  ...[['account', 'Account'], ['appearance', 'Appearance'], ['behavior', 'Behavior'], ['data', 'Data Controls']].map(([id, name]) => ({ id: `settings-section-${id}`, name, issue: 154, route: 'settings', control: `"Settings sections" navigation`, expected: `${name}, button, current page when active` })),
+  ...[['all', 'All'], ['images', 'Images'], ['docs', 'Docs'], ['cad', '3D & CAD']].map(([id, name]) => ({ id: `files-filter-${id}`, name, issue: 154, route: 'files', control: `Filters sheet, "File type" radio group`, expected: `${name}, radio button, checked when active (one of 4)` })),
+  ...[['all', 'All'], ['images', 'Images'], ['videos', 'Videos'], ['cad', '3D & CAD']].map(([id, name]) => ({ id: `apps-category-${id}`, name, issue: 154, route: 'apps', control: `Filters sheet, "App categories" radio group`, expected: `${name}, radio button, checked when active (one of 4)` })),
+  ...[['account', 'Account'], ['appearance', 'Appearance'], ['behavior', 'Behavior'], ['data', 'Data Controls']].map(([id, name]) => ({ id: `settings-section-${id}`, name, issue: 154, route: 'settings', control: `Section chooser, "Settings sections" navigation`, expected: `${name}, button, current page when active` })),
   { id: 'field-chooser', name: 'Choose an object', issue: 156, route: 'fieldDirect', control: 'Field mode Select', expected: 'Choose an object, dialog' },
   { id: 'field-object-screen', name: 'Screen', state: ['generating', '42'], issue: 156, route: 'fieldDirect', control: 'Choose an object dialog', expected: 'Screen · generating 42%, button' },
   { id: 'field-object-plinth', name: 'Plinth', state: ['failed'], issue: 156, route: 'fieldDirect', control: 'Choose an object dialog', expected: 'Plinth · failed, button' },
