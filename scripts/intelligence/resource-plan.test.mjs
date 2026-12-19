@@ -428,7 +428,9 @@ test('nothing deploys or reads the example: wrangler does not find it by name an
     const text = readText(file);
     assert.doesNotMatch(text, /wrangler\.intelligence|deployment\/intelligence/, file);
     // #599's local test and type-check lines are the only ones that may name intelligence-worker, exactly as
-    // listed: a new line (a working-directory, a cd, a deploy step) fails here even if wrangler is on another line.
+    // listed: a new line naming it (a working-directory, a cd, a deploy step) fails here even if wrangler is on
+    // another line. This is lexical: a directory name assembled from parts is not caught here; deploying stays
+    // gated by the absent account, ids and route, and by review.
     for (const line of text.split('\n')) if (/intelligence-worker/.test(line)) assert.ok(MAY_NAME_INTELLIGENCE_WORKER.has(`${file}: ${line.trim()}`), `${file}: ${line.trim()}`);
   }
 });

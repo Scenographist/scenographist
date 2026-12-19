@@ -58,8 +58,8 @@ where the table says so.
 `problems` is a list of at most 50 `{ line, code, path }`. `line` counts from 1
 (0 for the whole batch), `code` is a closed code (#587 bounded input,
 `secret-residue`, `empty-batch`, `one-record-only` or a #583 record error), and
-`path` is a JSON pointer cut at the first segment that is neither an array
-index nor a property name of the kind's schema. The validator builds some paths
+`path` is a JSON pointer cut at the first segment that is neither an index
+into an array of the record nor a property name of the kind's schema. The validator builds some paths
 from the record's own keys (an unknown field, a redaction marker in a
 structured field, a malformed string); those keys are input text, so the path
 stops before them. A `secret-residue` problem has an empty path for the same
@@ -86,8 +86,9 @@ reason. No input text is echoed, in the response or in the batch row.
    `kill-switch` the insert is conditional on the switch being released at
    that moment, so an engage that lands after step 4 still stops the batch
    (503 `kill-switch-engaged`, no row).
-9. A validated `kill-switch` batch sets the switch engaged. The owner is
-   alerted when this request changed the switch from released to engaged.
+9. A validated `kill-switch` batch sets the switch engaged. If the row says
+   this engagement has not been alerted yet, the owner is alerted and the row
+   is marked after the send returns.
 
 The API never releases the kill switch, never deletes anything, never moves a
 batch out of quarantine and never queues it. Those are #600 (metadata and
@@ -98,7 +99,7 @@ outbox), #601 (queue) and #602 (objects and retention).
 | Where | What | Written by |
 |---|---|---|
 | `INTEL_DB.ingestion_nonces` | `(key_id, nonce)` primary key, `expires_at` = timestamp + 330 s. | The claim, as one `INSERT … ON CONFLICT DO NOTHING`. One changed row means `claimed`; none means `seen`. |
-| `INTEL_DB.kill_switch` | One row, `id = 1`. It starts engaged; a missing row counts as engaged. | The API sets `engaged = 1` only. The owner releases. |
+| `INTEL_DB.kill_switch` | One row, `id = 1`. It starts engaged (and `alerted`); a missing row counts as engaged. `alerted` says the owner was told of the current engagement. | The API sets `engaged = 1` (clearing `alerted` when it was released) and `alerted = 1` after a send. The owner releases. |
 | `INTEL_DB.ingestion_batches` | `(batch_id, kind)` primary key: `state`, `record_count`, `problems`, `key_id`, `identity`, `nonce`, `received_at`, `quarantine_key`. | Insert once; a conflict reads the first row back. |
 | `INTEL_QUARANTINE` | The body bytes, content-addressed. | Put once (`head` first). |
 | `INTEL_KEYS.ingestion_public_keys` | `key_id`, `identity`, `algorithm`, `public_key`, `status`. | The owner only, in the D1 console. |
@@ -109,8 +110,12 @@ other than one statement starting with `SELECT`, with no `;` and no comment.
 The tests also check that:
 - `INTEL_KEYS` is named in `src/` (recursively, string literals included, so
   `env['INTEL_KEYS']` counts) only in the `Env` type, in the one
-  `readOnlyD1(env.INTEL_KEYS)` call, and in the guard's error message; no
-  source reads `env` by a computed key or spreads it;
+  `readOnlyD1(env.INTEL_KEYS)` call, and in the guard's error message;
+- `env` appears only as an `env: Env` parameter, a static `env.NAME` read, or
+  an argument to `registryFor`, `depsFor` or `alertOwner`, so it cannot be
+  aliased, spread, copied, passed elsewhere or read by a computed name
+  (`test/binding-check.ts`, tested on the real sources and on eleven
+  bypasses);
 - the registry cache keeps only the read-only view, never the raw binding;
 - only the registry `SELECT` reaches the emulated key database;
 - no source names `INTEL_OBJECTS`, `INTEL_QUEUE` or `INTEL_DLQ_METRICS`.
@@ -119,10 +124,14 @@ The tests also check that:
 again, with a new nonce, answers the first row with `duplicate: true` and writes
 nothing new. For a validated `kill-switch` batch, a repeat engages the switch
 again without alerting a second time, so a retry after a failed engage can't be
-answered as done while the switch is still released. The owner is alerted by
-the request that actually changed the switch (the engage statement reports
-whether it did), so a retry after a failed engage alerts, and a repeat while
-already engaged does not.
+answered as done while the switch is still released.
+
+**The owner alert is sent at least once per engagement.** `alerted` is cleared
+when the switch goes from released to engaged and set only after a send
+returns. A request that stops anywhere after the engage (the store errors
+after committing, the send fails, the alert is not configured, the client
+disconnects) leaves it pending, and the next kill-switch post sends it. Two
+concurrent posts may both send. A repeat after the alert was sent does not.
 
 ## Owner alert
 
@@ -131,7 +140,8 @@ The alert carries codes and counts only. It is sent through
 from `INTEL_ALERT_FROM` to `INTEL_ALERT_TO`. Those two addresses are
 configuration set at provisioning and are not in the repository or the plan
 yet. Until the binding and both addresses exist, the alert is logged as
-`owner-alert-not-configured` and skipped, never faked. **For #598:** the plan
+`owner-alert-not-configured` and left pending in the kill-switch row, never
+faked. **For #598:** the plan
 should name the two variables.
 
 ## Failure handling
@@ -144,10 +154,14 @@ should name the two variables.
 - A crash after the nonce claim uses up that nonce only. The client re-signs.
 - An invalid registry gives `invalid-configuration` on every request until the
   owner fixes it, the reviewer's kill-switch request included. A registry load
-  failure is not cached. `keys-schema.sql` carries the CHECKs of the registry
-  schema (key id pattern and length, base64url public key of 43 characters
-  with a canonical last character), so the D1 console refuses most rows the
-  Worker would refuse.
+  failure is not cached. `keys-schema.sql` carries the registry rules as
+  CHECKs and triggers (text only, no NUL, key id pattern and length, base64url
+  public key of 43 characters with a canonical last character, at most 64 rows,
+  at most 2 active keys per identity, key ids never changed), so the D1 console
+  refuses the rows the Worker would refuse. Two cases still pass it: a public
+  key that is 32 valid bytes but not a point Ed25519 can import, and an owner
+  who deletes and re-adds a key id. In a rotation, revoke the old key before
+  adding a third.
 
 ## Rollback
 
@@ -161,7 +175,7 @@ seeds the switch as engaged, so it is safe to leave in place.
 
 ## Tests and evidence
 
-`npm run test:intelligence-worker` (26 tests, Node 22, no network):
+`npm run test:intelligence-worker` (28 tests, Node 22, no network):
 - **`verify.test.ts`**
   - All 33 cases of `fixtures/int-02/ingestion.json` give the same decision
     from the WebCrypto port as from `verifyIngestionRequest` of #582, and the
@@ -180,13 +194,15 @@ seeds the switch as engaged, so it is safe to leave in place.
     limit (the body is never read), a malformed `Content-Length`, a streamed
     body cut off at the limit, and 405/404 before 413;
   - rejected batches with codes only, and problem paths cut before invented
-    key names;
+    key names, digits and slashes included;
+  - the key table's CHECKs and triggers;
   - secret residue not echoed;
   - the kill switch: starts engaged (a reviewer engage is recorded, the row is
     unchanged, no alert); read only after verification; an engage between the
     read and the write still stops the batch; a failed engage alerts on the
-    retry; a re-engage after release alerts again; malformed engage requests
-    refused;
+    retry; a re-engage after release alerts again; an engage that committed
+    before a store error, a failed send and an unconfigured alert all leave the
+    alert pending for the next post; malformed engage requests refused;
   - key revocation honoured within 60 s;
   - D1, R2 and key-store outages, an unreadable switch, and a failed batch
     insert after the quarantine put;
@@ -200,6 +216,11 @@ Mutation checks run during development:
   test.
 - Changing the nonce insert to `DO UPDATE` fails the replay test.
 - Alerting on `!duplicate` instead of on a changed switch fails 3 tests.
+- Alerting only when this request changed the switch, or marking the alert
+  before sending it, fails the lost-alert test.
+- Keeping digit segments outside arrays fails the path test.
+- Dropping the 64-row trigger or the NUL check fails the key-table test.
+- Letting `env` appear in any form fails the static test.
 - Echoing the validator's raw paths fails the path test.
 - An unconditional batch insert fails the late-engage test.
 - `readOnlyD1(env['INTEL_KEYS'])` fails the static test.
@@ -218,9 +239,11 @@ Mutation checks run during development:
 - **Access.** Cloudflare Access is the outer layer (#598) and is not checked
   here. The signed request is checked on every call either way.
 - **Clock.** The Worker's clock is trusted for the replay window.
-- **Static check.** It is a text scan, not a type-level guarantee: a name
-  built at run time (`'INTEL_' + 'KEYS'`) would pass it. `readOnlyD1` and
-  review are the other two layers.
+- **Static check.** It is a text scan, not a type-level guarantee. It limits
+  how `env` may appear at all, so computed names, aliases and copies fail; a
+  deliberately obfuscated route around it (for example through `globalThis`)
+  is still possible. `readOnlyD1` and review are the other two layers. A
+  branded `Env` type that only `readOnlyD1` accepts would add a compiler check.
 - **Paths outside the prefix.** `index.ts` answers 404 for any path outside
   `/v1/batches/` before looking at the method.
 - **No `nonce` cleanup.** Expired nonce rows are deleted by the daily cron

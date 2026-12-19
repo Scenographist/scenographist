@@ -113,15 +113,15 @@ export async function readKillSwitch(db: D1Like): Promise<KillSwitchState> {
 
 /**
  * Engages the switch. Never releases it: release is the owner's, outside this
- * Worker. Answers true when this call changed the state (released or missing
- * row to engaged), false when the switch was already engaged; the caller
- * alerts the owner on a change only.
+ * Worker. An engage from released (or a missing row) also clears `alerted`.
+ * Answers true when this call changed the state, false when the switch was
+ * already engaged. Whether to alert is ownerAlertPending's answer, not this one.
  */
 export async function engageKillSwitch(db: D1Like, p: { at: string; keyId: string; reasonCode: string; batchId: string }): Promise<boolean> {
   const res = await db
     .prepare(
-      'INSERT INTO kill_switch (id, engaged, changed_at, changed_by, reason_code, batch_id) VALUES (1, 1, ?1, ?2, ?3, ?4) ' +
-        'ON CONFLICT (id) DO UPDATE SET engaged = 1, changed_at = ?1, changed_by = ?2, reason_code = ?3, batch_id = ?4 WHERE kill_switch.engaged = 0',
+      'INSERT INTO kill_switch (id, engaged, alerted, changed_at, changed_by, reason_code, batch_id) VALUES (1, 1, 0, ?1, ?2, ?3, ?4) ' +
+        'ON CONFLICT (id) DO UPDATE SET engaged = 1, alerted = 0, changed_at = ?1, changed_by = ?2, reason_code = ?3, batch_id = ?4 WHERE kill_switch.engaged = 0',
     )
     .bind(p.at, p.keyId, p.reasonCode, p.batchId)
     .run();
@@ -129,6 +129,17 @@ export async function engageKillSwitch(db: D1Like, p: { at: string; keyId: strin
   if (changes === 1) return true;
   if (changes === 0) return false;
   throw new Error('kill switch store gave no change count');
+}
+
+/** True while the switch is engaged and the owner has not yet been alerted of this engagement. */
+export async function ownerAlertPending(db: D1Like): Promise<boolean> {
+  const row = await db.prepare('SELECT engaged, alerted FROM kill_switch WHERE id = 1').first<{ engaged: number; alerted: number }>();
+  return row !== null && row.engaged === 1 && row.alerted === 0;
+}
+
+/** Records that the alert for the current engagement was sent. Only after a send that did not throw. */
+export async function markOwnerAlerted(db: D1Like): Promise<void> {
+  await db.prepare('UPDATE kill_switch SET alerted = 1 WHERE id = 1 AND engaged = 1').run();
 }
 
 export type BatchState = 'validated' | 'rejected';

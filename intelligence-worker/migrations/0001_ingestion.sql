@@ -17,16 +17,21 @@ CREATE INDEX ingestion_nonces_expiry ON ingestion_nonces (expires_at);
 -- The kill switch (resource plan killSwitch). One row; a missing row counts
 -- as engaged. It starts engaged. The ingestion API only ever sets engaged = 1;
 -- release (engaged = 0) is the owner's, after an interactive sign-in.
+-- alerted records that the owner was told of the current engagement: an
+-- engage from released sets it to 0, and it becomes 1 only after an alert was
+-- sent, so a lost alert is sent again by the next kill-switch request. The
+-- initial engaged state is not an incident and starts as alerted.
 CREATE TABLE kill_switch (
   id          INTEGER PRIMARY KEY CHECK (id = 1),
   engaged     INTEGER NOT NULL CHECK (engaged IN (0, 1)),
+  alerted     INTEGER NOT NULL DEFAULT 0 CHECK (alerted IN (0, 1)),
   changed_at  TEXT    NOT NULL,
   changed_by  TEXT    NOT NULL,
   reason_code TEXT,
   batch_id    TEXT
 );
-INSERT INTO kill_switch (id, engaged, changed_at, changed_by, reason_code, batch_id)
-VALUES (1, 1, '1970-01-01T00:00:00.000Z', 'initial-state', NULL, NULL);
+INSERT INTO kill_switch (id, engaged, alerted, changed_at, changed_by, reason_code, batch_id)
+VALUES (1, 1, 1, '1970-01-01T00:00:00.000Z', 'initial-state', NULL, NULL);
 
 -- One row per accepted batch body: batch_id is the SHA-256 of the body bytes,
 -- which are in INTEL_QUARANTINE at quarantine_key. state is validated or

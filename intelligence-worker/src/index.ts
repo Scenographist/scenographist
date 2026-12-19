@@ -70,7 +70,8 @@ type EmailModule = { EmailMessage: new (from: string, to: string, raw: string) =
  * Codes and counts only (resource plan, ownerAlert). The send_email binding
  * fixes the recipient; the From and To addresses are configuration set at
  * provisioning (INTEL_ALERT_FROM, INTEL_ALERT_TO), never committed. Until
- * all three exist the alert is skipped and logged, not faked.
+ * all three exist the alert is logged as not configured and left pending,
+ * never faked.
  */
 export async function alertOwner(
   env: Env,
@@ -81,7 +82,8 @@ export async function alertOwner(
 ): Promise<void> {
   if (!env.INTEL_OWNER_ALERT || !env.INTEL_ALERT_FROM || !env.INTEL_ALERT_TO) {
     log({ event: 'owner-alert-not-configured', code });
-    return;
+    // Not sent, so it stays pending in the kill-switch row and is sent once configured.
+    throw new Error('owner-alert-not-configured');
   }
   const { EmailMessage } = await loadEmail();
   const raw = [

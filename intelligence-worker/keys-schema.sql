@@ -7,13 +7,32 @@
 -- never reused; a revoked key stays listed with status 'revoked'. Public keys
 -- are configuration, not secrets: base64url of the 32 raw Ed25519 bytes
 -- (43 characters; the last carries 4 bits, so only 16 characters are canonical).
--- The CHECKs match schemas/intelligence/ingestion-public-keys.schema.json,
--- so a row the Worker would refuse (which makes it refuse the whole registry,
--- the reviewer's kill-switch key included) cannot be written.
+-- The CHECKs and triggers carry the rules of
+-- schemas/intelligence/ingestion-public-keys.schema.json and prepareRegistry
+-- (text only, no NUL, patterns, at most 64 rows, at most 2 active keys per
+-- identity = maxActiveKeysPerIdentity), because one row the Worker refuses
+-- makes it refuse the whole registry for up to 60 s, the reviewer's
+-- kill-switch key included. In a rotation, revoke the old key before adding a
+-- third. Two rows with the same public key are refused by UNIQUE.
 CREATE TABLE ingestion_public_keys (
-  key_id     TEXT NOT NULL PRIMARY KEY CHECK (length(key_id) BETWEEN 3 AND 64 AND key_id GLOB '[a-z]*' AND key_id NOT GLOB '*[^a-z0-9-]*'),
-  identity   TEXT NOT NULL CHECK (identity IN ('collector', 'reviewer')),
+  key_id     TEXT NOT NULL PRIMARY KEY CHECK (typeof(key_id) = 'text' AND instr(key_id, char(0)) = 0 AND length(key_id) BETWEEN 3 AND 64 AND key_id GLOB '[a-z]*' AND key_id NOT GLOB '*[^a-z0-9-]*'),
+  identity   TEXT NOT NULL CHECK (typeof(identity) = 'text' AND identity IN ('collector', 'reviewer')),
   algorithm  TEXT NOT NULL CHECK (algorithm = 'Ed25519'),
-  public_key TEXT NOT NULL UNIQUE CHECK (length(public_key) = 43 AND public_key NOT GLOB '*[^A-Za-z0-9_-]*' AND substr(public_key, 43, 1) GLOB '[AEIMQUYcgkosw048]'),
+  public_key TEXT NOT NULL UNIQUE CHECK (typeof(public_key) = 'text' AND instr(public_key, char(0)) = 0 AND length(public_key) = 43 AND public_key NOT GLOB '*[^A-Za-z0-9_-]*' AND substr(public_key, 43, 1) GLOB '[AEIMQUYcgkosw048]'),
   status     TEXT NOT NULL CHECK (status IN ('active', 'revoked'))
 ) WITHOUT ROWID;
+
+CREATE TRIGGER ingestion_public_keys_limits_insert BEFORE INSERT ON ingestion_public_keys
+BEGIN
+  SELECT RAISE(ABORT, 'at most 64 keys') WHERE (SELECT count(*) FROM ingestion_public_keys) >= 64;
+  SELECT RAISE(ABORT, 'at most 2 active keys per identity: revoke one first')
+  WHERE NEW.status = 'active' AND (SELECT count(*) FROM ingestion_public_keys WHERE identity = NEW.identity AND status = 'active') >= 2;
+END;
+
+CREATE TRIGGER ingestion_public_keys_limits_update BEFORE UPDATE ON ingestion_public_keys
+BEGIN
+  SELECT RAISE(ABORT, 'a key id is never changed or reused') WHERE NEW.key_id IS NOT OLD.key_id;
+  SELECT RAISE(ABORT, 'at most 2 active keys per identity: revoke one first')
+  WHERE NEW.status = 'active'
+    AND (SELECT count(*) FROM ingestion_public_keys WHERE identity = NEW.identity AND status = 'active' AND key_id <> OLD.key_id) >= 2;
+END;

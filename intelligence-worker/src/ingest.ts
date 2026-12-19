@@ -22,6 +22,8 @@ import {
   engageKillSwitch,
   findBatch,
   insertBatch,
+  markOwnerAlerted,
+  ownerAlertPending,
   putQuarantine,
   quarantineKey,
   readKillSwitch,
@@ -46,8 +48,9 @@ export interface Problem {
   code: string;
   /**
    * A JSON pointer into the record, cut at the first segment that is neither
-   * an array index nor a property name of the kind's schema, so a key the
-   * sender invented is never echoed. Empty for the line or batch.
+   * an index into an array of the record nor a property name of the kind's
+   * schema, so a key the sender invented is never echoed. Empty for the line
+   * or batch.
    */
   path: string;
 }
@@ -109,17 +112,27 @@ export async function readBody(request: Request, max: number): Promise<Uint8Arra
 }
 
 /**
- * The schema-known prefix of a JSON pointer: segments are kept while each is
- * an array index or a property name the schema declares; the rest is cut. The
- * validator builds some paths from the record's own keys (unknown fields,
- * redaction and string checks), which are input text and are not echoed.
+ * The schema-known prefix of a JSON pointer, walked alongside the record: a
+ * segment is kept when the value there is an array and the segment is an
+ * index into it, or when the segment is a property name the schema declares
+ * (present or missing in the record); the rest is cut. The validator builds
+ * some paths from the record's own keys (unknown fields, redaction and string
+ * checks) without escaping "/", so those keys, digits included, are input
+ * text and are not echoed.
  */
-export function safePointer(path: string, names: ReadonlySet<string>): string {
+export function safePointer(path: string, names: ReadonlySet<string>, record: unknown): string {
   if (typeof path !== 'string' || !path.startsWith('/')) return '';
   let out = '';
+  let at: unknown = record;
   for (const raw of path.slice(1).split('/')) {
     const seg = raw.replace(/~1/g, '/').replace(/~0/g, '~');
-    if (!/^(0|[1-9]\d{0,8})$/.test(seg) && !names.has(seg)) break;
+    if (Array.isArray(at) && /^(0|[1-9]\d{0,8})$/.test(seg) && Number(seg) < at.length) {
+      at = at[Number(seg)];
+    } else if (at !== null && typeof at === 'object' && !Array.isArray(at) && names.has(seg)) {
+      at = Object.hasOwn(at, seg) ? (at as Record<string, unknown>)[seg] : undefined;
+    } else if (at === undefined && names.has(seg)) {
+      // Under a missing declared field: keep declared names, never indices.
+    } else break;
     out += '/' + raw;
   }
   return out;
@@ -155,7 +168,7 @@ export function checkBatch(
     }
     for (const p of deps.validateRecord(kind, record)) {
       if (problems.length >= MAX_PROBLEMS) break;
-      problems.push({ line: i + 1, code: p.code, path: safePointer(p.path, names) });
+      problems.push({ line: i + 1, code: p.code, path: safePointer(p.path, names, record) });
     }
   });
   return { records, problems };
@@ -232,9 +245,11 @@ export async function handleIngest(request: Request, deps: IngestDeps): Promise<
    * The answer for a validated or rejected batch, first time or repeated. A
    * validated kill-switch batch (re)engages the switch every time it is posted,
    * so a retry after a failed engage cannot be answered as done while the
-   * switch is still released. The owner is alerted whenever this request is
-   * the one that changed the switch to engaged, first post or retry; never
-   * when it was engaged already.
+   * switch is still released. The owner alert is at least once: it is sent
+   * while the row says this engagement was not alerted yet, and marked only
+   * after the send returns. A request that fails anywhere after the engage
+   * (store error, failed send, disconnect) leaves it pending, and the next
+   * kill-switch post sends it. Two concurrent posts may both send.
    */
   const answer = async (state: string, count: number, duplicate: boolean): Promise<Response> => {
     if (state === 'rejected') {
@@ -251,7 +266,15 @@ export async function handleIngest(request: Request, deps: IngestDeps): Promise<
         return refuse(503, 'store-unavailable', { batchId });
       }
       log({ event: changed ? 'kill-switch-engaged' : 'kill-switch-already-engaged', keyId, batchId, reasonCode });
-      if (changed) await deps.alertOwner('kill-switch-engaged', { batches: 1 }).catch(() => log({ event: 'owner-alert-failed', code: 'kill-switch-engaged' }));
+      try {
+        if (await ownerAlertPending(deps.db)) {
+          await deps.alertOwner('kill-switch-engaged', { batches: 1 });
+          await markOwnerAlerted(deps.db);
+        }
+      } catch {
+        // The switch is engaged; only the alert is pending. The next kill-switch post sends it.
+        log({ event: 'owner-alert-failed', code: 'kill-switch-engaged' });
+      }
     }
     log({ event: duplicate ? 'ingest-duplicate' : 'ingest-accepted', kind, keyId, batchId, records: count });
     return json(duplicate ? 200 : decision.status, { batchId, kind, state, records: count, duplicate });

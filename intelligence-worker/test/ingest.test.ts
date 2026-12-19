@@ -10,6 +10,7 @@ import { encodePublicKey, signIngestionRequest } from '../../scripts/intelligenc
 import worker, { alertOwner, depsFor, type Env } from '../src/index.ts';
 import { handleIngest, safePointer, type IngestDeps } from '../src/ingest.ts';
 import { readOnlyD1, ReadOnlyViolation, REGISTRY_SQL } from '../src/stores.ts';
+import { bindingFindings, withoutComments } from './binding-check.ts';
 import { emulatedDatabases, emulatedR2, read, type EmulatedD1, type EmulatedR2 } from './emulation.ts';
 
 const ORIGIN = 'https://intel.invalid';
@@ -236,10 +237,22 @@ test('problem paths keep schema pointers and cut invented key names', async () =
   assert.ok(!stored.includes('ATTACKER'), 'nor in the batch row');
 
   const names = new Set(['events', 'durationMs', 'a/b']);
+  const record = { events: [{ durationMs: 1 }, { 123: 'x' }], 'a/b': { events: 1 }, 123456789: 'x' };
   for (const [path, want] of [
     ['', ''], ['/events/0/durationMs', '/events/0/durationMs'], ['/events/0/x-secret/durationMs', '/events/0'], ['/invented', ''],
     ['/events/01', '/events'], ['/a~1b/events', '/a~1b/events'], ['events', ''],
-  ]) assert.equal(safePointer(path, names), want, path);
+    // Digits are kept only as indices into an array of the record.
+    ['/123456789', ''], ['/events/0/987654321', '/events/0'], ['/events/1/123', '/events/1'], ['/events/2', '/events'],
+    ['/4111/1111/1111/1111', ''], ['/events/0/missing/durationMs', '/events/0'],
+  ]) assert.equal(safePointer(path, names, record), want, path);
+  // Through the validator, with keys made of digits and slashes.
+  const digits = JSON.parse(TEST_EVENTS);
+  digits['123456789'] = '[REDACTED:token]';
+  digits.events[0]['4111/1111/1111/1111'] = '[REDACTED:token]';
+  const d = await r.post({ key: 'collector-k1', kind: 'test-events', body: JSON.stringify(digits) + '\n' });
+  const dt = await d.text();
+  assert.equal(d.status, 422);
+  assert.ok(!dt.includes('123456789') && !dt.includes('1111'), dt);
 });
 
 test('a record with secret residue is refused without echoing the secret or its key', async () => {
@@ -299,6 +312,45 @@ test('a failed engage is retried by re-posting: the retry engages the switch and
   assert.deepEqual([retry.status, (await body(retry)).duplicate], [200, true]);
   assert.equal(r.engaged(), true);
   assert.deepEqual(r.alerts, ['kill-switch-engaged'], 'the request that engaged the switch alerts, duplicate or not');
+});
+
+test('the owner alert is not lost: an engage that committed but failed, a failed send, or an unconfigured alert is sent by the next post', async () => {
+  // (a) The engage commits, then the store reports an error: the retry finds the switch engaged and still alerts.
+  const a = rig();
+  a.env.INTEL_DB.before = (sql) => {
+    if (/^INSERT INTO kill_switch/.test(sql)) {
+      a.env.INTEL_DB.before = null;
+      a.env.INTEL_DB.sqlite.prepare('UPDATE kill_switch SET engaged = 1, alerted = 0 WHERE id = 1').run();
+      throw new Error('D1 unavailable after commit');
+    }
+  };
+  assert.equal((await a.post({ key: 'reviewer-k1', kind: 'kill-switch', body: KILL_SWITCH })).status, 503);
+  assert.deepEqual([a.engaged(), a.alerts], [true, []]);
+  assert.equal((await a.post({ key: 'reviewer-k1', kind: 'kill-switch', body: KILL_SWITCH })).status, 200);
+  assert.deepEqual(a.alerts, ['kill-switch-engaged']);
+
+  // (c) The send fails: 202, the alert stays pending, the next post sends it, and the one after does not.
+  const c = rig();
+  let failSend = true;
+  c.deps.alertOwner = async (code) => {
+    if (failSend) throw new Error('send failed');
+    c.alerts.push(code);
+  };
+  assert.equal((await c.post({ key: 'reviewer-k1', kind: 'kill-switch', body: KILL_SWITCH })).status, 202);
+  assert.ok(c.logs.some((e) => e.event === 'owner-alert-failed'));
+  assert.equal((c.env.INTEL_DB.sqlite.prepare('SELECT alerted FROM kill_switch').get() as { alerted: number }).alerted, 0);
+  failSend = false;
+  await c.post({ key: 'reviewer-k1', kind: 'kill-switch', body: KILL_SWITCH });
+  await c.post({ key: 'reviewer-k1', kind: 'kill-switch', body: KILL_SWITCH });
+  assert.deepEqual(c.alerts, ['kill-switch-engaged']);
+
+  // (b) A request that stops after the engage (a disconnect) leaves the same pending row as (c).
+  // Not configured: the real alertOwner refuses, so the alert stays pending until it is configured.
+  const n = rig();
+  n.deps.alertOwner = (code, counts) => alertOwner(n.env, code, counts, n.deps.log, async () => ({ EmailMessage: class {} as never }));
+  assert.equal((await n.post({ key: 'reviewer-k1', kind: 'kill-switch', body: KILL_SWITCH })).status, 202);
+  assert.ok(n.logs.some((e) => e.event === 'owner-alert-not-configured'));
+  assert.equal((n.env.INTEL_DB.sqlite.prepare('SELECT alerted FROM kill_switch').get() as { alerted: number }).alerted, 0);
 });
 
 test('a reviewer kill-switch request engages the switch, alerts the owner once, and stops evidence', async () => {
@@ -393,6 +445,30 @@ test('store outages fail closed with 503 and leave no partial batch', async () =
   assert.deepEqual([n.status, (await body(n)).error], [503, 'kill-switch-engaged'], 'a missing kill switch row counts as engaged');
 });
 
+test('the key table refuses rows that would make the Worker refuse the whole registry', () => {
+  const { keys } = emulatedDatabases();
+  const pk = () => encodePublicKey(generateKeyPairSync('ed25519').publicKey);
+  const insert = (sql: string, ...args: (string | number)[]) => () => keys.sqlite.prepare(sql).run(...args);
+  const row = 'INSERT INTO ingestion_public_keys VALUES (?, ?, ?, ?, ?)';
+  insert(row, 'collector-a', 'collector', 'Ed25519', pk(), 'active')();
+  insert(row, 'collector-b', 'collector', 'Ed25519', pk(), 'active')();
+  assert.throws(insert(row, 'collector-c', 'collector', 'Ed25519', pk(), 'active'), /at most 2 active keys/, 'a rotation revokes first');
+  insert(row, 'collector-c', 'collector', 'Ed25519', pk(), 'revoked')();
+  assert.throws(insert("UPDATE ingestion_public_keys SET status = 'active' WHERE key_id = 'collector-c'"), /at most 2 active keys/);
+  insert("UPDATE ingestion_public_keys SET status = 'revoked' WHERE key_id = 'collector-a'")();
+  insert("UPDATE ingestion_public_keys SET status = 'active' WHERE key_id = 'collector-c'")();
+  assert.throws(insert("UPDATE ingestion_public_keys SET key_id = 'collector-z' WHERE key_id = 'collector-c'"), /never changed/);
+  for (const [why, sql] of [
+    ['NUL in key id', `INSERT INTO ingestion_public_keys VALUES ('abc' || char(0) || 'Z', 'reviewer', 'Ed25519', '${pk()}', 'revoked')`],
+    ['BLOB public key', `INSERT INTO ingestion_public_keys VALUES ('abd', 'reviewer', 'Ed25519', X'${'41'.repeat(43)}', 'revoked')`],
+    ['bad key id', `INSERT INTO ingestion_public_keys VALUES ('ab_C!', 'reviewer', 'Ed25519', '${pk()}', 'revoked')`],
+    ['non-base64url key', `INSERT INTO ingestion_public_keys VALUES ('abe', 'reviewer', 'Ed25519', '${'A'.repeat(42)}+', 'revoked')`],
+    ['non-canonical last character', `INSERT INTO ingestion_public_keys VALUES ('abf', 'reviewer', 'Ed25519', '${'A'.repeat(42)}B', 'revoked')`],
+  ]) assert.throws(() => keys.sqlite.exec(sql), Error, why);
+  for (let i = count(keys, 'ingestion_public_keys'); i < 64; i++) insert(row, `reviewer-${i}`, 'reviewer', 'Ed25519', pk(), 'revoked')();
+  assert.throws(insert(row, 'reviewer-x', 'reviewer', 'Ed25519', pk(), 'revoked'), /at most 64 keys/);
+});
+
 test('INTEL_KEYS is read-only: readOnlyD1 refuses every statement but one SELECT', () => {
   const { keys } = emulatedDatabases();
   const ro = readOnlyD1(keys);
@@ -410,46 +486,36 @@ function sources(dir: URL, prefix = ''): { name: string; text: string }[] {
     e.isDirectory() ? sources(new URL(`${e.name}/`, dir), `${prefix}${e.name}/`) : e.name.endsWith('.ts') ? [{ name: prefix + e.name, text: readFileSync(new URL(e.name, dir), 'utf8') }] : [],
   );
 }
-/** Source without comments. String literals are kept, so env['INTEL_KEYS'] still counts as a use. */
-const withoutComments = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/[^\n]*/g, '$1');
 
-test('static: INTEL_KEYS is named in exactly one place, inside readOnlyD1(...), and no other new binding is used', () => {
+test('static: INTEL_KEYS is named in exactly one place, inside readOnlyD1(...), and env is never aliased or reached by a computed name', () => {
   const files = sources(new URL('../src/', import.meta.url));
   assert.ok(files.length >= 4);
-  // Every occurrence of the name, strings included, must be one of these, each exactly once.
-  const allowed = new Map([
-    ['index.ts', ['INTEL_KEYS: D1Like;', 'readOnlyD1(env.INTEL_KEYS)']],
-    ['stores.ts', ["'INTEL_KEYS is read-only: one SELECT statement only'"]],
-  ]);
-  for (const { name, text } of files) {
-    let rest = withoutComments(text);
-    for (const ok of allowed.get(name) ?? []) {
-      assert.equal(rest.split(ok).length - 1, 1, `${name}: ${ok}`);
-      rest = rest.replace(ok, '');
-    }
-    assert.ok(!rest.includes('INTEL_KEYS'), `${name} names INTEL_KEYS outside readOnlyD1`);
-    // A computed or spread access to env could reach the binding without naming it.
-    assert.doesNotMatch(rest, /\benv\s*\[|\.\.\.\s*env\b|Object\.(values|entries)\(\s*env\b/, `${name}: no computed access to env`);
-    for (const binding of ['INTEL_OBJECTS', 'INTEL_QUEUE', 'INTEL_DLQ_METRICS']) assert.ok(!rest.includes(binding), `${name} does not use ${binding}`);
-  }
-  // The read-only view is the only handle the cache keeps.
-  const index = files.find((f) => f.name === 'index.ts')!.text;
-  assert.match(withoutComments(index), /const keys = readOnlyD1\(env\.INTEL_KEYS\);/);
+  assert.deepEqual(files.flatMap((f) => bindingFindings(f.name, f.text)), []);
+  assert.match(withoutComments(files.find((f) => f.name === 'index.ts')!.text), /const keys = readOnlyD1\(env\.INTEL_KEYS\);/, 'the cache keeps only the read-only view');
 });
 
 test('the static check fails on the bypasses it is meant to catch', () => {
-  const bypasses = [
-    "const k = env['INTEL_KEYS']; k.prepare('DELETE FROM ingestion_public_keys');",
-    'readOnlyD1(env.INTEL_KEYS); env.INTEL_KEYS.prepare(x);',
-    'const all = Object.values(env);',
-  ];
-  for (const code of bypasses) {
-    const rest = withoutComments(code).replace('readOnlyD1(env.INTEL_KEYS)', '');
-    assert.ok(rest.includes('INTEL_KEYS') || /\benv\s*\[|Object\.(values|entries)\(\s*env\b/.test(rest), code);
-  }
+  const index = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
+  const inject = (code: string) => index.replace('function registryFor(env: Env): RegistryCache {', `function registryFor(env: Env): RegistryCache {\n  ${code}`);
+  assert.deepEqual(bindingFindings('index.ts', index), [], 'the real file passes');
+  for (const code of [
+    "env['INTEL_KEYS'].prepare('DELETE FROM ingestion_public_keys');",
+    'env.INTEL_KEYS.prepare(sql);',
+    'env?.["INTEL_" + "KEYS"].prepare(sql);',
+    'Reflect.get(env, `INTEL_${"KEYS"}`);',
+    'const { ["INTEL_" + "KEYS"]: k } = env;',
+    'const copy = Object.assign({}, env);',
+    'const e = env as any;',
+    'const all = { ...env };',
+    'Object.values(env);',
+    'leak(env);',
+    'const f = (e: Env) => e;',
+  ]) assert.notDeepEqual(bindingFindings('index.ts', inject(code)), [], code);
+  // A comment naming the binding is not a use.
+  assert.deepEqual(bindingFindings('index.ts', inject('// env.INTEL_KEYS is read-only')), []);
 });
 
-test('the owner alert sends codes and counts only, and is skipped when not configured', async () => {
+test('the owner alert sends codes and counts only, and is refused (left pending) when not configured', async () => {
   const logs: Record<string, unknown>[] = [];
   const sent: unknown[] = [];
   const binding = { send: async (m: unknown) => void sent.push(m) };
@@ -458,8 +524,8 @@ test('the owner alert sends codes and counts only, and is skipped when not confi
   }
   const loadEmail = async () => ({ EmailMessage });
   const base = { INTEL_DB: emulatedDatabases().db, INTEL_KEYS: emulatedDatabases().keys, INTEL_QUARANTINE: emulatedR2() };
-  await alertOwner({ ...base, INTEL_OWNER_ALERT: binding }, 'kill-switch-engaged', { batches: 1 }, (e) => logs.push(e), loadEmail);
-  assert.deepEqual([...logs], [{ event: 'owner-alert-not-configured', code: 'kill-switch-engaged' }]);
+  await assert.rejects(alertOwner({ ...base, INTEL_OWNER_ALERT: binding }, 'kill-switch-engaged', { batches: 1 }, (e) => logs.push(e), loadEmail), /owner-alert-not-configured/);
+  assert.deepEqual([...logs], [{ event: 'owner-alert-not-configured', code: 'kill-switch-engaged' }], 'not sent, so the caller leaves it pending');
   assert.equal(sent.length, 0);
   await alertOwner(
     { ...base, INTEL_OWNER_ALERT: binding, INTEL_ALERT_FROM: 'alerts@example.invalid', INTEL_ALERT_TO: 'owner@example.invalid' },
