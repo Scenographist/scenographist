@@ -50,7 +50,8 @@ export const ANNOUNCEMENTS = [
   // Approved by the owner on 10 December 2026 (text only): Session 09's Field rows and Session 05's Studio rows.
   { id: 'field-action-select', name: 'Select', issue: 156, route: 'fieldDirect', control: '"Field actions" navigation', expected: 'Select Q, button, pressed (record how Q is spoken)' },
   { id: 'field-action-measure', name: 'Measure', issue: 156, route: 'fieldDirect', control: '"Field actions" navigation', expected: 'Measure M, button, not pressed' },
-  { id: 'field-action-comment', name: 'Comment', issue: 156, route: 'fieldDirect', control: '"Field actions" navigation', expected: 'Comment ⇧J, button, unavailable with nothing selected (record how ⇧ is spoken)' },
+  // Session 1 design pass (#156): Note replaced Comment in the thumb bar; posting to review moved into the Note sheet. Needs the owner's text approval again.
+  { id: 'field-action-note', name: 'Note', issue: 156, route: 'fieldDirect', control: '"Field actions" navigation', expected: 'Note N, button, unavailable with nothing selected (record how N is spoken)' },
   { id: 'field-action-more', name: 'More', issue: 156, route: 'fieldDirect', control: '"Field actions" navigation', expected: 'More ⇧M, button' },
   { id: 'field-selection-empty', name: 'No object selected', issue: 156, route: 'fieldDirect', control: '"Field selection" region, polite live', expected: 'No object selected' },
   { id: 'field-more-dialog', name: 'More tools', issue: 156, route: 'fieldDirect', control: 'Field actions › More', expected: 'More tools, dialog, Existing Studio tools use this scene and selection.' },

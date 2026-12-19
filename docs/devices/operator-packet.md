@@ -198,13 +198,13 @@ For each sample:
    - Desktop: DevTools › Application › Clear site data.
 2. Open `<origin>/api/health` and paste the collector (cold samples only; for warm samples it is still there).
 3. On the computer, reset the counter: `curl -s -X POST 127.0.0.1:4191/reset`.
-4. In the console, start the sample (copy the scene routes from the manifest):
+4. In the console, start the sample (copy the scene routes from the manifest; they end in `?workspace=advanced`, which opens that visit in Advanced Studio, where these rows were approved, without storing a choice. A new account otherwise opens Studio in Guided, #5):
 
    ```js
-   SGDevice.run({ route: '/studio/<venue id>', editable: 'Stage', label: 'venue', load: 'cold', sample: 1, email: '<manifest>', password: '<manifest>' })
+   SGDevice.run({ route: '/studio/<venue id>?workspace=advanced', editable: 'Stage', label: 'venue', load: 'cold', sample: 1, email: '<manifest>', password: '<manifest>' })
    ```
 
-   For the large asset, use `route: '/studio/<large asset id>', editable: 'Large grid', label: 'large asset', largeAsset: true`.
+   For the large asset, use `route: '/studio/<large asset id>?workspace=advanced', editable: 'Large grid', label: 'large asset', largeAsset: true`.
 5. When the status bar says **ORBIT NOW**, drag one finger steadily left and right across the middle of the viewport for the whole 10 s. Use the pen on the tablet.
 6. When it says **Done**, read the counter on the computer (`curl -s 127.0.0.1:4191/wire`). Write `downBytes` into the record's `wire` list with the same route, load and sample.
 7. **Memory**, where measurable, for one cold and one warm sample per route. Write it into `memory` with its source:
@@ -225,7 +225,7 @@ Do this once with a 60 s return and once with a 10 min return, on the large-asse
 1. On `/api/health` with the collector loaded:
 
    ```js
-   SGDevice.background({ route: '/studio/<large asset id>', editable: 'Large grid', email: '<manifest>', password: '<manifest>' })
+   SGDevice.background({ route: '/studio/<large asset id>?workspace=advanced', editable: 'Large grid', email: '<manifest>', password: '<manifest>' })
    ```
 
 2. In the frame, open the outliner (on a phone, use the Outliner switch), select **Large grid**, and change its x position in the Inspector.
@@ -291,7 +291,7 @@ These checks were reported by Session 09 on 9 December. The first three came wit
 
 | Row | Control | Expected name and role |
 | --- | --- | --- |
-| F1 | "Field actions" landmark | Buttons "Select Q" (pressed), "Measure M", "Comment ⇧J" (unavailable with nothing selected), "More ⇧M". Record how ⇧ is spoken |
+| F1 | "Field actions" landmark | Buttons "Select Q" (pressed), "Measure M", "Note N" (unavailable with nothing selected), "More ⇧M". Record how ⇧ is spoken |
 | F2 | "Field selection" region, polite live | Choosing Screen announces "Screen" and its provenance tag; with nothing selected, "No object selected" |
 | F3 | Choose an object | As section 9; choosing a row closes the dialog and focus returns to "Select Q" |
 | F4 | More | Dialog "More tools", description "Existing Studio tools use this scene and selection."; the scene behind cannot be reached by swiping; "Close" returns focus to "More ⇧M" |
@@ -373,7 +373,7 @@ Use the default verbosity. Swipe to each control, and write down **what you hear
 | `field-object-screen` | `fieldDirect` | Choose an object | Screen · generating 42%, button |
 | `field-object-plinth` | `fieldDirect` | Choose an object | Plinth · failed, button |
 | `field-object-assembly` | `fieldDirect` | Choose an object | Assembly · candidates ready, button |
-| `field-action-select` · `-measure` · `-comment` · `-more` | `fieldDirect` | "Field actions" navigation | Select Q (pressed) / Measure M / Comment ⇧J (unavailable with nothing selected) / More ⇧M, button. Record how Q and ⇧ are spoken |
+| `field-action-select` · `-measure` · `-note` · `-more` | `fieldDirect` | "Field actions" navigation | Select Q (pressed) / Measure M / Note N (unavailable with nothing selected) / More ⇧M, button. Record how Q, N and ⇧ are spoken |
 | `field-selection-empty` | `fieldDirect` | "Field selection" region, polite live | No object selected |
 | `field-more-dialog` | `fieldDirect` | Field actions › More | More tools, dialog, "Existing Studio tools use this scene and selection." Close returns to More |
 | `field-measure-dialog` | `fieldDirect` | Field actions › Measure | Measure scene distance, dialog |

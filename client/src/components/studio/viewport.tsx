@@ -25,6 +25,8 @@ import { layoutFor, mountWorld } from "./world-renderer";
 import type { WorldLayout } from "@shared/world";
 import "./primitives";
 import { WorldGeneratingStatus } from "./world-status";
+import { OutlinePlan } from "./outline-plan";
+import { StatusLabel } from "@/components/ui/status-label";
 import { canonicalRotation, rotationAngle } from "@/lib/rotation";
 import {
   useViewportBridge,
@@ -123,6 +125,14 @@ interface Props {
   ) => void;
   /** Point-to-point measurement in canonical scene metres. */
   onDistanceMeasured?: (metres: number | null) => void;
+  /** Where editing continues while the 3D view is lost (#137, #5 Guided). */
+  contextLostHint?: string;
+  /** #137: where focus goes after Restart 3D view (Guided: the selected row in
+   * its object list). Returns false to fall back to the viewport itself. */
+  restartFocus?: () => boolean;
+  /** Guided (#5): no fps/tris or caption lines, and readouts sit clear of the
+   * selection bar along the bottom edge. */
+  minimalReadouts?: boolean;
 }
 export function Viewport({
   scene,
@@ -153,6 +163,9 @@ export function Viewport({
   explode = 0,
   onDoubleSelect,
   worldLayout,
+  contextLostHint = "The outliner and inspector still edit the scene. Your scene is safe.",
+  restartFocus,
+  minimalReadouts = false,
 }: Props) {
   useDisplayUnits();
   const host = useRef<HTMLDivElement>(null),
@@ -187,7 +200,12 @@ export function Viewport({
     // phone) leaves the outliner and inspector working; restoring it, by the
     // browser or by the user, rebuilds the renderer (#137).
     [contextLost, setContextLost] = useState(false),
-    [rendererGeneration, setRendererGeneration] = useState(0);
+    // #137: after a restore, say once what was kept (polite, dismissible).
+    [restored, setRestored] = useState(false),
+    [rendererGeneration, setRendererGeneration] = useState(0),
+    // The camera survives a renderer rebuild after a context loss; only a new
+    // scene or view starts from the default pose (#137).
+    cameraKey = useRef("");
   const plan = view === "plan";
   // Keep the WebGL context and parsed models across selection, tool and
   // document updates. Only changing scene/view tears down this viewport.
@@ -211,6 +229,7 @@ export function Viewport({
     };
     const onContextRestored = () => {
       setContextLost(false);
+      setRestored(true);
       setRendererGeneration((generation) => generation + 1);
     };
     renderer.domElement.addEventListener("webglcontextlost", onContextLost);
@@ -219,8 +238,11 @@ export function Viewport({
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
     const unregisterRenderer=viewportBridge.registerRenderer(renderer);
-    cameraState.current = undefined;
-    baseFov.current = 45;
+    if (cameraKey.current !== `${scene.id}|${view}`) {
+      cameraKey.current = `${scene.id}|${view}`;
+      cameraState.current = undefined;
+      baseFov.current = 45;
+    }
     const cache = createModelCache(createStudioGLTFLoader(renderer));
     modelCache.current = cache;
     return () => {
@@ -1070,12 +1092,19 @@ export function Viewport({
       ownedPartMaterials.forEach((material) => material.dispose());
       viewportBridge.registerCapture(null);
       // A lens view override is temporary; keep the orbit the user left.
-      if (!viewportBridge.get().view)
+      if (!viewportBridge.get().view) {
         cameraState.current = {
           position: camera.position.clone(),
           target: orbit.target.clone(),
           ...(plan ? { zoom: camera.zoom } : {}),
         } as typeof cameraState.current;
+        // The throttled reports can miss the last orbit step; a layout switch
+        // (Guided and Advanced, #5) restores the camera from this final pose.
+        latest.current.onCamera?.({
+          position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+          target: { x: orbit.target.x, y: orbit.target.y, z: orbit.target.z },
+        });
+      }
       if (typeof cleanupExtras === "function") cleanupExtras();
       cancelAnimationFrame(frame);
       observer.disconnect();
@@ -1182,31 +1211,42 @@ export function Viewport({
           className="absolute inset-1 z-10 space-y-2 overflow-y-auto bg-background p-2 border text-xs sm:inset-4 sm:p-4 sm:text-sm"
           data-testid="viewport-context-lost"
         >
+          <p className="flex flex-wrap items-center gap-2">
+            <StatusLabel intent="warning"><span aria-hidden>⏸</span>3D paused</StatusLabel>
+            <span className="text-muted-foreground">Graphics context lost</span>
+          </p>
           <p>The 3D view stopped after a graphics reset.</p>
-          <p>The outliner and inspector still edit the scene. Your scene is safe.</p>
+          <p>{contextLostHint}</p>
           <button
             type="button"
             className="inline-flex min-h-9 max-w-full items-center justify-center rounded-sm border px-2 py-1 text-xs font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
             onClick={(event) => {
               // The recovery control disappears on restart; keep a stable focus
               // destination so Tab continues through this viewport's controls.
-              event.currentTarget.closest<HTMLElement>('[aria-label="Scene viewport"]')?.focus({ preventScroll: true });
+              if (!restartFocus?.()) event.currentTarget.closest<HTMLElement>('[aria-label="Scene viewport"]')?.focus({ preventScroll: true });
               setContextLost(false);
+              setRestored(true);
               setRendererGeneration((generation) => generation + 1);
             }}
             data-testid="button-restart-viewport"
           >
             Restart 3D view
           </button>
+          <p className="text-muted-foreground">Or wait: 3D returns by itself when the browser allows.</p>
+          <OutlinePlan scene={scene} selected={selected} />
         </div>
       )}
-      <div className="absolute bottom-3 left-3 pointer-events-none text-[11px] font-mono text-gray-300 space-y-1">
-        <p>{stats}</p>
-        <p>
+      {restored && !contextLost && !error && (
+        <RestoredNotice revision={scene.revision} selection={scene.objects.filter((o) => selected.includes(o.id)).map((o) => o.name)}
+          onDismiss={() => setRestored(false)} />
+      )}
+      <div className={`absolute ${minimalReadouts ? "bottom-16" : "bottom-3"} left-3 pointer-events-none text-[11px] font-mono text-gray-300 space-y-1`}>
+        {!minimalReadouts && <p>{stats}</p>}
+        {!minimalReadouts && <p>
           {plan
             ? "Plan · 1 m grid, 5 m majors"
             : `Y up · grid spacing ${formatLength(1)} · scale figure ${formatLength(1.75)}`}
-        </p>
+        </p>}
         {plan && bar > 0 && (
           // In the left stack so it cannot collide with the caption when the
           // plan pane is narrow (blockout split view).
@@ -1379,6 +1419,26 @@ function FrameGuides({ aspect, label }: { aspect: number; label?: string }) {
         <div className="absolute top-1/2 left-0 right-0 border-t border-white/20" />
         {label && <p className="absolute top-1 left-2 text-[11px] font-mono text-white/90">{label}</p>}
       </div>
+    </div>
+  );
+}
+
+/** #137: after the 3D view comes back, say once (politely) what was kept. */
+function RestoredNotice({ revision, selection, onDismiss }: { revision: number; selection: string[]; onDismiss: () => void }) {
+  const dismiss = useRef(onDismiss);
+  dismiss.current = onDismiss;
+  useEffect(() => {
+    const timer = setTimeout(() => dismiss.current(), 12_000);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <div role="status" data-testid="viewport-restored"
+      className="absolute right-3 top-3 z-10 max-w-[calc(100%-1.5rem)] space-y-1 rounded-sm border bg-background/95 p-2 text-xs">
+      <p><span aria-hidden>✓ </span>3D restored. Nothing lost.</p>
+      <p className="text-muted-foreground">
+        Kept: revision {revision}{selection.length ? ` · selection ${selection.join(", ")}` : ""} · camera · focus
+      </p>
+      <button type="button" className="min-h-6 underline" onClick={onDismiss}>Dismiss</button>
     </div>
   );
 }
