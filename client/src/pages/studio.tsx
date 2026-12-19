@@ -179,7 +179,8 @@ export default function Studio() {
   const [fieldNotes, setFieldNote] = useFieldNotes(id);
   const [fieldReturn, setFieldReturn] = useState(false);
   const fieldNoteTarget = useRef<string | null>(null);
-  useEffect(() => { setCommentObjectId(undefined); setFieldPanel(null); setFieldMeasurement(null); setFieldReturn(false); }, [id]);
+  const [edited, setEdited] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => { setCommentObjectId(undefined); setFieldPanel(null); setFieldMeasurement(null); setFieldReturn(false); setEdited(new Set()); }, [id]);
   const fieldEntry = useRef<HTMLButtonElement>(null);
   const wasField = useRef(fieldMode);
   const setFieldMode = useCallback((enabled: boolean) => {
@@ -535,7 +536,12 @@ export default function Studio() {
     setDockOpen(true);
   };
   const selection = scene.objects.filter((o) => selected.includes(o.id));
-  const edit = (ops: SceneOp[]) => void query.edit(ops);
+  const edit = (ops: SceneOp[]) => {
+    // #137: the Guided list marks what this visit changed.
+    const ids = ops.flatMap((op) => op.type === "add" ? [op.object.id] : "id" in op ? [op.id] : []);
+    if (ids.some((objectId) => !edited.has(objectId))) setEdited((current) => new Set(Array.from(current).concat(ids)));
+    void query.edit(ops);
+  };
   const objectJobs = sceneJobs.data?.jobs ?? [];
   // Record a loaded model's triangles and box once per job (#9).
   const onMeasured = (
@@ -792,6 +798,7 @@ export default function Studio() {
         placeKeyAvailable={!buildSheetFor}
         guidedRef={guidedButton}
         walkAvailable={scene.discipline === "game" && !walkRequested}
+        edited={edited}
       /> : <>
       {header}
       <div className="flex flex-wrap items-center gap-1 border-b p-2">

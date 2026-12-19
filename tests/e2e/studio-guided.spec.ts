@@ -75,11 +75,11 @@ test('a new user opens Orbital Opera in Guided with most of the screen for the s
   const empty = await unobstructedScene(page);
   expect(empty, 'unselected, no sheet open').toBeGreaterThanOrEqual(0.6);
 
-  // Scene objects by name: one Tab stop, arrow keys, Enter selects.
-  const objects = page.getByRole('toolbar', { name: 'Scene objects' });
-  await objects.getByRole('button', { name: 'Bench 1', exact: true }).focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(objects.getByRole('button', { name: 'Bench 2', exact: true })).toBeFocused();
+  // Scene objects by name in the object list (#137): one Tab stop, arrow keys select, Enter opens.
+  const objects = page.getByRole('listbox', { name: 'Scene objects' });
+  await objects.getByRole('option', { name: 'Bench 1', exact: true }).focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(objects.getByRole('option', { name: 'Bench 2', exact: true })).toBeFocused();
   await page.keyboard.press('Enter');
   const panel = page.getByRole('complementary', { name: 'Bench 2 size and position' });
   await expect(panel).toBeVisible();
@@ -109,11 +109,13 @@ test('a new user opens Orbital Opera in Guided with most of the screen for the s
   await expect(page.getByText(/Placing Bench 2/)).toHaveCount(0);
   await expect(panel).toBeVisible();
 
-  // Esc closes the panel and keeps the selection; Adjust reopens it on Length.
+  // Esc closes the panel and keeps the selection; opened from the list, focus
+  // returns to the bench's row (#137). Adjust reopens it on Length.
   await panel.getByRole('button', { name: 'Close' }).click();
   await expect(panel).toHaveCount(0);
+  await expect(objects.getByRole('option', { name: 'Bench 2', exact: true })).toBeFocused();
+  await expect(objects.getByRole('option', { name: 'Bench 2', exact: true })).toHaveAttribute('aria-selected', 'true');
   const adjust = page.getByTestId('guided-selection-bar').getByRole('button', { name: 'Adjust' });
-  await expect(adjust).toBeFocused();
   await adjust.press('Enter');
   await expect(panel.getByLabel('Length', { exact: true })).toBeFocused();
   await page.keyboard.press('Escape');
@@ -142,7 +144,7 @@ test('switching Guided and Advanced keeps the object, tool, take, edits and undo
   const take = await currentTake(context, scene.id);
   expect(take).toBeTruthy();
   await page.goto(`/studio/${scene.id}`);
-  await page.getByRole('toolbar', { name: 'Scene objects' }).getByRole('button', { name: 'Bench 2', exact: true }).click();
+  await page.getByRole('listbox', { name: 'Scene objects' }).getByRole('option', { name: 'Bench 2', exact: true }).click();
   await page.locator('body').press('w');
   // Guided Length edit, then Advanced, where Undo reverts it.
   const length = page.getByLabel('Length', { exact: true });
@@ -197,8 +199,8 @@ test('when the 3D view drops in Guided, the edit continues from the object list'
     return !!ext;
   });
   expect(lost).toBe(true);
-  await expect(page.getByTestId('viewport-context-lost')).toContainText('Scene objects stay listed below');
-  await page.getByRole('toolbar', { name: 'Scene objects' }).getByRole('button', { name: 'Bench 2', exact: true }).click();
+  await expect(page.getByTestId('viewport-context-lost')).toContainText('Scene objects stay in the object list');
+  await page.getByRole('listbox', { name: 'Scene objects' }).getByRole('option', { name: 'Bench 2', exact: true }).click();
   const height = page.getByLabel('Height', { exact: true });
   await height.fill('0.45');
   await height.press('Enter');
@@ -216,7 +218,7 @@ test('Guided on a 390 × 844 phone: the model keeps most of the height, thumb ac
   expect(canvas!.height / 844, 'model height with sheets closed').toBeGreaterThanOrEqual(0.55);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   for (const button of await actions.getByRole('button').all()) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  await page.getByRole('toolbar', { name: 'Scene objects' }).getByRole('button', { name: 'Bench 2', exact: true }).click();
+  await page.getByRole('listbox', { name: 'Scene objects' }).getByRole('option', { name: 'Bench 2', exact: true }).click();
   const sheet = page.getByRole('complementary', { name: 'Bench 2 size and position' });
   await expect(sheet).toBeVisible();
   await sheet.getByRole('button', { name: 'Close' }).click();

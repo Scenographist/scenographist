@@ -19,6 +19,7 @@ import { drawToOp } from "./blockout";
 import { SceneHistoryControls } from "./scene-history-controls";
 import { Viewport, type CameraPose, type ViewportTool } from "./viewport";
 import { deferredControls, editable, guidedNextAction, nudge, type GuidedNextAction, type StudioWorkspace } from "./guided-model";
+import { GuidedObjectList, type ObjectListHandle } from "./guided-object-list";
 
 export type GuidedView = "perspective" | "plan";
 
@@ -42,6 +43,10 @@ const directions = [
   { id: "forward", label: "Move forward", key: "ArrowDown", glyph: "↓" },
 ] as const;
 type Direction = (typeof directions)[number]["id"];
+
+/** Focus fell to the page (its control closed): return it, but never take it
+ * from a control the person has moved to in the meantime. */
+const focusIsFree = () => !document.activeElement || document.activeElement === document.body;
 
 export function GuidedSaveState({ pending, connection, refused, compact = false }: { pending: boolean; connection: string; refused?: string; compact?: boolean }) {
   // Status is text plus a mark, never colour alone. Compact (Field's slim
@@ -74,7 +79,7 @@ export function WorkspaceSwitch({ value, onChange, guidedRef, advancedRef, class
 export function GuidedStudio({
   scene, selected, tool, mobile, onSelect, setSelected, onEdit, disabled, assetUrl, history,
   connection, refusedMessage, refusedBanner, view, onViewChange, goTo, onCamera, onWorkspace, onNext,
-  tools, placeKeyAvailable, guidedRef, walkAvailable,
+  tools, placeKeyAvailable, guidedRef, walkAvailable, edited = new Set<string>(),
 }: {
   scene: Scene;
   selected: string[];
@@ -100,6 +105,8 @@ export function GuidedStudio({
   placeKeyAvailable: boolean;
   guidedRef: RefObject<HTMLButtonElement>;
   walkAvailable: boolean;
+  /** #137: objects edited during this visit, marked "edited" in the list. */
+  edited?: ReadonlySet<string>;
 }) {
   useDisplayUnits();
   const ids = useId();
@@ -114,12 +121,27 @@ export function GuidedStudio({
     toolsPanel = useRef<HTMLDivElement>(null),
     sizeFields = useRef<HTMLFieldSetElement>(null),
     placeButton = useRef<HTMLButtonElement>(null),
-    focusLength = useRef(false);
+    focusLength = useRef(false),
+    list = useRef<ObjectListHandle>(null),
+    // #137: Esc or Close returns focus to whatever opened the panel: the
+    // object's row in the list, or Adjust.
+    opener = useRef<"list" | "adjust">("adjust");
+  // One polite live region for list, inspector and cue announcements.
+  const [announcement, setAnnouncement] = useState({ text: "", key: 0 });
+  const announce = useCallback((text: string) => setAnnouncement((current) => ({ text, key: current.key + 1 })), []);
+  // The last applied size change, shown in the panel with the value it replaced.
+  const [applied, setApplied] = useState<{ id: string; name: string; was: number; value: number; revision: number } | null>(null);
   // A new selection opens its size and move panel; Close keeps the selection.
+  // A row chosen by arrow keys leaves the panel closed until Enter (#137).
+  const quietId = useRef<string | null>(null);
   useEffect(() => {
-    setPanelOpen(!!object);
+    setPanelOpen(!!object && quietId.current !== object.id);
+    quietId.current = null;
     setPlacing(false);
+    setApplied(null);
   }, [object?.id]);
+  // A refused edit rolls back: it was not applied, so stop saying it was.
+  useEffect(() => { if (refusedMessage) setApplied(null); }, [refusedMessage]);
   useEffect(() => {
     if (panelOpen && focusLength.current) {
       focusLength.current = false;
@@ -131,18 +153,67 @@ export function GuidedStudio({
   }, [toolsOpen]);
   const openPanel = useCallback(() => {
     if (!object) return;
+    opener.current = "adjust";
     focusLength.current = true;
     setPanelOpen(true);
     if (panelOpen) sizeFields.current?.querySelector("input")?.focus();
   }, [object, panelOpen]);
+  const selectFromList = useCallback((id: string, extend: boolean, quiet = false) => {
+    quietId.current = quiet && !extend ? id : null;
+    onSelect(id, extend);
+  }, [onSelect]);
+  const openFromList = useCallback((id: string, how: "key" | "pointer") => {
+    // Enter opens on Length and Esc comes back to the row; a tap or click
+    // opens the panel the way a pick on the plan does.
+    opener.current = how === "key" ? "list" : "adjust";
+    quietId.current = null;
+    focusLength.current = how === "key";
+    setPanelOpen(true);
+    // A row already selected keeps the panel mounted: focus Length now.
+    if (how === "key" && object?.id === id && panelOpen) {
+      focusLength.current = false;
+      sizeFields.current?.querySelector("input")?.focus();
+    }
+  }, [object?.id, panelOpen]);
   const closePanel = () => {
     setPanelOpen(false);
     setPlacing(false);
-    requestAnimationFrame(() => (adjustButton.current ?? toolsButton.current)?.focus({ preventScroll: true }));
+    const fromList = opener.current === "list";
+    opener.current = "adjust";
+    if (object) announce(`Inspector closed. ${object.name}, selected.`);
+    requestAnimationFrame(() => {
+      if (!focusIsFree()) return;
+      if (fromList && object && list.current?.focusRow(object.id)) return;
+      (adjustButton.current ?? toolsButton.current)?.focus({ preventScroll: true });
+    });
   };
+  // Esc steps back one layer: placing, then Scene tools, then the panel.
+  const stepBack = () => {
+    if (placing) setPlacing(false);
+    else if (toolsOpen) closeTools();
+    else if (panelOpen && object) closePanel();
+    else return false;
+    return true;
+  };
+  const liveStepBack = useRef(stepBack);
+  liveStepBack.current = stepBack;
+  // Enter applies a length by leaving the field, so focus can rest on the
+  // page; Esc from there still steps back and returns focus to the row (#137).
+  const layered = placing || toolsOpen || (panelOpen && !!object);
+  useEffect(() => {
+    if (!layered) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const active = document.activeElement;
+      if (active && active !== document.body) return;
+      if (liveStepBack.current()) event.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [layered]);
   const closeTools = () => {
     setToolsOpen(false);
-    requestAnimationFrame(() => toolsButton.current?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => focusIsFree() && toolsButton.current?.focus({ preventScroll: true }));
   };
   const move = (direction: Direction, large = false) => {
     if (!object || fixed || disabled) return;
@@ -189,21 +260,18 @@ export function GuidedStudio({
       aria-label="Guided Studio"
       className="relative flex min-h-0 flex-1 flex-col"
       onKeyDown={(event) => {
-        // Esc steps back one layer: placing, then Scene tools, then the panel.
-        if (event.key !== "Escape") return;
-        if (placing) setPlacing(false);
-        else if (toolsOpen) closeTools();
-        else if (panelOpen && object) closePanel();
-        else return;
+        if (event.key !== "Escape" || !stepBack()) return;
         event.stopPropagation();
         event.preventDefault();
       }}
     >
       <header className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1.5">
         <h1 className="min-w-0 truncate font-serif text-xl leading-tight">{scene.title}</h1>
-        <span className="text-[11px] text-muted-foreground">{scene.discipline} · {objects.length} {objects.length === 1 ? "object" : "objects"}</span>
+        <span className="text-[11px] text-muted-foreground">{scene.discipline} · {objects.length} {objects.length === 1 ? "object" : "objects"} · revision {scene.revision}{edited.size ? ` · ${edited.size} edited this visit` : ""}</span>
         <span className="ml-auto"><GuidedSaveState pending={history.pending} connection={connection} refused={refusedMessage} /></span>
       </header>
+      <p className="sr-only" role="status" aria-live="polite" data-testid="guided-announcer" key={announcement.key}>{announcement.text}</p>
+      <div className="flex min-h-0 flex-1 flex-col">
       <div className="relative min-h-0 flex-1" data-testid="guided-scene">
         <div className="absolute inset-0">
           <Viewport
@@ -224,10 +292,15 @@ export function GuidedStudio({
               setPlacing(false);
               placeButton.current?.focus({ preventScroll: true });
             } : undefined}
-            contextLostHint="Scene objects stay listed below and the size panel still edits. Your scene is safe."
+            contextLostHint="Scene objects stay in the object list and the size panel still edits. Your scene is safe."
+            restartFocus={() => list.current?.focusRow() ?? false}
             minimalReadouts
           />
         </div>
+        {/* Focus order (#137): the object list, then Plan/3D and the scene controls. */}
+        {!mobile && <GuidedObjectList ref={list} scene={scene} objects={objects} selected={selected} edited={edited} mobile={false}
+          hidden={panelOpen && !!object}
+          onSelect={selectFromList} onOpen={openFromList} announce={announce} />}
         <div role="toolbar" aria-label="Scene controls" className="absolute left-2 top-2 z-20 flex flex-wrap items-center gap-1">
           <div role="group" aria-label="View" className="inline-flex rounded-md border bg-background/90">
             {(["plan", "perspective"] as const).map((value) => (
@@ -293,7 +366,7 @@ export function GuidedStudio({
           <aside
             aria-label={`${object.name} size and position`}
             className={cn("absolute z-20 space-y-3 overflow-y-auto border bg-background/95 p-3 text-xs shadow-lg",
-              mobile ? "inset-x-0 bottom-0 max-h-[60%] rounded-t-md" : "right-2 top-2 max-h-[calc(100%-4.5rem)] w-72 rounded-md")}
+              mobile ? "inset-x-0 bottom-0 max-h-[60%] rounded-t-md" : "left-2 top-12 max-h-[calc(100%-7.5rem)] w-72 rounded-md")}
           >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
@@ -306,17 +379,29 @@ export function GuidedStudio({
               <Button size="sm" variant="ghost" type="button" className={mobile ? "min-h-11" : undefined} onClick={closePanel}>Close</Button>
             </div>
             <ProvenanceTag value={object.provenance} />
-            <fieldset ref={sizeFields} disabled={fixed || disabled} className="grid grid-cols-3 gap-2">
+            {/* Saving makes the fields read-only rather than disabled, so a
+                field being typed in keeps focus while the last edit saves (#137). */}
+            <fieldset ref={sizeFields} disabled={fixed} className="grid grid-cols-3 gap-2">
               <legend className="mb-1">Size{fixed ? " · locked" : ""}</legend>
               {([["Length", "width"], ["Depth", "depth"], ["Height", "height"]] as const).map(([name, axis]) => (
                 <label key={axis} className="space-y-1">
                   <span>{name}</span>
                   <LengthInput aria-label={name} value={object.size[axis]} min={Number.MIN_VALUE}
-                    className={mobile ? "min-h-11" : undefined}
-                    onCommit={(value) => onEdit([{ type: "resize", id: object.id, size: { ...object.size, [axis]: value } }])} />
+                    className={mobile ? "min-h-11" : undefined} readOnly={disabled || undefined}
+                    onCommit={(value) => {
+                      const was = object.size[axis];
+                      onEdit([{ type: "resize", id: object.id, size: { ...object.size, [axis]: value } }]);
+                      if (value !== was) {
+                        setApplied({ id: object.id, name, was, value, revision: scene.revision });
+                        announce(`${name} ${formatLength(value, undefined, 2)} applied.`);
+                      }
+                    }} />
                 </label>
               ))}
             </fieldset>
+            {applied?.id === object.id && (
+              <p data-testid="guided-applied"><span aria-hidden>✓ </span>{applied.name} {formatLength(applied.value, undefined, 2)} applied · was {formatLength(applied.was, undefined, 2)} at revision {applied.revision}</p>
+            )}
             <div role="group" aria-label={`Move ${object.name}, step 0.1 m`} className="space-y-1"
               onKeyDown={(event: KeyboardEvent) => {
                 const direction = directions.find((d) => d.key === event.key);
@@ -358,12 +443,11 @@ export function GuidedStudio({
               <span className="text-primary">{object.name}</span>{" "}
               <StatusDot status={object.status} decorative /><span className="capitalize">{object.status}</span>
             </>) : selected.length > 1 ? `${selected.length} selected · adjust them together in Advanced`
-              : objects.length ? "Nothing selected · click an object or pick it by name" : "Empty scene · place a platform to start"}
+              : objects.length ? `Nothing selected · click an object or pick it in the list` : "Empty scene · place a platform to start"}
           </p>
           {object && !panelOpen && !mobile && (
             <Button ref={adjustButton} size="sm" variant="outline" type="button" aria-keyshortcuts="Shift+I" onClick={openPanel}>Adjust</Button>
           )}
-          {objects.length > 0 && <ObjectPicker objects={objects} selected={selected} onSelect={(id) => setSelected([id])} mobile={mobile} />}
           {!mobile && (
             <span className="flex items-center gap-2">
               <span className="text-muted-foreground">Next</span>
@@ -371,6 +455,9 @@ export function GuidedStudio({
             </span>
           )}
         </div>
+      </div>
+      {mobile && <GuidedObjectList ref={list} scene={scene} objects={objects} selected={selected} edited={edited} mobile
+        onSelect={selectFromList} onOpen={openFromList} announce={announce} />}
       </div>
       {mobile && (
         <nav aria-label="Guided actions" className="grid shrink-0 grid-cols-4 gap-1 border-t p-1 [&_button]:min-h-11 [&_button]:w-full">
@@ -387,43 +474,4 @@ export function GuidedStudio({
 function PlaceShortcut({ run, enabled }: { run: () => void; enabled: () => boolean }) {
   useShortcut({ id: "studio-guided-place", label: "Guided: place the selected object, then click the plan", key: "p", run, enabled });
   return null;
-}
-
-/** Scene objects by name: one Tab stop, arrow keys move, Enter selects. */
-function ObjectPicker({ objects, selected, onSelect, mobile }: {
-  objects: Scene["objects"]; selected: string[]; onSelect: (id: string) => void; mobile: boolean;
-}) {
-  const [focus, setFocus] = useState(0);
-  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
-  const current = Math.min(focus, objects.length - 1);
-  useEffect(() => {
-    const index = objects.findIndex((o) => selected.includes(o.id));
-    if (index >= 0) setFocus(index);
-  }, [selected.join(","), objects.length]);
-  const go = (index: number) => {
-    const next = (index + objects.length) % objects.length;
-    setFocus(next);
-    buttons.current[next]?.focus();
-  };
-  return (
-    <div role="toolbar" aria-label="Scene objects" className={cn("flex max-w-full gap-1 overflow-x-auto", mobile ? "w-full" : "max-w-[36rem]")}
-      onKeyDown={(event) => {
-        const delta = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
-        if (event.key === "Home") go(0);
-        else if (event.key === "End") go(objects.length - 1);
-        else if (delta) go(current + delta);
-        else return;
-        event.preventDefault();
-        event.stopPropagation();
-      }}>
-      {objects.map((object, index) => (
-        <Button key={object.id} ref={(element) => { buttons.current[index] = element; }} size="sm" type="button"
-          variant="ghost" tabIndex={index === current ? 0 : -1} aria-pressed={selected.includes(object.id)}
-          className={cn("shrink-0", mobile && "min-h-11", selected.includes(object.id) && "border-primary text-primary")}
-          onClick={() => { setFocus(index); onSelect(object.id); }}>
-          {object.name}
-        </Button>
-      ))}
-    </div>
-  );
 }
