@@ -632,7 +632,18 @@ function BreakdownFlow({
     } catch (e) {
       if (!mounted.current) return;
       const reason = e instanceof Error ? errorText(e.message) : "Could not create scene";
-      const lost = !(e instanceof Error) || !/^\d{3}:/.test(e.message);
+      const status = e instanceof Error ? Number(/^(\d{3}):/.exec(e.message)?.[1]) : NaN;
+      if (status === 400 || status === 422) {
+        // A certain refusal cleared the stored request; the form is back, so
+        // the next attempt starts a fresh Retry once / Create again sequence.
+        setFailures(0);
+        setFailure(null);
+        setError(reason);
+        return;
+      }
+      // No reply, or a 5xx (a gateway can answer after the Worker committed):
+      // the scene may exist, so only a 4xx counts as "not created".
+      const lost = !(status >= 400 && status < 500);
       setFailures(n => n + 1);
       setFailure({ at: new Date(), lost });
       setError(lost

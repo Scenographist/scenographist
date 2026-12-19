@@ -163,6 +163,56 @@ it("a refused sample (does not fit) keeps the form and stores no retry", async (
   expect(sessionStorage.getItem("free-scene-creation:creator")).toBeNull();
 });
 
+it("a 5xx reply may follow a commit, so it reads as not confirmed and keeps Retry once", async () => {
+  const { bodies } = setup(projects, (_body, n) => n === 1 ? new Response("Bad gateway", { status: 502 }) : created());
+  act(() => openNewScene());
+  const panel = await screen.findByTestId("creation-panel");
+  await waitFor(() => expect(within(panel).getByTestId("creation-destination").textContent).toBe("Mirror pavilion"));
+  fireEvent.click(within(panel).getByRole("button", { name: /^Create scene/ }));
+  const interrupted = await screen.findByTestId("creation-interrupted");
+  expect(within(interrupted).getByRole("status").textContent).toMatch(/▲\s*Not confirmed · connection lost \d/);
+  expect(within(interrupted).getByRole("status").textContent).not.toContain("Not created");
+  expect(within(interrupted).getByRole("alert").textContent).toContain("Creation was not acknowledged");
+  fireEvent.click(within(interrupted).getByRole("button", { name: "Retry once" }));
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith("/studio/scene-1"));
+  expect(bodies[1]).toEqual(bodies[0]);
+});
+
+it("a refusal resets the attempts, so a later lost reply still offers Retry once", async () => {
+  const { bodies } = setup(projects, (_body, n) => n === 1
+    ? Response.json({ error: "The sample does not fit these scene dimensions; enlarge the scene or start blank" }, { status: 422 })
+    : Promise.reject(new TypeError("Failed to fetch")));
+  act(() => openNewScene());
+  const panel = await screen.findByTestId("creation-panel");
+  await waitFor(() => expect(within(panel).getByTestId("creation-destination").textContent).toBe("Mirror pavilion"));
+  fireEvent.click(within(panel).getByRole("radio", { name: /Try a sample/ }));
+  fireEvent.click(within(panel).getByRole("button", { name: /^Create scene/ }));
+  await waitFor(() => expect(within(screen.getByTestId("creation-panel")).getByRole("alert").textContent).toContain("does not fit"));
+  fireEvent.click(within(screen.getByTestId("creation-panel")).getByRole("radio", { name: /Start blank/ }));
+  fireEvent.click(within(screen.getByTestId("creation-panel")).getByRole("button", { name: /^Create scene/ }));
+  const interrupted = await screen.findByTestId("creation-interrupted");
+  expect(bodies).toHaveLength(2);
+  expect(within(interrupted).getByRole("button", { name: "Retry once" })).toHaveProperty("disabled", false);
+  expect(interrupted.textContent).not.toContain("These choices stay here");
+});
+
+it("two submits in the same tick, before the busy state renders, still send one request", async () => {
+  let release!: (r: Response) => void;
+  const { writes } = setup(projects, () => new Promise<Response>((r) => { release = r; }));
+  act(() => openNewScene());
+  const panel = await screen.findByTestId("creation-panel");
+  await waitFor(() => expect(within(panel).getByTestId("creation-destination").textContent).toBe("Mirror pavilion"));
+  const form = screen.getByRole("form", { name: "Create a scene" });
+  act(() => {
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await waitFor(() => expect(writes).toEqual(["POST /api/scenes/create"]));
+  await act(async () => { release(created()); });
+  await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
+  expect(writes).toEqual(["POST /api/scenes/create"]);
+});
+
 it("More options holds discipline, scene size and the brief; Write a brief instead opens the brief flow", async () => {
   setup(projects, created);
   act(() => openNewScene());

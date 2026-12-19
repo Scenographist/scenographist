@@ -19,6 +19,7 @@ import { SAMPLE, type CreationStart } from "@/components/new-scene/creation-pane
 import { FREE_SAMPLES } from "@shared/scene-creation";
 import { formatLength } from "@/lib/units";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/use-auth";
 import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
 import { useShortcut } from "@/lib/shortcuts";
 import { relativeTime } from "@/lib/relative-time";
@@ -508,18 +509,21 @@ interface LastScene {
   title: string;
   updatedAt: string;
 }
-const lastSceneKey = "scenographist:scenes:last";
-function readLastScene(): LastScene | null {
+/** Scoped to the account, so another account on this device never sees it. */
+const lastSceneKey = (accountId: string) => `scenographist:scenes:last:${accountId}`;
+export function readLastScene(accountId: string | null | undefined): LastScene | null {
+  if (!accountId) return null;
   try {
-    const value = JSON.parse(localStorage.getItem(lastSceneKey) ?? "null") as LastScene | null;
+    const value = JSON.parse(localStorage.getItem(lastSceneKey(accountId)) ?? "null") as LastScene | null;
     return value && typeof value.id === "string" && typeof value.title === "string" ? value : null;
   } catch {
     return null;
   }
 }
-function rememberLastScene(scene: DashboardScene) {
+export function rememberLastScene(accountId: string | null | undefined, scene: DashboardScene) {
+  if (!accountId) return;
   try {
-    localStorage.setItem(lastSceneKey, JSON.stringify({ id: scene.id, title: scene.title, updatedAt: scene.updatedAt }));
+    localStorage.setItem(lastSceneKey(accountId), JSON.stringify({ id: scene.id, title: scene.title, updatedAt: scene.updatedAt }));
   } catch {
     /* private window or blocked storage: the failed state just omits it */
   }
@@ -766,10 +770,11 @@ export default function Dashboard() {
   );
   const sorted = useMemo(() => bySavedTime(scenes.data ?? []), [scenes.data]);
   const latest = sorted[0];
+  const accountId = useAuth().user?.id ?? null;
   useEffect(() => {
-    if (latest) rememberLastScene(latest);
-  }, [latest]);
-  const lastScene = useMemo(() => (scenes.error ? readLastScene() : null), [scenes.error]);
+    if (latest) rememberLastScene(accountId, latest);
+  }, [latest, accountId]);
+  const lastScene = useMemo(() => (scenes.error ? readLastScene(accountId) : null), [scenes.error, accountId]);
   const firstRun = scenes.isSuccess && scenes.data.length === 0;
   const activity = !!needs.data?.items?.length || !!needs.data?.failedJobs?.count;
   const filtersOn = discipline !== "all" || stage !== "all" || format !== "all";

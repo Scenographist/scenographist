@@ -36,11 +36,13 @@ const fourScenes = [
 ];
 const price = { state: "known", credits: 1, usd: 0.02, unit: "credits", minutes: 1, model: "m", readsImages: false, imagesNote: null };
 
+let account = "account-a";
 function serve(scenes: DashboardScene[] | "fail", calls: string[] = []) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
       calls.push(url);
+      if (url === "/api/auth/user") return Response.json({ id: account, email: `${account}@example.test` });
       if (url === "/api/dashboard/scenes")
         return scenes === "fail" ? Response.json({ error: "Database unavailable" }, { status: 503 }) : Response.json(scenes);
       if (url === "/api/dashboard/needs-you") return Response.json({ reviews: null, comments: null, failedJobs: { count: 0, scenes: [] } });
@@ -246,6 +248,25 @@ it("keeps the last listed scene and New scene open when the list fails, and Retr
   expect(screen.getByTestId("input-brief")).toBe(brief);
   expect(brief.value).toBe(longBrief);
   stop();
+  localStorage.clear();
+});
+
+it("never shows another account's last scene when the list fails on a shared device", async () => {
+  localStorage.clear();
+  account = "account-a";
+  serve(fourScenes);
+  const first = renderDashboard();
+  await screen.findByTestId("resume");
+  await waitFor(() => expect(localStorage.getItem("scenographist:scenes:last:account-a")).toContain("Opera stage"));
+  first.unmount();
+  account = "account-b";
+  serve("fail");
+  renderDashboard();
+  const failed = await screen.findByTestId("scenes-failed");
+  await new Promise((r) => setTimeout(r, 20));
+  expect(failed.textContent).not.toContain("Opera stage");
+  expect(within(failed).queryByRole("link", { name: /^Open / })).toBeNull();
+  account = "account-a";
   localStorage.clear();
 });
 
