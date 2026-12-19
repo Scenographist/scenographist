@@ -221,6 +221,7 @@ for (const item of cases) {
     // Exactly the expected findings: nothing missing and nothing extra.
     assert.deepEqual(inventory.findings.map((f) => `${f.code} ${f.subject}`), item.expect.findings.map((f) => `${f.code} ${f.subject}`));
     for (const f of inventory.findings) assert.ok(f.message.length > 0);
+    for (const [i, f] of item.expect.findings.entries()) if (f.messageIncludes) assert.ok(inventory.findings[i].message.includes(f.messageIncludes), `${item.name}: ${inventory.findings[i].message}`);
     assert.equal(validate(schema, inventory).valid, true);
   });
 }

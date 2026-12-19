@@ -743,7 +743,49 @@
           },
           {
             "code": "REQUIRED_CHECK_NAME_MISMATCH",
-            "subject": "design-coverage"
+            "subject": "design-coverage",
+            "messageIncludes": "is an expression, so the check name is whatever it evaluates to"
+          }
+        ]
+      }
+    },
+    {
+      "name": "candidate job calls nested reusable workflows",
+      "set": {
+        ".github/workflows/experience-geometry.yml": "name: Experience geometry\non: [pull_request, push]\npermissions: read-all\njobs:\n  experience-geometry:\n    uses: ./.github/workflows/mid.yml\n",
+        ".github/workflows/mid.yml": "name: X\non:\n  workflow_call:\npermissions: read-all\njobs:\n  mid:\n    uses: ./.github/workflows/leaf.yml\n",
+        ".github/workflows/leaf.yml": "name: X\non:\n  workflow_call:\npermissions: read-all\njobs:\n  leaf:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: echo leaf\n"
+      },
+      "expect": {
+        "findings": [
+          {
+            "code": "REQUIRED_CHECK_CANDIDATE_ABSENT",
+            "subject": "experience-geometry"
+          },
+          {
+            "code": "REQUIRED_CHECK_NAME_MISMATCH",
+            "subject": "experience-geometry",
+            "messageIncludes": "GitHub reports \"experience-geometry / mid / leaf\""
+          }
+        ]
+      }
+    },
+    {
+      "name": "candidate job calls a reusable workflow that calls itself",
+      "set": {
+        ".github/workflows/experience-geometry.yml": "name: Experience geometry\non: [pull_request, push]\npermissions: read-all\njobs:\n  experience-geometry:\n    uses: ./.github/workflows/loop.yml\n",
+        ".github/workflows/loop.yml": "name: X\non:\n  workflow_call:\npermissions: read-all\njobs:\n  again:\n    uses: ./.github/workflows/loop.yml\n"
+      },
+      "expect": {
+        "findings": [
+          {
+            "code": "REQUIRED_CHECK_CANDIDATE_ABSENT",
+            "subject": "experience-geometry"
+          },
+          {
+            "code": "REQUIRED_CHECK_NAME_MISMATCH",
+            "subject": "experience-geometry",
+            "messageIncludes": "GitHub reports \"experience-geometry / again / <called job>\""
           }
         ]
       }

@@ -134,12 +134,16 @@ const HAS_EXPRESSION = /\$\{\{/;
  * adds ` (<matrix values>)` per leg; a reusable-workflow call reports `<name> / <called job>` for each job of
  * the called workflow (read from the tree when the call is local, `<called job>` otherwise).
  */
-function reportedCheckNames(job, workflows) {
-  const base = `${job.name ?? job.id}${job.matrix ? ' (…)' : ''}`;
+function reportedCheckNames(job, workflows, seen = new Set()) {
+  // An expression in a name is evaluated at run time, so it is shown as <expression>.
+  const label = (j) => { const n = j.name ?? j.id; return n.includes('${{') ? '<expression>' : n; };
+  const base = `${label(job)}${job.matrix ? ' (…)' : ''}`;
   if (job.reusableWorkflow === null) return [base];
   const local = job.reusableWorkflow.startsWith('./') ? workflows.find((w) => w.path === job.reusableWorkflow.slice(2)) : null;
-  if (!local || !local.jobs.length) return [`${base} / <called job>`];
-  return local.jobs.map((c) => `${base} / ${c.name ?? c.id}${c.matrix ? ' (…)' : ''}`);
+  // GitHub chains the names of nested calls: "<caller> / <called> / <leaf>".
+  if (!local || !local.jobs.length || seen.has(local.path)) return [`${base} / <called job>`];
+  const inner = new Set(seen).add(local.path);
+  return local.jobs.flatMap((c) => reportedCheckNames(c, workflows, inner).map((n) => `${base} / ${n}`));
 }
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
