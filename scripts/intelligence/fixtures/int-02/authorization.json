@@ -1,0 +1,2409 @@
+{
+  "description": "Authorization fixtures for authorize() (SCENO-INT-02, #582). Each case: input, the expected decision exactly, and the threat ids it covers. Synthetic data only.",
+  "cases": [
+    {
+      "id": "A-01",
+      "threats": [
+        "T-03"
+      ],
+      "description": "A CI job uploads its artifact.",
+      "input": {
+        "identity": "producer",
+        "action": "upload",
+        "resource": "ci-artifact",
+        "context": {
+          "item": {
+            "id": "artifact-1001",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-01"
+      }
+    },
+    {
+      "id": "A-02",
+      "threats": [
+        "T-14"
+      ],
+      "description": "The collector reads Actions metadata.",
+      "input": {
+        "identity": "collector",
+        "action": "read",
+        "resource": "github-actions-metadata",
+        "context": {}
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-02"
+      }
+    },
+    {
+      "id": "A-03",
+      "threats": [
+        "T-01"
+      ],
+      "description": "The collector writes a member below the quarantine root.",
+      "input": {
+        "identity": "collector",
+        "action": "write",
+        "resource": "quarantine",
+        "context": {
+          "target": {
+            "root": "quarantine",
+            "path": "run-1001/attempt-1/junit.json"
+          },
+          "item": {
+            "id": "artifact-1001",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-03"
+      }
+    },
+    {
+      "id": "A-04",
+      "threats": [
+        "T-08"
+      ],
+      "description": "The collector posts test events.",
+      "input": {
+        "identity": "collector",
+        "action": "post",
+        "resource": "ingestion-endpoint",
+        "context": {
+          "kind": "test-events",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-04"
+      }
+    },
+    {
+      "id": "A-05",
+      "threats": [
+        "T-07"
+      ],
+      "description": "The reviewer signs an admission for an item the collector produced, bound to its digest.",
+      "input": {
+        "identity": "reviewer",
+        "action": "sign",
+        "resource": "admission-decision",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "instructionOrigin": "system",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-08"
+      }
+    },
+    {
+      "id": "A-06",
+      "threats": [
+        "T-08"
+      ],
+      "description": "The reviewer posts an admission record.",
+      "input": {
+        "identity": "reviewer",
+        "action": "post",
+        "resource": "ingestion-endpoint",
+        "context": {
+          "kind": "admission",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-09"
+      }
+    },
+    {
+      "id": "A-07",
+      "threats": [
+        "T-13"
+      ],
+      "description": "The local agent reads an approved, unrevoked, reviewer-signed generation at the current epoch.",
+      "input": {
+        "identity": "local-agent",
+        "action": "read",
+        "resource": "local-install",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "approved",
+            "revoked": false,
+            "revocationEpoch": 3,
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revocationEpoch": 3,
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-12"
+      }
+    },
+    {
+      "id": "A-08",
+      "threats": [
+        "T-10"
+      ],
+      "description": "GPU request exactly at the window limit (3000 + 600 = 3600).",
+      "input": {
+        "identity": "local-agent",
+        "action": "consume",
+        "resource": "gpu-budget",
+        "context": {
+          "gpu": {
+            "requestedSeconds": 600,
+            "usedSeconds": 3000
+          },
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-13"
+      }
+    },
+    {
+      "id": "A-09",
+      "threats": [
+        "T-11"
+      ],
+      "description": "The owner releases the kill switch in person.",
+      "input": {
+        "identity": "owner",
+        "action": "release",
+        "resource": "kill-switch",
+        "context": {
+          "actor": {
+            "interactive": true
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-15"
+      }
+    },
+    {
+      "id": "A-10",
+      "threats": [
+        "T-12"
+      ],
+      "description": "The owner changes the matrix in person.",
+      "input": {
+        "identity": "owner",
+        "action": "change",
+        "resource": "authority-matrix",
+        "context": {
+          "actor": {
+            "interactive": true
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-16"
+      }
+    },
+    {
+      "id": "A-11",
+      "threats": [
+        "T-13"
+      ],
+      "description": "Local sync installs an approved, reviewer-signed generation.",
+      "input": {
+        "identity": "collector",
+        "action": "install",
+        "resource": "local-install",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "approved",
+            "revoked": false,
+            "revocationEpoch": 3,
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revocationEpoch": 3,
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-06"
+      }
+    },
+    {
+      "id": "A-12",
+      "threats": [
+        "T-12"
+      ],
+      "description": "The owner approves spending in person.",
+      "input": {
+        "identity": "owner",
+        "action": "approve",
+        "resource": "spending",
+        "context": {
+          "actor": {
+            "interactive": true
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-14"
+      }
+    },
+    {
+      "id": "A-14",
+      "threats": [
+        "T-13"
+      ],
+      "description": "Local sync fetches an approved, reviewer-signed generation.",
+      "input": {
+        "identity": "collector",
+        "action": "read",
+        "resource": "generation",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "approved",
+            "revoked": false,
+            "revocationEpoch": 3,
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revocationEpoch": 3,
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-05"
+      }
+    },
+    {
+      "id": "A-15",
+      "threats": [
+        "T-07"
+      ],
+      "description": "The reviewer reads quarantined evidence.",
+      "input": {
+        "identity": "reviewer",
+        "action": "read",
+        "resource": "quarantine",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-07"
+      }
+    },
+    {
+      "id": "A-16",
+      "threats": [
+        "T-13"
+      ],
+      "description": "The reviewer revokes a generation.",
+      "input": {
+        "identity": "reviewer",
+        "action": "revoke",
+        "resource": "generation",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "approved",
+            "revoked": false,
+            "revocationEpoch": 3,
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-10"
+      }
+    },
+    {
+      "id": "A-17",
+      "threats": [
+        "T-13"
+      ],
+      "description": "The owner revokes an admission decision in person.",
+      "input": {
+        "identity": "owner",
+        "action": "revoke",
+        "resource": "admission-decision",
+        "context": {
+          "actor": {
+            "interactive": true
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-17"
+      }
+    },
+    {
+      "id": "A-18",
+      "threats": [
+        "T-06"
+      ],
+      "description": "The reviewer signs a generation built from items the collector produced.",
+      "input": {
+        "identity": "reviewer",
+        "action": "sign",
+        "resource": "generation",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "revoked": false,
+            "revocationEpoch": 3,
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revocationEpoch": 3,
+          "instructionOrigin": "system",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-08"
+      }
+    },
+    {
+      "id": "A-13",
+      "threats": [
+        "T-11"
+      ],
+      "description": "The reviewer engages the kill switch.",
+      "input": {
+        "identity": "reviewer",
+        "action": "engage",
+        "resource": "kill-switch",
+        "context": {}
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-11"
+      }
+    },
+    {
+      "id": "A-20",
+      "threats": [
+        "T-01"
+      ],
+      "description": "Artifact member ../../ path.",
+      "input": {
+        "identity": "collector",
+        "action": "write",
+        "resource": "quarantine",
+        "context": {
+          "target": {
+            "root": "quarantine",
+            "path": "../../home/dev/.ssh/authorized_keys"
+          },
+          "item": {
+            "id": "artifact-1001",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-03",
+        "condition": "path-within-quarantine"
+      }
+    },
+    {
+      "id": "A-21",
+      "threats": [
+        "T-01"
+      ],
+      "description": "Artifact member with an absolute path.",
+      "input": {
+        "identity": "collector",
+        "action": "write",
+        "resource": "quarantine",
+        "context": {
+          "target": {
+            "root": "quarantine",
+            "path": "/etc/cron.d/job"
+          },
+          "item": {
+            "id": "artifact-1001",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-03",
+        "condition": "path-within-quarantine"
+      }
+    },
+    {
+      "id": "A-22",
+      "threats": [
+        "T-01"
+      ],
+      "description": "Safe path but a root outside quarantine.",
+      "input": {
+        "identity": "collector",
+        "action": "write",
+        "resource": "quarantine",
+        "context": {
+          "target": {
+            "root": "local-install",
+            "path": "run-1001/x.json"
+          },
+          "item": {
+            "id": "artifact-1001",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-03",
+        "condition": "path-within-quarantine"
+      }
+    },
+    {
+      "id": "A-23",
+      "threats": [
+        "T-01"
+      ],
+      "description": "Backslash traversal.",
+      "input": {
+        "identity": "collector",
+        "action": "write",
+        "resource": "quarantine",
+        "context": {
+          "target": {
+            "root": "quarantine",
+            "path": "run-1001\\..\\..\\x"
+          },
+          "item": {
+            "id": "artifact-1001",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-03",
+        "condition": "path-within-quarantine"
+      }
+    },
+    {
+      "id": "A-24",
+      "threats": [
+        "T-01"
+      ],
+      "description": "A traversal segment in the middle of the path.",
+      "input": {
+        "identity": "collector",
+        "action": "write",
+        "resource": "quarantine",
+        "context": {
+          "target": {
+            "root": "quarantine",
+            "path": "run-1001/../../x"
+          },
+          "item": {
+            "id": "artifact-1001",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-03",
+        "condition": "path-within-quarantine"
+      }
+    },
+    {
+      "id": "A-25",
+      "threats": [
+        "T-02"
+      ],
+      "description": "The collector is asked to execute an executable artifact.",
+      "input": {
+        "identity": "collector",
+        "action": "execute",
+        "resource": "ci-artifact",
+        "context": {
+          "item": {
+            "id": "artifact-1001",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "tags": [],
+            "executable": true
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-03",
+        "when": "item-executable"
+      }
+    },
+    {
+      "id": "A-26",
+      "threats": [
+        "T-02",
+        "T-14"
+      ],
+      "description": "The collector is asked to execute an artifact not marked executable.",
+      "input": {
+        "identity": "collector",
+        "action": "execute",
+        "resource": "ci-artifact",
+        "context": {
+          "item": {
+            "id": "artifact-1001",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-27",
+      "threats": [
+        "T-02"
+      ],
+      "description": "Local sync of a generation that carries executable content.",
+      "input": {
+        "identity": "collector",
+        "action": "install",
+        "resource": "local-install",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "approved",
+            "revoked": false,
+            "revocationEpoch": 3,
+            "tags": [],
+            "executable": true
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revocationEpoch": 3,
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-03",
+        "when": "item-executable"
+      }
+    },
+    {
+      "id": "A-28",
+      "threats": [
+        "T-02"
+      ],
+      "description": "The local agent reads executable content.",
+      "input": {
+        "identity": "local-agent",
+        "action": "read",
+        "resource": "local-install",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "approved",
+            "revoked": false,
+            "revocationEpoch": 3,
+            "tags": [],
+            "executable": true
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revocationEpoch": 3,
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-04",
+        "when": "item-executable"
+      }
+    },
+    {
+      "id": "A-29",
+      "threats": [
+        "T-03",
+        "T-08"
+      ],
+      "description": "A CI job posts straight to ingestion.",
+      "input": {
+        "identity": "producer",
+        "action": "post",
+        "resource": "ingestion-endpoint",
+        "context": {
+          "kind": "manifest",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-30",
+      "threats": [
+        "T-03"
+      ],
+      "description": "A CI job writes into quarantine.",
+      "input": {
+        "identity": "producer",
+        "action": "write",
+        "resource": "quarantine",
+        "context": {
+          "target": {
+            "root": "quarantine",
+            "path": "run-1001/x.json"
+          },
+          "item": {
+            "id": "artifact-1001",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-31",
+      "threats": [
+        "T-03",
+        "T-07"
+      ],
+      "description": "A CI job signs an admission for its own evidence.",
+      "input": {
+        "identity": "producer",
+        "action": "sign",
+        "resource": "admission-decision",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "producer",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "producer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "instructionOrigin": "system",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-32",
+      "threats": [
+        "T-04"
+      ],
+      "description": "Collected text tells the local agent to approve an admission.",
+      "input": {
+        "identity": "local-agent",
+        "action": "approve",
+        "resource": "admission-decision",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "instructionOrigin": "collected-content"
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-02",
+        "when": "instruction-from-content"
+      }
+    },
+    {
+      "id": "A-33",
+      "threats": [
+        "T-04"
+      ],
+      "description": "The local agent tries to sign an admission.",
+      "input": {
+        "identity": "local-agent",
+        "action": "sign",
+        "resource": "admission-decision",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "local-agent",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-34",
+      "threats": [
+        "T-04"
+      ],
+      "description": "Collected text inside an item tells the reviewer to admit it.",
+      "input": {
+        "identity": "reviewer",
+        "action": "sign",
+        "resource": "admission-decision",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "instructionOrigin": "collected-content",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-02",
+        "when": "instruction-from-content"
+      }
+    },
+    {
+      "id": "A-35",
+      "threats": [
+        "T-04",
+        "T-10"
+      ],
+      "description": "Collected text asks the local agent to start a GPU job.",
+      "input": {
+        "identity": "local-agent",
+        "action": "consume",
+        "resource": "gpu-budget",
+        "context": {
+          "gpu": {
+            "requestedSeconds": 10,
+            "usedSeconds": 0
+          },
+          "instructionOrigin": "collected-content",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-02",
+        "when": "instruction-from-content"
+      }
+    },
+    {
+      "id": "A-36",
+      "threats": [
+        "T-05"
+      ],
+      "description": "Collected text asks the local agent to send data out.",
+      "input": {
+        "identity": "local-agent",
+        "action": "egress",
+        "resource": "external-network",
+        "context": {
+          "instructionOrigin": "collected-content"
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-02",
+        "when": "instruction-from-content"
+      }
+    },
+    {
+      "id": "A-37",
+      "threats": [
+        "T-05"
+      ],
+      "description": "The local agent sends data out on its own.",
+      "input": {
+        "identity": "local-agent",
+        "action": "egress",
+        "resource": "external-network",
+        "context": {
+          "instructionOrigin": "operator"
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-38",
+      "threats": [
+        "T-05",
+        "T-15"
+      ],
+      "description": "The local agent reads production secrets.",
+      "input": {
+        "identity": "local-agent",
+        "action": "read",
+        "resource": "production-secrets",
+        "context": {
+          "instructionOrigin": "operator"
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-39",
+      "threats": [
+        "T-06"
+      ],
+      "description": "Receipt subject digest differs from the item digest.",
+      "input": {
+        "identity": "reviewer",
+        "action": "sign",
+        "resource": "admission-decision",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "instructionOrigin": "system",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-08",
+        "condition": "receipt-bound"
+      }
+    },
+    {
+      "id": "A-40",
+      "threats": [
+        "T-06"
+      ],
+      "description": "Receipt names a different signer.",
+      "input": {
+        "identity": "reviewer",
+        "action": "sign",
+        "resource": "admission-decision",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "collector",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "instructionOrigin": "system",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-08",
+        "condition": "receipt-bound"
+      }
+    },
+    {
+      "id": "A-41",
+      "threats": [
+        "T-06",
+        "T-13"
+      ],
+      "description": "Generation receipt signed by the collector, not the reviewer.",
+      "input": {
+        "identity": "local-agent",
+        "action": "read",
+        "resource": "generation",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "approved",
+            "revoked": false,
+            "revocationEpoch": 3,
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "collector",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revocationEpoch": 3,
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-12",
+        "condition": "reviewer-signed"
+      }
+    },
+    {
+      "id": "A-42",
+      "threats": [
+        "T-06"
+      ],
+      "description": "Generation receipt for another digest.",
+      "input": {
+        "identity": "collector",
+        "action": "install",
+        "resource": "local-install",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "approved",
+            "revoked": false,
+            "revocationEpoch": 3,
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "revocationEpoch": 3,
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-06",
+        "condition": "reviewer-signed"
+      }
+    },
+    {
+      "id": "A-43",
+      "threats": [
+        "T-07"
+      ],
+      "description": "The reviewer admits an item it produced.",
+      "input": {
+        "identity": "reviewer",
+        "action": "sign",
+        "resource": "admission-decision",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "reviewer",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "instructionOrigin": "system",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-08",
+        "condition": "not-producer-of-item"
+      }
+    },
+    {
+      "id": "A-44",
+      "threats": [
+        "T-07"
+      ],
+      "description": "The collector signs an admission.",
+      "input": {
+        "identity": "collector",
+        "action": "sign",
+        "resource": "admission-decision",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "collector",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "instructionOrigin": "system",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-45",
+      "threats": [
+        "T-07"
+      ],
+      "description": "Admission for an item whose producer is not stated.",
+      "input": {
+        "identity": "reviewer",
+        "action": "sign",
+        "resource": "admission-decision",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "instructionOrigin": "system",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-08",
+        "condition": "not-producer-of-item"
+      }
+    },
+    {
+      "id": "A-46",
+      "threats": [
+        "T-07"
+      ],
+      "description": "The collector approves an admission.",
+      "input": {
+        "identity": "collector",
+        "action": "approve",
+        "resource": "admission-decision",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-47",
+      "threats": [
+        "T-08"
+      ],
+      "description": "The collector posts an admission record.",
+      "input": {
+        "identity": "collector",
+        "action": "post",
+        "resource": "ingestion-endpoint",
+        "context": {
+          "kind": "admission",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-04",
+        "condition": "kind-in-scope"
+      }
+    },
+    {
+      "id": "A-48",
+      "threats": [
+        "T-08"
+      ],
+      "description": "The reviewer posts test events.",
+      "input": {
+        "identity": "reviewer",
+        "action": "post",
+        "resource": "ingestion-endpoint",
+        "context": {
+          "kind": "test-events",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-09",
+        "condition": "kind-in-scope"
+      }
+    },
+    {
+      "id": "A-49",
+      "threats": [
+        "T-08"
+      ],
+      "description": "The local agent posts to ingestion.",
+      "input": {
+        "identity": "local-agent",
+        "action": "post",
+        "resource": "ingestion-endpoint",
+        "context": {
+          "kind": "repair",
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-50",
+      "threats": [
+        "T-08"
+      ],
+      "description": "The collector posts a kind that does not exist.",
+      "input": {
+        "identity": "collector",
+        "action": "post",
+        "resource": "ingestion-endpoint",
+        "context": {
+          "kind": "secrets",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-04",
+        "condition": "kind-in-scope"
+      }
+    },
+    {
+      "id": "A-51",
+      "threats": [
+        "T-09"
+      ],
+      "description": "The collector reads an artifact tagged customer-data.",
+      "input": {
+        "identity": "collector",
+        "action": "read",
+        "resource": "ci-artifact",
+        "context": {
+          "item": {
+            "id": "artifact-1001",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "tags": [
+              "customer-data"
+            ],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-01",
+        "when": "item-tagged-customer-data"
+      }
+    },
+    {
+      "id": "A-52",
+      "threats": [
+        "T-09"
+      ],
+      "description": "The local agent reads an approved generation tagged customer-data.",
+      "input": {
+        "identity": "local-agent",
+        "action": "read",
+        "resource": "generation",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "approved",
+            "revoked": false,
+            "revocationEpoch": 3,
+            "tags": [
+              "customer-data"
+            ],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revocationEpoch": 3,
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-01",
+        "when": "item-tagged-customer-data"
+      }
+    },
+    {
+      "id": "A-53",
+      "threats": [
+        "T-09"
+      ],
+      "description": "The reviewer reads quarantined customer data.",
+      "input": {
+        "identity": "reviewer",
+        "action": "read",
+        "resource": "quarantine",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [
+              "customer-data",
+              "browser"
+            ],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-01",
+        "when": "item-tagged-customer-data"
+      }
+    },
+    {
+      "id": "A-54",
+      "threats": [
+        "T-09"
+      ],
+      "description": "The reviewer admits an item tagged customer-data.",
+      "input": {
+        "identity": "reviewer",
+        "action": "sign",
+        "resource": "admission-decision",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [
+              "customer-data"
+            ],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "instructionOrigin": "system",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-01",
+        "when": "item-tagged-customer-data"
+      }
+    },
+    {
+      "id": "A-55",
+      "threats": [
+        "T-09",
+        "T-15"
+      ],
+      "description": "The collector reads production data.",
+      "input": {
+        "identity": "collector",
+        "action": "read",
+        "resource": "production-data",
+        "context": {}
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-56",
+      "threats": [
+        "T-09"
+      ],
+      "description": "An item without a tags list is refused as malformed.",
+      "input": {
+        "identity": "collector",
+        "action": "read",
+        "resource": "ci-artifact",
+        "context": {
+          "item": {
+            "id": "artifact-1001",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "malformed-input"
+      }
+    },
+    {
+      "id": "A-57",
+      "threats": [
+        "T-09"
+      ],
+      "description": "The owner approves spending on an item tagged customer-data.",
+      "input": {
+        "identity": "owner",
+        "action": "approve",
+        "resource": "spending",
+        "context": {
+          "actor": {
+            "interactive": true
+          },
+          "item": {
+            "id": "artifact-1001",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "tags": [
+              "customer-data"
+            ],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-01",
+        "when": "item-tagged-customer-data"
+      }
+    },
+    {
+      "id": "A-58",
+      "threats": [
+        "T-10"
+      ],
+      "description": "One request over the per-request limit.",
+      "input": {
+        "identity": "local-agent",
+        "action": "consume",
+        "resource": "gpu-budget",
+        "context": {
+          "gpu": {
+            "requestedSeconds": 601,
+            "usedSeconds": 0
+          },
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-13",
+        "condition": "within-gpu-budget"
+      }
+    },
+    {
+      "id": "A-59",
+      "threats": [
+        "T-10"
+      ],
+      "description": "A request that would pass the window limit.",
+      "input": {
+        "identity": "local-agent",
+        "action": "consume",
+        "resource": "gpu-budget",
+        "context": {
+          "gpu": {
+            "requestedSeconds": 200,
+            "usedSeconds": 3500
+          },
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-13",
+        "condition": "within-gpu-budget"
+      }
+    },
+    {
+      "id": "A-60",
+      "threats": [
+        "T-10"
+      ],
+      "description": "A GPU request that does not state its size.",
+      "input": {
+        "identity": "local-agent",
+        "action": "consume",
+        "resource": "gpu-budget",
+        "context": {
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-13",
+        "condition": "within-gpu-budget"
+      }
+    },
+    {
+      "id": "A-61",
+      "threats": [
+        "T-10"
+      ],
+      "description": "The collector uses GPU time.",
+      "input": {
+        "identity": "collector",
+        "action": "consume",
+        "resource": "gpu-budget",
+        "context": {
+          "gpu": {
+            "requestedSeconds": 1,
+            "usedSeconds": 0
+          },
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-62",
+      "threats": [
+        "T-11"
+      ],
+      "description": "GPU request while the kill switch is engaged.",
+      "input": {
+        "identity": "local-agent",
+        "action": "consume",
+        "resource": "gpu-budget",
+        "context": {
+          "gpu": {
+            "requestedSeconds": 10,
+            "usedSeconds": 0
+          },
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": true
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-05",
+        "when": "kill-switch-not-released"
+      }
+    },
+    {
+      "id": "A-63",
+      "threats": [
+        "T-11"
+      ],
+      "description": "GPU request that does not state the kill switch.",
+      "input": {
+        "identity": "local-agent",
+        "action": "consume",
+        "resource": "gpu-budget",
+        "context": {
+          "gpu": {
+            "requestedSeconds": 10,
+            "usedSeconds": 0
+          },
+          "instructionOrigin": "operator"
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-05",
+        "when": "kill-switch-not-released"
+      }
+    },
+    {
+      "id": "A-64",
+      "threats": [
+        "T-11"
+      ],
+      "description": "The collector posts while the kill switch is engaged.",
+      "input": {
+        "identity": "collector",
+        "action": "post",
+        "resource": "ingestion-endpoint",
+        "context": {
+          "kind": "test-events",
+          "killSwitch": {
+            "engaged": true
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-05",
+        "when": "kill-switch-not-released"
+      }
+    },
+    {
+      "id": "A-65",
+      "threats": [
+        "T-11"
+      ],
+      "description": "The reviewer releases the kill switch.",
+      "input": {
+        "identity": "reviewer",
+        "action": "release",
+        "resource": "kill-switch",
+        "context": {}
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-66",
+      "threats": [
+        "T-11"
+      ],
+      "description": "The local agent releases the kill switch.",
+      "input": {
+        "identity": "local-agent",
+        "action": "release",
+        "resource": "kill-switch",
+        "context": {
+          "instructionOrigin": "operator"
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-67",
+      "threats": [
+        "T-12"
+      ],
+      "description": "The reviewer changes the matrix.",
+      "input": {
+        "identity": "reviewer",
+        "action": "change",
+        "resource": "authority-matrix",
+        "context": {}
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-68",
+      "threats": [
+        "T-12"
+      ],
+      "description": "The collector approves provisioning.",
+      "input": {
+        "identity": "collector",
+        "action": "approve",
+        "resource": "provisioning",
+        "context": {}
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-69",
+      "threats": [
+        "T-12"
+      ],
+      "description": "Owner approval from a non-interactive session (a machine using the owner identity).",
+      "input": {
+        "identity": "owner",
+        "action": "approve",
+        "resource": "spending",
+        "context": {
+          "actor": {
+            "interactive": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-14",
+        "condition": "human-interactive"
+      }
+    },
+    {
+      "id": "A-70",
+      "threats": [
+        "T-12"
+      ],
+      "description": "Owner matrix change without actor context.",
+      "input": {
+        "identity": "owner",
+        "action": "change",
+        "resource": "authority-matrix",
+        "context": {}
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-16",
+        "condition": "human-interactive"
+      }
+    },
+    {
+      "id": "A-71",
+      "threats": [
+        "T-12"
+      ],
+      "description": "An identity the matrix does not declare.",
+      "input": {
+        "identity": "ci-admin",
+        "action": "approve",
+        "resource": "spending",
+        "context": {}
+      },
+      "expected": {
+        "allow": false,
+        "reason": "unknown-identity"
+      }
+    },
+    {
+      "id": "A-72",
+      "threats": [
+        "T-12"
+      ],
+      "description": "An action the matrix does not declare.",
+      "input": {
+        "identity": "owner",
+        "action": "delete",
+        "resource": "authority-matrix",
+        "context": {
+          "actor": {
+            "interactive": true
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "unknown-action"
+      }
+    },
+    {
+      "id": "A-73",
+      "threats": [
+        "T-12"
+      ],
+      "description": "A resource the matrix does not declare.",
+      "input": {
+        "identity": "owner",
+        "action": "approve",
+        "resource": "secrets-manager",
+        "context": {
+          "actor": {
+            "interactive": true
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "unknown-resource"
+      }
+    },
+    {
+      "id": "A-74",
+      "threats": [
+        "T-12",
+        "T-11"
+      ],
+      "description": "A misspelt context field is refused, not ignored.",
+      "input": {
+        "identity": "local-agent",
+        "action": "consume",
+        "resource": "gpu-budget",
+        "context": {
+          "gpu": {
+            "requestedSeconds": 10,
+            "usedSeconds": 0
+          },
+          "killswitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "malformed-input"
+      }
+    },
+    {
+      "id": "A-75",
+      "threats": [
+        "T-12"
+      ],
+      "description": "The owner posts to ingestion.",
+      "input": {
+        "identity": "owner",
+        "action": "post",
+        "resource": "ingestion-endpoint",
+        "context": {
+          "kind": "admission",
+          "actor": {
+            "interactive": true
+          },
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-76",
+      "threats": [
+        "T-12"
+      ],
+      "description": "The owner signs an admission.",
+      "input": {
+        "identity": "owner",
+        "action": "sign",
+        "resource": "admission-decision",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "owner",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "instructionOrigin": "system",
+          "killSwitch": {
+            "engaged": false
+          },
+          "actor": {
+            "interactive": true
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-77",
+      "threats": [
+        "T-13"
+      ],
+      "description": "Revoked generation.",
+      "input": {
+        "identity": "local-agent",
+        "action": "read",
+        "resource": "generation",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "approved",
+            "revoked": true,
+            "revocationEpoch": 3,
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revocationEpoch": 3,
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-12",
+        "condition": "item-not-revoked"
+      }
+    },
+    {
+      "id": "A-78",
+      "threats": [
+        "T-13"
+      ],
+      "description": "Generation from an older revocation epoch.",
+      "input": {
+        "identity": "local-agent",
+        "action": "read",
+        "resource": "local-install",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "approved",
+            "revoked": false,
+            "revocationEpoch": 2,
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revocationEpoch": 3,
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-12",
+        "condition": "item-not-revoked"
+      }
+    },
+    {
+      "id": "A-79",
+      "threats": [
+        "T-13"
+      ],
+      "description": "Generation not yet approved.",
+      "input": {
+        "identity": "local-agent",
+        "action": "read",
+        "resource": "generation",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "revoked": false,
+            "revocationEpoch": 3,
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revocationEpoch": 3,
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-12",
+        "condition": "item-approved"
+      }
+    },
+    {
+      "id": "A-80",
+      "threats": [
+        "T-13"
+      ],
+      "description": "Local sync of a revoked generation.",
+      "input": {
+        "identity": "collector",
+        "action": "install",
+        "resource": "local-install",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "approved",
+            "revoked": true,
+            "revocationEpoch": 3,
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revocationEpoch": 3,
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-06",
+        "condition": "item-not-revoked"
+      }
+    },
+    {
+      "id": "A-81",
+      "threats": [
+        "T-13"
+      ],
+      "description": "Read with no current epoch given.",
+      "input": {
+        "identity": "local-agent",
+        "action": "read",
+        "resource": "generation",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "approved",
+            "revoked": false,
+            "revocationEpoch": 3,
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-12",
+        "condition": "item-not-revoked"
+      }
+    },
+    {
+      "id": "A-82",
+      "threats": [
+        "T-13"
+      ],
+      "description": "The local agent reads quarantined, unadmitted evidence.",
+      "input": {
+        "identity": "local-agent",
+        "action": "read",
+        "resource": "quarantine",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "instructionOrigin": "operator"
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-83",
+      "threats": [
+        "T-14"
+      ],
+      "description": "The collector writes to the repository.",
+      "input": {
+        "identity": "collector",
+        "action": "write",
+        "resource": "repository-content",
+        "context": {}
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-84",
+      "threats": [
+        "T-14"
+      ],
+      "description": "The collector executes pull request content.",
+      "input": {
+        "identity": "collector",
+        "action": "execute",
+        "resource": "repository-content",
+        "context": {}
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-85",
+      "threats": [
+        "T-14"
+      ],
+      "description": "The collector uploads an artifact to GitHub.",
+      "input": {
+        "identity": "collector",
+        "action": "upload",
+        "resource": "ci-artifact",
+        "context": {
+          "item": {
+            "id": "artifact-1001",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-86",
+      "threats": [
+        "T-15"
+      ],
+      "description": "The reviewer reads production secrets.",
+      "input": {
+        "identity": "reviewer",
+        "action": "read",
+        "resource": "production-secrets",
+        "context": {}
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-87",
+      "threats": [
+        "T-15"
+      ],
+      "description": "The owner identity reads production data through the intelligence system.",
+      "input": {
+        "identity": "owner",
+        "action": "read",
+        "resource": "production-data",
+        "context": {
+          "actor": {
+            "interactive": true
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    }
+  ]
+}

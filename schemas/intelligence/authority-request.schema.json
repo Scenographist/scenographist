@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scenographist.invalid/intelligence/authority-request-v1",
+  "title": "Input of authorize() in scripts/intelligence/authority.mjs (SCENO-INT-02, #582)",
+  "description": "Closed: an unknown context field is refused (malformed-input), so a misspelt field can never be silently ignored. identity, action and resource are free names here; authorize() refuses names the matrix does not declare.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["identity", "action", "resource", "context"],
+  "properties": {
+    "identity": { "$ref": "#/$defs/name" },
+    "action": { "$ref": "#/$defs/name" },
+    "resource": { "$ref": "#/$defs/name" },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "item": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tags"],
+          "properties": {
+            "id": { "type": "string", "minLength": 1, "maxLength": 200 },
+            "kind": { "enum": ["test-events", "browser-receipt", "manifest", "domain-receipt", "repair", "admission", "generation"] },
+            "digest": { "$ref": "#/$defs/digest" },
+            "producedBy": { "$ref": "#/$defs/name" },
+            "state": { "enum": ["quarantined", "pending-review", "approved", "rejected"] },
+            "revoked": { "type": "boolean" },
+            "revocationEpoch": { "type": "integer", "minimum": 0 },
+            "tags": { "type": "array", "uniqueItems": true, "maxItems": 32, "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" } },
+            "executable": { "type": "boolean" }
+          }
+        },
+        "receipt": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["signer", "subjectDigest"],
+          "properties": {
+            "signer": { "$ref": "#/$defs/name" },
+            "subjectDigest": { "$ref": "#/$defs/digest" }
+          }
+        },
+        "target": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["root", "path"],
+          "properties": {
+            "root": { "$ref": "#/$defs/name" },
+            "path": { "type": "string", "maxLength": 4096 }
+          }
+        },
+        "kind": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "gpu": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["requestedSeconds", "usedSeconds"],
+          "properties": {
+            "requestedSeconds": { "type": "integer", "minimum": 0 },
+            "usedSeconds": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "killSwitch": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["engaged"],
+          "properties": { "engaged": { "type": "boolean" } }
+        },
+        "instructionOrigin": { "enum": ["operator", "system", "collected-content"] },
+        "actor": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["interactive"],
+          "properties": { "interactive": { "type": "boolean" } }
+        },
+        "revocationEpoch": { "type": "integer", "minimum": 0 }
+      }
+    }
+  },
+  "$defs": {
+    "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+  }
+}

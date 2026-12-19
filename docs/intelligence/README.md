@@ -11,6 +11,7 @@ gate table, the job names and the existing tests are unchanged.
 | Issue | What | Code | Schema | Document |
 |---|---|---|---|---|
 | #581 SCENO-INT-01 | Inventory of checks, gate table, test coverage, migrations and claims at one revision | `scripts/intelligence/check-inventory.mjs` | `schemas/intelligence/check-inventory.schema.json` | [check-inventory.md](check-inventory.md) |
+| #582 SCENO-INT-02 | Threat model, authority matrix of the producer, collector, reviewer, local agent and owner, and signed ingestion requests | `scripts/intelligence/authority.mjs` | `schemas/intelligence/authority-matrix.schema.json`, `authority-request.schema.json`, `ingestion-public-keys.schema.json` | [threat-model.md](threat-model.md), [authority.md](authority.md) |
 
 Shared modules, used by later issues:
 
@@ -18,6 +19,7 @@ Shared modules, used by later issues:
 |---|---|
 | `scripts/intelligence/json-schema.mjs` | JSON Schema validator for a closed subset. Refuses a schema it cannot fully enforce. |
 | `scripts/intelligence/yaml-subset.mjs` | Reader for the YAML subset the workflow files use. Stops by name on anything else. |
+| `scripts/intelligence/authority.mjs` | `authorize`, `lintMatrix` and `verifyIngestionRequest` over `docs/intelligence/authority-matrix.json`. Every intelligence component checks its actions here. |
 
 ## Conventions
 

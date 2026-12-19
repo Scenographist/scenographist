@@ -1,0 +1,215 @@
+# Authority matrix and ingestion authentication (SCENO-INT-02, #582)
+
+How to read the matrix, how to call the decision function, and the exact
+interface the ingestion API (#599) implements. The threats behind each rule
+are in [threat-model.md](threat-model.md).
+
+- Matrix: `docs/intelligence/authority-matrix.json`
+- Schemas:
+  - `schemas/intelligence/authority-matrix.schema.json` (`https://scenographist.invalid/intelligence/authority-matrix-v1`)
+  - `schemas/intelligence/authority-request.schema.json` (`https://scenographist.invalid/intelligence/authority-request-v1`), the input of `authorize`
+  - `schemas/intelligence/ingestion-public-keys.schema.json` (`https://scenographist.invalid/intelligence/ingestion-public-keys-v1`), the public key registry
+- Code: `scripts/intelligence/authority.mjs` (node: built-ins only)
+- Tests: `node --test scripts/intelligence/authority.test.mjs`
+
+## The matrix
+
+| Section | Content |
+|---|---|
+| `identities` | `producer`, `collector`, `reviewer`, `local-agent` (machines) and `owner` (a person): trust level, credential class, where it runs. |
+| `resources`, `actions` | Closed lists. The code holds the same lists; the lint fails if they differ. |
+| `conditions` | Named checks an allow rule can require. Implemented in code. |
+| `rules` | Allow rules `R-xx`: one identity, actions, resources, conditions, threats. |
+| `prohibitions` | Deny rules `P-xx`. Checked before rules; a match denies whatever the rules say. |
+| `gpuBudget` | Declared GPU limits: 600 s per request, 3600 s per 86400 s window. |
+| `threats`, `invariants` | `T-xx` and `I-xx`, as in the threat model. |
+| `ingestion` | Who may post which kinds, the signature scheme, the replay rule and the response for each rejection. |
+
+Default deny. A request is allowed only when no prohibition matches and at
+least one rule for that identity, action and resource has all its conditions
+true.
+
+### Changing the matrix
+
+Only the owner changes the matrix, through a reviewed pull request (rule
+R-16). The pull request must keep `lintMatrix` passing and the tests green. A
+new identity, resource, action or condition is also a code change in
+`authority.mjs`, with fixtures. Bump `matrixVersion` on every change; a change
+to the schema's shape needs a new schema major.
+
+## `authorize(input, matrix?)`
+
+```js
+import { authorize } from './scripts/intelligence/authority.mjs';
+authorize({ identity: 'local-agent', action: 'read', resource: 'local-install', context: { ... } });
+// -> { allow: true, rule: 'R-12' }
+// -> { allow: false, reason: 'condition-failed', rule: 'R-12', condition: 'item-not-revoked' }
+// -> { allow: false, reason: 'prohibited', prohibition: 'P-01', when: 'item-tagged-customer-data' }
+```
+
+Pure and deterministic. It never throws. `matrix` defaults to the committed
+file, parsed once and frozen.
+
+Deny reasons, in the order they are checked:
+
+| Reason | When |
+|---|---|
+| `invalid-matrix` | The matrix fails its schema or `lintMatrix`. Everything is denied. |
+| `malformed-input` | The input does not match `authority-request.schema.json`. Unknown context fields included. |
+| `unknown-identity`, `unknown-action`, `unknown-resource` | A name the matrix does not declare. |
+| `prohibited` | A prohibition matched. `prohibition` and `when` say which. |
+| `no-matching-rule` | Default deny: no rule for this identity, action and resource. |
+| `condition-failed` | A rule matched but a condition was false. `rule` and `condition` name the first failure. |
+
+Context fields (all optional; a rule that needs one fails without it):
+
+| Field | Used by |
+|---|---|
+| `item.{id, kind, digest, producedBy, state, revoked, revocationEpoch, tags, executable}` | Most conditions. `tags` is required when `item` is given. `digest` is `sha256:<64 hex>`. |
+| `receipt.{signer, subjectDigest}` | `receipt-bound`, `reviewer-signed` |
+| `target.{root, path}` | `path-within-quarantine` |
+| `kind` | `kind-in-scope` |
+| `gpu.{requestedSeconds, usedSeconds}` | `within-gpu-budget` |
+| `killSwitch.engaged` | `kill-switch-released`, P-05. Missing counts as engaged. |
+| `instructionOrigin` | P-02: `collected-content` denies every action but `read`. |
+| `actor.interactive` | `human-interactive` |
+| `revocationEpoch` | `item-not-revoked`: the current epoch. |
+
+## `lintMatrix(matrix)`
+
+Returns `{ ok, violations: [{ invariant, message }] }`. `invariant` is
+`SCHEMA` when the matrix does not match its schema, otherwise one of I-01 to
+I-10. Run it on any proposed matrix before use.
+
+## Ingestion interface for #599
+
+This section is the contract. #599 implements it in the Worker; the collector
+(#595) and reviewer (#615) implement the client side.
+
+### Endpoint and scope
+
+`POST /v1/batches/<kind>`, where `<kind>` is one of `test-events`,
+`browser-receipt`, `manifest`, `domain-receipt`, `repair`, `admission`,
+`generation` (the record kinds of #583). The path is matched exactly: no
+query string, no trailing slash, no encoding.
+
+| Identity | May post | Never posts |
+|---|---|---|
+| `collector` | `test-events`, `browser-receipt`, `manifest`, `domain-receipt`, `repair` | `admission`, `generation` |
+| `reviewer` | `admission`, `generation` | all evidence kinds |
+| `producer`, `local-agent`, `owner` | nothing | everything |
+
+No CI job posts. CI jobs upload artifacts; the collector pulls them.
+
+The body is at most 1 048 576 bytes. After authentication, #599 must still
+validate every record in the body against the schema of `<kind>` (#583) and
+check that the records are of that kind.
+
+### Headers
+
+| Header | Value |
+|---|---|
+| `x-sceno-key-id` | Key id, `^[a-z][a-z0-9-]{2,63}$`. Names one key in the registry. |
+| `x-sceno-timestamp` | Unix seconds, decimal. |
+| `x-sceno-nonce` | 22 to 64 characters of base64url (at least 128 random bits). New for every request. |
+| `x-sceno-content-sha256` | Lower-case hex SHA-256 of the body bytes. |
+| `x-sceno-signature` | base64url (no padding) of the 64-byte Ed25519 signature. |
+
+Header names are lower case.
+
+### Canonical request
+
+The signature is over the UTF-8 bytes of these seven lines joined by `\n`, no
+trailing newline:
+
+```
+sceno-ed25519-v1
+POST
+/v1/batches/test-events
+<sha256 hex of the body>
+<timestamp>
+<nonce>
+<key id>
+```
+
+`canonicalIngestionString()` builds it; `signIngestionRequest()` builds a
+whole signed request.
+
+### Public key registry
+
+An array of `{ keyId, identity, algorithm: "Ed25519", publicKey, status }`.
+`publicKey` is the base64url of the 32-byte raw key (the JWK `x`). `status`
+is `active` or `revoked`. A key id is never reused. The registry holds no
+private key; where it is stored in the Worker is #599's choice.
+
+In a Worker:
+
+```js
+const key = await crypto.subtle.importKey('raw', base64urlDecode(entry.publicKey), { name: 'Ed25519' }, false, ['verify']);
+const ok = await crypto.subtle.verify({ name: 'Ed25519' }, key, base64urlDecode(signature), new TextEncoder().encode(canonical));
+```
+
+The test checks this with WebCrypto in Node.
+
+### Checks and responses
+
+`verifyIngestionRequest({ request, now, nonceSeen, matrix, publicKeys })`
+runs these checks in this order and returns `{ allow, reason, status }`.
+`request` is `{ method, path, headers, body }` with `body` a string or
+bytes; `now` is Unix seconds; `nonceSeen(keyId, nonce)` returns true if the
+nonce was already accepted for that key id.
+
+| Order | Reason | Status | Client should |
+|---|---|---|---|
+| 1 | `invalid-configuration` (bad matrix, registry, `now` or `nonceSeen`) | 500 | Not retry until fixed |
+| 2 | `malformed-request` (request shape; the auth headers are checked after step 5) | 400 | Fix the client |
+| 3 | `method-not-allowed` | 405 | Fix the client |
+| 4 | `unknown-path` | 404 | Fix the client |
+| 5 | `body-too-large` | 413 | Split the batch |
+| 6 | `unknown-key` | 401 | Not retry |
+| 7 | `revoked-key` | 401 | Not retry; use the new key |
+| 8 | `identity-not-ingestion-writer` | 403 | Not retry |
+| 9 | `expired` (timestamp older than now − 300) | 401 | Re-sign with a new timestamp and nonce |
+| 10 | `future-dated` (timestamp later than now + 30) | 401 | Fix the clock, re-sign |
+| 11 | `body-digest-mismatch` | 400 | Re-sign |
+| 12 | `bad-signature` | 401 | Not retry |
+| 13 | `wrong-scope` (kind not allowed for that identity) | 403 | Not retry |
+| 14 | `nonce-store-unavailable` | 503 | Retry the same request later, inside the window |
+| 15 | `replayed-nonce` | 409 | Not retry |
+| — | `accepted` | 202 | — |
+
+The response body is `{ "error": "<reason>" }` and nothing else
+(`ingestionResponse()`). The nonce store is consulted only after the
+signature and scope are valid, so unauthenticated traffic cannot fill it.
+
+On `accepted` the result also has `identity`, `keyId`, `kind` and
+`nonceExpiresAt` (`now + 330`). Before acting on the batch, #599 must store
+`(keyId, nonce)` until `nonceExpiresAt`, atomically with the check where it
+can (a D1 unique key on `(keyId, nonce)` makes a race between two copies of
+the same request fail the second insert). Expired entries may be deleted
+after `nonceExpiresAt`.
+
+### Rotation and revocation
+
+- Rotation: add the new key id as `active`; switch the client; set the old
+  key id to `revoked`. At most two active keys per identity, only during
+  rotation.
+- Revocation: set `status: revoked`. It applies to the next request. Batches
+  already accepted under that key are not removed by this; #600 and #615
+  decide whether to re-review them.
+
+## Failure handling
+
+Every function here fails closed with a named reason and never throws. An
+invalid matrix denies everything. See [threat-model.md](threat-model.md#failure-handling).
+
+## Limitations
+
+- Nothing calls these functions yet. #595, #599, #604, #615 and #616 must.
+- The context is supplied by the caller; `authorize` cannot check that it is
+  true.
+- Key custody, the Access outer layer and GitHub token scopes are `unknown`.
+
+## Rollback
+
+Revert the pull request. Nothing outside the repository changes.
