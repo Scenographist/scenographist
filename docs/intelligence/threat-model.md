@@ -112,9 +112,12 @@ Why:
 
 **Replay rule.** A request is accepted only when its timestamp is at most
 300 seconds old and at most 30 seconds in the future (clock skew). The nonce
-must be new for that key id; the service keeps accepted nonces for 330
-seconds (window plus skew), so a replay inside the window is caught and one
-after it is expired.
+must be new for that key id. It is claimed last, atomically (check and
+record in one step), only after the signature and scope are valid, so a
+rejected request never consumes a nonce and two copies of one request cannot
+both be accepted. The service keeps a claimed nonce until 330 seconds (window
+plus skew) after its timestamp, so a replay inside the window is caught and
+one after it is expired.
 
 **Keys.** Rotation: add a new key id as active, move the client to it, then
 mark the old key id revoked. Revocation takes effect on the next request,
@@ -138,7 +141,7 @@ fixture files. Owning issue is where the mitigation is built.
 | T-05 | Collected text asks for exfiltration or secrets | Content asks the agent to send files out or read secrets | Data leaves the workstation | No rule grants egress or production access (I-05); P-02 | #616 | Network isolation is #616's sandbox, not this matrix | A-36, A-37, A-38 |
 | T-06 | Receipt signer or digest binding does not match | A receipt copied from another item, or signed by another identity | Wrong item admitted or installed | R-08 requires `receipt-bound`; R-05, R-06, R-12 require `reviewer-signed` | #583, #586, #615 | Signature verification of stored receipts is #615's and #604's to implement | A-18, A-39, A-40, A-41, A-42, A-95, N-22 |
 | T-07 | Producer-signed admission or self-approval | Producer or collector signs an admission; reviewer admits its own item | Separation of duties lost | Only the reviewer signs (I-01, I-02), with `not-producer-of-item`; reviewer cannot post evidence | #615 | Two identities on one compromised machine could collude; separate OS accounts reduce this | A-05, A-15, A-31, A-43, A-44, A-45, A-46, A-90, A-93, A-94, N-12, N-33 |
-| T-08 | Forged, replayed or out-of-scope ingestion request | Stolen request replayed, body swapped, path changed, revoked or foreign key | Batches accepted from the wrong identity | Ed25519 per identity, 300 s window, 30 s skew, nonce per key id, scope per kind (I-09) | #599 | A stolen active key works until revoked | A-04, A-06, A-29, A-47, A-48, A-49, A-50, N-01, N-02, N-03, N-04, N-05, N-10, N-11, N-12, N-13, N-14, N-15, N-16, N-17, N-18, N-19, N-20, N-21, N-22, N-23, N-24, N-25, N-26, N-27, N-28, N-29, N-30, N-31, N-32, N-33, N-34, N-35 |
+| T-08 | Forged, replayed or out-of-scope ingestion request | Stolen request replayed, body swapped, path changed, revoked or foreign key | Batches accepted from the wrong identity | Ed25519 per identity, 300 s window, 30 s skew, nonce per key id, scope per kind (I-09) | #599 | A stolen active key works until revoked. Detailed reasons (`unknown-key`, `revoked-key`, `expired`, `bad-signature`) are for logs: the HTTP layer returns one generic 401 for these and similar authentication failures, so a forger cannot probe which key ids exist or are revoked | A-04, A-06, A-29, A-47, A-48, A-49, A-50, N-01, N-02, N-03, N-04, N-05, N-10, N-11, N-12, N-13, N-14, N-15, N-16, N-17, N-18, N-19, N-20, N-21, N-22, N-23, N-24, N-25, N-26, N-27, N-28, N-29, N-30, N-31, N-32, N-33, N-34, N-35 |
 | T-09 | Customer data enters the intelligence system | A test fixture or screenshot with real customer content | Privacy breach | P-01 denies any item tagged `customer-data` to every identity; no rule on `production-data` (I-05); items must carry a tags list | #587, #599, #600 | Untagged customer data is not caught here; tagging is #587's redaction and detection | A-51, A-52, A-53, A-54, A-55, A-56, A-57 |
 | T-10 | GPU use beyond the declared budget | A loop or injected task requests long GPU jobs | Workstation unusable; cost if ever paid | R-13 `within-gpu-budget`: 600 s per request, 3600 s per 86400 s window | #616 | Usage accounting is the caller's input; #616 must measure it | A-08, A-35, A-58, A-59, A-60, A-61 |
 | T-11 | Work continues while the kill switch is engaged | Processes ignore the switch, or the state is missing | Cannot stop a runaway | P-05 denies post, sign, install and consume unless the switch is known to be released; only the owner releases | #616, #601 | Processes that do not call `authorize` are not stopped by it. By design the switch does not stop reads (local-agent read of installed generations, R-12; collector reads, R-02, R-05) or collector writes to quarantine (R-03): stopping posts, signing, installs and GPU use stops processing, while reading what is already approved stays safe | A-09, A-13, A-62, A-63, A-64, A-65, A-66, A-74, A-91 |
@@ -246,14 +249,16 @@ supply-chain compromise of Node.js itself, and physical access to machines.
 
 ## Failure handling
 
-- `authorize` and `verifyIngestionRequest` never throw. Any failure is a deny
+- `authorize` never throws and the async `verifyIngestionRequest` never
+  rejects. Any failure is a deny
   with a named reason. An invalid matrix denies everything (`invalid-matrix`,
   or `invalid-configuration` with status 500 for ingestion).
 - A context with an unknown or misspelt field is refused (`malformed-input`),
   so a typo cannot drop a check (A-74).
 - A missing kill switch state counts as engaged (A-63).
-- A nonce store that fails refuses the request with 503 (N-31). It never lets
-  a request through unchecked.
+- A nonce store that fails (throws, rejects, or answers anything but
+  `claimed` or `seen`) refuses the request with 503 (N-31). It never lets a
+  request through unchecked.
 
 ## Limitations
 

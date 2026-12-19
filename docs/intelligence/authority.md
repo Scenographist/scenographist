@@ -164,15 +164,17 @@ The test checks this with WebCrypto in Node.
 
 ### Checks and responses
 
-`verifyIngestionRequest({ request, now, nonceSeen, matrix, publicKeys })`
-runs these checks in this order and returns `{ allow, reason, status }`.
-`request` is `{ method, path, headers, body }` with `body` a string or
-bytes; `now` is Unix seconds; `nonceSeen(keyId, nonce)` returns true if the
-nonce was already accepted for that key id.
+`verifyIngestionRequest({ request, now, claimNonce, matrix, publicKeys })`
+is async: it returns a promise of `{ allow, reason, status }` and never
+rejects. It runs these checks in this order. `request` is
+`{ method, path, headers, body }` with `body` a string or bytes; `now` is
+Unix seconds; `claimNonce(keyId, nonce, expiresAt)` claims the nonce for
+that key id and gives `'claimed'` (new) or `'seen'` (already claimed),
+either directly or as a promise (a D1 insert is fine).
 
 | Order | Reason | Status | Client should |
 |---|---|---|---|
-| 1 | `invalid-configuration` (bad matrix, registry, `now` or `nonceSeen`; also a registry with a duplicate key id, a public key listed under more than one key id, or more than `maxActiveKeysPerIdentity` (2) active keys for one identity) | 500 | Not retry until fixed |
+| 1 | `invalid-configuration` (bad matrix, registry, `now` or `claimNonce` not a function; also a registry with a duplicate key id, a public key listed under more than one key id, or more than `maxActiveKeysPerIdentity` (2) active keys for one identity) | 500 | Not retry until fixed |
 | 2 | `malformed-request` (request shape; the auth headers are checked after step 5) | 400 | Fix the client |
 | 3 | `method-not-allowed` | 405 | Fix the client |
 | 4 | `unknown-path` | 404 | Fix the client |
@@ -185,20 +187,35 @@ nonce was already accepted for that key id.
 | 11 | `body-digest-mismatch` | 400 | Re-sign |
 | 12 | `bad-signature` | 401 | Not retry |
 | 13 | `wrong-scope` (kind not allowed for that identity) | 403 | Not retry |
-| 14 | `nonce-store-unavailable` | 503 | Retry the same request later, inside the window |
-| 15 | `replayed-nonce` | 409 | Not retry |
+| 14 | `nonce-store-unavailable` (`claimNonce` threw, rejected, or gave anything but `'claimed'` or `'seen'`) | 503 | Retry the same request later, inside the window |
+| 15 | `replayed-nonce` (`claimNonce` gave `'seen'`) | 409 | Not retry |
 | — | `accepted` | 202 | — |
 
 The response body is `{ "error": "<reason>" }` and nothing else
-(`ingestionResponse()`). The nonce store is consulted only after the
-signature and scope are valid, so unauthenticated traffic cannot fill it.
+(`ingestionResponse()`).
+
+The detailed reasons are for logs. The HTTP layer should return one generic
+401 (same body) for `unknown-key`, `revoked-key`, `expired`, `future-dated`,
+`bad-signature` and similar authentication failures, and keep the detail in
+logs: otherwise a forger can learn, before any signature is checked, which
+key ids exist and which are revoked. Key ids are not secret, so this is
+defence in depth.
+
+`claimNonce` is awaited exactly once, as the last step, only after every
+other check, the signature and scope included, has passed. A rejected
+request never consumes a nonce, and unauthenticated traffic cannot fill the
+store. The store MUST check and record `(keyId, nonce)` in one atomic step
+(for example an insert on a D1 unique key on `(keyId, nonce)`, `'seen'` when
+the insert conflicts), so of two copies of one request verified together
+exactly one is accepted. A separate read then write is not allowed.
+
+`expiresAt` is `timestamp + 300 + 30` (window plus skew): after it, the same
+request is `expired`, so the store may delete the entry then. It is at most
+`nonceRetentionSeconds` (330) after the timestamp, as lint I-09 requires.
 
 On `accepted` the result also has `identity`, `keyId`, `kind` and
-`nonceExpiresAt` (`now + 330`). Before acting on the batch, #599 must store
-`(keyId, nonce)` until `nonceExpiresAt`, atomically with the check where it
-can (a D1 unique key on `(keyId, nonce)` makes a race between two copies of
-the same request fail the second insert). Expired entries may be deleted
-after `nonceExpiresAt`.
+`nonceExpiresAt` (the `expiresAt` passed to `claimNonce`). Before acting on
+the batch, #599 must still validate the body against the schema of `kind`.
 
 ### Rotation and revocation
 

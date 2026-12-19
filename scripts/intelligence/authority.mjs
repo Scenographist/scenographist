@@ -7,8 +7,8 @@
 // docs/intelligence/threat-model.md; the interface for the ingestion API
 // (#599) is docs/intelligence/authority.md.
 //
-// Everything here fails closed. authorize() and verifyIngestionRequest()
-// never throw: a matrix that fails its schema or its lint, an input that is
+// Everything here fails closed. authorize() never throws and the async
+// verifyIngestionRequest() never rejects: a matrix that fails its schema or its lint, an input that is
 // not exactly the expected shape, an unknown name or a missing context field
 // gives a deny with a named reason. Default deny: only an allow rule whose
 // conditions all hold allows, and a matching prohibition denies first.
@@ -520,25 +520,43 @@ function ingestionDeny(reason, matrix) {
 }
 
 /**
- * Verifies one ingestion request. Pure apart from calling `nonceSeen`.
- * Never throws. Checks, in this order: configuration, request shape, method,
- * path (kind), body size, headers, key id (unknown, revoked), that the key's
- * identity is an ingestion writer, timestamp window, body digest, signature,
- * scope (kind for that identity), and last the nonce.
+ * Verifies one ingestion request. Async; pure apart from one call to
+ * `claimNonce`. Never rejects. Checks, in this order: configuration, request
+ * shape, method, path (kind), body size, headers, key id (unknown, revoked),
+ * that the key's identity is an ingestion writer, timestamp window, body
+ * digest, signature, scope (kind for that identity), and last claims the nonce.
  *
- * On allow the caller must record (keyId, nonce) until `nonceExpiresAt`
- * before acting on the batch, and must still validate the body against the
- * schema of `kind` (#583).
+ * `claimNonce` is called exactly once, and only when every other check,
+ * the signature included, has passed, so a rejected request never consumes a
+ * nonce. It is awaited, so it may return a value or a promise. It MUST check
+ * and record (keyId, nonce) in one atomic step (e.g. an insert on a unique
+ * key) and give 'claimed' if the pair was new or 'seen' if it was already
+ * there. A throw, a rejection or any other value is `nonce-store-unavailable`.
+ * `expiresAt` is the Unix second after which the pair may be forgotten
+ * (timestamp + window + skew): a replay after it is `expired`. The detailed
+ * deny reasons are for logs; see docs/intelligence/authority.md for what the
+ * HTTP layer returns.
+ *
+ * On allow the caller must still validate the body against the schema of
+ * `kind` (#583) before acting on the batch.
  *
  * @param {object} args
  * @param {{ method: string, path: string, headers: Record<string,string>, body: string | Uint8Array }} args.request
  * @param {number} args.now Unix seconds; an input, never read from a clock here.
- * @param {(keyId: string, nonce: string) => boolean} args.nonceSeen True if this nonce was already accepted for this key id within the retention.
+ * @param {(keyId: string, nonce: string, expiresAt: number) => 'claimed' | 'seen' | Promise<'claimed' | 'seen'>} args.claimNonce Atomic check-and-record of (keyId, nonce).
  * @param {object} [args.matrix] Defaults to the committed matrix.
  * @param {object[]} args.publicKeys Registry: schemas/intelligence/ingestion-public-keys.schema.json.
- * @returns {{ allow: boolean, reason: string, status: number, identity?: string, keyId?: string, kind?: string, nonceExpiresAt?: number }}
+ * @returns {Promise<{ allow: boolean, reason: string, status: number, identity?: string, keyId?: string, kind?: string, nonceExpiresAt?: number }>}
  */
-export function verifyIngestionRequest({ request, now, nonceSeen, matrix = committedMatrix(), publicKeys } = {}) {
+export async function verifyIngestionRequest(args = {}) {
+  try {
+    return await verifyIngestion(args ?? {});
+  } catch {
+    return { allow: false, reason: 'invalid-configuration', status: 500 };
+  }
+}
+
+async function verifyIngestion({ request, now, claimNonce, matrix = committedMatrix(), publicKeys }) {
   let ok = false;
   try {
     ok = matrixOk(matrix);
@@ -551,7 +569,7 @@ export function verifyIngestionRequest({ request, now, nonceSeen, matrix = commi
 
   let keys;
   try {
-    if (!Number.isSafeInteger(now) || now < 0 || typeof nonceSeen !== 'function' || !validate(PUBLIC_KEYS_SCHEMA, publicKeys).valid) return deny('invalid-configuration');
+    if (!Number.isSafeInteger(now) || now < 0 || typeof claimNonce !== 'function' || !validate(PUBLIC_KEYS_SCHEMA, publicKeys).valid) return deny('invalid-configuration');
     if (new Set(publicKeys.map((k) => k.keyId)).size !== publicKeys.length) return deny('invalid-configuration');
     keys = new Map(publicKeys.map((k) => [k.keyId, { ...k, key: createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: k.publicKey }, format: 'jwk' }) }]));
     for (const k of keys.values()) if (encodePublicKey(k.key) !== k.publicKey) return deny('invalid-configuration');
@@ -611,13 +629,15 @@ export function verifyIngestionRequest({ request, now, nonceSeen, matrix = commi
 
   if (!writer.kinds.includes(kind) || writer.neverKinds.includes(kind)) return deny('wrong-scope');
 
-  let seen;
+  // Last step: claim the nonce. Nothing above consumes it.
+  const expiresAt = ts + ing.replay.windowSeconds + ing.replay.maxFutureSkewSeconds;
+  let claim;
   try {
-    seen = nonceSeen(keyId, nonce);
+    claim = await claimNonce(keyId, nonce, expiresAt);
   } catch {
     return deny('nonce-store-unavailable');
   }
-  if (typeof seen !== 'boolean') return deny('nonce-store-unavailable');
-  if (seen) return deny('replayed-nonce');
-  return { allow: true, reason: 'accepted', status: ingestionResponse('accepted', matrix).status, identity: entry.identity, keyId, kind, nonceExpiresAt: now + ing.replay.nonceRetentionSeconds };
+  if (claim === 'seen') return deny('replayed-nonce');
+  if (claim !== 'claimed') return deny('nonce-store-unavailable');
+  return { allow: true, reason: 'accepted', status: ingestionResponse('accepted', matrix).status, identity: entry.identity, keyId, kind, nonceExpiresAt: expiresAt };
 }
