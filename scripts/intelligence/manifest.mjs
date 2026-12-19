@@ -48,7 +48,10 @@ const JOB = /^[A-Za-z0-9_-]{1,100}$/;
 const WORKFLOW = /^\.github\/workflows\/[A-Za-z0-9_.-]{1,100}\.ya?ml$/;
 // upload-artifact names: no path separators or characters it rejects.
 const ARTIFACT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-const SEGMENT = /^(?!\.{1,2}$)[A-Za-z0-9._@+-]{1,128}$/;
+// No "." or "..", no leading "-" (a CLI would read it as an option), no
+// Windows reserved device name before the first "." (CON, PRN, AUX, NUL,
+// COM1-9, LPT1-9, any case). Shared rule with bounded-input.mjs (#587).
+const SEGMENT = /^(?!\.{1,2}$)(?!-)(?!(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$))[A-Za-z0-9._@+-]{1,128}$/i;
 
 /** A safe repository-style relative path: "/"-separated segments of plain characters, no "." or "..". */
 export function safePath(path) {

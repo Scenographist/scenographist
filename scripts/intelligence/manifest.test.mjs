@@ -101,8 +101,10 @@ test('negative: symlinks and unsafe names are reported and never followed; build
   writeFileSync(join(odd, 'has space.json'), '{}');
   const r = await verifyArtifact(odd, stored(), trusted());
   assert.deepEqual(r.problems, [{ code: 'unsafe-member' }]);
-  for (const bad of ['../x', '/abs', 'a//b', './a', 'a/./b', 'a\\b', '', 'a\nb', 'x'.repeat(513)]) assert.equal(safePath(bad), false, JSON.stringify(bad));
-  assert.equal(safePath('receipts/slot-1.json'), true);
+  for (const bad of ['../x', '/abs', 'a//b', './a', 'a/./b', 'a\\b', '', 'a\nb', 'x'.repeat(513), '-rf.json', 'dir/-x', 'CON', 'con.txt', 'receipts/Nul.json', 'aux.tar.gz', 'COM1', 'lpt9.log'])
+    assert.equal(safePath(bad), false, JSON.stringify(bad));
+  for (const good of ['receipts/slot-1.json', 'a-b', 'console.json', 'com10.txt', 'icon.png', 'x.con', 'com0'])
+    assert.equal(safePath(good), true, good);
 });
 
 test('negative: missing, malformed or open manifests and missing trusted metadata are refused', async () => {

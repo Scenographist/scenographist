@@ -70,6 +70,11 @@ gives the same bytes, and the fixture digest was reproduced that way.
 
 **Paths:** `/`-separated segments of letters, digits and `. _ @ + -`; no `.`
 or `..` segment, no empty segment; at most 16 levels deep and 512 characters.
+No segment starts with `-`, which a command-line tool would read as an option.
+No segment is a Windows reserved device name (`CON`, `PRN`, `AUX`, `NUL`,
+`COM1`–`COM9`, `LPT1`–`LPT9`, any case, with or without an extension). This is
+the same rule as `safePath` in `scripts/intelligence/bounded-input.mjs` (#587).
+Whichever lands second imports the other.
 
 **Limits:** 10,000 members and 2 GiB in total.
 
