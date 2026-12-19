@@ -1,4 +1,5 @@
 import { createServer, connect, type Socket } from 'node:net';
+import { expertWorkspace } from './expert-workspace';
 import type { AddressInfo } from 'node:net';
 import { expect, test, type BrowserContext, type CDPSession, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
@@ -213,7 +214,7 @@ for (const flow of ['small-dress', 'dress', 'loss-restart-in-flight', 'loss-rest
   test(`paced link: the GLB crosses the wire once (${flow})`, async ({ browser, baseURL }) => {
     test.skip(!['dress', 'loss-restart-in-flight', 'freeze-in-flight'].includes(flow) && process.env.ROUTE_MEASUREMENTS !== '1', 'Comparison run: set ROUTE_MEASUREMENTS=1');
     test.setTimeout(300_000);
-    const context = await browser.newContext();
+    const context = await expertWorkspace(await browser.newContext());
     const heavy = flow !== 'small-dress';
     const { scene, key, bytes } = await seed(context, heavy);
     const proxy = await pacedProxy(new URL(baseURL!), 40_000); // about 800 kB/s

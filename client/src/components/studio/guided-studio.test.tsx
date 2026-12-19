@@ -1,0 +1,188 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import type { Scene, SceneObject, SceneOp } from "@shared/scene";
+import { useShortcuts } from "@/lib/shortcuts";
+import { GuidedStudio, type GuidedView } from "./guided-studio";
+import {
+  STUDIO_WORKSPACE_KEY,
+  guidedNextAction,
+  nudge,
+  readStudioWorkspace,
+  storeStudioWorkspace,
+} from "./guided-model";
+
+// WebGL is not available here; the stand-in records what Guided hands it.
+const viewports: { view?: string; onPlanPoint?: (point: { x: number; z: number }) => void; onCamera?: unknown; goTo?: unknown }[] = [];
+vi.mock("./viewport", () => ({
+  Viewport: (props: (typeof viewports)[number]) => {
+    viewports.push(props);
+    return props.onPlanPoint ? <button onClick={() => props.onPlanPoint?.({ x: 2, z: -1 })}>Click plan</button> : null;
+  },
+}));
+
+const object = (id: string, extra: Partial<SceneObject> = {}): SceneObject => ({
+  id, parentId: null, name: id, group: "set", role: "", kind: "box", params: {},
+  position: { x: 0, y: 0.25, z: 3 }, size: { width: 3, height: 0.5, depth: 0.6 },
+  rotation: { x: 0, y: 0, z: 0 }, status: "draft", provenance: "exact",
+  asset: null, material: null, notes: null, visible: true, locked: false, ...extra,
+});
+const scene = (objects: SceneObject[], discipline: Scene["discipline"] = "stage"): Scene => ({
+  id: "scene", projectId: "project", title: "Orbital Opera, main stage", discipline, revision: 3,
+  settings: {}, bounds: { width: 24, depth: 18, height: 12 }, objects,
+});
+afterEach(() => {
+  cleanup();
+  viewports.length = 0;
+});
+
+it("starts new users in Guided and never overwrites a stored choice", () => {
+  const store = new Map<string, string>();
+  const storage = { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value) };
+  expect(readStudioWorkspace(storage)).toBe("guided");
+  storeStudioWorkspace("advanced", storage);
+  expect(store.get(STUDIO_WORKSPACE_KEY)).toBe("advanced");
+  expect(readStudioWorkspace(storage)).toBe("advanced");
+  expect(readStudioWorkspace({ getItem: () => "something else" })).toBe("guided");
+  expect(readStudioWorkspace({ getItem: () => { throw new Error("blocked"); } })).toBe("guided");
+  expect(() => storeStudioWorkspace("guided", { setItem: () => { throw new Error("blocked"); } })).not.toThrow();
+});
+
+it("keeps an existing account's implicit Advanced on a browser with no stored choice", () => {
+  const empty = { getItem: () => null };
+  // Accounts created before Guided existed only ever had Advanced.
+  expect(readStudioWorkspace(empty, "2026-03-04 10:00:00")).toBe("advanced");
+  expect(readStudioWorkspace(empty, "2026-12-18T23:59:59Z")).toBe("advanced");
+  expect(readStudioWorkspace({ getItem: () => { throw new Error("blocked"); } }, "2025-01-01 00:00:00")).toBe("advanced");
+  // New accounts, and an unknown age, start in Guided.
+  expect(readStudioWorkspace(empty, "2026-12-19 00:00:00")).toBe("guided");
+  expect(readStudioWorkspace(empty, null)).toBe("guided");
+  expect(readStudioWorkspace(empty, "not a date")).toBe("guided");
+  // A stored choice always wins over the account's age.
+  expect(readStudioWorkspace({ getItem: () => "guided" }, "2025-01-01 00:00:00")).toBe("guided");
+  expect(readStudioWorkspace({ getItem: () => "advanced" }, "2026-12-19 12:00:00")).toBe("advanced");
+});
+
+it("offers one contextual next action", () => {
+  expect(guidedNextAction(scene([])).id).toBe("place");
+  expect(guidedNextAction(scene([object("Part", { kind: "part" })])).id).toBe("place");
+  expect(guidedNextAction(scene([object("Bench 2")], "game")).id).toBe("walk");
+  expect(guidedNextAction(scene([object("Bench 2")])).id).toBe("export");
+});
+
+it("nudges in plan by 0.1 m, or 1.0 m with Shift", () => {
+  const bench = object("Bench 2");
+  expect(nudge(bench, "right")).toEqual({ x: 0.1, y: 0.25, z: 3 });
+  expect(nudge(bench, "left", true)).toEqual({ x: -1, y: 0.25, z: 3 });
+  expect(nudge(bench, "back")).toEqual({ x: 0, y: 0.25, z: 2.9 });
+  expect(nudge(bench, "forward", true)).toEqual({ x: 0, y: 0.25, z: 4 });
+});
+
+function renderGuided(options: { objects?: SceneObject[]; selected?: string[]; view?: GuidedView; disabled?: boolean; goTo?: unknown } = {}) {
+  const edits: SceneOp[][] = [], selections: string[][] = [], views: GuidedView[] = [], workspaces: string[] = [], next: string[] = [];
+  const ref = { current: null as HTMLButtonElement | null };
+  const props = {
+    scene: scene(options.objects ?? [object("Bench 1"), object("Bench 2", { position: { x: 1, y: 0.25, z: 3 } })]),
+    selected: options.selected ?? [],
+    tool: "select" as const,
+    mobile: false,
+    onSelect: (id: string) => selections.push([id]),
+    setSelected: (ids: string[]) => selections.push(ids),
+    onEdit: (ops: SceneOp[]) => edits.push(ops),
+    disabled: options.disabled ?? false,
+    assetUrl: (key: string) => key,
+    history: { pending: false, canUndo: true, canRedo: false, undo: async () => {}, redo: async () => {} },
+    connection: "live",
+    view: options.view ?? ("perspective" as GuidedView),
+    onViewChange: (view: GuidedView) => views.push(view),
+    onCamera: () => {},
+    goTo: options.goTo as never,
+    onWorkspace: (value: string) => workspaces.push(value),
+    onNext: (action: { id: string }) => next.push(action.id),
+    tools: { onRehearse: vi.fn(), onExport: vi.fn(), onShare: vi.fn(), onTakes: vi.fn(), onField: vi.fn(), onNewScene: vi.fn(), onDraw: vi.fn() },
+    placeKeyAvailable: true,
+    guidedRef: ref,
+    walkAvailable: false,
+  };
+  const view = render(<GuidedStudio {...props} />);
+  return { ...view, props, edits, selections, views, workspaces, next };
+}
+
+it("shows one view, the selection and one next action, with expert controls listed once in Scene tools", () => {
+  const { next } = renderGuided();
+  expect(screen.getByRole("heading", { name: "Orbital Opera, main stage" })).toBeTruthy();
+  expect(viewports.at(-1)?.view).toBe("perspective");
+  expect(screen.getByText(/All changes saved/)).toBeTruthy();
+  expect(screen.queryByRole("tree")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Export handoff" }));
+  expect(next).toEqual(["export"]);
+  fireEvent.click(screen.getByRole("button", { name: "Scene tools" }));
+  const tools = screen.getByRole("region", { name: "Scene tools" });
+  for (const name of ["Second view and outliner", "Performance, fps and tris", "Scene JSON, console and history", "Image options", "Dressing, uses credits"])
+    expect(tools.textContent).toContain(name);
+  fireEvent.keyDown(tools, { key: "Escape" });
+  expect(screen.queryByRole("region", { name: "Scene tools" })).toBeNull();
+});
+
+it("hands the kept camera only to 3D: Plan stays a north-up top view", () => {
+  const goTo = { position: { x: 6, y: 3, z: 6 }, target: { x: 0, y: 0, z: 0 }, key: "layout-1" };
+  renderGuided({ view: "plan", goTo });
+  expect(viewports.at(-1)).toMatchObject({ view: "plan", goTo: undefined, onCamera: undefined });
+  cleanup();
+  renderGuided({ view: "perspective", goTo });
+  expect(viewports.at(-1)).toMatchObject({ view: "perspective", goTo });
+  expect(viewports.at(-1)?.onCamera).toBeTypeOf("function");
+});
+
+it("places a 0-credit platform in an empty scene and selects it", () => {
+  const { edits, selections } = renderGuided({ objects: [] });
+  fireEvent.click(screen.getByRole("button", { name: "Place a platform" }));
+  const op = edits[0][0];
+  expect(op.type).toBe("add");
+  if (op.type === "add") {
+    expect(op.object.kind).toBe("platform");
+    expect(selections.at(-1)).toEqual([op.object.id]);
+  }
+});
+
+it("edits the selected bench's size, nudges it with arrow keys and places it from the plan", () => {
+  const { edits, views, rerender, props } = renderGuided({ selected: ["Bench 2"] });
+  const panel = screen.getByRole("complementary", { name: "Bench 2 size and position" });
+  const length = screen.getByLabelText("Length") as HTMLInputElement;
+  expect(length.value).toBe("3");
+  fireEvent.change(length, { target: { value: "3.2" } });
+  fireEvent.blur(length);
+  expect(edits.at(-1)).toEqual([{ type: "resize", id: "Bench 2", size: { width: 3.2, height: 0.5, depth: 0.6 } }]);
+  fireEvent.keyDown(screen.getByRole("button", { name: "Move right 0.1 m" }), { key: "ArrowRight" });
+  expect(edits.at(-1)).toEqual([{ type: "move", id: "Bench 2", position: { x: 1.1, y: 0.25, z: 3 } }]);
+  fireEvent.keyDown(screen.getByRole("button", { name: "Move right 0.1 m" }), { key: "ArrowUp", shiftKey: true });
+  expect(edits.at(-1)).toEqual([{ type: "move", id: "Bench 2", position: { x: 1, y: 0.25, z: 2 } }]);
+  fireEvent.click(screen.getByRole("button", { name: /^Place/ }));
+  expect(views).toEqual(["plan"]);
+  rerender(<GuidedStudio {...props} view="plan" />);
+  fireEvent.click(screen.getByRole("button", { name: "Click plan" }));
+  expect(edits.at(-1)).toEqual([{ type: "move", id: "Bench 2", position: { x: 2, y: 0.25, z: -1 } }]);
+  expect(panel.isConnected).toBe(true);
+});
+
+it("keeps a locked object's controls disabled and says why", () => {
+  renderGuided({ objects: [object("Bench 2", { locked: true })], selected: ["Bench 2"] });
+  expect(screen.getByLabelText("Length").matches(":disabled")).toBe(true);
+  expect(screen.getByText("Size · locked")).toBeTruthy();
+  expect((screen.getByRole("button", { name: /^Place/ }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("registers every Guided control in the command palette", () => {
+  let commands: ReturnType<typeof useShortcuts> = [];
+  function Probe() { commands = useShortcuts(); return null; }
+  render(<Probe />);
+  renderGuided({ selected: ["Bench 2"] });
+  const keys = Object.fromEntries(commands.filter((c) => c.id.startsWith("studio-guided")).map((c) => [c.id, c.key]));
+  expect(keys).toMatchObject({
+    "studio-guided-view": "shift+x",
+    "studio-guided-tools": "shift+k",
+    "studio-guided-next": "shift+n",
+    "studio-guided-adjust": "shift+i",
+    "studio-guided-place": "p",
+    "studio-guided-nudge-left": "",
+  });
+});
