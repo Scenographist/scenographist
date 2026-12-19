@@ -247,7 +247,7 @@ test('ids and digests: helpers reproduce the goldens; canonical JSON equals Pyth
   // Python 3: json.dumps(v, sort_keys=True, separators=(',', ':'), ensure_ascii=False) of the same value.
   const value = { 'é': 1, z: '\u2028\u007f\u0001é😀', '\ue000': 2, '😀': 3, a: [true, null, -5] };
   assert.equal(canonicalJson(value), '{"a":[true,null,-5],"z":"\u2028\u007f\\u0001é😀","é":1,"\ue000":2,"😀":3}');
-  for (const bad of [NaN, Infinity, undefined, '\ud800', new Date(0), { a: () => 1 }]) assert.throws(() => canonicalJson(bad), TypeError);
+  for (const bad of [NaN, Infinity, undefined, '\ud800', new Date(0), { a: () => 1 }, new Array(1), [1, , 3], { a: [, 'x'] }]) assert.throws(() => canonicalJson(bad), TypeError);
   const a = all.admission.golden.find((c) => c.name === 'golden-approved.json').doc;
   const { signature: _s, ...rest } = a;
   assert.equal(unsignedDigest(a), recordDigest(rest));
@@ -440,7 +440,9 @@ test('redaction: whole markers pass in titles, a broken marker is MALFORMED_REDA
     return codes(validate('test-events', doc)).filter((x) => x !== 'UNSORTED' && x !== 'OCCURRENCE_GAP');
   };
   for (const t of ['[REDACTED:a]', 'x[REDACTED:a][REDACTED:b-2]y', '[REDACTED:a] [REDACTED:a]', 'REDACTED:a', '[redacted:x]']) assert.deepEqual(title(t), [], t);
-  for (const t of ['[REDACTED:', '[REDACTED:]', '[REDACTED:A]', '[REDACTED:a b]', `[REDACTED:${'a'.repeat(33)}]`, '[REDACTED:a] and [REDACTED:', '[REDACTED:[REDACTED:a]'])
+  // Regression: deleting whole markers first spliced "[REDAC" + "TED:y]" into a false "[REDACTED:".
+  for (const t of ['[REDAC[REDACTED:x]TED:y]', '[REDACTED:a]TED:b]', '[[REDACTED:a]REDACTED:b]']) assert.deepEqual(title(t), [], t);
+  for (const t of ['[REDACTED:', '[REDACTED:]', '[REDACTED:A]', '[REDACTED:a b]', `[REDACTED:${'a'.repeat(33)}]`, '[REDACTED:a] and [REDACTED:', '[REDACTED:[REDACTED:a]', '[REDAC[REDACTED:x]TED:y] [REDACTED:'])
     assert.deepEqual(title(t), ['MALFORMED_REDACTION'], t);
   // A property name holding a marker is an undeclared property; its name is not shown.
   const doc = clone(all.repair.golden[0].doc);
@@ -454,6 +456,44 @@ test('redaction: whole markers pass in titles, a broken marker is MALFORMED_REDA
   const nested = clone(g);
   nested.events[0].titlePath = [{ t: '[REDACTED:token]' }];
   assert.deepEqual(codes(validate('test-events', nested)), ['REDACTED_STRUCTURED_FIELD', 'WRONG_TYPE']);
+});
+
+test('a hole in a sparse array is WRONG_TYPE at its index, validate never throws on one, and it has no digest', () => {
+  // Regression: holes were skipped, so evidence = new Array(1) validated as [] and digested like [].
+  const verified = all.repair.golden.find((c) => c.name === 'golden-verified.json').doc;
+  const hole = clone(verified);
+  hole.verification.evidence = new Array(1);
+  assert.deepEqual(validate('repair', hole), [{ code: 'WRONG_TYPE', path: '/verification/evidence/0', message: 'is not a JSON value (a hole in a sparse array)' }]);
+  assert.throws(() => recordDigest(hole), /hole in a sparse array/);
+  const empty = clone(verified);
+  empty.verification.evidence = [];
+  assert.doesNotThrow(() => recordDigest(empty));
+  // Regression: a hole in a title path reached assertionId in the semantic phase and threw a TypeError.
+  const g = all['test-events'].golden.find((c) => c.name === 'golden-redacted-title.json').doc;
+  const titles = clone(g);
+  titles.events[0].titlePath = [, 'x'];
+  assert.deepEqual(codes(validate('test-events', titles)), ['WRONG_TYPE']);
+  assert.ok(validate('test-events', titles).some((e) => e.path === '/events/0/titlePath/0'));
+  // Every array of every golden: a hole appended to it is WRONG_TYPE at that index, never a throw.
+  let arrays = 0;
+  for (const kind of KINDS)
+    for (const c of all[kind].golden) {
+      const visitArrays = (v, path) => {
+        if (Array.isArray(v)) {
+          arrays++;
+          const doc = clone(c.doc);
+          const parts = path.split('/').slice(1);
+          const target = parts.reduce((o, k) => o[k], doc);
+          target.length += 1;
+          let errors;
+          assert.doesNotThrow(() => (errors = validate(kind, doc)), `${kind} ${c.name} ${path}`);
+          assert.ok(errors.some((e) => e.code === 'WRONG_TYPE' && e.path === `${path}/${target.length - 1}`), `${kind} ${c.name} ${path}`);
+          v.forEach((x, i) => visitArrays(x, `${path}/${i}`));
+        } else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) visitArrays(x, `${path}/${k}`);
+      };
+      visitArrays(c.doc, '');
+    }
+  assert.ok(arrays > 50, `${arrays} arrays`);
 });
 
 test('no count field: redaction counts stay in the #587 sidecar, never in a record', () => {

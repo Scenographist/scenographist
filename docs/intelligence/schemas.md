@@ -52,7 +52,7 @@ assertValidRecord('test-events', doc);           // returns doc, or throws Recor
 | `ADMISSION_TRANSITIONS` | The admission state machine. |
 | `loadSchema(kind)` | The parsed schema, checked closed by `checkSchema`. |
 | `kindOf(document)` | The kind a document claims by its `schema` value (any version), or `null`. |
-| `canonicalJson(value)` | Canonical JSON text (below). Throws on a non-JSON value. |
+| `canonicalJson(value)` | Canonical JSON text (below). Throws on a non-JSON value, including a hole in a sparse array. |
 | `recordDigest(value)` | SHA-256 hex of `canonicalJson(value)`. |
 | `manifestDigest(manifest)` | Same as `recordDigest`; the manifest digest. |
 | `unsignedDigest(document)` | `recordDigest` of the document without its `signature` property. What an admission or generation signature covers. |
@@ -96,6 +96,11 @@ would turn it into U+FFFD, so two different titles would share one id, and
 reports it as `MALFORMED_STRING`. This holds for every kind, so any record
 that validates has a `recordDigest`.
 
+**Arrays.** Every index from 0 to `length - 1` is checked, so a hole in a
+sparse array (`new Array(1)`, `[, 'x']`) is `WRONG_TYPE` at its index, not
+skipped. `canonicalJson` refuses a hole rather than dropping it, so a holey
+array never digests like a shorter one.
+
 **Parsed input.** `validate` takes an already-parsed JSON value and never
 parses text. A string (JSON text or not), a `Buffer` or any other non-plain
 object is `WRONG_TYPE`. Callers parse with `parseJsonl` of #587
@@ -111,7 +116,9 @@ it, and pass each parsed value to `validate`.
   text: every string is an id, digest, revision, path, name, label, run id,
   repository, enum or time. Problem entries carry codes, not messages. A
   `[REDACTED:` in a free-text field that is not a whole marker is
-  `MALFORMED_REDACTION`.
+  `MALFORMED_REDACTION`. Each occurrence is judged where it stands in the
+  stored string, so `[REDAC[REDACTED:x]TED:y]` (one whole marker) is
+  accepted.
 - Every other string is structured. Any value containing `[REDACTED:` there is
   `REDACTED_STRUCTURED_FIELD`, whatever the field's pattern says, so a
   redacted id, digest or path is never matched or joined: the record is
@@ -157,7 +164,7 @@ no structural error, so a document gets either kind of error, not both.
 | `UNKNOWN_SCHEMA_VERSION` | envelope | `schema` is not this kind's v1 constant. |
 | `UNKNOWN_FIELD` | schema | An object has an undeclared property. The name is shown only if it is a plain identifier. |
 | `MISSING_FIELD` | schema | A required property is absent. |
-| `WRONG_TYPE` | schema | Wrong JSON type, or not a JSON value. |
+| `WRONG_TYPE` | schema | Wrong JSON type, or not a JSON value (including a hole in a sparse array). |
 | `INVALID_VALUE` | schema | A const, enum, pattern, length, range or size rule fails. |
 | `NON_FINITE_NUMBER` | schema | NaN or an infinity. JSON text `1e999` parses to Infinity. |
 | `MALFORMED_STRING` | schema | A string or property name has a lone UTF-16 surrogate. JSON text `"\ud800"` parses to one. A bad property name is reported at its object. |

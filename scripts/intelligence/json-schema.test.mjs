@@ -62,6 +62,18 @@ test('arrays: items, prefixItems, minItems, maxItems, uniqueItems', () => {
   assert.deepEqual(keywords({ type: 'array', prefixItems: [{ type: 'string' }], items: { type: 'integer' } }, ['a', 1, 'x']), ['/2:type']);
 });
 
+test('arrays: a hole in a sparse array is not a JSON value, at its index (regression: forEach skipped holes)', () => {
+  const list = { type: 'array', items: { type: 'integer' }, minItems: 1, maxItems: 3 };
+  const hole = new Array(1);
+  assert.deepEqual(validate(list, hole).errors, [{ path: '/0', keyword: 'type', message: 'is not a JSON value (a hole in a sparse array)' }]);
+  assert.deepEqual(keywords(list, [, 1]), ['/0:type']);
+  assert.deepEqual(keywords(list, [1, , 3]), ['/1:type']);
+  assert.deepEqual(keywords({ type: 'array', prefixItems: [{ type: 'string' }], items: false }, new Array(1)), ['/0:type']);
+  assert.deepEqual(keywords({ type: 'array', items: { type: 'integer' }, uniqueItems: true }, [, , 1]), ['/0:type', '/1:type']);
+  // An explicit undefined is reported the same way.
+  assert.deepEqual(keywords(list, [undefined]), ['/0:type']);
+});
+
 test('strings and numbers: pattern, lengths in code points, minimum, maximum', () => {
   const sha = { type: 'string', pattern: '^[0-9a-f]{40}$' };
   assert.deepEqual(keywords(sha, 'a'.repeat(40)), []);

@@ -64,7 +64,7 @@ const isCount = (v) => Number.isSafeInteger(v) && v >= 0;
 /** JSON text with object keys sorted at every depth; used for equality and for stable output. */
 export function canonicalJson(value, indent) {
   const sort = (v) => {
-    if (Array.isArray(v)) return v.map(sort);
+    if (Array.isArray(v)) return Array.from(v, sort); // Array.from visits holes (as undefined); map would keep them
     if (isPlainObject(v)) return Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort(v[k])]));
     return v;
   };
@@ -218,14 +218,21 @@ function visit(root, schema, value, path, errors) {
   }
   if (actual === 'array') {
     const prefix = schema.prefixItems ?? [];
-    value.forEach((item, i) => {
-      if (i < prefix.length) visit(root, prefix[i], item, `${path}/${i}`, errors);
+    // Every index, not forEach: a hole in a sparse array is not a JSON value and must be reported.
+    for (let i = 0; i < value.length; i++) {
+      const item = value[i];
+      if (!Object.hasOwn(value, i)) errors.push({ path: `${path}/${i}`, keyword: 'type', message: 'is not a JSON value (a hole in a sparse array)' });
+      else if (i < prefix.length) visit(root, prefix[i], item, `${path}/${i}`, errors);
       else if (schema.items === false) errors.push({ path: `${path}/${i}`, keyword: 'items', message: 'is beyond the last allowed item' });
       else if (schema.items) visit(root, schema.items, item, `${path}/${i}`, errors);
-    });
+    }
     if ('minItems' in schema && value.length < schema.minItems) fail('minItems', `must have at least ${schema.minItems} item(s), found ${value.length}`);
     if ('maxItems' in schema && value.length > schema.maxItems) fail('maxItems', `must have at most ${schema.maxItems} item(s), found ${value.length}`);
-    if (schema.uniqueItems === true && new Set(value.map((v) => canonicalJson(v))).size !== value.length) fail('uniqueItems', 'must not repeat an item');
+    if (schema.uniqueItems === true) {
+      // Holes are reported above; compare the items that are there.
+      const items = value.filter(() => true);
+      if (new Set(items.map((v) => canonicalJson(v))).size !== items.length) fail('uniqueItems', 'must not repeat an item');
+    }
   }
   if (actual === 'string') {
     const length = [...value].length;

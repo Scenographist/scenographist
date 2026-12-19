@@ -128,6 +128,8 @@ export const ADMISSION_TRANSITIONS = Object.freeze({
  */
 export const REDACTION_MARKER = /\[REDACTED:[a-z0-9-]{1,32}\]/;
 const REDACTION_START = '[REDACTED:';
+/** A "[REDACTED:" that does not start a whole marker. */
+const NOT_A_WHOLE_MARKER = /\[REDACTED:(?![a-z0-9-]{1,32}\])/;
 
 /**
  * The free-text fields of each kind: JSON pointers into the document, `*`
@@ -185,7 +187,8 @@ const cmpCodePoints = (a, b) => {
  * numbers are integers (every manifest) this is byte-identical to Python's
  * json.dumps(v, sort_keys=True, separators=(',', ':'), ensure_ascii=False).
  * Throws on a value that is not JSON (NaN, Infinity, undefined, a lone
- * surrogate, a non-plain object), so a digest is never taken of one.
+ * surrogate, a hole in a sparse array, a non-plain object), so a digest is
+ * never taken of one.
  */
 export function canonicalJson(value) {
   if (value === null || typeof value === 'boolean') return JSON.stringify(value);
@@ -197,7 +200,15 @@ export function canonicalJson(value) {
     if (!value.isWellFormed()) throw new TypeError('canonicalJson: lone surrogate in a string');
     return JSON.stringify(value);
   }
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (Array.isArray(value)) {
+    // map skips holes and join prints them as nothing, so [ , 1] would digest like [1]: refuse a hole.
+    const items = [];
+    for (let i = 0; i < value.length; i++) {
+      if (!Object.hasOwn(value, i)) throw new TypeError('canonicalJson: hole in a sparse array');
+      items.push(canonicalJson(value[i]));
+    }
+    return `[${items.join(',')}]`;
+  }
   if (isPlainObject(value)) {
     const keys = Object.keys(value).sort(cmpCodePoints);
     return `{${keys.map((k) => `${canonicalJson(k)}:${canonicalJson(value[k])}`).join(',')}}`;
@@ -248,9 +259,16 @@ export function kindOf(document) {
 // ---------------------------------------------------------------------------
 // Structural phase.
 
+/**
+ * [key, value] pairs of an array or plain object. An array yields every index
+ * 0..length-1, holes included (as undefined), so no walk skips one; the schema
+ * phase reports a hole as WRONG_TYPE.
+ */
+const children = (value) => (Array.isArray(value) ? Array.from(value, (v, i) => [String(i), v]) : Object.entries(value));
+
 function nonFinitePaths(value, path, depth, out) {
   if (typeof value === 'number' && !Number.isFinite(value)) out.push(path);
-  else if (depth < PRE_WALK_DEPTH && (Array.isArray(value) || isPlainObject(value))) for (const [k, v] of Object.entries(value)) nonFinitePaths(v, `${path}/${k}`, depth + 1, out);
+  else if (depth < PRE_WALK_DEPTH && (Array.isArray(value) || isPlainObject(value))) for (const [k, v] of children(value)) nonFinitePaths(v, `${path}/${k}`, depth + 1, out);
   return out;
 }
 
@@ -263,7 +281,7 @@ function malformedStringPaths(value, path, depth, out) {
   if (typeof value === 'string') {
     if (!value.isWellFormed()) out.push(path);
   } else if (depth < PRE_WALK_DEPTH && (Array.isArray(value) || isPlainObject(value))) {
-    for (const [k, v] of Object.entries(value)) {
+    for (const [k, v] of children(value)) {
       if (k.isWellFormed()) malformedStringPaths(v, `${path}/${k}`, depth + 1, out);
       else out.push(path);
     }
@@ -273,7 +291,7 @@ function malformedStringPaths(value, path, depth, out) {
 
 /**
  * Strings holding "[REDACTED:". `structured` gets the paths outside the free
- * text fields; `malformed` the free-text paths whose every "[REDACTED:" is
+ * text fields; `malformed` the free-text paths where some "[REDACTED:" is
  * not the start of a whole marker. The walk follows segments, not joined
  * pointers, so a property name with a "/" cannot pose as a free-text path;
  * `*` matches array indexes only.
@@ -286,9 +304,10 @@ function redactionPaths(kind, value) {
     if (typeof v === 'string') {
       if (!v.includes(REDACTION_START)) return;
       if (!isFree(segs)) return out.structured.push(path);
-      const whole = new RegExp(REDACTION_MARKER.source, 'g');
-      if (v.replace(whole, '').includes(REDACTION_START)) out.malformed.push(path);
-    } else if (segs.length < PRE_WALK_DEPTH && Array.isArray(v)) v.forEach((x, i) => walk(x, [...segs, { name: String(i), index: true }], `${path}/${i}`));
+      // Each occurrence is checked where it stands in the original string. Deleting
+      // whole markers first would splice "[REDAC" + "TED:y]" into a false one.
+      if (NOT_A_WHOLE_MARKER.test(v)) out.malformed.push(path);
+    } else if (segs.length < PRE_WALK_DEPTH && Array.isArray(v)) for (const [i, x] of children(v)) walk(x, [...segs, { name: i, index: true }], `${path}/${i}`);
     else if (segs.length < PRE_WALK_DEPTH && isPlainObject(v)) for (const [k, x] of Object.entries(v)) if (k.isWellFormed()) walk(x, [...segs, { name: k, index: false }], `${path}/${k}`);
   };
   walk(value, [], '');
