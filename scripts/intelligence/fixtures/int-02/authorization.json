@@ -3920,6 +3920,446 @@
         "allow": true,
         "rule": "R-08"
       }
+    },
+    {
+      "id": "A-135",
+      "threats": [
+        "T-08",
+        "T-12"
+      ],
+      "description": "The owner adds a public key row to the registry in person.",
+      "input": {
+        "identity": "owner",
+        "action": "write",
+        "resource": "public-key-registry",
+        "context": {
+          "actor": {
+            "interactive": true
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-19"
+      }
+    },
+    {
+      "id": "A-136",
+      "threats": [
+        "T-08",
+        "T-12"
+      ],
+      "description": "The owner revokes a key id in the registry in person.",
+      "input": {
+        "identity": "owner",
+        "action": "revoke",
+        "resource": "public-key-registry",
+        "context": {
+          "actor": {
+            "interactive": true
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-19"
+      }
+    },
+    {
+      "id": "A-137",
+      "threats": [
+        "T-08",
+        "T-12"
+      ],
+      "description": "The owner's registry write from a non-interactive session is refused.",
+      "input": {
+        "identity": "owner",
+        "action": "write",
+        "resource": "public-key-registry",
+        "context": {
+          "actor": {
+            "interactive": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-19",
+        "condition": "human-interactive"
+      }
+    },
+    {
+      "id": "A-138",
+      "threats": [
+        "T-08",
+        "T-12"
+      ],
+      "description": "The collector adds a public key to the public key registry; only the owner may.",
+      "input": {
+        "identity": "collector",
+        "action": "write",
+        "resource": "public-key-registry",
+        "context": {
+          "actor": {
+            "interactive": true
+          },
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-139",
+      "threats": [
+        "T-08",
+        "T-12"
+      ],
+      "description": "The collector revokes a key in the public key registry; only the owner may.",
+      "input": {
+        "identity": "collector",
+        "action": "revoke",
+        "resource": "public-key-registry",
+        "context": {
+          "actor": {
+            "interactive": true
+          },
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-140",
+      "threats": [
+        "T-08",
+        "T-12"
+      ],
+      "description": "The reviewer adds a public key to the public key registry; only the owner may.",
+      "input": {
+        "identity": "reviewer",
+        "action": "write",
+        "resource": "public-key-registry",
+        "context": {
+          "actor": {
+            "interactive": true
+          },
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-141",
+      "threats": [
+        "T-08",
+        "T-12"
+      ],
+      "description": "The reviewer revokes a key in the public key registry; only the owner may.",
+      "input": {
+        "identity": "reviewer",
+        "action": "revoke",
+        "resource": "public-key-registry",
+        "context": {
+          "actor": {
+            "interactive": true
+          },
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-142",
+      "threats": [
+        "T-08",
+        "T-12"
+      ],
+      "description": "The local-agent adds a public key to the public key registry; only the owner may.",
+      "input": {
+        "identity": "local-agent",
+        "action": "write",
+        "resource": "public-key-registry",
+        "context": {
+          "actor": {
+            "interactive": true
+          },
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-143",
+      "threats": [
+        "T-08",
+        "T-12"
+      ],
+      "description": "The local-agent revokes a key in the public key registry; only the owner may.",
+      "input": {
+        "identity": "local-agent",
+        "action": "revoke",
+        "resource": "public-key-registry",
+        "context": {
+          "actor": {
+            "interactive": true
+          },
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-144",
+      "threats": [
+        "T-08",
+        "T-12"
+      ],
+      "description": "The producer adds a public key to the public key registry; only the owner may.",
+      "input": {
+        "identity": "producer",
+        "action": "write",
+        "resource": "public-key-registry",
+        "context": {
+          "actor": {
+            "interactive": true
+          },
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-145",
+      "threats": [
+        "T-08",
+        "T-12"
+      ],
+      "description": "The producer revokes a key in the public key registry; only the owner may.",
+      "input": {
+        "identity": "producer",
+        "action": "revoke",
+        "resource": "public-key-registry",
+        "context": {
+          "actor": {
+            "interactive": true
+          },
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-146",
+      "threats": [
+        "T-08",
+        "T-11"
+      ],
+      "description": "The reviewer posts a kill-switch request while the switch is engaged: engaging is always safe.",
+      "input": {
+        "identity": "reviewer",
+        "action": "post",
+        "resource": "ingestion-endpoint",
+        "context": {
+          "kind": "kill-switch",
+          "killSwitch": {
+            "engaged": true
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-09"
+      }
+    },
+    {
+      "id": "A-147",
+      "threats": [
+        "T-08",
+        "T-11"
+      ],
+      "description": "The reviewer posts a kill-switch request while the switch state is unknown.",
+      "input": {
+        "identity": "reviewer",
+        "action": "post",
+        "resource": "ingestion-endpoint",
+        "context": {
+          "kind": "kill-switch"
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-09"
+      }
+    },
+    {
+      "id": "A-148",
+      "threats": [
+        "T-11"
+      ],
+      "description": "The reviewer posts an admission while the switch is engaged; only the kill-switch kind is exempt.",
+      "input": {
+        "identity": "reviewer",
+        "action": "post",
+        "resource": "ingestion-endpoint",
+        "context": {
+          "kind": "admission",
+          "killSwitch": {
+            "engaged": true
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-05",
+        "when": "kill-switch-not-released"
+      }
+    },
+    {
+      "id": "A-149",
+      "threats": [
+        "T-08",
+        "T-11"
+      ],
+      "description": "The collector posts a kill-switch request; the kind is the reviewer's only.",
+      "input": {
+        "identity": "collector",
+        "action": "post",
+        "resource": "ingestion-endpoint",
+        "context": {
+          "kind": "kill-switch",
+          "killSwitch": {
+            "engaged": true
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "applied"
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-04",
+        "condition": "kind-in-scope"
+      }
+    },
+    {
+      "id": "A-150",
+      "threats": [
+        "T-08",
+        "T-11"
+      ],
+      "description": "The local agent posts a kill-switch request; it is not an ingestion writer.",
+      "input": {
+        "identity": "local-agent",
+        "action": "post",
+        "resource": "ingestion-endpoint",
+        "context": {
+          "kind": "kill-switch",
+          "killSwitch": {
+            "engaged": true
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-151",
+      "threats": [
+        "T-10",
+        "T-11"
+      ],
+      "description": "The local agent claims kind kill-switch to consume GPU while the switch is engaged; the exemption is for the kill-switch post only.",
+      "input": {
+        "identity": "local-agent",
+        "action": "consume",
+        "resource": "gpu-budget",
+        "context": {
+          "kind": "kill-switch",
+          "killSwitch": {
+            "engaged": true
+          },
+          "gpu": {
+            "requestedSeconds": 10,
+            "usedSeconds": 0
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-05",
+        "when": "kill-switch-not-released"
+      }
+    },
+    {
+      "id": "A-152",
+      "threats": [
+        "T-11"
+      ],
+      "description": "The reviewer signs a generation while the switch is engaged, with kind kill-switch in the context; still stopped.",
+      "input": {
+        "identity": "reviewer",
+        "action": "sign",
+        "resource": "generation",
+        "context": {
+          "kind": "kill-switch",
+          "killSwitch": {
+            "engaged": true
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-05",
+        "when": "kill-switch-not-released"
+      }
     }
   ]
 }

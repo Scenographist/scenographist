@@ -23,6 +23,7 @@ these records; they code against this document, the schema files and
 | `repair` | `repair.v1.schema.json` | `sceno.intelligence.repair/v1` | #605 |
 | `admission` | `admission.v1.schema.json` | `sceno.intelligence.admission/v1` | #615 |
 | `generation` | `generation.v1.schema.json` | `sceno.intelligence.generation/v1` | #604 |
+| `kill-switch` | `kill-switch.v1.schema.json` | `sceno.intelligence.kill-switch/v1` | #615 (sent), #599 (handled) |
 
 The kinds are the ingestion kinds of the authority matrix. The issue calls the
 test-events kind "event": one `test-events` document holds the events of one
@@ -76,7 +77,10 @@ never renamed or given another meaning.
 ## Common rules
 
 **Envelope.** Every record has `schema` (the constant of its kind and version),
-`repository` (`owner/name`) and `testedSha` (40 lowercase hex). All records
+`repository` (`owner/name`) and `testedSha` (40 lowercase hex). The one
+exception is the control kind `kill-switch` (`CONTROL_KINDS`): a request to
+engage the kill switch is about no revision, so it has `schema` and no
+`repository`, `testedSha` or `run`. All records
 except the manifest have `run`: `{ id: "<digits>", attempt: >= 1, job }` for a
 CI run, `null` for a local run. The manifest binds its run in `workflow`
 instead. `admission` and `generation` are written by the reviewer on a trusted
@@ -439,6 +443,23 @@ One approved, signed set of admitted knowledge. Written by #604.
 
 `validate('generation', doc, { predecessor })` also checks that the given
 predecessor's `recordDigest`, number, epoch and repository match.
+
+## kill-switch/v1
+
+The body of the reviewer's signed request `POST /v1/batches/kill-switch`
+(authority rule R-11, [authority.md](authority.md#the-kill-switch-request)).
+Sent by the reviewer (#615), handled by the ingestion Worker (#599). It only
+engages; no record of any kind releases the switch. No free text.
+
+| Field | Type | Rule |
+|---|---|---|
+| `action` | `"engage"` | The only value. |
+| `reasonCode` | enum | `suspected-key-compromise`, `unexpected-traffic`, `unexpected-cost`, `bad-evidence`, `operator-request`. |
+| `requestedAt` | UTC time | A real calendar time. |
+| `requester` | `{ role, principal }` | `role` must be `reviewer` (otherwise `ROLE_NOT_PERMITTED`); `principal` is the reviewer's key id. |
+
+The request is authenticated by its `sceno-ed25519-v1` signature, not by a
+signature inside the record, so it has no `signature` field.
 
 ## Signatures
 

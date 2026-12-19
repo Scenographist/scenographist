@@ -2,7 +2,8 @@
 #
 # Local description of the separate intelligence stack in
 # docs/intelligence/resource-plan.json. It provisions nothing and cannot deploy:
-#   - account_id and database_id are REPLACE_WITH_... placeholders, not ids;
+#   - account_id, database_id and the owner alert's destination_address are
+#     REPLACE_WITH_... placeholders, not ids or addresses;
 #   - main names intelligence-worker/src/index.ts, which does not exist yet (#599);
 #   - workers_dev and preview_urls are false and there are no routes.
 # Wrangler reads only wrangler.toml, wrangler.json or wrangler.jsonc by default,
@@ -43,9 +44,23 @@ bucket_name = "sceno-intel-quarantine"
 binding = "INTEL_QUEUE"
 queue = "sceno-intel-processing"
 
+# Metrics only: the daily cron reads INTEL_DLQ_METRICS.metrics() (depth and
+# oldest message age). No code calls send or sendBatch on it (#601 tests this);
+# messages reach the dead-letter queue only through dead_letter_queue below.
+# Its 14-day message retention is set when the queue is created, not here.
+[[queues.producers]]
+binding = "INTEL_DLQ_METRICS"
+queue = "sceno-intel-processing-dlq"
+
 [[queues.consumers]]
 queue = "sceno-intel-processing"
 max_batch_size = 10
 max_batch_timeout = 5
 max_retries = 3
 dead_letter_queue = "sceno-intel-processing-dlq"
+
+# Owner alert: sends only to the one destination address the owner verifies at
+# provisioning. The address never enters the repository.
+[[send_email]]
+name = "INTEL_OWNER_ALERT"
+destination_address = "REPLACE_WITH_OWNER_ALERT_ADDRESS"

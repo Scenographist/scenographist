@@ -56,6 +56,16 @@ export const MAX_PLACEHOLDER_HEX_TOTAL = 8;
 /** The most decimal digits a placeholder may contain. */
 export const MAX_PLACEHOLDER_DIGITS = 4;
 export const KILL_SWITCH_MUST_DISABLE = ['ingestion-endpoint', 'queue-consumer', 'cron-triggers', 'gpu-consumption'];
+/** The ingestion kind of the reviewer's signed, engage-only kill switch request. */
+export const KILL_SWITCH_KIND = 'kill-switch';
+/** The authority resource of the public key registry, and the longest the Worker may cache it. */
+export const KEY_REGISTRY_RESOURCE = 'public-key-registry';
+export const MAX_KEY_CACHE_SECONDS = 60;
+/** Cloudflare Queues keeps a message at most 14 days (4 by default). */
+export const MAX_DLQ_RETENTION_DAYS = 14;
+/** The only value the owner alert's destination address may have in the repository. */
+export const OWNER_ALERT_PLACEHOLDER = 'REPLACE_WITH_OWNER_ALERT_ADDRESS';
+export const OWNER_ALERT_USES = ['dlq-near-expiry', 'kill-switch-engaged'];
 
 /** Every finding checkPlan can return. */
 export const FINDING_CODES = [
@@ -65,6 +75,9 @@ export const FINDING_CODES = [
   'duplicate-resource-id', 'duplicate-binding',
   'authority-resource-mismatch',
   'queue-without-dlq', 'unbounded-retries',
+  'key-registry-missing', 'key-registry-database-unknown', 'key-registry-writer-not-owner', 'key-registry-cache-unbounded',
+  'dlq-retention-invalid', 'dlq-metrics-binding-invalid', 'dlq-unmonitored',
+  'owner-alert-invalid',
   'secret-value-present', 'unknown-identity', 'secret-holder-not-permitted',
   'access-public', 'access-identity-not-permitted', 'access-owner-path-missing', 'worker-public-url', 'bucket-public',
   'cron-missing', 'cron-unbounded', 'cron-ignores-kill-switch',
@@ -454,6 +467,7 @@ export function planResources(plan) {
   list(plan.buckets).forEach((b, i) => add(b, 'r2', `/buckets/${i}`));
   list(plan.queues).forEach((q, i) => add(q, 'queue', `/queues/${i}`));
   list(plan.deadLetterQueues).forEach((q, i) => add(q, 'dlq', `/deadLetterQueues/${i}`));
+  add(plan.ownerAlert, 'email', '/ownerAlert');
   if (isObject(plan.access)) out.push({ id: str(plan.access.id), kind: 'access', name: str(plan.access.application?.name), path: '/access' });
   return out;
 }
@@ -513,7 +527,8 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
   list(plan.databases).forEach((d, i) => { addNamed(d?.name, `/databases/${i}/name`, 'resource'); addNamed(d?.binding, `/databases/${i}/binding`, 'binding'); });
   list(plan.buckets).forEach((b, i) => { addNamed(b?.name, `/buckets/${i}/name`, 'resource'); addNamed(b?.binding, `/buckets/${i}/binding`, 'binding'); });
   list(plan.queues).forEach((q, i) => { addNamed(q?.name, `/queues/${i}/name`, 'resource'); addNamed(q?.binding, `/queues/${i}/binding`, 'binding'); });
-  list(plan.deadLetterQueues).forEach((q, i) => addNamed(q?.name, `/deadLetterQueues/${i}/name`, 'resource'));
+  list(plan.deadLetterQueues).forEach((q, i) => { addNamed(q?.name, `/deadLetterQueues/${i}/name`, 'resource'); addNamed(q?.metricsBinding?.binding, `/deadLetterQueues/${i}/metricsBinding/binding`, 'binding'); });
+  if (isObject(plan.ownerAlert)) addNamed(plan.ownerAlert.binding, '/ownerAlert/binding', 'binding');
   if (isObject(plan.access)) {
     addNamed(plan.access.application?.name, '/access/application/name', 'resource');
     list(plan.access.policies).forEach((p, i) => addNamed(p?.name, `/access/policies/${i}/name`, 'resource'));
@@ -564,7 +579,7 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
 
   // --- Authority resources.
   for (const r of resources) {
-    if (r.kind === 'access') continue;
+    if (r.kind === 'access' || r.kind === 'email') continue;
     const entry = r.kind === 'worker' ? plan.worker : getPath(plan, r.path);
     const declared = entry?.authorityResource;
     if (!EXPECTED_AUTHORITY[r.kind].includes(declared) || !matrixResources.has(declared))
@@ -587,6 +602,70 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
     const retries = q?.maxRetries;
     if (!Number.isInteger(retries) || retries < 0 || retries > MAX_RETRIES) f('unbounded-retries', `/queues/${i}/maxRetries`, `retries must be an integer from 0 to ${MAX_RETRIES}, found ${JSON.stringify(retries)}`);
   });
+
+  // --- Dead-letter retention, the metrics-only binding and the daily status (#601).
+  const d1Ids = new Set(list(plan.databases).map((d) => d?.id).filter((id) => typeof id === 'string'));
+  const cronExpressions = new Set(list(plan.crons).map((c) => c?.expression));
+  const queueBindings = new Set(list(plan.queues).map((q) => q?.binding));
+  const queueNames = new Set(list(plan.queues).map((q) => q?.name));
+  const alertId = isObject(plan.ownerAlert) ? plan.ownerAlert.id : undefined;
+  list(plan.deadLetterQueues).forEach((q, i) => {
+    const path = `/deadLetterQueues/${i}`;
+    const days = q?.messageRetentionDays;
+    const retentionOk = Number.isInteger(days) && days >= 1 && days <= MAX_DLQ_RETENTION_DAYS;
+    if (!retentionOk) f('dlq-retention-invalid', `${path}/messageRetentionDays`, `retention is a whole number of days from 1 to ${MAX_DLQ_RETENTION_DAYS} (the Queues maximum), found ${JSON.stringify(days)}`);
+    const mb = q?.metricsBinding;
+    if (!isObject(mb)) f('dlq-metrics-binding-invalid', `${path}/metricsBinding`, 'a dead-letter queue with no consumer needs a metrics-only producer binding, or its depth cannot be read');
+    else {
+      if (mb.use !== 'metrics-only') f('dlq-metrics-binding-invalid', `${path}/metricsBinding/use`, `the dead-letter binding is used for metrics() only, found ${JSON.stringify(mb.use)}`);
+      if (mb.sendCalls !== 'forbidden') f('dlq-metrics-binding-invalid', `${path}/metricsBinding/sendCalls`, 'no code sends to the dead-letter queue; send and sendBatch are forbidden on its binding');
+      if (queueBindings.has(mb.binding)) f('dlq-metrics-binding-invalid', `${path}/metricsBinding/binding`, `${JSON.stringify(mb.binding)} is a queue producer binding a writer sends with; the metrics binding is separate`);
+    }
+    if (queueNames.has(q?.name)) f('dlq-metrics-binding-invalid', `${path}/name`, `${JSON.stringify(q?.name)} is also declared as a queue, so a writer would hold a producer that sends to the dead-letter queue`);
+    const mon = q?.monitoring;
+    if (!isObject(mon)) return f('dlq-unmonitored', `${path}/monitoring`, 'nothing records the depth and oldest-message age of the dead-letter queue, so messages would expire unseen');
+    if (!cronExpressions.has(mon.cron)) f('dlq-unmonitored', `${path}/monitoring/cron`, `${JSON.stringify(mon.cron)} is not a cron of the plan`);
+    if (!d1Ids.has(mon.database)) f('dlq-unmonitored', `${path}/monitoring/database`, `${JSON.stringify(mon.database)} is not a D1 database of the plan`);
+    for (const need of ['backlog-count', 'oldest-message-age-seconds']) if (!list(mon.records).includes(need)) f('dlq-unmonitored', `${path}/monitoring/records`, `the status row records ${need}`);
+    const warn = mon.expiryWarningDays;
+    if (!Number.isInteger(warn) || warn < 1 || (retentionOk && warn >= days)) f('dlq-unmonitored', `${path}/monitoring/expiryWarningDays`, `the expiry warning is a whole number of days from 1 to below the retention (${JSON.stringify(days)}), found ${JSON.stringify(warn)}`);
+    if (alertId === undefined || mon.alert !== alertId) f('dlq-unmonitored', `${path}/monitoring/alert`, `the expiry warning goes to the owner alert ${JSON.stringify(alertId ?? null)}, found ${JSON.stringify(mon.alert)}`);
+  });
+
+  // --- The owner alert: one verified destination, codes and counts only, the address never in the repository.
+  const alert = plan.ownerAlert;
+  if (!isObject(alert)) f('owner-alert-invalid', '/ownerAlert', 'the plan declares no owner alert, so a dead-letter message near expiry or a reviewer engaging the kill switch would reach nobody');
+  else {
+    if (alert.destinationAddress !== OWNER_ALERT_PLACEHOLDER)
+      f('placeholder-real-looking', '/ownerAlert/destinationAddress', `the destination address stays ${JSON.stringify(OWNER_ALERT_PLACEHOLDER)} in the repository${typeof alert.destinationAddress === 'string' && alert.destinationAddress.includes('@') ? '; found what looks like an email address' : ''}`);
+    if (alert.recipients !== 'destination-address-only') f('owner-alert-invalid', '/ownerAlert/recipients', 'the binding sends to its one destination address only');
+    if (alert.content !== 'codes-and-counts') f('owner-alert-invalid', '/ownerAlert/content', `alerts carry codes and counts only, found ${JSON.stringify(alert.content)}`);
+    const missing = OWNER_ALERT_USES.filter((u) => !list(alert.uses).includes(u));
+    if (missing.length) f('owner-alert-invalid', '/ownerAlert/uses', `the owner alert is not used for ${missing.join(', ')}`);
+    if (alert.dlqAlertMaxPerDay !== 1) f('owner-alert-invalid', '/ownerAlert/dlqAlertMaxPerDay', `the dead-letter warning is sent at most once a day, found ${JSON.stringify(alert.dlqAlertMaxPerDay)}`);
+  }
+
+  // --- The public key registry (#599): a D1 table, written by the owner only, cached briefly.
+  const reg = plan.publicKeyRegistry;
+  if (!isObject(reg)) f('key-registry-missing', '/publicKeyRegistry', 'the plan does not say where the ingestion public keys live, or who may change them');
+  else {
+    if (!d1Ids.has(reg.database)) f('key-registry-database-unknown', '/publicKeyRegistry/database', `${JSON.stringify(reg.database)} is not a D1 database of the plan`);
+    if (reg.authorityResource !== KEY_REGISTRY_RESOURCE || !matrixResources.has(reg.authorityResource))
+      f('authority-resource-mismatch', '/publicKeyRegistry/authorityResource', `the registry maps to ${KEY_REGISTRY_RESOURCE} of the authority matrix, found ${JSON.stringify(reg.authorityResource)}`);
+    const writers = list(reg.writers);
+    if (writers.length !== 1 || writers[0] !== 'owner') f('key-registry-writer-not-owner', '/publicKeyRegistry/writers', `only the owner writes the registry, found ${JSON.stringify(reg.writers)}`);
+    writers.forEach((id, i) => {
+      if (knownIdentity(id, `/publicKeyRegistry/writers/${i}`) && (id !== 'owner' || identities.get(id).kind !== 'human')) f('key-registry-writer-not-owner', `/publicKeyRegistry/writers/${i}`, `${id} may not write the registry; no machine identity can`);
+    });
+    for (const action of ['write', 'revoke']) {
+      const holders = [...ruleHolders(action, KEY_REGISTRY_RESOURCE)].sort();
+      if (canonicalJson(holders) !== canonicalJson(['owner'])) f('key-registry-writer-not-owner', '/publicKeyRegistry/writers', `the authority matrix grants ${action} on ${KEY_REGISTRY_RESOURCE} to ${JSON.stringify(holders)}; it must be the owner alone`);
+    }
+    const ttl = reg.maxCacheSeconds;
+    const matrixTtl = matrix?.ingestion?.authentication?.keyManagement?.maxRegistryCacheSeconds;
+    const bound = Number.isInteger(matrixTtl) ? Math.min(matrixTtl, MAX_KEY_CACHE_SECONDS) : MAX_KEY_CACHE_SECONDS;
+    if (!Number.isInteger(ttl) || ttl < 1 || ttl > bound) f('key-registry-cache-unbounded', '/publicKeyRegistry/maxCacheSeconds', `the registry is cached for a whole number of seconds from 1 to ${bound}, so a revoked key is refused within that, found ${JSON.stringify(ttl)}`);
+  }
 
   // --- Secrets: names only, held by a permitted identity.
   list(plan.secrets).forEach((s, i) => {
@@ -691,6 +770,14 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
     if (missing.length) f('kill-switch-incomplete', '/killSwitch/disables', `the kill switch does not stop ${missing.join(', ')}`);
     if (ks.initialState !== 'engaged') f('kill-switch-initially-released', '/killSwitch/initialState', 'the stack starts with the kill switch engaged; the owner releases it');
     const engagers = ruleHolders('engage', 'kill-switch');
+    // A machine that engages needs a signed route: the engage-only ingestion kind, in its writer scope.
+    const engageKind = ks.engageRequestKind;
+    for (const id of list(ks.engage)) {
+      if (identities.get(id)?.kind !== 'machine') continue;
+      const writer = list(matrix?.ingestion?.writers).find((w) => w.identity === id);
+      if (engageKind !== KILL_SWITCH_KIND || !list(matrix?.ingestion?.kinds).includes(engageKind) || !list(writer?.kinds).includes(engageKind))
+        f('kill-switch-engage-not-authorized', '/killSwitch/engageRequestKind', `${id} engages with a signed ${KILL_SWITCH_KIND} request, but ${JSON.stringify(engageKind)} is not an ingestion kind it may post`);
+    }
     if (list(ks.engage).length === 0) f('kill-switch-engage-not-authorized', '/killSwitch/engage', 'nobody can engage the kill switch');
     list(ks.engage).forEach((id, i) => {
       if (knownIdentity(id, `/killSwitch/engage/${i}`) && !engagers.has(id)) f('kill-switch-engage-not-authorized', `/killSwitch/engage/${i}`, `the authority matrix grants ${id} no engage on kill-switch`);
@@ -755,7 +842,7 @@ function finish(findings, costs) {
 }
 
 /** Keys of the example file compared with the plan, and keys it may carry besides. */
-const COMPARED_KEYS = new Set(['name', 'main', 'account_id', 'workers_dev', 'preview_urls', 'binding', 'database_name', 'database_id', 'bucket_name', 'queue', 'max_batch_size', 'max_batch_timeout', 'max_retries', 'dead_letter_queue', 'crons']);
+const COMPARED_KEYS = new Set(['name', 'main', 'account_id', 'workers_dev', 'preview_urls', 'binding', 'database_name', 'database_id', 'bucket_name', 'queue', 'max_batch_size', 'max_batch_timeout', 'max_retries', 'dead_letter_queue', 'crons', 'destination_address']);
 const EXTRA_KEYS = new Set(['compatibility_date', 'compatibility_flags', 'migrations_dir', 'routes']);
 
 /** One table entry as text: its table and its compared keys, sorted, so a key is matched only inside the table it belongs to. */
@@ -767,7 +854,9 @@ function entryText(table, pairs) {
 /**
  * The table entries the example file must hold for this plan, as sorted text:
  * the top level, [triggers], and one [[d1_databases]], [[r2_buckets]],
- * [[queues.producers]] and [[queues.consumers]] entry per plan resource.
+ * [[queues.producers]] and [[queues.consumers]] entry per plan resource, a
+ * [[queues.producers]] entry per dead-letter metrics binding and a
+ * [[send_email]] entry for the owner alert.
  */
 export function expectedExamplePairs(plan) {
   const out = [];
@@ -783,6 +872,8 @@ export function expectedExamplePairs(plan) {
     entry('queues.producers', [['binding', q?.binding], ['queue', q?.name]]);
     entry('queues.consumers', [['queue', q?.name], ['max_batch_size', q?.maxBatchSize], ['max_batch_timeout', q?.maxBatchTimeoutSeconds], ['max_retries', q?.maxRetries], ['dead_letter_queue', q?.deadLetterQueue]]);
   }
+  for (const q of list(plan.deadLetterQueues)) if (isObject(q?.metricsBinding)) entry('queues.producers', [['binding', q.metricsBinding.binding], ['queue', q?.name]]);
+  if (isObject(plan.ownerAlert)) entry('send_email', [['name', plan.ownerAlert.binding], ['destination_address', plan.ownerAlert.destinationAddress]]);
   return out.sort();
 }
 
@@ -804,6 +895,7 @@ function checkExample(plan, source, f) {
       if (COMPARED_KEYS.has(key)) {
         compared.push([key, key === 'crons' && Array.isArray(value) ? [...value].sort() : value]);
         if ((key === 'account_id' || key === 'database_id') && typeof value === 'string' && !isSafePlaceholder(value)) f('placeholder-real-looking', where, `${key} ${JSON.stringify(value)} ${placeholderProblem(value)}`);
+        if (key === 'destination_address' && value !== OWNER_ALERT_PLACEHOLDER) f('placeholder-real-looking', where, `destination_address stays ${JSON.stringify(OWNER_ALERT_PLACEHOLDER)}; the owner's address never enters the repository`);
       } else if (EXTRA_KEYS.has(key)) {
         if (key === 'routes' && !(Array.isArray(value) && value.length === 0)) f('example-config-drift', where, 'the example declares routes; it has none');
       } else f('example-config-drift', where, `the example sets ${key}, which the plan does not describe`);

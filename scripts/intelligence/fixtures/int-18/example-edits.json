@@ -119,6 +119,43 @@
       ],
       "find": "routes = []\n\n[triggers]\ncrons = [\"23 3 * * *\", \"41 4 * * 0\"]",
       "with": "routes = []\ncrons = [\"23 3 * * *\", \"41 4 * * 0\"]"
+    },
+    {
+      "id": "E-14",
+      "description": "The owner's real-looking alert address is written into the example.",
+      "expect": [
+        "example-config-drift",
+        "placeholder-real-looking"
+      ],
+      "find": "destination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"",
+      "with": "destination_address = \"owner@example.com\""
+    },
+    {
+      "id": "E-15",
+      "description": "The dead-letter metrics binding is missing from the example.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "[[queues.producers]]\nbinding = \"INTEL_DLQ_METRICS\"\nqueue = \"sceno-intel-processing-dlq\"\n",
+      "with": ""
+    },
+    {
+      "id": "E-16",
+      "description": "The metrics binding points at the processing queue, so it could send work.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "binding = \"INTEL_DLQ_METRICS\"\nqueue = \"sceno-intel-processing-dlq\"",
+      "with": "binding = \"INTEL_DLQ_METRICS\"\nqueue = \"sceno-intel-processing\""
+    },
+    {
+      "id": "E-17",
+      "description": "A second send_email binding with no destination restriction.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"",
+      "with": "[[send_email]]\nname = \"INTEL_ANY_RECIPIENT\"\n\n[[send_email]]\nname = \"INTEL_OWNER_ALERT\""
     }
   ]
 }

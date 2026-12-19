@@ -26,7 +26,7 @@
       "id": "reviewer",
       "kind": "machine",
       "trust": "decision",
-      "credentialClass": "One Ed25519 ingestion signing key scoped to admission and generation records, separate from the collector key; read access to quarantined evidence. No GitHub write token.",
+      "credentialClass": "One Ed25519 ingestion signing key scoped to admission and generation records and the engage-only kill-switch request, separate from the collector key; read access to quarantined evidence. No GitHub write token.",
       "runsOn": "Trusted local machine, under an operating system account separate from the collector (#615).",
       "description": "Independent admission authority. Reads quarantined evidence, decides admission and signs admission decisions and generations. Never produces the evidence it judges."
     },
@@ -70,7 +70,8 @@
     { "id": "spending", "class": "control", "description": "Any paid service, plan change or purchase." },
     { "id": "authority-matrix", "class": "control", "description": "This file." },
     { "id": "external-network", "class": "external", "description": "Any network destination outside the components above." },
-    { "id": "unredacted-input", "class": "transient", "description": "Collected bytes before the redaction step of #587 has run. Held only in the collector's memory; never written to quarantine, a store, a queue, R2, D1 or the network, by anyone." }
+    { "id": "unredacted-input", "class": "transient", "description": "Collected bytes before the redaction step of #587 has run. Held only in the collector's memory; never written to quarantine, a store, a queue, R2, D1 or the network, by anyone." },
+    { "id": "public-key-registry", "class": "control", "description": "The public halves of the ingestion signing keys: D1 table ingestion_public_keys in sceno-intel-metadata (#598, #599). Only the owner adds or revokes key rows, after an interactive sign-in; the ingestion service reads it and caches it per isolate for at most maxRegistryCacheSeconds." }
   ],
   "actions": [
     { "id": "read", "class": "read", "description": "Read content or metadata." },
@@ -111,23 +112,24 @@
     { "id": "R-06", "identity": "collector", "actions": ["install"], "resources": ["local-install"], "conditions": ["item-approved", "item-not-revoked", "reviewer-signed"], "threats": ["T-13", "T-02"], "rationale": "Local sync installs only approved, unrevoked, reviewer-signed generations." },
     { "id": "R-07", "identity": "reviewer", "actions": ["read"], "resources": ["quarantine", "metadata-store", "object-store"], "conditions": [], "threats": ["T-07"], "rationale": "The reviewer reads evidence to judge it." },
     { "id": "R-08", "identity": "reviewer", "actions": ["sign"], "resources": ["admission-decision", "generation"], "conditions": ["not-producer-of-item", "receipt-bound"], "threats": ["T-06", "T-07"], "rationale": "The reviewer signs decisions about items it did not produce, bound to the item digest." },
-    { "id": "R-09", "identity": "reviewer", "actions": ["post"], "resources": ["ingestion-endpoint"], "conditions": ["kind-in-scope"], "threats": ["T-08"], "rationale": "The reviewer posts admission and generation records only." },
+    { "id": "R-09", "identity": "reviewer", "actions": ["post"], "resources": ["ingestion-endpoint"], "conditions": ["kind-in-scope"], "threats": ["T-08"], "rationale": "The reviewer posts admission and generation records, and the engage-only kill-switch request, only." },
     { "id": "R-10", "identity": "reviewer", "actions": ["revoke"], "resources": ["admission-decision", "generation"], "conditions": [], "threats": ["T-13"], "rationale": "The reviewer can withdraw its own decisions." },
-    { "id": "R-11", "identity": "reviewer", "actions": ["engage"], "resources": ["kill-switch"], "conditions": [], "threats": ["T-11"], "rationale": "Stopping is always safe; the reviewer may stop processing." },
+    { "id": "R-11", "identity": "reviewer", "actions": ["engage"], "resources": ["kill-switch"], "conditions": [], "threats": ["T-11"], "rationale": "Stopping is always safe; the reviewer may stop processing, with a signed kill-switch request (POST /v1/batches/kill-switch). It can never release." },
     { "id": "R-12", "identity": "local-agent", "actions": ["read"], "resources": ["generation", "local-install"], "conditions": ["item-approved", "item-not-revoked", "reviewer-signed"], "threats": ["T-13", "T-04"], "rationale": "The local agent reads approved, unrevoked, reviewer-signed generations and nothing else." },
     { "id": "R-13", "identity": "local-agent", "actions": ["consume"], "resources": ["gpu-budget"], "conditions": ["within-gpu-budget", "kill-switch-released"], "threats": ["T-10", "T-11"], "rationale": "GPU use stays inside the declared budget and stops when the kill switch is engaged." },
     { "id": "R-14", "identity": "owner", "actions": ["approve"], "resources": ["provisioning", "spending", "dlq"], "conditions": ["human-interactive"], "threats": ["T-12"], "rationale": "Provisioning, spending and dead-letter replay need the owner." },
     { "id": "R-15", "identity": "owner", "actions": ["engage", "release"], "resources": ["kill-switch"], "conditions": ["human-interactive"], "threats": ["T-11", "T-12"], "rationale": "Only the owner releases the kill switch." },
     { "id": "R-16", "identity": "owner", "actions": ["change"], "resources": ["authority-matrix"], "conditions": ["human-interactive"], "threats": ["T-12"], "rationale": "Only the owner changes this matrix, by an approved pull request." },
     { "id": "R-17", "identity": "owner", "actions": ["revoke"], "resources": ["admission-decision", "generation"], "conditions": ["human-interactive"], "threats": ["T-13"], "rationale": "The owner can withdraw any decision." },
-    { "id": "R-18", "identity": "collector", "actions": ["read"], "resources": ["unredacted-input"], "conditions": ["in-memory-before-redaction"], "threats": ["T-16"], "rationale": "The collector alone reads unredacted input, in memory only, so that the redaction step of #587 can run on it. No identity holds any other action on unredacted input." }
+    { "id": "R-18", "identity": "collector", "actions": ["read"], "resources": ["unredacted-input"], "conditions": ["in-memory-before-redaction"], "threats": ["T-16"], "rationale": "The collector alone reads unredacted input, in memory only, so that the redaction step of #587 can run on it. No identity holds any other action on unredacted input." },
+    { "id": "R-19", "identity": "owner", "actions": ["write", "revoke"], "resources": ["public-key-registry"], "conditions": ["human-interactive"], "threats": ["T-08", "T-12"], "rationale": "Only the owner adds or revokes ingestion public keys, in person. No machine identity can register a key for itself or revive a revoked one." }
   ],
   "prohibitions": [
     { "id": "P-01", "when": "item-tagged-customer-data", "identities": ["producer", "collector", "reviewer", "local-agent", "owner"], "actions": ["read", "upload", "write", "post", "sign", "approve", "revoke", "install", "execute", "consume", "engage", "release", "change", "egress"], "threats": ["T-09"], "rationale": "An item tagged customer-data is refused to every identity, whatever the rule." },
     { "id": "P-02", "when": "instruction-from-content", "identities": ["producer", "collector", "reviewer", "local-agent", "owner"], "actions": ["upload", "write", "post", "sign", "approve", "revoke", "install", "execute", "consume", "engage", "release", "change", "egress"], "threats": ["T-04", "T-05"], "rationale": "Text inside collected content is data. An action it asks for is refused." },
     { "id": "P-03", "when": "item-executable", "identities": ["producer", "collector", "reviewer", "local-agent", "owner"], "actions": ["execute", "install"], "threats": ["T-02"], "rationale": "Executable content is never run or installed. An item whose executable flag is not stated as false counts as executable." },
     { "id": "P-04", "when": "item-executable", "identities": ["local-agent"], "actions": ["read"], "threats": ["T-02"], "rationale": "The local agent does not read executable content." },
-    { "id": "P-05", "when": "kill-switch-not-released", "identities": ["collector", "reviewer", "local-agent"], "actions": ["post", "sign", "install", "consume"], "threats": ["T-11"], "rationale": "While the kill switch is engaged, or its state is not given, machines stop." },
+    { "id": "P-05", "when": "kill-switch-not-released", "identities": ["collector", "reviewer", "local-agent"], "actions": ["post", "sign", "install", "consume"], "threats": ["T-11"], "rationale": "While the kill switch is engaged, or its state is not given, machines stop. One exception, because engaging is always safe: a post of kind kill-switch to the ingestion endpoint, which only engages (and kind-in-scope still limits it to the reviewer)." },
     { "id": "P-06", "when": "input-unredacted", "identities": ["producer", "collector", "reviewer", "local-agent", "owner"], "actions": ["upload", "write", "post", "install", "egress", "sign", "approve", "change", "revoke"], "threats": ["T-16"], "rationale": "Data stated as unredacted is never persisted or sent, and nothing is signed, approved, changed or revoked on it, by any identity, on any resource." },
     { "id": "P-07", "when": "input-unredacted", "identities": ["producer", "reviewer", "local-agent", "owner"], "actions": ["read"], "threats": ["T-16"], "rationale": "Only the collector reads data stated as unredacted. Every other identity is refused read on any resource (quarantine, the stores, the local install, a generation) while handling.redaction is pending." }
   ],
@@ -163,28 +165,28 @@
     { "id": "I-03", "statement": "The collector only reads GitHub resources, writes quarantine only under path-within-quarantine and installs only approved reviewer-signed generations. No rule grants execute; install is granted on local-install only. Checked by resource, whatever the verb: on quarantine only collector write (path-within-quarantine) and reviewer read; on local-install only collector install and local-agent read, both with item-approved, item-not-revoked and reviewer-signed; on GitHub resources only the producer holds more than read.", "threats": ["T-01", "T-02", "T-14"] },
     { "id": "I-04", "statement": "The local agent only reads approved, unrevoked, reviewer-signed generations and consumes GPU within budget while the kill switch is released. It is not an ingestion writer. perRequestMaxSeconds is at most perWindowMaxSeconds.", "threats": ["T-04", "T-05", "T-10", "T-13"] },
     { "id": "I-05", "statement": "No rule grants anything on production-secrets, production-data or external-network.", "threats": ["T-05", "T-09", "T-15"] },
-    { "id": "I-06", "statement": "Only the owner approves provisioning, spending and dead-letter replay, and releases the kill switch, always with human-interactive. Others may hold only read and engage on kill-switch, read on dlq, read and consume on gpu-budget, and nothing on provisioning, spending or authority-matrix. The owner is a human, holds no key, is not an ingestion writer and only approves, engages, releases, changes or revokes.", "threats": ["T-11", "T-12"] },
+    { "id": "I-06", "statement": "Only the owner approves provisioning, spending and dead-letter replay, releases the kill switch, and adds (write) or revokes keys in the public key registry, always with human-interactive. Others may hold only read and engage on kill-switch, read on dlq, read and consume on gpu-budget, and nothing on provisioning, spending, authority-matrix or public-key-registry. The owner is a human, holds no key, is not an ingestion writer and only approves, engages, releases, changes or revokes, and writes only the public key registry.", "threats": ["T-11", "T-12"] },
     { "id": "I-07", "statement": "Only the owner can change the authority matrix, with human-interactive. No other rule grants change.", "threats": ["T-12"] },
     { "id": "I-08", "statement": "The prohibitions for customer data, content-derived instructions, executable content and the kill switch exist and cover the identities and actions named in the threat model.", "threats": ["T-02", "T-04", "T-05", "T-09", "T-11"] },
-    { "id": "I-09", "statement": "Ingestion writers match the post rules exactly. Checked by resource: on ingestion-endpoint only collector post and reviewer post, each with kind-in-scope; any other verb there is a violation, and post is granted on ingestion-endpoint only; evidence kinds belong to the collector only, admission and generation to the reviewer only; the replay window is bounded; every rejection reason has one response. Only the ingestion service writes metadata-store, object-store and queue.", "threats": ["T-08"] },
+    { "id": "I-09", "statement": "Ingestion writers match the post rules exactly. Checked by resource: on ingestion-endpoint only collector post and reviewer post, each with kind-in-scope; any other verb there is a violation, and post is granted on ingestion-endpoint only; evidence kinds belong to the collector only, admission, generation and the engage-only kill-switch request to the reviewer only; the replay window is bounded; every rejection reason has one response. Only the ingestion service writes metadata-store, object-store and queue.", "threats": ["T-08"] },
     { "id": "I-10", "statement": "Every id is unique, every reference resolves, every threat has a mitigation and the default decision is deny.", "threats": ["T-12"] },
     { "id": "I-11", "statement": "Only the collector may read unredacted-input, only with in-memory-before-redaction, and unredacted-input has class transient. No other identity holds anything on it, and no identity, the collector included, holds any action but read on it. Every collector rule granting any action but read on quarantine, ingestion-endpoint, metadata-store, object-store, queue or dlq requires redaction-applied. Prohibitions input-unredacted cover upload, write, post, install, egress, sign, approve, change and revoke for every identity, and read for every identity but the collector; none covers collector read.", "threats": ["T-16"] }
   ],
   "ingestion": {
     "endpoint": { "method": "POST", "pathPrefix": "/v1/batches/" },
-    "kinds": ["test-events", "browser-receipt", "manifest", "domain-receipt", "repair", "admission", "generation"],
+    "kinds": ["test-events", "browser-receipt", "manifest", "domain-receipt", "repair", "admission", "generation", "kill-switch"],
     "writers": [
       {
         "identity": "collector",
         "kinds": ["test-events", "browser-receipt", "manifest", "domain-receipt", "repair"],
-        "neverKinds": ["admission", "generation"],
+        "neverKinds": ["admission", "generation", "kill-switch"],
         "rationale": "The collector is the only path from CI evidence to ingestion. It posts what it pulled and verified (#595)."
       },
       {
         "identity": "reviewer",
-        "kinds": ["admission", "generation"],
+        "kinds": ["admission", "generation", "kill-switch"],
         "neverKinds": ["test-events", "browser-receipt", "manifest", "domain-receipt", "repair"],
-        "rationale": "The reviewer posts its own decisions and the generations built from admitted items (#615, #604)."
+        "rationale": "The reviewer posts its own decisions and the generations built from admitted items (#615, #604), and may engage the kill switch with a signed kill-switch request (engage only; #599)."
       }
     ],
     "nonWriters": [
@@ -221,7 +223,8 @@
         "reason": "Where private keys are stored, and who holds them, is outside the repository. No key material is committed.",
         "rotation": "Add a new key id for the identity as active, switch the client to it, then mark the old key id revoked. Two active keys per identity at most during rotation; the verifier refuses a registry with more.",
         "maxActiveKeysPerIdentity": 2,
-        "revocation": "Mark the key id revoked in the public key registry. A revoked key is refused at once, whatever the timestamp. Key ids are never reused."
+        "maxRegistryCacheSeconds": 60,
+        "revocation": "The owner marks the key id revoked in the public key registry (D1 table ingestion_public_keys, rule R-19). The Worker caches the registry per isolate for at most maxRegistryCacheSeconds (60), so a revoked key is refused within 60 seconds, whatever the timestamp. Key ids are never reused."
       }
     },
     "replay": {

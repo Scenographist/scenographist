@@ -1,0 +1,68 @@
+{
+  "golden": {
+    "golden-engage.json": {},
+    "golden-key-compromise.json": {}
+  },
+  "malformed": {
+    "malformed-unknown-version.json": {
+      "errors": [
+        "UNKNOWN_SCHEMA_VERSION"
+      ]
+    },
+    "malformed-release.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    },
+    "malformed-free-text-reason.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    },
+    "malformed-extra-note.json": {
+      "errors": [
+        "UNKNOWN_FIELD"
+      ]
+    },
+    "malformed-collector-requests.json": {
+      "errors": [
+        "ROLE_NOT_PERMITTED"
+      ]
+    },
+    "malformed-owner-requests.json": {
+      "errors": [
+        "ROLE_NOT_PERMITTED"
+      ]
+    },
+    "malformed-offset-time.json": {
+      "errors": [
+        "TIME_NOT_UTC"
+      ]
+    },
+    "malformed-impossible-date.json": {
+      "errors": [
+        "INVALID_TIME"
+      ]
+    },
+    "malformed-missing-requester.json": {
+      "errors": [
+        "MISSING_FIELD"
+      ]
+    },
+    "malformed-redacted-principal.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
+    },
+    "malformed-email-principal.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    },
+    "malformed-numeric-time.json": {
+      "errors": [
+        "WRONG_TYPE"
+      ]
+    }
+  }
+}

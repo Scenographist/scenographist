@@ -2,10 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://scenographist.invalid/intelligence/resource-plan-v1",
   "title": "Private resource plan and cost review of the intelligence stack (SCENO-INT-18, #598)",
-  "description": "A typed plan for a Cloudflare stack separate from production. It provisions nothing. Isolation from production, dead-letter queues, secret holders, Access, cron bounds, the budget, the kill switch, approvals and placeholders are checked by checkPlan in scripts/intelligence/resource-plan.mjs, not by this schema. The contract name scenographist.intelligence.resource-plan/1 and the schema id name the same version.",
+  "description": "A typed plan for a Cloudflare stack separate from production. It provisions nothing. Isolation from production, the public key registry, dead-letter queues (retention, metrics binding, monitoring), the owner alert, secret holders, Access, cron bounds, the budget, the kill switch, approvals and placeholders are checked by checkPlan in scripts/intelligence/resource-plan.mjs, not by this schema. The contract name scenographist.intelligence.resource-plan/1 and the schema id name the same version.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "contract", "issue", "revision", "status", "authorityMatrix", "productionSources", "exampleConfig", "namePrefix", "account", "worker", "databases", "buckets", "queues", "deadLetterQueues", "access", "secrets", "crons", "budget", "killSwitch", "approvals"],
+  "required": ["schema", "contract", "issue", "revision", "status", "authorityMatrix", "productionSources", "exampleConfig", "namePrefix", "account", "worker", "databases", "publicKeyRegistry", "buckets", "queues", "deadLetterQueues", "ownerAlert", "access", "secrets", "crons", "budget", "killSwitch", "approvals"],
   "properties": {
     "schema": {
       "type": "object",
@@ -76,6 +76,22 @@
         }
       }
     },
+    "publicKeyRegistry": {
+      "description": "Where the ingestion public keys live (#599): a D1 table in a planned database, written only by the owner, cached by the Worker for at most maxCacheSeconds. checkPlan checks the database, the writers against the authority matrix and the cache bound.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["database", "table", "rowSchema", "authorityResource", "writers", "maxCacheSeconds", "owningIssue", "purpose"],
+      "properties": {
+        "database": { "$ref": "#/$defs/id" },
+        "table": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$" },
+        "rowSchema": { "const": "schemas/intelligence/ingestion-public-keys.schema.json" },
+        "authorityResource": { "$ref": "#/$defs/id" },
+        "writers": { "type": "array", "maxItems": 8, "uniqueItems": true, "items": { "type": "string", "maxLength": 64 } },
+        "maxCacheSeconds": { "type": "integer", "minimum": 1, "maximum": 60 },
+        "owningIssue": { "$ref": "#/$defs/issue" },
+        "purpose": { "$ref": "#/$defs/text" }
+      }
+    },
     "buckets": {
       "type": "array",
       "minItems": 1,
@@ -123,16 +139,62 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "name", "consumer", "replay", "authorityResource", "owningIssue", "purpose"],
+        "required": ["id", "name", "consumer", "replay", "messageRetentionDays", "retentionSetAt", "metricsBinding", "monitoring", "authorityResource", "owningIssue", "purpose"],
         "properties": {
           "id": { "$ref": "#/$defs/id" },
           "name": { "$ref": "#/$defs/resourceName" },
           "consumer": { "const": "none" },
           "replay": { "const": "owner-approval" },
+          "messageRetentionDays": { "description": "Cloudflare Queues message retention, set when the queue is created (not a wrangler.toml key). 4 days by default, 14 at most; the Free plan keeps messages 24 hours.", "type": "integer", "minimum": 1, "maximum": 14 },
+          "retentionSetAt": { "const": "provisioning" },
+          "metricsBinding": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["binding", "use", "sendCalls", "enforcedBy", "enforcement"],
+            "properties": {
+              "binding": { "$ref": "#/$defs/binding" },
+              "use": { "enum": ["metrics-only", "producer"] },
+              "sendCalls": { "enum": ["forbidden", "allowed"] },
+              "enforcedBy": { "$ref": "#/$defs/issue" },
+              "enforcement": { "$ref": "#/$defs/text" }
+            }
+          },
+          "monitoring": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["cron", "database", "statusTable", "records", "expiryWarningDays", "alert"],
+            "properties": {
+              "cron": { "type": "string", "minLength": 9, "maxLength": 64 },
+              "database": { "$ref": "#/$defs/id" },
+              "statusTable": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$" },
+              "records": { "type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": { "enum": ["backlog-count", "backlog-bytes", "oldest-message-age-seconds", "recorded-at"] } },
+              "expiryWarningDays": { "type": "integer", "minimum": 0, "maximum": 14 },
+              "alert": { "$ref": "#/$defs/id" }
+            }
+          },
           "authorityResource": { "$ref": "#/$defs/id" },
           "owningIssue": { "$ref": "#/$defs/issue" },
           "purpose": { "$ref": "#/$defs/text" }
         }
+      }
+    },
+    "ownerAlert": {
+      "description": "The owner alert channel: a Cloudflare send_email binding restricted to one verified destination address. The address is a placeholder here, for good; checkPlan refuses anything else.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["id", "kind", "binding", "destinationAddress", "destinationStatus", "recipients", "content", "uses", "dlqAlertMaxPerDay", "owningIssue", "purpose"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "const": "send-email" },
+        "binding": { "$ref": "#/$defs/binding" },
+        "destinationAddress": { "$ref": "#/$defs/placeholder" },
+        "destinationStatus": { "const": "unknown" },
+        "recipients": { "const": "destination-address-only" },
+        "content": { "enum": ["codes-and-counts", "payloads"] },
+        "uses": { "type": "array", "maxItems": 4, "uniqueItems": true, "items": { "enum": ["dlq-near-expiry", "kill-switch-engaged"] } },
+        "dlqAlertMaxPerDay": { "type": "integer", "minimum": 0, "maximum": 24 },
+        "owningIssue": { "$ref": "#/$defs/issue" },
+        "purpose": { "$ref": "#/$defs/text" }
       }
     },
     "access": {
@@ -250,7 +312,7 @@
     "killSwitch": {
       "type": ["object", "null"],
       "additionalProperties": false,
-      "required": ["authorityResource", "initialState", "disables", "engage", "release", "mechanism"],
+      "required": ["authorityResource", "initialState", "disables", "engage", "release", "engageRequestKind", "mechanism"],
       "properties": {
         "authorityResource": { "const": "kill-switch" },
         "initialState": { "enum": ["engaged", "released"] },
@@ -262,6 +324,7 @@
         },
         "engage": { "type": "array", "maxItems": 8, "uniqueItems": true, "items": { "type": "string", "maxLength": 64 } },
         "release": { "type": "array", "maxItems": 8, "uniqueItems": true, "items": { "type": "string", "maxLength": 64 } },
+        "engageRequestKind": { "description": "The ingestion kind of the reviewer's signed, engage-only request (POST /v1/batches/<kind>).", "type": ["string", "null"], "maxLength": 64 },
         "mechanism": { "$ref": "#/$defs/text" }
       }
     },
