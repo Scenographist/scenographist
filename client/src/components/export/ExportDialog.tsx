@@ -373,6 +373,10 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                   <dd data-testid="export-recipient">Not named · the package downloads to you; nothing is sent</dd>
                   <dt className="text-muted-foreground">Take</dt>
                   <dd data-testid="export-take">Live scene · revision {scene.revision} · frozen when you export</dd>
+                  <dt className="text-muted-foreground">Box</dt>
+                  <dd data-testid="export-box">
+                    {formatLengthIn(scene.bounds.width, units)} × {formatLengthIn(scene.bounds.depth, units)} × {formatLengthIn(scene.bounds.height, units)} · box volume {formatVolume(scene.bounds.width * scene.bounds.depth * scene.bounds.height, units)} · exchange files keep their declared units
+                  </dd>
                   <dt className="text-muted-foreground">Count</dt>
                   <dd data-testid="export-count">
                     {planFiles
@@ -388,7 +392,7 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                       <>
                         <span aria-hidden>! </span>1 · {blocking}
                         {plan.isError && (
-                          <Button variant="outline" size="sm" className="ml-2" disabled={plan.isFetching} onClick={() => void plan.refetch()}>
+                          <Button variant="outline" size="sm" className="ml-2 min-h-11 sm:min-h-8" disabled={plan.isFetching} onClick={() => void plan.refetch()}>
                             Retry planning
                           </Button>
                         )}
@@ -555,7 +559,7 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                       <Button
                         size="sm"
                         variant="outline"
-                        className="mt-1"
+                        className="mt-1 min-h-11 sm:min-h-8"
                         onClick={async () => {
                           setCopiedCommand(null);
                           setFailedCommand(null);
@@ -606,7 +610,7 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                 {status.isError && (
                   <p role="alert" className="text-sm text-destructive">
                     Could not read export progress. {status.data ? "Showing the last known result. " : ""}
-                    <Button variant="outline" disabled={status.isFetching} onClick={() => void status.refetch()}>Retry progress</Button>
+                    <Button variant="outline" className="min-h-11 sm:min-h-9" disabled={status.isFetching} onClick={() => void status.refetch()}>Retry progress</Button>
                   </p>
                 )}
                 {status.data && status.data.files.length > 0 && (
@@ -628,7 +632,7 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                 {(failed || cancelled) && lastValid && lastValid.id !== packageId && (
                   <p className="text-xs" data-testid="export-last-valid">
                     Package {lastValid.id} ({lastValidPack}) stays the last valid package. This one is not offered as a complete download.{" "}
-                    <Button variant="outline" size="sm" onClick={() => showLastValid(lastValid)}>
+                    <Button variant="outline" size="sm" className="min-h-11 sm:min-h-8" onClick={() => showLastValid(lastValid)}>
                       Show package {lastValid.id}
                     </Button>
                   </p>

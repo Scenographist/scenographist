@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Scene, SceneObject } from "@shared/scene";
 import { omittedObjects } from "@shared/export/omitted";
 import { fileUnits } from "@shared/export/file-units";
+import { formatLengthIn, formatVolume } from "@shared/units";
 import { getQueryFn } from "@/lib/queryClient";
 import { ExportDialog, blockingReason, namedList, recommendedPack } from "./ExportDialog";
 
@@ -114,6 +115,12 @@ describe("export sheet", () => {
     expect(screen.getByTestId("export-recipient").textContent).toContain("Not named");
     expect(screen.getByTestId("export-take").textContent).toBe("Live scene · revision 3 · frozen when you export");
     expect(screen.getByTestId("export-blocking").textContent).toBe("✓ None · 1 note under Check files");
+    // Extents, box volume and the exchange-units statement stay in the default view (s08 measurements).
+    const box = screen.getByTestId("export-box");
+    expect(box.textContent).toBe(
+      `${formatLengthIn(24, "metric")} × ${formatLengthIn(18, "metric")} × ${formatLengthIn(12, "metric")} · box volume ${formatVolume(24 * 18 * 12, "metric")} · exchange files keep their declared units`,
+    );
+    expect(screen.getByTestId("export-check-files").contains(box)).toBe(false);
     // The four pack descriptions and the units paragraph left the default view.
     const check = screen.getByTestId("export-check-files") as HTMLDetailsElement;
     expect(check.open).toBe(false);

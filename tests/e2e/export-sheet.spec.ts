@@ -50,6 +50,9 @@ for (const viewport of [{ name: 'desktop', width: 1440, height: 900 }, { name: '
     await expect(dialog.getByTestId('export-take')).toHaveText(`Live scene · revision ${scene.revision} · frozen when you export`);
     await expect(dialog.getByTestId('export-count')).toContainText(/\d+ files · \d+ exact · \d+ visual only · 3 objects/);
     await expect(dialog.getByTestId('export-blocking')).toContainText('None');
+    // Extents, box volume and exchange units are read before Export (s08 measurements).
+    await expect(dialog.getByTestId('export-box')).toBeVisible();
+    await expect(dialog.getByTestId('export-box')).toContainText(/ × .* × .* · box volume .* · exchange files keep their declared units/);
     // Units, per-file readiness and pack descriptions left the default view.
     await expect(dialog.getByTestId('export-units')).toBeHidden();
     await expect(dialog.getByTestId('export-file-tree')).toBeHidden();
@@ -81,6 +84,15 @@ for (const viewport of [{ name: 'desktop', width: 1440, height: 900 }, { name: '
     await expect(dialog.getByTestId('export-file-tree').getByText('visual only', { exact: true }).first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await testInfo.attach(`export-sheet-check-files-${viewport.name}`, { body: await page.screenshot(), contentType: 'image/png' });
+
+    if (viewport.name === 'phone') {
+      // Options › Copy as curl: the Copy button is a 44 px target on a phone.
+      await dialog.getByText('Options', { exact: true }).click();
+      await dialog.getByText('Copy as curl', { exact: true }).click();
+      expect((await dialog.getByRole('button', { name: 'Copy', exact: true }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await dialog.getByText('Copy as curl', { exact: true }).click();
+      await dialog.getByText('Options', { exact: true }).click();
+    }
 
     // An exclusion names the objects and the consequence and holds Export until confirmed.
     await dialog.getByText('Options', { exact: true }).click();
@@ -150,8 +162,29 @@ test('an interrupted package is not offered as a complete download, keeps the la
   await expect(dialog.getByRole('button', { name: 'Download ZIP', exact: true })).toHaveCount(0);
   await expect(dialog.getByTestId('export-last-valid')).toContainText(`Package ${a} (Stage pack) stays the last valid package`);
   await expect(dialog.getByRole('button', { name: 'Retry export', exact: true })).toBeFocused();
+  // On a phone the way back to the last valid package is a 44 px target.
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect((await dialog.getByTestId('export-last-valid').getByRole('button', { name: `Show package ${a}`, exact: true }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await dialog.getByTestId('export-last-valid').getByRole('button', { name: `Show package ${a}`, exact: true }).click();
   await expect(dialog.getByTestId('export-status')).toContainText(`Package ${a}`);
   await expect(dialog.getByRole('button', { name: 'Download ZIP', exact: true })).toBeEnabled();
   interrupt = false;
+});
+
+test('on a phone, a failed plan offers Retry planning as a 44 px target (#140)', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const scene = await create(context, 'export-sheet-plan-failed');
+  let fail = true;
+  await page.route('**/exports/plan', route => fail ? route.fulfill({ status: 400, json: { error: 'Synthetic planning failure' } }) : route.continue());
+  await page.goto(`/studio/${scene.id}`);
+  const dialog = await openSheet(page);
+  await expect(dialog.getByTestId('export-blocking')).toContainText('Could not plan this package');
+  await expect(dialog.getByRole('button', { name: 'Export', exact: true })).toBeDisabled();
+  const retry = dialog.getByRole('button', { name: 'Retry planning', exact: true });
+  // Polled: the dialog's open animation scales it just under full size for a moment.
+  await expect.poll(async () => (await retry.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  fail = false;
+  await retry.click();
+  await expect(dialog.getByTestId('export-blocking')).toContainText('None');
 });
