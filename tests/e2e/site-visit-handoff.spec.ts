@@ -387,6 +387,39 @@ test('D8 ownership: same-named photos in two projects, one failing, keep their o
   await expect(page.getByTestId('files-summary')).toContainText('2 files');
 });
 
+test('D8 ownership: an upload answered before the project\'s first list still appears in that project', async ({ page, context }) => {
+  await fixtureOwner(context, 'svh-upload');
+  const titleA = unique('Late A'), titleB = unique('Late B');
+  const a = await project(context.request, titleA), b = await project(context.request, titleB);
+  let stored!: () => void;
+  const uploaded = new Promise<void>(resolve => { stored = resolve; });
+  page.on('response', response => {
+    if (response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/projects/${b}/files`) stored();
+  });
+  // B's first list is read by the server while B is empty, and answered only
+  // after the upload's own answer: a slow connection on a site visit.
+  let lists = 0;
+  await page.route(`**/api/projects/${b}/files`, async route => {
+    if (route.request().method() !== 'GET' || lists++ > 0) return route.continue();
+    const response = await route.fetch();
+    expect(await response.json()).toEqual([]);
+    await uploaded;
+    // The page may have given this request up by now; either way it is answered late.
+    await route.fulfill({ response }).catch(() => {});
+  });
+
+  await page.goto(`/files?project=${a}`);
+  await expect(page.getByTestId('files-empty')).toBeVisible();
+  await chooseFilesProject(page, titleB);
+  await page.getByTestId('input-upload-files').setInputFiles({ name: 'site.png', mimeType: 'image/png', buffer: BLUE_PNG });
+  await uploaded;
+  await expect(page.getByTestId('files-summary')).toContainText('1 file');
+  await expect(page.getByTestId('upload-queue')).toHaveCount(0);
+  expect(lists).toBeGreaterThan(1);
+  expect((await files(context.request, b)).map(f => f.name)).toEqual(['site.png']);
+  expect(await files(context.request, a)).toHaveLength(0);
+});
+
 test('D8 leaving: cancelling the warning keeps the photo; the warning ends with the last success', async ({ page, context }) => {
   await fixtureOwner(context, 'svh-upload');
   const a = await project(context.request, unique('Leave'));
