@@ -1,0 +1,31 @@
+{
+  "schema": "sceno.intelligence.manifest/v1",
+  "repository": "Scenographist/scenographist",
+  "testedSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+  "workflow": {
+    "path": ".github/workflows/ci.yml",
+    "runId": "555",
+    "runAttempt": 2,
+    "job": "studio-e2e-report"
+  },
+  "artifact": {
+    "name": "browser-receipts-555-1"
+  },
+  "members": [
+    {
+      "path": "a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/deep.json",
+      "size": 2,
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    {
+      "path": "empty.txt",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "receipts/slot-1@v1+x.json",
+      "size": 4,
+      "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+    }
+  ]
+}

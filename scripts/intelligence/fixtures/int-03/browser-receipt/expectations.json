@@ -1,0 +1,91 @@
+{
+  "golden": {
+    "golden-shard-1.json": {},
+    "golden-unavailable.json": {},
+    "golden-wrong-slot.json": {},
+    "golden-plan-missing.json": {}
+  },
+  "malformed": {
+    "malformed-unknown-version.json": {
+      "errors": [
+        "UNKNOWN_SCHEMA_VERSION"
+      ]
+    },
+    "malformed-not-planned.json": {
+      "errors": [
+        "NOT_PLANNED",
+        "OUTCOME_MISMATCH"
+      ]
+    },
+    "malformed-unsorted-planned.json": {
+      "errors": [
+        "UNSORTED"
+      ]
+    },
+    "malformed-duplicate-planned.json": {
+      "errors": [
+        "DUPLICATE_ID"
+      ]
+    },
+    "malformed-verified-but-failed.json": {
+      "errors": [
+        "OUTCOME_MISMATCH"
+      ]
+    },
+    "malformed-unavailable-with-counts.json": {
+      "errors": [
+        "OUTCOME_MISMATCH"
+      ]
+    },
+    "malformed-counts-sum.json": {
+      "errors": [
+        "COUNT_MISMATCH"
+      ]
+    },
+    "malformed-retries-over-results.json": {
+      "errors": [
+        "COUNT_MISMATCH"
+      ]
+    },
+    "malformed-slot-over-total.json": {
+      "errors": [
+        "SLOT_OUT_OF_RANGE"
+      ]
+    },
+    "malformed-check-mismatch.json": {
+      "errors": [
+        "CHECK_MISMATCH"
+      ]
+    },
+    "malformed-unknown-problem-code.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    },
+    "malformed-problem-free-text.json": {
+      "errors": [
+        "UNKNOWN_FIELD"
+      ]
+    },
+    "malformed-counts-missing-key.json": {
+      "errors": [
+        "MISSING_FIELD"
+      ]
+    },
+    "malformed-bad-test-id.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    },
+    "malformed-attempt-zero.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    },
+    "malformed-passed-with-failures.json": {
+      "errors": [
+        "OUTCOME_MISMATCH"
+      ]
+    }
+  }
+}

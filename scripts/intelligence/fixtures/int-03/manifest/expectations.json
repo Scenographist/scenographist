@@ -1,0 +1,101 @@
+{
+  "golden": {
+    "golden-artifact.json": {
+      "options": {
+        "expectedDigest": "3e7475657f3638ded7e52824290b97aa8658d6916d6a9a9b9f579e0e9c254bdd"
+      }
+    },
+    "golden-nested.json": {},
+    "golden-no-members.json": {}
+  },
+  "malformed": {
+    "malformed-unknown-version.json": {
+      "errors": [
+        "UNKNOWN_SCHEMA_VERSION"
+      ]
+    },
+    "malformed-duplicate-path.json": {
+      "errors": [
+        "DUPLICATE_ID"
+      ]
+    },
+    "malformed-unsorted.json": {
+      "errors": [
+        "UNSORTED"
+      ]
+    },
+    "malformed-case-collision.json": {
+      "errors": [
+        "CASE_COLLISION"
+      ]
+    },
+    "malformed-size-limit.json": {
+      "errors": [
+        "SIZE_LIMIT"
+      ]
+    },
+    "malformed-member-too-large.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    },
+    "malformed-self-member.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    },
+    "malformed-dotdot-path.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    },
+    "malformed-dot-segment.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    },
+    "malformed-too-deep.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    },
+    "malformed-backslash-path.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    },
+    "malformed-workflow-outside.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    },
+    "malformed-run-attempt-zero.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    },
+    "malformed-digest-stored-inside.json": {
+      "errors": [
+        "UNKNOWN_FIELD"
+      ]
+    },
+    "malformed-digest-mismatch.json": {
+      "errors": [
+        "DIGEST_MISMATCH"
+      ],
+      "options": {
+        "expectedDigest": "3e7475657f3638ded7e52824290b97aa8658d6916d6a9a9b9f579e0e9c254bdd"
+      }
+    },
+    "malformed-uppercase-digest.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    },
+    "malformed-artifact-name.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    }
+  }
+}
