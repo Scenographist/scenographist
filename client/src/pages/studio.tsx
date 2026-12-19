@@ -1,4 +1,5 @@
 import { useIsMobile } from "@/hooks/use-mobile";
+import { useAuth } from "@/hooks/use-auth";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useRoute, useSearch } from "wouter";
 import { useAppContext } from "@/App";
@@ -109,17 +110,20 @@ export default function Studio() {
   // #5: new users start in Guided; a stored choice is never reset by Studio.
   // The switch changes only which controls show: selection, tool, mode, camera,
   // take, dock and undo history all stay on this page and carry over.
-  const [workspace,setWorkspace]=useState<StudioWorkspace>(readStudioWorkspace);
+  const { user: account } = useAuth();
+  const [workspace,setWorkspace]=useState<StudioWorkspace>(()=>readStudioWorkspace(undefined,account?.createdAt));
   const guided=workspace==='guided';
   const [guidedView,setGuidedView]=useState<GuidedView>("perspective");
   const guidedButton=useRef<HTMLButtonElement>(null);
   const modeRef=useRef(mode);
   modeRef.current=mode;
-  const reopenCamera=useCallback(()=>{
-    // The next viewport opens at the last perspective pose (Viewport reads
-    // goTo when it mounts), so a layout switch keeps the camera.
-    if(pose.current)setGoTo({...pose.current,key:`layout-${Date.now()}`});
-  },[]);
+  // A layout switch keeps the camera: the next viewport opens at the last
+  // perspective pose (Viewport reads goTo when it mounts). The pose is read
+  // in an effect after the layout change commits (see cameraLayout below),
+  // once the old viewport's unmount has reported its final pose; the
+  // throttled reports during an orbit can miss the last steps.
+  const cameraPending=useRef(false);
+  const reopenCamera=useCallback(()=>{cameraPending.current=true;},[]);
   const applyWorkspace=useCallback((next:StudioWorkspace,focus?:(()=>void)|null)=>{
     storeStudioWorkspace(next);
     setWorkspace(next);
@@ -170,6 +174,14 @@ export default function Studio() {
   const search = useSearch();
   const searchParams = new URLSearchParams(search);
   const fieldMode = searchParams.get("field") === "1";
+  // Runs after the commit that swapped the viewport: unmount cleanups (the old
+  // viewport's final pose report) run before this parent effect.
+  const cameraLayout=`${workspace}:${guidedView}:${fieldMode}`;
+  useEffect(()=>{
+    if(!cameraPending.current)return;
+    cameraPending.current=false;
+    if(pose.current)setGoTo({...pose.current,key:`layout-${cameraLayout}-${Date.now()}`});
+  },[cameraLayout]);
   useStudioGuidanceCommand(guided,changeGuidance,!fieldMode && !!id && !!query.data);
   const [fieldPanel, setFieldPanel] = useState<FieldPanel>(null);
   const [commentObjectId, setCommentObjectId] = useState<string>();

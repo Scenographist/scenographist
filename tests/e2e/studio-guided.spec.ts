@@ -58,6 +58,25 @@ async function unobstructedScene(page: Page) {
   });
 }
 
+/** Share of pixels that differ visibly between two PNG screenshots. */
+async function pixelChange(page: Page, a: Buffer, b: Buffer) {
+  return page.evaluate(async ([first, second]) => {
+    const pixels = async (base64: string) => {
+      const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+      const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      const context = canvas.getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      return context.getImageData(0, 0, image.width, image.height).data;
+    };
+    const [p, q] = await Promise.all([pixels(first), pixels(second)]);
+    let changed = 0;
+    for (let i = 0; i < p.length; i += 4)
+      if (Math.abs(p[i] - q[i]) + Math.abs(p[i + 1] - q[i + 1]) + Math.abs(p[i + 2] - q[i + 2]) > 30) changed++;
+    return changed / (p.length / 4);
+  }, [a.toString('base64'), b.toString('base64')] as const);
+}
+
 test('a new user opens Orbital Opera in Guided with most of the screen for the scene, and edits a bench with the keyboard', async ({ page, context }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const scene = await orbitalOpera(context, 'guided-desktop');
@@ -186,6 +205,64 @@ test('switching Guided and Advanced keeps the object, tool, take, edits and undo
   await page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Guided' }).click();
   await page.locator('body').press('2');
   await expect(page.getByRole('button', { name: 'Dress 2', exact: true })).toHaveAttribute('class', /bg-primary/);
+});
+
+test('the camera a person moved is kept through Plan and 3D and through Guided and Advanced; Plan stays a top view', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const scene = await orbitalOpera(context, 'guided-camera');
+  await page.goto(`/studio/${scene.id}`);
+  const views = page.getByRole('group', { name: 'View' });
+  const canvas = page.locator('[data-testid="guided-scene"] canvas');
+  await expect(canvas).toHaveCount(1);
+  const area = (await canvas.boundingBox())!;
+  const clip = { x: area.x + area.width / 2 - 200, y: area.y + area.height / 2 - 150, width: 400, height: 300 };
+  const settled = async () => { await page.waitForTimeout(800); return page.screenshot({ clip }); };
+  const same = (expected: Buffer, message: string) =>
+    expect.poll(async () => pixelChange(page, expected, await page.screenshot({ clip })), { message }).toBeLessThan(0.01);
+
+  // Plan before any camera move: the north-up top view.
+  await views.getByRole('button', { name: 'Plan' }).click();
+  await expect(views.getByRole('button', { name: 'Plan' })).toHaveAttribute('aria-pressed', 'true');
+  const plan = await settled();
+  await views.getByRole('button', { name: '3D' }).click();
+  const defaultView = await settled();
+  // Move the 3D camera.
+  // Two wheel steps 100 ms apart: the second lands inside the 250 ms throttle
+  // of the viewport's camera reports, so only its unmount report has it.
+  const zoom = (deltaY: number) => canvas.evaluate(async (element: HTMLCanvasElement, delta) => {
+    const box = element.getBoundingClientRect();
+    for (let step = 0; step < 2; step++) {
+      if (step) await new Promise(resolve => setTimeout(resolve, 100));
+      element.dispatchEvent(new WheelEvent('wheel', { deltaY: delta, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2, bubbles: true, cancelable: true }));
+    }
+  }, deltaY);
+  await zoom(-300);
+  const moved = await settled();
+  expect(await pixelChange(page, defaultView, moved), 'the zoom changed the view').toBeGreaterThan(0.05);
+
+  // Plan after the move is still the same top view, not the 3D pose.
+  await views.getByRole('button', { name: 'Plan' }).click();
+  await expect(views.getByRole('button', { name: 'Plan' })).toHaveAttribute('aria-pressed', 'true');
+  await same(plan, 'Plan stays north-up after a 3D camera move');
+  // Back to 3D: the moved camera.
+  await views.getByRole('button', { name: '3D' }).click();
+  await same(moved, 'Plan and back keeps the 3D camera');
+
+  // Guided to Advanced and back, by keyboard straight after a move: the
+  // camera the person left is kept.
+  await zoom(200);
+  const left = await settled();
+  expect(await pixelChange(page, moved, left), 'the second zoom changed the view').toBeGreaterThan(0.05);
+  // Twice: Advanced must open at that camera too, or the next return brings
+  // back the one Advanced was left at.
+  for (const round of [1, 2]) {
+    await page.locator('body').press('Shift+G');
+    await expect(page.getByRole('region', { name: 'Guided Studio' })).toHaveCount(0);
+    await page.waitForTimeout(800);
+    await page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Guided' }).click();
+    await expect(page.getByRole('region', { name: 'Guided Studio' })).toBeVisible();
+    await same(left, `Guided, Advanced and back keeps the camera (round ${round})`);
+  }
 });
 
 test('when the 3D view drops in Guided, the edit continues from the object list', async ({ page, context }) => {

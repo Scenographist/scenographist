@@ -5,7 +5,7 @@ import { FieldStudio, type FieldPanel, type FieldView } from "./field-studio";
 import { FIELD_NOTES_KEY, attachToNote, readFieldNotes, storeFieldNotes, useFieldNotes, withFieldNote } from "./field-notes";
 
 // WebGL is not available here; the stand-in records what Field hands it.
-const viewports: { view?: string; goTo?: unknown; onCamera?: unknown }[] = [];
+const viewports: { view?: string; goTo?: unknown; onCamera?: unknown; onDistanceMeasured?: (metres: number | null) => void }[] = [];
 vi.mock("./viewport", () => ({
   Viewport: (props: (typeof viewports)[number]) => { viewports.push(props); return null; },
 }));
@@ -52,7 +52,7 @@ it("useFieldNotes stores as the person types and follows the scene", () => {
 });
 
 function renderField(options: { selected?: string[]; panel?: FieldPanel; notes?: Record<string, string>; measurement?: number | null; view?: FieldView } = {}) {
-  const calls = { panels: [] as FieldPanel[], views: [] as FieldView[], notes: [] as [string, string][], comments: [] as string[], exits: 0 };
+  const calls = { panels: [] as FieldPanel[], views: [] as FieldView[], notes: [] as [string, string][], comments: [] as string[], exits: 0, measurements: [] as (number | null)[] };
   const props = {
     scene, selected: options.selected ?? [], tool: "select" as const, panel: options.panel ?? null,
     onPanelChange: (p: FieldPanel) => calls.panels.push(p), onSelect: () => {}, onEdit: () => {}, onTool: () => {},
@@ -60,7 +60,7 @@ function renderField(options: { selected?: string[]; panel?: FieldPanel; notes?:
     onTakes: () => {}, onShare: () => {}, onExport: () => {}, inspector: null, jobs: [], disabled: false, assetUrl: (k: string) => k,
     history: { pending: false, canUndo: false, canRedo: false, undo: async () => {}, redo: async () => {} }, connection: "live",
     view: options.view ?? ("perspective" as FieldView), onViewChange: (v: FieldView) => calls.views.push(v),
-    measurement: options.measurement ?? null, onMeasurement: () => {},
+    measurement: options.measurement ?? null, onMeasurement: (metres: number | null) => calls.measurements.push(metres),
     notes: options.notes ?? {}, onNote: (id: string, text: string) => calls.notes.push([id, text]),
   };
   render(<FieldStudio {...props} />);
@@ -86,6 +86,14 @@ it("has a slim Back and saved header, one Plan/3D switch and the thumb actions S
   expect(viewports.at(-1)).toMatchObject({ view: "plan", goTo: undefined, onCamera: undefined });
   fireEvent.click(screen.getByRole("button", { name: /Back\s*to Studio/ }));
   expect(calls.exits).toBe(1);
+});
+
+it("clears the last distance when the first point of a new measurement is picked", () => {
+  const calls = renderField({ measurement: 5 });
+  const report = viewports.at(-1)!.onDistanceMeasured!;
+  act(() => report(null));
+  act(() => report(2.5));
+  expect(calls.measurements).toEqual([null, 2.5]);
 });
 
 it("names the selection with its size and opens Dimensions", () => {

@@ -104,7 +104,8 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
     else if (event.key === "ArrowUp") choose(index - 1);
     else if (event.key === "Home") choose(0);
     else if (event.key === "End") choose(shown.length - 1);
-    else if (event.key === " ") onSelect(object.id, event.shiftKey || event.metaKey || event.ctrlKey, true);
+    // Space adds to (or takes from) the selection, as the Options keys say.
+    else if (event.key === " ") onSelect(object.id, true, true);
     else if (event.key === "Enter") {
       if (!selected.includes(object.id) || selected.length > 1) onSelect(object.id, false, true);
       onOpen(object.id, "key");
@@ -217,6 +218,8 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
                 <StatusDot status={object.status} decorative />
                 <span className={cn("min-w-0 flex-1 truncate", on && "text-primary")}>{object.name}</span>
                 <span id={`${ids}-${object.id}`} className="shrink-0 text-right text-muted-foreground">
+                  {/* Status in words too: the dot alone is colour. */}
+                  <span className="mr-1">{object.status}</span>
                   {changed && <span className="mr-1 text-foreground">edited</span>}
                   {on && <span className="mr-1 text-primary">selected</span>}
                   {formatLength(object.size.width)}

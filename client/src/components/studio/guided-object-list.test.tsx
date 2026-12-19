@@ -111,10 +111,15 @@ it("lists objects as one keyboard stop: arrows select, Enter opens the inspector
 it("says edited and selected in words, and shift-click adds to the selection", () => {
   const { selections } = renderGuided(["Bench 2"], {}, new Set(["Bench 2"]));
   const row = screen.getByRole("option", { name: "Bench 2" });
-  expect(document.getElementById(row.getAttribute("aria-describedby")!)!.textContent).toBe("editedselected1.8 m");
+  expect(document.getElementById(row.getAttribute("aria-describedby")!)!.textContent).toBe("drafteditedselected1.8 m");
+  // Status is in words, not only the dot's colour.
+  expect(screen.getByRole("option", { name: "Bench 1" }).textContent).toContain("draft");
   expect(screen.getByTestId("guided-list-status").textContent).toContain("· edited");
   fireEvent.click(screen.getByRole("option", { name: "Opening B" }), { shiftKey: true });
   expect(selections.at(-1)).toEqual(["Opening B", true]);
+  // Space adds to the selection too, as the Options keys say.
+  fireEvent.keyDown(screen.getByRole("option", { name: "Bench 1" }), { key: " " });
+  expect(selections.at(-1)).toEqual(["Bench 1", true]);
   fireEvent.change(screen.getByLabelText("Find objects by name"), { target: { value: "open" } });
   expect(screen.getAllByRole("option").map((row) => row.getAttribute("aria-label"))).toEqual(["Opening B"]);
 });

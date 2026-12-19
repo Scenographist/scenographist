@@ -285,7 +285,9 @@ export function GuidedStudio({
             disabled={disabled}
             assetUrl={assetUrl}
             transformLocked={blockoutSettings(scene).structureLocked}
-            goTo={goTo}
+            // Plan is a fixed north-up orthographic view: a perspective pose
+            // would tilt it (Field does the same).
+            goTo={view === "perspective" ? goTo : undefined}
             onCamera={view === "perspective" ? onCamera : undefined}
             onPlanPoint={placing && object ? (point) => {
               onEdit([{ type: "move", id: object.id, position: { x: point.x, y: object.position.y, z: point.z } }]);

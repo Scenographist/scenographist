@@ -10,15 +10,32 @@ export type StudioWorkspace = "guided" | "advanced";
 /** Browser-local; written only when the person chooses a workspace. */
 export const STUDIO_WORKSPACE_KEY = "scenographist.studio-workspace";
 
+/** Guided became Studio's default for accounts created from this day (#5). */
+export const GUIDED_DEFAULT_SINCE = Date.UTC(2026, 11, 19);
+
 /** New users start in Guided. A stored choice, Guided or Advanced, always wins
- * and is never rewritten by Studio itself. */
-export function readStudioWorkspace(storage: Pick<Storage, "getItem"> | undefined = safeStorage()): StudioWorkspace {
+ * and is never rewritten by Studio itself. With no stored choice, an account
+ * created before Guided existed has only ever had Advanced: that implicit
+ * preference is kept, on every browser, rather than reset to Guided. */
+export function readStudioWorkspace(
+  storage: Pick<Storage, "getItem"> | undefined = safeStorage(),
+  accountCreatedAt?: string | Date | null,
+): StudioWorkspace {
+  const fallback: StudioWorkspace = createdBefore(accountCreatedAt, GUIDED_DEFAULT_SINCE) ? "advanced" : "guided";
   try {
     const value = storage?.getItem(STUDIO_WORKSPACE_KEY);
-    return value === "advanced" || value === "guided" ? value : "guided";
+    return value === "advanced" || value === "guided" ? value : fallback;
   } catch {
-    return "guided";
+    return fallback;
   }
+}
+
+/** SQLite's `datetime('now')` ("2026-01-05 09:30:00") is UTC without a zone. */
+function createdBefore(createdAt: string | Date | null | undefined, since: number) {
+  if (!createdAt) return false;
+  const time = createdAt instanceof Date ? createdAt.getTime()
+    : Date.parse(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(createdAt) ? `${createdAt.replace(" ", "T")}Z` : createdAt);
+  return Number.isFinite(time) && time < since;
 }
 
 export function storeStudioWorkspace(value: StudioWorkspace, storage: Pick<Storage, "setItem"> | undefined = safeStorage()) {

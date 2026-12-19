@@ -12,7 +12,7 @@ import {
 } from "./guided-model";
 
 // WebGL is not available here; the stand-in records what Guided hands it.
-const viewports: { view?: string; onPlanPoint?: (point: { x: number; z: number }) => void; onCamera?: unknown }[] = [];
+const viewports: { view?: string; onPlanPoint?: (point: { x: number; z: number }) => void; onCamera?: unknown; goTo?: unknown }[] = [];
 vi.mock("./viewport", () => ({
   Viewport: (props: (typeof viewports)[number]) => {
     viewports.push(props);
@@ -47,6 +47,21 @@ it("starts new users in Guided and never overwrites a stored choice", () => {
   expect(() => storeStudioWorkspace("guided", { setItem: () => { throw new Error("blocked"); } })).not.toThrow();
 });
 
+it("keeps an existing account's implicit Advanced on a browser with no stored choice", () => {
+  const empty = { getItem: () => null };
+  // Accounts created before Guided existed only ever had Advanced.
+  expect(readStudioWorkspace(empty, "2026-03-04 10:00:00")).toBe("advanced");
+  expect(readStudioWorkspace(empty, "2026-12-18T23:59:59Z")).toBe("advanced");
+  expect(readStudioWorkspace({ getItem: () => { throw new Error("blocked"); } }, "2025-01-01 00:00:00")).toBe("advanced");
+  // New accounts, and an unknown age, start in Guided.
+  expect(readStudioWorkspace(empty, "2026-12-19 00:00:00")).toBe("guided");
+  expect(readStudioWorkspace(empty, null)).toBe("guided");
+  expect(readStudioWorkspace(empty, "not a date")).toBe("guided");
+  // A stored choice always wins over the account's age.
+  expect(readStudioWorkspace({ getItem: () => "guided" }, "2025-01-01 00:00:00")).toBe("guided");
+  expect(readStudioWorkspace({ getItem: () => "advanced" }, "2026-12-19 12:00:00")).toBe("advanced");
+});
+
 it("offers one contextual next action", () => {
   expect(guidedNextAction(scene([])).id).toBe("place");
   expect(guidedNextAction(scene([object("Part", { kind: "part" })])).id).toBe("place");
@@ -62,7 +77,7 @@ it("nudges in plan by 0.1 m, or 1.0 m with Shift", () => {
   expect(nudge(bench, "forward", true)).toEqual({ x: 0, y: 0.25, z: 4 });
 });
 
-function renderGuided(options: { objects?: SceneObject[]; selected?: string[]; view?: GuidedView; disabled?: boolean } = {}) {
+function renderGuided(options: { objects?: SceneObject[]; selected?: string[]; view?: GuidedView; disabled?: boolean; goTo?: unknown } = {}) {
   const edits: SceneOp[][] = [], selections: string[][] = [], views: GuidedView[] = [], workspaces: string[] = [], next: string[] = [];
   const ref = { current: null as HTMLButtonElement | null };
   const props = {
@@ -80,6 +95,7 @@ function renderGuided(options: { objects?: SceneObject[]; selected?: string[]; v
     view: options.view ?? ("perspective" as GuidedView),
     onViewChange: (view: GuidedView) => views.push(view),
     onCamera: () => {},
+    goTo: options.goTo as never,
     onWorkspace: (value: string) => workspaces.push(value),
     onNext: (action: { id: string }) => next.push(action.id),
     tools: { onRehearse: vi.fn(), onExport: vi.fn(), onShare: vi.fn(), onTakes: vi.fn(), onField: vi.fn(), onNewScene: vi.fn(), onDraw: vi.fn() },
@@ -105,6 +121,16 @@ it("shows one view, the selection and one next action, with expert controls list
     expect(tools.textContent).toContain(name);
   fireEvent.keyDown(tools, { key: "Escape" });
   expect(screen.queryByRole("region", { name: "Scene tools" })).toBeNull();
+});
+
+it("hands the kept camera only to 3D: Plan stays a north-up top view", () => {
+  const goTo = { position: { x: 6, y: 3, z: 6 }, target: { x: 0, y: 0, z: 0 }, key: "layout-1" };
+  renderGuided({ view: "plan", goTo });
+  expect(viewports.at(-1)).toMatchObject({ view: "plan", goTo: undefined, onCamera: undefined });
+  cleanup();
+  renderGuided({ view: "perspective", goTo });
+  expect(viewports.at(-1)).toMatchObject({ view: "perspective", goTo });
+  expect(viewports.at(-1)?.onCamera).toBeTypeOf("function");
 });
 
 it("places a 0-credit platform in an empty scene and selects it", () => {
