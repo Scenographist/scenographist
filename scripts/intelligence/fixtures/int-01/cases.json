@@ -685,6 +685,68 @@
           }
         ]
       }
+    },
+    {
+      "name": "candidate job is a matrix job",
+      "replace": [
+        {
+          "path": ".github/workflows/design-acceptance.yml",
+          "find": "  design-coverage:\n",
+          "with": "  design-coverage:\n    strategy:\n      matrix:\n        shard: [1, 2]\n"
+        }
+      ],
+      "expect": {
+        "findings": [
+          {
+            "code": "REQUIRED_CHECK_CANDIDATE_ABSENT",
+            "subject": "design-coverage"
+          },
+          {
+            "code": "REQUIRED_CHECK_NAME_MISMATCH",
+            "subject": "design-coverage"
+          }
+        ]
+      }
+    },
+    {
+      "name": "candidate job calls a reusable workflow",
+      "set": {
+        ".github/workflows/experience-geometry.yml": "name: Experience geometry\non: [pull_request, push]\npermissions: read-all\njobs:\n  experience-geometry:\n    uses: ./.github/workflows/design-acceptance.yml\n"
+      },
+      "expect": {
+        "findings": [
+          {
+            "code": "REQUIRED_CHECK_CANDIDATE_ABSENT",
+            "subject": "experience-geometry"
+          },
+          {
+            "code": "REQUIRED_CHECK_NAME_MISMATCH",
+            "subject": "experience-geometry"
+          }
+        ]
+      }
+    },
+    {
+      "name": "candidate job id with an expression for its name",
+      "replace": [
+        {
+          "path": ".github/workflows/design-acceptance.yml",
+          "find": "  design-coverage:\n",
+          "with": "  design-coverage:\n    name: design-coverage-${{ github.event_name }}\n"
+        }
+      ],
+      "expect": {
+        "findings": [
+          {
+            "code": "REQUIRED_CHECK_CANDIDATE_ABSENT",
+            "subject": "design-coverage"
+          },
+          {
+            "code": "REQUIRED_CHECK_NAME_MISMATCH",
+            "subject": "design-coverage"
+          }
+        ]
+      }
     }
   ]
 }

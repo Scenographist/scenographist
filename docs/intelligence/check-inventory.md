@@ -129,7 +129,7 @@ A finding is data. The inventory is still written.
 | `REQUIRED_CHECK_CANDIDATE_ABSENT` | No job reports a check #457 proposes to require. |
 | `REQUIRED_CHECK_NAME_AMBIGUOUS` | More than one job reports a candidate's check name, for example a `pull_request_target` job named `ci-gate`. A required check of that name is satisfied by whichever job reports, so one can stand in for the other. |
 | `D1_DIR_UNEXPECTED_FILE` | A file in a D1 migrations directory that is not a `.sql` file directly in it. wrangler does not apply it, so it is named here and not counted. |
-| `REQUIRED_CHECK_NAME_MISMATCH` | A job has a candidate's id but a different `name`. GitHub reports the check under the name, so this job never reports the candidate and does not make it present. |
+| `REQUIRED_CHECK_NAME_MISMATCH` | A job has a candidate's id or name, but GitHub would report a different check name for it: its `name` differs or is an expression, it has a matrix (one check per leg, `<name> (…)`), or it calls a reusable workflow (`<name> / <called job>`). The job never reports the candidate and does not make it present; the message names what GitHub would report. |
 | `REQUIRED_CHECK_PATH_FILTERED` | A candidate's workflow is path-filtered. A required check a path filter skips stays pending. |
 
 The baseline has no findings. Seven test files are unrun, and all seven are in
@@ -250,9 +250,14 @@ not overwrite the old one.
 - **Reported check names.** A candidate matches a job by the name GitHub
   reports: its `name`, or its id when it has no `name`. A job whose id matches
   but whose `name` differs gives `REQUIRED_CHECK_NAME_MISMATCH`. A `name` that
-  is an expression is not evaluated, so it matches only its literal text.
-  A matrix job reports one check per slot with a suffix; `matrix: true` marks
-  those.
+  contains an expression is not evaluated: it is not a fixed check name, so it
+  never matches, and a job with the candidate's id and such a name gives
+  `REQUIRED_CHECK_NAME_MISMATCH`. A job with the candidate's name that has
+  `strategy.matrix` (GitHub reports one check per leg, `<name> (…)`) or that
+  calls a reusable workflow with `jobs.<id>.uses` (GitHub reports
+  `<name> / <called job>`, with the called jobs read from the tree when the
+  call is local) also gives `REQUIRED_CHECK_NAME_MISMATCH` and does not make
+  the candidate present. The matrix values themselves are not expanded.
 - **Not checked.** Step-level `timeout-minutes` is not read. `container` and `services` images are listed under
   `otherKeys` only; their pins are not checked. A typo in a key name (for
   example `timeout_minutes`) is listed in `otherKeys`, and the job then also
