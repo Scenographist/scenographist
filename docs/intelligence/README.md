@@ -13,6 +13,7 @@ gate table, the job names and the existing tests are unchanged.
 | #581 SCENO-INT-01 | Inventory of checks, gate table, test coverage, migrations and claims at one revision | `scripts/intelligence/check-inventory.mjs` | `schemas/intelligence/check-inventory.schema.json` | [check-inventory.md](check-inventory.md) |
 | #582 SCENO-INT-02 | Threat model, authority matrix of the producer, collector, reviewer, local agent and owner, and signed ingestion requests | `scripts/intelligence/authority.mjs` | `schemas/intelligence/authority-matrix.schema.json`, `authority-request.schema.json`, `ingestion-public-keys.schema.json` | [threat-model.md](threat-model.md), [authority.md](authority.md) |
 | #583 SCENO-INT-03 | Closed schemas of the seven record kinds (test-events, browser-receipt, manifest, domain-receipt, repair, admission, generation) with semantic checks and golden and malformed fixtures | `scripts/intelligence/schemas.mjs` | `schemas/intelligence/<kind>.v1.schema.json` | [schemas.md](schemas.md) |
+| #598 SCENO-INT-18 | Private resource plan and cost review: separate Worker, D1, R2, queue and DLQ, Access, secret names, cron, budget, kill switch and owner approvals; non-deployable example config `deployment/intelligence/wrangler.intelligence.example.toml` | `scripts/intelligence/resource-plan.mjs` | `schemas/intelligence/resource-plan.schema.json` | [resource-plan.md](resource-plan.md) |
 
 Shared modules, used by later issues:
 
@@ -22,6 +23,7 @@ Shared modules, used by later issues:
 | `scripts/intelligence/yaml-subset.mjs` | Reader for the YAML subset the workflow files use. Stops by name on anything else. |
 | `scripts/intelligence/authority.mjs` | `authorize`, `lintMatrix` and `verifyIngestionRequest` over `docs/intelligence/authority-matrix.json`. Every intelligence component checks its actions here. |
 | `scripts/intelligence/schemas.mjs` | `validate(kind, document, options)` for every intelligence record: closed schema plus semantic rules, named error codes. Also `canonicalJson`, `recordDigest`, `manifestDigest` and the id helpers. |
+| `scripts/intelligence/resource-plan.mjs` | `checkPlan`, `checkPlanInTree`, `checkCommittedPlan` and `readProductionSources` over `docs/intelligence/resource-plan.json`. Reads production names at check time from a fixed list of files. |
 
 ## Conventions
 
