@@ -12,6 +12,8 @@ gate table, the job names and the existing tests are unchanged.
 |---|---|---|---|---|
 | #581 SCENO-INT-01 | Inventory of checks, gate table, test coverage, migrations and claims at one revision | `scripts/intelligence/check-inventory.mjs` | `schemas/intelligence/check-inventory.schema.json` | [check-inventory.md](check-inventory.md) |
 | #582 SCENO-INT-02 | Threat model, authority matrix of the producer, collector, reviewer, local agent and owner, and signed ingestion requests | `scripts/intelligence/authority.mjs` | `schemas/intelligence/authority-matrix.schema.json`, `authority-request.schema.json`, `ingestion-public-keys.schema.json` | [threat-model.md](threat-model.md), [authority.md](authority.md) |
+| `scripts/intelligence/resource-plan.mjs` | `checkPlan`, `checkCommittedPlan` and `readProductionSources` over `docs/intelligence/resource-plan.json`. Reads production names from the tree at check time. |
+| #598 SCENO-INT-18 | Private resource plan and cost review: separate Worker, D1, R2, queue and DLQ, Access, secret names, cron, budget, kill switch and owner approvals; non-deployable example config `deployment/intelligence/wrangler.intelligence.example.toml` | `scripts/intelligence/resource-plan.mjs` | `schemas/intelligence/resource-plan.schema.json` | [resource-plan.md](resource-plan.md) |
 
 Shared modules, used by later issues:
 

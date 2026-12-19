@@ -1,0 +1,262 @@
+{
+  "schema": { "id": "https://scenographist.invalid/intelligence/resource-plan-v1", "version": 1 },
+  "contract": "scenographist.intelligence.resource-plan/1",
+  "issue": 598,
+  "revision": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+  "status": "plan-only",
+  "authorityMatrix": "docs/intelligence/authority-matrix.json",
+  "productionSources": ["wrangler.toml", "cloudflare-pages/wrangler.toml", "worker/env.ts", ".dev.vars.example"],
+  "exampleConfig": "deployment/intelligence/wrangler.intelligence.example.toml",
+  "namePrefix": "sceno-intel-",
+  "account": {
+    "id": "REPLACE_WITH_INTELLIGENCE_ACCOUNT_ID",
+    "status": "unknown",
+    "reason": "Which Cloudflare account will hold the stack is an owner decision and is not in the repository. A separate account from production is preferred; whether one exists is unknown."
+  },
+  "worker": {
+    "id": "worker",
+    "name": "sceno-intel-ingest",
+    "main": "intelligence-worker/src/index.ts",
+    "workersDev": false,
+    "previewUrls": false,
+    "routes": [],
+    "authorityResource": "ingestion-endpoint",
+    "owningIssue": 599,
+    "purpose": "The authenticated ingestion API. Accepts signed batches from the collector and the reviewer only. The entry file is proposed by #599 and does not exist yet."
+  },
+  "databases": [
+    {
+      "id": "d1-metadata",
+      "binding": "INTEL_DB",
+      "name": "sceno-intel-metadata",
+      "databaseId": "REPLACE_WITH_INTEL_D1_DATABASE_ID",
+      "authorityResource": "metadata-store",
+      "owningIssue": 600,
+      "purpose": "Batch and event metadata, provenance, state transitions, the outbox, nonces and the kill switch row."
+    }
+  ],
+  "buckets": [
+    {
+      "id": "r2-objects",
+      "binding": "INTEL_OBJECTS",
+      "name": "sceno-intel-objects",
+      "public": false,
+      "authorityResource": "object-store",
+      "owningIssue": 602,
+      "purpose": "Private content-addressed evidence objects after verification."
+    },
+    {
+      "id": "r2-quarantine",
+      "binding": "INTEL_QUARANTINE",
+      "name": "sceno-intel-quarantine",
+      "public": false,
+      "authorityResource": "quarantine",
+      "owningIssue": 599,
+      "purpose": "Unverified bytes, inert until checked. Kept apart from verified objects so a retention or deletion rule for one cannot touch the other."
+    }
+  ],
+  "queues": [
+    {
+      "id": "queue-processing",
+      "binding": "INTEL_QUEUE",
+      "name": "sceno-intel-processing",
+      "deadLetterQueue": "sceno-intel-processing-dlq",
+      "maxRetries": 3,
+      "maxBatchSize": 10,
+      "maxBatchTimeoutSeconds": 5,
+      "authorityResource": "queue",
+      "owningIssue": 601,
+      "purpose": "Processing of accepted batches. Written only by the ingestion Worker."
+    }
+  ],
+  "deadLetterQueues": [
+    {
+      "id": "dlq-processing",
+      "name": "sceno-intel-processing-dlq",
+      "consumer": "none",
+      "replay": "owner-approval",
+      "authorityResource": "dlq",
+      "owningIssue": 601,
+      "purpose": "Messages that failed every retry. Nothing consumes it automatically; replay needs the owner's approval."
+    }
+  ],
+  "access": {
+    "id": "access",
+    "application": {
+      "name": "sceno-intel-access",
+      "hostname": "REPLACE_WITH_INTELLIGENCE_HOSTNAME",
+      "hostnameStatus": "unknown",
+      "reason": "The hostname and zone are owner decisions and are not in the repository."
+    },
+    "policies": [
+      {
+        "name": "sceno-intel-machines",
+        "action": "non_identity",
+        "include": [
+          { "kind": "service-token", "identity": "collector" },
+          { "kind": "service-token", "identity": "reviewer" }
+        ],
+        "purpose": "The two ingestion writers reach the Worker with their own service tokens. The Worker still verifies the signed request (authority.md)."
+      },
+      {
+        "name": "sceno-intel-owner",
+        "action": "allow",
+        "include": [
+          { "kind": "owner-login", "identity": "owner" }
+        ],
+        "purpose": "The owner signs in interactively to read status, approve dead-letter replay and engage or release the kill switch."
+      }
+    ],
+    "defaultDecision": "deny"
+  },
+  "secrets": [
+    {
+      "name": "INTEL_COLLECTOR_SIGNING_KEY",
+      "holder": "collector",
+      "location": "holder-keystore",
+      "purpose": "Private half of the collector's Ed25519 ingestion key. The Worker holds only the public half, which is configuration, not a secret.",
+      "rotation": { "intervalDays": 90, "onCompromise": "The owner revokes the key id in the public key set; the collector makes a new pair. The private half never leaves the collector's key store." }
+    },
+    {
+      "name": "INTEL_REVIEWER_SIGNING_KEY",
+      "holder": "reviewer",
+      "location": "holder-keystore",
+      "purpose": "Private half of the reviewer's Ed25519 ingestion key, separate from the collector's.",
+      "rotation": { "intervalDays": 90, "onCompromise": "The owner revokes the key id in the public key set and the reviewer makes a new pair. Decisions signed after the compromise time are reviewed again." }
+    },
+    {
+      "name": "INTEL_COLLECTOR_ACCESS_CLIENT_SECRET",
+      "holder": "collector",
+      "location": "holder-keystore",
+      "purpose": "Client secret of the collector's Access service token.",
+      "rotation": { "intervalDays": 90, "onCompromise": "The owner revokes the service token in Access and issues a new one." }
+    },
+    {
+      "name": "INTEL_REVIEWER_ACCESS_CLIENT_SECRET",
+      "holder": "reviewer",
+      "location": "holder-keystore",
+      "purpose": "Client secret of the reviewer's Access service token.",
+      "rotation": { "intervalDays": 90, "onCompromise": "The owner revokes the service token in Access and issues a new one." }
+    },
+    {
+      "name": "INTEL_COLLECTOR_GITHUB_READ_TOKEN",
+      "holder": "collector",
+      "location": "holder-keystore",
+      "purpose": "Read-only GitHub token for Actions metadata, artifacts and repository contents.",
+      "rotation": { "intervalDays": 30, "onCompromise": "The owner revokes the token on GitHub. It has no write scope, so nothing on GitHub needs repair." }
+    }
+  ],
+  "crons": [
+    {
+      "expression": "23 3 * * *",
+      "purpose": "Outbox and partial-write reconciliation, once a day (#600, #601).",
+      "stopsWhenKillSwitchEngaged": true
+    },
+    {
+      "expression": "41 4 * * 0",
+      "purpose": "Retention report for the buckets, once a week (#602). It reports; deletion needs its own approval.",
+      "stopsWhenKillSwitchEngaged": true
+    }
+  ],
+  "budget": {
+    "currency": "USD",
+    "monthlyCeiling": {
+      "amount": 0,
+      "currency": "USD",
+      "status": "placeholder",
+      "reason": "No spending is approved. The ceiling stays 0 until the owner sets an amount in the spend approval step; its status then becomes owner-set."
+    },
+    "lines": [
+      {
+        "resource": "worker",
+        "kind": "unknown",
+        "reason": "No Workers request or CPU price is recorded in the repository. docs/providers.md names a Workers Paid tier for Workers AI only, with no price.",
+        "assumptions": [
+          { "status": "assumption", "quantity": 2000, "unit": "requests per day", "note": "Collector and reviewer posts plus cron runs. Not measured." }
+        ]
+      },
+      {
+        "resource": "d1-metadata",
+        "kind": "unknown",
+        "reason": "No D1 storage or row price is recorded in the repository.",
+        "assumptions": [
+          { "status": "assumption", "quantity": 1, "unit": "GB stored", "note": "Metadata only; bytes live in R2. Not measured." },
+          { "status": "assumption", "quantity": 50000, "unit": "rows written per day", "note": "Events, outbox and nonce rows. Not measured." }
+        ]
+      },
+      {
+        "resource": "r2-objects",
+        "kind": "unknown",
+        "reason": "No R2 storage or operation price is recorded in the repository.",
+        "assumptions": [
+          { "status": "assumption", "quantity": 10, "unit": "GB stored", "note": "Verified evidence objects under retention (#602). Not measured." }
+        ]
+      },
+      {
+        "resource": "r2-quarantine",
+        "kind": "unknown",
+        "reason": "No R2 storage or operation price is recorded in the repository.",
+        "assumptions": [
+          { "status": "assumption", "quantity": 2, "unit": "GB stored", "note": "Short-lived unverified bytes. Not measured." }
+        ]
+      },
+      {
+        "resource": "queue-processing",
+        "kind": "unknown",
+        "reason": "No Queues operation price is recorded in the repository, and whether Queues need a paid Workers plan on the chosen account is not recorded.",
+        "assumptions": [
+          { "status": "assumption", "quantity": 5000, "unit": "messages per day", "note": "One per accepted batch, with up to 3 retries. Not measured." }
+        ]
+      },
+      {
+        "resource": "dlq-processing",
+        "kind": "unknown",
+        "reason": "Priced as a queue; no Queues price is recorded in the repository.",
+        "assumptions": [
+          { "status": "assumption", "quantity": 10, "unit": "messages per day", "note": "Poison messages only. Not measured." }
+        ]
+      },
+      {
+        "resource": "access",
+        "kind": "unknown",
+        "reason": "No Cloudflare Access or Zero Trust plan or seat price is recorded in the repository.",
+        "assumptions": [
+          { "status": "assumption", "quantity": 1, "unit": "human user (the owner)", "note": "Plus two service tokens. Not measured." }
+        ]
+      }
+    ],
+    "unknownResources": ["access", "d1-metadata", "dlq-processing", "queue-processing", "r2-objects", "r2-quarantine", "worker"],
+    "ownerMustConfirm": [
+      "Which account holds the stack, and its current Workers plan.",
+      "Workers: price per request and per CPU time, and any included allowance on that plan.",
+      "D1: storage price, rows read and rows written, and any included allowance.",
+      "R2: storage price per GB-month and Class A and Class B operation prices; egress terms.",
+      "Queues: whether the account's plan includes Queues, and the price per operation.",
+      "Access: whether the owner plus two service tokens fit the account's Zero Trust plan without a charge.",
+      "Cron Triggers: whether they cost anything beyond the Worker requests they make.",
+      "Currency and tax on the invoice, and that the monthly ceiling is set in USD.",
+      "That a billing notification or spending limit exists at the provider for the chosen ceiling; this plan cannot read billing settings."
+    ]
+  },
+  "killSwitch": {
+    "authorityResource": "kill-switch",
+    "initialState": "engaged",
+    "disables": ["ingestion-endpoint", "queue-consumer", "cron-triggers", "gpu-consumption", "local-install"],
+    "engage": ["reviewer", "owner"],
+    "release": ["owner"],
+    "mechanism": "One row in the intelligence D1 database, read first by every ingestion request, queue batch and cron run, and by the local agent before GPU use and the collector before a local install. It starts engaged. The reviewer engages it with a signed request; the owner engages or releases it after an interactive Access sign-in. No machine key can release it. #599, #601 and #616 implement the reads; this plan only declares them."
+  },
+  "approvals": {
+    "approver": "owner",
+    "steps": [
+      { "id": "provision-worker", "action": "provision", "resources": ["worker"], "status": "not-approved", "approval": null },
+      { "id": "provision-d1", "action": "provision", "resources": ["d1-metadata"], "status": "not-approved", "approval": null },
+      { "id": "provision-r2", "action": "provision", "resources": ["r2-objects", "r2-quarantine"], "status": "not-approved", "approval": null },
+      { "id": "provision-queues", "action": "provision", "resources": ["queue-processing", "dlq-processing"], "status": "not-approved", "approval": null },
+      { "id": "provision-access", "action": "provision", "resources": ["access"], "status": "not-approved", "approval": null },
+      { "id": "store-secrets", "action": "store-secret", "resources": ["secrets"], "status": "not-approved", "approval": null },
+      { "id": "set-budget", "action": "spend", "resources": ["budget"], "status": "not-approved", "approval": null },
+      { "id": "first-deploy", "action": "deploy", "resources": ["worker", "crons", "kill-switch"], "status": "not-approved", "approval": null }
+    ]
+  }
+}

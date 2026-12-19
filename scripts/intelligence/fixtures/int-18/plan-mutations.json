@@ -1,0 +1,904 @@
+{
+  "description": "Mutations of the committed resource plan (SCENO-INT-18, #598). checkPlan, run without the example file, must return exactly the named finding codes. Path segments in brackets select an array element by its id, name, expression or resource. Positive cases must return no finding. All values are synthetic.",
+  "adversarial": [
+    {
+      "id": "A-01",
+      "description": "Shares the production D1 database name.",
+      "expect": [
+        "name-collides-with-production",
+        "name-outside-prefix"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/databases/[d1-metadata]/name",
+          "value": "scenographist-production"
+        }
+      ]
+    },
+    {
+      "id": "A-02",
+      "description": "Reuses the production R2 bucket.",
+      "expect": [
+        "name-collides-with-production",
+        "name-outside-prefix"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/buckets/[r2-objects]/name",
+          "value": "scenographist-production-assets"
+        }
+      ]
+    },
+    {
+      "id": "A-03",
+      "description": "Queue without a dead-letter queue.",
+      "expect": [
+        "queue-without-dlq"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/queues/[queue-processing]/deadLetterQueue",
+          "value": null
+        }
+      ]
+    },
+    {
+      "id": "A-04",
+      "description": "Unbounded retries (no limit).",
+      "expect": [
+        "unbounded-retries"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/queues/[queue-processing]/maxRetries",
+          "value": null
+        }
+      ]
+    },
+    {
+      "id": "A-05",
+      "description": "Retries above the bound.",
+      "expect": [
+        "unbounded-retries"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/queues/[queue-processing]/maxRetries",
+          "value": 1000
+        }
+      ]
+    },
+    {
+      "id": "A-06",
+      "description": "Secret with an inline value field.",
+      "expect": [
+        "schema-violation",
+        "secret-value-present"
+      ],
+      "ops": [
+        {
+          "op": "add",
+          "path": "/secrets/[INTEL_COLLECTOR_SIGNING_KEY]/value",
+          "value": "c3ludGhldGljLW5vdC1hLXJlYWwta2V5LWZvci10ZXN0cw"
+        }
+      ]
+    },
+    {
+      "id": "A-07",
+      "description": "Secret value pasted into the purpose text.",
+      "expect": [
+        "secret-value-present"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/secrets/[INTEL_REVIEWER_SIGNING_KEY]/purpose",
+          "value": "Key material: c3ludGhldGljLW5vdC1hLXJlYWwta2V5LWZvci10ZXN0cw"
+        }
+      ]
+    },
+    {
+      "id": "A-08",
+      "description": "Access policy is a bypass (public).",
+      "expect": [
+        "access-public"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/access/policies/[sceno-intel-machines]/action",
+          "value": "bypass"
+        }
+      ]
+    },
+    {
+      "id": "A-09",
+      "description": "Access policy includes everyone.",
+      "expect": [
+        "access-public"
+      ],
+      "ops": [
+        {
+          "op": "add",
+          "path": "/access/policies/[sceno-intel-owner]/include/-",
+          "value": {
+            "kind": "everyone",
+            "identity": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "A-10",
+      "description": "No Access application at all (its budget line and approval step removed with it).",
+      "expect": [
+        "access-public"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/access",
+          "value": null
+        },
+        {
+          "op": "remove",
+          "path": "/budget/lines/[access]"
+        },
+        {
+          "op": "replace",
+          "path": "/budget/unknownResources",
+          "value": [
+            "d1-metadata",
+            "dlq-processing",
+            "queue-processing",
+            "r2-objects",
+            "r2-quarantine",
+            "worker"
+          ]
+        },
+        {
+          "op": "remove",
+          "path": "/approvals/steps/[provision-access]"
+        }
+      ]
+    },
+    {
+      "id": "A-11",
+      "description": "Missing kill switch (null).",
+      "expect": [
+        "kill-switch-missing"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/killSwitch",
+          "value": null
+        }
+      ]
+    },
+    {
+      "id": "A-12",
+      "description": "Missing kill switch (key removed).",
+      "expect": [
+        "kill-switch-missing",
+        "schema-violation"
+      ],
+      "ops": [
+        {
+          "op": "remove",
+          "path": "/killSwitch"
+        }
+      ]
+    },
+    {
+      "id": "A-13",
+      "description": "Kill switch releasable by the local agent.",
+      "expect": [
+        "kill-switch-release-not-owner"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/killSwitch/release",
+          "value": [
+            "owner",
+            "local-agent"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A-14",
+      "description": "Estimates exceed the ceiling.",
+      "expect": [
+        "budget-exceeded"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/budget/lines/[worker]",
+          "value": {
+            "resource": "worker",
+            "kind": "estimate",
+            "amount": 25,
+            "currency": "USD",
+            "basis": {
+              "source": "scripts/intelligence/fixtures/int-18/synthetic-prices.md",
+              "note": "Synthetic test price."
+            },
+            "assumptions": []
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/budget/unknownResources",
+          "value": [
+            "access",
+            "d1-metadata",
+            "dlq-processing",
+            "queue-processing",
+            "r2-objects",
+            "r2-quarantine"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A-15",
+      "description": "Approval marked approved with no record.",
+      "expect": [
+        "approval-without-record"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[provision-d1]/status",
+          "value": "approved"
+        }
+      ]
+    },
+    {
+      "id": "A-16",
+      "description": "Approval recorded by the reviewer, not the owner.",
+      "expect": [
+        "approval-without-record"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[provision-d1]/status",
+          "value": "approved"
+        },
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[provision-d1]/approval",
+          "value": {
+            "by": "reviewer",
+            "at": "2026-12-19T10:00:00Z",
+            "reference": "#598"
+          }
+        }
+      ]
+    },
+    {
+      "id": "A-17",
+      "description": "Approval record without a time.",
+      "expect": [
+        "approval-without-record"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[provision-d1]/status",
+          "value": "approved"
+        },
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[provision-d1]/approval",
+          "value": {
+            "by": "owner",
+            "at": "yesterday",
+            "reference": "#598"
+          }
+        }
+      ]
+    },
+    {
+      "id": "A-18",
+      "description": "Unknown identity as a secret holder.",
+      "expect": [
+        "unknown-identity"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/secrets/[INTEL_COLLECTOR_GITHUB_READ_TOKEN]/holder",
+          "value": "ci-bot"
+        }
+      ]
+    },
+    {
+      "id": "A-19",
+      "description": "Unknown field.",
+      "expect": [
+        "schema-violation"
+      ],
+      "ops": [
+        {
+          "op": "add",
+          "path": "/extra",
+          "value": "x"
+        }
+      ]
+    },
+    {
+      "id": "A-20",
+      "description": "The producer holds a secret.",
+      "expect": [
+        "secret-holder-not-permitted"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/secrets/[INTEL_COLLECTOR_GITHUB_READ_TOKEN]/holder",
+          "value": "producer"
+        }
+      ]
+    },
+    {
+      "id": "A-21",
+      "description": "The owner holds a machine secret.",
+      "expect": [
+        "secret-holder-not-permitted"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/secrets/[INTEL_COLLECTOR_GITHUB_READ_TOKEN]/holder",
+          "value": "owner"
+        }
+      ]
+    },
+    {
+      "id": "A-22",
+      "description": "The producer reaches the Worker with a service token.",
+      "expect": [
+        "access-identity-not-permitted"
+      ],
+      "ops": [
+        {
+          "op": "add",
+          "path": "/access/policies/[sceno-intel-machines]/include/-",
+          "value": {
+            "kind": "service-token",
+            "identity": "producer"
+          }
+        }
+      ]
+    },
+    {
+      "id": "A-23",
+      "description": "Unknown identity in an Access policy.",
+      "expect": [
+        "unknown-identity"
+      ],
+      "ops": [
+        {
+          "op": "add",
+          "path": "/access/policies/[sceno-intel-machines]/include/-",
+          "value": {
+            "kind": "service-token",
+            "identity": "ci-bot"
+          }
+        }
+      ]
+    },
+    {
+      "id": "A-24",
+      "description": "workers.dev URL on.",
+      "expect": [
+        "worker-public-url"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/worker/workersDev",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "A-25",
+      "description": "A public bucket.",
+      "expect": [
+        "bucket-public"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/buckets/[r2-quarantine]/public",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "A-26",
+      "description": "Cron every minute.",
+      "expect": [
+        "cron-unbounded"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/crons/[23 3 * * *]/expression",
+          "value": "* * * * *"
+        }
+      ]
+    },
+    {
+      "id": "A-27",
+      "description": "Cron every five minutes.",
+      "expect": [
+        "cron-unbounded"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/crons/[23 3 * * *]/expression",
+          "value": "*/5 * * * *"
+        }
+      ]
+    },
+    {
+      "id": "A-28",
+      "description": "No cron.",
+      "expect": [
+        "cron-missing"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/crons",
+          "value": []
+        }
+      ]
+    },
+    {
+      "id": "A-29",
+      "description": "A cron that ignores the kill switch.",
+      "expect": [
+        "cron-ignores-kill-switch"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/crons/[41 4 * * 0]/stopsWhenKillSwitchEngaged",
+          "value": false
+        }
+      ]
+    },
+    {
+      "id": "A-30",
+      "description": "No ceiling.",
+      "expect": [
+        "budget-ceiling-missing"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/budget/monthlyCeiling",
+          "value": null
+        }
+      ]
+    },
+    {
+      "id": "A-31",
+      "description": "Ceiling without an amount.",
+      "expect": [
+        "budget-ceiling-missing"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/budget/monthlyCeiling/amount",
+          "value": null
+        }
+      ]
+    },
+    {
+      "id": "A-32",
+      "description": "Ceiling in another currency.",
+      "expect": [
+        "budget-currency-mismatch"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/budget/monthlyCeiling/currency",
+          "value": "EUR"
+        }
+      ]
+    },
+    {
+      "id": "A-33",
+      "description": "A resource without a budget line.",
+      "expect": [
+        "budget-line-mismatch",
+        "budget-unknowns-unlisted"
+      ],
+      "ops": [
+        {
+          "op": "remove",
+          "path": "/budget/lines/[access]"
+        }
+      ]
+    },
+    {
+      "id": "A-34",
+      "description": "An unknown cost not listed.",
+      "expect": [
+        "budget-unknowns-unlisted"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/budget/unknownResources",
+          "value": [
+            "access",
+            "d1-metadata",
+            "dlq-processing",
+            "queue-processing",
+            "r2-objects",
+            "r2-quarantine"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A-35",
+      "description": "An estimate whose price source is not in the repository.",
+      "expect": [
+        "estimate-basis-missing"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/budget/lines/[worker]",
+          "value": {
+            "resource": "worker",
+            "kind": "estimate",
+            "amount": 0,
+            "currency": "USD",
+            "basis": {
+              "source": "docs/no-such-price-list.md",
+              "note": "Invented."
+            },
+            "assumptions": []
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/budget/unknownResources",
+          "value": [
+            "access",
+            "d1-metadata",
+            "dlq-processing",
+            "queue-processing",
+            "r2-objects",
+            "r2-quarantine"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A-36",
+      "description": "Kill switch starts released.",
+      "expect": [
+        "kill-switch-initially-released"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/killSwitch/initialState",
+          "value": "released"
+        }
+      ]
+    },
+    {
+      "id": "A-37",
+      "description": "Kill switch does not stop cron triggers.",
+      "expect": [
+        "kill-switch-incomplete"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/killSwitch/disables",
+          "value": [
+            "ingestion-endpoint",
+            "queue-consumer",
+            "gpu-consumption"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A-38",
+      "description": "The collector may engage the kill switch (the matrix does not grant it).",
+      "expect": [
+        "kill-switch-engage-not-authorized"
+      ],
+      "ops": [
+        {
+          "op": "add",
+          "path": "/killSwitch/engage/-",
+          "value": "collector"
+        }
+      ]
+    },
+    {
+      "id": "A-39",
+      "description": "Nobody may release the kill switch.",
+      "expect": [
+        "kill-switch-release-not-owner"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/killSwitch/release",
+          "value": []
+        }
+      ]
+    },
+    {
+      "id": "A-40",
+      "description": "A not-approved step carries an approval record.",
+      "expect": [
+        "approval-inconsistent"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[provision-d1]/approval",
+          "value": {
+            "by": "owner",
+            "at": "2026-12-19T10:00:00Z",
+            "reference": "#598"
+          }
+        }
+      ]
+    },
+    {
+      "id": "A-41",
+      "description": "No provision step for Access.",
+      "expect": [
+        "approval-step-missing"
+      ],
+      "ops": [
+        {
+          "op": "remove",
+          "path": "/approvals/steps/[provision-access]"
+        }
+      ]
+    },
+    {
+      "id": "A-42",
+      "description": "No spend step.",
+      "expect": [
+        "approval-step-missing"
+      ],
+      "ops": [
+        {
+          "op": "remove",
+          "path": "/approvals/steps/[set-budget]"
+        }
+      ]
+    },
+    {
+      "id": "A-43",
+      "description": "A step names a resource the plan does not have.",
+      "expect": [
+        "approval-step-invalid"
+      ],
+      "ops": [
+        {
+          "op": "add",
+          "path": "/approvals/steps/[provision-d1]/resources/-",
+          "value": "d1-production"
+        }
+      ]
+    },
+    {
+      "id": "A-44",
+      "description": "A real-looking database id.",
+      "expect": [
+        "placeholder-real-looking"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/databases/[d1-metadata]/databaseId",
+          "value": "11111111-2222-3333-4444-555555555555"
+        }
+      ]
+    },
+    {
+      "id": "A-45",
+      "description": "The production placeholder database id reused.",
+      "expect": [
+        "placeholder-real-looking",
+        "shared-resource-id"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/databases/[d1-metadata]/databaseId",
+          "value": "00000000-0000-0000-0000-000000000000"
+        }
+      ]
+    },
+    {
+      "id": "A-46",
+      "description": "The dead-letter queue is the queue itself.",
+      "expect": [
+        "queue-without-dlq",
+        "shared-resource-id"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/queues/[queue-processing]/deadLetterQueue",
+          "value": "sceno-intel-processing"
+        },
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/name",
+          "value": "sceno-intel-processing"
+        }
+      ]
+    },
+    {
+      "id": "A-47",
+      "description": "The database maps to production data in the authority matrix.",
+      "expect": [
+        "authority-resource-mismatch"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/databases/[d1-metadata]/authorityResource",
+          "value": "production-data"
+        }
+      ]
+    },
+    {
+      "id": "A-48",
+      "description": "A name prefix that overlaps production.",
+      "expect": [
+        "name-collides-with-production",
+        "name-outside-prefix"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/namePrefix",
+          "value": "scenographist-"
+        }
+      ]
+    },
+    {
+      "id": "A-49",
+      "description": "A production binding name reused.",
+      "expect": [
+        "name-collides-with-production",
+        "name-outside-prefix"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/databases/[d1-metadata]/binding",
+          "value": "DB"
+        }
+      ]
+    },
+    {
+      "id": "A-50",
+      "description": "A production secret name reused.",
+      "expect": [
+        "name-collides-with-production",
+        "name-outside-prefix"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/secrets/[INTEL_COLLECTOR_GITHUB_READ_TOKEN]/name",
+          "value": "SESSION_SECRET"
+        }
+      ]
+    },
+    {
+      "id": "A-51",
+      "description": "Two buckets with one name.",
+      "expect": [
+        "shared-resource-id"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/buckets/[r2-quarantine]/name",
+          "value": "sceno-intel-objects"
+        }
+      ]
+    }
+  ],
+  "positive": [
+    {
+      "id": "P-01",
+      "description": "An owner approval with who, when and reference is accepted.",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[provision-d1]/status",
+          "value": "approved"
+        },
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[provision-d1]/approval",
+          "value": {
+            "by": "owner",
+            "at": "2026-12-19T10:00:00Z",
+            "reference": "Owner approval comment on #598 (synthetic)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "P-02",
+      "description": "An estimate within the ceiling, citing a repository source, is accepted.",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/budget/lines/[worker]",
+          "value": {
+            "resource": "worker",
+            "kind": "estimate",
+            "amount": 25,
+            "currency": "USD",
+            "basis": {
+              "source": "scripts/intelligence/fixtures/int-18/synthetic-prices.md",
+              "note": "Synthetic test price."
+            },
+            "assumptions": []
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/budget/unknownResources",
+          "value": [
+            "access",
+            "d1-metadata",
+            "dlq-processing",
+            "queue-processing",
+            "r2-objects",
+            "r2-quarantine"
+          ]
+        },
+        {
+          "op": "replace",
+          "path": "/budget/monthlyCeiling",
+          "value": {
+            "amount": 25,
+            "currency": "USD",
+            "status": "owner-set",
+            "reason": "Synthetic owner-set ceiling for the test."
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,296 @@
+// Private resource plan and cost review (SCENO-INT-18, #598): the committed
+// plan and its schema, the production names read from this tree, adversarial
+// plan mutations and example-file edits with their exact findings, and the
+// command line.
+// Run with `node --test scripts/intelligence/*.test.mjs` (no npm install needed).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { committedMatrix } from './authority.mjs';
+import { checkSchema, validate } from './json-schema.mjs';
+import {
+  ERROR_CODES, FINDING_CODES, MAX_RETRIES, PLAN_CONTRACT, PLAN_PATH, PLAN_SCHEMA_ID, PLAN_SCHEMA_PATH,
+  checkCommittedPlan, checkPlan, expectedExamplePairs, isBoundedCron, readDotenvKeys, readEnvInterface, readProductionSources, readWranglerPairs, run,
+} from './resource-plan.mjs';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const fixtures = fileURLToPath(new URL('./fixtures/int-18/', import.meta.url));
+const json = (path) => JSON.parse(readFileSync(path, 'utf8'));
+const readText = (path) => readFileSync(join(root, path), 'utf8');
+const BASELINE = '9f0cde63ad632c58d2c03a0cfa8896b4de8438ce';
+const plan = json(join(root, PLAN_PATH));
+const matrix = committedMatrix();
+const production = readProductionSources(readText, plan.productionSources);
+const exampleSource = readText(plan.exampleConfig);
+const exists = (path) => existsSync(join(root, path));
+const mutations = json(join(fixtures, 'plan-mutations.json'));
+const exampleEdits = json(join(fixtures, 'example-edits.json'));
+const codes = (result) => [...new Set(result.findings.map((f) => f.code))].sort();
+
+function applyOps(doc, ops) {
+  const out = structuredClone(doc);
+  for (const { op, path, value } of ops) {
+    const segs = path.split('/').slice(1);
+    const resolve = (container, seg) => {
+      const m = /^\[(.+)\]$/.exec(seg);
+      if (!m) return seg;
+      const index = container.findIndex((e) => [e.id, e.name, e.expression, e.resource].includes(m[1]));
+      assert.ok(index >= 0, `${path}: nothing matches ${seg}`);
+      return index;
+    };
+    let parent = out;
+    for (const seg of segs.slice(0, -1)) {
+      const key = resolve(parent, seg);
+      assert.ok(key in parent, `${path}: ${seg} does not exist`);
+      parent = parent[key];
+    }
+    const last = segs.at(-1);
+    if (op === 'add' && last === '-') parent.push(value);
+    else {
+      const key = resolve(parent, last);
+      if (op === 'add') parent[key] = value;
+      else if (op === 'replace') {
+        assert.ok(key in parent, `${path} does not exist`);
+        parent[key] = value;
+      } else if (op === 'remove') {
+        assert.ok(key in parent, `${path} does not exist`);
+        if (Array.isArray(parent)) parent.splice(key, 1);
+        else delete parent[key];
+      } else assert.fail(`unknown op ${op}`);
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// The schema and the committed plan.
+
+test('the schema is closed, uses only implemented keywords and carries the v1 id', () => {
+  const schema = json(join(root, PLAN_SCHEMA_PATH));
+  checkSchema(schema);
+  assert.equal(schema.$id, PLAN_SCHEMA_ID);
+  assert.equal(schema.properties.contract.const, PLAN_CONTRACT);
+  assert.equal(PLAN_CONTRACT, 'scenographist.intelligence.resource-plan/1');
+  let objects = 0;
+  const walk = (node) => {
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (node === null || typeof node !== 'object') return;
+    if (node.type === 'object' || (Array.isArray(node.type) && node.type.includes('object')) || 'properties' in node) {
+      objects++;
+      assert.equal(node.additionalProperties, false, 'an object schema is open');
+    }
+    Object.values(node).forEach(walk);
+  };
+  walk(schema);
+  assert.ok(objects > 10);
+});
+
+test('the committed plan matches its schema, has no finding and is bound to the baseline revision', () => {
+  const schema = json(join(root, PLAN_SCHEMA_PATH));
+  assert.deepEqual(validate(schema, plan), { valid: true, errors: [] });
+  const result = checkCommittedPlan(root);
+  assert.deepEqual(result.findings, []);
+  assert.equal(result.ok, true);
+  assert.equal(plan.revision, BASELINE);
+  assert.deepEqual(plan.schema, { id: PLAN_SCHEMA_ID, version: 1 });
+});
+
+test('the committed plan provisions nothing: every step is not-approved, the ceiling is 0 and every cost is unknown', () => {
+  assert.ok(plan.approvals.steps.length >= 8);
+  for (const step of plan.approvals.steps) assert.deepEqual([step.id, step.status, step.approval], [step.id, 'not-approved', null]);
+  assert.equal(plan.status, 'plan-only');
+  assert.equal(plan.account.status, 'unknown');
+  assert.equal(plan.access.application.hostnameStatus, 'unknown');
+  const { costs } = checkCommittedPlan(root);
+  assert.deepEqual(costs, {
+    currency: 'USD', ceiling: 0, estimatedTotal: 0, estimatedResources: [],
+    unknownResources: ['access', 'd1-metadata', 'dlq-processing', 'queue-processing', 'r2-objects', 'r2-quarantine', 'worker'],
+  });
+  // No price is invented: every line is unknown, and every assumption is labelled as one.
+  for (const line of plan.budget.lines) {
+    assert.equal(line.kind, 'unknown');
+    for (const a of line.assumptions) assert.equal(a.status, 'assumption');
+  }
+  assert.equal(plan.killSwitch.initialState, 'engaged');
+  assert.deepEqual(plan.killSwitch.release, ['owner']);
+});
+
+test('the plan uses the identities and kill-switch resources of the INT-02 authority matrix', () => {
+  const ids = matrix.identities.map((i) => i.id);
+  for (const s of plan.secrets) assert.ok(['collector', 'reviewer'].includes(s.holder) && ids.includes(s.holder), s.name);
+  const releasers = matrix.rules.filter((r) => r.actions.includes('release') && r.resources.includes('kill-switch')).map((r) => r.identity);
+  assert.deepEqual(releasers, ['owner']);
+  assert.ok(matrix.resources.some((r) => r.id === 'kill-switch') && matrix.resources.some((r) => r.id === 'gpu-budget'));
+  assert.ok(plan.killSwitch.disables.includes('gpu-consumption'));
+});
+
+// ---------------------------------------------------------------------------
+// Production names come from the tree at test time.
+
+test('production names and ids are read from the tree, not copied into the checker', () => {
+  for (const name of ['scenographist', 'scenographist-production', 'scenographist-production-assets', 'scenographist-production-generation', 'scenographist-production-generation-dlq', 'scenographist-preview', 'DB', 'BUCKET', 'GENERATION_QUEUE', 'SESSION_SECRET', 'GenerationJob'])
+    assert.ok(production.names.includes(name), name);
+  assert.ok(production.ids.includes('00000000-0000-0000-0000-000000000000'));
+  assert.deepEqual(production.sources.map((s) => [s.path, s.kind]), [['wrangler.toml', 'wrangler'], ['cloudflare-pages/wrangler.toml', 'wrangler'], ['worker/env.ts', 'env-interface'], ['.dev.vars.example', 'dotenv-example']]);
+  const source = readText('scripts/intelligence/resource-plan.mjs');
+  assert.doesNotMatch(source, /scenographist-production/, 'the checker does not hard-code production names');
+});
+
+test('a production name that changes in the tree is caught: a wrangler.toml naming the plan bucket collides', () => {
+  const altered = (path) => (path === 'wrangler.toml' ? `${readText(path)}\n[[env.other.r2_buckets]]\nbinding = "OTHER"\nbucket_name = "sceno-intel-objects"\n` : readText(path));
+  const prod = readProductionSources(altered, plan.productionSources);
+  const result = checkPlan(plan, { production: prod, matrix, exists });
+  assert.deepEqual(codes(result), ['name-collides-with-production']);
+  // The bucket name collides, and a production name now starts with the plan's prefix.
+  assert.deepEqual(result.findings.map((f) => f.path), ['/buckets/0/name', '/namePrefix']);
+});
+
+test('the production reader fails closed on what it cannot read', () => {
+  const reads = (files) => (path) => {
+    if (!(path in files)) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+    return files[path];
+  };
+  const err = (fn) => {
+    try {
+      fn();
+    } catch (error) {
+      return error.code;
+    }
+    return null;
+  };
+  assert.equal(err(() => readProductionSources(reads({}), ['wrangler.toml'])), 'PRODUCTION_SOURCE_UNREADABLE');
+  assert.equal(err(() => readProductionSources(reads({ 'x.json': '{}' }), ['x.json'])), 'PRODUCTION_SOURCE_UNSUPPORTED');
+  for (const text of [
+    'name = """multi\nline"""',
+    'name = "open',
+    'd1_databases.database_name = "x"',
+    '"bucket_name" = "x"',
+    'env = { staging = { name = "x" } }',
+    'name = 5',
+    'new_sqlite_classes = "A"',
+    'crons = [\n"1 * * * *"',
+    'just words',
+  ]) assert.equal(err(() => readWranglerPairs(text, 't')), 'PRODUCTION_SOURCE_UNREADABLE', text);
+  assert.equal(err(() => readEnvInterface('export interface Other {\n  A: string;\n}\n', 'e')), 'PRODUCTION_SOURCE_UNREADABLE');
+  assert.equal(err(() => readDotenvKeys('not a pair\n', 'd')), 'PRODUCTION_SOURCE_UNREADABLE');
+  assert.deepEqual(readDotenvKeys('# c\n\nA=1\nexport B=\n', 'd'), ['A', 'B']);
+  assert.deepEqual(readWranglerPairs('[[x]]\nname = "a" # c\nlist = [\n "b",\n "c"\n]\nn = 3\nsimple = { limit = 1 }\n', 't').map((p) => [p.table, p.key, p.value]), [
+    ['x', 'name', 'a'], ['x', 'list', ['b', 'c']], ['x', 'n', 3], ['x', 'simple', undefined],
+  ]);
+  for (const code of ['PRODUCTION_SOURCE_UNREADABLE', 'PRODUCTION_SOURCE_UNSUPPORTED', 'EXAMPLE_UNREADABLE', 'PLAN_UNREADABLE', 'MATRIX_INVALID', 'USAGE']) assert.ok(ERROR_CODES.includes(code));
+});
+
+// ---------------------------------------------------------------------------
+// Adversarial and positive plan mutations.
+
+for (const m of mutations.adversarial) {
+  test(`${m.id} ${m.description} -> ${m.expect.join(', ')}`, () => {
+    const result = checkPlan(applyOps(plan, m.ops), { production, matrix, exists });
+    assert.deepEqual(codes(result), m.expect, JSON.stringify(result.findings, null, 1));
+    assert.equal(result.ok, false);
+  });
+}
+
+for (const p of mutations.positive) {
+  test(`${p.id} ${p.description}`, () => {
+    const result = checkPlan(applyOps(plan, p.ops), { production, matrix, exists });
+    assert.deepEqual(result.findings, []);
+  });
+}
+
+test('every finding code except example drift has an adversarial plan fixture, and fixture ids are unique', () => {
+  for (const code of FINDING_CODES.filter((c) => c !== 'example-config-drift')) assert.ok(mutations.adversarial.some((m) => m.expect.includes(code)), `${code} has no fixture`);
+  for (const m of mutations.adversarial) for (const c of m.expect) assert.ok(FINDING_CODES.includes(c), c);
+  const ids = [...mutations.adversarial, ...mutations.positive].map((m) => m.id);
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+test('the cases the issue names are present with their findings', () => {
+  const expect = (id) => mutations.adversarial.find((m) => m.id === id).expect;
+  assert.ok(expect('A-01').includes('name-collides-with-production'));
+  assert.ok(expect('A-02').includes('name-collides-with-production'));
+  assert.deepEqual(expect('A-03'), ['queue-without-dlq']);
+  assert.deepEqual(expect('A-04'), ['unbounded-retries']);
+  assert.ok(expect('A-06').includes('secret-value-present'));
+  assert.deepEqual(expect('A-08'), ['access-public']);
+  assert.deepEqual(expect('A-11'), ['kill-switch-missing']);
+  assert.deepEqual(expect('A-13'), ['kill-switch-release-not-owner']);
+  assert.deepEqual(expect('A-14'), ['budget-exceeded']);
+  assert.deepEqual(expect('A-15'), ['approval-without-record']);
+  assert.deepEqual(expect('A-18'), ['unknown-identity']);
+  assert.deepEqual(expect('A-19'), ['schema-violation']);
+});
+
+test('checkPlan never throws on malformed input and reports it', () => {
+  for (const bad of [null, 1, 'x', [], {}, { secrets: 'x', queues: [null], crons: [1], budget: [], killSwitch: 'x', approvals: { steps: [null] } }]) {
+    const result = checkPlan(bad, { production, matrix, exists });
+    assert.equal(result.ok, false);
+    assert.ok(codes(result).includes('schema-violation'));
+  }
+});
+
+test('findings are deterministic: same input, same bytes, sorted by code and path', () => {
+  const doc = applyOps(plan, mutations.adversarial.find((m) => m.id === 'A-48').ops);
+  const a = checkPlan(doc, { production, matrix, exists });
+  const b = checkPlan(structuredClone(doc), { production, matrix, exists });
+  assert.equal(JSON.stringify(a), JSON.stringify(b));
+  const keys = a.findings.map((f) => `${f.code} ${f.path}`);
+  assert.deepEqual(keys, [...keys].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0)));
+});
+
+test('cron bounds: a fixed minute, at most hourly', () => {
+  for (const ok of ['23 3 * * *', '41 4 * * 0', '0 * * * *', '5 6 1,15 * *']) assert.equal(isBoundedCron(ok), true, ok);
+  for (const bad of ['* * * * *', '*/5 * * * *', '0-59 * * * *', '0,30 * * * *', '60 * * * *', '1 24 * * *', '1 2 * *', '1 2 * * * *', '1  2 * * *', '@hourly', 5]) assert.equal(isBoundedCron(bad), false, String(bad));
+  assert.equal(MAX_RETRIES, 10);
+});
+
+// ---------------------------------------------------------------------------
+// The non-deployable example configuration.
+
+test('the example file matches the plan exactly and holds only placeholders', () => {
+  const pairs = readWranglerPairs(exampleSource, plan.exampleConfig, 'EXAMPLE_UNREADABLE');
+  assert.equal(pairs.find((p) => p.key === 'account_id').value, 'REPLACE_WITH_INTELLIGENCE_ACCOUNT_ID');
+  assert.equal(pairs.find((p) => p.key === 'database_id').value, 'REPLACE_WITH_INTEL_D1_DATABASE_ID');
+  assert.equal(pairs.find((p) => p.key === 'workers_dev').value, false);
+  assert.ok(!existsSync(join(root, plan.worker.main)), 'the example points at an entry file that does not exist yet (#599), so it cannot build');
+  assert.ok(expectedExamplePairs(plan).includes('max_retries=3'));
+  assert.deepEqual(checkPlan(plan, { production, matrix, exampleSource, exists }).findings, []);
+});
+
+for (const e of exampleEdits.cases) {
+  test(`${e.id} ${e.description} -> ${e.expect.join(', ')}`, () => {
+    assert.ok(exampleSource.includes(e.find), `${e.id}: the text to replace is not in the example`);
+    const result = checkPlan(plan, { production, matrix, exampleSource: exampleSource.replace(e.find, e.with), exists });
+    assert.deepEqual(codes(result), e.expect, JSON.stringify(result.findings, null, 1));
+  });
+}
+
+test('nothing deploys or reads the example: wrangler does not find it by name and no workflow, package script or deployment script names it', () => {
+  assert.doesNotMatch(plan.exampleConfig, /(^|\/)wrangler\.(toml|json|jsonc)$/);
+  const files = [
+    ...readdirSync(join(root, '.github/workflows')).map((f) => `.github/workflows/${f}`),
+    ...readdirSync(join(root, 'scripts/deployment')).map((f) => `scripts/deployment/${f}`),
+    'package.json',
+    'vitest.config.ts',
+  ];
+  for (const file of files) {
+    const text = readText(file);
+    assert.doesNotMatch(text, /wrangler\.intelligence|deployment\/intelligence|intelligence-worker/, file);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Command line.
+
+test('the command line reports the committed plan with exit 0 and canonical JSON', () => {
+  const { status, stdout, stderr } = run([]);
+  assert.equal(status, 0, stderr);
+  const report = JSON.parse(stdout);
+  assert.equal(report.ok, true);
+  assert.deepEqual(report.findings, []);
+  assert.match(stderr, /^resource-plan: 0 finding\(s\)/);
+  assert.equal(run(['--bogus']).status, 2);
+  assert.equal(run(['--plan', 'docs/intelligence/no-such-plan.json']).status, 2);
+});

@@ -1,0 +1,87 @@
+{
+  "description": "Text edits of deployment/intelligence/wrangler.intelligence.example.toml (SCENO-INT-18, #598). checkPlan on the committed plan with the edited text must return exactly the named finding codes. All values are synthetic.",
+  "cases": [
+    {
+      "id": "E-01",
+      "description": "The example names the production Worker.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "name = \"sceno-intel-ingest\"",
+      "with": "name = \"scenographist-production\""
+    },
+    {
+      "id": "E-02",
+      "description": "A real-looking database id.",
+      "expect": [
+        "example-config-drift",
+        "placeholder-real-looking"
+      ],
+      "find": "database_id = \"REPLACE_WITH_INTEL_D1_DATABASE_ID\"",
+      "with": "database_id = \"11111111-2222-3333-4444-555555555555\""
+    },
+    {
+      "id": "E-03",
+      "description": "An extra service binding to production.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "[[r2_buckets]]\nbinding = \"INTEL_OBJECTS\"",
+      "with": "[[services]]\nbinding = \"PROD\"\nservice = \"scenographist-production\"\n\n[[r2_buckets]]\nbinding = \"INTEL_OBJECTS\""
+    },
+    {
+      "id": "E-04",
+      "description": "A public route.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "routes = []",
+      "with": "routes = [\"intel.example.invalid/*\"]"
+    },
+    {
+      "id": "E-05",
+      "description": "A production environment table.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "[triggers]",
+      "with": "[env.production]\nworkers_dev = false\n\n[triggers]"
+    },
+    {
+      "id": "E-06",
+      "description": "A multi-line string the reader cannot read.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "compatibility_date = \"2026-08-01\"",
+      "with": "compatibility_date = \"\"\"2026-08-01\"\"\""
+    },
+    {
+      "id": "E-07",
+      "description": "Retries differ from the plan.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "max_retries = 3",
+      "with": "max_retries = 30"
+    },
+    {
+      "id": "E-08",
+      "description": "A cron missing from the example.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "crons = [\"23 3 * * *\", \"41 4 * * 0\"]",
+      "with": "crons = [\"23 3 * * *\"]"
+    },
+    {
+      "id": "E-09",
+      "description": "workers.dev on in the example.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "workers_dev = false",
+      "with": "workers_dev = true"
+    }
+  ]
+}
