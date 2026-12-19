@@ -1,0 +1,206 @@
+{
+  "numTotalTestSuites": 9,
+  "numPassedTestSuites": 4,
+  "numFailedTestSuites": 5,
+  "numPendingTestSuites": 0,
+  "numTotalTests": 11,
+  "numPassedTests": 5,
+  "numFailedTests": 1,
+  "numPendingTests": 4,
+  "numTodoTests": 1,
+  "snapshot": {
+    "added": 0,
+    "failure": false,
+    "filesAdded": 0,
+    "filesRemoved": 0,
+    "filesRemovedList": [],
+    "filesUnmatched": 0,
+    "filesUpdated": 0,
+    "matched": 0,
+    "total": 0,
+    "unchecked": 0,
+    "uncheckedKeysByFile": [],
+    "unmatched": 0,
+    "updated": 0,
+    "didUpdate": false
+  },
+  "startTime": 1700000000000,
+  "success": false,
+  "testResults": [
+    {
+      "assertionResults": [
+        {
+          "ancestorTitles": [
+            "group"
+          ],
+          "fullName": "group passes",
+          "status": "passed",
+          "title": "passes",
+          "duration": 1.25,
+          "failureMessages": [],
+          "meta": {},
+          "tags": []
+        },
+        {
+          "ancestorTitles": [
+            "group"
+          ],
+          "fullName": "group fails",
+          "status": "failed",
+          "title": "fails",
+          "duration": 5.25,
+          "failureMessages": [
+            "AssertionError: expected 1 to be 2 // password=fixture-not-a-secret\n    at /home/runner/secret/path.ts:3:5"
+          ],
+          "meta": {},
+          "tags": []
+        },
+        {
+          "ancestorTitles": [
+            "group"
+          ],
+          "fullName": "group skipped",
+          "status": "skipped",
+          "title": "skipped",
+          "failureMessages": [],
+          "meta": {},
+          "tags": []
+        },
+        {
+          "ancestorTitles": [
+            "group"
+          ],
+          "fullName": "group later",
+          "status": "todo",
+          "title": "later",
+          "failureMessages": [],
+          "meta": {},
+          "tags": []
+        },
+        {
+          "ancestorTitles": [
+            "group",
+            "inner"
+          ],
+          "fullName": "group inner passes",
+          "status": "passed",
+          "title": "passes",
+          "duration": 0.25,
+          "failureMessages": [],
+          "meta": {},
+          "tags": []
+        }
+      ],
+      "startTime": 1700000000000,
+      "endTime": 1700000000100,
+      "status": "failed",
+      "message": "",
+      "name": "/repo/client/src/fixture/mixed.test.ts"
+    },
+    {
+      "assertionResults": [],
+      "startTime": 1700000000000,
+      "endTime": 1700000000100,
+      "status": "failed",
+      "message": "Cannot find module './does-not-exist' imported from /home/runner/work/private-path/x.ts",
+      "name": "/repo/client/src/fixture/import-error.test.ts"
+    },
+    {
+      "assertionResults": [
+        {
+          "ancestorTitles": [],
+          "fullName": "one",
+          "status": "skipped",
+          "title": "one",
+          "failureMessages": [],
+          "meta": {},
+          "tags": []
+        }
+      ],
+      "startTime": 1700000000000,
+      "endTime": 1700000000100,
+      "status": "failed",
+      "message": "setup failed: token=ghp_FIXTUREFAKE0000000000000000000000000",
+      "name": "/repo/client/src/fixture/before-all.test.ts"
+    },
+    {
+      "assertionResults": [
+        {
+          "ancestorTitles": [
+            "off"
+          ],
+          "fullName": "off a",
+          "status": "skipped",
+          "title": "a",
+          "failureMessages": [],
+          "meta": {},
+          "tags": []
+        },
+        {
+          "ancestorTitles": [
+            "off"
+          ],
+          "fullName": "off b",
+          "status": "skipped",
+          "title": "b",
+          "failureMessages": [],
+          "meta": {},
+          "tags": []
+        }
+      ],
+      "startTime": 1700000000000,
+      "endTime": 1700000000100,
+      "status": "passed",
+      "message": "",
+      "name": "/repo/client/src/fixture/describe-skip.test.ts"
+    },
+    {
+      "assertionResults": [
+        {
+          "ancestorTitles": [],
+          "fullName": "ran",
+          "status": "passed",
+          "title": "ran",
+          "duration": 1.25,
+          "failureMessages": [],
+          "meta": {},
+          "tags": []
+        }
+      ],
+      "startTime": 1700000000000,
+      "endTime": 1700000000100,
+      "status": "failed",
+      "message": "teardown failed: Authorization: Bearer fixture-not-a-secret",
+      "name": "/repo/client/src/fixture/after-all.test.ts"
+    },
+    {
+      "assertionResults": [
+        {
+          "ancestorTitles": [],
+          "fullName": "same",
+          "status": "passed",
+          "title": "same",
+          "duration": 1.25,
+          "failureMessages": [],
+          "meta": {},
+          "tags": []
+        },
+        {
+          "ancestorTitles": [],
+          "fullName": "same",
+          "status": "passed",
+          "title": "same",
+          "duration": 0.25,
+          "failureMessages": [],
+          "meta": {},
+          "tags": []
+        }
+      ],
+      "startTime": 1700000000000,
+      "endTime": 1700000000100,
+      "status": "passed",
+      "message": "",
+      "name": "/repo/client/src/fixture/same-title.test.ts"
+    }
+  ]
+}
