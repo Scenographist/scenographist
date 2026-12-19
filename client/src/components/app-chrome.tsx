@@ -1,35 +1,81 @@
-import { useEffect, useState } from "react";
-import { Link, useLocation } from "wouter";
-import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
+import { useEffect, useState, type ReactNode } from "react";
+import { CircleAlert, CircleCheck, Clock, WifiOff } from "lucide-react";
+import { useAuth } from "@/hooks/use-auth";
 
-const routeLabels: Record<string, string> = {
-  dashboard: "Scenes", studio: "Studio", projects: "Projects", settings: "Settings",
-  queue: "Render queue", apps: "Apps", files: "Files", tasks: "Tasks", voice: "Voice", draw: "Draw", admin: "Operations",
-};
-
-/** The existing route determines the breadcrumb; no second navigation registry. */
-export function AppBreadcrumb() {
-  const [location] = useLocation();
-  const section = location.split("/")[1];
-  return (
-    <Breadcrumb className="min-w-0">
-      <BreadcrumbList className="flex-nowrap min-w-0">
-        <BreadcrumbItem className="hidden lg:inline-flex">
-          <BreadcrumbLink asChild><Link href="/dashboard">Scenographist</Link></BreadcrumbLink>
-        </BreadcrumbItem>
-        <BreadcrumbSeparator className="hidden lg:block" />
-        <BreadcrumbItem className="min-w-0"><BreadcrumbPage className="truncate">{routeLabels[section] ?? "Workspace"}</BreadcrumbPage></BreadcrumbItem>
-      </BreadcrumbList>
-    </Breadcrumb>
-  );
-}
-
+/** Browser-local clock; since #149 it is shown in More › Account. */
 export function AppClock() {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => { const timer = window.setInterval(() => setNow(new Date()), 1000); return () => window.clearInterval(timer); }, []);
-  return <time className="hidden xl:block text-xs tabular-nums text-muted-foreground whitespace-nowrap" dateTime={now.toISOString()} aria-label="Local time">{new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" }).format(now)}</time>;
+  return <time className="text-xs tabular-nums text-muted-foreground whitespace-nowrap" dateTime={now.toISOString()} aria-label="Local time">{new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" }).format(now)}</time>;
 }
 
+/** The browser's connection, as text plus a mark (#149): never colour alone. */
+export function useConnection() {
+  const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine !== false));
+  const [recovered, setRecovered] = useState(false);
+  useEffect(() => {
+    const up = () => { setOnline(true); setRecovered(true); };
+    const down = () => { setOnline(false); setRecovered(false); };
+    window.addEventListener("online", up);
+    window.addEventListener("offline", down);
+    return () => { window.removeEventListener("online", up); window.removeEventListener("offline", down); };
+  }, []);
+  return { online, recovered };
+}
+
+const statusButton =
+  "underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-sm min-h-11 md:min-h-0 disabled:opacity-60";
+
+/**
+ * Connection and session in words plus a mark (#149). Interrupted, recovered,
+ * expired and stale all open in place: the page and the scene stay, and
+ * nothing is discarded.
+ */
 export function WorkspaceStatus() {
-  return <footer aria-label="Workspace status" className="flex items-center justify-between gap-3 border-t bg-card px-4 py-1 text-xs text-muted-foreground shrink-0"><span>Signed in</span><span>Scene coordinates · m · Y up</span></footer>;
+  const { online, recovered } = useConnection();
+  const { expired, stale, checking, recheck } = useAuth();
+  // Coming back online is when a session that ended meanwhile shows up.
+  useEffect(() => {
+    if (recovered) recheck();
+  }, [recovered, recheck]);
+  let mark = <CircleCheck className="h-3 w-3 shrink-0" aria-hidden />;
+  let text = recovered ? "Signed in · back online" : "Signed in";
+  let action: ReactNode = null;
+  if (!online) {
+    mark = <WifiOff className="h-3 w-3 shrink-0" aria-hidden />;
+    text = "Offline · this page stays open; reconnect to save";
+  } else if (expired) {
+    mark = <CircleAlert className="h-3 w-3 shrink-0" aria-hidden />;
+    text = "Session expired · this page and your edits stay open; sign in again to save";
+    action = (
+      <>
+        <a href="/login" target="_blank" rel="noopener" className={statusButton} data-testid="link-session-sign-in">
+          Sign in in a new tab
+        </a>
+        <button type="button" className={statusButton} onClick={recheck} disabled={checking} data-testid="button-session-check">
+          {checking ? "Checking…" : "Check again"}
+        </button>
+      </>
+    );
+  } else if (stale) {
+    mark = <Clock className="h-3 w-3 shrink-0" aria-hidden />;
+    text = "Signed in · could not refresh your account; showing what was loaded";
+    action = (
+      <button type="button" className={statusButton} onClick={recheck} disabled={checking} data-testid="button-session-check">
+        {checking ? "Checking…" : "Try again"}
+      </button>
+    );
+  }
+  return (
+    <footer aria-label="Workspace status" className="flex flex-wrap items-center justify-between gap-x-3 border-t bg-card px-4 py-1 text-xs text-muted-foreground shrink-0">
+      <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
+        <span role="status" data-testid="connection-status" className="flex min-w-0 items-center gap-1.5">
+          {mark}
+          {text}
+        </span>
+        {action}
+      </span>
+      <span className="shrink-0">Scene coordinates · m · Y up</span>
+    </footer>
+  );
 }
