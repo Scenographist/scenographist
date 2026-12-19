@@ -313,8 +313,14 @@ export function readProductionSources(readText, paths) {
     const own = { names: new Set(), ids: new Set() };
     if (/(^|\/)wrangler\.toml$/.test(path)) {
       kind = 'wrangler';
-      for (const { key, value } of readWranglerPairs(text, path)) {
-        if (NAME_KEYS.has(key)) own.names.add(value);
+      for (const { table, key, value, line } of readWranglerPairs(text, path)) {
+        const leaf = table.split('.').at(-1);
+        // A [vars] key is a binding name in the production Worker's env; so is each [secrets] required name.
+        if (leaf === 'vars') own.names.add(key);
+        else if (leaf === 'secrets' && key === 'required') {
+          if (!Array.isArray(value)) throw new ResourcePlanError('PRODUCTION_SOURCE_UNREADABLE', `${path}:${line}: secrets.required must be a list of strings`);
+          value.forEach((v) => own.names.add(v));
+        } else if (NAME_KEYS.has(key)) own.names.add(value);
         else if (NAME_LIST_KEYS.has(key)) value.forEach((v) => own.names.add(v));
         else if (ID_KEYS.has(key)) own.ids.add(value);
       }

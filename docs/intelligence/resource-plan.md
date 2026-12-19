@@ -157,8 +157,12 @@ Every step in `approvals.steps` starts as `not-approved` with `approval: null`:
    on a step that is not approved (`approval-inconsistent`). Step ids are
    unique, and each resource is in exactly one provision step.
 4. Only after the pull request is merged does the owner create that resource,
-   by their normal process, and replace the matching placeholder in the plan
-   and the example file in a further pull request.
+   by their normal process. The real account id, database id and Access
+   hostname never enter the repository: the plan and the example file keep
+   their `REPLACE_WITH_...` placeholders for good (the checker refuses a real
+   looking value there with `placeholder-real-looking`, whatever the approval
+   state), and the deployable config that holds the real values lives with the
+   owner, outside the tree.
 
 Approval is the owner's act (authority rule R-14, `human-interactive`). No
 script in this repository creates a resource.
@@ -175,7 +179,9 @@ Exit 2: an input could not be read.
 
 Production names are read from the tree when the check runs: every name,
 binding and id in `wrangler.toml` and `cloudflare-pages/wrangler.toml`, the
-field names of `Env` in `worker/env.ts` and the keys of `.dev.vars.example`. No
+keys of every `[vars]` table (default and per environment) and the names in
+every `[secrets]` `required` list there, the field names of `Env` in
+`worker/env.ts` and the keys of `.dev.vars.example`. No
 production name is written into the checker.
 
 The list of those files is fixed in the checker (`PRODUCTION_SOURCES`), as is

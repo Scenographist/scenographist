@@ -167,6 +167,11 @@ test('the production reader fails closed on what it cannot read', () => {
   };
   assert.equal(err(() => readProductionSources(reads({}), ['wrangler.toml'])), 'PRODUCTION_SOURCE_UNREADABLE');
   assert.equal(err(() => readProductionSources(reads({ 'x.json': '{}' }), ['x.json'])), 'PRODUCTION_SOURCE_UNSUPPORTED');
+  // Regression: [vars] keys and [secrets] required names are binding names in the production env, and were not read.
+  const vars = readProductionSources(reads({ 'wrangler.toml': 'name = "w"\n[vars]\nINTEL_DB = "shared"\n[env.staging.vars]\nSTAGE_ONLY = "1"\n[secrets]\nrequired = ["INTEL_REVIEWER_SIGNING_KEY"]\n' }), ['wrangler.toml']);
+  for (const n of ['INTEL_DB', 'STAGE_ONLY', 'INTEL_REVIEWER_SIGNING_KEY']) assert.ok(vars.names.includes(n), n);
+  assert.ok(!vars.names.includes('shared'));
+  assert.equal(err(() => readProductionSources(reads({ 'wrangler.toml': '[secrets]\nrequired = "X"\n' }), ['wrangler.toml'])), 'PRODUCTION_SOURCE_UNREADABLE');
   for (const text of [
     'name = """multi\nline"""',
     'name = "open',
