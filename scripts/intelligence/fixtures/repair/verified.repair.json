@@ -1,0 +1,34 @@
+{
+  "schema": "sceno.intelligence.repair/v1",
+  "fingerprint": {
+    "id": "f_16f78ca8938c5df2d34186e3a2cd77c7",
+    "failureClass": "assertion-failure",
+    "file": "worker/test/fixture.test.ts",
+    "assertionId": "a_11111111111111111111111111111111"
+  },
+  "repository": "Scenographist/scenographist",
+  "suite": "worker",
+  "beforeSha": "1111111111111111111111111111111111111111",
+  "afterSha": "2222222222222222222222222222222222222222",
+  "patchDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "status": "verified",
+  "reason": null,
+  "reproduction": {
+    "eventsDigest": "ab0509e08410a9084d41479344954e694e1cb86cbe63b87af018512415b970ec",
+    "run": {
+      "id": "100",
+      "attempt": 1,
+      "job": "validate"
+    }
+  },
+  "regression": {
+    "eventsDigest": "94823e32ca52854bd70a6628f2bb7dcc7ccafc26987504510aff014ac8e0c488",
+    "run": {
+      "id": "200",
+      "attempt": 1,
+      "job": "validate"
+    }
+  },
+  "introduced": [],
+  "digest": "1e11b5171176e0afca02802cb96ad45aa2c3e611835f6a53aed6bb6fd760f898"
+}
