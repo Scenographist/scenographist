@@ -112,12 +112,13 @@ export function handleShortcut(e: KeyboardEvent) {
   pendingSequence = null;
   if (!typing && !arrowWidget) {
     if (pending && Date.now() - pending.at <= SEQUENCE_MS) {
-      const sequence = snapshot.find(
-        (c) => c.key === `${pending.prefix} ${key}` && c.enabled?.() !== false,
-      );
+      const sequence = snapshot.find((c) => c.key === `${pending.prefix} ${key}`);
       if (sequence) {
+        // A sequence that is turned off still owns its second key: falling
+        // through would run that key's own shortcut (G then R must never
+        // retry a job because Review is unavailable).
         e.preventDefault();
-        sequence.run();
+        if (sequence.enabled?.() !== false) sequence.run();
         return;
       }
     }

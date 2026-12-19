@@ -106,6 +106,19 @@ it("runs a two-key sequence (G then F) and lets the second key keep its own shor
   expect(ran).toEqual(["seq", "single", "single"]);
 });
 
+it("swallows the second key of a sequence that is turned off, instead of running its own shortcut (#149)", () => {
+  off.push(registerShortcut({ id: "seq-review", label: "Review", key: "g r", run: () => void ran.push("seq-review"), enabled: () => false }));
+  add("queue-retry", "r");
+  window.dispatchEvent(ev("g"));
+  const second = ev("r");
+  window.dispatchEvent(second);
+  expect(ran).toEqual([]);
+  expect(second.defaultPrevented).toBe(true);
+  // R alone still runs its own shortcut.
+  window.dispatchEvent(ev("r"));
+  expect(ran).toEqual(["queue-retry"]);
+});
+
 it("does not start a sequence while typing, and refuses a key that would shadow one", async () => {
   add("seq", "g c");
   const input = document.body.appendChild(document.createElement("input"));

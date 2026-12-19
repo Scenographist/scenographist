@@ -35,12 +35,23 @@ async function accountInMore(page: Page, text: string) {
   const more = page.getByRole('button', { name: 'More: apps, draw, voice, jobs, account' });
   await more.click();
   await expect(page.getByTestId('more-account')).toContainText(text);
+  // The shell holds the account only here now, so a long name must truncate
+  // inside More without widening the panel or the page.
+  const over = await page.evaluate(() => {
+    const account = document.querySelector<HTMLElement>('[data-testid="more-account"]')!;
+    return [document.documentElement, account, ...account.querySelectorAll<HTMLElement>('span')]
+      .filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'hidden' || el.getBoundingClientRect().right > innerWidth + 1)
+      .map((el) => el.dataset?.testid ?? el.tagName);
+  });
+  expect(over, `More account overflow (${text})`).toEqual([]);
+  const name = page.getByTestId('more-account-name');
+  expect(await name.evaluate((el) => el.getBoundingClientRect().right <= el.closest('[data-testid="more-account"]')!.getBoundingClientRect().right + 1)).toBe(true);
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('more-account')).toHaveCount(0);
   await expect(more).toBeFocused();
 }
 
-for (const width of [1440, 390, 320]) test(`Settings account and storage agree with the sidebar and Files at ${width}px`, async ({ page, context }) => {
+for (const width of [1440, 390, 320]) test(`Settings account and storage agree with More and Files at ${width}px`, async ({ page, context }) => {
   await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
   await fixtureOwner(context, 'settings-account');
   const id = await project(page);

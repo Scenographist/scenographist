@@ -47,6 +47,7 @@ test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at
   await expect(list.getByRole('link', { name: /First project/ })).toContainText('G F');
   // Operations without the role: listed with a lock, explained, never a link.
   await expect(page.getByTestId('link-operations')).toHaveCount(0);
+  await expect(page.getByTestId('link-workspace-operations')).toHaveCount(0);
   const ops = list.getByTestId('workspace-operations-locked');
   await expect(ops).toContainText('Admin role');
   await ops.click();
@@ -111,6 +112,41 @@ test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at
   await context.setOffline(false);
   await expect(status).toHaveText('Signed in · back online');
   expect(await noOverflow(page)).toBe(true);
+
+  // Expired opens in place: the session ends while away; on reconnect the
+  // status says so with a way back, and the page is not replaced.
+  const cookies = await context.cookies();
+  await context.clearCookies();
+  await context.setOffline(true);
+  await context.setOffline(false);
+  await expect(status).toHaveText('Session expired · this page and your edits stay open; sign in again to save');
+  await expect(page.getByRole('link', { name: 'Sign in in a new tab' })).toHaveAttribute('target', '_blank');
+  await expect(page.locator('#connect-heading')).toBeVisible();
+  await expect(page).toHaveURL(/\/apps$/);
+  expect(await noOverflow(page)).toBe(true);
+  await context.addCookies(cookies);
+  await page.getByRole('button', { name: 'Check again' }).click();
+  await expect(status).toHaveText('Signed in · back online');
+  await expect(page.getByRole('button', { name: 'Check again' })).toHaveCount(0);
+
+  // G then R with no scene open is turned off, and its R never reaches the
+  // page's own R (Jobs: retry a job); nothing is requested or opened.
+  await page.goto('/queue');
+  const mutations: string[] = [];
+  page.on('request', (r) => { if (r.method() !== 'GET') mutations.push(`${r.method()} ${new URL(r.url()).pathname}`); });
+  await page.locator('body').click({ position: { x: 1, y: 1 } });
+  await page.keyboard.press('g');
+  await page.keyboard.press('r');
+  await expect(page).toHaveURL(/\/queue$/);
+  expect(mutations).toEqual([]);
+
+  // S, the Studio row's key, keeps the scene like the row does.
+  await page.goto(`/studio/${s.id}?review=1`);
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.keyboard.press('s');
+  await expect(page).toHaveURL(new RegExp(`/studio/${s.id}$`));
 });
 
 for (const [width, height] of [[390, 844], [320, 844]] as const) {

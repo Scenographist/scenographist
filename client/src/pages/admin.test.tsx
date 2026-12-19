@@ -161,6 +161,7 @@ describe("navigation", () => {
     // Listed with a lock and the role it needs, but never as a link.
     expect((await screen.findByTestId("workspace-operations-locked")).textContent).toContain("Admin role");
     expect(screen.queryByTestId("link-operations")).toBeNull();
+    expect(screen.queryByTestId("link-workspace-operations")).toBeNull();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: /^Open commands/ }));
     await screen.findByText("Open Studio");
@@ -172,7 +173,7 @@ describe("navigation", () => {
     serve(() => overview(), me(true));
     open("/dashboard");
     fireEvent.click(await screen.findByTestId("button-workspace-chooser"));
-    const link = await screen.findByTestId("link-operations");
+    const link = await screen.findByTestId("link-workspace-operations");
     expect(text(link)).toBe("Operations");
     expect(link.getAttribute("href")).toBe("/admin");
     // Nothing is requested from the admin API until the console is opened.

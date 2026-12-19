@@ -38,7 +38,8 @@ for(const width of [1440,390]) test(`read-only console uses real #126/#128 data,
   expect(actual.contractVersion).toBe(3);
   // #149: phones have no rail; Operations is in the breadcrumb's workspace chooser.
   if(width===390)await key(page,'button','Workspace: Operations. Switch workspace');
-  await expect(page.getByTestId('link-operations')).toBeVisible();
+  // The rail's link on desktop; the chooser's row on phones.
+  await expect(page.getByTestId(width===390?'link-workspace-operations':'link-operations')).toBeVisible();
   if(width===390)await page.keyboard.press('Escape');
   for(const [id,s]of Object.entries(actual.sections)){
     const card=page.getByTestId(`admin-section-${id}`);await expect(card.getByTestId('section-status')).toHaveText(s!.status);

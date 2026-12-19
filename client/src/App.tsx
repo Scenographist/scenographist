@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from "react";
 import { useLocation } from "wouter";
 import { registerShortcut } from "@/lib/shortcuts";
+import { sceneIdOf, workspaceHref } from "@/lib/workspaces";
 import { WorkspaceStatus } from "@/components/app-chrome";
 import { AppBreadcrumb, BackToScenes, MoreMenu, ShellCommands } from "@/components/app-shell-nav";
 import { CommandPalette } from "@/components/command-palette";
@@ -141,16 +142,19 @@ function Router() {
 }
 
 function AuthenticatedApp() {
-  const [, navigate] = useLocation();
+  const [location, navigate] = useLocation();
+  // S is the Studio row's key in the workspace chooser, so like that row it
+  // keeps the open scene (#149): from Review on a scene it opens that scene.
+  const sceneId = sceneIdOf(location);
   useEffect(
     () =>
       registerShortcut({
         id: "studio-navigation",
         label: "Open Studio",
         key: "s",
-        run: () => navigate("/studio"),
+        run: () => navigate(workspaceHref("studio", sceneId) ?? "/studio"),
       }),
-    [navigate],
+    [navigate, sceneId],
   );
   // Palette-only, and only for operators; the server still decides access.
   const { user } = useAuth();

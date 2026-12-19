@@ -73,6 +73,7 @@ describe("workspace chooser", () => {
     expect(ops.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText(/Operations needs the Admin role/)).toBeTruthy();
     expect(screen.queryByTestId("link-operations")).toBeNull();
+    expect(screen.queryByTestId("link-workspace-operations")).toBeNull();
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("navigation", { name: "Workspaces" })).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(trigger));
@@ -86,7 +87,45 @@ describe("workspace chooser", () => {
       fireEvent.keyDown(window, { key: "g" });
       fireEvent.keyDown(window, { key: "f" });
     });
-    await waitFor(() => expect(window.location.pathname).not.toBe("/draw"));
+    // First project is /projects/new, which opens the New scene sheet over Scenes.
+    expect(await screen.findByRole("dialog", { name: "New scene" })).toBeTruthy();
+    expect(window.location.pathname).toBe("/dashboard");
+  });
+
+  it("S, the Studio row's key, keeps the open scene like the row does", async () => {
+    serve(user);
+    open("/studio/scene-7?review=1");
+    await screen.findByRole("button", { name: /Switch workspace/ });
+    act(() => {
+      fireEvent.keyDown(window, { key: "s" });
+    });
+    await waitFor(() => expect(window.location.pathname).toBe("/studio/scene-7"));
+    expect(window.location.search).toBe("");
+  });
+
+  it("gives an operator on Operations one link-operations (the rail) and a separate chooser row", async () => {
+    serve({ ...user, isSuperAdmin: true });
+    open("/admin");
+    fireEvent.click(await screen.findByRole("button", { name: /Switch workspace/ }));
+    const list = await screen.findByRole("navigation", { name: "Workspaces" });
+    expect(screen.getAllByTestId("link-operations")).toHaveLength(1);
+    expect(within(screen.getByRole("navigation", { name: "Primary" })).getByTestId("link-operations")).toBeTruthy();
+    expect(within(list).getByTestId("link-workspace-operations").getAttribute("href")).toBe("/admin");
+  });
+});
+
+describe("session", () => {
+  it("keeps the shell and the page in place when a signed-in session expires", async () => {
+    serve(user);
+    open("/draw");
+    const chooser = await screen.findByRole("button", { name: /Switch workspace/ });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+      new URL(String(input), "http://shell.test").pathname === "/api/auth/user" ? new Response("{}", { status: 401 }) : Response.json([]),
+    ));
+    await act(() => queryClient.refetchQueries({ queryKey: ["/api/auth/user"] }));
+    expect(await screen.findByText(/^Session expired/)).toBeTruthy();
+    expect(chooser.isConnected).toBe(true);
+    expect(window.location.pathname).toBe("/draw");
   });
 });
 

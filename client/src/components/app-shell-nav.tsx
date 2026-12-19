@@ -207,7 +207,7 @@ export function WorkspaceChooser() {
                   <Link
                     href={href}
                     aria-current={isCurrent ? "page" : undefined}
-                    data-testid={w.id === "operations" ? "link-operations" : `link-workspace-${w.id}`}
+                    data-testid={`link-workspace-${w.id}`}
                     className={`${rowClass} ${isCurrent ? "bg-primary/10 text-primary" : "text-foreground"}`}
                     onClick={(e) => {
                       if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
