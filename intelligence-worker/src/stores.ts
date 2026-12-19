@@ -25,6 +25,16 @@ export interface R2Like {
 
 // ---------------------------------------------------------------- INTEL_KEYS
 
+declare const rawKeysBinding: unique symbol;
+/**
+ * The raw INTEL_KEYS binding as the Worker's Env declares it: a type with no
+ * methods, so tsc refuses any direct prepare/exec/batch on it, however it is
+ * named. Only readOnlyD1 accepts it.
+ */
+export interface KeysBinding {
+  readonly [rawKeysBinding]: never;
+}
+
 /** Thrown for any statement other than one plain SELECT on the read-only key database. */
 export class ReadOnlyViolation extends Error {
   constructor() {
@@ -33,7 +43,7 @@ export class ReadOnlyViolation extends Error {
   }
 }
 
-const readOnlyViews = new WeakMap<D1Like, D1Like>();
+const readOnlyViews = new WeakMap<object, D1Like>();
 
 /**
  * The key database, read-only by construction. A D1 binding cannot be made
@@ -43,7 +53,8 @@ const readOnlyViews = new WeakMap<D1Like, D1Like>();
  * view and never hold the raw binding. The static test in
  * test/ingest.test.ts checks that INTEL_KEYS is named nowhere else.
  */
-export function readOnlyD1(db: D1Like): D1Like {
+export function readOnlyD1(binding: KeysBinding | D1Like): D1Like {
+  const db = binding as D1Like;
   let view = readOnlyViews.get(db);
   if (!view) {
     view = Object.freeze({
@@ -120,8 +131,9 @@ export async function readKillSwitch(db: D1Like): Promise<KillSwitchState> {
 export async function engageKillSwitch(db: D1Like, p: { at: string; keyId: string; reasonCode: string; batchId: string }): Promise<boolean> {
   const res = await db
     .prepare(
-      'INSERT INTO kill_switch (id, engaged, alerted, changed_at, changed_by, reason_code, batch_id) VALUES (1, 1, 0, ?1, ?2, ?3, ?4) ' +
-        'ON CONFLICT (id) DO UPDATE SET engaged = 1, alerted = 0, changed_at = ?1, changed_by = ?2, reason_code = ?3, batch_id = ?4 WHERE kill_switch.engaged = 0',
+      'INSERT INTO kill_switch (id, engaged, alerted, engagement, changed_at, changed_by, reason_code, batch_id) VALUES (1, 1, 0, 1, ?1, ?2, ?3, ?4) ' +
+        'ON CONFLICT (id) DO UPDATE SET engaged = 1, alerted = 0, engagement = kill_switch.engagement + 1, ' +
+        'changed_at = ?1, changed_by = ?2, reason_code = ?3, batch_id = ?4 WHERE kill_switch.engaged = 0',
     )
     .bind(p.at, p.keyId, p.reasonCode, p.batchId)
     .run();
@@ -131,15 +143,18 @@ export async function engageKillSwitch(db: D1Like, p: { at: string; keyId: strin
   throw new Error('kill switch store gave no change count');
 }
 
-/** True while the switch is engaged and the owner has not yet been alerted of this engagement. */
-export async function ownerAlertPending(db: D1Like): Promise<boolean> {
-  const row = await db.prepare('SELECT engaged, alerted FROM kill_switch WHERE id = 1').first<{ engaged: number; alerted: number }>();
-  return row !== null && row.engaged === 1 && row.alerted === 0;
+/** The engagement whose owner alert is still pending, or null when none is. */
+export async function ownerAlertPending(db: D1Like): Promise<number | null> {
+  const row = await db.prepare('SELECT engaged, alerted, engagement FROM kill_switch WHERE id = 1').first<{ engaged: number; alerted: number; engagement: number }>();
+  return row !== null && row.engaged === 1 && row.alerted === 0 ? row.engagement : null;
 }
 
-/** Records that the alert for the current engagement was sent. Only after a send that did not throw. */
-export async function markOwnerAlerted(db: D1Like): Promise<void> {
-  await db.prepare('UPDATE kill_switch SET alerted = 1 WHERE id = 1 AND engaged = 1').run();
+/**
+ * Records that the alert for that engagement was sent, only after a send that
+ * did not throw. A later engagement (after a release) is left pending.
+ */
+export async function markOwnerAlerted(db: D1Like, engagement: number): Promise<void> {
+  await db.prepare('UPDATE kill_switch SET alerted = 1 WHERE id = 1 AND engaged = 1 AND engagement = ?1').bind(engagement).run();
 }
 
 export type BatchState = 'validated' | 'rejected';

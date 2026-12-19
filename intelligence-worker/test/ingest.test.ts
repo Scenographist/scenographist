@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { encodePublicKey, signIngestionRequest } from '../../scripts/intelligence/authority.mjs';
 import worker, { alertOwner, depsFor, type Env } from '../src/index.ts';
 import { handleIngest, safePointer, type IngestDeps } from '../src/ingest.ts';
-import { readOnlyD1, ReadOnlyViolation, REGISTRY_SQL } from '../src/stores.ts';
+import { readOnlyD1, ReadOnlyViolation, REGISTRY_SQL, type KeysBinding } from '../src/stores.ts';
 import { bindingFindings, withoutComments } from './binding-check.ts';
 import { emulatedDatabases, emulatedR2, read, type EmulatedD1, type EmulatedR2 } from './emulation.ts';
 
@@ -22,8 +22,20 @@ const KILL_SWITCH = golden('kill-switch/golden-engage.json');
 
 type Pair = { publicKey: KeyObject; privateKey: KeyObject };
 
+/** The emulated key database, typed as the Worker's raw binding (as Cloudflare passes it in). */
+const asKeysBinding = (d: EmulatedD1) => d as EmulatedD1 & KeysBinding;
+
+// Compile-time check (tsc in CI): the raw key binding has no methods, so a direct use does not type-check.
+export function rawKeysUseDoesNotCompile(env: Env): void {
+  // @ts-expect-error KeysBinding has no prepare: only readOnlyD1 accepts it.
+  env.INTEL_KEYS.prepare('DELETE FROM ingestion_public_keys');
+  // @ts-expect-error nor does it pass as a D1 database anywhere else.
+  const d1: import('../src/stores.ts').D1Like = env.INTEL_KEYS;
+  void d1;
+}
+
 interface Rig {
-  env: Env & { INTEL_DB: EmulatedD1; INTEL_KEYS: EmulatedD1; INTEL_QUARANTINE: EmulatedR2 };
+  env: Env & { INTEL_DB: EmulatedD1; INTEL_KEYS: EmulatedD1 & KeysBinding; INTEL_QUARANTINE: EmulatedR2 };
   pairs: Record<string, Pair>;
   logs: Record<string, unknown>[];
   alerts: string[];
@@ -47,7 +59,7 @@ function rig({ released = true } = {}): Rig {
   }
   pairs.stranger = generateKeyPairSync('ed25519');
   keys.statements.length = 0;
-  const env = { INTEL_DB: db, INTEL_KEYS: keys, INTEL_QUARANTINE: emulatedR2() };
+  const env = { INTEL_DB: db, INTEL_KEYS: asKeysBinding(keys), INTEL_QUARANTINE: emulatedR2() };
   const logs: Record<string, unknown>[] = [];
   const alerts: string[] = [];
   const clock = { now: 1_800_000_000 };
@@ -344,6 +356,26 @@ test('the owner alert is not lost: an engage that committed but failed, a failed
   await c.post({ key: 'reviewer-k1', kind: 'kill-switch', body: KILL_SWITCH });
   assert.deepEqual(c.alerts, ['kill-switch-engaged']);
 
+  // The reviewer is told: the failing post answered pending, the next one sent, the last one none.
+  const d = rig();
+  d.deps.alertOwner = async () => {
+    throw new Error('send failed');
+  };
+  assert.equal((await body(await d.post({ key: 'reviewer-k1', kind: 'kill-switch', body: KILL_SWITCH }))).ownerAlert, 'pending');
+  d.deps.alertOwner = async (code) => void d.alerts.push(code);
+  assert.equal((await body(await d.post({ key: 'reviewer-k1', kind: 'kill-switch', body: KILL_SWITCH }))).ownerAlert, 'sent');
+  assert.equal((await body(await d.post({ key: 'reviewer-k1', kind: 'kill-switch', body: KILL_SWITCH }))).ownerAlert, 'none');
+  assert.equal((await body(await d.post({ key: 'collector-k1', kind: 'test-events', body: TEST_EVENTS }))).ownerAlert, undefined);
+
+  // A mark lands only on the engagement it was sent for: while A sends, the owner releases and B re-engages.
+  const e = rig();
+  e.deps.alertOwner = async (code) => {
+    e.alerts.push(code);
+    e.env.INTEL_DB.sqlite.prepare('UPDATE kill_switch SET engaged = 1, alerted = 0, engagement = engagement + 1 WHERE id = 1').run();
+  };
+  await e.post({ key: 'reviewer-k1', kind: 'kill-switch', body: KILL_SWITCH });
+  assert.equal((e.env.INTEL_DB.sqlite.prepare('SELECT alerted FROM kill_switch').get() as { alerted: number }).alerted, 0, "B's engagement is still pending");
+
   // (b) A request that stops after the engage (a disconnect) leaves the same pending row as (c).
   // Not configured: the real alertOwner refuses, so the alert stays pending until it is configured.
   const n = rig();
@@ -453,11 +485,21 @@ test('the key table refuses rows that would make the Worker refuse the whole reg
   insert(row, 'collector-a', 'collector', 'Ed25519', pk(), 'active')();
   insert(row, 'collector-b', 'collector', 'Ed25519', pk(), 'active')();
   assert.throws(insert(row, 'collector-c', 'collector', 'Ed25519', pk(), 'active'), /at most 2 active keys/, 'a rotation revokes first');
-  insert(row, 'collector-c', 'collector', 'Ed25519', pk(), 'revoked')();
-  assert.throws(insert("UPDATE ingestion_public_keys SET status = 'active' WHERE key_id = 'collector-c'"), /at most 2 active keys/);
+  // A rotation: revoke, then add.
   insert("UPDATE ingestion_public_keys SET status = 'revoked' WHERE key_id = 'collector-a'")();
-  insert("UPDATE ingestion_public_keys SET status = 'active' WHERE key_id = 'collector-c'")();
-  assert.throws(insert("UPDATE ingestion_public_keys SET key_id = 'collector-z' WHERE key_id = 'collector-c'"), /never changed/);
+  insert(row, 'collector-c', 'collector', 'Ed25519', pk(), 'active')();
+  // Revocation is final, and a key id never points at other key material.
+  insert("UPDATE ingestion_public_keys SET status = 'revoked' WHERE key_id = 'collector-b'")();
+  assert.throws(insert("UPDATE ingestion_public_keys SET status = 'active' WHERE key_id = 'collector-a'"), /never reactivated/);
+  for (const set of [`public_key = '${pk()}'`, "identity = 'reviewer'", "key_id = 'collector-z'"]) {
+    assert.throws(insert(`UPDATE ingestion_public_keys SET ${set} WHERE key_id = 'collector-c'`), /only status may change/, set);
+  }
+  // Never deleted, and never replaced: INSERT OR REPLACE on a used key id or public key is refused before conflict resolution.
+  assert.throws(insert("DELETE FROM ingestion_public_keys WHERE key_id = 'collector-a'"), /never deleted/);
+  const aKey = (keys.sqlite.prepare("SELECT public_key FROM ingestion_public_keys WHERE key_id = 'collector-a'").get() as { public_key: string }).public_key;
+  assert.throws(insert('INSERT OR REPLACE INTO ingestion_public_keys VALUES (?, ?, ?, ?, ?)', 'collector-d', 'collector', 'Ed25519', aKey, 'active'), /never reused/);
+  assert.throws(insert('INSERT OR REPLACE INTO ingestion_public_keys VALUES (?, ?, ?, ?, ?)', 'collector-a', 'collector', 'Ed25519', pk(), 'revoked'), /never reused/);
+  assert.equal((keys.sqlite.prepare("SELECT status FROM ingestion_public_keys WHERE key_id = 'collector-a'").get() as { status: string }).status, 'revoked');
   for (const [why, sql] of [
     ['NUL in key id', `INSERT INTO ingestion_public_keys VALUES ('abc' || char(0) || 'Z', 'reviewer', 'Ed25519', '${pk()}', 'revoked')`],
     ['BLOB public key', `INSERT INTO ingestion_public_keys VALUES ('abd', 'reviewer', 'Ed25519', X'${'41'.repeat(43)}', 'revoked')`],
@@ -480,10 +522,10 @@ test('INTEL_KEYS is read-only: readOnlyD1 refuses every statement but one SELECT
   ]) assert.throws(() => ro.prepare(sql), ReadOnlyViolation, sql);
 });
 
-/** Every .ts file under src/, recursively. */
+/** Every file under src/, recursively, whatever its extension: bindingFindings refuses any that is not .ts. */
 function sources(dir: URL, prefix = ''): { name: string; text: string }[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
-    e.isDirectory() ? sources(new URL(`${e.name}/`, dir), `${prefix}${e.name}/`) : e.name.endsWith('.ts') ? [{ name: prefix + e.name, text: readFileSync(new URL(e.name, dir), 'utf8') }] : [],
+    e.isDirectory() ? sources(new URL(`${e.name}/`, dir), `${prefix}${e.name}/`) : [{ name: prefix + e.name, text: readFileSync(new URL(e.name, dir), 'utf8') }],
   );
 }
 
@@ -510,7 +552,13 @@ test('the static check fails on the bypasses it is meant to catch', () => {
     'Object.values(env);',
     'leak(env);',
     'const f = (e: Env) => e;',
+    // Strings that look like comment openers must not hide what follows.
+    "const s = 'a//'; const t = env['INTEL_KEYS'];",
+    "const a = '/*'; const t = env['INTEL_KEYS']; const b = '*/';",
+    'const myregistryFor = (x: unknown) => x; myregistryFor(env);',
   ]) assert.notDeepEqual(bindingFindings('index.ts', inject(code)), [], code);
+  for (const name of ['helper.js', 'sub/helper.mjs', 'view.tsx', 'x.mts']) assert.notDeepEqual(bindingFindings(name, 'export {};'), [], name);
+  assert.deepEqual(bindingFindings('sub/helper.ts', 'export const x = 1;'), []);
   // A comment naming the binding is not a use.
   assert.deepEqual(bindingFindings('index.ts', inject('// env.INTEL_KEYS is read-only')), []);
 });
@@ -523,7 +571,7 @@ test('the owner alert sends codes and counts only, and is refused (left pending)
     constructor(readonly from: string, readonly to: string, readonly raw: string) {}
   }
   const loadEmail = async () => ({ EmailMessage });
-  const base = { INTEL_DB: emulatedDatabases().db, INTEL_KEYS: emulatedDatabases().keys, INTEL_QUARANTINE: emulatedR2() };
+  const base = { INTEL_DB: emulatedDatabases().db, INTEL_KEYS: asKeysBinding(emulatedDatabases().keys), INTEL_QUARANTINE: emulatedR2() };
   await assert.rejects(alertOwner({ ...base, INTEL_OWNER_ALERT: binding }, 'kill-switch-engaged', { batches: 1 }, (e) => logs.push(e), loadEmail), /owner-alert-not-configured/);
   assert.deepEqual([...logs], [{ event: 'owner-alert-not-configured', code: 'kill-switch-engaged' }], 'not sent, so the caller leaves it pending');
   assert.equal(sent.length, 0);

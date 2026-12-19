@@ -21,10 +21,13 @@ CREATE INDEX ingestion_nonces_expiry ON ingestion_nonces (expires_at);
 -- engage from released sets it to 0, and it becomes 1 only after an alert was
 -- sent, so a lost alert is sent again by the next kill-switch request. The
 -- initial engaged state is not an incident and starts as alerted.
+-- engagement counts engagements, so an alert is marked against the one it
+-- was sent for and never against a later one.
 CREATE TABLE kill_switch (
   id          INTEGER PRIMARY KEY CHECK (id = 1),
   engaged     INTEGER NOT NULL CHECK (engaged IN (0, 1)),
   alerted     INTEGER NOT NULL DEFAULT 0 CHECK (alerted IN (0, 1)),
+  engagement  INTEGER NOT NULL DEFAULT 0 CHECK (engagement >= 0),
   changed_at  TEXT    NOT NULL,
   changed_by  TEXT    NOT NULL,
   reason_code TEXT,

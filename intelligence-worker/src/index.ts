@@ -13,12 +13,12 @@ import { parseJsonl } from '../../scripts/intelligence/bounded-input.mjs';
 import { assertNoSecrets } from '../../scripts/intelligence/redact.mjs';
 import { loadSchema, validate } from '../../scripts/intelligence/schemas.mjs';
 import { handleIngest, type IngestDeps } from './ingest.ts';
-import { RegistryCache, readOnlyD1, type D1Like, type R2Like } from './stores.ts';
+import { RegistryCache, readOnlyD1, type D1Like, type KeysBinding, type R2Like } from './stores.ts';
 import { checkIngestionConfig, type IngestionConfig } from './verify.ts';
 
 export interface Env {
   INTEL_DB: D1Like;
-  INTEL_KEYS: D1Like;
+  INTEL_KEYS: KeysBinding;
   INTEL_QUARANTINE: R2Like;
   INTEL_OWNER_ALERT?: { send(message: unknown): Promise<void> };
   INTEL_ALERT_FROM?: string;

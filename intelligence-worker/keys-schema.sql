@@ -13,7 +13,13 @@
 -- identity = maxActiveKeysPerIdentity), because one row the Worker refuses
 -- makes it refuse the whole registry for up to 60 s, the reviewer's
 -- kill-switch key included. In a rotation, revoke the old key before adding a
--- third. Two rows with the same public key are refused by UNIQUE.
+-- third. Only status may change, and only from active to revoked: a revoked
+-- key never comes back, and a key id never points at other key material.
+-- Rows are never deleted, and an insert that collides with an existing key id
+-- or public key is refused before conflict resolution, so INSERT OR REPLACE
+-- cannot remove a revoked row either. Apply this file with
+-- `wrangler d1 execute sceno-intel-keys --remote --file keys-schema.sql` (the
+-- trigger bodies need a client that sends BEGIN … END whole).
 CREATE TABLE ingestion_public_keys (
   key_id     TEXT NOT NULL PRIMARY KEY CHECK (typeof(key_id) = 'text' AND instr(key_id, char(0)) = 0 AND length(key_id) BETWEEN 3 AND 64 AND key_id GLOB '[a-z]*' AND key_id NOT GLOB '*[^a-z0-9-]*'),
   identity   TEXT NOT NULL CHECK (typeof(identity) = 'text' AND identity IN ('collector', 'reviewer')),
@@ -24,6 +30,8 @@ CREATE TABLE ingestion_public_keys (
 
 CREATE TRIGGER ingestion_public_keys_limits_insert BEFORE INSERT ON ingestion_public_keys
 BEGIN
+  SELECT RAISE(ABORT, 'a key id or public key is never reused')
+  WHERE EXISTS (SELECT 1 FROM ingestion_public_keys WHERE key_id = NEW.key_id OR public_key = NEW.public_key);
   SELECT RAISE(ABORT, 'at most 64 keys') WHERE (SELECT count(*) FROM ingestion_public_keys) >= 64;
   SELECT RAISE(ABORT, 'at most 2 active keys per identity: revoke one first')
   WHERE NEW.status = 'active' AND (SELECT count(*) FROM ingestion_public_keys WHERE identity = NEW.identity AND status = 'active') >= 2;
@@ -31,8 +39,15 @@ END;
 
 CREATE TRIGGER ingestion_public_keys_limits_update BEFORE UPDATE ON ingestion_public_keys
 BEGIN
-  SELECT RAISE(ABORT, 'a key id is never changed or reused') WHERE NEW.key_id IS NOT OLD.key_id;
+  SELECT RAISE(ABORT, 'only status may change')
+  WHERE NEW.key_id IS NOT OLD.key_id OR NEW.identity IS NOT OLD.identity OR NEW.algorithm IS NOT OLD.algorithm OR NEW.public_key IS NOT OLD.public_key;
+  SELECT RAISE(ABORT, 'a revoked key is never reactivated') WHERE OLD.status = 'revoked' AND NEW.status IS NOT 'revoked';
   SELECT RAISE(ABORT, 'at most 2 active keys per identity: revoke one first')
   WHERE NEW.status = 'active'
     AND (SELECT count(*) FROM ingestion_public_keys WHERE identity = NEW.identity AND status = 'active' AND key_id <> OLD.key_id) >= 2;
+END;
+
+CREATE TRIGGER ingestion_public_keys_no_delete BEFORE DELETE ON ingestion_public_keys
+BEGIN
+  SELECT RAISE(ABORT, 'keys are revoked, never deleted');
 END;

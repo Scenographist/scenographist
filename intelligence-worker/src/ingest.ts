@@ -249,13 +249,15 @@ export async function handleIngest(request: Request, deps: IngestDeps): Promise<
    * while the row says this engagement was not alerted yet, and marked only
    * after the send returns. A request that fails anywhere after the engage
    * (store error, failed send, disconnect) leaves it pending, and the next
-   * kill-switch post sends it. Two concurrent posts may both send.
+   * kill-switch post sends it. Two concurrent posts may both send. The
+   * reviewer's answer says whether the alert is still pending.
    */
   const answer = async (state: string, count: number, duplicate: boolean): Promise<Response> => {
     if (state === 'rejected') {
       log({ event: duplicate ? 'ingest-duplicate' : 'ingest-rejected', kind, keyId, batchId, problems: checked.problems.length });
       return refuse(422, 'invalid-batch', { batchId, kind, state, problems: checked.problems, duplicate });
     }
+    let ownerAlert: 'sent' | 'pending' | 'none' | undefined;
     if (kind === 'kill-switch') {
       const { reasonCode } = checked.records[0] as { reasonCode: string };
       let changed: boolean;
@@ -266,10 +268,14 @@ export async function handleIngest(request: Request, deps: IngestDeps): Promise<
         return refuse(503, 'store-unavailable', { batchId });
       }
       log({ event: changed ? 'kill-switch-engaged' : 'kill-switch-already-engaged', keyId, batchId, reasonCode });
+      ownerAlert = 'none';
       try {
-        if (await ownerAlertPending(deps.db)) {
+        const engagement = await ownerAlertPending(deps.db);
+        if (engagement !== null) {
+          ownerAlert = 'pending';
           await deps.alertOwner('kill-switch-engaged', { batches: 1 });
-          await markOwnerAlerted(deps.db);
+          await markOwnerAlerted(deps.db, engagement);
+          ownerAlert = 'sent';
         }
       } catch {
         // The switch is engaged; only the alert is pending. The next kill-switch post sends it.
@@ -277,7 +283,7 @@ export async function handleIngest(request: Request, deps: IngestDeps): Promise<
       }
     }
     log({ event: duplicate ? 'ingest-duplicate' : 'ingest-accepted', kind, keyId, batchId, records: count });
-    return json(duplicate ? 200 : decision.status, { batchId, kind, state, records: count, duplicate });
+    return json(duplicate ? 200 : decision.status, { batchId, kind, state, records: count, duplicate, ...(ownerAlert ? { ownerAlert } : {}) });
   };
 
   try {

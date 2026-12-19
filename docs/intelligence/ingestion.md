@@ -88,7 +88,9 @@ reason. No input text is echoed, in the response or in the batch row.
    (503 `kill-switch-engaged`, no row).
 9. A validated `kill-switch` batch sets the switch engaged. If the row says
    this engagement has not been alerted yet, the owner is alerted and the row
-   is marked after the send returns.
+   is marked, for that engagement only, after the send returns. The reviewer's
+   answer carries `ownerAlert`: `sent`, `pending` (not sent yet: post again)
+   or `none` (already sent).
 
 The API never releases the kill switch, never deletes anything, never moves a
 batch out of quarantine and never queues it. Those are #600 (metadata and
@@ -99,7 +101,7 @@ outbox), #601 (queue) and #602 (objects and retention).
 | Where | What | Written by |
 |---|---|---|
 | `INTEL_DB.ingestion_nonces` | `(key_id, nonce)` primary key, `expires_at` = timestamp + 330 s. | The claim, as one `INSERT … ON CONFLICT DO NOTHING`. One changed row means `claimed`; none means `seen`. |
-| `INTEL_DB.kill_switch` | One row, `id = 1`. It starts engaged (and `alerted`); a missing row counts as engaged. `alerted` says the owner was told of the current engagement. | The API sets `engaged = 1` (clearing `alerted` when it was released) and `alerted = 1` after a send. The owner releases. |
+| `INTEL_DB.kill_switch` | One row, `id = 1`. It starts engaged (and `alerted`); a missing row counts as engaged. `alerted` says the owner was told of the current engagement; `engagement` counts engagements, so a late mark never covers a newer one. | The API sets `engaged = 1` (clearing `alerted` when it was released) and `alerted = 1` after a send. The owner releases. |
 | `INTEL_DB.ingestion_batches` | `(batch_id, kind)` primary key: `state`, `record_count`, `problems`, `key_id`, `identity`, `nonce`, `received_at`, `quarantine_key`. | Insert once; a conflict reads the first row back. |
 | `INTEL_QUARANTINE` | The body bytes, content-addressed. | Put once (`head` first). |
 | `INTEL_KEYS.ingestion_public_keys` | `key_id`, `identity`, `algorithm`, `public_key`, `status`. | The owner only, in the D1 console. |
@@ -107,15 +109,21 @@ outbox), #601 (queue) and #602 (objects and retention).
 **INTEL_KEYS is read-only.** A D1 binding cannot be made read-only (#598). The
 Worker reaches the binding only through `readOnlyD1`, which refuses anything
 other than one statement starting with `SELECT`, with no `;` and no comment.
-The tests also check that:
+`Env` declares the binding as `KeysBinding`, a type with no methods that only
+`readOnlyD1` accepts, so `tsc` (in `npm run check`) refuses any direct use of it
+however it is named; the test file holds two `@ts-expect-error` uses that keep
+this true. The tests also check that:
 - `INTEL_KEYS` is named in `src/` (recursively, string literals included, so
   `env['INTEL_KEYS']` counts) only in the `Env` type, in the one
   `readOnlyD1(env.INTEL_KEYS)` call, and in the guard's error message;
 - `env` appears only as an `env: Env` parameter, a static `env.NAME` read, or
   an argument to `registryFor`, `depsFor` or `alertOwner`, so it cannot be
   aliased, spread, copied, passed elsewhere or read by a computed name
-  (`test/binding-check.ts`, tested on the real sources and on eleven
-  bypasses);
+  (`test/binding-check.ts`, which strips comments with the TypeScript printer
+  so a string like `'a//'` cannot hide code, tested on the real sources and on
+  fourteen bypasses);
+- every file under `src/` is a `.ts` source, so nothing bundled escapes the
+  scan;
 - the registry cache keeps only the read-only view, never the raw binding;
 - only the registry `SELECT` reaches the emulated key database;
 - no source names `INTEL_OBJECTS`, `INTEL_QUEUE` or `INTEL_DLQ_METRICS`.
@@ -132,6 +140,9 @@ returns. A request that stops anywhere after the engage (the store errors
 after committing, the send fails, the alert is not configured, the client
 disconnects) leaves it pending, and the next kill-switch post sends it. Two
 concurrent posts may both send. A repeat after the alert was sent does not.
+The reviewer's answer says `ownerAlert: "pending"` while it is not sent, so the
+reviewer knows to post again. (A retry from the daily cron would also fit,
+once the owner decides on the cron's kill-switch exemption.)
 
 ## Owner alert
 
@@ -157,11 +168,15 @@ should name the two variables.
   failure is not cached. `keys-schema.sql` carries the registry rules as
   CHECKs and triggers (text only, no NUL, key id pattern and length, base64url
   public key of 43 characters with a canonical last character, at most 64 rows,
-  at most 2 active keys per identity, key ids never changed), so the D1 console
-  refuses the rows the Worker would refuse. Two cases still pass it: a public
-  key that is 32 valid bytes but not a point Ed25519 can import, and an owner
-  who deletes and re-adds a key id. In a rotation, revoke the old key before
-  adding a third.
+  at most 2 active keys per identity), and the revocation rules (only `status`
+  changes, and only to `revoked`; no row is deleted; an insert that reuses a key
+  id or public key is refused before conflict resolution, so `INSERT OR
+  REPLACE` cannot remove a revoked row). One case still passes: a public key
+  that is 32 valid bytes but not a point Ed25519 can import. In a rotation,
+  revoke the old key before adding a third. Apply the file with
+  `wrangler d1 execute sceno-intel-keys --remote --file
+  intelligence-worker/keys-schema.sql`: the trigger bodies need a client that
+  sends `BEGIN … END` whole, which the dashboard console was not checked for.
 
 ## Rollback
 
@@ -221,6 +236,9 @@ Mutation checks run during development:
 - Keeping digit segments outside arrays fails the path test.
 - Dropping the 64-row trigger or the NUL check fails the key-table test.
 - Letting `env` appear in any form fails the static test.
+- Marking an alert without its engagement, allowing reactivation, allowing a
+  reused key, or stripping comments with a regular expression each fails a
+  test. Declaring `INTEL_KEYS` as a plain D1 database fails `tsc`.
 - Echoing the validator's raw paths fails the path test.
 - An unconditional batch insert fails the late-engage test.
 - `readOnlyD1(env['INTEL_KEYS'])` fails the static test.
@@ -239,11 +257,12 @@ Mutation checks run during development:
 - **Access.** Cloudflare Access is the outer layer (#598) and is not checked
   here. The signed request is checked on every call either way.
 - **Clock.** The Worker's clock is trusted for the replay window.
-- **Static check.** It is a text scan, not a type-level guarantee. It limits
-  how `env` may appear at all, so computed names, aliases and copies fail; a
-  deliberately obfuscated route around it (for example through `globalThis`)
-  is still possible. `readOnlyD1` and review are the other two layers. A
-  branded `Env` type that only `readOnlyD1` accepts would add a compiler check.
+- **Static check.** It is a name-based scan. It limits how `env` may appear,
+  so computed names, aliases and copies fail, but it does not see the bindings
+  reached under another name (a renamed `fetch` parameter, `arguments`, the
+  `cloudflare:workers` env) or a local function shadowing `readOnlyD1` or the
+  three listed callers. The `KeysBinding` type covers those at compile time
+  unless the code casts it away; `readOnlyD1` and review are the last layers.
 - **Paths outside the prefix.** `index.ts` answers 404 for any path outside
   `/v1/batches/` before looking at the method.
 - **No `nonce` cleanup.** Expired nonce rows are deleted by the daily cron
