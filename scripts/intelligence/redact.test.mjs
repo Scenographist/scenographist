@@ -64,14 +64,23 @@ test('redaction is deterministic and idempotent', () => {
 });
 
 test('credential-named keys are recognised across naming styles, and look-alikes are not', () => {
-  for (const k of ['password', 'apiKey', 'api_key', 'API-KEY', 'clientSecret', 'Authorization', 'set-cookie', 'privateKey', 'credentials', 'githubToken', 'session_id'])
+  for (const k of ['password', 'apiKey', 'api_key', 'API-KEY', 'clientSecret', 'Authorization', 'set-cookie', 'privateKey', 'credentials', 'githubToken', 'session_id', 'secret_key', 'awsSecretAccessKey', 'pass', 'pwd', 'auth', 'basicAuth'])
     assert.ok(isSensitiveKey(k), k);
   for (const k of ['tokens', 'tokenCount', 'token_count', 'secretSanta', 'keyboard', 'monkey', 'passwordPolicy', 'author', 'cookieConsent']) assert.equal(isSensitiveKey(k), false, k);
 });
 
-test('a credential-named key with a non-string value keeps its value; an empty string stays empty', () => {
-  const { value } = redactValue({ token: 3, password: '', secret: { nested: 'plain' }, apiKey: null });
-  assert.deepEqual(value, { token: 3, password: '', secret: { nested: 'plain' }, apiKey: null });
+test('any value under a credential-named key is replaced, whatever its type; null and empty strings stay (review on #659)', () => {
+  const pw = filler('review', 14);
+  // The record from the #659 review: each value reached disk before the fix.
+  const record = { password: 98765432, token: [pw], credentials: { user: 'svc', pass: pw }, secret_key: pw, pwd: pw, auth: pw };
+  assert.throws(() => assertNoSecrets(record), (e) => e.code === 'secret-residue' && e.kind === 'sensitive-field');
+  const { text, redactions } = prepareJsonl([record]);
+  assert.ok(!text.includes(pw) && !text.includes('98765432'), text);
+  assert.equal(text, '{"password":"[REDACTED:sensitive-field]","token":"[REDACTED:sensitive-field]","credentials":"[REDACTED:sensitive-field]","secret_key":"[REDACTED:sensitive-field]","pwd":"[REDACTED:sensitive-field]","auth":"[REDACTED:sensitive-field]"}\n');
+  assert.deepEqual(redactions, { 'sensitive-field': 6 });
+  assert.deepEqual(redactValue({ token: null, password: '', cookie: false }).value, { token: null, password: '', cookie: '[REDACTED:sensitive-field]' });
+  // Non-credential keys keep structured values.
+  assert.deepEqual(redactValue({ token_count: 3, passwordPolicy: { minLength: 12 }, author: 'a' }).value, { token_count: 3, passwordPolicy: { minLength: 12 }, author: 'a' });
 });
 
 test('redactValue does not modify its input and keeps colliding keys apart', () => {

@@ -24,7 +24,7 @@ This is evidence tooling only. It changes no production gate, has no npm depende
 | `decodeUtf8(bytes)` | bytes | string |
 | `parseJson(text)` | one JSON text | value |
 | `parseJsonl(bytesOrText)` | JSONL | array of objects |
-| `gunzipBounded(bytes)` | gzip, one or more members | `Buffer` |
+| `gunzipBounded(bytes)` | gzip, one or more members, at most `streamBytes` of input | `Buffer`; refused if any input is left unconsumed (trailing text or zero padding) or if the output `isExecutable` |
 | `readZip(bytes)` | a zip held in memory (a GitHub artifact download) | `[{ path, size, crc32, data }]`, sorted by path, directories dropped; nothing is written to disk |
 | `safePath(path)` | string | boolean |
 | `isExecutable(bytes)` | bytes | boolean |
@@ -74,8 +74,8 @@ Every refusal is a `BoundedInputError` with a `code` from `CODES` and an `at` ob
 | `forbidden-key` | `__proto__`, `constructor` or `prototype` |
 | `too-deep`, `too-many-keys`, `too-many-items`, `string-too-long` | structure limits |
 | `unsafe-number` | a non-finite number, or an integer outside ±(2^53 − 1), which would lose precision |
-| `control-character` | inside a string: C0 controls except tab and LF, DEL, C1 controls (including the 8-bit CSI used by ANSI sequences), ESC, and the bidirectional marks U+200E/F, U+202A–202E and U+2066–2069 |
-| `gzip-format` | not gzip, or trailing bytes after the last member |
+| `control-character` | inside a string: C0 controls except tab and LF, DEL, C1 controls (including the 8-bit CSI used by ANSI sequences), ESC, the bidirectional marks U+200E/F, U+202A–202E and U+2066–2069, the line and paragraph separators U+2028/U+2029, zero-width space U+200B and U+FEFF. The zero-width joiners U+200C/U+200D are allowed, because emoji sequences and several scripts need them |
+| `gzip-format` | not gzip, or any bytes after the last member, zero padding included; `offset` is where zlib stopped |
 | `ratio` | output larger than `ratio` × input |
 | `zip-format` | the archive does not add up: no end record, a central record that does not match its local header, data running into the central directory, entries in the wrong place |
 | `zip-encrypted`, `zip-method`, `zip-zip64` | encryption (traditional or strong), a method other than stored or deflate, zip64 |
@@ -86,7 +86,7 @@ Every refusal is a `BoundedInputError` with a `code` from `CODES` and an `at` ob
 | `too-many-entries` | more than `zipEntries` |
 | `unsafe-path` | a name that `safePath` refuses |
 | `path-collision` | a file whose name is also a directory of another entry |
-| `executable` | an entry with an execute bit, or data that starts like ELF, PE, Mach-O, WebAssembly or a `#!` script |
+| `executable` | a zip entry with an execute bit, or a zip entry or gunzip output that starts like ELF, PE, Mach-O, WebAssembly or a `#!` script |
 
 `redact.mjs` adds one code, `secret-residue`, with `kind` and a JSON `path` such as `$.steps[2].env`.
 
@@ -123,14 +123,14 @@ The kinds, in the order they are applied:
 | `url-credentials` | the `user:password` before `@` in a URL (the scheme and host are kept) |
 | `assignment` | the value in `…password=`, `…secret:`, `…token=`, `…api_key=`, `…access_key=`, `…private_key=`, `…client_secret=`, `…credential=` (4 characters or more) |
 | `email` | an e-mail address |
-| `sensitive-field` | the whole string value of a key whose last words name a credential: `password`, `passwd`, `secret`, `token`, `apiKey`/`api_key`, `accessKey`, `authorization`, `cookie`, `privateKey`, `credential(s)`, `sessionId`. `tokenCount`, `token_count` and `passwordPolicy` are not matched |
+| `sensitive-field` | the whole value, of any type (string, number, boolean, array or object), of a key whose last words name a credential: `password`, `passwd`, `pass`, `pwd`, `secret`, `secretKey`, `token`, `auth`, `apiKey`/`api_key`, `accessKey`, `authorization`, `cookie`, `privateKey`, `credential(s)`, `sessionId`. `null` and `''` are kept. `tokenCount`, `token_count`, `passwordPolicy` and `author` are not matched |
 
 Keys are redacted as well as values. A value counts as already redacted only if it is exactly one mark followed by a delimiter or the end of the string. A value that merely starts with a mark, such as `[REDACTED:x]hunter22`, is redacted again (tested; this closed a bypass found during development). Redaction is deterministic and idempotent. Every pattern has a bounded quantifier, and the worst-case strings at the 256 KiB limit run well under a second each (tested).
 
 ## Failure handling
 
 - **Fail closed.** Any refusal throws before a value is returned. Nothing is returned partially. `readZip` checks every entry name, size and offset before it inflates anything, and inflation stops at the declared size.
-- **Nothing unredacted reaches disk.** `writeRedactedJsonl` redacts, runs `assertNoSecrets`, re-reads its own output through `parseJsonl`, and only then writes a temporary file in the same directory, fsyncs it and renames it into place. If any step fails, the temporary file is removed and the target is not created (tested).
+- **Nothing unredacted reaches disk.** `writeRedactedJsonl` redacts, runs `assertNoSecrets`, re-reads its own output through `parseJsonl`, and only then writes a temporary file in the same directory. It fsyncs the file, renames it into place, then fsyncs the directory where the platform allows, so the rename survives a crash. If any step fails, the temporary file is removed and the target is not created (tested).
 - **Errors are safe to log.** They carry codes and positions only.
 
 ## Limitations and unknowns
@@ -139,6 +139,7 @@ Keys are redacted as well as values. A value counts as already redacted only if 
 - **Emails are redacted wherever they appear**, including in fields where an owner might want them. No allowlist exists yet.
 - **Zip64 is refused.** The zip format needs zip64 only past 4 GiB or 65 535 entries, which is far beyond the limits here. Whether GitHub's artifact zips ever use it below that is unverified. If a real artifact needs it, that is a deliberate change to this contract.
 - **`readZip` holds the archive in memory**, up to `streamBytes` (64 MiB). Streaming extraction to disk is left to the collector (#595). It should still call `safePath` and `isExecutable` on each entry.
+- **`safePath` keeps #642's rule exactly.** It therefore allows a leading `-`, which a command-line tool may read as an option, and Windows reserved names such as `CON` or `aux.txt`. Neither matters while extracted paths reach neither a shell nor a Windows host. Tightening the rule is a joint change with #642 (raised with Session 02 on 19 December 2026).
 - **Executable detection is by magic number and mode bits.** A text file that happens to start with `MZ` or `#!` is refused (a documented false positive). HTML or SVG with script is not detected. Nothing here renders content.
 - **Not yet checked against #583.** The closed schemas have no PR yet. Their validators should take the parsed values from `parseJsonl` rather than calling `JSON.parse`, which would let duplicate keys through. That question was sent to Session 01 on 19 December 2026.
 - **Mutation check, run locally.** Removing each guard in turn turned at least one test red, except `assertNoSecrets` inside `prepareJsonl`. That one is defence in depth, because redaction already removes everything the residue check would catch. It is tested directly instead.

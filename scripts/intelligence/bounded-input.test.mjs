@@ -169,6 +169,12 @@ test('gunzip: ordinary input passes; a small bomb is refused by ratio, a large o
   refuses(() => gunzipBounded(gzipSync(Buffer.from('x'.repeat(5000))), { limits: { gzipBytes: 1000 } }), 'too-large');
   refuses(() => gunzipBounded(Buffer.concat([gzipSync(text), Buffer.from('junk')])), 'gzip-format');
   refuses(() => gunzipBounded(Buffer.from('not gzip')), 'gzip-format');
+  // Review on #659: zero padding after the last member, executable output, and an input over the stream cap.
+  refuses(() => gunzipBounded(Buffer.concat([gzipSync(text), Buffer.alloc(16)])), 'gzip-format');
+  refuses(() => gunzipBounded(Buffer.concat([gzipSync(Buffer.from('a')), gzipSync(Buffer.from('b')), Buffer.alloc(3)])), 'gzip-format');
+  refuses(() => gunzipBounded(gzipSync(Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]))), 'executable');
+  refuses(() => gunzipBounded(gzipSync(Buffer.from('#!/bin/sh\n'))), 'executable');
+  refuses(() => gunzipBounded(Buffer.alloc(64), { limits: { streamBytes: 32 } }), 'too-large');
 });
 
 // ---------------------------------------------------------------- zip
@@ -202,8 +208,17 @@ function zip(entries, { comment = '' } = {}) {
     local.writeUInt16LE(name.length, 26);
     local.writeUInt16LE(0, 28);
     records.push({ e, name: Buffer.from(e.name, 'latin1'), method, crc, flags, csize: packed.length, usize: data.length, offset });
-    locals.push(local, name, packed);
-    offset += 30 + name.length + packed.length;
+    let descriptor = Buffer.alloc(0);
+    if (e.descriptor) {
+      // Flag bit 3: a data descriptor follows the data, with or without its PK\x07\x08 signature.
+      const body = Buffer.alloc(12);
+      body.writeUInt32LE(crc, 0);
+      body.writeUInt32LE(packed.length, 4);
+      body.writeUInt32LE(data.length, 8);
+      descriptor = e.descriptor === 'signed' ? Buffer.concat([Buffer.from([0x50, 0x4b, 0x07, 0x08]), body]) : body;
+    }
+    locals.push(local, name, packed, descriptor);
+    offset += 30 + name.length + packed.length + descriptor.length;
   }
   for (const r of records) {
     const c = Buffer.alloc(46);
@@ -257,6 +272,11 @@ test('zip: a well-formed artifact reads back sorted, without directories, and by
   const stored = zip([{ name: 'receipts/', data: '', method: 0 }, { name: 'receipts/slot-1.jsonl', data: receipt, method: 0 }]);
   assert.equal(createHash('sha256').update(stored).digest('hex'), STORED_DIGEST);
   assert.equal(readZip(zip([{ name: 'a.json', data: '{}' }], { comment: 'built by fixture' })).length, 1);
+  // Data descriptors of both sizes (review on #659): the next entry's header must not count as overlap.
+  for (const descriptor of ['plain', 'signed']) {
+    const files = readZip(zip([{ name: 'a.json', data: '{"a":1}', flags: 8, descriptor }, { name: 'b.json', data: '{"b":2}', flags: 8, descriptor }]));
+    assert.deepEqual(files.map((f) => f.data.toString()), ['{"a":1}', '{"b":2}'], descriptor);
+  }
 });
 
 test('zip: names that escape, hide or collide are refused', () => {

@@ -204,8 +204,11 @@ function firstInvalidUtf8(b) {
 }
 
 // Tab and LF are allowed inside strings. Everything else below U+0020, DEL,
-// C1 controls, and the bidirectional embedding, override and isolate marks are not.
-const FORBIDDEN_CHAR = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+// C1 controls, the bidirectional embedding, override and isolate marks, the
+// line and paragraph separators U+2028/U+2029, zero-width space U+200B and
+// U+FEFF are not. Zero-width (non-)joiners U+200C/U+200D are allowed: emoji
+// sequences and several scripts need them.
+const FORBIDDEN_CHAR = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 /** Checks one already-decoded string value. Exported for callers that build records outside JSON. */
@@ -423,18 +426,28 @@ export function isExecutable(bytes) {
 
 // ---------------------------------------------------------------- gzip
 
-/** Gunzip with an output cap: the smaller of gzipBytes and ratio × input. Concatenated members are read; trailing garbage is refused. */
+/**
+ * Gunzip with an output cap: the smaller of gzipBytes and ratio × input.
+ * Concatenated members are read. Any input zlib did not consume (trailing
+ * text or zero padding) is refused, and so is output that isExecutable.
+ */
 export function gunzipBounded(bytes, opts = {}) {
   const lim = limits(opts.limits);
   const buf = toBuffer(bytes);
+  if (buf.length > lim.streamBytes) fail('too-large', { offset: lim.streamBytes });
   const byRatio = Math.max(1, buf.length) * lim.ratio;
   const cap = Math.min(lim.gzipBytes, byRatio);
+  let result;
   try {
-    return gunzipSync(buf, { maxOutputLength: cap });
+    result = gunzipSync(buf, { maxOutputLength: cap, info: true });
   } catch (error) {
     if (error?.code === 'ERR_BUFFER_TOO_LARGE' || error instanceof RangeError) fail(cap === byRatio && byRatio < lim.gzipBytes ? 'ratio' : 'too-large', { offset: cap });
     fail('gzip-format', {});
   }
+  // zlib stops quietly at zero padding after the last member; bytesWritten is the input it consumed.
+  if (result.engine.bytesWritten !== buf.length) fail('gzip-format', { offset: result.engine.bytesWritten });
+  if (isExecutable(result.buffer)) fail('executable', { offset: 0 });
+  return result.buffer;
 }
 
 // ---------------------------------------------------------------- zip
@@ -548,9 +561,9 @@ export function readZip(bytes, opts = {}) {
     if (lmethod !== e.method || (lflags & 0x0001) !== (e.flags & 0x0001)) fail('zip-format', { entry: e.n });
     if (!buf.subarray(e.local + 30, e.local + 30 + lnameLen).equals(e.nameBytes)) fail('zip-format', { entry: e.n });
     const start = e.local + 30 + lnameLen + lextraLen;
-    // A data descriptor (flag bit 3) follows the data: 12 or 16 bytes.
-    const tail = e.flags & 0x0008 ? 12 : 0;
+    // A data descriptor (flag bit 3) follows the data: 12 bytes, or 16 with its optional PK\x07\x08 signature.
     const stop = start + e.csize;
+    const tail = e.flags & 0x0008 ? (stop + 4 <= buf.length && buf.readUInt32LE(stop) === 0x08074b50 ? 16 : 12) : 0;
     if (stop + tail > cdOffset) fail('zip-format', { entry: e.n });
     return { e, start, stop: stop + tail };
   });

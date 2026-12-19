@@ -189,6 +189,36 @@
    "text": "{\"a\":\"x\\u009b31m\"}\n",
    "expect": "control-character",
    "line": 1
+  },
+  {
+   "name": "line-separator",
+   "text": "{\"a\":\"x\\u2028y\"}\n",
+   "expect": "control-character",
+   "line": 1
+  },
+  {
+   "name": "paragraph-separator",
+   "text": "{\"a\":\"x\\u2029y\"}\n",
+   "expect": "control-character",
+   "line": 1
+  },
+  {
+   "name": "zero-width-space",
+   "text": "{\"a\":\"x\\u200by\"}\n",
+   "expect": "control-character",
+   "line": 1
+  },
+  {
+   "name": "bom-inside-string",
+   "text": "{\"a\":\"x\\ufeffy\"}\n",
+   "expect": "control-character",
+   "line": 1
+  },
+  {
+   "name": "zero-width-joiner-emoji",
+   "text": "{\"who\":\"\\ud83d\\udc69\\u200d\\ud83d\\udd2c\"}\n",
+   "expect": "ok",
+   "records": 1
   }
  ]
 }

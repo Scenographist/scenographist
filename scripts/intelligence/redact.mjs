@@ -25,6 +25,8 @@ export const MARK = (kind) => `[REDACTED:${kind}]`;
 const IS_MARK = /^\[REDACTED:[a-z0-9-]{1,32}\]$/;
 const NOT_MARK = '(?!\\[REDACTED:[a-z0-9-]{1,32}\\](?:[\\s"\',;&@]|$))';
 const isMark = (s) => IS_MARK.test(s);
+/** A value under a credential-named key that still needs replacing: anything but null, '' or a whole mark. */
+const hidesSecret = (x) => x !== null && x !== '' && !(typeof x === 'string' && isMark(x));
 
 /**
  * Ordered: specific shapes first, then header and URL credentials, then
@@ -59,10 +61,11 @@ export const PATTERNS = Object.freeze([
   { kind: 'email', re: /\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}\b/g },
 ]);
 
-// Key names whose string value is replaced whole: the last snake_case word(s)
-// name a credential (githubToken, api_key, client_secret), so token_count or
-// password_policy are left alone.
-const SENSITIVE_KEY = /(?:^|_)(?:password|passwd|secret|token|api_?key|access_?key|authorization|cookie|private_?key|credentials?|session_?id)$/;
+// Keys whose value is replaced whole, whatever its type: the last snake_case
+// word(s) name a credential (githubToken, api_key, secret_key, client_secret,
+// pwd, auth), so token_count, password_policy and author are left alone.
+// A number, array or object under such a key is replaced too (review on #659).
+const SENSITIVE_KEY = /(?:^|_)(?:password|passwd|pass|pwd|secret|secret_?key|token|auth|api_?key|access_?key|authorization|cookie|private_?key|credentials?|session_?id)$/;
 const snake = (key) => key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[-.\s]+/g, '_').toLowerCase();
 
 export const isSensitiveKey = (key) => SENSITIVE_KEY.test(snake(key));
@@ -108,7 +111,7 @@ export function redactValue(value, opts = {}) {
         let key = rk.text;
         if (Object.hasOwn(out, key)) key = `${key}#${Object.keys(out).length}`;
         let value;
-        if (typeof x === 'string' && x !== '' && isSensitiveKey(k) && !isMark(x)) {
+        if (isSensitiveKey(k) && hidesSecret(x)) {
           redactions['sensitive-field'] = (redactions['sensitive-field'] ?? 0) + 1;
           value = MARK('sensitive-field');
         } else value = walk(x, depth + 1);
@@ -145,7 +148,7 @@ export function assertNoSecrets(value) {
     else if (v && typeof v === 'object') {
       for (const [k, x] of Object.entries(v)) {
         check(k, `${path}.<key>`);
-        if (typeof x === 'string' && x !== '' && isSensitiveKey(k) && !isMark(x)) residue('sensitive-field', `${path}.${k}`);
+        if (isSensitiveKey(k) && hidesSecret(x)) residue('sensitive-field', `${path}.${k}`);
         walk(x, `${path}.${k}`);
       }
     }
@@ -189,6 +192,17 @@ export function writeRedactedJsonl(path, records, opts = {}) {
     fsyncSync(fd);
     closeSync(fd);
     renameSync(tmp, path);
+    // Make the rename itself durable. Some platforms cannot open a directory to fsync it; the write has already succeeded there.
+    try {
+      const dirFd = openSync(dirname(path), 'r');
+      try {
+        fsyncSync(dirFd);
+      } finally {
+        closeSync(dirFd);
+      }
+    } catch {
+      /* directory fsync unsupported */
+    }
   } catch (error) {
     try {
       closeSync(fd);
