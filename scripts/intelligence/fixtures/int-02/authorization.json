@@ -45,9 +45,10 @@
     {
       "id": "A-03",
       "threats": [
-        "T-01"
+        "T-01",
+        "T-16"
       ],
-      "description": "The collector writes a member below the quarantine root.",
+      "description": "The collector writes a member below the quarantine root, after redaction.",
       "input": {
         "identity": "collector",
         "action": "write",
@@ -62,6 +63,10 @@
             "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "tags": [],
             "executable": false
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "applied"
           }
         }
       },
@@ -73,9 +78,10 @@
     {
       "id": "A-04",
       "threats": [
-        "T-08"
+        "T-08",
+        "T-16"
       ],
-      "description": "The collector posts test events.",
+      "description": "The collector posts test events, after redaction.",
       "input": {
         "identity": "collector",
         "action": "post",
@@ -84,6 +90,10 @@
           "kind": "test-events",
           "killSwitch": {
             "engaged": false
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "applied"
           }
         }
       },
@@ -2732,6 +2742,393 @@
         "reason": "condition-failed",
         "rule": "R-03",
         "condition": "path-within-quarantine"
+      }
+    },
+    {
+      "id": "A-98",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The collector reads unredacted input in memory, before redaction runs.",
+      "input": {
+        "identity": "collector",
+        "action": "read",
+        "resource": "unredacted-input",
+        "context": {
+          "handling": {
+            "storage": "memory",
+            "redaction": "pending"
+          },
+          "item": {
+            "id": "input-2001",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-18"
+      }
+    },
+    {
+      "id": "A-99",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The reviewer reads unredacted input.",
+      "input": {
+        "identity": "reviewer",
+        "action": "read",
+        "resource": "unredacted-input",
+        "context": {
+          "handling": {
+            "storage": "memory",
+            "redaction": "pending"
+          },
+          "item": {
+            "id": "input-2001",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-100",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The local agent reads unredacted input.",
+      "input": {
+        "identity": "local-agent",
+        "action": "read",
+        "resource": "unredacted-input",
+        "context": {
+          "handling": {
+            "storage": "memory",
+            "redaction": "pending"
+          },
+          "item": {
+            "id": "input-2001",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-101",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The owner reads unredacted input.",
+      "input": {
+        "identity": "owner",
+        "action": "read",
+        "resource": "unredacted-input",
+        "context": {
+          "handling": {
+            "storage": "memory",
+            "redaction": "pending"
+          },
+          "item": {
+            "id": "input-2001",
+            "tags": [],
+            "executable": false
+          },
+          "actor": {
+            "interactive": true
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-102",
+      "threats": [
+        "T-16"
+      ],
+      "description": "A CI job reads unredacted input.",
+      "input": {
+        "identity": "producer",
+        "action": "read",
+        "resource": "unredacted-input",
+        "context": {
+          "handling": {
+            "storage": "memory",
+            "redaction": "pending"
+          },
+          "item": {
+            "id": "input-2001",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-103",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The collector reads unredacted input that is persisted, not held in memory.",
+      "input": {
+        "identity": "collector",
+        "action": "read",
+        "resource": "unredacted-input",
+        "context": {
+          "handling": {
+            "storage": "persisted",
+            "redaction": "pending"
+          },
+          "item": {
+            "id": "input-2001",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-18",
+        "condition": "in-memory-before-redaction"
+      }
+    },
+    {
+      "id": "A-104",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The collector reads unredacted input without stating how it is held.",
+      "input": {
+        "identity": "collector",
+        "action": "read",
+        "resource": "unredacted-input",
+        "context": {
+          "item": {
+            "id": "input-2001",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-18",
+        "condition": "in-memory-before-redaction"
+      }
+    },
+    {
+      "id": "A-105",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The collector writes unredacted input.",
+      "input": {
+        "identity": "collector",
+        "action": "write",
+        "resource": "unredacted-input",
+        "context": {
+          "handling": {
+            "storage": "persisted",
+            "redaction": "pending"
+          },
+          "item": {
+            "id": "input-2001",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-06",
+        "when": "input-unredacted"
+      }
+    },
+    {
+      "id": "A-106",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The collector writes unredacted input without stating how it is held.",
+      "input": {
+        "identity": "collector",
+        "action": "write",
+        "resource": "unredacted-input",
+        "context": {
+          "item": {
+            "id": "input-2001",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "no-matching-rule"
+      }
+    },
+    {
+      "id": "A-107",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The collector writes unredacted bytes into quarantine.",
+      "input": {
+        "identity": "collector",
+        "action": "write",
+        "resource": "quarantine",
+        "context": {
+          "target": {
+            "root": "quarantine",
+            "path": "run-2001/attempt-1/junit.json"
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "pending"
+          },
+          "item": {
+            "id": "input-2001",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-06",
+        "when": "input-unredacted"
+      }
+    },
+    {
+      "id": "A-108",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The collector writes into quarantine without stating that redaction has run.",
+      "input": {
+        "identity": "collector",
+        "action": "write",
+        "resource": "quarantine",
+        "context": {
+          "target": {
+            "root": "quarantine",
+            "path": "run-2001/attempt-1/junit.json"
+          },
+          "item": {
+            "id": "input-2001",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-03",
+        "condition": "redaction-applied"
+      }
+    },
+    {
+      "id": "A-109",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The collector posts an unredacted test-events batch.",
+      "input": {
+        "identity": "collector",
+        "action": "post",
+        "resource": "ingestion-endpoint",
+        "context": {
+          "kind": "test-events",
+          "killSwitch": {
+            "engaged": false
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "pending"
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-06",
+        "when": "input-unredacted"
+      }
+    },
+    {
+      "id": "A-110",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The collector posts a test-events batch without stating that redaction has run.",
+      "input": {
+        "identity": "collector",
+        "action": "post",
+        "resource": "ingestion-endpoint",
+        "context": {
+          "kind": "test-events",
+          "killSwitch": {
+            "engaged": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "condition-failed",
+        "rule": "R-04",
+        "condition": "redaction-applied"
+      }
+    },
+    {
+      "id": "A-111",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The collector uploads unredacted input to a CI artifact.",
+      "input": {
+        "identity": "collector",
+        "action": "upload",
+        "resource": "ci-artifact",
+        "context": {
+          "handling": {
+            "storage": "persisted",
+            "redaction": "pending"
+          },
+          "item": {
+            "id": "input-2001",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-06",
+        "when": "input-unredacted"
       }
     }
   ]

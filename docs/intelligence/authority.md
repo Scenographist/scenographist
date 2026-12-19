@@ -74,16 +74,17 @@ Context fields (all optional; a rule that needs one fails without it):
 | `instructionOrigin` | P-02: `collected-content` denies every action but `read`. |
 | `actor.interactive` | `human-interactive` |
 | `revocationEpoch` | `item-not-revoked`: the current epoch. |
+| `handling.{storage, redaction}` | `in-memory-before-redaction` (`memory`, `pending`), `redaction-applied` (`applied`), P-06 (`pending` denies upload, write, post, install and egress). Both fields are required when `handling` is given. Refs #587 for the redaction step. |
 
 ## `lintMatrix(matrix)`
 
 Returns `{ ok, violations: [{ invariant, message }] }`. `invariant` is
 `SCHEMA` when the matrix does not match its schema, otherwise one of I-01 to
-I-10. Run it on any proposed matrix before use.
+I-11. Run it on any proposed matrix before use.
 
 The lint judges the sensitive resources by resource, not by verb. For
-`ingestion-endpoint`, `quarantine`, `local-install`, `admission-decision`
-and `generation` it holds a whitelist of (identity, action, required
+`ingestion-endpoint`, `quarantine`, `local-install`, `admission-decision`,
+`generation` and `unredacted-input` (I-11: collector `read` in memory only) it holds a whitelist of (identity, action, required
 conditions). A rule granting any other action on one of them, by any
 identity, fails the lint, so a new verb (`write` or `upload` instead of
 `post`) cannot bypass a check. `kill-switch`, `dlq`, `gpu-budget`,

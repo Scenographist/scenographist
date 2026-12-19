@@ -41,9 +41,10 @@ export const IDENTITIES = ['producer', 'collector', 'reviewer', 'local-agent', '
 export const RESOURCES = [
   'ci-artifact', 'sidecar-event', 'manifest', 'github-actions-metadata', 'repository-content', 'ingestion-endpoint', 'quarantine', 'metadata-store', 'object-store', 'queue', 'dlq',
   'admission-decision', 'generation', 'local-install', 'production-secrets', 'production-data', 'gpu-budget', 'kill-switch', 'provisioning', 'spending', 'authority-matrix', 'external-network',
+  'unredacted-input',
 ];
 export const ACTIONS = ['read', 'upload', 'write', 'post', 'sign', 'approve', 'revoke', 'install', 'execute', 'consume', 'engage', 'release', 'change', 'egress'];
-export const INVARIANT_IDS = ['I-01', 'I-02', 'I-03', 'I-04', 'I-05', 'I-06', 'I-07', 'I-08', 'I-09', 'I-10'];
+export const INVARIANT_IDS = ['I-01', 'I-02', 'I-03', 'I-04', 'I-05', 'I-06', 'I-07', 'I-08', 'I-09', 'I-10', 'I-11'];
 export const EVIDENCE_KINDS = ['test-events', 'browser-receipt', 'manifest', 'domain-receipt', 'repair'];
 export const DECISION_KINDS = ['admission', 'generation'];
 export const INGESTION_KINDS = [...EVIDENCE_KINDS, ...DECISION_KINDS];
@@ -66,6 +67,18 @@ const DECISION_MUTATING_ACTIONS = ACTIONS.filter((a) => a !== 'read' && a !== 'r
 const OWNER_CONTROLLED = { 'kill-switch': ['read', 'engage'], dlq: ['read'], 'gpu-budget': ['read', 'consume'], provisioning: [], spending: [], 'authority-matrix': [] };
 /** Stores written only by the ingestion service as the effect of an allowed post; no identity writes them directly. */
 const SERVICE_WRITTEN_STORES = ['metadata-store', 'object-store', 'queue'];
+/**
+ * Unredacted input (I-11, Refs #587): the only identity that may read it, and
+ * only with in-memory-before-redaction. No action but read is ever granted on
+ * it, so nothing unredacted is written, uploaded, posted or sent anywhere.
+ */
+const UNREDACTED_RESOURCE = 'unredacted-input';
+const UNREDACTED_READER = 'collector';
+const UNREDACTED_READ_CONDITION = 'in-memory-before-redaction';
+/** Where the reader of unredacted input persists what it collected: every action but read there needs redaction-applied (I-11). */
+const REDACTED_ONLY_TARGETS = ['quarantine', 'ingestion-endpoint', ...SERVICE_WRITTEN_STORES, 'dlq'];
+/** Actions that persist or send data; P-06 must deny each of them on unredacted input (I-11). */
+const PERSISTING_ACTIONS = ['upload', 'write', 'post', 'install', 'egress'];
 const GENERATION_USE_CONDITIONS = ['item-approved', 'item-not-revoked', 'reviewer-signed'];
 const DECISION_CONDITIONS = ['not-producer-of-item', 'receipt-bound'];
 /** Resources whose content is evidence before review: any action on them but read produces evidence (I-01). */
@@ -149,6 +162,8 @@ const CONDITIONS = {
   },
   'kill-switch-released': (ctx) => ctx.killSwitch?.engaged === false,
   'human-interactive': (ctx) => ctx.actor?.interactive === true,
+  'in-memory-before-redaction': (ctx) => ctx.handling?.storage === 'memory' && ctx.handling.redaction === 'pending',
+  'redaction-applied': (ctx) => ctx.handling?.redaction === 'applied',
 };
 export const CONDITION_IDS = Object.keys(CONDITIONS);
 
@@ -159,16 +174,18 @@ const PREDICATES = {
   // Fail closed: an item whose executable flag is not stated as false counts as executable.
   'item-executable': (ctx) => ctx.item?.executable !== false,
   'kill-switch-not-released': (ctx) => ctx.killSwitch?.engaged !== false,
+  'input-unredacted': (ctx) => ctx.handling?.redaction === 'pending',
 };
 export const PREDICATE_IDS = Object.keys(PREDICATES);
 
-/** The prohibitions the lint requires (I-08): for each predicate, the identities and actions it must cover at least. */
+/** The prohibitions the lint requires (I-08 unless named): for each predicate, the identities and actions it must cover at least. */
 const REQUIRED_PROHIBITIONS = [
   { when: 'item-tagged-customer-data', identities: IDENTITIES, actions: ACTIONS },
   { when: 'instruction-from-content', identities: IDENTITIES, actions: ACTIONS.filter((a) => a !== 'read') },
   { when: 'item-executable', identities: IDENTITIES, actions: ['execute', 'install'] },
   { when: 'item-executable', identities: ['local-agent'], actions: ['read'] },
   { when: 'kill-switch-not-released', identities: ['collector', 'reviewer', 'local-agent'], actions: ['post', 'sign', 'install', 'consume'] },
+  { when: 'input-unredacted', identities: IDENTITIES, actions: PERSISTING_ACTIONS, invariant: 'I-11' },
 ];
 
 let committed = null;
@@ -190,7 +207,7 @@ const hasAll = (list, required) => required.every((x) => list.includes(x));
 const sameSet = (a, b) => a.length === b.length && hasAll(a, b);
 
 /**
- * Checks the invariants I-01 to I-10 on a matrix. Returns { ok, violations },
+ * Checks the invariants I-01 to I-11 on a matrix. Returns { ok, violations },
  * each violation { invariant, message }; `invariant` is SCHEMA when the matrix
  * does not match its schema (then no invariant is checked).
  */
@@ -287,6 +304,7 @@ export function lintMatrix(matrix) {
   const collectorAllowed = ({ action, resource }, conditions) => (action === 'read' && GITHUB_RESOURCES.includes(resource))
     || (action === 'write' && resource === 'quarantine' && conditions.includes('path-within-quarantine'))
     || (action === 'post' && resource === 'ingestion-endpoint' && conditions.includes('kind-in-scope'))
+    || (action === 'read' && resource === UNREDACTED_RESOURCE && conditions.includes(UNREDACTED_READ_CONDITION))
     || (((action === 'read' && resource === 'generation') || (action === 'install' && resource === 'local-install')) && hasAll(conditions, ['item-approved', 'item-not-revoked', 'reviewer-signed']));
   for (const r of rulesOf('collector')) for (const p of pairs(r)) if (!collectorAllowed(p, r.conditions)) v('I-03', `${r.id} grants collector ${p.action} on ${p.resource}`);
   for (const r of rules) {
@@ -342,7 +360,7 @@ export function lintMatrix(matrix) {
     const covering = prohibitions.filter((p) => p.when === need.when);
     for (const identity of need.identities) {
       for (const action of need.actions) {
-        if (!covering.some((p) => p.identities.includes(identity) && p.actions.includes(action))) v('I-08', `no ${need.when} prohibition covers ${identity} ${action}`);
+        if (!covering.some((p) => p.identities.includes(identity) && p.actions.includes(action))) v(need.invariant ?? 'I-08', `no ${need.when} prohibition covers ${identity} ${action}`);
       }
     }
   }
@@ -375,6 +393,24 @@ export function lintMatrix(matrix) {
   const reasons = ingestion.responses.map((r) => r.reason);
   if (reasons.length !== new Set(reasons).size || !sameSet(reasons, INGESTION_REASONS)) v('I-09', `responses must name each of ${INGESTION_REASONS.join(', ')} once`);
   for (const r of ingestion.responses) if ((r.reason === 'accepted') !== (r.status < 300)) v('I-09', `response ${r.reason} has status ${r.status}`);
+
+  // I-11: unredacted input (Refs #587). Only the collector reads it, only in
+  // memory before redaction runs; no identity, the collector included, holds
+  // any other action on it, and everything the collector persists or posts
+  // must be redacted first. Judged by resource, whatever the verb.
+  const unredacted = matrix.resources.find((x) => x.id === UNREDACTED_RESOURCE);
+  if (unredacted && unredacted.class !== 'transient') v('I-11', `${UNREDACTED_RESOURCE} must have class transient (held in memory only), not ${unredacted.class}`);
+  for (const r of rules) {
+    for (const { action, resource } of pairs(r)) {
+      if (resource !== UNREDACTED_RESOURCE) continue;
+      if (r.identity !== UNREDACTED_READER) v('I-11', `${r.id} grants ${r.identity} ${action} on ${UNREDACTED_RESOURCE}; only the ${UNREDACTED_READER} may read unredacted input`);
+      if (action !== 'read') v('I-11', `${r.id} grants ${r.identity} ${action} on ${UNREDACTED_RESOURCE}; unredacted input is never persisted or sent`);
+      else if (!r.conditions.includes(UNREDACTED_READ_CONDITION)) v('I-11', `${r.id} grants ${r.identity} read on ${UNREDACTED_RESOURCE} without ${UNREDACTED_READ_CONDITION}`);
+    }
+  }
+  for (const r of rulesOf(UNREDACTED_READER)) {
+    if (!r.conditions.includes('redaction-applied') && grants(r, ACTIONS.filter((a) => a !== 'read'), REDACTED_ONLY_TARGETS)) v('I-11', `${r.id} lets the ${UNREDACTED_READER}, which reads unredacted input, persist to ${r.resources.filter((x) => REDACTED_ONLY_TARGETS.includes(x)).join(', ')} without redaction-applied`);
+  }
 
   return { ok: violations.length === 0, violations };
 }

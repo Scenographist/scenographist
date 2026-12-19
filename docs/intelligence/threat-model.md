@@ -146,6 +146,37 @@ fixture files. Owning issue is where the mitigation is built.
 | T-13 | Unapproved, revoked or stale generation is used | Old local install after revocation, or a pending generation | Agent acts on withdrawn knowledge | `item-approved`, `item-not-revoked` (revocation epoch), `reviewer-signed` on every read and install | #604, #615 | A machine offline since a revocation keeps its old epoch until it syncs | A-07, A-11, A-14, A-16, A-17, A-41, A-77, A-78, A-79, A-80, A-81, A-82, N-11 |
 | T-14 | Collector writes to GitHub or runs pull request content | Token with write scope, or running a downloaded script | Repository or machine compromise | Collector rules are read on GitHub, write to quarantine only (I-03); no execute rule exists | #595 | The token's real scopes are a GitHub setting: `unknown` here | A-02, A-26, A-83, A-84, A-85 |
 | T-15 | An intelligence identity reaches production secrets or data | A broad credential, or a shared machine | Production compromise | No rule on `production-secrets` or `production-data` (I-05); local agent holds no credential | #599, #616 | Secrets already on the workstation are outside this model | A-38, A-55, A-86, A-87 |
+| T-16 | Unredacted input is read by another identity or persisted | A rule lets the reviewer, local agent or owner read raw collected bytes, or the collector writes them to quarantine, posts them or uploads them before redaction | Secrets or customer content in collected bytes reach a store, a queue, R2, D1 or another identity | R-18 lets only the collector read `unredacted-input`, with `in-memory-before-redaction`; R-03 and R-04 require `redaction-applied`; P-06 denies upload, write, post, install and egress of data stated as unredacted, to every identity (I-11) | #582, #587 | The redaction itself, and an honest `handling` claim, are #587's; a process that does not call `authorize` is not stopped by it | A-03, A-04, A-98, A-99, A-100, A-101, A-102, A-103, A-104, A-105, A-106, A-107, A-108, A-109, A-110, A-111 |
+
+## Who may read unredacted input
+
+Collected bytes are unredacted until the redaction step runs. Refs #587, which
+owns that step (`scripts/intelligence/bounded-input.mjs`); this matrix only
+says who may hold the data before and after it. Rule I-11:
+
+- **Only the `collector` reads unredacted input, and only in memory, before
+  redaction runs.** The matrix models it as the resource `unredacted-input`
+  (class `transient`). R-18 is the only rule on it: collector `read` with
+  `in-memory-before-redaction` (`context.handling` is
+  `{ storage: memory, redaction: pending }`). A-98 allows it; A-103 and A-104
+  deny a read that is persisted or does not say how it is held.
+- **Nothing unredacted is ever persisted, by anyone, the collector
+  included.** No rule grants anything but `read` on `unredacted-input`
+  (A-105, A-106). The collector's quarantine write (R-03) and ingestion post
+  (R-04) require `redaction-applied`, so an unstated redaction fails closed
+  (A-108, A-110); the ingestion service is the only writer of D1, R2 and the
+  queues, and only from an allowed post (I-09). Prohibition P-06 denies
+  `upload`, `write`, `post`, `install` and `egress` of data whose
+  `handling.redaction` is `pending`, for every identity and every resource
+  (A-107, A-109, A-111).
+- **No other identity reads it**: not the reviewer, the local agent, the
+  owner or the producer (A-99 to A-102). The reviewer reads quarantine and the
+  stores, which hold only redacted data.
+
+The lint fails a matrix that grants `unredacted-input` to any other identity,
+grants any action but `read` on it, drops `in-memory-before-redaction` or
+`redaction-applied`, weakens P-06 or changes the resource's class (mutations
+M-68 to M-79), and `authorize` then denies everything (`invalid-matrix`).
 
 ## Invariants
 
@@ -164,6 +195,7 @@ Checked by `lintMatrix` on any matrix. Each has mutation fixtures in
 | I-08 | The prohibitions for customer data, content-derived instructions, executable content and the kill switch exist with at least the required coverage. |
 | I-09 | Ingestion writers match the post rules. Checked by resource: on `ingestion-endpoint` only collector `post` and reviewer `post`, each with `kind-in-scope`; any other verb there (`write`, `upload`, `sign`, ...) is a violation, and `post` is granted on `ingestion-endpoint` only; evidence kinds belong to the collector, decision kinds to the reviewer; window at most 900 s, skew at most 120 s, nonce retention at least window plus skew; one response per reason. No rule grants anything but `read` on `metadata-store`, `object-store` or `queue`: only the ingestion service writes them. |
 | I-10 | Ids unique; the identity, resource, action, condition and invariant lists are exactly the closed lists in code; every reference resolves; every threat is mitigated somewhere. |
+| I-11 | Unredacted input. Checked by resource, whatever the verb: on `unredacted-input` only collector `read`, with `in-memory-before-redaction`; any other identity, or any other action by anyone (the collector included), is a violation. `unredacted-input` has class `transient`. Every collector rule granting anything but `read` on `quarantine`, `ingestion-endpoint`, `metadata-store`, `object-store`, `queue` or `dlq` requires `redaction-applied`. Prohibition P-06 (`input-unredacted`) covers `upload`, `write`, `post`, `install` and `egress` for every identity. |
 
 ## Assumptions
 

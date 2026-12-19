@@ -85,7 +85,7 @@ const FIXTURE_SCHEMA = {
   additionalProperties: false,
   required: ['id', 'threats', 'description', 'input', 'expected'],
   properties: {
-    id: { type: 'string', pattern: '^A-[0-9]{2}$' },
+    id: { type: 'string', pattern: '^A-[0-9]{2,3}$' },
     threats: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'string', pattern: '^T-[0-9]{2}$' } },
     description: { type: 'string', minLength: 1 },
     input: { type: 'object', additionalProperties: false, required: ['identity', 'action', 'resource', 'context'], properties: { identity: { type: 'string' }, action: { type: 'string' }, resource: { type: 'string' }, context: { type: 'object', additionalProperties: false, properties: {} } } },
@@ -138,7 +138,7 @@ test('the threat table in threat-model.md lists exactly the matrix threats and t
     const t = matrix.threats.find((x) => x.id === row[0]);
     const issues = [...row[5].matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
     assert.deepEqual(issues, t.owningIssues, `${row[0]} owning issues`);
-    const listed = [...row[7].matchAll(/[AN]-\d{2}/g)].map((m) => m[0]);
+    const listed = [...row[7].matchAll(/[AN]-\d{2,3}/g)].map((m) => m[0]);
     const expected = [...authorization.cases, ...ingestion.cases].filter((c) => c.threats.includes(t.id)).map((c) => c.id);
     assert.deepEqual(listed, expected, `${row[0]} fixture column`);
   }
@@ -174,7 +174,7 @@ test('authorization and ingestion scope agree for every identity and kind', () =
   for (const identity of IDENTITIES) {
     const writer = matrix.ingestion.writers.find((w) => w.identity === identity);
     for (const kind of INGESTION_KINDS) {
-      const context = { kind, killSwitch: { engaged: false } };
+      const context = { kind, killSwitch: { engaged: false }, handling: { storage: 'persisted', redaction: 'applied' } };
       if (identity === 'owner') context.actor = { interactive: true };
       const d = authorize({ identity, action: 'post', resource: 'ingestion-endpoint', context });
       assert.equal(d.allow, Boolean(writer?.kinds.includes(kind)), `${identity} post ${kind}`);
@@ -250,7 +250,7 @@ test('lint judges guarded resources by resource, not by verb: the review repros 
     assert.equal(authorize(c.input).allow, false, 'the committed matrix denies it too');
   }
   // Every action on every guarded resource by every identity: the lint accepts exactly the committed grants (with their conditions), nothing else.
-  const guarded = ['ingestion-endpoint', 'quarantine', 'local-install', 'admission-decision', 'generation'];
+  const guarded = ['ingestion-endpoint', 'quarantine', 'local-install', 'admission-decision', 'generation', 'unredacted-input'];
   const committedPairs = new Set(matrix.rules.flatMap((r) => r.actions.flatMap((a) => r.resources.map((res) => `${r.identity} ${a} ${res}`))));
   for (const identity of IDENTITIES) {
     for (const action of ACTIONS) {
@@ -260,6 +260,46 @@ test('lint judges guarded resources by resource, not by verb: the review repros 
         m.rules.push({ id: 'R-90', identity, actions: [action], resources: [resource], conditions: [...CONDITION_IDS], threats: ['T-08'], rationale: 'probe' });
         assert.equal(lintMatrix(m).ok, false, `${identity} ${action} ${resource} with every condition must fail lint`);
       }
+    }
+  }
+});
+
+test('I-11: the committed matrix lets only the collector read unredacted input, in memory before redaction, and nobody persist it', () => {
+  assert.deepEqual(lintMatrix(matrix), { ok: true, violations: [] });
+  const item = { id: 'input-2001', tags: [], executable: false };
+  const handlings = [undefined, { storage: 'memory', redaction: 'pending' }, { storage: 'persisted', redaction: 'pending' }, { storage: 'memory', redaction: 'applied' }, { storage: 'persisted', redaction: 'applied' }];
+  for (const identity of IDENTITIES) {
+    for (const action of ACTIONS) {
+      for (const handling of handlings) {
+        const context = { item, killSwitch: { engaged: false }, actor: { interactive: true }, ...(handling && { handling }) };
+        const d = authorize({ identity, action, resource: 'unredacted-input', context });
+        const expected = identity === 'collector' && action === 'read' && handling?.storage === 'memory' && handling.redaction === 'pending';
+        assert.equal(d.allow, expected, `${identity} ${action} unredacted-input ${JSON.stringify(handling)}: ${JSON.stringify(d)}`);
+      }
+    }
+  }
+  // Data stated as unredacted is never persisted or sent, by anyone, to any resource, whatever the rules say.
+  for (const identity of IDENTITIES) {
+    for (const action of ['upload', 'write', 'post', 'install', 'egress']) {
+      for (const resource of RESOURCES) {
+        const d = authorize({ identity, action, resource, context: { item, kind: 'test-events', killSwitch: { engaged: false }, actor: { interactive: true }, target: { root: 'quarantine', path: 'run-1/a.json' }, handling: { storage: 'persisted', redaction: 'pending' } } });
+        assert.deepEqual(d, { allow: false, reason: 'prohibited', prohibition: 'P-06', when: 'input-unredacted' }, `${identity} ${action} ${resource}`);
+      }
+    }
+  }
+});
+
+test('I-11: granting unredacted input to any other identity, or any action but read to anyone, fails lint and fails closed', () => {
+  const read = { identity: 'collector', action: 'read', resource: 'unredacted-input', context: { item: { id: 'input-2001', tags: [], executable: false }, handling: { storage: 'memory', redaction: 'pending' } } };
+  assert.deepEqual(authorize(read), { allow: true, rule: 'R-18' });
+  for (const identity of IDENTITIES) {
+    for (const action of ACTIONS) {
+      if (identity === 'collector' && action === 'read') continue;
+      const m = clone(matrix);
+      m.rules.push({ id: 'R-90', identity, actions: [action], resources: ['unredacted-input'], conditions: [...CONDITION_IDS], threats: ['T-16'], rationale: 'probe' });
+      const result = lintMatrix(m);
+      assert.ok(result.violations.some((x) => x.invariant === 'I-11'), `${identity} ${action} unredacted-input: ${JSON.stringify(result.violations)}`);
+      assert.deepEqual(authorize(read, m), { allow: false, reason: 'invalid-matrix' }, `${identity} ${action}: fails closed`);
     }
   }
 });

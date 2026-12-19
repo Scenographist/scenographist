@@ -71,7 +71,17 @@
           "required": ["interactive"],
           "properties": { "interactive": { "type": "boolean" } }
         },
-        "revocationEpoch": { "type": "integer", "minimum": 0 }
+        "revocationEpoch": { "type": "integer", "minimum": 0 },
+        "handling": {
+          "description": "How the data the request touches is held (I-11, Refs #587). storage memory: only in the process's memory, never written; persisted: written to or sent to any store, queue, path or endpoint. redaction pending: the redaction step has not run, so the data is unredacted; applied: it has run.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["storage", "redaction"],
+          "properties": {
+            "storage": { "enum": ["memory", "persisted"] },
+            "redaction": { "enum": ["pending", "applied"] }
+          }
+        }
       }
     }
   },
