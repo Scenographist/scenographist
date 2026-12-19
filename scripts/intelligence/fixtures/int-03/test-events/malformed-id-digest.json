@@ -1,0 +1,88 @@
+{
+  "schema": "sceno.intelligence.test-events/v1",
+  "repository": "Scenographist/scenographist",
+  "testedSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+  "suite": "worker",
+  "run": null,
+  "counts": {
+    "files": 2,
+    "assertions": 5,
+    "passed": 2,
+    "skipped": 1,
+    "todo": 0,
+    "assertionFailures": 0,
+    "setupFailures": 1,
+    "setupBlocked": 2
+  },
+  "files": [
+    {
+      "file": "worker/test/fixture/routes.test.ts",
+      "outcome": "passed"
+    },
+    {
+      "file": "worker/test/fixture/setup.test.ts",
+      "outcome": "setup-failure"
+    }
+  ],
+  "events": [
+    {
+      "id": "a_1fdb092465348878d4b50f8a50218d45",
+      "file": "worker/test/fixture/routes.test.ts",
+      "titlePath": [
+        "routes",
+        "skipped on purpose, renamed"
+      ],
+      "occurrence": 1,
+      "outcome": "skipped",
+      "durationMs": null
+    },
+    {
+      "id": "a_8434095eafd71130c065a63c8fa651c2",
+      "file": "worker/test/fixture/routes.test.ts",
+      "titlePath": [
+        "routes",
+        "repeats a title"
+      ],
+      "occurrence": 1,
+      "outcome": "passed",
+      "durationMs": 4
+    },
+    {
+      "id": "a_de168436a7bdc269d67015b7f1221229",
+      "file": "worker/test/fixture/routes.test.ts",
+      "titlePath": [
+        "routes",
+        "repeats a title"
+      ],
+      "occurrence": 2,
+      "outcome": "passed",
+      "durationMs": 3
+    },
+    {
+      "id": "a_64d3e1877b1db9c281c6b656bb384a77",
+      "file": "worker/test/fixture/setup.test.ts",
+      "titlePath": [
+        "setup",
+        "never ran"
+      ],
+      "occurrence": 1,
+      "outcome": "setup-blocked",
+      "durationMs": null
+    },
+    {
+      "id": "a_99d9d9bac86850d2ec8b4431fc9d0a87",
+      "file": "worker/test/fixture/setup.test.ts",
+      "titlePath": [
+        "setup",
+        "never ran either"
+      ],
+      "occurrence": 1,
+      "outcome": "setup-blocked",
+      "durationMs": null
+    }
+  ],
+  "check": {
+    "ok": true,
+    "problems": []
+  }
+}

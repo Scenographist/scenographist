@@ -62,6 +62,58 @@ test('arrays: items, prefixItems, minItems, maxItems, uniqueItems', () => {
   assert.deepEqual(keywords({ type: 'array', prefixItems: [{ type: 'string' }], items: { type: 'integer' } }, ['a', 1, 'x']), ['/2:type']);
 });
 
+test('arrays: a sparse array, or one with other properties, is not a JSON value, reported once at the array', () => {
+  // Regression: forEach skipped holes; then walking every index made `length = 1e9` exhaust memory.
+  const list = { type: 'array', items: { type: 'integer' }, minItems: 1, maxItems: 3 };
+  const SPARSE = 'is not a JSON value (a sparse array, an array with other properties, or an array that is not a plain Array)';
+  assert.deepEqual(validate(list, new Array(1)).errors, [{ path: '', keyword: 'type', message: SPARSE }]);
+  assert.deepEqual(keywords(list, [, 1]), [':type']);
+  assert.deepEqual(keywords(list, [1, , 3]), [':type']);
+  assert.deepEqual(keywords({ type: 'array', prefixItems: [{ type: 'string' }], items: false }, new Array(1)), [':type']);
+  assert.deepEqual(keywords({ type: 'array', items: { type: 'integer' }, uniqueItems: true }, [, , 1]), [':type']);
+  const extra = [1];
+  extra.foo = NaN;
+  assert.deepEqual(keywords(list, extra), [':type']);
+  const huge = [];
+  huge.length = 1e9;
+  const started = process.hrtime.bigint();
+  assert.deepEqual(keywords(list, huge), [':type']);
+  assert.ok(process.hrtime.bigint() - started < 1_000_000_000n, 'answered without walking the length');
+  // Nested under an enum or a uniqueItems list, it neither matches nor throws.
+  assert.deepEqual(keywords({ type: 'array', items: { type: 'array', items: { type: 'integer' } }, enum: [[[1]]] }, [new Array(1)]), [':enum', '/0:type']);
+  assert.deepEqual(keywords({ type: 'array', items: { type: 'array', items: { type: 'integer' } }, uniqueItems: true }, [new Array(1), new Array(1)]), ['/0:type', '/1:type']);
+  assert.throws(() => canonicalJson([, 1]), /sparse array/);
+  assert.throws(() => canonicalJson(extra), /other properties/);
+  // Regression: a subclass or a changed prototype supplied its own map or Symbol.species.
+  class Sub extends Array {}
+  const sub = new Sub();
+  sub[0] = 1;
+  assert.deepEqual(keywords(list, sub), [':type']);
+  const swapped = [1];
+  Object.setPrototypeOf(swapped, Object.assign(Object.create(Array.prototype), { map() { throw new Error('boom'); } }));
+  assert.deepEqual(keywords(list, swapped), [':type']);
+  assert.throws(() => canonicalJson(sub), /plain Array/);
+  // Regression: a Proxy or a getter could show the validator one value and the digest another, or grow while walked.
+  assert.deepEqual(keywords(list, new Proxy([1], {})), [':type']);
+  const getter = [1];
+  Object.defineProperty(getter, 0, { get: () => 1, enumerable: true });
+  assert.deepEqual(keywords(list, getter), [':type']);
+  assert.deepEqual(keywords({ type: 'object', additionalProperties: false, properties: { a: { type: 'integer' } } }, new Proxy({ a: 1 }, {})), [':type']);
+  const objGetter = {};
+  Object.defineProperty(objGetter, 'a', { get: () => 1, enumerable: true });
+  assert.deepEqual(keywords({ type: 'object', additionalProperties: false, properties: { a: { type: 'integer' } } }, objGetter), [':type']);
+  assert.throws(() => canonicalJson(getter), /plain Array/);
+  // Regression: a non-enumerable or symbol-keyed property was seen by `required` and the semantic phase but not checked or digested.
+  const hidden = Object.defineProperty({}, 'a', { value: 5 });
+  assert.deepEqual(keywords({ type: 'object', additionalProperties: false, required: ['a'], properties: { a: { type: 'string' } } }, hidden), [':type']);
+  assert.deepEqual(keywords({ type: 'object', additionalProperties: false, properties: {} }, { [Symbol('s')]: 1 }), [':type']);
+  const hiddenIndex = [1];
+  Object.defineProperty(hiddenIndex, 0, { value: 1, enumerable: false });
+  assert.deepEqual(keywords(list, hiddenIndex), [':type']);
+  // An explicit undefined is reported at its index.
+  assert.deepEqual(keywords(list, [undefined]), ['/0:type']);
+});
+
 test('strings and numbers: pattern, lengths in code points, minimum, maximum', () => {
   const sha = { type: 'string', pattern: '^[0-9a-f]{40}$' };
   assert.deepEqual(keywords(sha, 'a'.repeat(40)), []);

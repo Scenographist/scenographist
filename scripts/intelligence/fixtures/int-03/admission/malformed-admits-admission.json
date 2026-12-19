@@ -1,0 +1,52 @@
+{
+  "schema": "sceno.intelligence.admission/v1",
+  "repository": "Scenographist/scenographist",
+  "testedSha": "b1e5c0a2d4f6e8091a2b3c4d5e6f708192a3b4c5",
+  "run": null,
+  "id": "adm_a926f83e484b84d4fea8c699df2bd16f",
+  "subject": {
+    "kind": "admission",
+    "digest": "74d3fb95464565fcf0edde98a6a334b09f1d8222c050a6e4145a4f144553601d"
+  },
+  "producer": {
+    "role": "collector",
+    "principal": "collector-01"
+  },
+  "reviewer": {
+    "role": "reviewer",
+    "principal": "reviewer-01"
+  },
+  "state": "approved",
+  "rights": {
+    "retrieval": "granted",
+    "evaluation": "granted",
+    "repair-guidance": "granted",
+    "training": "denied"
+  },
+  "history": [
+    {
+      "from": null,
+      "to": "pending-review",
+      "at": "2026-12-19T12:00:00Z",
+      "by": {
+        "role": "collector",
+        "principal": "collector-01"
+      }
+    },
+    {
+      "from": "pending-review",
+      "to": "approved",
+      "at": "2026-12-19T12:30:00Z",
+      "by": {
+        "role": "reviewer",
+        "principal": "reviewer-01"
+      }
+    }
+  ],
+  "revocation": null,
+  "signature": {
+    "keyId": "reviewer-01",
+    "algorithm": "Ed25519",
+    "value": "W01yfUKY9ZDuMcvWPCUZNZEY0CA_nJPZRRr6wXWH2OSwZyeBoOUzhlP3d6c-ZmMVGK-U_mzpq23-eP-XubJHEw"
+  }
+}

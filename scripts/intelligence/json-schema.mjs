@@ -25,6 +25,10 @@
 //     nothing.
 // docs/intelligence/README.md has the conventions.
 
+import { types } from 'node:util';
+
+const { isProxy } = types;
+
 const ANNOTATIONS = new Set(['$schema', '$id', '$comment', 'title', 'description']);
 const KEYWORDS = new Set([
   ...ANNOTATIONS, '$defs', '$ref', 'type', 'const', 'enum', 'properties', 'required', 'additionalProperties', 'items', 'prefixItems',
@@ -54,17 +58,54 @@ export class ValidationError extends Error {
   }
 }
 
-const isPlainObject = (v) => {
-  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
+/**
+ * True when every own property is as JSON.parse makes it: a string key, a data property (no
+ * getter or setter) and enumerable. An array's `length` is the one non-enumerable key allowed.
+ */
+const ownDataOnly = (v) => Reflect.ownKeys(v).every((k) => {
+  if (typeof k !== 'string') return false;
+  const d = Reflect.getOwnPropertyDescriptor(v, k);
+  return 'value' in d && (d.enumerable || (k === 'length' && Array.isArray(v)));
+});
+
+/**
+ * A plain object as JSON.parse makes it: Object.prototype or null as prototype,
+ * not a Proxy, data properties only. A getter or a Proxy trap could show the
+ * validator one value and the digest another, or grow a list while it is walked.
+ */
+export const isPlainObject = (v) => {
+  if (v === null || typeof v !== 'object' || Array.isArray(v) || isProxy(v)) return false;
   const proto = Object.getPrototypeOf(v);
-  return proto === Object.prototype || proto === null;
+  return (proto === Object.prototype || proto === null) && ownDataOnly(v);
 };
 const isCount = (v) => Number.isSafeInteger(v) && v >= 0;
 
-/** JSON text with object keys sorted at every depth; used for equality and for stable output. */
+/**
+ * True when an array is not a Proxy, has Array.prototype as its prototype, holds
+ * only data properties, and its own keys are
+ * exactly its indexes 0..length-1 (plus `length`): no hole and no other property. JSON.parse only makes such arrays.
+ * The cost follows the properties present, not `length`, so `a.length = 1e9`
+ * on an empty array is answered at once.
+ */
+export function isDenseArray(value) {
+  // A subclass or a changed prototype can supply its own map or Symbol.species: not JSON.parse output.
+  if (isProxy(value) || Object.getPrototypeOf(value) !== Array.prototype) return false;
+  const keys = Reflect.ownKeys(value);
+  if (keys.length !== value.length + 1) return false;
+  for (let i = 0; i < value.length; i++) if (keys[i] !== String(i)) return false;
+  // No index getter: it could change what each walk reads, or grow the array while it is walked.
+  return ownDataOnly(value);
+}
+
+/** JSON text with object keys sorted at every depth; used for equality and for stable output. Throws on a sparse array. */
 export function canonicalJson(value, indent) {
   const sort = (v) => {
-    if (Array.isArray(v)) return v.map(sort);
+    if (Array.isArray(v)) {
+      if (!isDenseArray(v)) throw new TypeError('canonicalJson: a sparse array, an array with other properties, or an array that is not a plain Array');
+      const out = [];
+      for (let i = 0; i < v.length; i++) out.push(sort(v[i]));
+      return out;
+    }
     if (isPlainObject(v)) return Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort(v[k])]));
     return v;
   };
@@ -200,13 +241,18 @@ function visit(root, schema, value, path, errors) {
   const fail = (keyword, message) => errors.push({ path, keyword, message });
   const actual = typeOf(value);
   if (actual === null) return fail('type', 'is not a JSON value');
+  // A hole or a non-index property is not JSON. One error, and the array is not walked:
+  // its length may be huge while almost nothing is in it.
+  if (actual === 'array' && !isDenseArray(value)) return fail('type', 'is not a JSON value (a sparse array, an array with other properties, or an array that is not a plain Array)');
   if ('$ref' in schema) visit(root, resolveRef(root, schema.$ref, path), value, path, errors);
   if ('type' in schema) {
     const types = Array.isArray(schema.type) ? schema.type : [schema.type];
     if (!types.some((t) => matchesType(t, value))) fail('type', `must be ${types.join(' or ')}, found ${actual}`);
   }
-  if ('const' in schema && canonicalJson(value) !== canonicalJson(schema.const)) fail('const', `must be ${JSON.stringify(schema.const)}`);
-  if ('enum' in schema && !schema.enum.some((e) => canonicalJson(e) === canonicalJson(value))) fail('enum', `must be one of ${JSON.stringify(schema.enum)}`);
+  // canonicalJson throws on a sparse array nested in the value; that value matches no const or enum.
+  const text = ('const' in schema || 'enum' in schema) ? (() => { try { return canonicalJson(value); } catch { return null; } })() : null;
+  if ('const' in schema && text !== canonicalJson(schema.const)) fail('const', `must be ${JSON.stringify(schema.const)}`);
+  if ('enum' in schema && !schema.enum.some((e) => canonicalJson(e) === text)) fail('enum', `must be one of ${JSON.stringify(schema.enum)}`);
 
   if (actual === 'object' && schema.additionalProperties === false) {
     const properties = schema.properties ?? {};
@@ -218,14 +264,21 @@ function visit(root, schema, value, path, errors) {
   }
   if (actual === 'array') {
     const prefix = schema.prefixItems ?? [];
-    value.forEach((item, i) => {
+    // The array is dense here (checked above), so every index holds an item.
+    for (let i = 0; i < value.length; i++) {
+      const item = value[i];
       if (i < prefix.length) visit(root, prefix[i], item, `${path}/${i}`, errors);
       else if (schema.items === false) errors.push({ path: `${path}/${i}`, keyword: 'items', message: 'is beyond the last allowed item' });
       else if (schema.items) visit(root, schema.items, item, `${path}/${i}`, errors);
-    });
+    }
     if ('minItems' in schema && value.length < schema.minItems) fail('minItems', `must have at least ${schema.minItems} item(s), found ${value.length}`);
     if ('maxItems' in schema && value.length > schema.maxItems) fail('maxItems', `must have at most ${schema.maxItems} item(s), found ${value.length}`);
-    if (schema.uniqueItems === true && new Set(value.map((v) => canonicalJson(v))).size !== value.length) fail('uniqueItems', 'must not repeat an item');
+    if (schema.uniqueItems === true) {
+      // An item that is not JSON (a nested sparse array) is reported by its own visit; skip the comparison then.
+      let texts = null;
+      try { texts = []; for (let i = 0; i < value.length; i++) texts.push(canonicalJson(value[i])); } catch { texts = null; }
+      if (texts && new Set(texts).size !== texts.length) fail('uniqueItems', 'must not repeat an item');
+    }
   }
   if (actual === 'string') {
     const length = [...value].length;
