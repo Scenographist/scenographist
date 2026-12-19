@@ -42,29 +42,34 @@ where the table says so.
 
 | Status | `error` | When | Client should |
 |---|---|---|---|
-| 400 | `malformed-request` | A signing header is missing or not in its format. | Fix the client. |
+| 400 | `malformed-request` | A signing header is missing or not in its format, or `Content-Length` is not a decimal length. | Fix the client. |
 | 401 | `unauthorized` | Unknown, revoked or non-writer key, expired or future timestamp, body digest mismatch, bad signature. One body for all of them; the log keeps the reason (#582 threat model). | Re-sign once if the clock was off; otherwise stop. |
 | 403 | `wrong-scope` | The signature is valid, but the identity may not post this kind. | Stop. |
 | 404 | `unknown-path` | Not `/v1/batches/<known kind>`, or a query string. | Fix the client. |
 | 405 | `method-not-allowed` | Not `POST`. | Fix the client. |
 | 409 | `replayed-nonce` | This key already used this nonce. | Re-sign with a new nonce. If the earlier attempt may have succeeded, the retry answers `duplicate`. |
-| 413 | `body-too-large` | Over 1 MiB, by `Content-Length` or while reading. The rest of the body is not read. | Split the batch. |
+| 413 | `body-too-large` | Over 1 MiB, by `Content-Length` or while reading. The rest of the body is not read. Method and path are answered first. | Split the batch. |
 | 422 | `invalid-batch` | The body is not strict JSONL, is empty, holds secret residue, or a record fails its schema. Extra: `batchId`, `kind`, `state: "rejected"`, `problems`. | Fix the producer. Re-posting the same body answers the same. |
 | 500 | `invalid-configuration` | The key registry or the matrix config is invalid. | Wait for the owner. |
 | 503 | `nonce-store-unavailable` | The nonce claim failed. | Retry with a new nonce. |
-| 503 | `kill-switch-engaged` | The kill switch is engaged (or its row is missing) and the kind is not `kill-switch`. | Wait for the owner to release it. |
+| 503 | `kill-switch-engaged` | The kill switch is engaged (or its row is missing) and the kind is not `kill-switch`, when read or when the batch row is written. | Wait for the owner to release it. |
 | 503 | `store-unavailable` | The key registry, D1 or R2 could not be read or written. | Retry with a new nonce. |
 
 `problems` is a list of at most 50 `{ line, code, path }`. `line` counts from 1
 (0 for the whole batch), `code` is a closed code (#587 bounded input,
 `secret-residue`, `empty-batch`, `one-record-only` or a #583 record error), and
-`path` is a JSON pointer from the schema. No input text is echoed. A
-`secret-residue` problem has an empty path, because the path would be built
-from the record's own keys.
+`path` is a JSON pointer cut at the first segment that is neither an array
+index nor a property name of the kind's schema. The validator builds some paths
+from the record's own keys (an unknown field, a redaction marker in a
+structured field, a malformed string); those keys are input text, so the path
+stops before them. A `secret-residue` problem has an empty path for the same
+reason. No input text is echoed, in the response or in the batch row.
 
 ## Order of work
 
-1. Read the body under `maxBodyBytes` and stop at the first byte over.
+1. Refuse a wrong method (405) or path (404), as the reference verifier
+   orders them. Then read the body under `maxBodyBytes` and stop at the first
+   byte over.
 2. Load the key registry from `INTEL_KEYS`, at most 60 s old.
 3. Verify the request (`verify.ts`): the same checks, order and reasons as
    `verifyIngestionRequest` of #582. The nonce is claimed last, so a refused
@@ -77,8 +82,12 @@ from the record's own keys.
    `receivedAt` and `contract`.
 7. Parse strictly, check every record for secret residue (#587) and validate
    it (#583).
-8. Insert the batch row, `validated` or `rejected`, once.
-9. A validated `kill-switch` batch sets the switch engaged and alerts the owner.
+8. Insert the batch row, `validated` or `rejected`, once. For every kind but
+   `kill-switch` the insert is conditional on the switch being released at
+   that moment, so an engage that lands after step 4 still stops the batch
+   (503 `kill-switch-engaged`, no row).
+9. A validated `kill-switch` batch sets the switch engaged. The owner is
+   alerted when this request changed the switch from released to engaged.
 
 The API never releases the kill switch, never deletes anything, never moves a
 batch out of quarantine and never queues it. Those are #600 (metadata and
@@ -98,7 +107,11 @@ outbox), #601 (queue) and #602 (objects and retention).
 Worker reaches the binding only through `readOnlyD1`, which refuses anything
 other than one statement starting with `SELECT`, with no `;` and no comment.
 The tests also check that:
-- every use of `INTEL_KEYS` in `src/` is wrapped in `readOnlyD1`;
+- `INTEL_KEYS` is named in `src/` (recursively, string literals included, so
+  `env['INTEL_KEYS']` counts) only in the `Env` type, in the one
+  `readOnlyD1(env.INTEL_KEYS)` call, and in the guard's error message; no
+  source reads `env` by a computed key or spreads it;
+- the registry cache keeps only the read-only view, never the raw binding;
 - only the registry `SELECT` reaches the emulated key database;
 - no source names `INTEL_OBJECTS`, `INTEL_QUEUE` or `INTEL_DLQ_METRICS`.
 
@@ -106,7 +119,10 @@ The tests also check that:
 again, with a new nonce, answers the first row with `duplicate: true` and writes
 nothing new. For a validated `kill-switch` batch, a repeat engages the switch
 again without alerting a second time, so a retry after a failed engage can't be
-answered as done while the switch is still released.
+answered as done while the switch is still released. The owner is alerted by
+the request that actually changed the switch (the engage statement reports
+whether it did), so a retry after a failed engage alerts, and a repeat while
+already engaged does not.
 
 ## Owner alert
 
@@ -127,12 +143,17 @@ should name the two variables.
   stays until #602's retention report finds it.
 - A crash after the nonce claim uses up that nonce only. The client re-signs.
 - An invalid registry gives `invalid-configuration` on every request until the
-  owner fixes it. A registry load failure is not cached.
+  owner fixes it, the reviewer's kill-switch request included. A registry load
+  failure is not cached. `keys-schema.sql` carries the CHECKs of the registry
+  schema (key id pattern and length, base64url public key of 43 characters
+  with a canonical last character), so the D1 console refuses most rows the
+  Worker would refuse.
 
 ## Rollback
 
 The PR adds only new files, plus four edits: the `ci.yml` step, the
-`package.json` scripts, the narrowed resource-plan guards and the plan wording.
+`package.json` scripts, the resource-plan guard (which now allows exactly the
+three lines that name `intelligence-worker`) and the plan wording.
 Reverting the PR removes all of it. Nothing is deployed, so nothing needs to
 be undone in an account. If the Worker is ever deployed, roll back with
 Wrangler on the deployed version only. The migration creates tables only and
@@ -140,7 +161,7 @@ seeds the switch as engaged, so it is safe to leave in place.
 
 ## Tests and evidence
 
-`npm run test:intelligence-worker` (20 tests, Node 22, no network):
+`npm run test:intelligence-worker` (26 tests, Node 22, no network):
 - **`verify.test.ts`**
   - All 33 cases of `fixtures/int-02/ingestion.json` give the same decision
     from the WebCrypto port as from `verifyIngestionRequest` of #582, and the
@@ -155,21 +176,34 @@ seeds the switch as engaged, so it is safe to leave in place.
   - idempotent repeats;
   - replay, and two concurrent copies (one accepted, one 409);
   - the generic 401;
-  - scope, method, path and size refusals, including a streamed body cut off at
-    the limit;
-  - rejected batches with codes only;
+  - scope, method, path and size refusals: a declared `Content-Length` over the
+    limit (the body is never read), a malformed `Content-Length`, a streamed
+    body cut off at the limit, and 405/404 before 413;
+  - rejected batches with codes only, and problem paths cut before invented
+    key names;
   - secret residue not echoed;
-  - the kill switch (starts engaged; reviewer engage accepted while engaged;
-    malformed engage requests refused);
+  - the kill switch: starts engaged (a reviewer engage is recorded, the row is
+    unchanged, no alert); read only after verification; an engage between the
+    read and the write still stops the batch; a failed engage alerts on the
+    retry; a re-engage after release alerts again; malformed engage requests
+    refused;
   - key revocation honoured within 60 s;
-  - D1, R2 and key-store outages;
-  - the read-only guard and the static binding checks;
+  - D1, R2 and key-store outages, an unreadable switch, and a failed batch
+    insert after the quarantine put;
+  - the read-only guard and the static binding checks, with the bypasses they
+    must catch;
+  - the owner alert body (codes and counts only) and its not-configured skip;
   - the Worker entry.
 
 Mutation checks run during development:
 - A `DELETE` through `env.INTEL_KEYS` outside `readOnlyD1` fails the static
   test.
 - Changing the nonce insert to `DO UPDATE` fails the replay test.
+- Alerting on `!duplicate` instead of on a changed switch fails 3 tests.
+- Echoing the validator's raw paths fails the path test.
+- An unconditional batch insert fails the late-engage test.
+- `readOnlyD1(env['INTEL_KEYS'])` fails the static test.
+- Dropping the declared `Content-Length` check fails the size test.
 
 ## Limitations
 
@@ -184,5 +218,10 @@ Mutation checks run during development:
 - **Access.** Cloudflare Access is the outer layer (#598) and is not checked
   here. The signed request is checked on every call either way.
 - **Clock.** The Worker's clock is trusted for the replay window.
+- **Static check.** It is a text scan, not a type-level guarantee: a name
+  built at run time (`'INTEL_' + 'KEYS'`) would pass it. `readOnlyD1` and
+  review are the other two layers.
+- **Paths outside the prefix.** `index.ts` answers 404 for any path outside
+  `/v1/batches/` before looking at the method.
 - **No `nonce` cleanup.** Expired nonce rows are deleted by the daily cron
   (#600/#601), not here.

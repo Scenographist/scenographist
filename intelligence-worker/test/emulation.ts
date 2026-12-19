@@ -15,6 +15,10 @@ export interface EmulatedD1 extends D1Like {
   statements: string[];
   /** When set, every statement throws (a store outage). */
   down: boolean;
+  /** When set, only statements whose SQL matches throw (a partial outage). */
+  failOn: RegExp | null;
+  /** Runs before each statement executes, with its SQL (to inject a concurrent write). */
+  before: ((sql: string) => void) | null;
 }
 
 export function emulatedD1(schemaSql: string): EmulatedD1 {
@@ -24,11 +28,14 @@ export function emulatedD1(schemaSql: string): EmulatedD1 {
     sqlite,
     statements: [],
     down: false,
+    failOn: null,
+    before: null,
     prepare(sql: string): D1Statement {
       d1.statements.push(sql);
       let params: unknown[] = [];
       const stmt = () => {
-        if (d1.down) throw new Error('D1 unavailable');
+        if (d1.down || d1.failOn?.test(sql)) throw new Error('D1 unavailable');
+        d1.before?.(sql);
         return sqlite.prepare(sql);
       };
       const s: D1Statement = {

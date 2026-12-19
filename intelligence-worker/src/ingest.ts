@@ -1,7 +1,8 @@
 // The ingestion API (SCENO-INT-19, #599): POST /v1/batches/<kind>.
 //
 // Order of work for one request (docs/intelligence/ingestion.md):
-//   1. Read the body under maxBodyBytes, without buffering more.
+//   1. Refuse a wrong method or path, then read the body under maxBodyBytes,
+//      without buffering more.
 //   2. Verify the signed request (verify.ts) against the key registry; the
 //      nonce is claimed last, atomically, in INTEL_DB.
 //   3. Read the kill switch. Engaged refuses every kind but kill-switch.
@@ -43,7 +44,11 @@ export interface Problem {
   line: number;
   /** A closed code from #587 (bounded input, secret-residue) or #583 (record errors). Never input text. */
   code: string;
-  /** A JSON pointer into the record, from the schema; empty for the line or batch. */
+  /**
+   * A JSON pointer into the record, cut at the first segment that is neither
+   * an array index nor a property name of the kind's schema, so a key the
+   * sender invented is never echoed. Empty for the line or batch.
+   */
   path: string;
 }
 
@@ -60,6 +65,8 @@ export interface IngestDeps {
   assertNoSecrets: (value: unknown) => void;
   /** validate of #583: [] or [{ code, path }]. */
   validateRecord: (kind: string, record: unknown) => { code: string; path: string }[];
+  /** Every property name the kind's schema declares (#583): the only names a problem path may carry. */
+  fieldNames: (kind: string) => ReadonlySet<string>;
   alertOwner: (code: string, counts: Record<string, number>) => Promise<void>;
   log: (entry: Record<string, unknown>) => void;
 }
@@ -69,10 +76,15 @@ const json = (status: number, body: Record<string, unknown>) =>
 
 const refuse = (status: number, error: ResponseError, extra: Record<string, unknown> = {}) => json(status, { error, ...extra });
 
-/** Reads at most `max` bytes. Returns null as soon as the body is longer, without reading the rest. */
-export async function readBody(request: Request, max: number): Promise<Uint8Array | null> {
+/**
+ * Reads at most `max` bytes. Answers 'too-large' as soon as the body (or its
+ * declared Content-Length) is longer, without reading the rest, and
+ * 'malformed' for a Content-Length that is not a decimal length.
+ */
+export async function readBody(request: Request, max: number): Promise<Uint8Array | 'too-large' | 'malformed'> {
   const declared = request.headers.get('content-length');
-  if (declared !== null && (!/^\d{1,15}$/.test(declared) || Number(declared) > max)) return null;
+  if (declared !== null && !/^\d{1,15}$/.test(declared)) return 'malformed';
+  if (declared !== null && Number(declared) > max) return 'too-large';
   if (!request.body) return new Uint8Array(0);
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -83,7 +95,7 @@ export async function readBody(request: Request, max: number): Promise<Uint8Arra
     total += value.byteLength;
     if (total > max) {
       await reader.cancel().catch(() => {});
-      return null;
+      return 'too-large';
     }
     chunks.push(value);
   }
@@ -96,8 +108,29 @@ export async function readBody(request: Request, max: number): Promise<Uint8Arra
   return out;
 }
 
-/** Validates every line. Problems are capped at MAX_PROBLEMS and carry codes and pointers only. */
-export function checkBatch(kind: string, bytes: Uint8Array, deps: Pick<IngestDeps, 'parseJsonl' | 'assertNoSecrets' | 'validateRecord'>): { records: unknown[]; problems: Problem[] } {
+/**
+ * The schema-known prefix of a JSON pointer: segments are kept while each is
+ * an array index or a property name the schema declares; the rest is cut. The
+ * validator builds some paths from the record's own keys (unknown fields,
+ * redaction and string checks), which are input text and are not echoed.
+ */
+export function safePointer(path: string, names: ReadonlySet<string>): string {
+  if (typeof path !== 'string' || !path.startsWith('/')) return '';
+  let out = '';
+  for (const raw of path.slice(1).split('/')) {
+    const seg = raw.replace(/~1/g, '/').replace(/~0/g, '~');
+    if (!/^(0|[1-9]\d{0,8})$/.test(seg) && !names.has(seg)) break;
+    out += '/' + raw;
+  }
+  return out;
+}
+
+/** Validates every line. Problems are capped at MAX_PROBLEMS and carry codes and schema pointers only. */
+export function checkBatch(
+  kind: string,
+  bytes: Uint8Array,
+  deps: Pick<IngestDeps, 'parseJsonl' | 'assertNoSecrets' | 'validateRecord' | 'fieldNames'>,
+): { records: unknown[]; problems: Problem[] } {
   let records: unknown[];
   try {
     records = deps.parseJsonl(bytes);
@@ -107,6 +140,7 @@ export function checkBatch(kind: string, bytes: Uint8Array, deps: Pick<IngestDep
     return { records: [], problems: [{ line, code: typeof err.code === 'string' ? err.code : 'unreadable', path: '' }] };
   }
   const problems: Problem[] = [];
+  const names = deps.fieldNames(kind);
   if (records.length === 0) problems.push({ line: 0, code: 'empty-batch', path: '' });
   if (kind === 'kill-switch' && records.length > 1) problems.push({ line: 0, code: 'one-record-only', path: '' });
   records.forEach((record, i) => {
@@ -121,7 +155,7 @@ export function checkBatch(kind: string, bytes: Uint8Array, deps: Pick<IngestDep
     }
     for (const p of deps.validateRecord(kind, record)) {
       if (problems.length >= MAX_PROBLEMS) break;
-      problems.push({ line: i + 1, code: p.code, path: p.path });
+      problems.push({ line: i + 1, code: p.code, path: safePointer(p.path, names) });
     }
   });
   return { records, problems };
@@ -133,8 +167,23 @@ export async function handleIngest(request: Request, deps: IngestDeps): Promise<
   // The query string is part of the signed path, so a request with one is unknown-path.
   const path = url.pathname + url.search;
 
+  // Method and path first, as in the reference verifier, so a wrong route is never answered as too large.
+  // verifyRequest checks both again.
+  if (request.method !== config.endpoint.method) {
+    log({ event: 'ingest-refused', reason: 'method-not-allowed' });
+    return refuse(statusOf(config, 'method-not-allowed'), 'method-not-allowed');
+  }
+  if (!path.startsWith(config.endpoint.pathPrefix) || !config.kinds.includes(path.slice(config.endpoint.pathPrefix.length))) {
+    log({ event: 'ingest-refused', reason: 'unknown-path' });
+    return refuse(statusOf(config, 'unknown-path'), 'unknown-path');
+  }
+
   const bytes = await readBody(request, config.maxBodyBytes);
-  if (bytes === null) {
+  if (bytes === 'malformed') {
+    log({ event: 'ingest-refused', reason: 'malformed-request' });
+    return refuse(statusOf(config, 'malformed-request'), 'malformed-request');
+  }
+  if (bytes === 'too-large') {
     log({ event: 'ingest-refused', reason: 'body-too-large' });
     return refuse(statusOf(config, 'body-too-large'), 'body-too-large');
   }
@@ -183,7 +232,9 @@ export async function handleIngest(request: Request, deps: IngestDeps): Promise<
    * The answer for a validated or rejected batch, first time or repeated. A
    * validated kill-switch batch (re)engages the switch every time it is posted,
    * so a retry after a failed engage cannot be answered as done while the
-   * switch is still released. The owner is alerted on the first engage only.
+   * switch is still released. The owner is alerted whenever this request is
+   * the one that changed the switch to engaged, first post or retry; never
+   * when it was engaged already.
    */
   const answer = async (state: string, count: number, duplicate: boolean): Promise<Response> => {
     if (state === 'rejected') {
@@ -192,14 +243,15 @@ export async function handleIngest(request: Request, deps: IngestDeps): Promise<
     }
     if (kind === 'kill-switch') {
       const { reasonCode } = checked.records[0] as { reasonCode: string };
+      let changed: boolean;
       try {
-        await engageKillSwitch(deps.db, { at: receivedAt, keyId, reasonCode, batchId });
+        changed = await engageKillSwitch(deps.db, { at: receivedAt, keyId, reasonCode, batchId });
       } catch {
         log({ event: 'kill-switch-not-engaged', keyId, batchId });
         return refuse(503, 'store-unavailable', { batchId });
       }
-      log({ event: 'kill-switch-engaged', keyId, batchId, reasonCode });
-      if (!duplicate) await deps.alertOwner('kill-switch-engaged', { batches: 1 }).catch(() => log({ event: 'owner-alert-failed', code: 'kill-switch-engaged' }));
+      log({ event: changed ? 'kill-switch-engaged' : 'kill-switch-already-engaged', keyId, batchId, reasonCode });
+      if (changed) await deps.alertOwner('kill-switch-engaged', { batches: 1 }).catch(() => log({ event: 'owner-alert-failed', code: 'kill-switch-engaged' }));
     }
     log({ event: duplicate ? 'ingest-duplicate' : 'ingest-accepted', kind, keyId, batchId, records: count });
     return json(duplicate ? 200 : decision.status, { batchId, kind, state, records: count, duplicate });
@@ -210,13 +262,19 @@ export async function handleIngest(request: Request, deps: IngestDeps): Promise<
     if (existing) return await answer(existing.state, existing.record_count, true);
     await putQuarantine(deps.quarantine, qKey, bytes, { kind, keyId, identity, receivedAt, contract: CONTRACT });
     const state = checked.problems.length ? 'rejected' : 'validated';
-    const inserted = await insertBatch(deps.db, {
-      batchId, kind, state, recordCount: checked.records.length, problems: JSON.stringify(checked.problems), keyId, identity, nonce, receivedAt, quarantineKey: qKey,
-    });
+    const inserted = await insertBatch(
+      deps.db,
+      { batchId, kind, state, recordCount: checked.records.length, problems: JSON.stringify(checked.problems), keyId, identity, nonce, receivedAt, quarantineKey: qKey },
+      { requireReleased: kind !== 'kill-switch' },
+    );
     if (inserted) return await answer(state, checked.records.length, false);
-    // Lost a race with a copy of the same body: answer with the row that won.
+    // Either a copy of the same body won the race (answer with its row), or the
+    // switch was engaged between the read above and this write (no row).
     const first = await findBatch(deps.db, batchId, kind);
-    if (!first) throw new Error('batch row missing after conflict');
+    if (!first) {
+      log({ event: 'ingest-refused', reason: 'kill-switch-engaged', kind, keyId, batchId, late: true });
+      return refuse(503, 'kill-switch-engaged');
+    }
     return await answer(first.state, first.record_count, true);
   } catch {
     log({ event: 'ingest-refused', reason: 'store-unavailable', kind, keyId, batchId });

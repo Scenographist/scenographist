@@ -408,6 +408,13 @@ for (const e of exampleEdits.cases) {
   });
 }
 
+/** The exact lines that may name the #599 Worker directory: its local tests and its type check, nothing that builds or deploys. */
+const MAY_NAME_INTELLIGENCE_WORKER = new Set([
+  '.github/workflows/ci.yml: - run: npm run test:intelligence-worker',
+  'package.json: "check": "tsc && tsc -p tsconfig.worker.json && tsc -p tsconfig.e2e.json && tsc -p tsconfig.deployment.json && tsc -p tsconfig.intelligence-worker.json",',
+  'package.json: "test:intelligence-worker": "node --import tsx --test intelligence-worker/test/*.test.ts",',
+]);
+
 test('nothing deploys or reads the example: wrangler does not find it by name and no workflow, package script or deployment script names it', () => {
   assert.equal(plan.exampleConfig, EXAMPLE_PATH);
   assert.doesNotMatch(EXAMPLE_PATH, /(^|\/)wrangler\.(toml|json|jsonc)$/);
@@ -420,8 +427,9 @@ test('nothing deploys or reads the example: wrangler does not find it by name an
   for (const file of files) {
     const text = readText(file);
     assert.doesNotMatch(text, /wrangler\.intelligence|deployment\/intelligence/, file);
-    // #599's local tests and type check may name intelligence-worker; no line that names it may run wrangler or pass a --config.
-    for (const line of text.split('\n')) if (/intelligence-worker/.test(line)) assert.doesNotMatch(line, /\bwrangler\b|--config/, `${file}: ${line.trim()}`);
+    // #599's local test and type-check lines are the only ones that may name intelligence-worker, exactly as
+    // listed: a new line (a working-directory, a cd, a deploy step) fails here even if wrangler is on another line.
+    for (const line of text.split('\n')) if (/intelligence-worker/.test(line)) assert.ok(MAY_NAME_INTELLIGENCE_WORKER.has(`${file}: ${line.trim()}`), `${file}: ${line.trim()}`);
   }
 });
 
