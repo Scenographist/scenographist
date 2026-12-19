@@ -25,6 +25,10 @@
 //     nothing.
 // docs/intelligence/README.md has the conventions.
 
+import { types } from 'node:util';
+
+const { isProxy } = types;
+
 const ANNOTATIONS = new Set(['$schema', '$id', '$comment', 'title', 'description']);
 const KEYWORDS = new Set([
   ...ANNOTATIONS, '$defs', '$ref', 'type', 'const', 'enum', 'properties', 'required', 'additionalProperties', 'items', 'prefixItems',
@@ -54,26 +58,36 @@ export class ValidationError extends Error {
   }
 }
 
-const isPlainObject = (v) => {
-  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
+/** True when every own property is a plain data property (no getter or setter), as JSON.parse makes them. */
+const ownDataOnly = (v) => Reflect.ownKeys(v).every((k) => 'value' in Reflect.getOwnPropertyDescriptor(v, k));
+
+/**
+ * A plain object as JSON.parse makes it: Object.prototype or null as prototype,
+ * not a Proxy, data properties only. A getter or a Proxy trap could show the
+ * validator one value and the digest another, or grow a list while it is walked.
+ */
+export const isPlainObject = (v) => {
+  if (v === null || typeof v !== 'object' || Array.isArray(v) || isProxy(v)) return false;
   const proto = Object.getPrototypeOf(v);
-  return proto === Object.prototype || proto === null;
+  return (proto === Object.prototype || proto === null) && ownDataOnly(v);
 };
 const isCount = (v) => Number.isSafeInteger(v) && v >= 0;
 
 /**
- * True when an array has Array.prototype as its prototype and its own keys are
+ * True when an array is not a Proxy, has Array.prototype as its prototype, holds
+ * only data properties, and its own keys are
  * exactly its indexes 0..length-1 (plus `length`): no hole and no other property. JSON.parse only makes such arrays.
  * The cost follows the properties present, not `length`, so `a.length = 1e9`
  * on an empty array is answered at once.
  */
 export function isDenseArray(value) {
   // A subclass or a changed prototype can supply its own map or Symbol.species: not JSON.parse output.
-  if (Object.getPrototypeOf(value) !== Array.prototype) return false;
+  if (isProxy(value) || Object.getPrototypeOf(value) !== Array.prototype) return false;
   const keys = Reflect.ownKeys(value);
   if (keys.length !== value.length + 1) return false;
   for (let i = 0; i < value.length; i++) if (keys[i] !== String(i)) return false;
-  return true;
+  // No index getter: it could change what each walk reads, or grow the array while it is walked.
+  return ownDataOnly(value);
 }
 
 /** JSON text with object keys sorted at every depth; used for equality and for stable output. Throws on a sparse array. */

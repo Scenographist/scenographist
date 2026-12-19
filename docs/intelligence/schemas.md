@@ -96,9 +96,11 @@ would turn it into U+FFFD, so two different titles would share one id, and
 reports it as `MALFORMED_STRING`. This holds for every kind, so any record
 that validates has a `recordDigest`.
 
-**Arrays.** An array is JSON only when it is a plain `Array` (its prototype is
-`Array.prototype`, so no subclass or swapped prototype supplies its own `map`
-or `Symbol.species`) and its own properties are exactly its indexes 0 to
+**Arrays and objects.** A Proxy, or a value with a getter or setter on any own
+property, is never JSON: it could show the validator one value and the digest
+another, or grow while it is walked. An array is JSON only when it is a plain
+`Array` (its prototype is `Array.prototype`, so no subclass or swapped
+prototype supplies its own `map` or `Symbol.species`) and its own properties are exactly its indexes 0 to
 `length - 1`. A sparse array (`new Array(1)`, `[, 'x']`, or an
 empty array whose `length` was set to 1e9) and an array with any other
 property (`list.foo = NaN`) are `WRONG_TYPE` once, at the array itself, and

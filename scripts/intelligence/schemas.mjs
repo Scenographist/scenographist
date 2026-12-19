@@ -30,7 +30,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { checkSchema, isDenseArray, validate as validateSchema } from './json-schema.mjs';
+import { checkSchema, isDenseArray, isPlainObject, validate as validateSchema } from './json-schema.mjs';
 
 /** The record kinds, in the order of docs/intelligence/schemas.md. Same list as the ingestion kinds of the authority matrix. */
 export const KINDS = Object.freeze(['test-events', 'browser-receipt', 'manifest', 'domain-receipt', 'repair', 'admission', 'generation']);
@@ -171,7 +171,7 @@ export function loadSchema(kind) {
   return schemaCache.get(kind);
 }
 
-const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && [Object.prototype, null].includes(Object.getPrototypeOf(v));
+// One definition of a plain object (no Proxy, no getter), shared with the validator.
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 /** Code point order (Python's str order), not UTF-16 code unit order. */
 const cmpCodePoints = (a, b) => {

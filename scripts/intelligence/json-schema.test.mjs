@@ -93,6 +93,16 @@ test('arrays: a sparse array, or one with other properties, is not a JSON value,
   Object.setPrototypeOf(swapped, Object.assign(Object.create(Array.prototype), { map() { throw new Error('boom'); } }));
   assert.deepEqual(keywords(list, swapped), [':type']);
   assert.throws(() => canonicalJson(sub), /plain Array/);
+  // Regression: a Proxy or a getter could show the validator one value and the digest another, or grow while walked.
+  assert.deepEqual(keywords(list, new Proxy([1], {})), [':type']);
+  const getter = [1];
+  Object.defineProperty(getter, 0, { get: () => 1, enumerable: true });
+  assert.deepEqual(keywords(list, getter), [':type']);
+  assert.deepEqual(keywords({ type: 'object', additionalProperties: false, properties: { a: { type: 'integer' } } }, new Proxy({ a: 1 }, {})), [':type']);
+  const objGetter = {};
+  Object.defineProperty(objGetter, 'a', { get: () => 1, enumerable: true });
+  assert.deepEqual(keywords({ type: 'object', additionalProperties: false, properties: { a: { type: 'integer' } } }, objGetter), [':type']);
+  assert.throws(() => canonicalJson(getter), /plain Array/);
   // An explicit undefined is reported at its index.
   assert.deepEqual(keywords(list, [undefined]), ['/0:type']);
 });
