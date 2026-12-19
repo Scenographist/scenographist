@@ -1,0 +1,148 @@
+# Bounded input and redaction (SCENO-INT-07)
+
+Issue: [#587](https://github.com/Scenographist/scenographist/issues/587). Code: `scripts/intelligence/bounded-input.mjs` and `scripts/intelligence/redact.mjs`. Tests: `node --test scripts/intelligence/bounded-input.test.mjs scripts/intelligence/redact.test.mjs`.
+
+Every byte that the intelligence tooling reads from a CI artifact, a log or another session passes through this layer before anything else looks at it. It turns bytes into plain JSON values or file contents that stayed within fixed limits. It also redacts secrets and personal data before anything is persisted.
+
+It does not decide whether a record is *valid*: the closed schemas of SCENO-INT-03 ([#583](https://github.com/Scenographist/scenographist/issues/583)) run on its output. It does not decide whether an artifact is *trusted*: the manifest and digest binding of SCENO-INT-06 ([#642](https://github.com/Scenographist/scenographist/pull/642)) does that. The collector of SCENO-INT-15 ([#595](https://github.com/Scenographist/scenographist/issues/595)) is its first intended caller.
+
+This is evidence tooling only. It changes no production gate, has no npm dependency, makes no network call and reads no token.
+
+## Contract
+
+| | |
+| --- | --- |
+| Contract versions | `sceno.intelligence.bounded-input/v1`, `sceno.intelligence.redaction/v1` (exported as `SCHEMA`) |
+| Fixture format | `sceno.intelligence.bounded-input.cases/v1` (`scripts/intelligence/fixtures/bounded-input/jsonl-cases.json`) |
+| Runtime | Node 22 (`zlib.crc32`, `String.prototype.isWellFormed`), as in `ci.yml` |
+
+### Functions
+
+| Function | In | Out |
+| --- | --- | --- |
+| `readBounded(source, maxBytes)` | Node Readable, web ReadableStream or async iterable | one `Buffer`; stops reading and destroys or cancels the source as soon as the total would pass `maxBytes` |
+| `decodeUtf8(bytes)` | bytes | string |
+| `parseJson(text)` | one JSON text | value |
+| `parseJsonl(bytesOrText)` | JSONL | array of objects |
+| `gunzipBounded(bytes)` | gzip, one or more members | `Buffer` |
+| `readZip(bytes)` | a zip held in memory (a GitHub artifact download) | `[{ path, size, crc32, data }]`, sorted by path, directories dropped; nothing is written to disk |
+| `safePath(path)` | string | boolean |
+| `isExecutable(bytes)` | bytes | boolean |
+| `limits(overrides)` | `{ name: number }` | the defaults with some limits tightened |
+| `redactString(text)`, `redactValue(value)` | string or JSON value | `{ text \| value, redactions: { kind: count } }` |
+| `assertNoSecrets(value)` | JSON value | throws `secret-residue` if redacting again would change anything |
+| `prepareJsonl(records)` | array of objects | `{ text, redactions, records }`: redacted, checked, and read back through `parseJsonl` |
+| `writeRedactedJsonl(path, records)` | path, array of objects | `{ bytes, redactions }`; temporary file, fsync, rename; mode 0600 |
+
+### Limits
+
+Callers may tighten any limit (`{ limits: { depth: 8 } }`) but never loosen one. A value above the default, or one that is not a positive safe integer, is refused with `bad-limit`.
+
+| Limit | Default | Applies to |
+| --- | --- | --- |
+| `streamBytes` | 64 MiB | `readBounded`, `decodeUtf8`, `parseJsonl`, `readZip` input |
+| `lineBytes` | 1 MiB | one JSONL line |
+| `lines` | 100 000 | JSONL lines |
+| `depth` | 32 | JSON nesting (the top value is depth 1) |
+| `keys` | 1 000 | keys in one object |
+| `items` | 100 000 | items in one array |
+| `stringChars` | 262 144 | one string or key, in UTF-16 units |
+| `path` / `segments` | 512 / 16 | `safePath` |
+| `gzipBytes` | 256 MiB | gunzip output |
+| `ratio` | 100 | gunzip output ÷ input; zip entry declared size ÷ compressed size |
+| `zipEntries` | 10 000 | entries in one zip, directories included |
+| `zipEntryBytes` | 256 MiB | one zip entry, declared |
+| `zipTotalBytes` | 1 GiB | all zip entries, declared |
+
+### Error codes
+
+Every refusal is a `BoundedInputError` with a `code` from `CODES` and an `at` object holding positions only: `line`, `column`, `entry` (1-based central-directory index), `offset` or `limit`. **Neither the message nor `at` ever contains input text**, so a secret in refused input cannot leak through an error or a log (tested).
+
+| Code | Meaning |
+| --- | --- |
+| `bad-limit` | a limit override is unknown, not a positive safe integer, or looser than the default |
+| `too-large` | a byte or size limit was passed |
+| `line-too-long`, `too-many-lines` | JSONL size limits |
+| `invalid-utf8` | an invalid, overlong, surrogate or truncated UTF-8 sequence; `offset` is its first byte |
+| `bom` | a UTF-8 byte-order mark |
+| `lone-surrogate` | a `\uD800`-style escape with no partner |
+| `cr-line-ending` | a CR anywhere outside a string (CRLF files included) |
+| `blank-line` | an empty or whitespace-only JSONL line |
+| `json-syntax` | anything RFC 8259 does not allow, and two values on one line |
+| `not-object` | a JSONL line that is not an object |
+| `duplicate-key` | the same key twice in one object (`JSON.parse` silently keeps the last) |
+| `forbidden-key` | `__proto__`, `constructor` or `prototype` |
+| `too-deep`, `too-many-keys`, `too-many-items`, `string-too-long` | structure limits |
+| `unsafe-number` | a non-finite number, or an integer outside ±(2^53 − 1), which would lose precision |
+| `control-character` | inside a string: C0 controls except tab and LF, DEL, C1 controls (including the 8-bit CSI used by ANSI sequences), ESC, and the bidirectional marks U+200E/F, U+202A–202E and U+2066–2069 |
+| `gzip-format` | not gzip, or trailing bytes after the last member |
+| `ratio` | output larger than `ratio` × input |
+| `zip-format` | the archive does not add up: no end record, a central record that does not match its local header, data running into the central directory, entries in the wrong place |
+| `zip-encrypted`, `zip-method`, `zip-zip64` | encryption (traditional or strong), a method other than stored or deflate, zip64 |
+| `zip-symlink` | a symlink, device, FIFO or socket entry |
+| `zip-duplicate` | the same name twice, compared case-insensitively |
+| `zip-overlap` | entries whose data overlap (the overlapping-file zip bomb) |
+| `zip-size-mismatch`, `zip-crc` | inflated bytes differ from the declared size or CRC-32 |
+| `too-many-entries` | more than `zipEntries` |
+| `unsafe-path` | a name that `safePath` refuses |
+| `path-collision` | a file whose name is also a directory of another entry |
+| `executable` | an entry with an execute bit, or data that starts like ELF, PE, Mach-O, WebAssembly or a `#!` script |
+
+`redact.mjs` adds one code, `secret-residue`, with `kind` and a JSON `path` such as `$.steps[2].env`.
+
+### Paths
+
+`safePath` is the rule of `safePath` in `scripts/intelligence/manifest.mjs` (#642): one to 16 segments of 1–128 characters from `A–Z a–z 0–9 . _ @ + -`, joined by `/`, with no `.` or `..` segment and at most 512 characters. That refuses absolute paths, `..`, backslashes, drive letters, empty segments, spaces, control characters and every non-ASCII name. Because only ASCII is allowed, zip names are read as Latin-1 without any risk of a UTF-8 lookalike. Whichever of #642 and #587 merges second should import the other's function, so there is one copy.
+
+### Redaction
+
+`[REDACTED:<kind>]` replaces each match, with `kind` matching `[a-z0-9-]{1,32}`.
+
+How records with marks are handled downstream is up to #583:
+- its free-text fields accept a mark;
+- a mark in a structured field (an id, SHA, path, digest or enum) fails validation, and the record is quarantined rather than stored with a hole.
+
+Per-kind counts are returned alongside the records and are not part of the record schemas.
+
+Who may see unredacted input is #582's rule, not this module's: only the collector, in memory, before this redaction runs. Nothing unredacted is persisted.
+
+The kinds, in the order they are applied:
+
+| Kind | Shape |
+| --- | --- |
+| `private-key` | a PEM `-----BEGIN … PRIVATE KEY-----` block (up to 16 KiB, or to the end of the string) |
+| `github-token` | `ghp_ gho_ ghu_ ghs_ ghr_`, `github_pat_` |
+| `aws-access-key` | `AKIA ASIA AGPA AIDA AROA ANPA ANVA AIPA` + 16 |
+| `slack-token` | `xoxa- xoxb- xoxp- xoxo- xoxs- xoxr-` |
+| `api-key` | `sk-`, `sk-ant-`, `sk-proj-` + 20 or more |
+| `stripe-key` | `sk_live_ sk_test_ rk_… pk_…` |
+| `google-api-key` | `AIza` + 35 |
+| `npm-token` | `npm_` + 36 |
+| `jwt` | three base64url parts, the first two starting `eyJ` |
+| `authorization-header` | the value after `Authorization:` / `Proxy-Authorization:` with `Bearer`, `Basic`, `Token` or `Digest` (the header name is kept) |
+| `url-credentials` | the `user:password` before `@` in a URL (the scheme and host are kept) |
+| `assignment` | the value in `…password=`, `…secret:`, `…token=`, `…api_key=`, `…access_key=`, `…private_key=`, `…client_secret=`, `…credential=` (4 characters or more) |
+| `email` | an e-mail address |
+| `sensitive-field` | the whole string value of a key whose last words name a credential: `password`, `passwd`, `secret`, `token`, `apiKey`/`api_key`, `accessKey`, `authorization`, `cookie`, `privateKey`, `credential(s)`, `sessionId`. `tokenCount`, `token_count` and `passwordPolicy` are not matched |
+
+Keys are redacted as well as values. A value counts as already redacted only if it is exactly one mark followed by a delimiter or the end of the string. A value that merely starts with a mark, such as `[REDACTED:x]hunter22`, is redacted again (tested; this closed a bypass found during development). Redaction is deterministic and idempotent. Every pattern has a bounded quantifier, and the worst-case strings at the 256 KiB limit run well under a second each (tested).
+
+## Failure handling
+
+- **Fail closed.** Any refusal throws before a value is returned. Nothing is returned partially. `readZip` checks every entry name, size and offset before it inflates anything, and inflation stops at the declared size.
+- **Nothing unredacted reaches disk.** `writeRedactedJsonl` redacts, runs `assertNoSecrets`, re-reads its own output through `parseJsonl`, and only then writes a temporary file in the same directory, fsyncs it and renames it into place. If any step fails, the temporary file is removed and the target is not created (tested).
+- **Errors are safe to log.** They carry codes and positions only.
+
+## Limitations and unknowns
+
+- **Pattern redaction is a backstop.** A secret with no known shape, under a key that does not name a credential, is not caught. High-entropy detection is not attempted, because it would also redact the SHA-1 and SHA-256 values this tooling exists to record. Producers should not emit raw logs in the first place (#584).
+- **Emails are redacted wherever they appear**, including in fields where an owner might want them. No allowlist exists yet.
+- **Zip64 is refused.** The zip format needs zip64 only past 4 GiB or 65 535 entries, which is far beyond the limits here. Whether GitHub's artifact zips ever use it below that is unverified. If a real artifact needs it, that is a deliberate change to this contract.
+- **`readZip` holds the archive in memory**, up to `streamBytes` (64 MiB). Streaming extraction to disk is left to the collector (#595). It should still call `safePath` and `isExecutable` on each entry.
+- **Executable detection is by magic number and mode bits.** A text file that happens to start with `MZ` or `#!` is refused (a documented false positive). HTML or SVG with script is not detected. Nothing here renders content.
+- **Not yet checked against #583.** The closed schemas have no PR yet. Their validators should take the parsed values from `parseJsonl` rather than calling `JSON.parse`, which would let duplicate keys through. That question was sent to Session 01 on 19 December 2026.
+- **Mutation check, run locally.** Removing each guard in turn turned at least one test red, except `assertNoSecrets` inside `prepareJsonl`. That one is defence in depth, because redaction already removes everything the residue check would catch. It is tested directly instead.
+
+## Rollback
+
+The change is additive: two modules, their tests and fixtures, this document, and one `node --test scripts/intelligence/*.test.mjs` step in the `workflow-lint` job of `ci.yml`, beside the `scripts/ci` tests. No existing code imports the modules. To roll back, revert the commit. If #642 merged first and added the same step, remove only the files listed above and leave the step in place.
