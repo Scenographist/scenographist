@@ -92,7 +92,7 @@ Every refusal is a `BoundedInputError` with a `code` from `CODES` and an `at` ob
 
 ### Paths
 
-`safePath` is the rule of `safePath` in `scripts/intelligence/manifest.mjs` (#642, `503c306`): one to 16 segments of 1–128 characters from `A–Z a–z 0–9 . _ @ + -`, joined by `/`, at most 512 characters in all. No segment may be `.` or `..`, start with `-`, or be a Windows device name before its first `.` (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, in any case). That refuses absolute paths, `..`, backslashes, drive letters, empty segments, spaces, control characters and every non-ASCII name. Because only ASCII is allowed, zip names are read as Latin-1 without any risk of a UTF-8 lookalike. Whichever of #642 and #587 merges second should import the other's function, so there is one copy.
+`safePath` is the rule of `safePath` in `scripts/intelligence/manifest.mjs` (#642, `503c306`): one to 16 segments of 1–128 characters from `A–Z a–z 0–9 . _ @ + -`, joined by `/`, at most 512 characters in all. No segment may be `.` or `..`, start with `-`, or be a Windows device name before its first `.` (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, in any case). That refuses absolute paths, `..`, backslashes, drive letters, empty segments, spaces, control characters and every non-ASCII name. Because only ASCII is allowed, zip names are read as Latin-1 without any risk of a UTF-8 lookalike. #642 merged first, so `safePath` here calls `safePath` from `manifest.mjs` and keeps only the option to tighten the length and depth limits. There is one copy of the segment rule.
 
 ### Redaction
 
