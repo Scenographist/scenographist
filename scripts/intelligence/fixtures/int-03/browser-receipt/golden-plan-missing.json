@@ -1,0 +1,36 @@
+{
+  "schema": "sceno.intelligence.browser-receipt/v1",
+  "repository": "Scenographist/scenographist",
+  "testedSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+  "run": {
+    "id": "555",
+    "attempt": 1,
+    "job": "studio-e2e-shard"
+  },
+  "shard": null,
+  "outcome": "passed",
+  "counts": {
+    "tests": 3,
+    "results": 3,
+    "retries": 0,
+    "passed": 2,
+    "failed": 0,
+    "timedOut": 0,
+    "skipped": 1,
+    "interrupted": 0,
+    "unknown": 0,
+    "notRun": 0,
+    "expectedFailed": 0
+  },
+  "flaky": 0,
+  "check": {
+    "ok": false,
+    "problems": [
+      {
+        "code": "plan-missing"
+      }
+    ]
+  },
+  "planned": [],
+  "completed": []
+}

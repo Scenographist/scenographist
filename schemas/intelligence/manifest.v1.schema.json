@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scenographist.invalid/intelligence/manifest-v1",
+  "title": "sceno.intelligence.manifest/v1: the members of one CI artifact, bound to repository, tested commit, workflow, run, attempt, job and artifact name (SCENO-INT-03 #583, written by #586)",
+  "description": "Closed. The manifest digest is SHA-256 over canonicalJson() of the whole manifest and is not stored in it; a verifier takes the expected digest from trusted metadata, never from the artifact. validate('manifest', doc, { expectedDigest }) adds the semantic rules (order, unique paths, case collisions, total size, digest).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "repository", "testedSha", "workflow", "artifact", "members"],
+  "properties": {
+    "schema": { "const": "sceno.intelligence.manifest/v1" },
+    "repository": { "type": "string", "maxLength": 140, "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$" },
+    "testedSha": { "type": "string", "maxLength": 40, "pattern": "^[0-9a-f]{40}$" },
+    "workflow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "runId", "runAttempt", "job"],
+      "properties": {
+        "path": { "type": "string", "maxLength": 123, "pattern": "^\\.github/workflows/[A-Za-z0-9_.-]{1,100}\\.ya?ml$" },
+        "runId": { "type": "string", "maxLength": 20, "pattern": "^[0-9]{1,20}$" },
+        "runAttempt": { "type": "integer", "minimum": 1, "maximum": 999999 },
+        "job": { "type": "string", "maxLength": 100, "pattern": "^[A-Za-z0-9_-]{1,100}$" }
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" }
+      }
+    },
+    "members": {
+      "type": "array",
+      "maxItems": 10000,
+      "description": "Sorted by path, unique. The root manifest.json is never a member.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "size", "sha256"],
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "/-separated segments of [A-Za-z0-9._@+-], 1 to 128 characters, no . or .. segment, at most 16 segments.",
+            "pattern": "^(?!manifest\\.json$)(?!\\.\\.?(?:/|$))(?!-)(?!(?:[Cc][Oo][Nn]|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|[Cc][Oo][Mm][1-9]|[Ll][Pp][Tt][1-9])(?:[./]|$))[A-Za-z0-9._@+-]{1,128}(?:/(?!\\.\\.?(?:/|$))(?!-)(?!(?:[Cc][Oo][Nn]|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|[Cc][Oo][Mm][1-9]|[Ll][Pp][Tt][1-9])(?:[./]|$))[A-Za-z0-9._@+-]{1,128}){0,15}$"
+          },
+          "size": { "type": "integer", "minimum": 0, "maximum": 2147483648 },
+          "sha256": { "type": "string", "maxLength": 64, "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
+    }
+  }
+}
