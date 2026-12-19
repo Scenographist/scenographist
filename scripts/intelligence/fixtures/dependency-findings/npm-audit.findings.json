@@ -1,0 +1,43 @@
+{
+  "schema": "sceno.intelligence.dependency-findings/v1",
+  "source": "npm-audit",
+  "repository": "Scenographist/scenographist",
+  "sha": "2222222222222222222222222222222222222222",
+  "run": {
+    "id": "300",
+    "attempt": 1,
+    "job": "npm-audit"
+  },
+  "evaluation": "evaluated",
+  "reason": null,
+  "counts": {
+    "critical": 0,
+    "high": 1,
+    "moderate": 1,
+    "low": 0,
+    "info": 0
+  },
+  "findings": [
+    {
+      "id": "d_2ed55139307fa9439a2cae198ae45cff",
+      "package": "example-direct",
+      "version": "<1.2.3",
+      "severity": "high",
+      "ghsa": "GHSA-2p57-rm9w-gvfp",
+      "url": "https://github.com/advisories/GHSA-2p57-rm9w-gvfp",
+      "direct": true,
+      "fixAvailable": true
+    },
+    {
+      "id": "d_8de027b468a3059af7b0d6bfe05aa2f4",
+      "package": "example-transitive",
+      "version": "*",
+      "severity": "moderate",
+      "ghsa": null,
+      "url": null,
+      "direct": false,
+      "fixAvailable": false
+    }
+  ],
+  "digest": "149f598efc66ed501a5297b909475f3faf23ec6fa55f4301229993f9b947254a"
+}
