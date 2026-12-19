@@ -3,18 +3,24 @@
 -- count toward the cap; with two identities rotating a few times a year the
 -- cap lasts decades, but it is a lifetime cap.
 --
--- Run only after review, with
+-- Run only after review, remote only, with
 --   wrangler d1 execute sceno-intel-keys --remote --file intelligence-worker/keys-prune.sql
--- and only when no key was revoked in the last 10 minutes (the 330 s replay
--- window plus the 60 s registry cache), so a revoked key is already refused
--- everywhere. A deleted key then answers unknown-key instead of revoked-key
--- (both are the same generic 401). Its key id and public key must still never
--- be reused: that rule now rests on the owner's records.
+-- which applies the file as one unit and rolls it back on failure. A --local
+-- run or the sqlite3 CLI does not, so a failure there could leave the
+-- no-delete trigger dropped. Run it only when no key was revoked in the last
+-- 10 minutes (more than the 330 s nonce retention plus the 60 s registry
+-- cache), so a revoked key is already refused everywhere. A deleted key then
+-- answers unknown-key instead of revoked-key (both are the same generic 401).
 --
--- The no-delete trigger is dropped, revoked rows are deleted, and the trigger
--- is recreated exactly as keys-schema.sql defines it (a test checks that).
+-- Each revoked key id and public key is first recorded in
+-- revoked_key_tombstones, which the insert trigger checks, so neither is ever
+-- reused. Then the no-delete trigger is dropped, revoked rows are deleted,
+-- and the trigger is recreated exactly as keys-schema.sql defines it. A test
+-- checks that the whole schema is identical before and after.
 -- Changing any trigger on this table is owner-only and is always a reviewed
 -- SQL file like this one.
+INSERT OR IGNORE INTO revoked_key_tombstones (key_id, public_key)
+SELECT key_id, public_key FROM ingestion_public_keys WHERE status = 'revoked';
 DROP TRIGGER ingestion_public_keys_no_delete;
 DELETE FROM ingestion_public_keys WHERE status = 'revoked';
 CREATE TRIGGER ingestion_public_keys_no_delete BEFORE DELETE ON ingestion_public_keys

@@ -518,13 +518,24 @@ test('the key table refuses rows that would make the Worker refuse the whole reg
 
   // The cap is for the table's lifetime; keys-prune.sql is the owner's reviewed way out.
   const prune = read('intelligence-worker/keys-prune.sql');
-  const trigger = (sql: string) => sql.slice(sql.indexOf('CREATE TRIGGER ingestion_public_keys_no_delete'), sql.indexOf('END;', sql.indexOf('CREATE TRIGGER ingestion_public_keys_no_delete')) + 4);
-  assert.equal(trigger(prune), trigger(read('intelligence-worker/keys-schema.sql')), 'the prune script recreates the trigger exactly');
+  const schema = () => keys.sqlite.prepare('SELECT type, name, sql FROM sqlite_master ORDER BY name').all();
+  const before = schema();
   const active = keys.sqlite.prepare("SELECT key_id FROM ingestion_public_keys WHERE status = 'active' ORDER BY key_id").all();
+  const revoked = keys.sqlite.prepare("SELECT key_id, public_key FROM ingestion_public_keys WHERE status = 'revoked' ORDER BY key_id").all() as { key_id: string; public_key: string }[];
   keys.sqlite.exec(prune);
+  assert.deepEqual(schema(), before, 'every table, index and trigger is as it was');
   assert.deepEqual(keys.sqlite.prepare('SELECT key_id FROM ingestion_public_keys ORDER BY key_id').all(), active, 'only active keys remain');
+  assert.equal(count(keys, 'revoked_key_tombstones'), revoked.length, 'every pruned key is tombstoned');
   assert.throws(insert("DELETE FROM ingestion_public_keys WHERE key_id = 'collector-c'"), /never deleted/, 'the trigger is back');
-  insert(row, 'reviewer-y', 'reviewer', 'Ed25519', pk(), 'revoked')();
+  // A pruned key never comes back, by id or by key material.
+  const gone = revoked.find((r) => r.key_id === 'collector-a')!;
+  assert.throws(insert(row, gone.key_id, 'collector', 'Ed25519', pk(), 'revoked'), /never reused/);
+  assert.throws(insert(row, 'collector-new', 'collector', 'Ed25519', gone.public_key, 'revoked'), /never reused/);
+  assert.throws(insert('DELETE FROM revoked_key_tombstones'), /never deleted/);
+  assert.throws(insert("UPDATE revoked_key_tombstones SET key_id = 'x'"), /never changed/);
+  // New keys still insert, up to the cap again.
+  for (let i = count(keys, 'ingestion_public_keys'); i < 64; i++) insert(row, `reviewer-n${i}`, 'reviewer', 'Ed25519', pk(), 'revoked')();
+  assert.throws(insert(row, 'reviewer-z', 'reviewer', 'Ed25519', pk(), 'revoked'), /at most 64 keys/);
 });
 
 test('INTEL_KEYS is read-only: readOnlyD1 refuses every statement but one SELECT', () => {

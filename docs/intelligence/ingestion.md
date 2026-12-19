@@ -178,10 +178,15 @@ should name the two variables.
   (Ed25519 raw import does not validate the point). In a rotation,
   revoke the old key before adding a third. The 64-row cap is for the table's
   lifetime, revoked rows included; when it is reached, the owner runs the
-  reviewed `intelligence-worker/keys-prune.sql`, which deletes revoked rows and
-  recreates the no-delete trigger exactly (a test checks both). Any change to a
-  trigger on this table is owner-only and is always a reviewed SQL file like
-  that one. Apply the file with
+  reviewed `intelligence-worker/keys-prune.sql`, remote only (a remote
+  `d1 execute --file` rolls back on failure; `--local` and the sqlite CLI do
+  not). It first records each revoked key id and public key in
+  `revoked_key_tombstones` (never changed or deleted, outside the cap), which
+  the insert trigger also checks, so a pruned key never comes back; then it
+  deletes revoked rows and recreates the no-delete trigger. A test checks that
+  the whole schema is identical afterwards, that a pruned id or key is refused,
+  and that the cap holds again. Any change to a trigger on this table is
+  owner-only and is always a reviewed SQL file like that one. Apply the file with
   `wrangler d1 execute sceno-intel-keys --remote --file
   intelligence-worker/keys-schema.sql`: the trigger bodies need a client that
   sends `BEGIN … END` whole, which the dashboard console was not checked for.
@@ -245,7 +250,8 @@ Mutation checks run during development:
 - Dropping the 64-row trigger or the NUL check fails the key-table test.
 - Letting `env` appear in any form fails the static test.
 - Answering `none` before the state read, dropping the escape or `any`
-  check, or a prune script whose trigger differs, each fails a test.
+  check, a prune script that drops any other trigger, or one that skips the
+  tombstones, each fails a test.
 - Marking an alert without its engagement, allowing reactivation, allowing a
   reused key, or stripping comments with a regular expression each fails a
   test. Declaring `INTEL_KEYS` as a plain D1 database fails `tsc`.

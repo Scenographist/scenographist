@@ -17,7 +17,10 @@
 -- key never comes back, and a key id never points at other key material.
 -- Rows are never deleted, and an insert that collides with an existing key id
 -- or public key is refused before conflict resolution, so INSERT OR REPLACE
--- cannot remove a revoked row either. Apply this file with
+-- cannot remove a revoked row either. keys-prune.sql (owner-only, reviewed)
+-- may delete revoked rows when the 64-row lifetime cap is reached; it first
+-- records each one in revoked_key_tombstones, which the insert trigger also
+-- checks, so a pruned key id or public key is still never reused. Apply with
 -- `wrangler d1 execute sceno-intel-keys --remote --file keys-schema.sql` (the
 -- trigger bodies need a client that sends BEGIN … END whole).
 CREATE TABLE ingestion_public_keys (
@@ -28,10 +31,28 @@ CREATE TABLE ingestion_public_keys (
   status     TEXT NOT NULL CHECK (status IN ('active', 'revoked'))
 ) WITHOUT ROWID;
 
+-- Key ids and public keys of revoked keys removed by keys-prune.sql. Never
+-- updated or deleted; not counted in the 64-row cap; not read by the Worker.
+CREATE TABLE revoked_key_tombstones (
+  key_id     TEXT NOT NULL PRIMARY KEY,
+  public_key TEXT NOT NULL UNIQUE
+) WITHOUT ROWID;
+
+CREATE TRIGGER revoked_key_tombstones_no_update BEFORE UPDATE ON revoked_key_tombstones
+BEGIN
+  SELECT RAISE(ABORT, 'tombstones are never changed');
+END;
+
+CREATE TRIGGER revoked_key_tombstones_no_delete BEFORE DELETE ON revoked_key_tombstones
+BEGIN
+  SELECT RAISE(ABORT, 'tombstones are never deleted');
+END;
+
 CREATE TRIGGER ingestion_public_keys_limits_insert BEFORE INSERT ON ingestion_public_keys
 BEGIN
   SELECT RAISE(ABORT, 'a key id or public key is never reused')
-  WHERE EXISTS (SELECT 1 FROM ingestion_public_keys WHERE key_id = NEW.key_id OR public_key = NEW.public_key);
+  WHERE EXISTS (SELECT 1 FROM ingestion_public_keys WHERE key_id = NEW.key_id OR public_key = NEW.public_key)
+     OR EXISTS (SELECT 1 FROM revoked_key_tombstones WHERE key_id = NEW.key_id OR public_key = NEW.public_key);
   SELECT RAISE(ABORT, 'at most 64 keys') WHERE (SELECT count(*) FROM ingestion_public_keys) >= 64;
   SELECT RAISE(ABORT, 'at most 2 active keys per identity: revoke one first')
   WHERE NEW.status = 'active' AND (SELECT count(*) FROM ingestion_public_keys WHERE identity = NEW.identity AND status = 'active') >= 2;
