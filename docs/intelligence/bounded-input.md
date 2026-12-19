@@ -98,13 +98,15 @@ Every refusal is a `BoundedInputError` with a `code` from `CODES` and an `at` ob
 
 `[REDACTED:<kind>]` replaces each match, with `kind` matching `[a-z0-9-]{1,32}`.
 
-How records with marks are handled downstream is up to #583:
-- its free-text fields accept a mark;
-- a mark in a structured field (an id, SHA, path, digest or enum) fails validation, and the record is quarantined rather than stored with a hole.
+How records with marks are handled downstream is up to #583 ([#663](https://github.com/Scenographist/scenographist/pull/663), `docs/intelligence/schemas.md`):
+- `validate()` takes values already parsed by `parseJsonl`, never text, so duplicate keys and unsafe numbers are refused here before it runs;
+- free-text fields accept whole marks. In v1 the only one is a test title (`test-events` `/events/*/titlePath/*`). A broken mark there is `MALFORMED_REDACTION`;
+- a mark in any other string (an id, digest, revision, path, name, run id, repository, enum or time) is `REDACTED_STRUCTURED_FIELD`, and the record is quarantined rather than stored with a hole;
+- a title's assertion id is the digest of the title as stored, so the writer computes it after redaction.
 
-Per-kind counts are returned alongside the records and are not part of the record schemas.
+Per-kind counts are returned alongside the records (the `redactions` sidecar). No record schema has a count field.
 
-Who may see unredacted input is #582's rule, not this module's: only the collector, in memory, before this redaction runs. Nothing unredacted is persisted.
+Who may see unredacted input is #582's rule ([#662](https://github.com/Scenographist/scenographist/pull/662), `docs/intelligence/threat-model.md`, "Who may read unredacted input": rules I-11, R-18, P-06, P-07 and T-16), not this module's: only the collector, in memory, before this redaction runs. Nothing unredacted is persisted. Rules R-03 and R-04 require records built from this output to state `context.handling.redaction: "applied"`.
 
 The kinds, in the order they are applied:
 
@@ -140,7 +142,7 @@ Keys are redacted as well as values. A value counts as already redacted only if 
 - **Zip64 is refused.** The zip format needs zip64 only past 4 GiB or 65 535 entries, which is far beyond the limits here. Whether GitHub's artifact zips ever use it below that is unverified. If a real artifact needs it, that is a deliberate change to this contract.
 - **`readZip` holds the archive in memory**, up to `streamBytes` (64 MiB). Streaming extraction to disk is left to the collector (#595). It should still call `safePath` and `isExecutable` on each entry.
 - **Executable detection is by magic number and mode bits.** A text file that happens to start with `MZ` or `#!` is refused (a documented false positive). HTML or SVG with script is not detected. Nothing here renders content.
-- **Not yet checked against #583.** The closed schemas have no PR yet. Their validators should take the parsed values from `parseJsonl` rather than calling `JSON.parse`, which would let duplicate keys through. That question was sent to Session 01 on 19 December 2026.
+- **Checked against #583 by local composition only.** On 19 December 2026, `prepareJsonl` output was run through `validate()` from #663 at f3b4d0e, with synthetic secrets and no change to either branch. A token in a test title became `[REDACTED:github-token]`. The record validated once its assertion id was recomputed after redaction; before that it failed with `ID_DIGEST_MISMATCH`, as #583 specifies. A token in `file` gave `REDACTED_STRUCTURED_FIELD`. This is not yet a test in either suite, because neither PR has merged.
 - **Mutation check, run locally.** Removing each guard in turn turned at least one test red, except `assertNoSecrets` inside `prepareJsonl`. That one is defence in depth, because redaction already removes everything the residue check would catch. It is tested directly instead.
 
 ## Rollback
