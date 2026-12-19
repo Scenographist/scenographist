@@ -1,9 +1,9 @@
 """Independent OpenCascade readback of template/custom STEP validation contracts."""
+import hashlib
 import importlib.metadata
 import json
 import math
 from pathlib import Path
-import sys
 from OCP.STEPControl import STEPControl_Reader
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.BRepCheck import BRepCheck_Analyzer
@@ -56,7 +56,9 @@ def read_case(root, sample):
     for key, values in [("minMm", limits[:3]), ("maxMm", limits[3:])]:
         if key in expected:
             assert all(abs(a-b) < .001 for a,b in zip(values, expected[key])), (sample["name"], key, values)
-    return {"file":sample["file"], "valid":True, "solids":solids, "faces":faces, "volumeMm3":volume, "dimensionsMm":dimensions, "boundsMm":list(limits)}
+    # sha256 binds this readback to the exact bytes read (SCENO-INT-09 receipts, #589).
+    digest = hashlib.sha256((root / sample["file"]).read_bytes()).hexdigest()
+    return {"file":sample["file"], "sha256":digest, "valid":True, "solids":solids, "faces":faces, "volumeMm3":volume, "dimensionsMm":dimensions, "boundsMm":list(limits)}
 
 
 def validate(directory, self_test=False):
