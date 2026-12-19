@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { openAllScenes } from './brief-destination';
 
 const viewports = [
   { name: 'desktop', width: 1440, height: 900 },
@@ -93,11 +94,14 @@ test('keyboard focus, Projects recovery and established interfaces remain usable
         const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
         await expect(settings).toBeVisible();
         await expect(settings.getByRole('button', { name: 'Close settings' })).toBeVisible();
+        // #154: on phones the sections open from the Section chooser.
+        if (await settings.getByTestId('settings-section-chooser').isVisible()) await settings.getByTestId('settings-section-chooser').click();
         await settings.getByRole('button', { name: 'Appearance', exact: true }).click();
         await expect(settings.getByText('Theme', { exact: true })).toBeVisible();
       } else {
         await expect(page.locator('main').getByRole('heading').first()).toBeVisible();
         if (route === '/dashboard') {
+          await openAllScenes(page);
           const card = page.getByTestId(`scene-card-${scene.id}`);
           await card.hover();
           await expect(card).toHaveCSS('border-top-color', 'rgb(27, 29, 31)');
@@ -115,9 +119,14 @@ test('keyboard focus, Projects recovery and established interfaces remain usable
           });
           expect(button!.y).toBeGreaterThanOrEqual(card!.y);
           expect(button!.y + button!.height).toBeLessThanOrEqual(card!.y + card!.height);
-          await page.getByRole('button', { name: 'Images', exact: true }).click();
-          await expect(page.getByRole('button', { name: 'Images', exact: true })).toHaveAttribute('aria-pressed', 'true');
-          await expect(page.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'false');
+          // #154: categories are radios in the one Filters sheet.
+          await page.getByTestId('apps-filters-open').click();
+          const filters = page.getByRole('dialog', { name: 'Filters', exact: true });
+          await filters.getByRole('radio', { name: 'Images', exact: true }).click();
+          await expect(filters.getByRole('radio', { name: 'Images', exact: true })).toHaveAttribute('aria-checked', 'true');
+          await expect(filters.getByRole('radio', { name: 'All', exact: true })).toHaveAttribute('aria-checked', 'false');
+          await page.keyboard.press('Escape');
+          await expect(page.getByRole('button', { name: 'Remove filter Category: Images', exact: true })).toBeVisible();
         }
       }
       await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(7, 9, 11)');
@@ -130,6 +139,8 @@ test('keyboard focus, Projects recovery and established interfaces remain usable
     await expect(page.getByRole('dialog', { name: 'Export', exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.getByTestId('pack-stage').click();
+    // File fidelity and targets sit under Check files (#140).
+    await page.getByRole('dialog', { name: 'Export', exact: true }).getByText('Check files', { exact: true }).click();
     await expect(page.getByRole('dialog', { name: 'Export', exact: true }).getByText('exact', { exact: true }).first()).toBeVisible();
     await expect(page.getByRole('dialog', { name: 'Export', exact: true }).getByText('Built in', { exact: true }).first()).toBeVisible();
     await testInfo.attach(`${viewport.name}-export`, { body: await page.screenshot(), contentType: 'image/png' });

@@ -48,7 +48,7 @@ export function CommandPalette() {
   }, [open, help]);
   return (
     <>
-      <Button type="button" variant="outline" size="sm" aria-label="Open commands ⌘K" aria-haspopup="dialog" aria-expanded={open || help} aria-keyshortcuts="Control+K Meta+K" onClick={() => setOpen(true)}>
+      <Button type="button" variant="outline" size="sm" className="h-11 min-w-11 md:h-8 md:min-w-0" aria-label="Open commands ⌘K" aria-haspopup="dialog" aria-expanded={open || help} aria-keyshortcuts="Control+K Meta+K" onClick={() => setOpen(true)}>
         <CommandIcon aria-hidden />
         <span className="hidden sm:inline">Commands</span>{" "}<kbd aria-hidden="true" className="hidden sm:inline ml-2 text-xs">⌘K</kbd>
       </Button>

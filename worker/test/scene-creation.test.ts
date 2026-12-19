@@ -54,3 +54,19 @@ it('a completed replay returns current edits and never resurrects a deleted scen
   expect((await create(body)).status).toBe(409);
   expect(await count('scenes')).toBe(0);
 });
+it('a free sample creates its measured rooms in the same single operation, replays to the same scene and refuses a sample that does not fit', async () => {
+  const body = {...input(), title: 'Three-room exhibition', bounds: {width: 24, depth: 18, height: 12}, sample: 'three-room'};
+  const [first, second] = await Promise.all([create(body), create(body)]);
+  expect([first.status, second.status]).toEqual([201, 201]);
+  const scene = await first.json() as Scene;
+  expect((await second.json() as Scene).id).toBe(scene.id);
+  const stored = await (await requestAs(user, `/api/scenes/${scene.id}`)).json() as Scene;
+  expect(stored.objects.map(o => o.name)).toEqual(['Entrance', 'Projection', 'Quiet exit']);
+  expect(stored.objects.every(o => o.status === 'blockout')).toBe(true);
+  expect(await count('projects')).toBe(1); expect(await count('scenes')).toBe(1); expect(await count('takes')).toBe(1);
+  expect(await count('generation_jobs')).toBe(0);
+  const tooSmall = {...input(), sample: 'three-room', bounds: {width: 2, depth: 2, height: 2}};
+  expect((await create(tooSmall)).status).toBe(422);
+  expect(await count('projects')).toBe(1); expect(await count('scenes')).toBe(1);
+  expect((await create({...input(), sample: 'unknown'})).status).toBe(400);
+});

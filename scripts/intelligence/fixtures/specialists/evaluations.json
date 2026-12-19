@@ -1,0 +1,158 @@
+{
+  "schema": "sceno.intelligence.role-evaluations/v1",
+  "results": [
+    {
+      "roleId": "geometry",
+      "roleVersion": 1,
+      "suiteId": "fixture-geometry-v1",
+      "suiteDigest": "41b6ff187649d67e9f0b69a64e04ace811f89ad746bb90c478f6a693a2d56bc2",
+      "startingSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+      "model": "fixture-none",
+      "runtime": "fixture-none",
+      "seed": 7,
+      "budget": {
+        "maxSeconds": 900
+      },
+      "trials": 50,
+      "passes": 45,
+      "scorerId": "scorer-independent",
+      "contamination": "clean"
+    },
+    {
+      "roleId": "cad",
+      "roleVersion": 1,
+      "suiteId": "fixture-cad-v1",
+      "suiteDigest": "b119d94dedbbc4c618a153bdb9d9311c26b16145c0aeada0f612133030b175fa",
+      "startingSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+      "model": "fixture-none",
+      "runtime": "fixture-none",
+      "seed": 7,
+      "budget": {
+        "maxSeconds": 900
+      },
+      "trials": 50,
+      "passes": 30,
+      "scorerId": "scorer-independent",
+      "contamination": "clean"
+    },
+    {
+      "roleId": "rendering",
+      "roleVersion": 0,
+      "suiteId": "fixture-rendering-v0",
+      "suiteDigest": "3785b12116e1c68758bb20e3ef4b46577c043c99a179660c36ae930c2b078572",
+      "startingSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+      "model": "fixture-none",
+      "runtime": "fixture-none",
+      "seed": 7,
+      "budget": {
+        "maxSeconds": 900
+      },
+      "trials": 50,
+      "passes": 48,
+      "scorerId": "scorer-independent",
+      "contamination": "clean"
+    },
+    {
+      "roleId": "gpu",
+      "roleVersion": 1,
+      "suiteId": "fixture-gpu-v1",
+      "suiteDigest": "cdde5916727a3a87c47dae1bf1aead2c5d04b81e0280644fc84c03f9d0d50b8c",
+      "startingSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+      "model": "fixture-none",
+      "runtime": "fixture-none",
+      "seed": 7,
+      "budget": {
+        "maxSeconds": 900
+      },
+      "trials": 50,
+      "passes": 48,
+      "scorerId": "scorer-independent",
+      "contamination": "suspected"
+    },
+    {
+      "roleId": "physics",
+      "roleVersion": 1,
+      "suiteId": "fixture-physics-v1",
+      "suiteDigest": "a351d5e75a9db39e8c8deaa73208ab02142c0ffbda9eeaf18690b809c0ff5c4d",
+      "startingSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+      "model": "fixture-none",
+      "runtime": "fixture-none",
+      "seed": 7,
+      "budget": {
+        "maxSeconds": 900
+      },
+      "trials": 50,
+      "passes": 47,
+      "scorerId": "physics",
+      "contamination": "clean"
+    },
+    {
+      "roleId": "interop",
+      "roleVersion": 1,
+      "suiteId": "fixture-interop-v1",
+      "suiteDigest": "cbaa6264789484956d532eef5ce9e4730f28271994345a680c79c1cef6026c0a",
+      "startingSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+      "model": "fixture-none",
+      "runtime": "fixture-none",
+      "seed": 7,
+      "budget": {
+        "maxSeconds": 900
+      },
+      "trials": 18,
+      "passes": 17,
+      "scorerId": "scorer-independent",
+      "contamination": "clean"
+    },
+    {
+      "roleId": "audio",
+      "roleVersion": 1,
+      "suiteId": "fixture-audio-v1",
+      "suiteDigest": "436bd794727c8cc93fba162d3d154263f8b301e25ddba470e1169c946fde063c",
+      "startingSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+      "model": "fixture-none",
+      "runtime": "fixture-none",
+      "seed": 7,
+      "budget": {
+        "maxSeconds": 900
+      },
+      "trials": 50,
+      "passes": 46,
+      "scorerId": "scorer-independent",
+      "contamination": "clean"
+    },
+    {
+      "roleId": "frontend",
+      "roleVersion": 1,
+      "suiteId": "fixture-frontend-v1",
+      "suiteDigest": "e560028a6498f9c8746a9269a7f2e7abfbdd46cbb2beb7be54a215fe76760a56",
+      "startingSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+      "model": "fixture-none",
+      "runtime": "fixture-none",
+      "seed": 7,
+      "budget": {
+        "maxSeconds": 900
+      },
+      "trials": 50,
+      "passes": 45,
+      "scorerId": "scorer-independent",
+      "contamination": "clean"
+    },
+    {
+      "roleId": "security",
+      "roleVersion": 1,
+      "suiteId": "fixture-security-v1",
+      "suiteDigest": "a2f5abf65d74e1e801a77bf5c7cd276473e9435d16dd66cb0afcfa69a2781624",
+      "startingSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+      "model": "fixture-none",
+      "runtime": "fixture-none",
+      "seed": 7,
+      "budget": {
+        "maxSeconds": 900
+      },
+      "trials": 50,
+      "passes": 48,
+      "scorerId": "scorer-independent",
+      "contamination": "clean"
+    }
+  ]
+}

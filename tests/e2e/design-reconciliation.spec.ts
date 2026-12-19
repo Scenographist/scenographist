@@ -40,11 +40,14 @@ test('materials, build sheets, export and anonymous review recover and remain us
   await page.getByRole('button', { name: 'Export', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Export', exact: true })).toBeVisible();
   await page.getByTestId('pack-stage').click();
+  // File detail sits under Check files, secondary controls under Options (#140).
+  await page.getByText('Check files', { exact: true }).click();
   await expect(page.getByTestId('export-file-tree')).toBeVisible();
   // Simulate a browser permission denial; the command remains selectable.
   await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
     configurable: true, value: { writeText: async () => { throw new Error('Permission denied fixture'); } },
   }));
+  await page.getByText('Options', { exact: true }).click();
   await page.getByText('Copy as curl', { exact: true }).click();
   await page.getByRole('button', { name: 'Copy', exact: true }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'Clipboard unavailable' })).toBeVisible();

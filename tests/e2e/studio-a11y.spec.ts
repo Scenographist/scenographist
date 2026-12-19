@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expertWorkspace } from './expert-workspace';
 import { fixtureOwner } from './fixture-auth';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 import { rendererInfo } from './renderer-info';
@@ -146,7 +147,7 @@ test('canvas selection reveals a collapsed object in the outliner; keyboard sele
 });
 
 test('390 px touch keeps a lost view editable through the outliner and inspector', async ({ browser, browserName }, info) => {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  const context = await expertWorkspace(await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' }));
   try {
     const page = await context.newPage();
     const scene = await create(context, true);
@@ -219,7 +220,7 @@ test('a context the browser restores by itself clears the notice', async ({ page
 });
 
 test('Studio has no target-size violations at 390 px in any mode', async ({ browser }) => {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const context = await expertWorkspace(await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }));
   try {
     const page = await context.newPage();
     const scene = await create(context);

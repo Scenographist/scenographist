@@ -255,6 +255,8 @@ def validate(directory, self_test):
     return {"reader": "cadquery-ocp STEPCAF/XDE", "version": importlib.metadata.version("cadquery-ocp"),
             "desktopApplication": False, "structuralCertification": False, "frozenTakeAuthority": False,
             "tolerances": {"centroidMm": 1e-5, "volumeMm3": .001, "areaMm2": .001, "localTranslationMm": 1e-6, "rotationComponent": 1e-12},
+            # The analytic values the readback was held to, for the #589 receipt builder.
+            "expectedSolids": expected_solids(),
             "fixture": baseline, "archiveSha256": sha((root/"native-rig.zip").read_bytes()), "supplemental": supplemental(root), "rejectedMutations": rejected}
 
 

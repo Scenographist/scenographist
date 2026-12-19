@@ -1,0 +1,375 @@
+{
+  "schema": "sceno.intelligence.specialist-roles/v1",
+  "version": 1,
+  "roles": [
+    {
+      "id": "geometry",
+      "version": 1,
+      "domain": "geometry",
+      "owns": [
+        "shared/lens/**",
+        "shared/spatial-eval/**",
+        "shared/blockout-geometry.ts",
+        "shared/units.ts",
+        "shared/world.ts"
+      ],
+      "tools": {
+        "read_repo": {
+          "maxSeconds": 60
+        },
+        "search_repo": {
+          "maxSeconds": 60
+        },
+        "read_receipt": {
+          "maxSeconds": 60
+        },
+        "run_tests": {
+          "maxSeconds": 900,
+          "commands": [
+            "npm run test:client"
+          ]
+        },
+        "propose_patch": {
+          "maxSeconds": 600,
+          "maxFiles": 20,
+          "paths": [
+            "shared/lens/**",
+            "shared/spatial-eval/**",
+            "shared/blockout-geometry.ts",
+            "shared/units.ts",
+            "shared/world.ts"
+          ]
+        }
+      },
+      "reviews": [
+        "cad"
+      ]
+    },
+    {
+      "id": "cad",
+      "version": 1,
+      "domain": "cad",
+      "owns": [
+        "shared/native-cad/**",
+        "shared/cad-part.ts",
+        "shared/part-tree.ts",
+        "scripts/native-cad/**"
+      ],
+      "tools": {
+        "read_repo": {
+          "maxSeconds": 60
+        },
+        "search_repo": {
+          "maxSeconds": 60
+        },
+        "read_receipt": {
+          "maxSeconds": 60
+        },
+        "run_tests": {
+          "maxSeconds": 900,
+          "commands": [
+            "npm run test:client"
+          ]
+        },
+        "propose_patch": {
+          "maxSeconds": 600,
+          "maxFiles": 20,
+          "paths": [
+            "shared/native-cad/**",
+            "shared/cad-part.ts",
+            "shared/part-tree.ts",
+            "scripts/native-cad/**"
+          ]
+        }
+      },
+      "reviews": [
+        "geometry"
+      ]
+    },
+    {
+      "id": "rendering",
+      "version": 1,
+      "domain": "rendering",
+      "owns": [
+        "native/render/**",
+        "shared/native/**"
+      ],
+      "tools": {
+        "read_repo": {
+          "maxSeconds": 60
+        },
+        "search_repo": {
+          "maxSeconds": 60
+        },
+        "read_receipt": {
+          "maxSeconds": 60
+        },
+        "run_tests": {
+          "maxSeconds": 900,
+          "commands": [
+            "npm run test:client"
+          ]
+        },
+        "propose_patch": {
+          "maxSeconds": 600,
+          "maxFiles": 20,
+          "paths": [
+            "native/render/**",
+            "shared/native/**"
+          ]
+        }
+      },
+      "reviews": [
+        "gpu"
+      ]
+    },
+    {
+      "id": "gpu",
+      "version": 1,
+      "domain": "gpu",
+      "owns": [
+        "gpu/**",
+        "native/cloud/**"
+      ],
+      "tools": {
+        "read_repo": {
+          "maxSeconds": 60
+        },
+        "search_repo": {
+          "maxSeconds": 60
+        },
+        "read_receipt": {
+          "maxSeconds": 60
+        },
+        "run_tests": {
+          "maxSeconds": 900,
+          "commands": [
+            "npm run test:worker"
+          ]
+        },
+        "propose_patch": {
+          "maxSeconds": 600,
+          "maxFiles": 20,
+          "paths": [
+            "gpu/**",
+            "native/cloud/**"
+          ]
+        }
+      },
+      "reviews": [
+        "rendering"
+      ]
+    },
+    {
+      "id": "physics",
+      "version": 1,
+      "domain": "physics",
+      "owns": [
+        "shared/reconstruction/**",
+        "shared/xr/**"
+      ],
+      "tools": {
+        "read_repo": {
+          "maxSeconds": 60
+        },
+        "search_repo": {
+          "maxSeconds": 60
+        },
+        "read_receipt": {
+          "maxSeconds": 60
+        },
+        "run_tests": {
+          "maxSeconds": 900,
+          "commands": [
+            "npm run test:worker"
+          ]
+        },
+        "propose_patch": {
+          "maxSeconds": 600,
+          "maxFiles": 20,
+          "paths": [
+            "shared/reconstruction/**",
+            "shared/xr/**"
+          ]
+        }
+      },
+      "reviews": [
+        "geometry"
+      ]
+    },
+    {
+      "id": "audio",
+      "version": 1,
+      "domain": "audio",
+      "owns": [
+        "shared/sound/**",
+        "shared/sound-effects/**",
+        "shared/playback/**",
+        "client/src/lib/sound/**",
+        "client/src/components/sound/**",
+        "client/src/test/sound/**"
+      ],
+      "tools": {
+        "read_repo": {
+          "maxSeconds": 60
+        },
+        "search_repo": {
+          "maxSeconds": 60
+        },
+        "read_receipt": {
+          "maxSeconds": 60
+        },
+        "run_tests": {
+          "maxSeconds": 900,
+          "commands": [
+            "npm run test:client"
+          ]
+        },
+        "propose_patch": {
+          "maxSeconds": 600,
+          "maxFiles": 20,
+          "paths": [
+            "shared/sound/**",
+            "shared/sound-effects/**",
+            "shared/playback/**",
+            "client/src/lib/sound/**",
+            "client/src/components/sound/**",
+            "client/src/test/sound/**"
+          ]
+        }
+      },
+      "reviews": [
+        "interop"
+      ]
+    },
+    {
+      "id": "interop",
+      "version": 1,
+      "domain": "interop",
+      "owns": [
+        "shared/export/**",
+        "scripts/mvr/**",
+        "scripts/export-validation/**",
+        "scripts/receiving/**",
+        "worker/receiver/**"
+      ],
+      "tools": {
+        "read_repo": {
+          "maxSeconds": 60
+        },
+        "search_repo": {
+          "maxSeconds": 60
+        },
+        "read_receipt": {
+          "maxSeconds": 60
+        },
+        "run_tests": {
+          "maxSeconds": 900,
+          "commands": [
+            "npm run test:client"
+          ]
+        },
+        "propose_patch": {
+          "maxSeconds": 600,
+          "maxFiles": 20,
+          "paths": [
+            "shared/export/**",
+            "scripts/mvr/**",
+            "scripts/export-validation/**",
+            "scripts/receiving/**",
+            "worker/receiver/**"
+          ]
+        }
+      },
+      "reviews": [
+        "geometry"
+      ]
+    },
+    {
+      "id": "frontend",
+      "version": 1,
+      "domain": "frontend",
+      "owns": [
+        "client/src/**"
+      ],
+      "tools": {
+        "read_repo": {
+          "maxSeconds": 60
+        },
+        "search_repo": {
+          "maxSeconds": 60
+        },
+        "read_receipt": {
+          "maxSeconds": 60
+        },
+        "run_tests": {
+          "maxSeconds": 900,
+          "commands": [
+            "npm run test:client"
+          ]
+        },
+        "propose_patch": {
+          "maxSeconds": 600,
+          "maxFiles": 20,
+          "paths": [
+            "client/src/**"
+          ]
+        }
+      },
+      "reviews": [
+        "security"
+      ]
+    },
+    {
+      "id": "security",
+      "version": 1,
+      "domain": "security",
+      "owns": [
+        "worker/auth/**",
+        "worker/middleware/**",
+        "migrations/**",
+        ".github/workflows/**",
+        "scripts/ci/**",
+        "wrangler.toml"
+      ],
+      "tools": {
+        "read_repo": {
+          "maxSeconds": 60
+        },
+        "search_repo": {
+          "maxSeconds": 60
+        },
+        "read_receipt": {
+          "maxSeconds": 60
+        },
+        "run_tests": {
+          "maxSeconds": 900,
+          "commands": [
+            "npm run test:worker",
+            "node --test scripts/ci/*.test.mjs"
+          ]
+        },
+        "propose_patch": {
+          "maxSeconds": 600,
+          "maxFiles": 20,
+          "paths": [
+            "worker/auth/**",
+            "worker/middleware/**"
+          ]
+        }
+      },
+      "reviews": [
+        "frontend"
+      ],
+      "mustReview": [
+        ".github/**",
+        "worker/auth/**",
+        "worker/middleware/**",
+        "migrations/**",
+        "wrangler.toml",
+        "package.json",
+        "package-lock.json"
+      ]
+    }
+  ]
+}

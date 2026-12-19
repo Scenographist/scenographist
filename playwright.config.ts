@@ -14,6 +14,10 @@ export default defineConfig({
   use: {
     baseURL: `http://127.0.0.1:${port}`,
     viewport: { width: 1440, height: 1000 },
+    // #5: Studio opens in Guided for a browser with no stored choice. These
+    // specs exercise the expert workspace, so the browser starts with that
+    // stored choice; studio-guided.spec.ts opts into a fresh browser instead.
+    storageState: { cookies: [], origins: [{ origin: `http://127.0.0.1:${port}`, localStorage: [{ name: 'scenographist.studio-workspace', value: 'advanced' }] }] },
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     launchOptions: {

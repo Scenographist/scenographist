@@ -12,6 +12,7 @@ Two comparisons run and both must pass:
    compared with its source objects, written out again in `assembly_source`.
 """
 import csv
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -47,6 +48,9 @@ MATERIAL_FIELDS = ["Equipment ID", "Object ID", "Item", "Equipment kind", "Mater
 AV_KINDS = {"projection", "led-screen", "audio", "av"}
 NOT_OBSTACLES = {"world", "lights", "cameras", "people"}
 TOLERANCE_M = 1e-9
+# With --report, the values verify_source works out for each route, for the
+# SCENO-INT-11 receipt builder (#591). Only the main run records; the self-test does not.
+ROUTE_REPORT = None
 
 
 class Mismatch(AssertionError):
@@ -297,6 +301,12 @@ def verify_source(root, source=SOURCE):
             expect(out["targetWidthM"] == route["targetWidthM"], "target width differs from the authored journey")
             expect(close(out["clearanceM"], clearance) and close(out["centredCorridorWidthM"], width), "available width differs from the source scene")
             expect(out["underTarget"] is below, "below target flag does not follow the available width")
+            if ROUTE_REPORT is not None:
+                ROUTE_REPORT.append({"fixture": "authored-" + name, "source": name + ".json", "index": index, "routeId": route["id"],
+                                     "points": len(points), "lengthM": chainage[-1], "clearanceM": clearance, "corridorWidthM": width,
+                                     "targetWidthM": route["targetWidthM"], "underTarget": below,
+                                     "sourceSha256": hashlib.sha256((source / (name + ".json")).read_bytes()).hexdigest(),
+                                     "layoutSha256": hashlib.sha256((directory / "exhibition-layout.json").read_bytes()).hexdigest()})
             WHERE.update(file="visitor-routes.csv")
             row = route_rows[index]
             expect(row["Name"] == route["name"], "route name differs from the authored journey")
@@ -501,11 +511,19 @@ def main(argv):
     """Exit codes: 0 pass, 2 a readback or source comparison failed, 4 a negative control was not rejected as expected."""
     root = Path(argv[0])
     source = Path(argv[argv.index("--source") + 1]) if "--source" in argv else SOURCE
+    report = Path(argv[argv.index("--report") + 1]) if "--report" in argv else None
+    global ROUTE_REPORT
+    ROUTE_REPORT = [] if report else None
     try:
         result = verify_all(root, source)
     except (AssertionError, ValueError, KeyError, IndexError, TypeError, FileNotFoundError, csv.Error) as error:
         print(json.dumps(failure(error)))
         return 2
+    if report:
+        checker = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+        report.write_text(json.dumps({"schema": "scenographist.experience-routes/1", "checkerSha256": checker,
+                                      "toleranceM": TOLERANCE_M, "routes": ROUTE_REPORT}, indent=2) + "\n")
+    ROUTE_REPORT = None
     if "--self-test" in argv[1:]:
         try:
             result["rejectedNegativeControls"] = self_test(root, source)

@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scenographist.invalid/intelligence/test-events-v1",
+  "title": "sceno.intelligence.test-events/v1: structured Vitest events of one suite at one tested commit (SCENO-INT-03 #583, written by #584)",
+  "description": "Closed. One document per suite and run. Each assertion is one event with a stable id. There is no message, stack or stdout field: failure text never leaves the run. validate('test-events', doc) in scripts/intelligence/schemas.mjs adds the semantic rules (id digest, occurrences, outcome rules, counts, order). docs/intelligence/schemas.md has the field table.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "repository", "testedSha", "suite", "run", "counts", "files", "events", "check"],
+  "properties": {
+    "schema": { "const": "sceno.intelligence.test-events/v1" },
+    "repository": { "$ref": "#/$defs/repository" },
+    "testedSha": { "$ref": "#/$defs/sha1" },
+    "suite": { "enum": ["worker", "client"] },
+    "run": { "$ref": "#/$defs/run" },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["files", "assertions", "passed", "skipped", "todo", "assertionFailures", "setupFailures", "setupBlocked"],
+      "properties": {
+        "files": { "$ref": "#/$defs/count" },
+        "assertions": { "$ref": "#/$defs/count" },
+        "passed": { "$ref": "#/$defs/count" },
+        "skipped": { "$ref": "#/$defs/count" },
+        "todo": { "$ref": "#/$defs/count" },
+        "assertionFailures": { "$ref": "#/$defs/count" },
+        "setupFailures": { "$ref": "#/$defs/count" },
+        "setupBlocked": { "$ref": "#/$defs/count" }
+      }
+    },
+    "files": {
+      "type": "array",
+      "maxItems": 20000,
+      "description": "Sorted by file, one entry per file.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "outcome"],
+        "properties": {
+          "file": { "$ref": "#/$defs/testFile" },
+          "outcome": { "enum": ["passed", "failed", "setup-failure", "skipped"] }
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "maxItems": 200000,
+      "description": "Sorted by file, then id.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "file", "titlePath", "occurrence", "outcome", "durationMs"],
+        "properties": {
+          "id": { "$ref": "#/$defs/assertionId" },
+          "file": { "$ref": "#/$defs/testFile" },
+          "titlePath": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": { "type": "string", "minLength": 1, "maxLength": 300, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+$" }
+          },
+          "occurrence": { "type": "integer", "minimum": 1, "maximum": 200000 },
+          "outcome": { "enum": ["passed", "skipped", "todo", "assertion-failure", "setup-blocked"] },
+          "durationMs": { "type": ["integer", "null"], "minimum": 0, "maximum": 10000000000 }
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "problems"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "problems": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code"],
+            "properties": {
+              "code": { "enum": ["empty-report", "unsafe-path", "unknown-file-status", "unknown-test-status", "invalid-title", "count-mismatch", "too-many"] },
+              "file": { "$ref": "#/$defs/testFile" },
+              "id": { "$ref": "#/$defs/assertionId" }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "repository": { "type": "string", "maxLength": 140, "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$" },
+    "sha1": { "type": "string", "maxLength": 40, "pattern": "^[0-9a-f]{40}$" },
+    "count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "run": {
+      "type": ["object", "null"],
+      "description": "The CI run that produced the document, or null for a local run.",
+      "additionalProperties": false,
+      "required": ["id", "attempt", "job"],
+      "properties": {
+        "id": { "type": "string", "maxLength": 20, "pattern": "^[0-9]{1,20}$" },
+        "attempt": { "type": "integer", "minimum": 1, "maximum": 999999 },
+        "job": { "type": "string", "maxLength": 100, "pattern": "^[A-Za-z0-9_-]{1,100}$" }
+      }
+    },
+    "assertionId": { "type": "string", "maxLength": 34, "pattern": "^a_[0-9a-f]{32}$" },
+    "testFile": {
+      "type": "string",
+      "maxLength": 270,
+      "description": "Repository-relative test file: no leading slash or dot segment, no . or .. segment, no empty segment.",
+      "pattern": "^(?!.*//)(?!.*(?:^|/)\\.\\.?(?:/|$))[A-Za-z0-9_][A-Za-z0-9_./-]{0,254}\\.test\\.(?:ts|tsx|mjs|cjs|js)$"
+    }
+  }
+}

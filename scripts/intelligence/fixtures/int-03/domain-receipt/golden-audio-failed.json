@@ -1,0 +1,59 @@
+{
+  "schema": "sceno.intelligence.domain-receipt/v1",
+  "repository": "Scenographist/scenographist",
+  "testedSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+  "run": null,
+  "domain": "audio",
+  "check": "audio.gain-ramp",
+  "measuredAt": "2026-12-19T09:20:30.250Z",
+  "inputs": [
+    {
+      "role": "reference",
+      "path": "fixtures/audio/ramp-48k.json",
+      "size": 912,
+      "sha256": "5d8762a270645acd0283645f10bc53b59a2d8aba0f2d2b34910f9d2f5d544b7c"
+    }
+  ],
+  "oracle": {
+    "name": "analytic-ramp",
+    "version": "1",
+    "independent": true
+  },
+  "receiver": null,
+  "environment": {
+    "kind": "software",
+    "platform": "node 22",
+    "backend": "offline-audio-context",
+    "driver": null
+  },
+  "measurements": [
+    {
+      "name": "ramp.end-gain",
+      "quantity": "level",
+      "unit": "dB",
+      "expected": -6,
+      "actual": -6.02,
+      "tolerance": 0.05,
+      "outcome": "pass"
+    },
+    {
+      "name": "ramp.start-offset",
+      "quantity": "sample-offset",
+      "unit": "samples",
+      "expected": 480,
+      "actual": 482,
+      "tolerance": 1,
+      "outcome": "fail"
+    },
+    {
+      "name": "sample-rate",
+      "quantity": "frequency",
+      "unit": "Hz",
+      "expected": 48000,
+      "actual": 48000,
+      "tolerance": 0,
+      "outcome": "pass"
+    }
+  ],
+  "outcome": "failed"
+}

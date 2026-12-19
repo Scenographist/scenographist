@@ -139,6 +139,9 @@ export interface SessionUser {
   /** Stripe subscription status as last recorded by the webhook (null before any subscription). */
   subscriptionStatus: string | null;
   stripeCustomerId: string | null;
+  /** When the account was created (UTC: ISO, or SQLite datetime for older rows). Lets the client tell
+   * an account that predates a new default from a new one (#5 Guided). */
+  createdAt?: string;
 }
 
 export type AppEnv = { Bindings: Env; Variables: Variables };

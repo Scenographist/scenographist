@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { briefDestinationKnown, openBrief } from './brief-destination';
 
 // #134: the keyboard brief path must survive backing out. The New scene sheet
 // opens from ⌘/Ctrl+Enter in the Brief, not from a trigger button, so closing
@@ -9,6 +10,7 @@ for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await fixtureOwner(context, `brief-sheet-focus-${width}`);
     await page.goto('/dashboard');
+    await briefDestinationKnown(page);
     const brief = page.getByRole('textbox', { name: 'Brief' });
     const dialog = page.getByRole('dialog', { name: 'New scene' });
     const text = 'Pavilion entry hall with a plinth for a sculpture';
@@ -49,6 +51,7 @@ test('Escape during an in-flight upload, then re-entry with another project, sho
   const project = async (title: string) => (await (await context.request.post('/api/projects', { data: { title, category: 'stage-design', chatType: 'concept' } })).json()).id as string;
   const first = await project('Synthetic project A'), second = await project('Synthetic project B');
   await page.goto('/dashboard');
+  await openBrief(page);
   const region = page.getByRole('region', { name: 'Brief' });
   const brief = region.getByRole('textbox', { name: 'Brief' });
   const dialog = page.getByRole('dialog', { name: 'New scene' });

@@ -29,7 +29,13 @@ test('downloads one native ZIP matching every manifest file through the local qu
   await page.getByRole('button', { name: 'Export', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Export', exact: true });
   await dialog.getByTestId('pack-engine').click();
+  // Secondary controls sit under Options; an exclusion is named and confirmed before Export (#140).
+  await dialog.getByText('Options', { exact: true }).click();
   await dialog.getByRole('combobox', { name: 'Blockout objects', exact: true }).selectOption('omit');
+  await expect(dialog.getByTestId('export-exclusion')).toContainText('Excluded by the package options: Blockout.');
+  await expect(dialog.getByRole('button', { name: 'Export', exact: true })).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Keep excluded', exact: true }).click();
+  await dialog.getByText('Check files', { exact: true }).click();
   await expect(dialog.getByTestId('export-file-tree')).toBeVisible();
   const created = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/api/scenes/${scene.id}/exports`));
   await dialog.getByRole('button', { name: 'Export', exact: true }).click();
@@ -80,6 +86,7 @@ test('replans all pack options and mirrors the selected values in curl', async (
   await page.getByRole('button', { name: 'Export', exact: true }).click();
   let dialog = page.getByRole('dialog', { name: 'Export', exact: true });
   await dialog.getByTestId('pack-engine').click();
+  await dialog.getByText('Options', { exact: true }).click();
   await dialog.getByRole('combobox', { name: 'Blockout objects', exact: true }).selectOption('omit');
   await dialog.getByRole('combobox', { name: 'Visual-only objects', exact: true }).selectOption('omit');
   await dialog.getByRole('combobox', { name: 'Texture limit', exact: true }).selectOption('2048');
@@ -93,6 +100,7 @@ test('replans all pack options and mirrors the selected values in curl', async (
   await page.getByRole('button', { name: 'Export', exact: true }).click();
   dialog = page.getByRole('dialog', { name: 'Export', exact: true });
   await dialog.getByTestId('pack-stage').click();
+  await dialog.getByText('Options', { exact: true }).click();
   await dialog.getByRole('combobox', { name: 'Blockout objects', exact: true }).selectOption('omit');
   await dialog.getByRole('combobox', { name: 'Visual-only objects', exact: true }).selectOption('omit');
   await dialog.getByRole('combobox', { name: 'Plan scale', exact: true }).selectOption('25');
@@ -109,6 +117,7 @@ test('a ZIP of package A downloaded after the live scene moved on and B was writ
   await page.getByRole('button', { name: 'Export', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Export', exact: true });
   await dialog.getByTestId('pack-engine').click();
+  await dialog.getByText('Check files', { exact: true }).click();
   await expect(dialog.getByTestId('export-file-tree')).toBeVisible();
   const created = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/api/scenes/${scene.id}/exports`));
   await dialog.getByRole('button', { name: 'Export', exact: true }).click();
@@ -180,6 +189,7 @@ test('a pending ZIP check follows the package on screen: one download per activa
     await page.getByRole('button', { name: 'Export', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Export', exact: true });
     await dialog.getByTestId('pack-engine').click();
+    await dialog.getByText('Check files', { exact: true }).click();
     await expect(dialog.getByTestId('export-file-tree')).toBeVisible();
     const created = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/api/scenes/${scene.id}/exports`));
     await dialog.getByRole('button', { name: 'Export', exact: true }).click();

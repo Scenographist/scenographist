@@ -1,0 +1,117 @@
+# Local AI Engineering Intelligence
+
+Evidence about the repository, produced by scripts in the repository. This is
+the index for the SCENO-INT issues and the conventions they share.
+
+It adds evidence. It does not replace production CI: `scripts/ci/gate.mjs`, the
+gate table, the job names and the existing tests are unchanged.
+
+## Index
+
+| Issue | What | Code | Schema | Document |
+|---|---|---|---|---|
+| #581 SCENO-INT-01 | Inventory of checks, gate table, test coverage, migrations and claims at one revision | `scripts/intelligence/check-inventory.mjs` | `schemas/intelligence/check-inventory.schema.json` | [check-inventory.md](check-inventory.md) |
+| #582 SCENO-INT-02 | Threat model, authority matrix of the producer, collector, reviewer, local agent and owner, and signed ingestion requests | `scripts/intelligence/authority.mjs` | `schemas/intelligence/authority-matrix.schema.json`, `authority-request.schema.json`, `ingestion-public-keys.schema.json` | [threat-model.md](threat-model.md), [authority.md](authority.md) |
+| #583 SCENO-INT-03 | Closed schemas of the eight record kinds (test-events, browser-receipt, manifest, domain-receipt, repair, admission, generation, kill-switch) with semantic checks and golden and malformed fixtures | `scripts/intelligence/schemas.mjs` | `schemas/intelligence/<kind>.v1.schema.json` | [schemas.md](schemas.md) |
+| #589 SCENO-INT-09 | CAD verification receipts: STEP and native-assembly readbacks as domain receipts (units, topology, volume, dimensions, tolerance, reader revision) | `scripts/intelligence/cad-receipts.mjs` | `schemas/intelligence/domain-receipt.v1.schema.json` | [cad-receipts.md](cad-receipts.md) |
+| #590 SCENO-INT-10 | Export conformance receipts, glTF binary first: Khronos validator report and an independent container and geometry recount, bound to each file's digest | `scripts/intelligence/export-receipts.mjs` | `schemas/intelligence/domain-receipt.v1.schema.json` | [export-receipts.md](export-receipts.md) |
+| #591 SCENO-INT-11 | Spatial receipts for experience routes: route order, waypoints, distance, clearance, corridor width and below-target flag against the #496 checker's recomputation (not a safety assessment) | `scripts/intelligence/spatial-receipts.mjs` | `schemas/intelligence/domain-receipt.v1.schema.json` | [spatial-receipts.md](spatial-receipts.md) |
+| #618 SCENO-INT-38 | Geometry oracles: exact predicates, intersections, transforms, mesh manifoldness, volume and B-rep counts with analytical expected values and error bounds (a library for receipt builders and tests; no receipts of its own) | `scripts/intelligence/geometry-oracles.mjs` | none | [geometry-oracles.md](geometry-oracles.md) |
+| #598 SCENO-INT-18 | Private resource plan and cost review: separate Worker, D1 (plus a separate read-only-bound database for the owner-only public key registry), R2, queue and DLQ (14-day retention, metrics-only binding, daily status), owner alert, Access, secret names, cron, budget, kill switch and owner approvals; non-deployable example config `deployment/intelligence/wrangler.intelligence.example.toml` | `scripts/intelligence/resource-plan.mjs` | `schemas/intelligence/resource-plan.schema.json` | [resource-plan.md](resource-plan.md) |
+
+Shared modules, used by later issues:
+
+| Module | What |
+|---|---|
+| `scripts/intelligence/json-schema.mjs` | JSON Schema validator for a closed subset. Refuses a schema it cannot fully enforce. |
+| `scripts/intelligence/yaml-subset.mjs` | Reader for the YAML subset the workflow files use. Stops by name on anything else. |
+| `scripts/intelligence/authority.mjs` | `authorize`, `lintMatrix` and `verifyIngestionRequest` over `docs/intelligence/authority-matrix.json`. Every intelligence component checks its actions here. |
+| `scripts/intelligence/schemas.mjs` | `validate(kind, document, options)` for every intelligence record: closed schema plus semantic rules, named error codes. Also `canonicalJson`, `recordDigest`, `manifestDigest` and the id helpers. |
+| `scripts/intelligence/resource-plan.mjs` | `checkPlan`, `checkPlanInTree`, `checkCommittedPlan` and `readProductionSources` over `docs/intelligence/resource-plan.json`. Reads production names at check time from a fixed list of files. |
+
+## Conventions
+
+**Paths.**
+
+- Code: `scripts/intelligence/<name>.mjs`.
+- Tests: `scripts/intelligence/<name>.test.mjs`, exactly one directory level.
+  CI runs `node --test scripts/intelligence/*.test.mjs`; a test file in a
+  subdirectory is not matched, and `scripts/ci/test-discovery.test.mjs` then
+  fails because no workflow runs it.
+- Fixtures: `scripts/intelligence/fixtures/<issue>/`, for example `int-01`.
+- Schemas: `schemas/intelligence/<name>.schema.json`.
+- Documents and committed evidence: `docs/intelligence/`.
+
+**No npm packages.** The `workflow-lint` job runs these tests without `npm ci`.
+Everything under `scripts/intelligence/` imports `node:` built-ins and files of
+this repository only. Plain ESM `.mjs` with JSDoc, `node:test` and
+`node:assert/strict`, in the style of `scripts/ci/*.mjs`.
+
+**Schema ids and versions.** A schema's `$id` is
+`https://scenographist.invalid/intelligence/<name>-v<major>`. The `.invalid`
+host is reserved and resolves nowhere; the id is a name, not an address. A
+document carries its schema's id and an integer version
+(`"schema": { "id": "...", "version": 1 }`). A change that makes an older
+document invalid, or changes what a field means, takes a new major: a new `$id`
+and a new version, with the old schema file kept while documents of it exist.
+
+The intelligence records of SCENO-INT-03 (#583) carry their version in one
+string instead: `"schema": "sceno.intelligence.<kind>/v1"`, in files named
+`schemas/intelligence/<kind>.v1.schema.json` (agreed with the sessions that
+write them). [schemas.md](schemas.md) has the versioning rules.
+
+**Closed schemas.** Every object schema sets `additionalProperties: false`.
+`json-schema.mjs` enforces this and fails closed:
+
+| Error code | When |
+|---|---|
+| `UNSUPPORTED_KEYWORD` | The schema uses a keyword the validator does not implement. |
+| `OPEN_OBJECT` | An object schema lacks `additionalProperties: false`. |
+| `OPEN_ARRAY` | A schema that allows arrays has no `items`, or has `prefixItems` without `items` (an open tail). Close a tuple with `items: false`. |
+| `REF_CYCLE` | A `$ref` reaches itself through `$ref`, `oneOf` or `anyOf` without reading into the value. Recursion through `items` or `properties` is fine. |
+| `UNCONSTRAINED_SCHEMA` | A schema has none of `type`, `const`, `enum`, `$ref`, `oneOf`, `anyOf`, or is a boolean. |
+| `BAD_SCHEMA` | A keyword has a value of the wrong shape. |
+| `UNSUPPORTED_REF`, `UNRESOLVED_REF` | A `$ref` is not `#` or `#/$defs/<name>`, or names nothing. |
+| `SCHEMA_VIOLATION` | A value does not match (from `assertValid`). |
+
+Implemented keywords: `type` (a name or a list, with `integer` and `null`),
+`const`, `enum`, `properties`, `required`, `additionalProperties: false`,
+`items`, `prefixItems`, `minItems`, `maxItems`, `uniqueItems`, `pattern`,
+`minLength`, `maxLength`, `minimum`, `maximum`, `exclusiveMinimum`, `oneOf`,
+`anyOf`, `$ref`,
+`$defs`. Annotations: `$schema`, `$id`, `$comment`, `title`, `description`. To
+use another keyword, implement it in `json-schema.mjs` with tests first.
+`format` is not implemented: use `pattern`.
+
+**Deterministic output.** No clock and no randomness. A revision and any
+timestamp are inputs. JSON output has sorted keys, two-space indent and one
+trailing newline (`canonicalJson` in `json-schema.mjs`). Arrays are sorted
+unless their order carries meaning, and the schema says so where it does.
+
+**The "unknown" rule.** Anything that cannot be read from the repository tree
+is recorded as the literal status `"unknown"` with a reason. This covers GitHub
+rulesets, branch protection, required checks, organisation settings and
+billing. It is never guessed and never inferred from a document that describes
+it. A value an owner supplies is recorded as owner-supplied with its
+provenance, and is not presented as verified.
+
+**Fail closed.** An input a script cannot fully read stops the run with a
+named error code. It does not produce output with a part missing.
+
+**No secrets, no network.** Fixtures are synthetic. No tokens, customer data,
+account ids, private host names or raw CI logs. Tests make no network request.
+Nothing here deploys, provisions, buys or downloads anything.
+
+## Running the tests
+
+```
+node --test scripts/intelligence/*.test.mjs
+```
+
+No install is needed. The same command runs in the `workflow-lint` job of
+`.github/workflows/ci.yml`, after `node --test scripts/ci/*.test.mjs`.
+
+## Rollback
+
+Revert the pull request. Nothing outside the repository changes: no setting,
+no deployment, no stored data.

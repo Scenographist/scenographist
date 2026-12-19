@@ -1,0 +1,5 @@
+{
+  "claims": [
+    { "issue": 901, "issue": 902, "session": "Session A", "baseSha": "1111111111111111111111111111111111111111", "branch": "sa/first", "scope": "The issue key is given twice; JSON.parse alone would keep 902" }
+  ]
+}

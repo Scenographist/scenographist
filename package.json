@@ -30,6 +30,8 @@
     "history:record": "node --import tsx scripts/deployment/history.ts",
     "test:deployment": "node --import tsx --test scripts/deployment/*.test.ts",
     "check:deployment": "tsc -p tsconfig.deployment.json",
+    "check:intelligence": "tsc -p tsconfig.intelligence.json",
+    "test:intelligence": "node --import tsx --test scripts/intelligence/*.test.ts",
     "smoke:deployment": "node --import tsx scripts/deployment/smoke.ts"
   },
   "dependencies": {

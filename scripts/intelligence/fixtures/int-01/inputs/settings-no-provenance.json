@@ -1,0 +1,6 @@
+{
+  "branch": "main",
+  "requiredChecks": [
+    { "check": "ci-gate", "required": true, "mechanism": "ruleset" }
+  ]
+}

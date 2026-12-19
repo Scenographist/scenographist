@@ -239,7 +239,7 @@ test('a spoken pass must contain the name and state; empty, different or missing
   assert.match(errorsOf(at('field-object-screen', { heard: 'Screen, button', match: 'equivalent' }), /field-object-screen/)[0], /does not contain "generating" and "42"/);
   assert.match(errorsOf(at('field-object-plinth', { heard: 'button', match: 'exact' }), /field-object-plinth/)[0], /"Plinth" and "failed"/);
   // The reader's own words for the same name and state are a pass.
-  for (const [id, heard] of [['field-object-screen', 'Screen, generating 42 percent, button'], ['field-object-plinth', 'Plinth failed, button, double-tap to activate'], ['files-filter-cad', '3D and CAD, tab, selected, 4 of 4'], ['field-action-comment', 'Comment, shift J, dimmed, button']])
+  for (const [id, heard] of [['field-object-screen', 'Screen, generating 42 percent, button'], ['field-object-plinth', 'Plinth failed, button, double-tap to activate'], ['files-filter-cad', '3D and CAD, radio button, checked, 4 of 4'], ['field-action-note', 'Note, N, dimmed, button']])
     assert.deepEqual(validate(at(id, { heard, match: 'equivalent' })).errors, [], heard);
   assert.equal(errorsOf(at('field-action-more', { heard: 'More, button', match: 'different' }), /needs its issue link/).length, 1);
   assert.equal(errorsOf(at('field-action-more', { heard: '', match: 'missing' }), /needs its issue link/).length, 1);

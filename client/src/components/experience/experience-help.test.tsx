@@ -62,6 +62,26 @@ it('says why Draw zone is not reachable before a preset exists, and keeps focus 
   expect(document.activeElement).toBe(show);
 });
 
+it('waits for a busy planning write and then focuses the control, unless focus moved meanwhile', async () => {
+  const plan = newExperience({ bounds: { width: 20, depth: 20, height: 8 } }, 'experiential');
+  const Panel = ({ busy }: { busy: boolean }) => <div aria-busy={busy}><button type="button" disabled={busy}>Draw zone</button></div>;
+  const { rerender } = render(<><Panel busy /><ExperienceHelp plan={plan} canEdit /></>);
+  const show = () => within(screen.getByRole('group', { name: 'Next step' })).getByRole('button', { name: 'Show control for Place your first zone' });
+  show().focus(); fireEvent.click(show());
+  expect(within(help()).getByRole('status').textContent).toBe('Saving the plan. Focus moves to “Draw zone” when it is ready.');
+  expect(document.activeElement).toBe(show());
+  rerender(<><Panel busy={false} /><ExperienceHelp plan={plan} canEdit /></>);
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Draw zone' })));
+  expect(within(help()).queryByRole('status')).toBeNull();
+
+  rerender(<><Panel busy /><ExperienceHelp plan={plan} canEdit /></>);
+  show().focus(); fireEvent.click(show());
+  screen.getByRole('searchbox', { name: 'Search Experience help' }).focus();
+  rerender(<><Panel busy={false} /><ExperienceHelp plan={plan} canEdit /></>);
+  await waitFor(() => expect(within(help()).queryByRole('status')).toBeNull());
+  expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Search Experience help' }));
+});
+
 it('moves the next step on as the plan fills, without collapsing help', () => {
   const { rerender } = render(<ExperienceHelp plan={newExperience({ bounds: { width: 20, depth: 20, height: 8 } }, 'experiential')} canEdit />);
   expect(help().open).toBe(true);

@@ -1,0 +1,5 @@
+{
+  "claims": [
+    { "issue": 901, "session": "Session A", "baseSha": "1111111", "branch": "sa/first", "scope": "Short base", "token": "not-allowed" }
+  ]
+}

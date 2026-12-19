@@ -117,6 +117,14 @@ describe("sessions", () => {
     expect(((await res.json()) as { email: string }).email).toBe("alice@example.com");
   });
 
+  it("says when the account was created, so Studio can keep an older account's Advanced default", async () => {
+    const alice = await registerUser("alice@example.com");
+    const body = (await (await requestAs(alice, "/api/auth/user")).json()) as { createdAt?: string };
+    expect(Number.isFinite(Date.parse(body.createdAt!))).toBe(true);
+    const row = await env.DB.prepare("SELECT created_at FROM users WHERE email = ?").bind("alice@example.com").first<{ created_at: string }>();
+    expect(body.createdAt).toBe(row!.created_at);
+  });
+
   it("returns 401 with no cookie", async () => {
     const res = await request("/api/auth/user");
     expect(res.status).toBe(401);

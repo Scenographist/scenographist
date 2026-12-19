@@ -115,11 +115,11 @@ export function StopComment({
         placeholder="What should change at this stop?"
         disabled={working}
       />
-      {(working || (failed && held)) && (
-        <p role="status" className="text-xs font-mono text-muted-foreground">
-          {working ? `Posting to ${targetName}` : `Not posted · Retry posts to ${targetName}`}
-        </p>
-      )}
+      {/* Always mounted, empty when idle: WebKit can skip the first text of a live region
+          that was just inserted, so "Posting to…" must arrive as an update (#147 R4). */}
+      <p role="status" className="text-xs font-mono text-muted-foreground empty:!mt-0">
+        {working ? `Posting to ${targetName}` : failed && held ? `Not posted · Retry posts to ${targetName}` : ""}
+      </p>
       <Button size="sm" variant="outline" disabled={disabled || working || !body.trim()}>
         {working ? "Posting…" : failed ? "Retry" : "Comment on stop"}
       </Button>

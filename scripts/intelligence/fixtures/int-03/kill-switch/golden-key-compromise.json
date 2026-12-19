@@ -1,0 +1,10 @@
+{
+  "schema": "sceno.intelligence.kill-switch/v1",
+  "action": "engage",
+  "reasonCode": "suspected-key-compromise",
+  "requestedAt": "2028-02-29T23:59:59.250Z",
+  "requester": {
+    "role": "reviewer",
+    "principal": "reviewer-k2"
+  }
+}

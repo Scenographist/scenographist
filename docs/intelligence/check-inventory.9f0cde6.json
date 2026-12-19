@@ -1,0 +1,3548 @@
+{
+  "actions": [
+    {
+      "action": "actions/checkout",
+      "kind": "repository",
+      "pin": "sha",
+      "ref": "3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "references": 25,
+      "tag": "v7.0.1",
+      "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "workflows": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/dependency-review.yml",
+        ".github/workflows/design-acceptance.yml",
+        ".github/workflows/draw-input.yml",
+        ".github/workflows/experience-geometry.yml",
+        ".github/workflows/experience-studio.yml",
+        ".github/workflows/receiver-compatibility.yml",
+        ".github/workflows/review-walkthrough.yml"
+      ]
+    },
+    {
+      "action": "actions/dependency-review-action",
+      "kind": "repository",
+      "pin": "sha",
+      "ref": "bbc44d14a204704ccc493733616cd1e93a0321ec",
+      "references": 1,
+      "tag": "v5.0.1",
+      "uses": "actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec",
+      "workflows": [
+        ".github/workflows/dependency-review.yml"
+      ]
+    },
+    {
+      "action": "actions/download-artifact",
+      "kind": "repository",
+      "pin": "sha",
+      "ref": "9000827ccba6bdab643e8b6fd33ac0654aef8333",
+      "references": 2,
+      "tag": "v8.0.2",
+      "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+      "workflows": [
+        ".github/workflows/ci.yml"
+      ]
+    },
+    {
+      "action": "actions/setup-node",
+      "kind": "repository",
+      "pin": "sha",
+      "ref": "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+      "references": 18,
+      "tag": "v7.2.0",
+      "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+      "workflows": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/design-acceptance.yml",
+        ".github/workflows/draw-input.yml",
+        ".github/workflows/experience-geometry.yml",
+        ".github/workflows/experience-studio.yml",
+        ".github/workflows/receiver-compatibility.yml",
+        ".github/workflows/review-walkthrough.yml"
+      ]
+    },
+    {
+      "action": "actions/setup-python",
+      "kind": "repository",
+      "pin": "sha",
+      "ref": "6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+      "references": 9,
+      "tag": "v7.1.0",
+      "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+      "workflows": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/experience-geometry.yml",
+        ".github/workflows/receiver-compatibility.yml"
+      ]
+    },
+    {
+      "action": "actions/upload-artifact",
+      "kind": "repository",
+      "pin": "sha",
+      "ref": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+      "references": 10,
+      "tag": "v7.0.2",
+      "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+      "workflows": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/draw-input.yml",
+        ".github/workflows/experience-geometry.yml",
+        ".github/workflows/experience-studio.yml",
+        ".github/workflows/review-walkthrough.yml"
+      ]
+    },
+    {
+      "action": "docker/setup-buildx-action",
+      "kind": "repository",
+      "pin": "sha",
+      "ref": "f87e5991a6d7451dcb8d9637bfbc97413f497069",
+      "references": 1,
+      "tag": "v4.4.1",
+      "uses": "docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069",
+      "workflows": [
+        ".github/workflows/ci.yml"
+      ]
+    }
+  ],
+  "claims": {
+    "items": [
+      {
+        "baseSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+        "branch": "s01/int-01-check-inventory",
+        "issue": 581,
+        "scope": "SCENO-INT-01 Inventory pinned checks and rulesets",
+        "session": "Session 01"
+      },
+      {
+        "baseSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+        "branch": "s01/int-02-threat-authority",
+        "issue": 582,
+        "scope": "SCENO-INT-02 Threat model and authority matrix",
+        "session": "Session 01"
+      },
+      {
+        "baseSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+        "branch": "s01/int-03-closed-schemas",
+        "issue": 583,
+        "scope": "SCENO-INT-03 Closed schemas and semantic fixtures",
+        "session": "Session 01"
+      },
+      {
+        "baseSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+        "branch": "s01/int-18-resource-plan",
+        "issue": 598,
+        "scope": "SCENO-INT-18 Private resource plan and cost review",
+        "session": "Session 01"
+      }
+    ],
+    "reason": null,
+    "sha256": "1d268c67d29d68d2214c94702633f7b986c2894070030bdef5a8213ce59832f8",
+    "source": "input-file"
+  },
+  "findings": [],
+  "gate": {
+    "inputDigest": "dff96501c8563b4d329fea3f3088e1a61c7247045115196ee91cbc51c248f10d",
+    "job": "ci-gate",
+    "jobPresent": true,
+    "jobsNotInTable": [],
+    "needs": [
+      "cad-readback",
+      "changes",
+      "deployment-preflight",
+      "device-software",
+      "export-parsers",
+      "mvr-interop",
+      "npm-audit",
+      "publication-readback",
+      "receiving-blender",
+      "receiving-blender-artifact",
+      "sam3d-container-check",
+      "sam3d-cpu",
+      "studio-e2e",
+      "studio-e2e-shard",
+      "validate",
+      "workflow-lint"
+    ],
+    "needsNotInTable": [],
+    "table": {
+      "always": [
+        "changes",
+        "npm-audit",
+        "studio-e2e",
+        "workflow-lint"
+      ],
+      "path": "scripts/ci/gate.mjs",
+      "routed": [
+        "cad-readback",
+        "deployment-preflight",
+        "device-software",
+        "export-parsers",
+        "mvr-interop",
+        "publication-readback",
+        "receiving-blender",
+        "receiving-blender-artifact",
+        "sam3d-container-check",
+        "sam3d-cpu",
+        "studio-e2e-shard",
+        "validate"
+      ],
+      "sha256": "90db31dbe0d981941cb9ad0f944dbe25763664020a75bbf051986b5fbd0fb800",
+      "source": "import"
+    },
+    "tableJobsNotNeeded": [],
+    "tableJobsWithoutJob": [],
+    "workflow": ".github/workflows/ci.yml",
+    "workflowPresent": true
+  },
+  "generatedAt": null,
+  "migrations": {
+    "d1": {
+      "count": 30,
+      "directories": [
+        "migrations"
+      ],
+      "files": [
+        {
+          "bytes": 7378,
+          "name": "0001_initial_schema.sql",
+          "path": "migrations/0001_initial_schema.sql",
+          "sha256": "7956aae80e50cdb5f9585b47c526a68c7d1b5859962bedd404ace044dbe6af66"
+        },
+        {
+          "bytes": 834,
+          "name": "0002_scenes.sql",
+          "path": "migrations/0002_scenes.sql",
+          "sha256": "401998c515f1a982436ea8c0c905bc8d52c00113ddd708aeccfb86aed03b8f98"
+        },
+        {
+          "bytes": 780,
+          "name": "0003_breakdowns.sql",
+          "path": "migrations/0003_breakdowns.sql",
+          "sha256": "398fe2911ae9f7f669861183ccd86d8ee9e8e590a2ecf76072f1b1cdaeaf9e67"
+        },
+        {
+          "bytes": 2628,
+          "name": "0004_generation_jobs_objects.sql",
+          "path": "migrations/0004_generation_jobs_objects.sql",
+          "sha256": "9c89e6f260ff059cb9da662afd456b42b788272d5eed8e82e90f36182f4cabe3"
+        },
+        {
+          "bytes": 326,
+          "name": "0004_scene_stage.sql",
+          "path": "migrations/0004_scene_stage.sql",
+          "sha256": "e60570badb702e249434525daf8aa8fcc47484f2a2744ec3da2c981fef9eb007"
+        },
+        {
+          "bytes": 847,
+          "name": "0005_takes.sql",
+          "path": "migrations/0005_takes.sql",
+          "sha256": "7842325a17caefe603f45618662f17a75a386062c9c465c45b7a15e94add43d4"
+        },
+        {
+          "bytes": 737,
+          "name": "0006_scene_commands.sql",
+          "path": "migrations/0006_scene_commands.sql",
+          "sha256": "91749691ff87aa85136eb5c9e1486297a629956dd91ea791a5394eceb83dfaff"
+        },
+        {
+          "bytes": 3322,
+          "name": "0007_review.sql",
+          "path": "migrations/0007_review.sql",
+          "sha256": "37570fd79cc7b5f750fd7248d73065ae58c8c6bd5215d17224127f70d6be4b87"
+        },
+        {
+          "bytes": 1585,
+          "name": "0008_exports.sql",
+          "path": "migrations/0008_exports.sql",
+          "sha256": "afda7ccca27e84d6efa4159fd787c971ee3f8104580960ead6e2687688169687"
+        },
+        {
+          "bytes": 2756,
+          "name": "0009_mcp.sql",
+          "path": "migrations/0009_mcp.sql",
+          "sha256": "6b0cf78f997cb9443786e5cfad17a90ef75f3aee4769e6367ff1ff1ab2d11193"
+        },
+        {
+          "bytes": 1629,
+          "name": "0010_build_sheet.sql",
+          "path": "migrations/0010_build_sheet.sql",
+          "sha256": "cebd81955f1d7872029edeb2cba7a2c85c63daf08161596edbbce0d2e60d9a10"
+        },
+        {
+          "bytes": 472,
+          "name": "0011_segmentation_idempotency.sql",
+          "path": "migrations/0011_segmentation_idempotency.sql",
+          "sha256": "c790d97c415fe0131dba75a36fe8700b9b1308db2b6bdaf93d403b476fb33035"
+        },
+        {
+          "bytes": 292,
+          "name": "0012_job_retry_idempotency.sql",
+          "path": "migrations/0012_job_retry_idempotency.sql",
+          "sha256": "a8eae8738d62f89db50f1bc44b6d9a47469a5d7dbb59de477d9c56c5ee2ee64a"
+        },
+        {
+          "bytes": 8049,
+          "name": "0013_admin.sql",
+          "path": "migrations/0013_admin.sql",
+          "sha256": "30f0bb86989cb9e7af3fa44d170ad44bbb045c345a94022d5f733f8aa5fff03d"
+        },
+        {
+          "bytes": 3540,
+          "name": "0014_job_cancel_statuses.sql",
+          "path": "migrations/0014_job_cancel_statuses.sql",
+          "sha256": "12874248d1207fbe819968b5e3e7e6620a088f43e87ffec4f583e6e20e52ce3c"
+        },
+        {
+          "bytes": 292,
+          "name": "0015_export_cancel.sql",
+          "path": "migrations/0015_export_cancel.sql",
+          "sha256": "77a548b08f427c038f6bf5b1769023f2c4f36ae641457624d37addf03b2683c0"
+        },
+        {
+          "bytes": 3006,
+          "name": "0016_telemetry_control.sql",
+          "path": "migrations/0016_telemetry_control.sql",
+          "sha256": "3a333e0b21ddecf0043e6c9b4fca95b484220f42a7c274092e83e68ad83a5c8b"
+        },
+        {
+          "bytes": 566,
+          "name": "0017_api_token_scopes.sql",
+          "path": "migrations/0017_api_token_scopes.sql",
+          "sha256": "5b67f0022f4de6a1d9459b4fe62b642921f2ca2a5bf2d406255bec093f77f829"
+        },
+        {
+          "bytes": 814,
+          "name": "0018_stripe_event_ledger.sql",
+          "path": "migrations/0018_stripe_event_ledger.sql",
+          "sha256": "861edf69ac0a24945ecebdd675b925258d874da4191574ab6c408254f907199f"
+        },
+        {
+          "bytes": 2590,
+          "name": "0019_mcp_oauth.sql",
+          "path": "migrations/0019_mcp_oauth.sql",
+          "sha256": "589bcf923fb241846966f68823ed8eaa1d37db4cd6abd12c55b4647316d08b9e"
+        },
+        {
+          "bytes": 254,
+          "name": "0020_review_comment_stops.sql",
+          "path": "migrations/0020_review_comment_stops.sql",
+          "sha256": "dfe10660c0b278b784f9e67b3582998f0b82039a327b4f6cd0c7e5e000ea0fdc"
+        },
+        {
+          "bytes": 583,
+          "name": "0021_review_comment_operations.sql",
+          "path": "migrations/0021_review_comment_operations.sql",
+          "sha256": "5e4edc4659c6b8f70dc63c5303349cd8d1acea588a593c7f5dba25cd78ad17c1"
+        },
+        {
+          "bytes": 1025,
+          "name": "0022_take_publications.sql",
+          "path": "migrations/0022_take_publications.sql",
+          "sha256": "9dd71df59b4700514c3a5fe47137f3a7764d0db838294ce242d07e592cec2b0f"
+        },
+        {
+          "bytes": 263,
+          "name": "0023_breakdown_proposal.sql",
+          "path": "migrations/0023_breakdown_proposal.sql",
+          "sha256": "e1a039c25379caf7fdcdae9b82b3040dc748d665767c2efc1caa3584576a61eb"
+        },
+        {
+          "bytes": 1196,
+          "name": "0024_stripe_pending_events.sql",
+          "path": "migrations/0024_stripe_pending_events.sql",
+          "sha256": "5adab2d50c56388ec20424732d3a733946107565cf2f4cd26c1e2761cffe3182"
+        },
+        {
+          "bytes": 2312,
+          "name": "0025_export_dispatch.sql",
+          "path": "migrations/0025_export_dispatch.sql",
+          "sha256": "df93c80ea43c971f4c4f303b56738c328f54c5e7666afb078e11d6223cbbbb3b"
+        },
+        {
+          "bytes": 1935,
+          "name": "0026_export_take_source_cleanup.sql",
+          "path": "migrations/0026_export_take_source_cleanup.sql",
+          "sha256": "d602a2a6e355ee9912932e378b2ad7bdcbf117113696fa804fc813f80eff68c1"
+        },
+        {
+          "bytes": 517,
+          "name": "0027_scene_creations.sql",
+          "path": "migrations/0027_scene_creations.sql",
+          "sha256": "5052a3dcaf43676a0e6a89a1088806bd6a47294b30e847edb4e1e26f3444491d"
+        },
+        {
+          "bytes": 370,
+          "name": "0028_manual_breakdown_replay.sql",
+          "path": "migrations/0028_manual_breakdown_replay.sql",
+          "sha256": "9aa1d5fb6bad000bae6a8b5c55069d7facb371198a2f2e35ef303daa422b4a97"
+        },
+        {
+          "bytes": 1212,
+          "name": "0029_workspace_credit_reservations.sql",
+          "path": "migrations/0029_workspace_credit_reservations.sql",
+          "sha256": "1b1bb7bb9aae43b035d3530bab678e8ec6091795c8003cbf1ca866174538776b"
+        }
+      ]
+    },
+    "durableObjects": [
+      {
+        "classes": [
+          {
+            "kind": "new_sqlite_classes",
+            "names": [
+              "GenerationJob"
+            ]
+          }
+        ],
+        "environment": "default",
+        "order": 1,
+        "tag": "v1"
+      },
+      {
+        "classes": [
+          {
+            "kind": "new_sqlite_classes",
+            "names": [
+              "SceneGraph"
+            ]
+          }
+        ],
+        "environment": "default",
+        "order": 2,
+        "tag": "v2"
+      }
+    ],
+    "inputDigest": "e4e5a44c2ea1f0f56373f8f243304c2621f8a4510a2bd4210bd9195397804098",
+    "wrangler": {
+      "path": "wrangler.toml",
+      "present": true,
+      "sha256": "dd18398c5998f04ee159e5112c26cd1c07b6a1f8850a18bb26883aedb8398873"
+    }
+  },
+  "requiredChecks": {
+    "candidates": [
+      {
+        "check": "ci-gate",
+        "enforcement": {
+          "reason": "Rulesets, branch protection and required checks are repository settings. They are not in the repository tree and no --settings export was given.",
+          "status": "unknown"
+        },
+        "jobs": [
+          {
+            "events": [
+              "pull_request",
+              "push"
+            ],
+            "job": "ci-gate",
+            "matrix": false,
+            "reportedName": "ci-gate",
+            "workflow": ".github/workflows/ci.yml",
+            "workflowPathFiltered": false
+          }
+        ],
+        "present": true,
+        "proposedBy": 457
+      },
+      {
+        "check": "design-coverage",
+        "enforcement": {
+          "reason": "Rulesets, branch protection and required checks are repository settings. They are not in the repository tree and no --settings export was given.",
+          "status": "unknown"
+        },
+        "jobs": [
+          {
+            "events": [
+              "pull_request",
+              "push"
+            ],
+            "job": "design-coverage",
+            "matrix": false,
+            "reportedName": "design-coverage",
+            "workflow": ".github/workflows/design-acceptance.yml",
+            "workflowPathFiltered": false
+          }
+        ],
+        "present": true,
+        "proposedBy": 457
+      },
+      {
+        "check": "experience-geometry",
+        "enforcement": {
+          "reason": "Rulesets, branch protection and required checks are repository settings. They are not in the repository tree and no --settings export was given.",
+          "status": "unknown"
+        },
+        "jobs": [
+          {
+            "events": [
+              "pull_request",
+              "push"
+            ],
+            "job": "experience-geometry",
+            "matrix": false,
+            "reportedName": "experience-geometry",
+            "workflow": ".github/workflows/experience-geometry.yml",
+            "workflowPathFiltered": false
+          }
+        ],
+        "present": true,
+        "proposedBy": 457
+      }
+    ],
+    "inputDigest": "9483998f7dbbc2ff30f1046886642ed160ab591fa66f6d15d51b287cd8542b44",
+    "settings": {
+      "reason": "Rulesets, branch protection and required checks are repository settings. They are not in the repository tree and no --settings export was given.",
+      "status": "unknown"
+    }
+  },
+  "revision": {
+    "binding": "git-objects",
+    "sha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce"
+  },
+  "schema": {
+    "id": "https://scenographist.invalid/intelligence/check-inventory-v1",
+    "version": 1
+  },
+  "tests": {
+    "files": [
+      {
+        "declaredGap": false,
+        "path": "client/src/components/admin/read-only.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/app-chrome.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/app-clock.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/billing/plan-checkout.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/build-sheet/build-sheet.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/connect/directory.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/dashboard/needs-you.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/design-system.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/draw/draw-control-names.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/experience/av-inspector.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/experience/experience-help-content.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/experience/experience-help.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/experience/experience-tools.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/experience/journey-selection.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/experience/journey-workspace.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/experience/plan-first-dock.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/export/export-dialog.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/export/live-link-tab.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/export/package-readiness.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/lens/arch-lens.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/lens/catalogue-preview.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/lens/film-lens.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/lens/games-lens.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/lens/lens.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/lens/lod-task.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/lens/stage-lens.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/live-link/api-tokens-panel.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/new-scene/assistance-availability.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/new-scene/new-scene-recorded.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/new-scene/new-scene.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/receiving-help/receiving-help.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/rehearsal/rehearsal-dock.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/rehearsal/rehearsal-panel.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/rehearsal/review-link-boundary.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/review/comparison.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/review/journey-view.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/review/review.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/review/share-sheet.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/review/stop-comment.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/review/submission-key.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/studio/command-rail.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/studio/console.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/studio/dress.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/studio/from-image-sam3d.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/studio/from-image-unavailable.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/studio/glb-response.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/studio/glb-validation.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/studio/hierarchy.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/studio/model-cache.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/studio/opening-fields.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/studio/owned-model.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/studio/part-mesh.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/studio/parts-materials.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/studio/split-parts.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/studio/studio-keymap.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/studio/studio-states.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/studio/studio.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/studio/units.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/studio/world-inspector.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/studio/world-renderer.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/studio/world-status.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/takes/publish-take.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/takes/takes-panel.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/tasks/sprint-board-status.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/tasks/task-move-menu.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/theme-provider.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/ui/toaster.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/xr/ar-calibration-panel.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/components/xr/vr-entry.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/hooks/use-scene.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/lib/brief-draft-client.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/lib/drive-draft.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/lib/free-breakdown.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/lib/free-scene-recovery.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/lib/geometry-measure.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/lib/lod-core.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/lib/lod-optimize.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/lib/native-analytic-cad.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/lib/native-cad-glb.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/lib/native-cell-loader.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/lib/native-composition.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/lib/native-geometry.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/lib/native-planar-cad.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/lib/plan-checkout.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/lib/project-file-upload.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/lib/receiving-help.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/lib/rotation.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/lib/scene-history.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/lib/shortcuts.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/lib/xr-take.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/pages/admin.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/pages/dashboard.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/pages/files.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/pages/landing.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/pages/queue-dashboard.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/pages/render-queue.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/pages/settings.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/pages/voice.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/test/experience-computation.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/test/sound-effects/effects.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/test/sound-effects/rehearsal.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/test/sound/evidence.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/test/sound/exchange.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/test/sound/monitor.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/test/sound/placement-listener.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/test/sound/stems.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/test/sound/take-clock.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/test/sound/take-sound.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/test/sound/timing.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "client/src/test/sound/two-room.test.tsx",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "gpu/sam3d/test_deployment.py",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "gpu/sam3d/test_handler.py",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "gpu/sam3d/test_install.py",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "gpu/sam3d/test_pose.py",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "gpu/sam3d/test_readiness_edges.py",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "gpu/sam3d/test_runtime_edges.py",
+        "runByCi": true
+      },
+      {
+        "declaredGap": true,
+        "path": "native/agent/agent.test.ts",
+        "runByCi": false
+      },
+      {
+        "declaredGap": false,
+        "path": "native/cloud/cloud.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": true,
+        "path": "native/render/backend-compare.test.ts",
+        "runByCi": false
+      },
+      {
+        "declaredGap": true,
+        "path": "native/render/shot-agent.test.ts",
+        "runByCi": false
+      },
+      {
+        "declaredGap": true,
+        "path": "native/render/shot-delivery.test.ts",
+        "runByCi": false
+      },
+      {
+        "declaredGap": true,
+        "path": "native/render/shot.test.ts",
+        "runByCi": false
+      },
+      {
+        "declaredGap": true,
+        "path": "native/render/still-agent.test.ts",
+        "runByCi": false
+      },
+      {
+        "declaredGap": true,
+        "path": "native/render/still.test.ts",
+        "runByCi": false
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/ci/action-pins.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/ci/artifact-check.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/ci/build-size.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/ci/changes.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/ci/device-lanes.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/ci/e2e-reconcile.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/ci/gate.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/ci/npm-audit.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/ci/script-lint.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/ci/shards.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/ci/test-discovery.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/deployment/history.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/deployment/local.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/deployment/preflight.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/deployment/release-probe.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/deployment/smoke.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/design-acceptance/summary.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/design-acceptance/validate.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/device/collector.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/device/evidence.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/device/release-gate.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/drills/local-worker.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/drills/restore-local.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/drills/restore-preflight-cli.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/drills/restore-preflight.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/e2e-diagnostics.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/e2e-registration-pacing.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/e2e-selection.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/e2e-shards.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/receiving/test_check_blender.py",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/receiving/test_stored_drop.py",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/review-walkthrough-lane.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/security-smoke.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/study/score.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/test_experience_checkers.py",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "scripts/test_experience_geometry_summary.py",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/admin-safeguards.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/admin.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/arch-opening-fit.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/arch-sheets-takes.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/audit-regressions.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/auth.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/av-evidence-identity.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/av-inspector-integration.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/av-inspector.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/av-scene.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/billing-atomic.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/billing-order.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/billing.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/blockout.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/breakdown-binding.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/breakdown-compatibility.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/breakdown-confirm-integrity.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/breakdown-designer-readback.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/breakdown-dimensions.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/breakdown-evaluation.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/breakdown-model-list.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/breakdown-model.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/breakdown-oracle.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/breakdown-preview-recipe.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/breakdown-proposal-persistence.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/breakdown-proposal.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/breakdown-references.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/breakdown-runs.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/breakdown-stale-draft.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/breakdown-units.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/breakdown.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/brief-draft-lifecycle.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/brief-drafts.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/buildsheet.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/cad-parts.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/capabilities.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/catalogue-integrations.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/commands.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/connect-contract.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/corpus-conformance.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/corpus-evaluation.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/corpus-examples.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/dashboard.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/deployment-smoke.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/dress.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/drive-draft-integration.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/drive-import.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/duplicate-delivery.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/engine-collision-names.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/experience-closure.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/experience-computation.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/experience-domains.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/experience-installer-rooms.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/experience-namesake-route.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/experience-packs.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/experience-power-av.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/experience-power-point.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/experience-presets.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/experience-visibility.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/export-defaults.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/export-lifecycle.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/export-readiness.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/export-recovery.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/export-stored-bytes.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/export-take-identity.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/exports.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/free-breakdown.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/generation.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/glb-parts-validation.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/google-signin-scope.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/ifc-geometry.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/image-layout.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/infrastructure-cost.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/installer-review-trace.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/isolation.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/job-cancel.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/jobs.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/lens-arch.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/lens-film.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/lens-games.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/lens-stage.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/material-export.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/material-integrations.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/materials.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/mcp-oauth.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/mcp.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/mvr.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/native-cad-kernel.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/native-cells-manifest.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/native-starter.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/native-step.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/package-link-continuity.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/package-reopen-retry.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/parts-split.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/playback-authoring.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/playback-continuity.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/playback-engine.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/playback-q1-trace.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/playback-replay.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/playback-review-pin.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/playback-save.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/playback-score.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/playback-score48.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/project-files.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/provider-assets.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/provider-enqueue.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/provider-http.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/provider-resilience.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/providers.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/q1-acceptance.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/q1-fixture.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/rate-catalog.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/rate-continuity.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/rate-settlement.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/rateLimit.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/readiness-readback.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/reconstruction-fit.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/reconstruction-integration.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/recovery-consistency.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/recovery-drills.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/review-comment-operations.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/review-stop-sheet.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/review-stops.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/review.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/roadmap-workflow.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/sam3d.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/scene-creation.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/scene-recovery.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/scenes-spike.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/scenes.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/segmented-materials.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/spatial-alternatives.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/spatial-heldout.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/speckle-durability.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/speckle-exchange.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/speckle-import.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/splat-validation.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/stand-drawing-geometry.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/take-publication-retry.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/take-publication.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/take-publish.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/takes.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/telemetry-controls.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/telemetry.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/units-exports.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/units.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/validation-budget.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/workspace-credits.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/world-export-placement.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/world-lifecycle.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/world-placement.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/worlds.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/xr-ar-flow.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/xr-ar.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/xr-controls.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "worker/test/xr-vr.test.ts",
+        "runByCi": true
+      }
+    ],
+    "gap": {
+      "declared": [
+        "native/agent/agent.test.ts",
+        "native/render/backend-compare.test.ts",
+        "native/render/shot-agent.test.ts",
+        "native/render/shot-delivery.test.ts",
+        "native/render/shot.test.ts",
+        "native/render/still-agent.test.ts",
+        "native/render/still.test.ts"
+      ],
+      "path": "scripts/ci/test-discovery.mjs",
+      "source": "import"
+    },
+    "inputDigest": "adecb11811586a8019291b10ce805ca0575dd0db235cc83e584c960cefd5ec17",
+    "notRun": [
+      "native/agent/agent.test.ts",
+      "native/render/backend-compare.test.ts",
+      "native/render/shot-agent.test.ts",
+      "native/render/shot-delivery.test.ts",
+      "native/render/shot.test.ts",
+      "native/render/still-agent.test.ts",
+      "native/render/still.test.ts"
+    ],
+    "run": 309,
+    "staleGap": [],
+    "total": 316,
+    "undeclaredNotRun": []
+  },
+  "workflows": [
+    {
+      "jobs": [
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+            }
+          ],
+          "id": "cad-readback",
+          "if": "needs.changes.outputs.full == 'true'",
+          "matrix": false,
+          "name": null,
+          "needs": [
+            "changes"
+          ],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": true,
+            "gateClass": "routed",
+            "routed": true,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 9,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 13,
+          "timeoutMinutes": 10
+        },
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            }
+          ],
+          "id": "changes",
+          "if": null,
+          "matrix": false,
+          "name": null,
+          "needs": [],
+          "otherKeys": [
+            "outputs"
+          ],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": false,
+            "gateClass": "always",
+            "routed": false,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 1,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 2,
+          "timeoutMinutes": 5
+        },
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            }
+          ],
+          "id": "ci-gate",
+          "if": "always()",
+          "matrix": false,
+          "name": null,
+          "needs": [
+            "cad-readback",
+            "changes",
+            "deployment-preflight",
+            "device-software",
+            "export-parsers",
+            "mvr-interop",
+            "npm-audit",
+            "publication-readback",
+            "receiving-blender",
+            "receiving-blender-artifact",
+            "sam3d-container-check",
+            "sam3d-cpu",
+            "studio-e2e",
+            "studio-e2e-shard",
+            "validate",
+            "workflow-lint"
+          ],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": true,
+            "gateClass": "gate",
+            "routed": false,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 1,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 2,
+          "timeoutMinutes": 5
+        },
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+            }
+          ],
+          "id": "deployment-preflight",
+          "if": "needs.changes.outputs.full == 'true'",
+          "matrix": false,
+          "name": null,
+          "needs": [
+            "changes"
+          ],
+          "otherKeys": [
+            "env"
+          ],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": true,
+            "gateClass": "routed",
+            "routed": true,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 13,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 15,
+          "timeoutMinutes": 20
+        },
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+            }
+          ],
+          "id": "device-software",
+          "if": "needs.changes.outputs.full == 'true'",
+          "matrix": false,
+          "name": null,
+          "needs": [
+            "changes"
+          ],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": true,
+            "gateClass": "routed",
+            "routed": true,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 5,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 7,
+          "timeoutMinutes": 50
+        },
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+            }
+          ],
+          "id": "export-parsers",
+          "if": "needs.changes.outputs.full == 'true'",
+          "matrix": false,
+          "name": null,
+          "needs": [
+            "changes"
+          ],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": true,
+            "gateClass": "routed",
+            "routed": true,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 6,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 10,
+          "timeoutMinutes": 10
+        },
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+            }
+          ],
+          "id": "mvr-interop",
+          "if": "needs.changes.outputs.full == 'true'",
+          "matrix": false,
+          "name": null,
+          "needs": [
+            "changes"
+          ],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": true,
+            "gateClass": "routed",
+            "routed": true,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 4,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 7,
+          "timeoutMinutes": 5
+        },
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+            }
+          ],
+          "id": "npm-audit",
+          "if": null,
+          "matrix": false,
+          "name": null,
+          "needs": [],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": false,
+            "gateClass": "always",
+            "routed": false,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 1,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 3,
+          "timeoutMinutes": 5
+        },
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+            }
+          ],
+          "id": "publication-readback",
+          "if": "needs.changes.outputs.full == 'true'",
+          "matrix": false,
+          "name": null,
+          "needs": [
+            "changes"
+          ],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": true,
+            "gateClass": "routed",
+            "routed": true,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 5,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 9,
+          "timeoutMinutes": 15
+        },
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+            }
+          ],
+          "id": "receiving-blender",
+          "if": "needs.changes.outputs.full == 'true'",
+          "matrix": false,
+          "name": null,
+          "needs": [
+            "changes"
+          ],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": true,
+            "gateClass": "routed",
+            "routed": true,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 11,
+          "runsOn": [
+            "ubuntu-24.04"
+          ],
+          "steps": 15,
+          "timeoutMinutes": 15
+        },
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
+            }
+          ],
+          "id": "receiving-blender-artifact",
+          "if": "always() && needs.receiving-blender.result != 'skipped'",
+          "matrix": false,
+          "name": null,
+          "needs": [
+            "receiving-blender"
+          ],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": true,
+            "gateClass": "routed",
+            "routed": false,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 1,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 3,
+          "timeoutMinutes": 5
+        },
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069"
+            }
+          ],
+          "id": "sam3d-container-check",
+          "if": "needs.changes.outputs.full == 'true'",
+          "matrix": false,
+          "name": null,
+          "needs": [
+            "changes"
+          ],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": true,
+            "gateClass": "routed",
+            "routed": true,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 1,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 3,
+          "timeoutMinutes": 5
+        },
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+            }
+          ],
+          "id": "sam3d-cpu",
+          "if": "needs.changes.outputs.full == 'true'",
+          "matrix": false,
+          "name": null,
+          "needs": [
+            "changes"
+          ],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": true,
+            "gateClass": "routed",
+            "routed": true,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 3,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 5,
+          "timeoutMinutes": 5
+        },
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
+            }
+          ],
+          "id": "studio-e2e",
+          "if": "always()",
+          "matrix": false,
+          "name": null,
+          "needs": [
+            "changes",
+            "studio-e2e-shard"
+          ],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": true,
+            "gateClass": "always",
+            "routed": false,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 1,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 3,
+          "timeoutMinutes": 5
+        },
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+            }
+          ],
+          "id": "studio-e2e-shard",
+          "if": "needs.changes.outputs.full == 'true'",
+          "matrix": true,
+          "name": null,
+          "needs": [
+            "changes"
+          ],
+          "otherKeys": [
+            "env"
+          ],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": true,
+            "gateClass": "routed",
+            "routed": true,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 6,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 9,
+          "timeoutMinutes": 35
+        },
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+            }
+          ],
+          "id": "validate",
+          "if": "needs.changes.outputs.full == 'true'",
+          "matrix": false,
+          "name": null,
+          "needs": [
+            "changes"
+          ],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": true,
+            "gateClass": "routed",
+            "routed": true,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 16,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 19,
+          "timeoutMinutes": 15
+        },
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+            }
+          ],
+          "id": "workflow-lint",
+          "if": null,
+          "matrix": false,
+          "name": null,
+          "needs": [],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": false,
+            "gateClass": "always",
+            "routed": false,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 6,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 9,
+          "timeoutMinutes": 10
+        }
+      ],
+      "name": "CI",
+      "otherKeys": [
+        "concurrency"
+      ],
+      "path": ".github/workflows/ci.yml",
+      "pathFiltered": false,
+      "permissions": [
+        "contents:read"
+      ],
+      "sha256": "1c288f4734f0be6fe0bbc3e2461bd711ce65f9fc9326446f55458f3bbed8d650",
+      "triggers": [
+        {
+          "branches": [],
+          "branchesIgnore": [],
+          "cron": [],
+          "event": "pull_request",
+          "otherKeys": [],
+          "paths": [],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        },
+        {
+          "branches": [
+            "main"
+          ],
+          "branchesIgnore": [],
+          "cron": [],
+          "event": "push",
+          "otherKeys": [],
+          "paths": [],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        }
+      ]
+    },
+    {
+      "jobs": [
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec"
+            }
+          ],
+          "id": "dependency-review",
+          "if": null,
+          "matrix": false,
+          "name": null,
+          "needs": [],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": false,
+            "gateClass": "not-applicable",
+            "routed": false,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 0,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 2,
+          "timeoutMinutes": 5
+        }
+      ],
+      "name": "Dependency review",
+      "otherKeys": [
+        "concurrency"
+      ],
+      "path": ".github/workflows/dependency-review.yml",
+      "pathFiltered": false,
+      "permissions": [
+        "contents:read"
+      ],
+      "sha256": "44ab73544900513da9dbaad23b6350531fd721c9ec82be985679f05d3ea666cd",
+      "triggers": [
+        {
+          "branches": [],
+          "branchesIgnore": [],
+          "cron": [],
+          "event": "pull_request",
+          "otherKeys": [],
+          "paths": [],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        }
+      ]
+    },
+    {
+      "jobs": [
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+            }
+          ],
+          "id": "design-coverage",
+          "if": null,
+          "matrix": false,
+          "name": null,
+          "needs": [],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": false,
+            "gateClass": "not-applicable",
+            "routed": false,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 2,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 4,
+          "timeoutMinutes": 5
+        }
+      ],
+      "name": "Design acceptance contract",
+      "otherKeys": [
+        "concurrency"
+      ],
+      "path": ".github/workflows/design-acceptance.yml",
+      "pathFiltered": false,
+      "permissions": [
+        "contents:read"
+      ],
+      "sha256": "80af5099c0afac7fc30fbae7c2a1188ecbe1d6bab45fd27074364a41bb899576",
+      "triggers": [
+        {
+          "branches": [],
+          "branchesIgnore": [],
+          "cron": [],
+          "event": "pull_request",
+          "otherKeys": [],
+          "paths": [],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        },
+        {
+          "branches": [
+            "main"
+          ],
+          "branchesIgnore": [],
+          "cron": [],
+          "event": "push",
+          "otherKeys": [],
+          "paths": [],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        }
+      ]
+    },
+    {
+      "jobs": [
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+            }
+          ],
+          "id": "draw-input",
+          "if": null,
+          "matrix": false,
+          "name": null,
+          "needs": [],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": false,
+            "gateClass": "not-applicable",
+            "routed": false,
+            "workflowPathFiltered": true
+          },
+          "runSteps": 5,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 8,
+          "timeoutMinutes": 7
+        }
+      ],
+      "name": "Draw input",
+      "otherKeys": [
+        "concurrency"
+      ],
+      "path": ".github/workflows/draw-input.yml",
+      "pathFiltered": true,
+      "permissions": [
+        "contents:read"
+      ],
+      "sha256": "ef99f6d137435a6f2c15f5e87c5f31ee4db79f4c3041feab2dc48c8fb64433eb",
+      "triggers": [
+        {
+          "branches": [],
+          "branchesIgnore": [],
+          "cron": [],
+          "event": "pull_request",
+          "otherKeys": [],
+          "paths": [
+            "client/src/pages/draw.tsx",
+            "client/src/components/ui/button.tsx",
+            "client/src/components/ui/card.tsx",
+            "client/src/components/ui/slider.tsx",
+            "client/src/components/ui/popover.tsx",
+            "client/src/components/ui/tooltip.tsx",
+            "client/src/components/ui/badge.tsx",
+            "client/src/components/ui/toast.tsx",
+            "client/src/components/ui/toaster.tsx",
+            "client/src/hooks/use-toast.ts",
+            "client/src/lib/utils.ts",
+            "client/src/App.tsx",
+            "client/src/index.css",
+            "client/index.html",
+            "tailwind.config.ts",
+            "postcss.config.js",
+            "vite.config.ts",
+            "tests/e2e/draw-control-names.spec.ts",
+            "tests/e2e/draw-pointers.spec.ts",
+            "tests/e2e/draw-targets.spec.ts",
+            "client/src/components/draw/**",
+            "tests/e2e/site-visit-handoff.spec.ts",
+            "client/src/pages/files.tsx",
+            "client/src/pages/tasks.tsx",
+            "client/src/lib/last-project.ts",
+            "client/src/lib/unconfirmed-uploads.ts",
+            "client/src/lib/project-file-upload.ts",
+            "scripts/ci/draw-specs.sh",
+            "scripts/e2e-diagnostics.mjs",
+            "package.json",
+            "package-lock.json",
+            "playwright.config.ts",
+            "scripts/e2e-server.mjs",
+            ".github/workflows/draw-input.yml"
+          ],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        },
+        {
+          "branches": [
+            "main"
+          ],
+          "branchesIgnore": [],
+          "cron": [],
+          "event": "push",
+          "otherKeys": [],
+          "paths": [
+            "client/src/pages/draw.tsx",
+            "client/src/components/ui/button.tsx",
+            "client/src/components/ui/card.tsx",
+            "client/src/components/ui/slider.tsx",
+            "client/src/components/ui/popover.tsx",
+            "client/src/components/ui/tooltip.tsx",
+            "client/src/components/ui/badge.tsx",
+            "client/src/components/ui/toast.tsx",
+            "client/src/components/ui/toaster.tsx",
+            "client/src/hooks/use-toast.ts",
+            "client/src/lib/utils.ts",
+            "client/src/App.tsx",
+            "client/src/index.css",
+            "client/index.html",
+            "tailwind.config.ts",
+            "postcss.config.js",
+            "vite.config.ts",
+            "tests/e2e/draw-control-names.spec.ts",
+            "tests/e2e/draw-pointers.spec.ts",
+            "tests/e2e/draw-targets.spec.ts",
+            "client/src/components/draw/**",
+            "tests/e2e/site-visit-handoff.spec.ts",
+            "client/src/pages/files.tsx",
+            "client/src/pages/tasks.tsx",
+            "client/src/lib/last-project.ts",
+            "client/src/lib/unconfirmed-uploads.ts",
+            "client/src/lib/project-file-upload.ts",
+            "scripts/ci/draw-specs.sh",
+            "scripts/e2e-diagnostics.mjs",
+            "package.json",
+            "package-lock.json",
+            "playwright.config.ts",
+            "scripts/e2e-server.mjs",
+            ".github/workflows/draw-input.yml"
+          ],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        }
+      ]
+    },
+    {
+      "jobs": [
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+            }
+          ],
+          "id": "experience-geometry",
+          "if": null,
+          "matrix": false,
+          "name": null,
+          "needs": [],
+          "otherKeys": [
+            "defaults"
+          ],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": false,
+            "gateClass": "not-applicable",
+            "routed": false,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 8,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 12,
+          "timeoutMinutes": 5
+        }
+      ],
+      "name": "Experience geometry",
+      "otherKeys": [
+        "concurrency"
+      ],
+      "path": ".github/workflows/experience-geometry.yml",
+      "pathFiltered": false,
+      "permissions": [
+        "contents:read"
+      ],
+      "sha256": "05c52bf6c1796e2f7a41f90fb1472a843e7d62ba39c8857b8a168e9b32396439",
+      "triggers": [
+        {
+          "branches": [],
+          "branchesIgnore": [],
+          "cron": [],
+          "event": "pull_request",
+          "otherKeys": [],
+          "paths": [],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        },
+        {
+          "branches": [
+            "main"
+          ],
+          "branchesIgnore": [],
+          "cron": [],
+          "event": "push",
+          "otherKeys": [],
+          "paths": [],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        }
+      ]
+    },
+    {
+      "jobs": [
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+            }
+          ],
+          "id": "journey-e2e",
+          "if": null,
+          "matrix": false,
+          "name": null,
+          "needs": [],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": false,
+            "gateClass": "not-applicable",
+            "routed": false,
+            "workflowPathFiltered": true
+          },
+          "runSteps": 5,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 8,
+          "timeoutMinutes": 10
+        }
+      ],
+      "name": "Experience Studio",
+      "otherKeys": [
+        "concurrency"
+      ],
+      "path": ".github/workflows/experience-studio.yml",
+      "pathFiltered": true,
+      "permissions": [
+        "contents:read"
+      ],
+      "sha256": "5994140c274998f14d1a91db49e03e5e155dc1a38dece8eb9c9674a15fd421ab",
+      "triggers": [
+        {
+          "branches": [],
+          "branchesIgnore": [],
+          "cron": [],
+          "event": "pull_request",
+          "otherKeys": [],
+          "paths": [
+            ".github/workflows/experience-studio.yml",
+            "client/src/components/experience/**",
+            "client/src/components/studio/**",
+            "shared/lens/experience/**",
+            "tests/e2e/experience-journey*.spec.ts",
+            "tests/fixtures/experience/**",
+            "playwright.config.ts",
+            "scripts/e2e-server.mjs",
+            "scripts/e2e-diagnostics.mjs",
+            "scripts/e2e-selection.test.mjs",
+            "tests/e2e/fixture-auth.ts",
+            "tests/e2e/registration-pacing.ts"
+          ],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        },
+        {
+          "branches": [
+            "main"
+          ],
+          "branchesIgnore": [],
+          "cron": [],
+          "event": "push",
+          "otherKeys": [],
+          "paths": [
+            ".github/workflows/experience-studio.yml",
+            "client/src/components/experience/**",
+            "client/src/components/studio/**",
+            "shared/lens/experience/**",
+            "tests/e2e/experience-journey*.spec.ts",
+            "tests/fixtures/experience/**",
+            "playwright.config.ts",
+            "scripts/e2e-server.mjs",
+            "scripts/e2e-diagnostics.mjs",
+            "scripts/e2e-selection.test.mjs",
+            "tests/e2e/fixture-auth.ts",
+            "tests/e2e/registration-pacing.ts"
+          ],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        }
+      ]
+    },
+    {
+      "jobs": [
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+            }
+          ],
+          "id": "gdtf",
+          "if": null,
+          "matrix": false,
+          "name": "BlenderDMX GDTF modes",
+          "needs": [],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": false,
+            "gateClass": "not-applicable",
+            "routed": false,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 3,
+          "runsOn": [
+            "ubuntu-24.04"
+          ],
+          "steps": 6,
+          "timeoutMinutes": 15
+        },
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+            }
+          ],
+          "id": "godot",
+          "if": null,
+          "matrix": false,
+          "name": "Godot receiver",
+          "needs": [],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": false,
+            "gateClass": "not-applicable",
+            "routed": false,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 3,
+          "runsOn": [
+            "ubuntu-24.04"
+          ],
+          "steps": 5,
+          "timeoutMinutes": 15
+        }
+      ],
+      "name": "Scheduled receiver compatibility",
+      "otherKeys": [
+        "concurrency"
+      ],
+      "path": ".github/workflows/receiver-compatibility.yml",
+      "pathFiltered": false,
+      "permissions": [
+        "contents:read"
+      ],
+      "sha256": "f2b4e60b089cd0128073cdb2c14ef613207b3068decfba9e8e4d41a8e6bf803f",
+      "triggers": [
+        {
+          "branches": [],
+          "branchesIgnore": [],
+          "cron": [
+            "32 4 * * 2"
+          ],
+          "event": "schedule",
+          "otherKeys": [],
+          "paths": [],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        }
+      ]
+    },
+    {
+      "jobs": [
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+            }
+          ],
+          "id": "review-walkthrough-e2e",
+          "if": null,
+          "matrix": false,
+          "name": null,
+          "needs": [],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": false,
+            "gateClass": "not-applicable",
+            "routed": false,
+            "workflowPathFiltered": true
+          },
+          "runSteps": 5,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 8,
+          "timeoutMinutes": 10
+        }
+      ],
+      "name": "Review walkthrough",
+      "otherKeys": [
+        "concurrency"
+      ],
+      "path": ".github/workflows/review-walkthrough.yml",
+      "pathFiltered": true,
+      "permissions": [
+        "contents:read"
+      ],
+      "sha256": "8e773472634a51e99350ee77d91dc9bc2f5c8e7616c65061b0b6620d3fbbc026",
+      "triggers": [
+        {
+          "branches": [],
+          "branchesIgnore": [],
+          "cron": [],
+          "event": "pull_request",
+          "otherKeys": [],
+          "paths": [
+            ".github/workflows/review-walkthrough.yml",
+            "scripts/review-walkthrough-lane.test.mjs",
+            "client/src/components/review/**",
+            "client/src/pages/review.tsx",
+            "shared/review-stops.ts",
+            "worker/review/**",
+            "worker/routes/review.ts",
+            "worker/durable/SceneGraph.ts",
+            "tests/e2e/review-journey.spec.ts",
+            "tests/e2e/review-expiry.spec.ts",
+            "tests/e2e/review-compare-submit.spec.ts",
+            "tests/e2e/review-stop-submit.spec.ts",
+            "tests/e2e/review-reopen.spec.ts",
+            "tests/e2e/review-comment-retry.spec.ts",
+            "tests/e2e/fixture-auth.ts",
+            "tests/fixtures/experience/**",
+            "shared/lens/experience/saved.ts",
+            "playwright.config.ts",
+            "scripts/e2e-server.mjs",
+            "scripts/e2e-diagnostics.mjs"
+          ],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        },
+        {
+          "branches": [
+            "main"
+          ],
+          "branchesIgnore": [],
+          "cron": [],
+          "event": "push",
+          "otherKeys": [],
+          "paths": [
+            ".github/workflows/review-walkthrough.yml",
+            "scripts/review-walkthrough-lane.test.mjs",
+            "client/src/components/review/**",
+            "client/src/pages/review.tsx",
+            "shared/review-stops.ts",
+            "worker/review/**",
+            "worker/routes/review.ts",
+            "worker/durable/SceneGraph.ts",
+            "tests/e2e/review-journey.spec.ts",
+            "tests/e2e/review-expiry.spec.ts",
+            "tests/e2e/review-compare-submit.spec.ts",
+            "tests/e2e/review-stop-submit.spec.ts",
+            "tests/e2e/review-reopen.spec.ts",
+            "tests/e2e/review-comment-retry.spec.ts",
+            "tests/e2e/fixture-auth.ts",
+            "tests/fixtures/experience/**",
+            "shared/lens/experience/saved.ts",
+            "playwright.config.ts",
+            "scripts/e2e-server.mjs",
+            "scripts/e2e-diagnostics.mjs"
+          ],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        }
+      ]
+    }
+  ]
+}

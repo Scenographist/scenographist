@@ -156,7 +156,7 @@ test('a comment posting when the reviewer opens a comparison by pointer lands on
     release();
     await expect.poll(() => stored(second, f.source.token)).toEqual([['stop-immersive', 2, f.sourceTake.id, 'Pending across the comparison']]);
     await expect(r.text).toHaveValue('');
-    await expect(r.status).toHaveCount(0);
+    await expect(r.status).toHaveText('');
     // The stored source comment is listed against the compared take's numbering.
     await expect(r.page.getByTestId('compared-stop-thread')).toHaveCount(0); // filtered to the selected compared stop
     await r.walk('stop-immersive').click();
@@ -289,7 +289,7 @@ test('with nothing unsent, leaving a comparison focuses the selected source stop
     await expect(r.selected).toHaveAttribute('data-review-stop', 'stop-immersive');
     await expect.poll(() => focusedStop(r.page)).toBe('stop-immersive');
     await expect(r.stop).toHaveValue('stop-immersive');
-    await expect(r.status).toHaveCount(0);
+    await expect(r.status).toHaveText('');
     // A revised-only stop: return goes to the last source stop, never to stop 1 by default.
     await compareByPointer(r.page, f.revised.path);
     await r.walk('stop-late').click();
@@ -334,7 +334,7 @@ test('browser Back from a comparison leaves the review and discards the unsent c
     await page.goForward();
     const again = page.getByRole('form', { name: 'Comment on a journey stop' });
     await expect(again.getByLabel('Comment on journey stop')).toHaveValue('');
-    await expect(again.getByRole('status')).toHaveCount(0);
+    await expect(again.getByRole('status')).toHaveText('');
     await expect(page.getByRole('region', { name: 'Take comparison', exact: true })).toHaveCount(0);
     expect(await stored(second, f.source.token)).toEqual([]);
   } finally { await reviewer.close(); await second.close(); }

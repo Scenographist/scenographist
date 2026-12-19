@@ -1,0 +1,88 @@
+{
+  "validator": "2.0.0-dev.3.10",
+  "results": [
+    {
+      "uri": "contracts/engine/collision.glb",
+      "mimeType": "model/gltf-binary",
+      "validatorVersion": "2.0.0-dev.3.10",
+      "issues": {
+        "numErrors": 0,
+        "numWarnings": 0,
+        "numInfos": 0,
+        "numHints": 0,
+        "messages": [],
+        "truncated": false
+      },
+      "info": {
+        "version": "2.0",
+        "generator": "Scenographist handoff export (collision)",
+        "resources": [
+          {
+            "pointer": "/buffers/0",
+            "mimeType": "application/gltf-buffer",
+            "storage": "glb",
+            "byteLength": 720
+          }
+        ],
+        "animationCount": 0,
+        "materialCount": 0,
+        "hasMorphTargets": false,
+        "hasSkins": false,
+        "hasTextures": false,
+        "hasDefaultScene": true,
+        "drawCallCount": 2,
+        "totalVertexCount": 60,
+        "totalTriangleCount": 20,
+        "maxUVs": 0,
+        "maxInfluences": 0,
+        "maxAttributes": 1
+      },
+      "sha256": "d5cd2106a519b85aafe181513f1e604a1034a199c094eb78421390236a3e133d"
+    },
+    {
+      "uri": "contracts/models/chair.glb",
+      "mimeType": "model/gltf-binary",
+      "validatorVersion": "2.0.0-dev.3.10",
+      "issues": {
+        "numErrors": 0,
+        "numWarnings": 0,
+        "numInfos": 1,
+        "numHints": 0,
+        "messages": [
+          {
+            "code": "UNUSED_OBJECT",
+            "message": "This object may be unused.",
+            "severity": 2,
+            "pointer": "/meshes/1"
+          }
+        ],
+        "truncated": false
+      },
+      "info": {
+        "version": "2.0",
+        "generator": "Scenographist handoff export",
+        "resources": [
+          {
+            "pointer": "/buffers/0",
+            "mimeType": "application/gltf-buffer",
+            "storage": "glb",
+            "byteLength": 648
+          }
+        ],
+        "animationCount": 0,
+        "materialCount": 2,
+        "hasMorphTargets": false,
+        "hasSkins": false,
+        "hasTextures": false,
+        "hasDefaultScene": true,
+        "drawCallCount": 2,
+        "totalVertexCount": 48,
+        "totalTriangleCount": 24,
+        "maxUVs": 0,
+        "maxInfluences": 0,
+        "maxAttributes": 2
+      },
+      "sha256": "e957cef02abd39196b47baecc2fe2483fa74319130259ce12bfc9482cecf43c6"
+    }
+  ]
+}

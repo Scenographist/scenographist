@@ -31,7 +31,7 @@ import { Switch } from "@/components/ui/switch";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatArea, formatLength } from "@/lib/units";
 import type { RefusedEdit } from "@/hooks/use-scene";
-import { Viewport, type PlanDraw, type ViewportExtras, type ViewportTool } from "./viewport";
+import { Viewport, type CameraPose, type PlanDraw, type ViewportExtras, type ViewportTool } from "./viewport";
 import {useExperienceTools} from '@/components/experience/experience-tools';
 import { AvInspector } from '@/components/experience/av-inspector';
 import { experienceOf, reorderExperienceStops } from '@shared/lens/experience/saved';
@@ -130,6 +130,8 @@ export function BlockoutWorkspace({
   refused,
   onDismissRefused,
   onNewScene,
+  goTo,
+  onCamera,
 }: {
   scene: Scene;
   selected: string[];
@@ -146,6 +148,10 @@ export function BlockoutWorkspace({
   refused?: RefusedEdit | null;
   onDismissRefused?: () => void;
   onNewScene?: () => void;
+  /** Perspective camera to open at, and its reports: the camera carries over
+   * between Guided and Advanced (#5). */
+  goTo?: CameraPose & { key: string };
+  onCamera?: (pose: CameraPose) => void;
 }) {
   const [drawKind, setDrawKind] = useState<BlockoutKind | null>(null);
   const panelId = useId();
@@ -375,7 +381,7 @@ export function BlockoutWorkspace({
           </ResizablePanel>
           <ResizableHandle withHandle aria-label="Resize plan and perspective" />
           <ResizablePanel id={`${panelId}-perspective`} defaultSize={50} minSize={20}>
-            <Viewport {...shared} tool={tool} />
+            <Viewport {...shared} tool={tool} goTo={goTo} onCamera={onCamera} />
           </ResizablePanel>
         </ResizablePanelGroup>}
       </div>

@@ -1,0 +1,439 @@
+{
+  "scene": {
+    "id": "authored-museum",
+    "projectId": "fixture",
+    "title": "Museum",
+    "discipline": "stage",
+    "bounds": {
+      "width": 20,
+      "depth": 12,
+      "height": 8
+    },
+    "revision": 0,
+    "settings": {},
+    "objects": [
+      {
+        "id": "graphic",
+        "parentId": null,
+        "name": "Arrival graphic",
+        "group": "set",
+        "role": "",
+        "kind": "box",
+        "params": {},
+        "position": {
+          "x": -7,
+          "y": 1.2,
+          "z": -3
+        },
+        "size": {
+          "width": 2,
+          "depth": 0.05,
+          "height": 2.4
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "status": "blockout",
+        "asset": null,
+        "material": "plywood",
+        "notes": null,
+        "visible": true,
+        "locked": false,
+        "provenance": "exact"
+      },
+      {
+        "id": "screen",
+        "parentId": null,
+        "name": "Projection surface",
+        "group": "set",
+        "role": "",
+        "kind": "box",
+        "params": {},
+        "position": {
+          "x": -3,
+          "y": 1.0,
+          "z": -3
+        },
+        "size": {
+          "width": 3,
+          "depth": 0.1,
+          "height": 2
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "status": "blockout",
+        "asset": null,
+        "material": "plywood",
+        "notes": null,
+        "visible": true,
+        "locked": false,
+        "provenance": "visual only"
+      },
+      {
+        "id": "speaker",
+        "parentId": null,
+        "name": "Audio speaker",
+        "group": "set",
+        "role": "",
+        "kind": "box",
+        "params": {},
+        "position": {
+          "x": 5,
+          "y": 0.5,
+          "z": -3
+        },
+        "size": {
+          "width": 0.5,
+          "depth": 0.5,
+          "height": 1
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "status": "blockout",
+        "asset": null,
+        "material": "plywood",
+        "notes": null,
+        "visible": true,
+        "locked": false,
+        "provenance": "exact"
+      },
+      {
+        "id": "stand",
+        "parentId": "graphic",
+        "name": "Display stand",
+        "group": "set",
+        "role": "",
+        "kind": "box",
+        "params": {},
+        "position": {
+          "x": 5,
+          "y": 0.5,
+          "z": -3
+        },
+        "size": {
+          "width": 2,
+          "depth": 1,
+          "height": 1
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "status": "blockout",
+        "asset": null,
+        "material": "plywood",
+        "notes": null,
+        "visible": true,
+        "locked": false,
+        "provenance": "exact"
+      }
+    ]
+  },
+  "plan": {
+    "version": 1,
+    "units": "m",
+    "profile": "experiential",
+    "grid": {
+      "origin": {
+        "x": 0,
+        "z": 0
+      },
+      "spacing": 1
+    },
+    "zones": [
+      {
+        "id": "zone-0",
+        "name": "Arrival stand",
+        "kind": "booth",
+        "outline": [
+          {
+            "x": -8,
+            "z": -4
+          },
+          {
+            "x": -4,
+            "z": -4
+          },
+          {
+            "x": -4,
+            "z": 0
+          },
+          {
+            "x": -8,
+            "z": 0
+          }
+        ],
+        "objectIds": [
+          "graphic"
+        ],
+        "notes": "Original analytic fixture; not a measured venue or compliance assessment"
+      },
+      {
+        "id": "zone-1",
+        "name": "Experience stand",
+        "kind": "experience",
+        "outline": [
+          {
+            "x": -4,
+            "z": -4
+          },
+          {
+            "x": 4,
+            "z": -4
+          },
+          {
+            "x": 4,
+            "z": 4
+          },
+          {
+            "x": -4,
+            "z": 4
+          }
+        ],
+        "objectIds": [
+          "screen"
+        ],
+        "notes": "Original analytic fixture; not a measured venue or compliance assessment"
+      },
+      {
+        "id": "zone-2",
+        "name": "Dwell",
+        "kind": "dwell",
+        "outline": [
+          {
+            "x": 4,
+            "z": -4
+          },
+          {
+            "x": 8,
+            "z": -4
+          },
+          {
+            "x": 8,
+            "z": 0
+          },
+          {
+            "x": 4,
+            "z": 0
+          }
+        ],
+        "objectIds": [
+          "speaker",
+          "stand"
+        ],
+        "notes": "Original analytic fixture; not a measured venue or compliance assessment"
+      }
+    ],
+    "routes": [
+      {
+        "id": "route-0",
+        "name": "Authored route 0",
+        "points": [
+          {
+            "x": -9,
+            "z": -2
+          },
+          {
+            "x": -2,
+            "z": -2
+          },
+          {
+            "x": 6,
+            "z": -2
+          },
+          {
+            "x": 9,
+            "z": -2
+          }
+        ],
+        "targetWidthM": 2,
+        "assumedSpeedMps": null
+      }
+    ],
+    "pointsOfInterest": [
+      {
+        "id": "entry",
+        "name": "Entry reference",
+        "position": {
+          "x": -9,
+          "z": -2
+        },
+        "zoneId": null,
+        "objectId": null,
+        "kind": "arrival",
+        "assumedDwellSeconds": null
+      },
+      {
+        "id": "exit",
+        "name": "Exit reference",
+        "position": {
+          "x": 9,
+          "z": -2
+        },
+        "zoneId": null,
+        "objectId": null,
+        "kind": "exit",
+        "assumedDwellSeconds": null
+      }
+    ],
+    "equipment": [
+      {
+        "id": "e-graphic",
+        "objectId": "graphic",
+        "zoneId": "zone-0",
+        "kind": "graphics",
+        "ratedWatts": null,
+        "powerSource": "unknown",
+        "notes": "Explicit authored geometry only; no manufacturer rating or equipment model supplied"
+      },
+      {
+        "id": "e-screen",
+        "objectId": "screen",
+        "zoneId": "zone-1",
+        "kind": "projection",
+        "ratedWatts": null,
+        "powerSource": "unknown",
+        "notes": "Explicit authored geometry only; no manufacturer rating or equipment model supplied"
+      },
+      {
+        "id": "e-speaker",
+        "objectId": "speaker",
+        "zoneId": "zone-2",
+        "kind": "audio",
+        "ratedWatts": null,
+        "powerSource": "unknown",
+        "notes": "Explicit authored geometry only; no manufacturer rating or equipment model supplied"
+      },
+      {
+        "id": "e-stand",
+        "objectId": "stand",
+        "zoneId": "zone-2",
+        "kind": "installation",
+        "ratedWatts": null,
+        "powerSource": "unknown",
+        "notes": "Explicit authored geometry only; no manufacturer rating or equipment model supplied"
+      }
+    ],
+    "sequence": [
+      {
+        "zoneId": "zone-0",
+        "assumedDurationSeconds": null
+      },
+      {
+        "zoneId": "zone-1",
+        "assumedDurationSeconds": null
+      },
+      {
+        "zoneId": "zone-2",
+        "assumedDurationSeconds": null
+      }
+    ]
+  },
+  "options": {
+    "venue": [
+      {
+        "x": -10,
+        "z": -6
+      },
+      {
+        "x": 10,
+        "z": -6
+      },
+      {
+        "x": 10,
+        "z": 6
+      },
+      {
+        "x": -10,
+        "z": 6
+      }
+    ],
+    "gridRotationDegrees": 0
+  },
+  "av": {
+    "surface": {
+      "widthM": 4,
+      "heightM": 2.25,
+      "position": {
+        "x": 0,
+        "y": 2,
+        "z": 0
+      },
+      "rotationDegrees": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      }
+    },
+    "viewer": {
+      "x": 0,
+      "y": 2,
+      "z": 8
+    },
+    "projection": {
+      "surface": {
+        "widthM": 4,
+        "heightM": 2.25,
+        "position": {
+          "x": 0,
+          "y": 2,
+          "z": 0
+        },
+        "rotationDegrees": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        }
+      },
+      "throwRatio": {
+        "min": 1.2,
+        "max": 2,
+        "evidence": {
+          "kind": "explicit-input",
+          "reference": "Synthetic analytic fixture; not equipment manufacturer specifications"
+        }
+      },
+      "lensPosition": {
+        "x": 0,
+        "y": 2,
+        "z": 6
+      }
+    },
+    "led": {
+      "columns": 6,
+      "rows": 4,
+      "cabinetWidthM": 0.5,
+      "cabinetHeightM": 0.5,
+      "pixelsPerCabinet": {
+        "width": 256,
+        "height": 256
+      },
+      "evidence": {
+        "kind": "explicit-input",
+        "reference": "Synthetic analytic fixture; not equipment manufacturer specifications"
+      }
+    }
+  },
+  "expected": {
+    "routeLengthsM": [
+      18
+    ],
+    "venueAreaM2": 240,
+    "allocatedAreaM2": 16,
+    "screenAreaM2": 9,
+    "throwRangeM": {
+      "min": 4.8,
+      "max": 8
+    },
+    "ledAreaM2": 6
+  }
+}

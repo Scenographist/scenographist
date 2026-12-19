@@ -109,10 +109,14 @@ export async function seedDeviceFixture(baseURL: string): Promise<DeviceFixtureM
   const manifest: DeviceFixtureManifest = {
     schema: 'scenographist.device-fixture/1', createdAt: new Date().toISOString(), commit, baseURL: base.origin,
     identity: FIXTURE_IDENTITY, computed, account: { email, password },
+    // #5: a new account opens Studio in Guided. The packet's venue, large-asset
+    // and Journey rows were approved against Advanced Studio (outliner, Dress,
+    // viewport stats, Journey rail), so those routes ask for Advanced for the
+    // visit. The parameter is never stored: the collector leaves app storage alone.
     routes: {
-      landing: '/', projects: '/projects', venue: `/studio/${venue.id}`, largeAsset: `/studio/${heavy.id}`,
+      landing: '/', projects: '/projects', venue: `/studio/${venue.id}?workspace=advanced`, largeAsset: `/studio/${heavy.id}?workspace=advanced`,
       field: `/studio/${field.id}`, fieldDirect: `/studio/${field.id}?field=1`, files: `/files?project=${project.id}`,
-      apps: '/apps', settings: '/settings', health: '/api/health', journey: `/studio/${journey.id}`,
+      apps: '/apps', settings: '/settings', health: '/api/health', journey: `/studio/${journey.id}?workspace=advanced`,
     },
     editable: { venue: 'Stage', largeAsset: 'Large grid' },
     fieldStates: FIELD_STATES.map((s) => ({ object: s.id, expected: s.expected })),

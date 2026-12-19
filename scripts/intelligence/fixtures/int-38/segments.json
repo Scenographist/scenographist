@@ -1,0 +1,17 @@
+{
+  "fixtures": "sceno.intelligence.geometry-oracles.segments/v1",
+  "note": "Synthetic. Expected kinds and points are derived by hand.",
+  "cases": [
+    {"name": "crossing diagonals", "p": [[0, 0], [1, 1]], "q": [[0, 1], [1, 0]], "kind": "proper", "points": [[0.5, 0.5]]},
+    {"name": "T junction", "p": [[0, 0], [2, 0]], "q": [[1, 0], [1, 1]], "kind": "touch", "points": [[1, 0]]},
+    {"name": "shared endpoint", "p": [[0, 0], [1, 0]], "q": [[1, 0], [1, 1]], "kind": "touch", "points": [[1, 0]]},
+    {"name": "collinear overlap", "p": [[0, 0], [2, 0]], "q": [[3, 0], [1, 0]], "kind": "overlap", "points": [[1, 0], [2, 0]]},
+    {"name": "collinear end to end", "p": [[0, 0], [1, 0]], "q": [[1, 0], [2, 0]], "kind": "touch", "points": [[1, 0]]},
+    {"name": "collinear apart", "p": [[0, 0], [1, 0]], "q": [[2, 0], [3, 0]], "kind": "disjoint", "points": []},
+    {"name": "parallel", "p": [[0, 0], [1, 0]], "q": [[0, 1], [1, 1]], "kind": "disjoint", "points": []},
+    {"name": "endpoint one ulp off the line", "p": [[0.5, 0.5], [24, 24]], "q": [[12, 12.000000000000002], [12, 20]], "kind": "disjoint", "points": [],
+     "derivation": "q1 = (12, 12 + 2^-49) lies strictly above y = x and q runs upward, so q never meets p."},
+    {"name": "point on segment", "p": [[0, 0], [2, 2]], "q": [[1, 1], [1, 1]], "kind": "touch", "points": [[1, 1]]},
+    {"name": "point off segment end", "p": [[0, 0], [2, 2]], "q": [[3, 3], [3, 3]], "kind": "disjoint", "points": []}
+  ]
+}
