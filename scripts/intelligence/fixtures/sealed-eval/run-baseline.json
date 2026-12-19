@@ -1,0 +1,53 @@
+{
+  "schema": "sceno.intelligence.sealed-eval/v1",
+  "kind": "run",
+  "planDigest": "a876d9cd20398d142a951a5afa69bee9b63b8e96bbf0ace7ae4fd42d0aa5c2dc",
+  "arm": "baseline",
+  "producedBy": "runner-local-1",
+  "startSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+  "model": {
+    "id": "fixture-echo",
+    "digest": "86642d2f093cabd0ec124e3c7097bbdb9d08f1c72caf55fb6cd1f7541f3dad57",
+    "generation": null
+  },
+  "runtime": {
+    "name": "fixture-runtime",
+    "version": "1"
+  },
+  "seed": 42,
+  "budgets": {
+    "maxOutputTokens": 256,
+    "maxWallMs": 30000,
+    "maxToolCalls": 4
+  },
+  "corpusDigest": null,
+  "results": [
+    {
+      "taskId": "t1",
+      "output": "shared/playback/ticks.ts",
+      "usage": {
+        "outputTokens": 9,
+        "wallMs": 1200,
+        "toolCalls": 0
+      }
+    },
+    {
+      "taskId": "t2",
+      "output": "shared/playback/score.ts",
+      "usage": {
+        "outputTokens": 9,
+        "wallMs": 1400,
+        "toolCalls": 0
+      }
+    },
+    {
+      "taskId": "t3",
+      "output": "705600000",
+      "usage": {
+        "outputTokens": 4,
+        "wallMs": 600,
+        "toolCalls": 0
+      }
+    }
+  ]
+}
