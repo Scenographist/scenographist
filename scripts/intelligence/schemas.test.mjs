@@ -530,6 +530,19 @@ test('a sparse array is WRONG_TYPE at the array, validate never throws or walks 
   assert.ok(arrays > 50, `${arrays} arrays`);
 });
 
+test('manifest member paths: no leading "-" and no Windows device name, the rule shared with #586 and #587', () => {
+  const golden = all.manifest.golden[0].doc;
+  const withPath = (path) => {
+    const doc = clone(golden);
+    doc.members = [{ ...golden.members[0], path }];
+    return codes(validate('manifest', doc)).filter((c) => c !== 'SIZE_MISMATCH');
+  };
+  for (const bad of ['-rf.json', 'dir/-x', 'CON', 'con.txt', 'receipts/Nul.json', 'aux.tar.gz', 'COM1', 'lpt9.log'])
+    assert.ok(withPath(bad).length > 0, bad);
+  for (const ok of ['a-b', 'console.json', 'com10.txt', 'icon.png', 'x.con', 'com0', 'dir/manifest.json'])
+    assert.deepEqual(withPath(ok), [], ok);
+});
+
 test('no count field: redaction counts stay in the #587 sidecar, never in a record', () => {
   for (const kind of KINDS) assert.doesNotMatch(JSON.stringify(loadSchema(kind)), /redact/i, kind);
 });

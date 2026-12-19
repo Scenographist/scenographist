@@ -271,8 +271,11 @@ The members of one CI artifact. Written by #586.
 | `members[]` | `{ path, size, sha256 }` | Sorted by `path`, unique. At most 10,000; each at most 2 GiB; all together at most 2 GiB. |
 
 A member path is `/`-separated segments of `[A-Za-z0-9._@+-]`, 1 to 128
-characters each, no `.` or `..` segment, at most 16 segments and 512
-characters. `manifest.json` at the root is never a member, in any letter case:
+characters each, no `.` or `..` segment, no segment that starts with `-`,
+no segment that is a Windows device name (`con`, `prn`, `aux`, `nul`,
+`com1`-`com9`, `lpt1`-`lpt9`, in any letter case, alone or before a `.`), at
+most 16 segments and 512 characters. This is the same per-segment rule as
+#586 and #587. `manifest.json` at the root is never a member, in any letter case:
 `MANIFEST.json` would collide with it on a case-insensitive file system. No
 two paths differ only in case.
 
