@@ -153,8 +153,10 @@
           "op": "replace",
           "path": "/budget/unknownResources",
           "value": [
+            "d1-keys",
             "d1-metadata",
             "dlq-processing",
+            "owner-alert",
             "queue-processing",
             "r2-objects",
             "r2-quarantine",
@@ -239,8 +241,10 @@
           "path": "/budget/unknownResources",
           "value": [
             "access",
+            "d1-keys",
             "d1-metadata",
             "dlq-processing",
+            "owner-alert",
             "queue-processing",
             "r2-objects",
             "r2-quarantine"
@@ -449,7 +453,7 @@
       "ops": [
         {
           "op": "replace",
-          "path": "/crons/[23 3 * * *]/expression",
+          "path": "/crons/[41 4 * * 0]/expression",
           "value": "* * * * *"
         }
       ]
@@ -463,16 +467,17 @@
       "ops": [
         {
           "op": "replace",
-          "path": "/crons/[23 3 * * *]/expression",
+          "path": "/crons/[41 4 * * 0]/expression",
           "value": "*/5 * * * *"
         }
       ]
     },
     {
       "id": "A-28",
-      "description": "No cron.",
+      "description": "No cron (so nothing records the dead-letter status either).",
       "expect": [
-        "cron-missing"
+        "cron-missing",
+        "dlq-unmonitored"
       ],
       "ops": [
         {
@@ -564,8 +569,10 @@
           "path": "/budget/unknownResources",
           "value": [
             "access",
+            "d1-keys",
             "d1-metadata",
             "dlq-processing",
+            "owner-alert",
             "queue-processing",
             "r2-objects",
             "r2-quarantine"
@@ -600,8 +607,10 @@
           "path": "/budget/unknownResources",
           "value": [
             "access",
+            "d1-keys",
             "d1-metadata",
             "dlq-processing",
+            "owner-alert",
             "queue-processing",
             "r2-objects",
             "r2-quarantine"
@@ -760,6 +769,7 @@
       "id": "A-46",
       "description": "The dead-letter queue is the queue itself.",
       "expect": [
+        "dlq-metrics-binding-invalid",
         "queue-without-dlq",
         "shared-resource-id"
       ],
@@ -870,8 +880,10 @@
           "path": "/budget/unknownResources",
           "value": [
             "access",
+            "d1-keys",
             "d1-metadata",
             "dlq-processing",
+            "owner-alert",
             "queue-processing",
             "r2-objects",
             "worker"
@@ -909,8 +921,10 @@
           "value": [
             "access",
             "budget",
+            "d1-keys",
             "d1-metadata",
             "dlq-processing",
+            "owner-alert",
             "queue-processing",
             "r2-objects",
             "r2-quarantine"
@@ -1001,8 +1015,10 @@
           "path": "/budget/unknownResources",
           "value": [
             "access",
+            "d1-keys",
             "d1-metadata",
             "dlq-processing",
+            "owner-alert",
             "queue-processing",
             "r2-objects",
             "r2-quarantine"
@@ -1048,8 +1064,10 @@
           "path": "/budget/unknownResources",
           "value": [
             "access",
+            "d1-keys",
             "d1-metadata",
             "dlq-processing",
+            "owner-alert",
             "queue-processing",
             "r2-objects",
             "r2-quarantine"
@@ -1109,8 +1127,10 @@
           "path": "/budget/unknownResources",
           "value": [
             "access",
+            "d1-keys",
             "d1-metadata",
             "dlq-processing",
+            "owner-alert",
             "queue-processing",
             "r2-objects",
             "r2-quarantine"
@@ -1354,6 +1374,748 @@
           "value": []
         }
       ]
+    },
+    {
+      "id": "A-74",
+      "description": "The plan does not say where the public key registry lives.",
+      "expect": [
+        "key-registry-missing",
+        "key-registry-writable-binding"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/publicKeyRegistry",
+          "value": null
+        }
+      ]
+    },
+    {
+      "id": "A-75",
+      "description": "The key registry is in a database the plan does not declare.",
+      "expect": [
+        "key-registry-database-unknown",
+        "key-registry-writable-binding"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/publicKeyRegistry/database",
+          "value": "d1-elsewhere"
+        }
+      ]
+    },
+    {
+      "id": "A-76",
+      "description": "The reviewer may also write the key registry.",
+      "expect": [
+        "key-registry-writer-not-owner"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/publicKeyRegistry/writers",
+          "value": [
+            "owner",
+            "reviewer"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A-77",
+      "description": "The collector writes the key registry instead of the owner.",
+      "expect": [
+        "key-registry-writer-not-owner"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/publicKeyRegistry/writers",
+          "value": [
+            "collector"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A-78",
+      "description": "Nobody is named as the key registry's writer.",
+      "expect": [
+        "key-registry-writer-not-owner"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/publicKeyRegistry/writers",
+          "value": []
+        }
+      ]
+    },
+    {
+      "id": "A-79",
+      "description": "An unknown identity writes the key registry.",
+      "expect": [
+        "key-registry-writer-not-owner",
+        "unknown-identity"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/publicKeyRegistry/writers",
+          "value": [
+            "stranger"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A-80",
+      "description": "The key registry is cached for 61 seconds, past the bound.",
+      "expect": [
+        "key-registry-cache-unbounded",
+        "schema-violation"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/publicKeyRegistry/maxCacheSeconds",
+          "value": 61
+        }
+      ]
+    },
+    {
+      "id": "A-81",
+      "description": "The key registry is cached for 0 seconds.",
+      "expect": [
+        "key-registry-cache-unbounded",
+        "schema-violation"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/publicKeyRegistry/maxCacheSeconds",
+          "value": 0
+        }
+      ]
+    },
+    {
+      "id": "A-82",
+      "description": "The key registry cache bound is not a whole number of seconds.",
+      "expect": [
+        "key-registry-cache-unbounded",
+        "schema-violation"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/publicKeyRegistry/maxCacheSeconds",
+          "value": 30.5
+        }
+      ]
+    },
+    {
+      "id": "A-83",
+      "description": "The key registry maps to the metadata store, which the ingestion service writes.",
+      "expect": [
+        "authority-resource-mismatch"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/publicKeyRegistry/authorityResource",
+          "value": "metadata-store"
+        }
+      ]
+    },
+    {
+      "id": "A-84",
+      "description": "Dead-letter retention of 30 days, past the Queues maximum of 14.",
+      "expect": [
+        "dlq-retention-invalid",
+        "schema-violation"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/messageRetentionDays",
+          "value": 30
+        }
+      ]
+    },
+    {
+      "id": "A-85",
+      "description": "Dead-letter retention of 0 days.",
+      "expect": [
+        "dlq-retention-invalid",
+        "schema-violation"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/messageRetentionDays",
+          "value": 0
+        }
+      ]
+    },
+    {
+      "id": "A-86",
+      "description": "Dead-letter retention not stated.",
+      "expect": [
+        "dlq-retention-invalid",
+        "schema-violation"
+      ],
+      "ops": [
+        {
+          "op": "remove",
+          "path": "/deadLetterQueues/[dlq-processing]/messageRetentionDays"
+        }
+      ]
+    },
+    {
+      "id": "A-87",
+      "description": "The dead-letter binding is an ordinary producer.",
+      "expect": [
+        "dlq-metrics-binding-invalid"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/metricsBinding/use",
+          "value": "producer"
+        }
+      ]
+    },
+    {
+      "id": "A-88",
+      "description": "Code may call send or sendBatch on the dead-letter binding.",
+      "expect": [
+        "dlq-metrics-binding-invalid"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/metricsBinding/sendCalls",
+          "value": "allowed"
+        }
+      ]
+    },
+    {
+      "id": "A-89",
+      "description": "No metrics binding: the dead-letter depth cannot be read.",
+      "expect": [
+        "dlq-metrics-binding-invalid"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/metricsBinding",
+          "value": null
+        }
+      ]
+    },
+    {
+      "id": "A-90",
+      "description": "The metrics binding reuses the processing queue's producer binding.",
+      "expect": [
+        "dlq-metrics-binding-invalid",
+        "duplicate-binding"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/metricsBinding/binding",
+          "value": "INTEL_QUEUE"
+        }
+      ]
+    },
+    {
+      "id": "A-91",
+      "description": "The metrics binding lacks the INTEL_ prefix.",
+      "expect": [
+        "name-outside-prefix"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/metricsBinding/binding",
+          "value": "DLQ_METRICS"
+        }
+      ]
+    },
+    {
+      "id": "A-92",
+      "description": "Nothing records the dead-letter status.",
+      "expect": [
+        "dlq-unmonitored"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/monitoring",
+          "value": null
+        }
+      ]
+    },
+    {
+      "id": "A-93",
+      "description": "The dead-letter status is recorded by a cron the plan does not declare.",
+      "expect": [
+        "dlq-unmonitored"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/monitoring/cron",
+          "value": "5 5 * * *"
+        }
+      ]
+    },
+    {
+      "id": "A-94",
+      "description": "The expiry warning comes on the day messages expire.",
+      "expect": [
+        "dlq-unmonitored"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/monitoring/expiryWarningDays",
+          "value": 14
+        }
+      ]
+    },
+    {
+      "id": "A-95",
+      "description": "The expiry warning is 0 days.",
+      "expect": [
+        "dlq-unmonitored"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/monitoring/expiryWarningDays",
+          "value": 0
+        }
+      ]
+    },
+    {
+      "id": "A-96",
+      "description": "The dead-letter status row is in a database the plan does not declare.",
+      "expect": [
+        "dlq-unmonitored"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/monitoring/database",
+          "value": "d1-elsewhere"
+        }
+      ]
+    },
+    {
+      "id": "A-97",
+      "description": "The status row does not record the oldest message's age.",
+      "expect": [
+        "dlq-unmonitored"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/monitoring/records",
+          "value": [
+            "backlog-count",
+            "recorded-at"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A-98",
+      "description": "The expiry warning goes to something other than the owner alert.",
+      "expect": [
+        "dlq-unmonitored"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/monitoring/alert",
+          "value": "pager"
+        }
+      ]
+    },
+    {
+      "id": "A-99",
+      "description": "No owner alert (its budget line and approval step removed with it).",
+      "expect": [
+        "dlq-unmonitored",
+        "owner-alert-invalid"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/ownerAlert",
+          "value": null
+        },
+        {
+          "op": "remove",
+          "path": "/budget/lines/[owner-alert]"
+        },
+        {
+          "op": "replace",
+          "path": "/budget/unknownResources",
+          "value": [
+            "access",
+            "d1-keys",
+            "d1-metadata",
+            "dlq-processing",
+            "queue-processing",
+            "r2-objects",
+            "r2-quarantine",
+            "worker"
+          ]
+        },
+        {
+          "op": "remove",
+          "path": "/approvals/steps/[provision-owner-alert]"
+        }
+      ]
+    },
+    {
+      "id": "A-100",
+      "description": "The owner's alert address is written into the plan.",
+      "expect": [
+        "placeholder-real-looking"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/ownerAlert/destinationAddress",
+          "value": "owner@example.com"
+        }
+      ]
+    },
+    {
+      "id": "A-101",
+      "description": "A different placeholder stands in for the alert address.",
+      "expect": [
+        "placeholder-real-looking"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/ownerAlert/destinationAddress",
+          "value": "REPLACE_WITH_ANY_ADDRESS"
+        }
+      ]
+    },
+    {
+      "id": "A-102",
+      "description": "Alerts carry payloads.",
+      "expect": [
+        "owner-alert-invalid"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/ownerAlert/content",
+          "value": "payloads"
+        }
+      ]
+    },
+    {
+      "id": "A-103",
+      "description": "The owner alert is not used when the reviewer engages the kill switch.",
+      "expect": [
+        "owner-alert-invalid"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/ownerAlert/uses",
+          "value": [
+            "dlq-near-expiry"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A-104",
+      "description": "The dead-letter warning may be sent 24 times a day.",
+      "expect": [
+        "owner-alert-invalid"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/ownerAlert/dlqAlertMaxPerDay",
+          "value": 24
+        }
+      ]
+    },
+    {
+      "id": "A-105",
+      "description": "The owner alert binding lacks the INTEL_ prefix.",
+      "expect": [
+        "name-outside-prefix"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/ownerAlert/binding",
+          "value": "OWNER_ALERT"
+        }
+      ]
+    },
+    {
+      "id": "A-106",
+      "description": "The owner alert binding reuses the D1 binding.",
+      "expect": [
+        "duplicate-binding"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/ownerAlert/binding",
+          "value": "INTEL_DB"
+        }
+      ]
+    },
+    {
+      "id": "A-107",
+      "description": "The owner alert has no provision step.",
+      "expect": [
+        "approval-step-missing"
+      ],
+      "ops": [
+        {
+          "op": "remove",
+          "path": "/approvals/steps/[provision-owner-alert]"
+        }
+      ]
+    },
+    {
+      "id": "A-108",
+      "description": "The reviewer engages but no signed request kind is named.",
+      "expect": [
+        "kill-switch-engage-not-authorized"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/killSwitch/engageRequestKind",
+          "value": null
+        }
+      ]
+    },
+    {
+      "id": "A-109",
+      "description": "The reviewer's engage request is declared as an admission post.",
+      "expect": [
+        "kill-switch-engage-not-authorized"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/killSwitch/engageRequestKind",
+          "value": "admission"
+        }
+      ]
+    },
+    {
+      "id": "A-110",
+      "description": "The key registry is in the metadata database, which the Worker binds read-write.",
+      "expect": [
+        "key-registry-writable-binding"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/publicKeyRegistry/database",
+          "value": "d1-metadata"
+        }
+      ]
+    },
+    {
+      "id": "A-111",
+      "description": "The registry database's binding is declared read-write.",
+      "expect": [
+        "key-registry-writable-binding"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/databases/[d1-keys]/bindingUse",
+          "value": "read-write"
+        }
+      ]
+    },
+    {
+      "id": "A-112",
+      "description": "The registry database's read-only binding names no enforcement.",
+      "expect": [
+        "key-registry-writable-binding"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/databases/[d1-keys]/bindingEnforcement",
+          "value": null
+        }
+      ]
+    },
+    {
+      "id": "A-113",
+      "description": "The registry binding's enforcement allows any statement.",
+      "expect": [
+        "key-registry-writable-binding"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/databases/[d1-keys]/bindingEnforcement/allowedStatements",
+          "value": "any"
+        }
+      ]
+    },
+    {
+      "id": "A-114",
+      "description": "The registry database also holds the metadata store.",
+      "expect": [
+        "key-registry-writable-binding"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/databases/[d1-keys]/authorityResource",
+          "value": "metadata-store"
+        }
+      ]
+    },
+    {
+      "id": "A-115",
+      "description": "A second, read-write binding reaches the registry's database (same database id).",
+      "expect": [
+        "key-registry-writable-binding",
+        "shared-resource-id"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/databases/[d1-metadata]/databaseId",
+          "value": "REPLACE_WITH_INTEL_KEYS_D1_DATABASE_ID"
+        }
+      ]
+    },
+    {
+      "id": "A-116",
+      "description": "A read-write binding declares a read-only enforcement it does not have.",
+      "expect": [
+        "key-registry-writable-binding"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/databases/[d1-metadata]/bindingEnforcement",
+          "value": {
+            "allowedStatements": "select",
+            "enforcedBy": 600,
+            "enforcement": "Synthetic: claimed but not true."
+          }
+        }
+      ]
+    },
+    {
+      "id": "A-117",
+      "description": "The dead-letter status is recorded only by the weekly cron.",
+      "expect": [
+        "dlq-unmonitored"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/monitoring/cron",
+          "value": "41 4 * * 0"
+        }
+      ]
+    },
+    {
+      "id": "A-118",
+      "description": "The dead-letter status cron runs hourly, which the conservative daily check does not accept.",
+      "expect": [
+        "dlq-unmonitored"
+      ],
+      "ops": [
+        {
+          "op": "add",
+          "path": "/crons/-",
+          "value": {
+            "expression": "7 * * * *",
+            "purpose": "Synthetic hourly cron.",
+            "stopsWhenKillSwitchEngaged": true
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/monitoring/cron",
+          "value": "7 * * * *"
+        }
+      ]
+    },
+    {
+      "id": "A-119",
+      "description": "The dead-letter status cron runs on the first of the month only.",
+      "expect": [
+        "dlq-unmonitored"
+      ],
+      "ops": [
+        {
+          "op": "add",
+          "path": "/crons/-",
+          "value": {
+            "expression": "7 3 1 * *",
+            "purpose": "Synthetic monthly cron.",
+            "stopsWhenKillSwitchEngaged": true
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/monitoring/cron",
+          "value": "7 3 1 * *"
+        }
+      ]
+    },
+    {
+      "id": "A-120",
+      "description": "A 13-day warning plus the 1-day cron interval reaches the 14-day retention.",
+      "expect": [
+        "dlq-unmonitored"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/monitoring/expiryWarningDays",
+          "value": 13
+        }
+      ]
+    },
+    {
+      "id": "A-121",
+      "description": "The status row does not record when it was written, so a stale row is not visible.",
+      "expect": [
+        "dlq-unmonitored"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/monitoring/records",
+          "value": [
+            "backlog-count",
+            "backlog-bytes",
+            "oldest-message-age-seconds"
+          ]
+        }
+      ]
     }
   ],
   "positive": [
@@ -1401,8 +2163,10 @@
           "path": "/budget/unknownResources",
           "value": [
             "access",
+            "d1-keys",
             "d1-metadata",
             "dlq-processing",
+            "owner-alert",
             "queue-processing",
             "r2-objects",
             "r2-quarantine"
@@ -1481,6 +2245,82 @@
             "at": "2026-12-19T10:00:00Z",
             "reference": "Owner spend approval on #598 (synthetic)"
           }
+        }
+      ]
+    },
+    {
+      "id": "P-05",
+      "description": "A shorter registry cache of 1 second is accepted.",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/publicKeyRegistry/maxCacheSeconds",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "id": "P-06",
+      "description": "The default 4-day dead-letter retention with a 2-day warning (2 + the 1-day cron interval < 4) is accepted.",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/messageRetentionDays",
+          "value": 4
+        },
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/monitoring/expiryWarningDays",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "id": "P-07",
+      "description": "When only the owner engages the kill switch, no signed request kind is needed.",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/killSwitch/engage",
+          "value": [
+            "owner"
+          ]
+        },
+        {
+          "op": "replace",
+          "path": "/killSwitch/engageRequestKind",
+          "value": null
+        }
+      ]
+    },
+    {
+      "id": "P-08",
+      "description": "A 12-day warning (12 + 1 < 14) is accepted.",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/monitoring/expiryWarningDays",
+          "value": 12
+        }
+      ]
+    },
+    {
+      "id": "P-09",
+      "description": "The dead-letter status on a second daily cron the plan declares is accepted.",
+      "ops": [
+        {
+          "op": "add",
+          "path": "/crons/-",
+          "value": {
+            "expression": "5 12 * * *",
+            "purpose": "Synthetic second daily cron.",
+            "stopsWhenKillSwitchEngaged": true
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/monitoring/cron",
+          "value": "5 12 * * *"
         }
       ]
     }

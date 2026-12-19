@@ -20,7 +20,7 @@
           "required": ["tags"],
           "properties": {
             "id": { "type": "string", "minLength": 1, "maxLength": 200 },
-            "kind": { "enum": ["test-events", "browser-receipt", "manifest", "domain-receipt", "repair", "admission", "generation"] },
+            "kind": { "enum": ["test-events", "browser-receipt", "manifest", "domain-receipt", "repair", "admission", "generation", "kill-switch"] },
             "digest": { "$ref": "#/$defs/digest" },
             "producedBy": { "$ref": "#/$defs/identity" },
             "state": { "enum": ["quarantined", "pending-review", "approved", "rejected"] },

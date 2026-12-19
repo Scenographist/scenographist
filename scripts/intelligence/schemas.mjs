@@ -1,6 +1,6 @@
 // Closed record schemas and their semantic checks (SCENO-INT-03, #583).
 //
-// The shared interfaces of the intelligence records. Seven kinds, one schema
+// The shared interfaces of the intelligence records. Eight kinds, one schema
 // file each at schemas/intelligence/<kind>.v1.schema.json:
 //
 //   test-events      structured Vitest events of one suite (#584)
@@ -10,6 +10,7 @@
 //   repair           a failure linked to a verified or rejected fix (#605)
 //   admission        the reviewer's decision on one record (#615)
 //   generation       one approved, signed set of admitted knowledge (#604)
+//   kill-switch      the reviewer's signed, engage-only kill switch request (#599, #615)
 //
 // validate(kind, document, options) runs the closed JSON Schema (through
 // json-schema.mjs, which refuses any keyword it does not implement and any
@@ -33,7 +34,10 @@ import { fileURLToPath } from 'node:url';
 import { checkSchema, isDenseArray, isPlainObject, validate as validateSchema } from './json-schema.mjs';
 
 /** The record kinds, in the order of docs/intelligence/schemas.md. Same list as the ingestion kinds of the authority matrix. */
-export const KINDS = Object.freeze(['test-events', 'browser-receipt', 'manifest', 'domain-receipt', 'repair', 'admission', 'generation']);
+export const KINDS = Object.freeze(['test-events', 'browser-receipt', 'manifest', 'domain-receipt', 'repair', 'admission', 'generation', 'kill-switch']);
+
+/** Control kinds: requests that change a control, not records about a revision. They carry no repository or testedSha. */
+export const CONTROL_KINDS = Object.freeze(['kill-switch']);
 
 /** The `schema` discriminator of each kind's current version. */
 export const SCHEMA_NAMES = Object.freeze(Object.fromEntries(KINDS.map((k) => [k, `sceno.intelligence.${k}/v1`])));
@@ -146,6 +150,7 @@ export const FREE_TEXT_FIELDS = Object.freeze({
   repair: Object.freeze([]),
   admission: Object.freeze([]),
   generation: Object.freeze([]),
+  'kill-switch': Object.freeze([]),
 });
 
 /** The manifest member byte limit (2 GiB), from the agreed manifest/v1 interface. */
@@ -576,6 +581,11 @@ function checkGeneration(doc, add, options) {
   }
 }
 
+function checkKillSwitch(doc, add) {
+  checkTimes(doc, ['/requestedAt'], add);
+  if (doc.requester.role !== 'reviewer') add('ROLE_NOT_PERMITTED', '/requester/role', 'only the reviewer sends a kill-switch request');
+}
+
 const SEMANTIC = {
   'test-events': checkTestEvents,
   'browser-receipt': checkBrowserReceipt,
@@ -584,6 +594,7 @@ const SEMANTIC = {
   repair: checkRepair,
   admission: checkAdmission,
   generation: checkGeneration,
+  'kill-switch': checkKillSwitch,
 };
 
 /**

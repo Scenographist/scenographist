@@ -1,0 +1,10 @@
+{
+  "schema": "sceno.intelligence.kill-switch/v1",
+  "action": "engage",
+  "reasonCode": "unexpected-traffic",
+  "requestedAt": "2027-02-30T08:00:00Z",
+  "requester": {
+    "role": "reviewer",
+    "principal": "reviewer-k1"
+  }
+}
