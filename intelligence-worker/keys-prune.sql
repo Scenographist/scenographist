@@ -19,8 +19,10 @@
 -- checks that the whole schema is identical before and after.
 -- Changing any trigger on this table is owner-only and is always a reviewed
 -- SQL file like this one.
-INSERT OR IGNORE INTO revoked_key_tombstones (key_id, public_key)
-SELECT key_id, public_key FROM ingestion_public_keys WHERE status = 'revoked';
+INSERT INTO revoked_key_tombstones (key_id, public_key)
+SELECT k.key_id, k.public_key FROM ingestion_public_keys k
+WHERE k.status = 'revoked'
+  AND NOT EXISTS (SELECT 1 FROM revoked_key_tombstones t WHERE t.key_id = k.key_id OR t.public_key = k.public_key);
 DROP TRIGGER ingestion_public_keys_no_delete;
 DELETE FROM ingestion_public_keys WHERE status = 'revoked';
 CREATE TRIGGER ingestion_public_keys_no_delete BEFORE DELETE ON ingestion_public_keys

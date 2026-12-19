@@ -38,6 +38,14 @@ CREATE TABLE revoked_key_tombstones (
   public_key TEXT NOT NULL UNIQUE
 ) WITHOUT ROWID;
 
+-- Refused before conflict resolution, so INSERT OR REPLACE cannot overwrite
+-- (and so delete) a tombstone either.
+CREATE TRIGGER revoked_key_tombstones_no_reuse BEFORE INSERT ON revoked_key_tombstones
+BEGIN
+  SELECT RAISE(ABORT, 'tombstones are never replaced')
+  WHERE EXISTS (SELECT 1 FROM revoked_key_tombstones WHERE key_id = NEW.key_id OR public_key = NEW.public_key);
+END;
+
 CREATE TRIGGER revoked_key_tombstones_no_update BEFORE UPDATE ON revoked_key_tombstones
 BEGIN
   SELECT RAISE(ABORT, 'tombstones are never changed');

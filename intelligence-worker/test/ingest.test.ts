@@ -533,9 +533,18 @@ test('the key table refuses rows that would make the Worker refuse the whole reg
   assert.throws(insert(row, 'collector-new', 'collector', 'Ed25519', gone.public_key, 'revoked'), /never reused/);
   assert.throws(insert('DELETE FROM revoked_key_tombstones'), /never deleted/);
   assert.throws(insert("UPDATE revoked_key_tombstones SET key_id = 'x'"), /never changed/);
+  assert.throws(insert('INSERT OR REPLACE INTO revoked_key_tombstones VALUES (?, ?)', gone.key_id, pk()), /never replaced/);
+  assert.throws(insert(row, 'collector-y', 'collector', 'Ed25519', gone.public_key, 'active'), /never reused/, 'the tombstone survived');
+
   // New keys still insert, up to the cap again.
   for (let i = count(keys, 'ingestion_public_keys'); i < 64; i++) insert(row, `reviewer-n${i}`, 'reviewer', 'Ed25519', pk(), 'revoked')();
   assert.throws(insert(row, 'reviewer-z', 'reviewer', 'Ed25519', pk(), 'revoked'), /at most 64 keys/);
+  // A second prune tombstones the keys revoked since and skips those already tombstoned.
+  const tombstones = count(keys, 'revoked_key_tombstones');
+  keys.sqlite.exec(prune);
+  assert.deepEqual(schema(), before);
+  assert.deepEqual(keys.sqlite.prepare('SELECT key_id FROM ingestion_public_keys ORDER BY key_id').all(), active);
+  assert.equal(count(keys, 'revoked_key_tombstones'), tombstones + 64 - active.length);
 });
 
 test('INTEL_KEYS is read-only: readOnlyD1 refuses every statement but one SELECT', () => {

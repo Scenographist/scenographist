@@ -181,7 +181,8 @@ should name the two variables.
   reviewed `intelligence-worker/keys-prune.sql`, remote only (a remote
   `d1 execute --file` rolls back on failure; `--local` and the sqlite CLI do
   not). It first records each revoked key id and public key in
-  `revoked_key_tombstones` (never changed or deleted, outside the cap), which
+  `revoked_key_tombstones` (never replaced, changed or deleted, outside the
+  cap), which
   the insert trigger also checks, so a pruned key never comes back; then it
   deletes revoked rows and recreates the no-delete trigger. A test checks that
   the whole schema is identical afterwards, that a pruned id or key is refused,
