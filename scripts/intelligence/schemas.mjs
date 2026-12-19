@@ -203,8 +203,10 @@ export function canonicalJson(value) {
   if (Array.isArray(value)) {
     // map skips holes and join prints them as nothing, so [ , 1] would digest like [1], and other
     // properties would be dropped: refuse both, before anything scales with `length`.
-    if (!isDenseArray(value)) throw new TypeError('canonicalJson: hole in a sparse array, or an array with other properties');
-    return `[${value.map((v) => canonicalJson(v)).join(',')}]`;
+    if (!isDenseArray(value)) throw new TypeError('canonicalJson: hole in a sparse array, an array with other properties, or an array that is not a plain Array');
+    const items = [];
+    for (let i = 0; i < value.length; i++) items.push(canonicalJson(value[i]));
+    return `[${items.join(',')}]`;
   }
   if (isPlainObject(value)) {
     const keys = Object.keys(value).sort(cmpCodePoints);
@@ -261,7 +263,13 @@ export function kindOf(document) {
  * properties other than its indexes, yields nothing: the schema phase reports it
  * once as WRONG_TYPE, and nothing here scales with its `length`.
  */
-const children = (value) => (Array.isArray(value) ? (isDenseArray(value) ? value.map((v, i) => [String(i), v]) : []) : Object.entries(value));
+const children = (value) => {
+  if (!Array.isArray(value)) return Object.entries(value);
+  if (!isDenseArray(value)) return [];
+  const out = [];
+  for (let i = 0; i < value.length; i++) out.push([String(i), value[i]]);
+  return out;
+};
 
 function nonFinitePaths(value, path, depth, out) {
   if (typeof value === 'number' && !Number.isFinite(value)) out.push(path);

@@ -65,7 +65,7 @@ test('arrays: items, prefixItems, minItems, maxItems, uniqueItems', () => {
 test('arrays: a sparse array, or one with other properties, is not a JSON value, reported once at the array', () => {
   // Regression: forEach skipped holes; then walking every index made `length = 1e9` exhaust memory.
   const list = { type: 'array', items: { type: 'integer' }, minItems: 1, maxItems: 3 };
-  const SPARSE = 'is not a JSON value (a sparse array or an array with other properties)';
+  const SPARSE = 'is not a JSON value (a sparse array, an array with other properties, or an array that is not a plain Array)';
   assert.deepEqual(validate(list, new Array(1)).errors, [{ path: '', keyword: 'type', message: SPARSE }]);
   assert.deepEqual(keywords(list, [, 1]), [':type']);
   assert.deepEqual(keywords(list, [1, , 3]), [':type']);
@@ -84,6 +84,15 @@ test('arrays: a sparse array, or one with other properties, is not a JSON value,
   assert.deepEqual(keywords({ type: 'array', items: { type: 'array', items: { type: 'integer' } }, uniqueItems: true }, [new Array(1), new Array(1)]), ['/0:type', '/1:type']);
   assert.throws(() => canonicalJson([, 1]), /sparse array/);
   assert.throws(() => canonicalJson(extra), /other properties/);
+  // Regression: a subclass or a changed prototype supplied its own map or Symbol.species.
+  class Sub extends Array {}
+  const sub = new Sub();
+  sub[0] = 1;
+  assert.deepEqual(keywords(list, sub), [':type']);
+  const swapped = [1];
+  Object.setPrototypeOf(swapped, Object.assign(Object.create(Array.prototype), { map() { throw new Error('boom'); } }));
+  assert.deepEqual(keywords(list, swapped), [':type']);
+  assert.throws(() => canonicalJson(sub), /plain Array/);
   // An explicit undefined is reported at its index.
   assert.deepEqual(keywords(list, [undefined]), ['/0:type']);
 });

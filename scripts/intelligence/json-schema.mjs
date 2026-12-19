@@ -62,12 +62,14 @@ const isPlainObject = (v) => {
 const isCount = (v) => Number.isSafeInteger(v) && v >= 0;
 
 /**
- * True when an array's own keys are exactly its indexes 0..length-1 (plus
- * `length`): no hole and no other property. JSON.parse only makes such arrays.
+ * True when an array has Array.prototype as its prototype and its own keys are
+ * exactly its indexes 0..length-1 (plus `length`): no hole and no other property. JSON.parse only makes such arrays.
  * The cost follows the properties present, not `length`, so `a.length = 1e9`
  * on an empty array is answered at once.
  */
 export function isDenseArray(value) {
+  // A subclass or a changed prototype can supply its own map or Symbol.species: not JSON.parse output.
+  if (Object.getPrototypeOf(value) !== Array.prototype) return false;
   const keys = Reflect.ownKeys(value);
   if (keys.length !== value.length + 1) return false;
   for (let i = 0; i < value.length; i++) if (keys[i] !== String(i)) return false;
@@ -78,8 +80,10 @@ export function isDenseArray(value) {
 export function canonicalJson(value, indent) {
   const sort = (v) => {
     if (Array.isArray(v)) {
-      if (!isDenseArray(v)) throw new TypeError('canonicalJson: a sparse array or an array with other properties');
-      return v.map(sort);
+      if (!isDenseArray(v)) throw new TypeError('canonicalJson: a sparse array, an array with other properties, or an array that is not a plain Array');
+      const out = [];
+      for (let i = 0; i < v.length; i++) out.push(sort(v[i]));
+      return out;
     }
     if (isPlainObject(v)) return Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort(v[k])]));
     return v;
@@ -218,7 +222,7 @@ function visit(root, schema, value, path, errors) {
   if (actual === null) return fail('type', 'is not a JSON value');
   // A hole or a non-index property is not JSON. One error, and the array is not walked:
   // its length may be huge while almost nothing is in it.
-  if (actual === 'array' && !isDenseArray(value)) return fail('type', 'is not a JSON value (a sparse array or an array with other properties)');
+  if (actual === 'array' && !isDenseArray(value)) return fail('type', 'is not a JSON value (a sparse array, an array with other properties, or an array that is not a plain Array)');
   if ('$ref' in schema) visit(root, resolveRef(root, schema.$ref, path), value, path, errors);
   if ('type' in schema) {
     const types = Array.isArray(schema.type) ? schema.type : [schema.type];
@@ -251,7 +255,7 @@ function visit(root, schema, value, path, errors) {
     if (schema.uniqueItems === true) {
       // An item that is not JSON (a nested sparse array) is reported by its own visit; skip the comparison then.
       let texts = null;
-      try { texts = value.map((v) => canonicalJson(v)); } catch { texts = null; }
+      try { texts = []; for (let i = 0; i < value.length; i++) texts.push(canonicalJson(value[i])); } catch { texts = null; }
       if (texts && new Set(texts).size !== texts.length) fail('uniqueItems', 'must not repeat an item');
     }
   }

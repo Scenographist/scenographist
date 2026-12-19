@@ -463,7 +463,7 @@ test('a sparse array is WRONG_TYPE at the array, validate never throws or walks 
   const verified = all.repair.golden.find((c) => c.name === 'golden-verified.json').doc;
   const hole = clone(verified);
   hole.verification.evidence = new Array(1);
-  assert.deepEqual(validate('repair', hole), [{ code: 'WRONG_TYPE', path: '/verification/evidence', message: 'is not a JSON value (a sparse array or an array with other properties)' }]);
+  assert.deepEqual(validate('repair', hole), [{ code: 'WRONG_TYPE', path: '/verification/evidence', message: 'is not a JSON value (a sparse array, an array with other properties, or an array that is not a plain Array)' }]);
   assert.throws(() => recordDigest(hole), /hole in a sparse array/);
   const empty = clone(verified);
   empty.verification.evidence = [];
@@ -480,6 +480,20 @@ test('a sparse array is WRONG_TYPE at the array, validate never throws or walks 
   huge.verification.evidence.length = 1e9;
   assert.deepEqual(codes(validate('repair', huge)), ['WRONG_TYPE']);
   assert.throws(() => recordDigest(huge), /sparse array/);
+  // Regression: an array subclass or a changed prototype ran its own map or Symbol.species in the
+  // pre-walks (validate threw) and in canonicalJson (two different records shared one digest).
+  class Species extends Array {
+    static get [Symbol.species]() { throw new Error('species boom'); }
+  }
+  const spec = clone(verified);
+  const ev = new Species();
+  ev[0] = verified.verification.evidence[0];
+  spec.verification.evidence = ev;
+  assert.deepEqual(codes(validate('repair', spec)), ['WRONG_TYPE']);
+  assert.throws(() => recordDigest(spec), /plain Array/);
+  const proto = clone(verified);
+  Object.setPrototypeOf(proto.verification.evidence, Object.assign(Object.create(Array.prototype), { map() { throw new Error('boom'); } }));
+  assert.deepEqual(codes(validate('repair', proto)), ['WRONG_TYPE']);
   // Regression: NaN or a lone surrogate in a non-index property was dropped, so the record validated and digested like the clean one.
   for (const bad of [NaN, '\ud800', '[REDACTED:x']) {
     const extra = clone(verified);
