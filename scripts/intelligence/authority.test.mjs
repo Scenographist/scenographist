@@ -304,6 +304,48 @@ test('I-11: granting unredacted input to any other identity, or any action but r
   }
 });
 
+test('I-11: while redaction is pending only the collector reads, and nobody signs, approves, changes or revokes, on any resource', () => {
+  const item = { id: 'input-2001', tags: [], executable: false };
+  const base = { item, kind: 'test-events', killSwitch: { engaged: false }, actor: { interactive: true }, target: { root: 'quarantine', path: 'run-1/a.json' } };
+  for (const handling of [{ storage: 'persisted', redaction: 'pending' }, { storage: 'memory', redaction: 'pending' }]) {
+    for (const identity of IDENTITIES) {
+      for (const resource of RESOURCES) {
+        for (const action of ['read', 'sign', 'approve', 'change', 'revoke']) {
+          const d = authorize({ identity, action, resource, context: { ...base, handling } });
+          if (identity === 'collector' && action === 'read') continue;
+          const prohibition = action === 'read' ? 'P-07' : 'P-06';
+          assert.deepEqual(d, { allow: false, reason: 'prohibited', prohibition, when: 'input-unredacted' }, `${identity} ${action} ${resource} ${JSON.stringify(handling)}`);
+        }
+      }
+    }
+  }
+  // The collector's own reads stay allowed: GitHub bytes (R-02) and unredacted input in memory (R-18).
+  const mem = { storage: 'memory', redaction: 'pending' };
+  assert.deepEqual(authorize({ identity: 'collector', action: 'read', resource: 'github-actions-metadata', context: { handling: mem } }), { allow: true, rule: 'R-02' });
+  assert.deepEqual(authorize({ identity: 'collector', action: 'read', resource: 'unredacted-input', context: { item, handling: mem } }), { allow: true, rule: 'R-18' });
+});
+
+test('I-11: narrowing the unredacted-input prohibitions by any one identity and action fails lint and fails closed', () => {
+  const required = [
+    ...IDENTITIES.flatMap((identity) => ['upload', 'write', 'post', 'install', 'egress', 'sign', 'approve', 'change', 'revoke'].map((action) => ({ identity, action }))),
+    ...IDENTITIES.filter((i) => i !== 'collector').map((identity) => ({ identity, action: 'read' })),
+  ];
+  const allow = authorization.cases.find((c) => c.expected.allow);
+  for (const { identity, action } of required) {
+    const m = clone(matrix);
+    // Remove exactly this (identity, action) from every input-unredacted prohibition, keeping the rest of each.
+    m.prohibitions = m.prohibitions.flatMap((p) => {
+      if (p.when !== 'input-unredacted' || !p.identities.includes(identity) || !p.actions.includes(action)) return [p];
+      const others = p.identities.filter((i) => i !== identity);
+      const rest = p.actions.filter((a) => a !== action);
+      return [others.length && { ...p, identities: others }, rest.length && { ...p, id: `${p.id.replace('P-', 'P-9')}`, identities: [identity], actions: rest }].filter(Boolean);
+    });
+    const result = lintMatrix(m);
+    assert.ok(result.violations.some((x) => x.invariant === 'I-11' && x.message.includes(`${identity} ${action}`)), `${identity} ${action}: ${JSON.stringify(result.violations)}`);
+    assert.deepEqual(authorize(allow.input, m), { allow: false, reason: 'invalid-matrix' }, `${identity} ${action}: fails closed`);
+  }
+});
+
 test('every invariant has at least one mutation that breaks it', () => {
   for (const id of [...INVARIANT_IDS, 'SCHEMA']) assert.ok(mutations.cases.some((m) => m.expect.includes(id)), `${id} has no mutation fixture`);
   const ids = mutations.cases.map((m) => m.id);

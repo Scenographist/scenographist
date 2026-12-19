@@ -79,6 +79,10 @@ const UNREDACTED_READ_CONDITION = 'in-memory-before-redaction';
 const REDACTED_ONLY_TARGETS = ['quarantine', 'ingestion-endpoint', ...SERVICE_WRITTEN_STORES, 'dlq'];
 /** Actions that persist or send data; P-06 must deny each of them on unredacted input (I-11). */
 const PERSISTING_ACTIONS = ['upload', 'write', 'post', 'install', 'egress'];
+/** Actions that decide on or change what was collected; P-06 must deny each of them on unredacted input too, so nothing is admitted, approved, changed or revoked on the strength of unredacted bytes (I-11). */
+const DECIDING_ACTIONS = ['sign', 'approve', 'change', 'revoke'];
+/** Identities other than the reader of unredacted input; P-07 must deny each of them read while the data is unredacted (I-11). */
+const NON_UNREDACTED_READERS = IDENTITIES.filter((i) => i !== 'collector');
 const GENERATION_USE_CONDITIONS = ['item-approved', 'item-not-revoked', 'reviewer-signed'];
 const DECISION_CONDITIONS = ['not-producer-of-item', 'receipt-bound'];
 /** Resources whose content is evidence before review: any action on them but read produces evidence (I-01). */
@@ -185,7 +189,8 @@ const REQUIRED_PROHIBITIONS = [
   { when: 'item-executable', identities: IDENTITIES, actions: ['execute', 'install'] },
   { when: 'item-executable', identities: ['local-agent'], actions: ['read'] },
   { when: 'kill-switch-not-released', identities: ['collector', 'reviewer', 'local-agent'], actions: ['post', 'sign', 'install', 'consume'] },
-  { when: 'input-unredacted', identities: IDENTITIES, actions: PERSISTING_ACTIONS, invariant: 'I-11' },
+  { when: 'input-unredacted', identities: IDENTITIES, actions: [...PERSISTING_ACTIONS, ...DECIDING_ACTIONS], invariant: 'I-11' },
+  { when: 'input-unredacted', identities: NON_UNREDACTED_READERS, actions: ['read'], invariant: 'I-11' },
 ];
 
 let committed = null;
@@ -408,6 +413,8 @@ export function lintMatrix(matrix) {
       else if (!r.conditions.includes(UNREDACTED_READ_CONDITION)) v('I-11', `${r.id} grants ${r.identity} read on ${UNREDACTED_RESOURCE} without ${UNREDACTED_READ_CONDITION}`);
     }
   }
+  // The reader's own read must stay reachable: an input-unredacted prohibition on collector read would deny R-18.
+  for (const p of prohibitions) if (p.when === 'input-unredacted' && p.identities.includes(UNREDACTED_READER) && p.actions.includes('read')) v('I-11', `${p.id} denies the ${UNREDACTED_READER} read of unredacted input, which only it may hold`);
   for (const r of rulesOf(UNREDACTED_READER)) {
     if (!r.conditions.includes('redaction-applied') && grants(r, ACTIONS.filter((a) => a !== 'read'), REDACTED_ONLY_TARGETS)) v('I-11', `${r.id} lets the ${UNREDACTED_READER}, which reads unredacted input, persist to ${r.resources.filter((x) => REDACTED_ONLY_TARGETS.includes(x)).join(', ')} without redaction-applied`);
   }

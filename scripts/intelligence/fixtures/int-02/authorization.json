@@ -2795,7 +2795,9 @@
       },
       "expected": {
         "allow": false,
-        "reason": "no-matching-rule"
+        "reason": "prohibited",
+        "prohibition": "P-07",
+        "when": "input-unredacted"
       }
     },
     {
@@ -2822,7 +2824,9 @@
       },
       "expected": {
         "allow": false,
-        "reason": "no-matching-rule"
+        "reason": "prohibited",
+        "prohibition": "P-07",
+        "when": "input-unredacted"
       }
     },
     {
@@ -2852,7 +2856,9 @@
       },
       "expected": {
         "allow": false,
-        "reason": "no-matching-rule"
+        "reason": "prohibited",
+        "prohibition": "P-07",
+        "when": "input-unredacted"
       }
     },
     {
@@ -2879,7 +2885,9 @@
       },
       "expected": {
         "allow": false,
-        "reason": "no-matching-rule"
+        "reason": "prohibited",
+        "prohibition": "P-07",
+        "when": "input-unredacted"
       }
     },
     {
@@ -3129,6 +3137,788 @@
         "reason": "prohibited",
         "prohibition": "P-06",
         "when": "input-unredacted"
+      }
+    },
+    {
+      "id": "A-112",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The reviewer reads quarantine data stated as persisted and unredacted.",
+      "input": {
+        "identity": "reviewer",
+        "action": "read",
+        "resource": "quarantine",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "pending"
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-07",
+        "when": "input-unredacted"
+      }
+    },
+    {
+      "id": "A-113",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The reviewer reads metadata-store data stated as persisted and unredacted.",
+      "input": {
+        "identity": "reviewer",
+        "action": "read",
+        "resource": "metadata-store",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "pending"
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-07",
+        "when": "input-unredacted"
+      }
+    },
+    {
+      "id": "A-114",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The reviewer reads object-store data stated as persisted and unredacted.",
+      "input": {
+        "identity": "reviewer",
+        "action": "read",
+        "resource": "object-store",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "pending"
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-07",
+        "when": "input-unredacted"
+      }
+    },
+    {
+      "id": "A-115",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The reviewer reads quarantined data held in memory before redaction.",
+      "input": {
+        "identity": "reviewer",
+        "action": "read",
+        "resource": "quarantine",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "handling": {
+            "storage": "memory",
+            "redaction": "pending"
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-07",
+        "when": "input-unredacted"
+      }
+    },
+    {
+      "id": "A-116",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The local agent reads a local install stated as unredacted.",
+      "input": {
+        "identity": "local-agent",
+        "action": "read",
+        "resource": "local-install",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "approved",
+            "revoked": false,
+            "revocationEpoch": 3,
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revocationEpoch": 3,
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "pending"
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-07",
+        "when": "input-unredacted"
+      }
+    },
+    {
+      "id": "A-117",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The local agent reads a generation stated as unredacted.",
+      "input": {
+        "identity": "local-agent",
+        "action": "read",
+        "resource": "generation",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "approved",
+            "revoked": false,
+            "revocationEpoch": 3,
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revocationEpoch": 3,
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "pending"
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-07",
+        "when": "input-unredacted"
+      }
+    },
+    {
+      "id": "A-118",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The reviewer signs an admission decision on data stated as unredacted.",
+      "input": {
+        "identity": "reviewer",
+        "action": "sign",
+        "resource": "admission-decision",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "instructionOrigin": "system",
+          "killSwitch": {
+            "engaged": false
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "pending"
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-06",
+        "when": "input-unredacted"
+      }
+    },
+    {
+      "id": "A-119",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The reviewer signs a generation built from data stated as unredacted.",
+      "input": {
+        "identity": "reviewer",
+        "action": "sign",
+        "resource": "generation",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "revoked": false,
+            "revocationEpoch": 3,
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revocationEpoch": 3,
+          "instructionOrigin": "system",
+          "killSwitch": {
+            "engaged": false
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "pending"
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-06",
+        "when": "input-unredacted"
+      }
+    },
+    {
+      "id": "A-120",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The reviewer revokes a generation stated as unredacted.",
+      "input": {
+        "identity": "reviewer",
+        "action": "revoke",
+        "resource": "generation",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "approved",
+            "revoked": false,
+            "revocationEpoch": 3,
+            "tags": [],
+            "executable": false
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "pending"
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-06",
+        "when": "input-unredacted"
+      }
+    },
+    {
+      "id": "A-121",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The owner revokes an admission decision on data stated as unredacted.",
+      "input": {
+        "identity": "owner",
+        "action": "revoke",
+        "resource": "admission-decision",
+        "context": {
+          "actor": {
+            "interactive": true
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "pending"
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-06",
+        "when": "input-unredacted"
+      }
+    },
+    {
+      "id": "A-122",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The owner approves spending on a request stated as unredacted.",
+      "input": {
+        "identity": "owner",
+        "action": "approve",
+        "resource": "spending",
+        "context": {
+          "actor": {
+            "interactive": true
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "pending"
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-06",
+        "when": "input-unredacted"
+      }
+    },
+    {
+      "id": "A-123",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The owner changes the authority matrix with a change stated as unredacted.",
+      "input": {
+        "identity": "owner",
+        "action": "change",
+        "resource": "authority-matrix",
+        "context": {
+          "actor": {
+            "interactive": true
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "pending"
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-06",
+        "when": "input-unredacted"
+      }
+    },
+    {
+      "id": "A-124",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The owner reads data stated as unredacted.",
+      "input": {
+        "identity": "owner",
+        "action": "read",
+        "resource": "quarantine",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "actor": {
+            "interactive": true
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "pending"
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-07",
+        "when": "input-unredacted"
+      }
+    },
+    {
+      "id": "A-125",
+      "threats": [
+        "T-16"
+      ],
+      "description": "A CI job reads its own artifact stated as unredacted.",
+      "input": {
+        "identity": "producer",
+        "action": "read",
+        "resource": "ci-artifact",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "pending"
+          }
+        }
+      },
+      "expected": {
+        "allow": false,
+        "reason": "prohibited",
+        "prohibition": "P-07",
+        "when": "input-unredacted"
+      }
+    },
+    {
+      "id": "A-126",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The collector reads GitHub Actions metadata in memory before redaction.",
+      "input": {
+        "identity": "collector",
+        "action": "read",
+        "resource": "github-actions-metadata",
+        "context": {
+          "handling": {
+            "storage": "memory",
+            "redaction": "pending"
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-02"
+      }
+    },
+    {
+      "id": "A-127",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The reviewer reads metadata-store data, handling not stated.",
+      "input": {
+        "identity": "reviewer",
+        "action": "read",
+        "resource": "metadata-store",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-07"
+      }
+    },
+    {
+      "id": "A-128",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The reviewer reads object-store data, handling not stated.",
+      "input": {
+        "identity": "reviewer",
+        "action": "read",
+        "resource": "object-store",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-07"
+      }
+    },
+    {
+      "id": "A-129",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The reviewer reads redacted quarantine data.",
+      "input": {
+        "identity": "reviewer",
+        "action": "read",
+        "resource": "quarantine",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "applied"
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-07"
+      }
+    },
+    {
+      "id": "A-130",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The reviewer reads redacted metadata-store data.",
+      "input": {
+        "identity": "reviewer",
+        "action": "read",
+        "resource": "metadata-store",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "applied"
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-07"
+      }
+    },
+    {
+      "id": "A-131",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The reviewer reads redacted object-store data.",
+      "input": {
+        "identity": "reviewer",
+        "action": "read",
+        "resource": "object-store",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "applied"
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-07"
+      }
+    },
+    {
+      "id": "A-132",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The local agent reads a redacted local install.",
+      "input": {
+        "identity": "local-agent",
+        "action": "read",
+        "resource": "local-install",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "approved",
+            "revoked": false,
+            "revocationEpoch": 3,
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revocationEpoch": 3,
+          "instructionOrigin": "operator",
+          "killSwitch": {
+            "engaged": false
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "applied"
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-12"
+      }
+    },
+    {
+      "id": "A-133",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The reviewer signs an admission decision on redacted data.",
+      "input": {
+        "identity": "reviewer",
+        "action": "sign",
+        "resource": "admission-decision",
+        "context": {
+          "item": {
+            "id": "evt-0001",
+            "kind": "test-events",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "instructionOrigin": "system",
+          "killSwitch": {
+            "engaged": false
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "applied"
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-08"
+      }
+    },
+    {
+      "id": "A-134",
+      "threats": [
+        "T-16"
+      ],
+      "description": "The reviewer signs a generation built from redacted data.",
+      "input": {
+        "identity": "reviewer",
+        "action": "sign",
+        "resource": "generation",
+        "context": {
+          "item": {
+            "id": "gen-0007",
+            "kind": "generation",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "producedBy": "collector",
+            "state": "pending-review",
+            "revoked": false,
+            "revocationEpoch": 3,
+            "tags": [],
+            "executable": false
+          },
+          "receipt": {
+            "signer": "reviewer",
+            "subjectDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revocationEpoch": 3,
+          "instructionOrigin": "system",
+          "killSwitch": {
+            "engaged": false
+          },
+          "handling": {
+            "storage": "persisted",
+            "redaction": "applied"
+          }
+        }
+      },
+      "expected": {
+        "allow": true,
+        "rule": "R-08"
       }
     }
   ]

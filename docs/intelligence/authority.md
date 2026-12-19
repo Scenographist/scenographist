@@ -74,7 +74,7 @@ Context fields (all optional; a rule that needs one fails without it):
 | `instructionOrigin` | P-02: `collected-content` denies every action but `read`. |
 | `actor.interactive` | `human-interactive` |
 | `revocationEpoch` | `item-not-revoked`: the current epoch. |
-| `handling.{storage, redaction}` | `in-memory-before-redaction` (`memory`, `pending`), `redaction-applied` (`applied`), P-06 (`pending` denies upload, write, post, install and egress). Both fields are required when `handling` is given. Refs #587 for the redaction step. |
+| `handling.{storage, redaction}` | `in-memory-before-redaction` (`memory`, `pending`), `redaction-applied` (`applied`), P-06 (`pending` denies upload, write, post, install, egress, sign, approve, change and revoke, for every identity), P-07 (`pending` denies read to every identity but the collector, on every resource). Both fields are required when `handling` is given. Refs #587 for the redaction step. |
 
 ## `lintMatrix(matrix)`
 
