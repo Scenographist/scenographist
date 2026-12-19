@@ -100,6 +100,7 @@ test('assertNoSecrets fails closed with the kind and JSON path, never the secret
 test('every pattern has a positive case in the fixture or here, and each kind is named once', () => {
   const kinds = PATTERNS.map((p) => p.kind);
   assert.equal(new Set(kinds).size, kinds.length);
+  for (const kind of [...kinds, 'sensitive-field']) assert.match(MARK(kind), /^\[REDACTED:[a-z0-9-]{1,32}\]$/, kind);
   const extra = {
     'slack-token': ['xo', 'xb-', filler('sl', 24)].join(''),
     'stripe-key': ['sk', '_live_', filler('st', 24)].join(''),

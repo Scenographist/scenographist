@@ -96,7 +96,17 @@ Every refusal is a `BoundedInputError` with a `code` from `CODES` and an `at` ob
 
 ### Redaction
 
-`[REDACTED:<kind>]` replaces each match. The kinds, in the order they are applied:
+`[REDACTED:<kind>]` replaces each match, with `kind` matching `[a-z0-9-]{1,32}`.
+
+How records with marks are handled downstream is up to #583:
+- its free-text fields accept a mark;
+- a mark in a structured field (an id, SHA, path, digest or enum) fails validation, and the record is quarantined rather than stored with a hole.
+
+Per-kind counts are returned alongside the records and are not part of the record schemas.
+
+Who may see unredacted input is #582's rule, not this module's: only the collector, in memory, before this redaction runs. Nothing unredacted is persisted.
+
+The kinds, in the order they are applied:
 
 | Kind | Shape |
 | --- | --- |

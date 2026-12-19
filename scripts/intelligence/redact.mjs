@@ -18,11 +18,12 @@ import { dirname, basename, join } from 'node:path';
 import { limits, parseJsonl } from './bounded-input.mjs';
 
 export const SCHEMA = 'sceno.intelligence.redaction/v1';
+// Kinds are [a-z0-9-]{1,32}, the form #583's free-text fields accept (Session 01, 19 December 2026).
 export const MARK = (kind) => `[REDACTED:${kind}]`;
 // Already redacted means exactly one whole mark, followed by a delimiter or the end.
 // A value that only starts with a mark ("[REDACTED:x]hunter22") is still redacted.
-const IS_MARK = /^\[REDACTED:[a-z0-9-]{1,40}\]$/;
-const NOT_MARK = '(?!\\[REDACTED:[a-z0-9-]{1,40}\\](?:[\\s"\',;&@]|$))';
+const IS_MARK = /^\[REDACTED:[a-z0-9-]{1,32}\]$/;
+const NOT_MARK = '(?!\\[REDACTED:[a-z0-9-]{1,32}\\](?:[\\s"\',;&@]|$))';
 const isMark = (s) => IS_MARK.test(s);
 
 /**
