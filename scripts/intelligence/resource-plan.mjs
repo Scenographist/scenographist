@@ -158,6 +158,22 @@ function scanLine(text) {
   return { text: text.trimEnd(), depth, open: quote !== null };
 }
 
+const TOML_ESCAPES = { b: '\b', t: '\t', n: '\n', f: '\f', r: '\r', e: '\x1b', '"': '"', '\\': '\\' };
+
+/** The text a one-line TOML string stands for, escapes read; an escape TOML does not define is refused (`code`). */
+function decodeTomlQuoted(literal, where, code) {
+  if (literal.startsWith("'")) return literal.slice(1, -1);
+  return literal.slice(1, -1).replace(/\\(u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|[\s\S])/g, (escape, body) => {
+    if (body.length === 1) {
+      if (!(body in TOML_ESCAPES)) throw new ResourcePlanError(code, `${where}: the escape ${escape} is not TOML`);
+      return TOML_ESCAPES[body];
+    }
+    const point = Number.parseInt(body.slice(1), 16);
+    if (point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)) throw new ResourcePlanError(code, `${where}: the escape ${escape} is not a Unicode scalar value`);
+    return String.fromCodePoint(point);
+  });
+}
+
 function parseTomlValue(raw) {
   const v = raw.trim();
   let m = /^"((?:[^"\\]|\\.)*)"$/.exec(v);
@@ -226,10 +242,16 @@ export function readWranglerEntries(source, label, code = 'PRODUCTION_SOURCE_UNR
     const rawKey = pair[1];
     const last = rawKey.replace(/^["']|["']$/g, '').split('.').at(-1);
     if (rawKey !== last && TRACKED.has(last)) throw new ResourcePlanError(code, `${where}: the key ${rawKey} is a dotted or quoted form of ${last}, which is not read`);
-    const unquoted = value.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, '""');
+    // Quoted strings are read with their TOML escapes; one that spells a tracked key is kept as that
+    // key, so `{ "database_name" = ... }` and `{ "database\\u005fname" = ... }` are seen like the bare key.
+    const unquoted = value.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, (literal) => {
+      const inner = decodeTomlQuoted(literal, where, code);
+      return TRACKED.has(inner) ? inner : '""';
+    });
     // An inline table anywhere in the value (alone, or inside a list such as
-    // `d1_databases = [ { database_name = "x" } ]`) that sets a tracked key is not read.
-    if (/\{/.test(unquoted) && [...TRACKED].some((k) => new RegExp(`(?:^|[{,\\s])${k}\\s*=`).test(unquoted)))
+    // `d1_databases = [ { database_name = "x" } ]`) that sets a tracked key, bare, quoted or as the
+    // last part of a dotted key (`{ x.database_name = ... }`), is not read.
+    if (/\{/.test(unquoted) && [...TRACKED].some((k) => new RegExp(`(?:^|[{,.\\s])${k}\\s*=`).test(unquoted)))
       throw new ResourcePlanError(code, `${where}: ${last} is an inline table that sets a resource name or id, which is not read`);
     let parsed;
     try {

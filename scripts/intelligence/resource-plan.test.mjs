@@ -175,6 +175,14 @@ test('the production reader fails closed on what it cannot read', () => {
     'env = { staging = { name = "x" } }',
     'd1_databases = [ { binding = "DB", database_name = "x" } ]',
     'r2_buckets = [ { bucket_name = "x" }, ]',
+    // Quoted, escaped or dotted spellings of a tracked key inside an inline table (regression: blanked or missed).
+    'd1_databases = [ { binding = "X", "database_name" = "x" } ]',
+    'd1_databases = [ { "database\\u005fname" = "x" } ]',
+    'd1_databases = [ { x.database_name = "x" } ]',
+    "r2_buckets = [ { 'bucket_name' = 'x' } ]",
+    'staging = { "name" = "x" }',
+    'staging = { d1_databases = [ { "database_name" = "q" } ] }',
+    'staging = { "na\\qme" = "x" }',
     'producers = [\n  { queue = "x" },\n]',
     'list = [ "a", { id = "x" } ]',
     'name = "a\\U0000006Fb"',
@@ -189,6 +197,8 @@ test('the production reader fails closed on what it cannot read', () => {
   assert.deepEqual(readWranglerPairs('[[x]]\nname = "a" # c\nlist = [\n "b",\n "c"\n]\nn = 3\nsimple = { limit = 1 }\n', 't').map((p) => [p.table, p.key, p.value]), [
     ['x', 'name', 'a'], ['x', 'list', ['b', 'c']], ['x', 'n', 3], ['x', 'simple', undefined],
   ]);
+  // A string value that spells a tracked key is a value, not a key, and is read.
+  assert.deepEqual(readWranglerPairs('vars = { note = "database_name = x", other = "bucket_name" }', 't').map((p) => p.key), ['vars']);
   for (const bad of ['../wrangler.toml', '/etc/wrangler.toml', 'a/./wrangler.toml', 'a//wrangler.toml', ''])
     assert.equal(err(() => readProductionSources(reads({ [bad]: '' }), [bad])), 'PRODUCTION_SOURCE_UNSUPPORTED', bad);
   for (const code of ['PRODUCTION_SOURCE_UNREADABLE', 'PRODUCTION_SOURCE_UNSUPPORTED', 'PRODUCTION_SOURCE_UNLISTED', 'EXAMPLE_UNREADABLE', 'PLAN_UNREADABLE', 'MATRIX_INVALID', 'USAGE']) assert.ok(ERROR_CODES.includes(code));

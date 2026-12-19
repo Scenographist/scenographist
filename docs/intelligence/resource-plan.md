@@ -243,7 +243,9 @@ intents and secrets files there are ignored by Git.
 
 - A production source that cannot be read completely (multi-line strings,
   dotted or quoted name keys, a name or id in an inline table, alone or inside
-  a list such as `d1_databases = [ { database_name = "x" } ]`, a string escape
+  a list such as `d1_databases = [ { database_name = "x" } ]`, whether its key
+  is bare, quoted, escaped (`"database\u005fname"`) or the last part of a dotted
+  key (`{ x.database_name = ... }`), a string escape
   the reader does not decode such as `\U`, a missing file) stops the check with
   `PRODUCTION_SOURCE_UNREADABLE` and exit 2. An unknown kind of file stops it
   with `PRODUCTION_SOURCE_UNSUPPORTED`. A Wrangler config in the tree that the
