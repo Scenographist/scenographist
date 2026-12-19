@@ -38,7 +38,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { FilterBar } from "@/components/ui/filter-bar";
 import { formatDistanceToNow } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
 import type { Project } from "@shared/schema";
@@ -51,6 +51,13 @@ import { readUnconfirmed, writeUnconfirmed, type UnconfirmedUpload } from "@/lib
 type FileKind = "image" | "document" | "cad";
 type ViewMode = "grid" | "list";
 type FilterType = "all" | "images" | "documents" | "cad";
+
+const FILTERS: { value: FilterType; label: string; kind?: FileKind }[] = [
+  { value: "all", label: "All" },
+  { value: "images", label: "Images", kind: "image" },
+  { value: "documents", label: "Docs", kind: "document" },
+  { value: "cad", label: "3D & CAD", kind: "cad" },
+];
 
 const kindIcons: Record<FileKind, React.ComponentType<{ className?: string }>> = {
   image: FileImage,
@@ -88,7 +95,7 @@ export function markupHref(file: Pick<ProjectFile, "projectId" | "id">): string 
 }
 
 export default function FilesPage() {
-  const filterPanelId = useId();
+  const resultsId = useId();
   const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [filterType, setFilterType] = useState<FilterType>("all");
@@ -176,20 +183,26 @@ export default function FilesPage() {
     }))
     .filter(entry => entry.count > 0);
 
-  const filteredFiles = useMemo(
-    () =>
-      files.filter((file) => {
-        const kind = kindOf(file.contentType);
-        const matchesSearch = file.name.toLowerCase().includes(searchQuery.toLowerCase());
-        const matchesFilter =
-          filterType === "all" ||
-          (filterType === "images" && kind === "image") ||
-          (filterType === "documents" && kind === "document") ||
-          (filterType === "cad" && kind === "cad");
-        return matchesSearch && matchesFilter;
-      }),
-    [files, searchQuery, filterType],
+  // Counts in the Filters sheet follow the search, so each says what it would show.
+  const searched = useMemo(
+    () => files.filter((file) => file.name.toLowerCase().includes(searchQuery.toLowerCase())),
+    [files, searchQuery],
   );
+  const counts = useMemo(() => {
+    const result = { all: searched.length, images: 0, documents: 0, cad: 0 } as Record<FilterType, number>;
+    for (const file of searched) {
+      const filter = FILTERS.find((f) => f.kind === kindOf(file.contentType));
+      if (filter) result[filter.value] += 1;
+    }
+    return result;
+  }, [searched]);
+  const filterKind = FILTERS.find((f) => f.value === filterType)?.kind;
+  const filteredFiles = useMemo(
+    () => (filterKind ? searched.filter((file) => kindOf(file.contentType) === filterKind) : searched),
+    [searched, filterKind],
+  );
+  const filterLabel = FILTERS.find((f) => f.value === filterType)?.label ?? "All";
+  const narrowed = filterType !== "all" || searchQuery.trim() !== "";
   const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
 
   // A project's first listing may still be in flight after an upload commits,
@@ -394,8 +407,10 @@ export default function FilesPage() {
                   </SelectContent>
                 </Select>
               </label>
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1 min-w-0 sm:max-w-72">
+              {/* Search keeps its own full-width row on phones; filters, chips and
+                  the view toggle wrap below it, so nothing runs past 320 px (#154). */}
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-start">
+                <div className="relative w-full sm:w-72 shrink-0">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                   <Input
                     placeholder="Search files"
@@ -406,40 +421,51 @@ export default function FilesPage() {
                     data-testid="input-search-files"
                   />
                 </div>
-                <div className="flex items-center border rounded-full p-0.5 shrink-0" role="group" aria-label="View">
-                  <Button
-                    variant={viewMode === "grid" ? "secondary" : "ghost"}
-                    size="icon"
-                    className="h-9 w-9 rounded-full"
-                    aria-label="Grid view"
-                    aria-pressed={viewMode === "grid"}
-                    onClick={() => setViewMode("grid")}
-                    data-testid="button-view-grid"
-                  >
-                    <Grid className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    variant={viewMode === "list" ? "secondary" : "ghost"}
-                    size="icon"
-                    className="h-9 w-9 rounded-full"
-                    aria-label="List view"
-                    aria-pressed={viewMode === "list"}
-                    onClick={() => setViewMode("list")}
-                    data-testid="button-view-list"
-                  >
-                    <List className="h-4 w-4" />
-                  </Button>
+                <div className="flex-1 min-w-0">
+                  <FilterBar
+                    groups={[{
+                      id: "type",
+                      label: "Type",
+                      groupLabel: "File type",
+                      options: FILTERS.map(({ value, label }) => ({ value, label, count: project && filesQuery.isSuccess ? counts[value] : undefined })),
+                      value: filterType,
+                      defaultValue: "all",
+                      onChange: (value) => setFilterType(value as FilterType),
+                      controls: resultsId,
+                    }]}
+                    applyLabel={`Show ${filteredFiles.length} ${filteredFiles.length === 1 ? "file" : "files"}`}
+                    shortcutId="files-filters"
+                    shortcutGroup="Files"
+                    testId="files-filters"
+                    trailing={
+                    <div className="flex items-center border rounded-full p-0.5 shrink-0" role="group" aria-label="View">
+                      <Button
+                        variant={viewMode === "grid" ? "secondary" : "ghost"}
+                        size="icon"
+                        className="h-9 w-9 rounded-full"
+                        aria-label="Grid view"
+                        aria-pressed={viewMode === "grid"}
+                        onClick={() => setViewMode("grid")}
+                        data-testid="button-view-grid"
+                      >
+                        <Grid className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        variant={viewMode === "list" ? "secondary" : "ghost"}
+                        size="icon"
+                        className="h-9 w-9 rounded-full"
+                        aria-label="List view"
+                        aria-pressed={viewMode === "list"}
+                        onClick={() => setViewMode("list")}
+                        data-testid="button-view-list"
+                      >
+                        <List className="h-4 w-4" />
+                      </Button>
+                    </div>
+                    }
+                  />
                 </div>
               </div>
-              <Tabs value={filterType} onValueChange={(v) => setFilterType(v as FilterType)}>
-                {/* Four equal columns fit a 320 px screen, so no filter is ever off-screen (#154). */}
-                <TabsList aria-label="File type" className="grid w-full grid-cols-4 h-10 rounded-full sm:inline-grid sm:w-auto">
-                  <TabsTrigger value="all" id={`${filterPanelId}-all`} aria-controls={filterPanelId} className="rounded-full text-xs h-8" data-testid="tab-all">All</TabsTrigger>
-                  <TabsTrigger value="images" id={`${filterPanelId}-images`} aria-controls={filterPanelId} className="rounded-full text-xs h-8" data-testid="tab-images">Images</TabsTrigger>
-                  <TabsTrigger value="documents" id={`${filterPanelId}-documents`} aria-controls={filterPanelId} className="rounded-full text-xs h-8" data-testid="tab-documents">Docs</TabsTrigger>
-                  <TabsTrigger value="cad" id={`${filterPanelId}-cad`} aria-controls={filterPanelId} className="rounded-full text-xs h-8" data-testid="tab-cad">3D & CAD</TabsTrigger>
-                </TabsList>
-              </Tabs>
             </div>
 
             {lostHere.length > 0 && (
@@ -529,13 +555,20 @@ export default function FilesPage() {
                 {project ? `${files.length} ${files.length === 1 ? "file" : "files"} · ${formatBytes(totalBytes)}` : "No project chosen"}
               </span>
             </div>
+            {project && filesQuery.isSuccess && files.length > 0 && narrowed && (
+              // Status in words, never colour alone: what the filter and search leave.
+              <p className="font-mono text-xs text-muted-foreground" role="status" data-testid="files-result-count">
+                {filterType !== "all" ? "1 filter · " : ""}
+                {filteredFiles.length} of {files.length} files
+              </p>
+            )}
 
-            {/* Filters update one results panel. Every controller resolves to it;
-                its accessible name follows the currently selected filter. */}
+            {/* Filters update one results region. Every choice controls it;
+                its accessible name follows the current type filter. */}
             <div
-              role="tabpanel"
-              id={filterPanelId}
-              aria-labelledby={`${filterPanelId}-${filterType}`}
+              role="region"
+              id={resultsId}
+              aria-label={`Results: ${filterLabel}`}
               tabIndex={0}
               className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
