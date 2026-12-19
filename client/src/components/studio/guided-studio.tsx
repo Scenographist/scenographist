@@ -265,10 +265,14 @@ export function GuidedStudio({
         event.preventDefault();
       }}
     >
-      <header className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1.5">
-        <h1 className="min-w-0 truncate font-serif text-xl leading-tight">{scene.title}</h1>
-        <span className="text-[11px] text-muted-foreground">{scene.discipline} · {objects.length} {objects.length === 1 ? "object" : "objects"} · revision {scene.revision}{edited.size ? ` · ${edited.size} edited this visit` : ""}</span>
-        <span className="ml-auto"><GuidedSaveState pending={history.pending} connection={connection} refused={refusedMessage} /></span>
+      {/* On a phone the header is one line: the scene name (truncated) and the
+          saved state, as the phone design retains them. A wrapped second or
+          third line, which a longer state or revision would cause, took the
+          model's height below its share (#5). The details stay for AT. */}
+      <header className={cn("flex min-w-0 items-center gap-x-3 gap-y-1 border-b px-3 py-1.5", mobile ? "flex-nowrap" : "flex-wrap")}>
+        <h1 className={cn("min-w-0 truncate font-serif text-xl leading-tight", mobile && "flex-1")} title={mobile ? scene.title : undefined}>{scene.title}</h1>
+        <span className={mobile ? "sr-only" : "text-[11px] text-muted-foreground"}>{scene.discipline} · {objects.length} {objects.length === 1 ? "object" : "objects"} · revision {scene.revision}{edited.size ? ` · ${edited.size} edited this visit` : ""}</span>
+        <span className={mobile ? "shrink-0" : "ml-auto"}><GuidedSaveState pending={history.pending} connection={connection} refused={refusedMessage} /></span>
       </header>
       <p className="sr-only" role="status" aria-live="polite" data-testid="guided-announcer" key={announcement.key}>{announcement.text}</p>
       <div className="flex min-h-0 flex-1 flex-col">

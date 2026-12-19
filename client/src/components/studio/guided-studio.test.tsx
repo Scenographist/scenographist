@@ -8,6 +8,7 @@ import {
   guidedNextAction,
   nudge,
   readStudioWorkspace,
+  requestedStudioWorkspace,
   storeStudioWorkspace,
 } from "./guided-model";
 
@@ -60,6 +61,27 @@ it("keeps an existing account's implicit Advanced on a browser with no stored ch
   // A stored choice always wins over the account's age.
   expect(readStudioWorkspace({ getItem: () => "guided" }, "2025-01-01 00:00:00")).toBe("guided");
   expect(readStudioWorkspace({ getItem: () => "advanced" }, "2026-12-19 12:00:00")).toBe("advanced");
+});
+
+it("opens a ?workspace= link in that workspace for the visit, without storing it", () => {
+  expect(requestedStudioWorkspace("?workspace=advanced")).toBe("advanced");
+  expect(requestedStudioWorkspace("field=1&workspace=guided")).toBe("guided");
+  expect(requestedStudioWorkspace(new URLSearchParams({ workspace: "advanced" }))).toBe("advanced");
+  // Absent or unknown values ask for nothing: the usual order applies.
+  for (const search of ["", "?workspace=", "?workspace=Advanced", "?workspace=expert", undefined, null])
+    expect(requestedStudioWorkspace(search)).toBeNull();
+  const store = new Map<string, string>();
+  const reads: string[] = [];
+  const storage = { getItem: (key: string) => { reads.push(key); return store.get(key) ?? null; }, setItem: (key: string, value: string) => void store.set(key, value) };
+  // The link wins over the new-account default and over a stored choice...
+  expect(readStudioWorkspace(storage, "2026-12-19 12:00:00", "advanced")).toBe("advanced");
+  storeStudioWorkspace("guided", storage);
+  expect(readStudioWorkspace(storage, "2026-12-19 12:00:00", "advanced")).toBe("advanced");
+  expect(readStudioWorkspace({ getItem: () => "advanced" }, "2025-01-01 00:00:00", "guided")).toBe("guided");
+  // ...without reading or rewriting storage, so the next visit opens as before.
+  expect(reads).toEqual([]);
+  expect(store.get(STUDIO_WORKSPACE_KEY)).toBe("guided");
+  expect(readStudioWorkspace(storage, "2026-12-19 12:00:00", null)).toBe("guided");
 });
 
 it("offers one contextual next action", () => {

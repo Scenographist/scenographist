@@ -13,14 +13,38 @@ export const STUDIO_WORKSPACE_KEY = "scenographist.studio-workspace";
 /** Guided became Studio's default for accounts created from this day (#5). */
 export const GUIDED_DEFAULT_SINCE = Date.UTC(2026, 11, 19);
 
-/** New users start in Guided. A stored choice, Guided or Advanced, always wins
- * and is never rewritten by Studio itself. With no stored choice, an account
- * created before Guided existed has only ever had Advanced: that implicit
- * preference is kept, on every browser, rather than reset to Guided. */
+/** Query parameter that opens one visit in a named workspace:
+ * `/studio/<id>?workspace=advanced`. Links and measurement fixtures use it to
+ * say which Studio they mean (the device packet measures Advanced). */
+export const STUDIO_WORKSPACE_PARAM = "workspace";
+
+/** The workspace a link asks for, or null when it asks for none (or an unknown one). */
+export function requestedStudioWorkspace(search: string | URLSearchParams | null | undefined): StudioWorkspace | null {
+  let value: string | null = null;
+  try {
+    value = (typeof search === "string" ? new URLSearchParams(search) : search)?.get(STUDIO_WORKSPACE_PARAM) ?? null;
+  } catch {
+    value = null;
+  }
+  return value === "advanced" || value === "guided" ? value : null;
+}
+
+/** Which workspace Studio opens in, in this order:
+ * 1. `?workspace=guided|advanced` in the link: for this visit only. It is
+ *    never stored and never rewrites a stored choice, so the next visit
+ *    without it opens as before. Switching during the visit is the person's
+ *    choice: it is stored and the parameter leaves the URL.
+ * 2. A stored choice, Guided or Advanced, written only when the person
+ *    switches and never rewritten by Studio itself.
+ * 3. With neither, an account created before Guided existed has only ever had
+ *    Advanced: that implicit preference is kept, on every browser, rather than
+ *    reset to Guided. New users (and an unknown account age) start in Guided. */
 export function readStudioWorkspace(
   storage: Pick<Storage, "getItem"> | undefined = safeStorage(),
   accountCreatedAt?: string | Date | null,
+  requested: StudioWorkspace | null = null,
 ): StudioWorkspace {
+  if (requested) return requested;
   const fallback: StudioWorkspace = createdBefore(accountCreatedAt, GUIDED_DEFAULT_SINCE) ? "advanced" : "guided";
   try {
     const value = storage?.getItem(STUDIO_WORKSPACE_KEY);

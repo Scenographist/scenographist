@@ -75,7 +75,7 @@ import { partParams } from "@/components/studio/part-view";
 import { closeSheetEntry } from "@/lib/sheet-history";
 import { PendingWalk, useStudioGuidanceCommand } from "@/components/studio/studio-guide";
 import { GuidedStudio, WorkspaceSwitch, type GuidedView } from "@/components/studio/guided-studio";
-import { readStudioWorkspace, storeStudioWorkspace, type StudioWorkspace } from "@/components/studio/guided-model";
+import { readStudioWorkspace, requestedStudioWorkspace, storeStudioWorkspace, STUDIO_WORKSPACE_PARAM, type StudioWorkspace } from "@/components/studio/guided-model";
 import "@/components/lens";
 import type { Project } from "@shared/schema";
 // #22: the From image entry point lives in Blockout mode.
@@ -111,7 +111,12 @@ export default function Studio() {
   // The switch changes only which controls show: selection, tool, mode, camera,
   // take, dock and undo history all stay on this page and carry over.
   const { user: account } = useAuth();
-  const [workspace,setWorkspace]=useState<StudioWorkspace>(()=>readStudioWorkspace(undefined,account?.createdAt));
+  // A link's ?workspace= opens this visit in that workspace without storing it
+  // (see readStudioWorkspace for the order).
+  const search = useSearch();
+  const requestedWorkspace = requestedStudioWorkspace(search);
+  const [workspace,setWorkspace]=useState<StudioWorkspace>(()=>readStudioWorkspace(undefined,account?.createdAt,requestedWorkspace));
+  useEffect(()=>{ if(requestedWorkspace) setWorkspace(requestedWorkspace); },[requestedWorkspace, id]);
   const guided=workspace==='guided';
   const [guidedView,setGuidedView]=useState<GuidedView>("perspective");
   const guidedButton=useRef<HTMLButtonElement>(null);
@@ -127,13 +132,19 @@ export default function Studio() {
   const applyWorkspace=useCallback((next:StudioWorkspace,focus?:(()=>void)|null)=>{
     storeStudioWorkspace(next);
     setWorkspace(next);
+    // The person chose: a reload follows that choice, not the link's.
+    if(requestedWorkspace&&id){
+      const params=new URLSearchParams(search);
+      params.delete(STUDIO_WORKSPACE_PARAM);
+      navigate(`/studio/${id}${params.size?`?${params}`:""}`,{replace:true});
+    }
     reopenCamera();
     if(focus===null)return;
     requestAnimationFrame(()=>{
       if(focus)focus();
       else (next==='guided'?guidedButton.current:modeButtons.current[modeRef.current])?.focus({preventScroll:true});
     });
-  },[reopenCamera]);
+  },[reopenCamera,requestedWorkspace,id,search,navigate]);
   const changeGuidance=useCallback((enabled:boolean)=>applyWorkspace(enabled?'guided':'advanced'),[applyWorkspace]);
   const changeGuidedView=useCallback((view:GuidedView)=>{reopenCamera();setGuidedView(view);},[reopenCamera]);
   const guidedViewRef=useRef(guidedView);
@@ -171,7 +182,6 @@ export default function Studio() {
   });
   const projects = useQuery<Project[]>({ queryKey: ["/api/projects"] });
   // A copied take link opens the scene with that take selected (#10).
-  const search = useSearch();
   const searchParams = new URLSearchParams(search);
   const fieldMode = searchParams.get("field") === "1";
   // Runs after the commit that swapped the viewport: unmount cleanups (the old
@@ -419,10 +429,12 @@ export default function Studio() {
   });
   const header = (
     <header className="flex flex-wrap items-center justify-between border-b p-3 gap-3">
-      <div>
-        <h1 className="text-sm font-mono">{scene?.title ?? "Studio"}</h1>
+      {/* The name truncates before the actions wrap: a second header or
+          toolbar row leaves Blockout's Plan view no height at 1280×800 (#368). */}
+      <div className="min-w-0 flex-1 basis-48">
+        <h1 className="truncate text-sm font-mono" title={scene?.title}>{scene?.title ?? "Studio"}</h1>
         {scene && (
-          <p className="text-[11px] text-muted-foreground font-mono">
+          <p className="truncate text-[11px] text-muted-foreground font-mono">
             {scene.discipline} · {formatLength(scene.bounds.width)} ×{" "}
             {formatLength(scene.bounds.depth)} ×{" "}
             {formatLength(scene.bounds.height)} · revision {scene.revision}
@@ -447,6 +459,10 @@ export default function Studio() {
             <Button ref={fieldEntry} size="sm" variant="outline" aria-keyshortcuts="Shift+B" onClick={() => setFieldMode(true)}>
               Field mode
             </Button>
+            {/* #5: Guided/Advanced sits with Field mode, the other layout
+                switch. In the mode toolbar it wrapped that row to two lines at
+                1280 px and left the Plan view no height. */}
+            <WorkspaceSwitch value="advanced" onChange={(value) => changeGuidance(value === "guided")} />
           </>
         )}
         <Button
@@ -842,7 +858,6 @@ export default function Studio() {
           </Button>
         ))}
         <SceneHistoryControls history={query} />
-        <WorkspaceSwitch value="advanced" onChange={(value) => changeGuidance(value === "guided")} />
         {id && query.connection !== "live" && (
           <span role="status" className="ml-auto text-xs text-muted-foreground">
             {query.connection === "connecting" ? "Connecting…" : "Reconnecting · checking for saved changes…"}
