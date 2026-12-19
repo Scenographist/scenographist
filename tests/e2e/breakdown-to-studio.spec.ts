@@ -173,7 +173,7 @@ test('a size and quantity edit survives a reload, the Confirm summary reflects i
   expect(creates).toBe(1);
 });
 
-test('the header New scene opens the sheet on its Brief step from the Dashboard, Studio and /projects/new', async ({ page, context }) => {
+test('the header New scene opens the creation sheet, whose Brief step is one choice away, from the Dashboard and /projects/new', async ({ page, context }) => {
   test.setTimeout(90_000);
   await fixtureOwner(context, 'header-new-scene');
   const dialog = page.getByRole('dialog', { name: 'New scene' });
@@ -181,6 +181,10 @@ test('the header New scene opens the sheet on its Brief step from the Dashboard,
   await page.goto('/dashboard');
   await expect(page.getByRole('heading', { name: 'Scenes' })).toBeVisible();
   await page.getByTestId('button-new-scene-header').click();
+  // #353: the sheet opens on Start blank / Try a sample; the brief is under More options.
+  await expect(dialog.getByTestId('creation-panel')).toBeVisible();
+  await dialog.getByText('More options').click();
+  await dialog.getByRole('button', { name: 'Write a brief instead' }).click();
   await expect(brief).toBeVisible();
   // #6: the relocated whole-scene controls and the no-model empty scene are on the Brief step.
   await expect(dialog.getByText('Advanced · whole-scene parameters')).toBeVisible();
@@ -189,5 +193,8 @@ test('the header New scene opens the sheet on its Brief step from the Dashboard,
   await expect(dialog).toHaveCount(0);
   await page.goto('/projects/new');
   await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(dialog.getByTestId('creation-panel')).toBeVisible();
+  await dialog.getByText('More options').click();
+  await dialog.getByRole('button', { name: 'Write a brief instead' }).click();
   await expect(brief).toBeVisible();
 });

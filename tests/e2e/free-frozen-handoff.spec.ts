@@ -13,7 +13,7 @@ test('a free first scene keeps the same object and revision in a frozen review a
 
   await page.goto('/projects/new');
   const sheet = page.getByRole('dialog', { name: 'New scene' });
-  await sheet.getByRole('button', { name: 'Create empty scene', exact: true }).click();
+  await sheet.getByRole('button', { name: /^Create project and scene/ }).click();
   await expect(page).toHaveURL(/\/studio\//);
   const sceneId = new URL(page.url()).pathname.split('/').pop()!;
   await page.getByRole('toolbar', { name: 'Blockout tools' }).getByRole('button', { name: /^volume/i }).click();

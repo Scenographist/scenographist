@@ -56,14 +56,14 @@ test('one complete synthetic journey and one blocked journey, scored as a dry ru
   const tasks: Record<string, unknown>[] = [];
   const observations: Record<string, unknown> = {};
 
-  // T1, first route tried: the header New scene. With no projects, #353 leaves this sheet without a project to choose.
+  // T1, first route tried: the header New scene. Before #353 an account with no projects was blocked here; it now proposes the project and scene together.
   let start = await now();
   const start0 = start;
   await page.getByTestId('button-new-scene-header').click();
   const sheet = page.getByRole('dialog', { name: 'New scene' });
   await expect(sheet).toBeVisible();
-  await expect(sheet.getByText('No model call for an empty scene')).toBeVisible();
-  await sheet.getByRole('button', { name: 'Create empty scene' }).click();
+  await expect(sheet.getByText('Proposed together · no project to pick')).toBeVisible();
+  await sheet.getByRole('button', { name: /^Create project and scene/ }).click();
   const refused = sheet.getByText('Choose a project for the scene');
   await expect(refused.or(page.getByTestId('blockout-empty'))).toBeVisible();
   observations.headerEntryBlocked = await refused.isVisible();

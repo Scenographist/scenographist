@@ -46,12 +46,13 @@ it('closes account-bound drafts on a switch and never navigates on the old commi
  const client=new QueryClient({defaultOptions:{queries:{retry:false,queryFn:getQueryFn({on401:'throw'})}}});
  const app=<QueryClientProvider client={client}><NewSceneSheet/></QueryClientProvider>;
  const {rerender}=render(app);act(()=>openNewScene());
- await screen.findByText(/Recover creation: Owner A/);
- fireEvent.click(screen.getByRole('button',{name:'Retry original creation'}));await waitFor(()=>expect(accept).toBeTruthy());
+ // #353: the interrupted view keeps the original choices and retries the same request once.
+ const interrupted=await screen.findByTestId('creation-interrupted');expect(interrupted.textContent).toContain('Owner A');
+ fireEvent.click(screen.getByRole('button',{name:'Retry once'}));await waitFor(()=>expect(accept).toBeTruthy());
  auth.user={id:'b'};rerender(<QueryClientProvider client={client}><NewSceneSheet/></QueryClientProvider>);
  expect(screen.queryByRole('dialog')).toBeNull();
  await act(async()=>{accept(Response.json({id:'scene-a',projectId:'project-a'}));});
  expect(navigate).not.toHaveBeenCalled();
  act(()=>openNewScene());await screen.findByRole('dialog',{name:'New scene'});
- expect(screen.queryByText(/Recover creation: Owner A/)).toBeNull();client.clear();
+ expect(screen.queryByTestId('creation-interrupted')).toBeNull();expect(screen.queryByText('Owner A')).toBeNull();client.clear();
 });
