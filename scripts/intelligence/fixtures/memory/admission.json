@@ -1,0 +1,711 @@
+{
+  "_comment": "SCENO-INT-32 (#612) admission fixtures. Hex values are SHA-256/SHA-1 of readable labels, not real commits.",
+  "cases": [
+    {
+      "name": "admitted: independent, reproduced, passing receipt at the after commit",
+      "repair": {
+        "schema": "sceno.intelligence.repair/v0",
+        "id": "rep-door-width",
+        "fingerprint": "2135355ab238130ea377b061c2ae9d6cb368a5d6f278ce087db5b6e75e59fb1c",
+        "beforeSha": "24c4725c4586d0f09a37be63c9c3dda834ac2362",
+        "afterSha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+        "patchDigest": "0b0923fba923c062bacfad1aec53538a278193045bf1f67418ef1da59e0a6ef5",
+        "producer": "agent:builder-1",
+        "sourceTasks": [
+          "task-door-01",
+          "task-door-02"
+        ],
+        "reproduction": {
+          "command": "npx vitest run worker/test/opening-schedule.test.ts",
+          "beforeExit": 1,
+          "afterExit": 0
+        },
+        "regression": {
+          "receiptDigest": "2d320664b99d456d9a4a4b12e6297dba2f46e4da0657311bbf4305307eccff10",
+          "sha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+          "verdict": "pass",
+          "checker": "collector:ci-1"
+        },
+        "summary": "Opening widths in the schedule are millimetres; convert before comparing with route clearance.",
+        "outcome": "proposed"
+      },
+      "review": {
+        "schema": "sceno.intelligence.review/v0",
+        "subject": "rep-door-width",
+        "reviewer": "reviewer:lead-1",
+        "decision": "approve",
+        "reason": "Reproduction and receipt checked at the after commit."
+      },
+      "expect": {
+        "status": "admitted",
+        "codes": []
+      }
+    },
+    {
+      "name": "admitted: second failure family",
+      "repair": {
+        "schema": "sceno.intelligence.repair/v0",
+        "id": "rep-route-loop",
+        "fingerprint": "3363f2c7f6f5d6378302d1693cd253b5fa1e1aa468ca88862ba2a0b06e583c1d",
+        "beforeSha": "8ba4e02c241fd73c5fd6d022ca03ecb11ce19545",
+        "afterSha": "0b6a7af4f5cc0663735147aa35b51b1e497d5a91",
+        "patchDigest": "60082827162640b19b59246598328d63a0bdf1691199fc3c9a3662b576607159",
+        "producer": "agent:builder-1",
+        "sourceTasks": [
+          "task-route-01"
+        ],
+        "reproduction": {
+          "command": "npx vitest run worker/test/opening-schedule.test.ts",
+          "beforeExit": 1,
+          "afterExit": 0
+        },
+        "regression": {
+          "receiptDigest": "ed376339fe74c8f9bb51f5f7930ea519d5242a6abf0723961dc1098389659b22",
+          "sha": "0b6a7af4f5cc0663735147aa35b51b1e497d5a91",
+          "verdict": "pass",
+          "checker": "collector:ci-1"
+        },
+        "summary": "Visitor route search revisits rooms through a loop; keep a visited set.",
+        "outcome": "proposed"
+      },
+      "review": {
+        "schema": "sceno.intelligence.review/v0",
+        "subject": "rep-route-loop",
+        "reviewer": "reviewer:lead-1",
+        "decision": "approve",
+        "reason": "Reproduction and receipt checked at the after commit."
+      },
+      "expect": {
+        "status": "admitted",
+        "codes": []
+      }
+    },
+    {
+      "name": "negative: reviewer rejected the approach",
+      "repair": {
+        "schema": "sceno.intelligence.repair/v0",
+        "id": "rep-door-width-round",
+        "fingerprint": "2135355ab238130ea377b061c2ae9d6cb368a5d6f278ce087db5b6e75e59fb1c",
+        "beforeSha": "24c4725c4586d0f09a37be63c9c3dda834ac2362",
+        "afterSha": "bb568ff0a4d4d4e459c88e4ad3f2ffffda78fed4",
+        "patchDigest": "3cbd8febdc587f3b0b3a61680c5f8077e029e3cc4228386bfc5e7490687fc5ea",
+        "producer": "agent:builder-1",
+        "sourceTasks": [
+          "task-door-03"
+        ],
+        "reproduction": {
+          "command": "npx vitest run worker/test/opening-schedule.test.ts",
+          "beforeExit": 1,
+          "afterExit": 0
+        },
+        "regression": {
+          "receiptDigest": "9233291ee8b26dc5a0e799a565e63e1b06d784900e13264e9f83205ce2e7fc98",
+          "sha": "bb568ff0a4d4d4e459c88e4ad3f2ffffda78fed4",
+          "verdict": "pass",
+          "checker": "collector:ci-1"
+        },
+        "summary": "Rounding widths before comparing hides 1 mm violations.",
+        "outcome": "proposed"
+      },
+      "review": {
+        "schema": "sceno.intelligence.review/v0",
+        "subject": "rep-door-width-round",
+        "reviewer": "reviewer:lead-1",
+        "decision": "reject",
+        "reason": "Rounding hides real 1 mm violations."
+      },
+      "expect": {
+        "status": "negative",
+        "codes": [
+          "reviewer-rejected"
+        ]
+      }
+    },
+    {
+      "name": "negative: regression receipt failed",
+      "repair": {
+        "schema": "sceno.intelligence.repair/v0",
+        "id": "rep-route-timeout",
+        "fingerprint": "3363f2c7f6f5d6378302d1693cd253b5fa1e1aa468ca88862ba2a0b06e583c1d",
+        "beforeSha": "8ba4e02c241fd73c5fd6d022ca03ecb11ce19545",
+        "afterSha": "e9c6db41329ce5cc63528a0aabda611f3b648e0e",
+        "patchDigest": "2f9d56ce30a8134b2b1e4fd9747509e2f80876043ba3de4e25d42317fab1be7b",
+        "producer": "agent:builder-1",
+        "sourceTasks": [
+          "task-route-02"
+        ],
+        "reproduction": {
+          "command": "npx vitest run worker/test/opening-schedule.test.ts",
+          "beforeExit": 1,
+          "afterExit": 0
+        },
+        "regression": {
+          "receiptDigest": "42313b13ae3226385ade8ccae7e3cb34f5ab4db1cbf047c1830f913f91e50333",
+          "sha": "e9c6db41329ce5cc63528a0aabda611f3b648e0e",
+          "verdict": "fail",
+          "checker": "collector:ci-1"
+        },
+        "summary": "Raising the search timeout lets the loop finish but does not stop it.",
+        "outcome": "proposed"
+      },
+      "review": {
+        "schema": "sceno.intelligence.review/v0",
+        "subject": "rep-route-timeout",
+        "reviewer": "reviewer:lead-1",
+        "decision": "approve",
+        "reason": "Reproduction and receipt checked at the after commit."
+      },
+      "expect": {
+        "status": "negative",
+        "codes": [
+          "regression-failed"
+        ]
+      }
+    },
+    {
+      "name": "negative: abandoned by its producer",
+      "repair": {
+        "schema": "sceno.intelligence.repair/v0",
+        "id": "rep-abandoned",
+        "fingerprint": "3363f2c7f6f5d6378302d1693cd253b5fa1e1aa468ca88862ba2a0b06e583c1d",
+        "beforeSha": "8ba4e02c241fd73c5fd6d022ca03ecb11ce19545",
+        "afterSha": "c97823334bf016e0f103ba29f7886b19069d2dd6",
+        "patchDigest": "473cc0a4985c72b71e1a30b42ce759b2c01586f566742c0941fa4935d2d07f8d",
+        "producer": "agent:builder-1",
+        "sourceTasks": [],
+        "reproduction": {
+          "command": "npx vitest run worker/test/opening-schedule.test.ts",
+          "beforeExit": 1,
+          "afterExit": 0
+        },
+        "regression": {
+          "receiptDigest": "80a9c825e78379ecedc87c70e8d55a75ade62d32e0abf40a112c55b9a055d308",
+          "sha": "c97823334bf016e0f103ba29f7886b19069d2dd6",
+          "verdict": "pass",
+          "checker": "collector:ci-1"
+        },
+        "summary": "Skipping the looping room was abandoned by the producer.",
+        "outcome": "abandoned"
+      },
+      "review": {
+        "schema": "sceno.intelligence.review/v0",
+        "subject": "rep-abandoned",
+        "reviewer": "reviewer:lead-1",
+        "decision": "approve",
+        "reason": "Reproduction and receipt checked at the after commit."
+      },
+      "expect": {
+        "status": "negative",
+        "codes": [
+          "abandoned"
+        ]
+      }
+    },
+    {
+      "name": "refused: reviewer is the producer",
+      "repair": {
+        "schema": "sceno.intelligence.repair/v0",
+        "id": "rep-self",
+        "fingerprint": "2135355ab238130ea377b061c2ae9d6cb368a5d6f278ce087db5b6e75e59fb1c",
+        "beforeSha": "24c4725c4586d0f09a37be63c9c3dda834ac2362",
+        "afterSha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+        "patchDigest": "0b0923fba923c062bacfad1aec53538a278193045bf1f67418ef1da59e0a6ef5",
+        "producer": "agent:builder-1",
+        "sourceTasks": [
+          "task-door-01",
+          "task-door-02"
+        ],
+        "reproduction": {
+          "command": "npx vitest run worker/test/opening-schedule.test.ts",
+          "beforeExit": 1,
+          "afterExit": 0
+        },
+        "regression": {
+          "receiptDigest": "2d320664b99d456d9a4a4b12e6297dba2f46e4da0657311bbf4305307eccff10",
+          "sha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+          "verdict": "pass",
+          "checker": "collector:ci-1"
+        },
+        "summary": "Opening widths in the schedule are millimetres; convert before comparing with route clearance.",
+        "outcome": "proposed"
+      },
+      "review": {
+        "schema": "sceno.intelligence.review/v0",
+        "subject": "rep-self",
+        "reviewer": "reviewer:builder-1",
+        "decision": "approve",
+        "reason": "Reproduction and receipt checked at the after commit."
+      },
+      "expect": {
+        "status": "refused",
+        "codes": [
+          "self-approval"
+        ]
+      }
+    },
+    {
+      "name": "refused: reviewer took the regression receipt",
+      "repair": {
+        "schema": "sceno.intelligence.repair/v0",
+        "id": "rep-checker",
+        "fingerprint": "2135355ab238130ea377b061c2ae9d6cb368a5d6f278ce087db5b6e75e59fb1c",
+        "beforeSha": "24c4725c4586d0f09a37be63c9c3dda834ac2362",
+        "afterSha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+        "patchDigest": "0b0923fba923c062bacfad1aec53538a278193045bf1f67418ef1da59e0a6ef5",
+        "producer": "agent:builder-1",
+        "sourceTasks": [
+          "task-door-01",
+          "task-door-02"
+        ],
+        "reproduction": {
+          "command": "npx vitest run worker/test/opening-schedule.test.ts",
+          "beforeExit": 1,
+          "afterExit": 0
+        },
+        "regression": {
+          "receiptDigest": "2d320664b99d456d9a4a4b12e6297dba2f46e4da0657311bbf4305307eccff10",
+          "sha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+          "verdict": "pass",
+          "checker": "collector:lead-1"
+        },
+        "summary": "Opening widths in the schedule are millimetres; convert before comparing with route clearance.",
+        "outcome": "proposed"
+      },
+      "review": {
+        "schema": "sceno.intelligence.review/v0",
+        "subject": "rep-checker",
+        "reviewer": "reviewer:lead-1",
+        "decision": "approve",
+        "reason": "Reproduction and receipt checked at the after commit."
+      },
+      "expect": {
+        "status": "refused",
+        "codes": [
+          "self-approval"
+        ]
+      }
+    },
+    {
+      "name": "refused: producer took its own regression receipt",
+      "repair": {
+        "schema": "sceno.intelligence.repair/v0",
+        "id": "rep-own-receipt",
+        "fingerprint": "2135355ab238130ea377b061c2ae9d6cb368a5d6f278ce087db5b6e75e59fb1c",
+        "beforeSha": "24c4725c4586d0f09a37be63c9c3dda834ac2362",
+        "afterSha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+        "patchDigest": "0b0923fba923c062bacfad1aec53538a278193045bf1f67418ef1da59e0a6ef5",
+        "producer": "agent:builder-1",
+        "sourceTasks": [
+          "task-door-01",
+          "task-door-02"
+        ],
+        "reproduction": {
+          "command": "npx vitest run worker/test/opening-schedule.test.ts",
+          "beforeExit": 1,
+          "afterExit": 0
+        },
+        "regression": {
+          "receiptDigest": "2d320664b99d456d9a4a4b12e6297dba2f46e4da0657311bbf4305307eccff10",
+          "sha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+          "verdict": "pass",
+          "checker": "collector:builder-1"
+        },
+        "summary": "Opening widths in the schedule are millimetres; convert before comparing with route clearance.",
+        "outcome": "proposed"
+      },
+      "review": {
+        "schema": "sceno.intelligence.review/v0",
+        "subject": "rep-own-receipt",
+        "reviewer": "reviewer:lead-1",
+        "decision": "approve",
+        "reason": "Reproduction and receipt checked at the after commit."
+      },
+      "expect": {
+        "status": "refused",
+        "codes": [
+          "self-checked"
+        ]
+      }
+    },
+    {
+      "name": "refused: failure never reproduced",
+      "repair": {
+        "schema": "sceno.intelligence.repair/v0",
+        "id": "rep-noreproduce",
+        "fingerprint": "2135355ab238130ea377b061c2ae9d6cb368a5d6f278ce087db5b6e75e59fb1c",
+        "beforeSha": "24c4725c4586d0f09a37be63c9c3dda834ac2362",
+        "afterSha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+        "patchDigest": "0b0923fba923c062bacfad1aec53538a278193045bf1f67418ef1da59e0a6ef5",
+        "producer": "agent:builder-1",
+        "sourceTasks": [
+          "task-door-01",
+          "task-door-02"
+        ],
+        "reproduction": {
+          "command": "npx vitest run worker/test/opening-schedule.test.ts",
+          "beforeExit": 0,
+          "afterExit": 0
+        },
+        "regression": {
+          "receiptDigest": "2d320664b99d456d9a4a4b12e6297dba2f46e4da0657311bbf4305307eccff10",
+          "sha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+          "verdict": "pass",
+          "checker": "collector:ci-1"
+        },
+        "summary": "Opening widths in the schedule are millimetres; convert before comparing with route clearance.",
+        "outcome": "proposed"
+      },
+      "review": {
+        "schema": "sceno.intelligence.review/v0",
+        "subject": "rep-noreproduce",
+        "reviewer": "reviewer:lead-1",
+        "decision": "approve",
+        "reason": "Reproduction and receipt checked at the after commit."
+      },
+      "expect": {
+        "status": "refused",
+        "codes": [
+          "not-reproduced"
+        ]
+      }
+    },
+    {
+      "name": "refused: receipt taken at another revision",
+      "repair": {
+        "schema": "sceno.intelligence.repair/v0",
+        "id": "rep-old-receipt",
+        "fingerprint": "2135355ab238130ea377b061c2ae9d6cb368a5d6f278ce087db5b6e75e59fb1c",
+        "beforeSha": "24c4725c4586d0f09a37be63c9c3dda834ac2362",
+        "afterSha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+        "patchDigest": "0b0923fba923c062bacfad1aec53538a278193045bf1f67418ef1da59e0a6ef5",
+        "producer": "agent:builder-1",
+        "sourceTasks": [
+          "task-door-01",
+          "task-door-02"
+        ],
+        "reproduction": {
+          "command": "npx vitest run worker/test/opening-schedule.test.ts",
+          "beforeExit": 1,
+          "afterExit": 0
+        },
+        "regression": {
+          "receiptDigest": "2d320664b99d456d9a4a4b12e6297dba2f46e4da0657311bbf4305307eccff10",
+          "sha": "24c4725c4586d0f09a37be63c9c3dda834ac2362",
+          "verdict": "pass",
+          "checker": "collector:ci-1"
+        },
+        "summary": "Opening widths in the schedule are millimetres; convert before comparing with route clearance.",
+        "outcome": "proposed"
+      },
+      "review": {
+        "schema": "sceno.intelligence.review/v0",
+        "subject": "rep-old-receipt",
+        "reviewer": "reviewer:lead-1",
+        "decision": "approve",
+        "reason": "Reproduction and receipt checked at the after commit."
+      },
+      "expect": {
+        "status": "refused",
+        "codes": [
+          "receipt-revision"
+        ]
+      }
+    },
+    {
+      "name": "refused: approval by a non-reviewer identity",
+      "repair": {
+        "schema": "sceno.intelligence.repair/v0",
+        "id": "rep-role",
+        "fingerprint": "2135355ab238130ea377b061c2ae9d6cb368a5d6f278ce087db5b6e75e59fb1c",
+        "beforeSha": "24c4725c4586d0f09a37be63c9c3dda834ac2362",
+        "afterSha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+        "patchDigest": "0b0923fba923c062bacfad1aec53538a278193045bf1f67418ef1da59e0a6ef5",
+        "producer": "agent:builder-1",
+        "sourceTasks": [
+          "task-door-01",
+          "task-door-02"
+        ],
+        "reproduction": {
+          "command": "npx vitest run worker/test/opening-schedule.test.ts",
+          "beforeExit": 1,
+          "afterExit": 0
+        },
+        "regression": {
+          "receiptDigest": "2d320664b99d456d9a4a4b12e6297dba2f46e4da0657311bbf4305307eccff10",
+          "sha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+          "verdict": "pass",
+          "checker": "collector:ci-1"
+        },
+        "summary": "Opening widths in the schedule are millimetres; convert before comparing with route clearance.",
+        "outcome": "proposed"
+      },
+      "review": {
+        "schema": "sceno.intelligence.review/v0",
+        "subject": "rep-role",
+        "reviewer": "agent:helper-2",
+        "decision": "approve",
+        "reason": "Reproduction and receipt checked at the after commit."
+      },
+      "expect": {
+        "status": "refused",
+        "codes": [
+          "reviewer-role"
+        ]
+      }
+    },
+    {
+      "name": "refused: review is for another repair",
+      "repair": {
+        "schema": "sceno.intelligence.repair/v0",
+        "id": "rep-subject",
+        "fingerprint": "2135355ab238130ea377b061c2ae9d6cb368a5d6f278ce087db5b6e75e59fb1c",
+        "beforeSha": "24c4725c4586d0f09a37be63c9c3dda834ac2362",
+        "afterSha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+        "patchDigest": "0b0923fba923c062bacfad1aec53538a278193045bf1f67418ef1da59e0a6ef5",
+        "producer": "agent:builder-1",
+        "sourceTasks": [
+          "task-door-01",
+          "task-door-02"
+        ],
+        "reproduction": {
+          "command": "npx vitest run worker/test/opening-schedule.test.ts",
+          "beforeExit": 1,
+          "afterExit": 0
+        },
+        "regression": {
+          "receiptDigest": "2d320664b99d456d9a4a4b12e6297dba2f46e4da0657311bbf4305307eccff10",
+          "sha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+          "verdict": "pass",
+          "checker": "collector:ci-1"
+        },
+        "summary": "Opening widths in the schedule are millimetres; convert before comparing with route clearance.",
+        "outcome": "proposed"
+      },
+      "review": {
+        "schema": "sceno.intelligence.review/v0",
+        "subject": "rep-other",
+        "reviewer": "reviewer:lead-1",
+        "decision": "approve",
+        "reason": "Reproduction and receipt checked at the after commit."
+      },
+      "expect": {
+        "status": "refused",
+        "codes": [
+          "review-subject"
+        ]
+      }
+    },
+    {
+      "name": "refused: training or weights field",
+      "repair": {
+        "schema": "sceno.intelligence.repair/v0",
+        "id": "rep-weights",
+        "fingerprint": "2135355ab238130ea377b061c2ae9d6cb368a5d6f278ce087db5b6e75e59fb1c",
+        "beforeSha": "24c4725c4586d0f09a37be63c9c3dda834ac2362",
+        "afterSha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+        "patchDigest": "0b0923fba923c062bacfad1aec53538a278193045bf1f67418ef1da59e0a6ef5",
+        "producer": "agent:builder-1",
+        "sourceTasks": [
+          "task-door-01",
+          "task-door-02"
+        ],
+        "reproduction": {
+          "command": "npx vitest run worker/test/opening-schedule.test.ts",
+          "beforeExit": 1,
+          "afterExit": 0
+        },
+        "regression": {
+          "receiptDigest": "2d320664b99d456d9a4a4b12e6297dba2f46e4da0657311bbf4305307eccff10",
+          "sha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+          "verdict": "pass",
+          "checker": "collector:ci-1"
+        },
+        "summary": "Opening widths in the schedule are millimetres; convert before comparing with route clearance.",
+        "outcome": "proposed",
+        "adapterWeights": "sha256:50e721e49c013f00c62cf59f2163542a9d8df02464efeb615d31051b0fddc326"
+      },
+      "review": {
+        "schema": "sceno.intelligence.review/v0",
+        "subject": "rep-weights",
+        "reviewer": "reviewer:lead-1",
+        "decision": "approve",
+        "reason": "Reproduction and receipt checked at the after commit."
+      },
+      "expect": {
+        "status": "refused",
+        "codes": [
+          "training-not-allowed"
+        ]
+      }
+    },
+    {
+      "name": "refused: unknown field",
+      "repair": {
+        "schema": "sceno.intelligence.repair/v0",
+        "id": "rep-unknown",
+        "fingerprint": "2135355ab238130ea377b061c2ae9d6cb368a5d6f278ce087db5b6e75e59fb1c",
+        "beforeSha": "24c4725c4586d0f09a37be63c9c3dda834ac2362",
+        "afterSha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+        "patchDigest": "0b0923fba923c062bacfad1aec53538a278193045bf1f67418ef1da59e0a6ef5",
+        "producer": "agent:builder-1",
+        "sourceTasks": [
+          "task-door-01",
+          "task-door-02"
+        ],
+        "reproduction": {
+          "command": "npx vitest run worker/test/opening-schedule.test.ts",
+          "beforeExit": 1,
+          "afterExit": 0
+        },
+        "regression": {
+          "receiptDigest": "2d320664b99d456d9a4a4b12e6297dba2f46e4da0657311bbf4305307eccff10",
+          "sha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+          "verdict": "pass",
+          "checker": "collector:ci-1"
+        },
+        "summary": "Opening widths in the schedule are millimetres; convert before comparing with route clearance.",
+        "outcome": "proposed",
+        "notes": "extra"
+      },
+      "review": {
+        "schema": "sceno.intelligence.review/v0",
+        "subject": "rep-unknown",
+        "reviewer": "reviewer:lead-1",
+        "decision": "approve",
+        "reason": "Reproduction and receipt checked at the after commit."
+      },
+      "expect": {
+        "status": "refused",
+        "codes": [
+          "unknown-field"
+        ]
+      }
+    },
+    {
+      "name": "refused: commit is not a 40-hex SHA",
+      "repair": {
+        "schema": "sceno.intelligence.repair/v0",
+        "id": "rep-badsha",
+        "fingerprint": "2135355ab238130ea377b061c2ae9d6cb368a5d6f278ce087db5b6e75e59fb1c",
+        "beforeSha": "24c4725c4586d0f09a37be63c9c3dda834ac2362",
+        "afterSha": "HEAD",
+        "patchDigest": "0b0923fba923c062bacfad1aec53538a278193045bf1f67418ef1da59e0a6ef5",
+        "producer": "agent:builder-1",
+        "sourceTasks": [
+          "task-door-01",
+          "task-door-02"
+        ],
+        "reproduction": {
+          "command": "npx vitest run worker/test/opening-schedule.test.ts",
+          "beforeExit": 1,
+          "afterExit": 0
+        },
+        "regression": {
+          "receiptDigest": "2d320664b99d456d9a4a4b12e6297dba2f46e4da0657311bbf4305307eccff10",
+          "sha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+          "verdict": "pass",
+          "checker": "collector:ci-1"
+        },
+        "summary": "Opening widths in the schedule are millimetres; convert before comparing with route clearance.",
+        "outcome": "proposed"
+      },
+      "review": {
+        "schema": "sceno.intelligence.review/v0",
+        "subject": "rep-badsha",
+        "reviewer": "reviewer:lead-1",
+        "decision": "approve",
+        "reason": "Reproduction and receipt checked at the after commit."
+      },
+      "expect": {
+        "status": "refused",
+        "codes": [
+          "sha"
+        ]
+      }
+    },
+    {
+      "name": "refused: before and after are the same commit",
+      "repair": {
+        "schema": "sceno.intelligence.repair/v0",
+        "id": "rep-same",
+        "fingerprint": "2135355ab238130ea377b061c2ae9d6cb368a5d6f278ce087db5b6e75e59fb1c",
+        "beforeSha": "24c4725c4586d0f09a37be63c9c3dda834ac2362",
+        "afterSha": "24c4725c4586d0f09a37be63c9c3dda834ac2362",
+        "patchDigest": "0b0923fba923c062bacfad1aec53538a278193045bf1f67418ef1da59e0a6ef5",
+        "producer": "agent:builder-1",
+        "sourceTasks": [
+          "task-door-01",
+          "task-door-02"
+        ],
+        "reproduction": {
+          "command": "npx vitest run worker/test/opening-schedule.test.ts",
+          "beforeExit": 1,
+          "afterExit": 0
+        },
+        "regression": {
+          "receiptDigest": "2d320664b99d456d9a4a4b12e6297dba2f46e4da0657311bbf4305307eccff10",
+          "sha": "24c4725c4586d0f09a37be63c9c3dda834ac2362",
+          "verdict": "pass",
+          "checker": "collector:ci-1"
+        },
+        "summary": "Opening widths in the schedule are millimetres; convert before comparing with route clearance.",
+        "outcome": "proposed"
+      },
+      "review": {
+        "schema": "sceno.intelligence.review/v0",
+        "subject": "rep-same",
+        "reviewer": "reviewer:lead-1",
+        "decision": "approve",
+        "reason": "Reproduction and receipt checked at the after commit."
+      },
+      "expect": {
+        "status": "refused",
+        "codes": [
+          "same-revision"
+        ]
+      }
+    },
+    {
+      "name": "refused: control character in summary",
+      "repair": {
+        "schema": "sceno.intelligence.repair/v0",
+        "id": "rep-control",
+        "fingerprint": "2135355ab238130ea377b061c2ae9d6cb368a5d6f278ce087db5b6e75e59fb1c",
+        "beforeSha": "24c4725c4586d0f09a37be63c9c3dda834ac2362",
+        "afterSha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+        "patchDigest": "0b0923fba923c062bacfad1aec53538a278193045bf1f67418ef1da59e0a6ef5",
+        "producer": "agent:builder-1",
+        "sourceTasks": [
+          "task-door-01",
+          "task-door-02"
+        ],
+        "reproduction": {
+          "command": "npx vitest run worker/test/opening-schedule.test.ts",
+          "beforeExit": 1,
+          "afterExit": 0
+        },
+        "regression": {
+          "receiptDigest": "2d320664b99d456d9a4a4b12e6297dba2f46e4da0657311bbf4305307eccff10",
+          "sha": "10d615cef69c964350eb4c1f595ea4fccc516251",
+          "verdict": "pass",
+          "checker": "collector:ci-1"
+        },
+        "summary": "ok\u0000",
+        "outcome": "proposed"
+      },
+      "review": {
+        "schema": "sceno.intelligence.review/v0",
+        "subject": "rep-control",
+        "reviewer": "reviewer:lead-1",
+        "decision": "approve",
+        "reason": "Reproduction and receipt checked at the after commit."
+      },
+      "expect": {
+        "status": "refused",
+        "codes": [
+          "summary"
+        ]
+      }
+    }
+  ]
+}
