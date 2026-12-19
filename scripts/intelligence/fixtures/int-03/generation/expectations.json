@@ -91,6 +91,26 @@
       "errors": [
         "INVALID_TIME"
       ]
+    },
+    "malformed-redacted-id.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
+    },
+    "malformed-redacted-sha.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
+    },
+    "malformed-redacted-repository.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
+    },
+    "malformed-redacted-enum.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
     }
   }
 }

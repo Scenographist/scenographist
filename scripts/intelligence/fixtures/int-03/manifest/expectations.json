@@ -107,6 +107,26 @@
       "errors": [
         "CASE_COLLISION"
       ]
+    },
+    "malformed-redacted-name.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
+    },
+    "malformed-redacted-sha.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
+    },
+    "malformed-redacted-path.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
+    },
+    "malformed-redacted-run-id.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
     }
   }
 }

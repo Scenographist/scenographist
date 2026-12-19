@@ -47,6 +47,7 @@ assertValidRecord('test-events', doc);           // returns doc, or throws Recor
 | `assertValidRecord(kind, document, options?)` | For writers: returns the document or throws `RecordError` (`code: 'INVALID_RECORD'`, `errors`). |
 | `KINDS`, `SCHEMA_NAMES`, `SCHEMA_IDS`, `SCHEMA_PATHS` | The kinds and, per kind, the `schema` value, the `$id` and the file. |
 | `ERROR_CODES` | Every error code with its meaning. |
+| `REDACTION_MARKER`, `FREE_TEXT_FIELDS` | The #587 marker `[REDACTED:<kind>]`, and per kind the only fields that may hold it (below). |
 | `UNITS` | Units per quantity kind (domain receipts). |
 | `ADMISSION_TRANSITIONS` | The admission state machine. |
 | `loadSchema(kind)` | The parsed schema, checked closed by `checkSchema`. |
@@ -95,6 +96,36 @@ would turn it into U+FFFD, so two different titles would share one id, and
 reports it as `MALFORMED_STRING`. This holds for every kind, so any record
 that validates has a `recordDigest`.
 
+**Parsed input.** `validate` takes an already-parsed JSON value and never
+parses text. A string (JSON text or not), a `Buffer` or any other non-plain
+object is `WRONG_TYPE`. Callers parse with `parseJsonl` of #587
+(`scripts/intelligence/bounded-input.mjs`), which bounds the input and redacts
+it, and pass each parsed value to `validate`.
+
+**Redaction markers.** #587 replaces a secret with the literal marker
+`[REDACTED:<kind>]`, kind matching `[a-z0-9-]{1,32}` (`REDACTION_MARKER`).
+
+- Free-text fields (`FREE_TEXT_FIELDS`) accept a value that is or contains
+  whole markers. In v1 the only free-text field is a test title,
+  `test-events` `/events/*/titlePath/*`. The other six kinds have no free
+  text: every string is an id, digest, revision, path, name, label, run id,
+  repository, enum or time. Problem entries carry codes, not messages. A
+  `[REDACTED:` in a free-text field that is not a whole marker is
+  `MALFORMED_REDACTION`.
+- Every other string is structured. Any value containing `[REDACTED:` there is
+  `REDACTED_STRUCTURED_FIELD`, whatever the field's pattern says, so a
+  redacted id, digest or path is never matched or joined: the record is
+  quarantined. Property names are fixed by the closed schemas, so a marker in
+  one is `UNKNOWN_FIELD`.
+- A title's event id is the digest of the title as stored, so the writer
+  computes `assertionId` after #587 has redacted the title.
+- Redaction counts stay in #587's sidecar. No record has a redaction count
+  field; adding one is a new schema version.
+
+The test derives the strings whose schema pattern admits a marker and checks
+that they are exactly `FREE_TEXT_FIELDS`, then puts a marker in every string
+of every golden.
+
 **Numbers.** Counts are safe integers `>= 0`. Durations are integer
 milliseconds or `null`; `null` means not measured, never `0`. Domain
 measurement values are finite numbers.
@@ -130,6 +161,8 @@ no structural error, so a document gets either kind of error, not both.
 | `INVALID_VALUE` | schema | A const, enum, pattern, length, range or size rule fails. |
 | `NON_FINITE_NUMBER` | schema | NaN or an infinity. JSON text `1e999` parses to Infinity. |
 | `MALFORMED_STRING` | schema | A string or property name has a lone UTF-16 surrogate. JSON text `"\ud800"` parses to one. A bad property name is reported at its object. |
+| `REDACTED_STRUCTURED_FIELD` | schema | A string outside `FREE_TEXT_FIELDS` holds `[REDACTED:` (an id, digest, revision, path, name, run id, repository, enum or time). Reported instead of the pattern or enum error at that path. The record is quarantined. |
+| `MALFORMED_REDACTION` | schema | A free-text field holds `[REDACTED:` that is not a whole marker `[REDACTED:<kind>]`, kind `[a-z0-9-]{1,32}`. |
 | `TIME_NOT_UTC` | schema | A time with an offset or a lower-case `z`. |
 | `INVALID_TIME` | schema, semantic | A time not in the allowed form, or not a real calendar time. |
 | `TIME_ORDER` | semantic | Admission transitions go back in time, or a generation is older than its predecessor. |
@@ -420,9 +453,10 @@ and verify against nothing.
 - The manifest verifier (#586) and the collector (#595): call
   `verifyManifest(manifest, expectedDigest)` with the digest from trusted
   metadata, then compare the artifact bytes against the members.
-- Ingestion (#599), storage (#600, #602) and the queue (#601): call
-  `validate(kind, body)` on every record and reject any error. Use
-  `recordDigest(record)` as the content address and idempotency key; test
+- Ingestion (#599), storage (#600, #602) and the queue (#601): parse with
+  `parseJsonl` of #587, then call `validate(kind, value)` on every record
+  and reject any error. Use `recordDigest(record)` as the content address and
+  idempotency key; test
   event ids are stable across retries and backfills (#596).
 - Admission (#615) and generation (#604): write records that validate, then
   sign `unsignedDigest(record)`. Generation sync passes the installed

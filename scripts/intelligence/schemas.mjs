@@ -21,6 +21,11 @@
 // Semantic checks run only on a document that passed the schema: a document
 // with a structural error gets its structural errors only.
 //
+// validate takes a parsed value and never parses text; callers parse with
+// parseJsonl of #587 (bounded-input.mjs). A redaction marker
+// `[REDACTED:<kind>]` is allowed in FREE_TEXT_FIELDS only; anywhere else it
+// is REDACTED_STRUCTURED_FIELD and the record is quarantined.
+//
 // docs/intelligence/schemas.md documents every field, error and rule.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -52,6 +57,8 @@ export const ERROR_CODES = Object.freeze({
   INVALID_VALUE: 'A value breaks a const, enum, pattern, length, range or size rule of the schema.',
   NON_FINITE_NUMBER: 'A number is NaN or infinite (JSON text such as 1e999 parses to Infinity).',
   MALFORMED_STRING: 'A string or property name is not well-formed Unicode (it holds a lone UTF-16 surrogate), so it has no UTF-8 form, no canonical JSON and no digest.',
+  REDACTED_STRUCTURED_FIELD: 'A structured field (id, digest, revision, path, name, run, repository, enum, time; any field not in FREE_TEXT_FIELDS) holds "[REDACTED:". A redacted value cannot be matched or joined, so the record is quarantined.',
+  MALFORMED_REDACTION: 'A free-text field holds "[REDACTED:" that is not a whole marker [REDACTED:<kind>] with kind [a-z0-9-]{1,32}.',
   TIME_NOT_UTC: 'A time has an offset or a lowercase z; times are RFC 3339 in UTC with an upper-case Z.',
   INVALID_TIME: 'A time is not a real calendar time in the allowed form (YYYY-MM-DDTHH:MM:SS[.fff]Z, no leap second).',
   TIME_ORDER: 'Times that must not go backwards do.',
@@ -113,6 +120,30 @@ export const ADMISSION_TRANSITIONS = Object.freeze({
   approved: Object.freeze(['revoked']),
   rejected: Object.freeze([]),
   revoked: Object.freeze([]),
+});
+
+/**
+ * The redaction marker of #587 (bounded-input.mjs): `[REDACTED:<kind>]`, kind
+ * [a-z0-9-]{1,32}. Redaction counts live in #587's sidecar, never in a record.
+ */
+export const REDACTION_MARKER = /\[REDACTED:[a-z0-9-]{1,32}\]/;
+const REDACTION_START = '[REDACTED:';
+
+/**
+ * The free-text fields of each kind: JSON pointers into the document, `*`
+ * standing for any array index. Only these may hold a redaction marker. Every
+ * other string is structured, and "[REDACTED:" in it is
+ * REDACTED_STRUCTURED_FIELD. The test derives this list from the schemas
+ * (the strings whose pattern admits a marker) and compares.
+ */
+export const FREE_TEXT_FIELDS = Object.freeze({
+  'test-events': Object.freeze(['/events/*/titlePath/*']),
+  'browser-receipt': Object.freeze([]),
+  manifest: Object.freeze([]),
+  'domain-receipt': Object.freeze([]),
+  repair: Object.freeze([]),
+  admission: Object.freeze([]),
+  generation: Object.freeze([]),
 });
 
 /** The manifest member byte limit (2 GiB), from the agreed manifest/v1 interface. */
@@ -237,6 +268,30 @@ function malformedStringPaths(value, path, depth, out) {
       else out.push(path);
     }
   }
+  return out;
+}
+
+/**
+ * Strings holding "[REDACTED:". `structured` gets the paths outside the free
+ * text fields; `malformed` the free-text paths whose every "[REDACTED:" is
+ * not the start of a whole marker. The walk follows segments, not joined
+ * pointers, so a property name with a "/" cannot pose as a free-text path;
+ * `*` matches array indexes only.
+ */
+function redactionPaths(kind, value) {
+  const free = FREE_TEXT_FIELDS[kind].map((p) => p.split('/').slice(1));
+  const out = { structured: [], malformed: [] };
+  const isFree = (segs) => free.some((f) => f.length === segs.length && f.every((part, i) => (part === '*' ? segs[i].index : !segs[i].index && part === segs[i].name)));
+  const walk = (v, segs, path) => {
+    if (typeof v === 'string') {
+      if (!v.includes(REDACTION_START)) return;
+      if (!isFree(segs)) return out.structured.push(path);
+      const whole = new RegExp(REDACTION_MARKER.source, 'g');
+      if (v.replace(whole, '').includes(REDACTION_START)) out.malformed.push(path);
+    } else if (segs.length < PRE_WALK_DEPTH && Array.isArray(v)) v.forEach((x, i) => walk(x, [...segs, { name: String(i), index: true }], `${path}/${i}`));
+    else if (segs.length < PRE_WALK_DEPTH && isPlainObject(v)) for (const [k, x] of Object.entries(v)) if (k.isWellFormed()) walk(x, [...segs, { name: k, index: false }], `${path}/${k}`);
+  };
+  walk(value, [], '');
   return out;
 }
 
@@ -519,8 +574,13 @@ const SEMANTIC = {
  * Throws a TypeError for a bad option, and a SchemaError if a schema file is
  * not a closed schema; never for a bad document.
  *
+ * `document` is an already-parsed JSON value. validate never parses text: a
+ * string (JSON text or not), Buffer or other non-plain object is WRONG_TYPE.
+ * Callers parse with parseJsonl of #587 (bounded-input.mjs), which bounds
+ * and redacts the input, and validate what it returns.
+ *
  * @param {string} kind One of KINDS.
- * @param {unknown} document The parsed record.
+ * @param {unknown} document The parsed record (never JSON text).
  * @param {{ expectedDigest?: string, predecessor?: object }} [options]
  * @returns {{ code: string, path: string, message: string }[]}
  */
@@ -530,6 +590,7 @@ export function validate(kind, document, options = {}) {
   if (options.expectedDigest !== undefined && (kind !== 'manifest' || !HEX64.test(options.expectedDigest))) throw new TypeError('expectedDigest is a 64-hex digest, for a manifest only');
   if (options.predecessor !== undefined && kind !== 'generation') throw new TypeError('predecessor is for a generation only');
   if (!KINDS.includes(kind)) return [{ code: 'UNKNOWN_KIND', path: '', message: 'not a record kind' }];
+  if (typeof document === 'string') return [{ code: 'WRONG_TYPE', path: '', message: 'a record is a parsed JSON object, not JSON text' }];
   if (!isPlainObject(document)) return [{ code: 'WRONG_TYPE', path: '', message: 'a record is a JSON object' }];
   if (!Object.hasOwn(document, 'schema')) return [{ code: 'MISSING_FIELD', path: '/schema', message: 'is missing required property schema' }];
   if (document.schema !== SCHEMA_NAMES[kind]) return [{ code: 'UNKNOWN_SCHEMA_VERSION', path: '/schema', message: `is not ${SCHEMA_NAMES[kind]}` }];
@@ -539,8 +600,14 @@ export function validate(kind, document, options = {}) {
   const nonFinite = nonFinitePaths(document, '', 0, []);
   for (const path of nonFinite) add('NON_FINITE_NUMBER', path, 'is NaN or infinite');
   for (const path of malformedStringPaths(document, '', 0, [])) add('MALFORMED_STRING', path, 'holds a string or property name with a lone UTF-16 surrogate');
+  const redaction = redactionPaths(kind, document);
+  for (const path of redaction.structured) add('REDACTED_STRUCTURED_FIELD', path, 'a structured field holds a redaction marker');
+  for (const path of redaction.malformed) add('MALFORMED_REDACTION', path, 'holds "[REDACTED:" that is not a whole marker');
   const skip = new Set(nonFinite);
-  for (const e of validateSchema(loadSchema(kind), document).errors) if (!(skip.has(e.path) && e.keyword === 'type')) add(structuralCode(e, document), e.path, structuralMessage(e));
+  // A redacted structured value gets its one named error, not also the pattern or enum it breaks.
+  const redacted = new Set(redaction.structured);
+  for (const e of validateSchema(loadSchema(kind), document).errors)
+    if (!(skip.has(e.path) && e.keyword === 'type') && !redacted.has(e.path)) add(structuralCode(e, document), e.path, structuralMessage(e));
   if (!errors.length) SEMANTIC[kind](document, add, options);
   const seen = new Set();
   return errors

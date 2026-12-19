@@ -1,7 +1,8 @@
 {
   "golden": {
     "golden-client-mixed.json": {},
-    "golden-worker-local.json": {}
+    "golden-worker-local.json": {},
+    "golden-redacted-title.json": {}
   },
   "malformed": {
     "malformed-unknown-version.json": {
@@ -134,6 +135,36 @@
     "malformed-lone-surrogate-title.json": {
       "errors": [
         "MALFORMED_STRING"
+      ]
+    },
+    "malformed-redacted-id.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
+    },
+    "malformed-redacted-sha.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
+    },
+    "malformed-redacted-path.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
+    },
+    "malformed-redacted-enum.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
+    },
+    "malformed-redacted-run-id.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
+    },
+    "malformed-bad-redaction-marker.json": {
+      "errors": [
+        "MALFORMED_REDACTION"
       ]
     }
   }

@@ -9,7 +9,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ADMISSION_TRANSITIONS, ERROR_CODES, KINDS, SCHEMA_IDS, SCHEMA_NAMES, SCHEMA_PATHS, UNITS,
+  ADMISSION_TRANSITIONS, ERROR_CODES, FREE_TEXT_FIELDS, KINDS, REDACTION_MARKER, SCHEMA_IDS, SCHEMA_NAMES, SCHEMA_PATHS, UNITS,
   admissionId, assertValidRecord, assertionId, canonicalJson, kindOf, loadSchema, manifestDigest, recordDigest, repairId, unsignedDigest, validate, verifyManifest,
 } from './schemas.mjs';
 import { checkSchema } from './json-schema.mjs';
@@ -347,6 +347,117 @@ test('verifyManifest requires the trusted digest', () => {
   assert.deepEqual(codes(verifyManifest(m, 'f'.repeat(64))), ['DIGEST_MISMATCH']);
   for (const d of [undefined, null, '', 'F'.repeat(64), 'f'.repeat(63)]) assert.throws(() => verifyManifest(m, d), TypeError, String(d));
   assert.deepEqual(codes(verifyManifest({ ...m, schema: 'x' }, manifestDigest(m))), ['UNKNOWN_SCHEMA_VERSION']);
+});
+
+// ---------------------------------------------------------------------------
+// Parsed input and redaction markers (agreed with #587, bounded-input.mjs).
+
+test('validate takes parsed values only: JSON text is WRONG_TYPE and is never parsed', () => {
+  const golden = all.manifest.golden[0].doc;
+  const text = JSON.stringify(golden);
+  assert.deepEqual(validate('manifest', golden), []);
+  assert.deepEqual(validate('manifest', text), [{ code: 'WRONG_TYPE', path: '', message: 'a record is a parsed JSON object, not JSON text' }]);
+  for (const v of [`${text}\n`, '{}', Buffer.from(text), new String(text), new Uint8Array(4)]) assert.deepEqual(codes(validate('manifest', v)), ['WRONG_TYPE']);
+  assert.throws(() => assertValidRecord('manifest', text), (e) => e.name === 'RecordError' && e.errors[0].code === 'WRONG_TYPE');
+});
+
+test('the marker pattern is [REDACTED:<kind>] with kind [a-z0-9-]{1,32}', () => {
+  for (const ok of ['[REDACTED:a]', '[REDACTED:secret-key]', `[REDACTED:${'a'.repeat(32)}]`, '[REDACTED:0-9]']) assert.match(ok, REDACTION_MARKER, ok);
+  for (const bad of ['[REDACTED:]', '[REDACTED:A]', '[REDACTED:a b]', `[REDACTED:${'a'.repeat(33)}]`, '[REDACTED:a', '[redacted:a]', 'REDACTED:a']) assert.doesNotMatch(bad, new RegExp(`^${REDACTION_MARKER.source}$`), bad);
+});
+
+/** Pointers (with * for array items) of every string schema whose pattern, if any, admits a marker. */
+function markerAcceptingStrings(kind) {
+  const root = loadSchema(kind);
+  const out = new Set();
+  const samples = ['[REDACTED:token]', 'a [REDACTED:token] b'];
+  const walk = (s, path, refs) => {
+    if (s.$ref) {
+      const name = s.$ref.split('/').pop();
+      if (!refs.includes(name)) walk(s.$ref === '#' ? root : root.$defs[name], path, [...refs, name]);
+    }
+    const types = [s.type ?? []].flat();
+    if (types.includes('string') && !('const' in s) && !('enum' in s) && samples.some((v) => !s.pattern || new RegExp(s.pattern, 'u').test(v))) out.add(path);
+    for (const [k, v] of Object.entries(s.properties ?? {})) walk(v, `${path}/${k}`, refs);
+    if (s.items && s.items !== false) walk(s.items, `${path}/*`, refs);
+    for (const key of ['oneOf', 'anyOf']) for (const x of s[key] ?? []) walk(x, path, refs);
+  };
+  walk(root, '', []);
+  return [...out].sort();
+}
+
+test('FREE_TEXT_FIELDS is exactly the set of schema strings that admit a marker', () => {
+  assert.deepEqual(Object.keys(FREE_TEXT_FIELDS), [...KINDS]);
+  for (const kind of KINDS) assert.deepEqual(markerAcceptingStrings(kind), [...FREE_TEXT_FIELDS[kind]].sort(), kind);
+  assert.deepEqual(FREE_TEXT_FIELDS['test-events'], ['/events/*/titlePath/*'], 'test titles are the only free text of v1');
+});
+
+test('a marker in any structured string of any golden is REDACTED_STRUCTURED_FIELD alone; in a free-text field it is accepted', () => {
+  let structured = 0;
+  let free = 0;
+  for (const kind of KINDS)
+    for (const c of all[kind].golden) {
+      const strings = [];
+      const walk = (v, path) => {
+        if (typeof v === 'string') strings.push(path);
+        else if (v !== null && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, `${path}/${k}`);
+      };
+      walk(c.doc, '');
+      const freeRe = FREE_TEXT_FIELDS[kind].map((p) => new RegExp(`^${p.replaceAll('*', '[0-9]+')}$`));
+      for (const path of strings) {
+        if (path === '/schema') continue;
+        for (const mutate of [() => '[REDACTED:secret]', (v) => `${v}[REDACTED:secret]`, (v) => `[REDACTED:${v.length}]${v}`]) {
+          const doc = clone(c.doc);
+          const parts = path.split('/').slice(1);
+          let t = doc;
+          for (const part of parts.slice(0, -1)) t = t[part];
+          t[parts.at(-1)] = mutate(t[parts.at(-1)]);
+          const errors = validate(kind, doc, c.options);
+          if (freeRe.some((re) => re.test(path))) {
+            // A changed title changes its id, order and occurrence numbering; those semantic codes are expected here.
+            const titleEffects = ['ID_DIGEST_MISMATCH', 'UNSORTED', 'OCCURRENCE_GAP', 'INVALID_VALUE'];
+            assert.deepEqual(codes(errors).filter((x) => !titleEffects.includes(x)), [], `${kind}/${c.name} ${path}`);
+            assert.ok(!codes(errors).includes('INVALID_VALUE') || [...t[parts.at(-1)]].length > 300, `${kind}/${c.name} ${path}: only the length may fail`);
+            free++;
+          } else {
+            assert.deepEqual(errors, [{ code: 'REDACTED_STRUCTURED_FIELD', path, message: 'a structured field holds a redaction marker' }], `${kind}/${c.name} ${path}`);
+            structured++;
+          }
+        }
+      }
+    }
+  assert.ok(structured > 300 && free > 20, `${structured} structured, ${free} free-text mutations`);
+});
+
+test('redaction: whole markers pass in titles, a broken marker is MALFORMED_REDACTION, a marker elsewhere is quarantined', () => {
+  const g = all['test-events'].golden.find((c) => c.name === 'golden-redacted-title.json').doc;
+  assert.ok(g.events.some((e) => e.titlePath.some((t) => REDACTION_MARKER.test(t))), 'the golden carries markers');
+  assert.deepEqual(validate('test-events', g), []);
+  const title = (t) => {
+    const doc = clone(g);
+    doc.events[0].titlePath = [t];
+    doc.events[0].id = assertionId(doc.suite, doc.events[0].file, doc.events[0].titlePath, doc.events[0].occurrence);
+    return codes(validate('test-events', doc)).filter((x) => x !== 'UNSORTED' && x !== 'OCCURRENCE_GAP');
+  };
+  for (const t of ['[REDACTED:a]', 'x[REDACTED:a][REDACTED:b-2]y', '[REDACTED:a] [REDACTED:a]', 'REDACTED:a', '[redacted:x]']) assert.deepEqual(title(t), [], t);
+  for (const t of ['[REDACTED:', '[REDACTED:]', '[REDACTED:A]', '[REDACTED:a b]', `[REDACTED:${'a'.repeat(33)}]`, '[REDACTED:a] and [REDACTED:', '[REDACTED:[REDACTED:a]'])
+    assert.deepEqual(title(t), ['MALFORMED_REDACTION'], t);
+  // A property name holding a marker is an undeclared property; its name is not shown.
+  const doc = clone(all.repair.golden[0].doc);
+  doc['[REDACTED:token]'] = 'x';
+  assert.deepEqual(validate('repair', doc), [{ code: 'UNKNOWN_FIELD', path: '', message: 'undeclared property (name not shown)' }]);
+  // A key containing "/" cannot make a structured string look like a free-text path.
+  const fake = clone(g);
+  fake['events/0/titlePath/0'] = '[REDACTED:token]';
+  assert.deepEqual(codes(validate('test-events', fake)), ['REDACTED_STRUCTURED_FIELD', 'UNKNOWN_FIELD']);
+  // An object nested in place of a title, with a marker inside, is not free text either.
+  const nested = clone(g);
+  nested.events[0].titlePath = [{ t: '[REDACTED:token]' }];
+  assert.deepEqual(codes(validate('test-events', nested)), ['REDACTED_STRUCTURED_FIELD', 'WRONG_TYPE']);
+});
+
+test('no count field: redaction counts stay in the #587 sidecar, never in a record', () => {
+  for (const kind of KINDS) assert.doesNotMatch(JSON.stringify(loadSchema(kind)), /redact/i, kind);
 });
 
 test('docs/intelligence/schemas.md lists every error code in its table', () => {
