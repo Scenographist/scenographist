@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ADMISSION_TRANSITIONS, ERROR_CODES, KINDS, SCHEMA_IDS, SCHEMA_NAMES, SCHEMA_PATHS, UNITS,
-  admissionId, assertValidRecord, assertionId, canonicalJson, kindOf, loadSchema, manifestDigest, recordDigest, repairId, unsignedDigest, validate,
+  admissionId, assertValidRecord, assertionId, canonicalJson, kindOf, loadSchema, manifestDigest, recordDigest, repairId, unsignedDigest, validate, verifyManifest,
 } from './schemas.mjs';
 import { checkSchema } from './json-schema.mjs';
 import { TEST_ID } from '../ci/shards.mjs';
@@ -281,4 +281,76 @@ test('size limits hold: too many members and a deep document are refused without
   const top = deep;
   for (let i = 0; i < 10000; i++) deep = deep.x = {};
   assert.deepEqual(codes(validate('manifest', { ...all.manifest.golden[0].doc, extra: top })), ['UNKNOWN_FIELD']);
+});
+
+// ---------------------------------------------------------------------------
+// Review regressions.
+
+test('a lone surrogate in any string of any golden is MALFORMED_STRING, so a valid record always has a digest', () => {
+  let mutations = 0;
+  for (const kind of KINDS)
+    for (const c of all[kind].golden) {
+      assert.doesNotThrow(() => recordDigest(c.doc), `${kind}/${c.name}`);
+      const strings = [];
+      const walk = (v, path) => {
+        if (typeof v === 'string') strings.push(path);
+        else if (v !== null && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, `${path}/${k}`);
+      };
+      walk(c.doc, '');
+      for (const path of strings) {
+        if (path === '/schema') continue;
+        for (const bad of ['\ud800', '\udc00']) {
+          const doc = clone(c.doc);
+          const parts = path.split('/').slice(1);
+          let t = doc;
+          for (const part of parts.slice(0, -1)) t = t[part];
+          t[parts.at(-1)] += bad;
+          const errors = validate(kind, doc, c.options);
+          assert.ok(errors.some((e) => e.code === 'MALFORMED_STRING' && e.path === path), `${kind}/${c.name} ${path}: ${JSON.stringify(errors)}`);
+          assert.ok(errors.every((e) => e.path.isWellFormed()), 'no error path carries the surrogate');
+          mutations++;
+        }
+      }
+      // A property name with a lone surrogate, at the top level.
+      const doc = clone(c.doc);
+      doc['\ud83d'] = 1;
+      assert.deepEqual(codes(validate(kind, doc, c.options)), ['MALFORMED_STRING', 'UNKNOWN_FIELD'], `${kind}/${c.name} key`);
+    }
+  assert.ok(mutations > 200, `only ${mutations} mutations`);
+});
+
+test('the lone-surrogate title of the review is refused, and ids are never computed over a lone surrogate', () => {
+  const bad = all['test-events'].malformed.find((c) => c.name === 'malformed-lone-surrogate-title.json').doc;
+  assert.deepEqual(validate('test-events', bad).map((e) => [e.code, e.path]), [['MALFORMED_STRING', '/events/2/titlePath/1']]);
+  assert.throws(() => recordDigest(bad), TypeError, 'which is why validate must refuse it');
+  // UTF-8 encoding would map both to U+FFFD and give one id to two titles.
+  assert.throws(() => assertionId('client', 'a.test.ts', ['\ud800']), TypeError);
+  assert.throws(() => assertionId('client', 'a.test.ts', ['\ud801']), TypeError);
+  assert.throws(() => assertionId('client', 'a\udc00.test.ts', ['t']), TypeError);
+  assert.match(assertionId('client', 'a.test.ts', ['\ud83d\ude00']), /^a_[0-9a-f]{32}$/, 'a surrogate pair is a well-formed character');
+});
+
+test('known limitation of the agreed id: title path [t, "#2"] at occurrence 1 has the id of [t] at occurrence 2, and is refused as DUPLICATE_ID', () => {
+  assert.equal(assertionId('client', 'a.test.ts', ['t', '#2']), assertionId('client', 'a.test.ts', ['t'], 2));
+  const doc = clone(all['test-events'].golden.find((c) => c.name === 'golden-worker-local.json').doc);
+  const file = doc.files[0].file;
+  const mk = (titlePath, occurrence) => ({ id: assertionId(doc.suite, file, titlePath, occurrence), file, titlePath, occurrence, outcome: 'todo', durationMs: null });
+  doc.files = [{ file, outcome: 'passed' }];
+  doc.events = [mk(['t'], 1), mk(['t'], 2), mk(['t', '#2'], 1)].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  Object.assign(doc.counts, { files: 1, assertions: 3, passed: 0, skipped: 0, todo: 3, assertionFailures: 0, setupFailures: 0, setupBlocked: 0 });
+  assert.deepEqual(codes(validate('test-events', doc)), ['DUPLICATE_ID']);
+});
+
+test('verifyManifest requires the trusted digest', () => {
+  const m = all.manifest.golden[0].doc;
+  assert.deepEqual(verifyManifest(m, manifestDigest(m)), []);
+  assert.deepEqual(codes(verifyManifest(m, 'f'.repeat(64))), ['DIGEST_MISMATCH']);
+  for (const d of [undefined, null, '', 'F'.repeat(64), 'f'.repeat(63)]) assert.throws(() => verifyManifest(m, d), TypeError, String(d));
+  assert.deepEqual(codes(verifyManifest({ ...m, schema: 'x' }, manifestDigest(m))), ['UNKNOWN_SCHEMA_VERSION']);
+});
+
+test('docs/intelligence/schemas.md lists every error code in its table', () => {
+  const doc = readFileSync(join(root, 'docs/intelligence/schemas.md'), 'utf8');
+  const listed = [...doc.matchAll(/^\| `([A-Z_]+)` \| (?:envelope|schema|semantic)/gm)].map((m) => m[1]);
+  assert.deepEqual(listed, Object.keys(ERROR_CODES));
 });

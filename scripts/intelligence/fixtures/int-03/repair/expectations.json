@@ -73,6 +73,11 @@
       "errors": [
         "INVALID_VALUE"
       ]
+    },
+    "malformed-shared-evidence.json": {
+      "errors": [
+        "CONFLICTING_ID"
+      ]
     }
   }
 }

@@ -36,12 +36,14 @@ Each schema's `$id` is `https://scenographist.invalid/intelligence/<kind>-v1`.
 import { validate, assertValidRecord, KINDS } from './scripts/intelligence/schemas.mjs';
 
 validate('manifest', doc, { expectedDigest });   // -> [] or [{ code, path, message }, ...]
+verifyManifest(doc, expectedDigest);             // the same, but the digest is required
 assertValidRecord('test-events', doc);           // returns doc, or throws RecordError (.errors)
 ```
 
 | Export | What |
 |---|---|
 | `validate(kind, document, options?)` | Schema, then semantic rules. Returns errors sorted by path, then code. One entry per code and path. `[]` means valid. Never throws for a bad document. |
+| `verifyManifest(manifest, expectedDigest)` | For the manifest verifier: `validate('manifest', …, { expectedDigest })` with the digest required. A missing or malformed digest throws a `TypeError`, so the digest check cannot be skipped by forgetting the option. |
 | `assertValidRecord(kind, document, options?)` | For writers: returns the document or throws `RecordError` (`code: 'INVALID_RECORD'`, `errors`). |
 | `KINDS`, `SCHEMA_NAMES`, `SCHEMA_IDS`, `SCHEMA_PATHS` | The kinds and, per kind, the `schema` value, the `$id` and the file. |
 | `ERROR_CODES` | Every error code with its meaning. |
@@ -53,7 +55,7 @@ assertValidRecord('test-events', doc);           // returns doc, or throws Recor
 | `recordDigest(value)` | SHA-256 hex of `canonicalJson(value)`. |
 | `manifestDigest(manifest)` | Same as `recordDigest`; the manifest digest. |
 | `unsignedDigest(document)` | `recordDigest` of the document without its `signature` property. What an admission or generation signature covers. |
-| `assertionId(suite, file, titlePath, occurrence?)` | Test event id. |
+| `assertionId(suite, file, titlePath, occurrence?)` | Test event id. Like `repairId` and `admissionId`, throws a `TypeError` if a part is not a well-formed string. |
 | `repairId({ fingerprint, beforeSha, testedSha, patchSha256 })` | Repair id. |
 | `admissionId({ repository, testedSha, subject, producer })` | Admission id. |
 
@@ -85,6 +87,13 @@ optional fields are the `file`, `id`, `line` and `reason` of a `check.problems`
 entry, as the e2e and Vitest adapters emit them. Every string and array has a
 maximum length. Ids, digests and revisions are lowercase hex with fixed
 patterns. Statuses are enums.
+
+**Strings.** Every string and every property name is well-formed Unicode:
+no lone UTF-16 surrogate. A lone surrogate has no UTF-8 form. UTF-8 encoding
+would turn it into U+FFFD, so two different titles would share one id, and
+`canonicalJson` refuses it, so the record would have no digest. `validate`
+reports it as `MALFORMED_STRING`. This holds for every kind, so any record
+that validates has a `recordDigest`.
 
 **Numbers.** Counts are safe integers `>= 0`. Durations are integer
 milliseconds or `null`; `null` means not measured, never `0`. Domain
@@ -120,11 +129,12 @@ no structural error, so a document gets either kind of error, not both.
 | `WRONG_TYPE` | schema | Wrong JSON type, or not a JSON value. |
 | `INVALID_VALUE` | schema | A const, enum, pattern, length, range or size rule fails. |
 | `NON_FINITE_NUMBER` | schema | NaN or an infinity. JSON text `1e999` parses to Infinity. |
+| `MALFORMED_STRING` | schema | A string or property name has a lone UTF-16 surrogate. JSON text `"\ud800"` parses to one. A bad property name is reported at its object. |
 | `TIME_NOT_UTC` | schema | A time with an offset or a lower-case `z`. |
 | `INVALID_TIME` | schema, semantic | A time not in the allowed form, or not a real calendar time. |
 | `TIME_ORDER` | semantic | Admission transitions go back in time, or a generation is older than its predecessor. |
 | `DUPLICATE_ID` | semantic | A unique id, path, name or commit appears twice. |
-| `CONFLICTING_ID` | semantic | One assertion is both passed and failed in a repair. |
+| `CONFLICTING_ID` | semantic | In a repair, one assertion is both passed and failed, or one receipt digest is both failure and regression evidence. |
 | `ID_DIGEST_MISMATCH` | semantic | An id is not the digest of the fields that define it. |
 | `UNSORTED` | semantic | A list that must be sorted is not. |
 | `DANGLING_REFERENCE` | semantic | A test event names a file that is not in `files`. |
@@ -134,13 +144,14 @@ no structural error, so a document gets either kind of error, not both.
 | `OUTCOME_MISMATCH` | semantic | An outcome or status contradicts what it summarises. |
 | `NOT_PLANNED` | semantic | A completed browser test id is not planned. |
 | `SLOT_OUT_OF_RANGE` | semantic | A shard slot is above its total. |
-| `CASE_COLLISION` | semantic | Two manifest paths differ only in case. |
+| `CASE_COLLISION` | semantic | Two manifest paths differ only in case, or a root member is `manifest.json` in another case (`MANIFEST.json`). |
 | `SIZE_LIMIT` | semantic | Manifest members add up to more than 2 GiB. |
 | `DIGEST_MISMATCH` | semantic | A digest does not match the document it names (with `expectedDigest` or `predecessor`). |
 | `UNIT_NOT_ALLOWED` | semantic | A unit not allowed for the quantity kind, such as a length in `dB`. |
 | `NEGATIVE_TOLERANCE` | semantic | A tolerance below zero. |
 | `REVISION_CONFLICT` | semantic | Repair revisions contradict each other. |
-| `SELF_APPROVAL` | semantic | The reviewer or a decision's actor is the producer. |
+| `SELF_APPROVAL` | semantic | The reviewer, a decision's actor, or the signature key is the producer. |
+| `ACTOR_MISMATCH` | semantic | Review requested by an actor other than the producer, or a signature key that is not the reviewer's principal. |
 | `ROLE_NOT_PERMITTED` | semantic | A role does something the authority matrix does not let it do. |
 | `INVALID_TRANSITION` | semantic | A transition the admission state machine does not allow. |
 | `STATE_MISMATCH` | semantic | `reviewer`, `revocation`, `signature` or the last transition contradicts `state`. |
@@ -213,14 +224,18 @@ The members of one CI artifact. Written by #586.
 
 A member path is `/`-separated segments of `[A-Za-z0-9._@+-]`, 1 to 128
 characters each, no `.` or `..` segment, at most 16 segments and 512
-characters. `manifest.json` at the root is never a member. No two paths differ
-only in case.
+characters. `manifest.json` at the root is never a member, in any letter case:
+`MANIFEST.json` would collide with it on a case-insensitive file system. No
+two paths differ only in case.
 
 **Digest binding.** The manifest digest is `manifestDigest(manifest)`: SHA-256
 over the canonical JSON of the whole manifest. It is not stored in the
 manifest; a `digest` field is `UNKNOWN_FIELD`. The verifier gets the expected
 digest from trusted metadata (for example the producing job's output, read by a
-later job, or the collector's own record) and passes it as `expectedDigest`.
+later job, or the collector's own record) and calls
+`verifyManifest(manifest, expectedDigest)`. Plain `validate('manifest', doc)`
+without `expectedDigest` does not check the digest; it is for writers, who
+have no trusted digest yet.
 A manifest that agrees with itself but not with the trusted digest is refused.
 
 ## domain-receipt/v1
@@ -297,7 +312,9 @@ kept as negative knowledge.
 `id` is `"r_"` + the first 32 hex of SHA-256 over `"repair"`, `fingerprint`,
 `beforeSha`, `testedSha` and `patchSha256`, joined by NUL. All lists are
 sorted and unique. An assertion in both `passed` and `failed` is
-`CONFLICTING_ID`. `verified` needs no failed assertion, every failing
+`CONFLICTING_ID`. So is a digest in both `failure.evidence` and
+`verification.evidence`: failure evidence is from `beforeSha`, regression
+evidence from `testedSha`, and the two differ, so one receipt cannot be both. `verified` needs no failed assertion, every failing
 assertion shown passing, and at least one regression receipt. `rejected` needs
 at least one failed assertion.
 
@@ -321,6 +338,10 @@ An actor is `{ role, principal }`. `role` is an identity of the authority
 matrix: `producer`, `collector`, `reviewer`, `local-agent`, `owner`.
 `principal` matches the matrix's `keyIdPattern`: the identity's ingestion key
 id, or a handle of the same shape. Never an email address or account id.
+Principals are opaque handles here: `validate` compares them with each other
+but does not look them up. That a principal belongs to the role it is listed
+with, and that a key id belongs to the reviewer, is checked by #615 against
+the public key registry of #582.
 
 State machine (`ADMISSION_TRANSITIONS`):
 
@@ -333,7 +354,15 @@ approved -> revoked               by reviewer or owner
 
 `rejected` and `revoked` are final. Self-approval is refused: the reviewer,
 and the actor of any decision, must differ from the producer in both role and
-principal. A pending or rejected admission grants nothing.
+principal. The review is requested by the producer itself (same role and
+principal). `signature.keyId` is the reviewer's principal and never the
+producer's; a record signed with the producer's key is `SELF_APPROVAL`.
+
+A pending or rejected admission grants nothing: every right is `denied`.
+Revocation overrides rights: a revoked admission grants nothing, whatever
+`rights` says. `rights` then keeps what was granted at approval, as a record of
+what is being withdrawn. Consumers read `state` first and use `rights` only
+when the state is `approved`.
 
 The `admission` record states map to the `item.state` of `authorize()` in
 #582: `pending-review` and `approved` and `rejected` are the same names;
@@ -389,8 +418,8 @@ and verify against nothing.
   call `assertValidRecord(kind, record)` before writing, and refuse to write on
   error. Use `canonicalJson` and `recordDigest` for any digest of a record.
 - The manifest verifier (#586) and the collector (#595): call
-  `validate('manifest', manifest, { expectedDigest })` with the digest from
-  trusted metadata, then compare the artifact bytes against the members.
+  `verifyManifest(manifest, expectedDigest)` with the digest from trusted
+  metadata, then compare the artifact bytes against the members.
 - Ingestion (#599), storage (#600, #602) and the queue (#601): call
   `validate(kind, body)` on every record and reject any error. Use
   `recordDigest(record)` as the content address and idempotency key; test
@@ -418,7 +447,20 @@ and verify against nothing.
   Vitest report.
 - Duplicate keys in JSON text are resolved by `JSON.parse` (the last wins)
   before `validate` sees the document. Strict parsing is #587.
-- Signatures are checked for shape only.
+- Signatures are checked for shape and key id only: the key must be the
+  reviewer's principal and not the producer's. The signature itself is not
+  verified.
+- Event id collision. The agreed id appends `"#n"` as one more part for
+  occurrence n > 1. So title path `[t, "#2"]` at occurrence 1 has the same id
+  as `[t]` at occurrence 2. A legitimate Vitest file that has both tests gets
+  `DUPLICATE_ID` and cannot be recorded. This is rare, and it fails closed: no
+  two tests are merged silently. Changing the id is `test-events/v2`, agreed
+  with #584. A test pins this behaviour.
+- A browser receipt's `counts.tests` is not compared with `planned.length`.
+  Report cases without an id, and the plan's view of a test, can differ; the
+  shard check in `e2e-diagnostics.mjs` judges that and reports it in
+  `check.problems`.
+- Times from year `0000` are accepted. They are valid RFC 3339.
 - Titles are limited to 300 code points; the #584 adapter limits them to 300
   UTF-16 units, which is stricter for characters outside the BMP. A title the
   adapter writes always passes here.
@@ -432,6 +474,28 @@ and verify against nothing.
 - What the units mean physically, and whether a domain's oracle is truly
   independent, is not checked: the record states it and the domain issue's
   review checks it.
+
+## Differences from the #584 to #586 adapters
+
+Checked against the open drafts of the adapters (#641 test events at
+`2fdfd9a`, #642 manifest at `c3f8bf9`, browser receipts on
+`claude/int-05-browser-receipts` at `9996f9a`). Their own fixtures produce
+byte-identical records here and validate with no error. Where they differ,
+this module is stricter, and the adapters should match it:
+
+1. A test title with a lone surrogate. The test-events adapter's title check
+   lets it through and its validator accepts the record. Here it is
+   `MALFORMED_STRING`. The adapter should reject any title or file name that
+   is not well-formed (`String.prototype.isWellFormed`).
+2. A manifest member `MANIFEST.json` (any case of `manifest.json`) at the root.
+   The manifest adapter accepts it. Here it is `CASE_COLLISION`.
+3. A browser receipt `check.problems[].reason` outside the three reasons
+   listed above. The receipt builder passes any `^[a-z][a-z-]{0,40}$`
+   reason. Its own command line only passes the three, so its records agree.
+4. Both sides share the id collision under Limitations: a title path ending
+   in `"#n"` at occurrence 1 has the id of the same path without it at
+   occurrence n. Both refuse such a file with a duplicate id. A fix changes
+   the id algorithm, so it is `test-events/v2`.
 
 ## Rollback
 

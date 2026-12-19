@@ -45,7 +45,7 @@
   ],
   "revocation": null,
   "signature": {
-    "keyId": "reviewer-01",
+    "keyId": "collector-01",
     "algorithm": "Ed25519",
     "value": "_sKbJdNHBYIHezsuLUaN3Y57VwrTDGYJdt2nDrZdg_rkdz8vE1XOfGAKRtVi5Wfe8t7XwFVMN4vI_J94fEZnWQ"
   }

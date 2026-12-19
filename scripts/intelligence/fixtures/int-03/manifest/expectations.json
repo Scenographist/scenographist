@@ -96,6 +96,17 @@
       "errors": [
         "INVALID_VALUE"
       ]
+    },
+    "malformed-lone-surrogate-key.json": {
+      "errors": [
+        "MALFORMED_STRING",
+        "UNKNOWN_FIELD"
+      ]
+    },
+    "malformed-self-member-case.json": {
+      "errors": [
+        "CASE_COLLISION"
+      ]
     }
   }
 }

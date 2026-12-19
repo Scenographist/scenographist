@@ -130,6 +130,11 @@
         "UNKNOWN_KIND"
       ],
       "kind": "event"
+    },
+    "malformed-lone-surrogate-title.json": {
+      "errors": [
+        "MALFORMED_STRING"
+      ]
     }
   }
 }

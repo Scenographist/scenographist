@@ -51,11 +51,12 @@ export const ERROR_CODES = Object.freeze({
   WRONG_TYPE: 'A value has the wrong JSON type, or is not a JSON value.',
   INVALID_VALUE: 'A value breaks a const, enum, pattern, length, range or size rule of the schema.',
   NON_FINITE_NUMBER: 'A number is NaN or infinite (JSON text such as 1e999 parses to Infinity).',
+  MALFORMED_STRING: 'A string or property name is not well-formed Unicode (it holds a lone UTF-16 surrogate), so it has no UTF-8 form, no canonical JSON and no digest.',
   TIME_NOT_UTC: 'A time has an offset or a lowercase z; times are RFC 3339 in UTC with an upper-case Z.',
   INVALID_TIME: 'A time is not a real calendar time in the allowed form (YYYY-MM-DDTHH:MM:SS[.fff]Z, no leap second).',
   TIME_ORDER: 'Times that must not go backwards do.',
   DUPLICATE_ID: 'An id, path, name or commit that must be unique appears twice.',
-  CONFLICTING_ID: 'One id appears with two contradicting meanings (for example both passed and failed).',
+  CONFLICTING_ID: 'One id appears with two contradicting meanings (both passed and failed, or one receipt as both failure and regression evidence).',
   ID_DIGEST_MISMATCH: 'An id whose embedded digest is defined by other fields does not match them.',
   UNSORTED: 'A list that must be sorted is not.',
   DANGLING_REFERENCE: 'A reference names nothing in the document (an event of a file that is not listed).',
@@ -65,13 +66,14 @@ export const ERROR_CODES = Object.freeze({
   OUTCOME_MISMATCH: 'An outcome or status contradicts the values it summarises.',
   NOT_PLANNED: 'A completed browser test id is not in planned.',
   SLOT_OUT_OF_RANGE: 'A shard slot is larger than its total.',
-  CASE_COLLISION: 'Two manifest member paths differ only in letter case.',
+  CASE_COLLISION: 'Two manifest member paths differ only in letter case, or a root member is manifest.json in another case.',
   SIZE_LIMIT: 'The manifest members add up to more than 2 GiB.',
   DIGEST_MISMATCH: 'A digest does not equal the digest of the document it names (expected manifest digest, predecessor generation).',
   UNIT_NOT_ALLOWED: 'The unit is not one of the units of the measurement\'s quantity kind.',
   NEGATIVE_TOLERANCE: 'A tolerance is below zero.',
   REVISION_CONFLICT: 'Revisions contradict each other (fix equal to the failing revision, last fix commit not testedSha).',
-  SELF_APPROVAL: 'The reviewer, or the actor of a decision, is the producer.',
+  SELF_APPROVAL: 'The reviewer, the actor of a decision, or the signing key, is the producer.',
+  ACTOR_MISMATCH: 'An actor or key is not the one the record binds (review requested by someone other than the producer, a signature key that is not the reviewer\'s).',
   ROLE_NOT_PERMITTED: 'An actor\'s role may not do what the record says it did.',
   INVALID_TRANSITION: 'A state transition is not allowed by the admission state machine.',
   STATE_MISMATCH: 'A field that depends on the state (reviewer, revocation, signature, last transition) contradicts it.',
@@ -187,7 +189,11 @@ export function unsignedDigest(document) {
   return recordDigest(rest);
 }
 
-const digestId = (prefix, parts) => `${prefix}${sha256Hex(parts.join('\0')).slice(0, 32)}`;
+/** Throws on a part that is not a well-formed string: UTF-8 encoding would turn every lone surrogate into U+FFFD, so distinct inputs would share an id. */
+function digestId(prefix, parts) {
+  for (const part of parts) if (typeof part !== 'string' || !part.isWellFormed()) throw new TypeError(`${prefix}id: every part is a well-formed string`);
+  return `${prefix}${sha256Hex(parts.join('\0')).slice(0, 32)}`;
+}
 
 /**
  * Stable assertion id of a test event: "a_" + the first 32 hex of SHA-256 over
@@ -214,6 +220,23 @@ export function kindOf(document) {
 function nonFinitePaths(value, path, depth, out) {
   if (typeof value === 'number' && !Number.isFinite(value)) out.push(path);
   else if (depth < PRE_WALK_DEPTH && (Array.isArray(value) || isPlainObject(value))) for (const [k, v] of Object.entries(value)) nonFinitePaths(v, `${path}/${k}`, depth + 1, out);
+  return out;
+}
+
+/**
+ * Paths of strings and property names that are not well-formed Unicode. A
+ * bad property name is reported at its object's path, and the walk does not
+ * enter its value, so no reported path holds a lone surrogate itself.
+ */
+function malformedStringPaths(value, path, depth, out) {
+  if (typeof value === 'string') {
+    if (!value.isWellFormed()) out.push(path);
+  } else if (depth < PRE_WALK_DEPTH && (Array.isArray(value) || isPlainObject(value))) {
+    for (const [k, v] of Object.entries(value)) {
+      if (k.isWellFormed()) malformedStringPaths(v, `${path}/${k}`, depth + 1, out);
+      else out.push(path);
+    }
+  }
   return out;
 }
 
@@ -349,7 +372,7 @@ function checkBrowserReceipt(doc, add) {
 
 function checkManifest(doc, add, options) {
   sortedUnique(doc.members, '/members', add, (m) => m.path);
-  const seen = new Map();
+  const seen = new Map([['manifest.json', 'manifest.json']]);
   doc.members.forEach((m, i) => {
     const lower = m.path.toLowerCase();
     if (seen.has(lower) && seen.get(lower) !== m.path) add('CASE_COLLISION', `/members/${i}/path`, 'differs from another member only in case');
@@ -395,6 +418,9 @@ function checkRepair(doc, add) {
   for (const p of ['/failure/assertions', '/failure/evidence', '/verification/passed', '/verification/failed', '/verification/evidence']) sortedUnique(valueAt(doc, p), p, add);
   const passed = new Set(doc.verification.passed);
   doc.verification.failed.forEach((id, i) => passed.has(id) && add('CONFLICTING_ID', `/verification/failed/${i}`, 'listed as both passed and failed'));
+  // The failure evidence is bound to beforeSha and the regression evidence to testedSha, which differ: one receipt cannot be both.
+  const failureEvidence = new Set(doc.failure.evidence);
+  doc.verification.evidence.forEach((d, i) => failureEvidence.has(d) && add('CONFLICTING_ID', `/verification/evidence/${i}`, 'is also failure evidence; the regression receipt must be independent'));
   if (doc.status === 'verified') {
     if (doc.verification.failed.length) add('OUTCOME_MISMATCH', '/status', 'verified with assertions that still fail');
     if (doc.failure.assertions.some((id) => !passed.has(id))) add('OUTCOME_MISMATCH', '/status', 'verified, but a failing assertion is not shown passing');
@@ -407,7 +433,8 @@ const sameActor = (a, b) => a !== null && b !== null && a.role === b.role && a.p
 function checkAdmission(doc, add) {
   checkTimes(doc, [...doc.history.map((_, i) => `/history/${i}/at`), ...(doc.revocation ? ['/revocation/at'] : [])], add);
   if (doc.id !== admissionId(doc)) add('ID_DIGEST_MISMATCH', '/id', 'is not the digest of repository, testedSha, subject and producer');
-  if (!['producer', 'collector'].includes(doc.producer.role)) add('ROLE_NOT_PERMITTED', '/producer/role', 'evidence is produced by the producer or the collector');
+  const producerRoleOk = ['producer', 'collector'].includes(doc.producer.role);
+  if (!producerRoleOk) add('ROLE_NOT_PERMITTED', '/producer/role', 'evidence is produced by the producer or the collector');
   const isProducer = (a) => a.role === doc.producer.role || a.principal === doc.producer.principal;
   if (doc.reviewer) {
     if (isProducer(doc.reviewer)) add('SELF_APPROVAL', '/reviewer', 'the reviewer is the producer');
@@ -420,7 +447,10 @@ function checkAdmission(doc, add) {
     const p = `/history/${i}`;
     if (t.from !== previous || !ADMISSION_TRANSITIONS[String(t.from)].includes(t.to)) add('INVALID_TRANSITION', p, `${t.from} -> ${t.to} after ${previous}`);
     if (i > 0 && Date.parse(t.at) < Date.parse(doc.history[i - 1].at)) add('TIME_ORDER', `${p}/at`, 'is before the previous transition');
-    if (t.to === 'pending-review' && !['producer', 'collector'].includes(t.by.role)) add('ROLE_NOT_PERMITTED', `${p}/by`, 'a review is requested by the producer or the collector');
+    if (t.to === 'pending-review') {
+      if (!['producer', 'collector'].includes(t.by.role)) add('ROLE_NOT_PERMITTED', `${p}/by`, 'a review is requested by the producer or the collector');
+      else if (producerRoleOk && !sameActor(t.by, doc.producer)) add('ACTOR_MISMATCH', `${p}/by`, 'the review is requested by the producer of the record');
+    }
     if (t.to === 'approved' || t.to === 'rejected') {
       decision = t;
       if (isProducer(t.by)) add('SELF_APPROVAL', `${p}/by`, 'the producer decided on its own record');
@@ -436,6 +466,11 @@ function checkAdmission(doc, add) {
   if ((doc.state === 'pending-review') !== (doc.reviewer === null)) add('STATE_MISMATCH', '/reviewer', 'the reviewer is null exactly while pending-review');
   else if (decision && !sameActor(decision.by, doc.reviewer)) add('STATE_MISMATCH', '/reviewer', 'is not the actor of the decision in history');
   if ((doc.state === 'pending-review') !== (doc.signature === null)) add('STATE_MISMATCH', '/signature', 'the signature is null exactly while pending-review');
+  else if (doc.signature) {
+    // Shape only: the key and the signature are verified by #615. But the key named must be the reviewer's, never the producer's.
+    if (doc.signature.keyId === doc.producer.principal) add('SELF_APPROVAL', '/signature/keyId', 'the record is signed with the producer\'s key');
+    else if (doc.reviewer && doc.signature.keyId !== doc.reviewer.principal) add('ACTOR_MISMATCH', '/signature/keyId', 'is not the reviewer\'s key');
+  }
   if ((doc.state === 'revoked') !== (doc.revocation !== null)) add('STATE_MISMATCH', '/revocation', 'revocation is set exactly when revoked');
   else if (doc.revocation && revoke && (Date.parse(doc.revocation.at) !== Date.parse(revoke.at) || !sameActor(doc.revocation.by, revoke.by))) add('STATE_MISMATCH', '/revocation', 'does not match the revoking transition');
   if (doc.state === 'pending-review' || doc.state === 'rejected')
@@ -503,6 +538,7 @@ export function validate(kind, document, options = {}) {
   const add = (code, path, message) => errors.push({ code, path, message });
   const nonFinite = nonFinitePaths(document, '', 0, []);
   for (const path of nonFinite) add('NON_FINITE_NUMBER', path, 'is NaN or infinite');
+  for (const path of malformedStringPaths(document, '', 0, [])) add('MALFORMED_STRING', path, 'holds a string or property name with a lone UTF-16 surrogate');
   const skip = new Set(nonFinite);
   for (const e of validateSchema(loadSchema(kind), document).errors) if (!(skip.has(e.path) && e.keyword === 'type')) add(structuralCode(e, document), e.path, structuralMessage(e));
   if (!errors.length) SEMANTIC[kind](document, add, options);
@@ -513,6 +549,21 @@ export function validate(kind, document, options = {}) {
       return seen.has(key) ? false : seen.add(key);
     })
     .sort((a, b) => cmp(a.path, b.path) || cmp(a.code, b.code));
+}
+
+/**
+ * The manifest verifier's entry point (#586, #595): validate(manifest) with a
+ * required expectedDigest from trusted metadata. Unlike validate, a missing or
+ * malformed digest is a TypeError, so a verifier cannot skip the digest by
+ * forgetting the option.
+ *
+ * @param {unknown} manifest The parsed manifest.
+ * @param {string} expectedDigest 64 lowercase hex, from trusted metadata.
+ * @returns {{ code: string, path: string, message: string }[]}
+ */
+export function verifyManifest(manifest, expectedDigest) {
+  if (typeof expectedDigest !== 'string' || !HEX64.test(expectedDigest)) throw new TypeError('verifyManifest needs the 64-hex expected digest from trusted metadata');
+  return validate('manifest', manifest, { expectedDigest });
 }
 
 /** A record that failed validate(); `errors` is its list. */

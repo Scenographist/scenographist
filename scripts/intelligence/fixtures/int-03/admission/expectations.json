@@ -132,6 +132,21 @@
       "errors": [
         "INVALID_VALUE"
       ]
+    },
+    "malformed-signed-by-producer.json": {
+      "errors": [
+        "SELF_APPROVAL"
+      ]
+    },
+    "malformed-signed-by-other-key.json": {
+      "errors": [
+        "ACTOR_MISMATCH"
+      ]
+    },
+    "malformed-request-by-other.json": {
+      "errors": [
+        "ACTOR_MISMATCH"
+      ]
     }
   }
 }
