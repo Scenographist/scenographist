@@ -192,6 +192,11 @@ test('the production reader fails closed on what it cannot read', () => {
     'name = "w"\n[vars.FOO]\na = "1"\n',
     'name = "w"\n[env.p.vars.FOO]\na = "1"\n',
   ]) assert.equal(err(() => readProductionSources(reads({ 'wrangler.toml': text }), ['wrangler.toml'])), 'PRODUCTION_SOURCE_UNREADABLE', text);
+  // Regression: pipelines, dispatch namespaces, secrets-store secrets, analytics datasets, mTLS certificates,
+  // VPC services and string routes named or identified resources but were neither read nor refused.
+  const more = readProductionSources(reads({ 'wrangler.toml': 'name = "w"\nroute = "a.example/*"\nroutes = ["b.example/*"]\n[[env.production.pipelines]]\nbinding = "PIPE"\npipeline = "p-name"\n[[env.production.dispatch_namespaces]]\nbinding = "D"\nnamespace = "ns-name"\n[[secrets_store_secrets]]\nbinding = "S"\nstore_id = "store-1"\nsecret_name = "sec-name"\n[[analytics_engine_datasets]]\nbinding = "AE"\ndataset = "ds-name"\n[[mtls_certificates]]\nbinding = "M"\ncertificate_id = "cert-1"\n[[vpc_services]]\nbinding = "V"\nservice_id = "svc-1"\n' }), ['wrangler.toml']);
+  for (const n of ['a.example/*', 'b.example/*', 'p-name', 'ns-name', 'sec-name', 'ds-name']) assert.ok(more.names.includes(n), n);
+  for (const id of ['store-1', 'cert-1', 'svc-1']) assert.ok(more.ids.includes(id), id);
   // Regression: an environment named vars or secrets was read as a vars or secrets table.
   assert.deepEqual(readProductionSources(reads({ 'wrangler.toml': '[env.vars]\nname = "worker-in-env-vars"\n' }), ['wrangler.toml']).names, ['worker-in-env-vars']);
   assert.deepEqual(readProductionSources(reads({ 'wrangler.toml': '[env.secrets]\nname = "wsec"\nrequired = ["A"]\n' }), ['wrangler.toml']).names, ['wsec']);

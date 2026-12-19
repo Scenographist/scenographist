@@ -177,15 +177,22 @@ node --test scripts/intelligence/resource-plan.test.mjs
 Exit 0: no finding. Exit 1: findings (listed on stderr; JSON on stdout).
 Exit 2: an input could not be read.
 
-Production names are read from the tree when the check runs: every name,
-binding and id in `wrangler.toml` and `cloudflare-pages/wrangler.toml`, the
+Production names are read from the tree when the check runs: in
+`wrangler.toml` and `cloudflare-pages/wrangler.toml`, the value of every key
+the checker lists as a name (`NAME_KEYS`, `NAME_LIST_KEYS`: `name`, `binding`,
+`database_name`, `bucket_name`, `queue`, `service`, `pattern`, `route`,
+`routes`, `pipeline`, `namespace`, `secret_name`, `dataset` and the others
+there) or an id (`ID_KEYS`: `account_id`, `database_id`, `namespace_id`, `id`,
+`store_id`, `certificate_id`, `service_id` and the others there). A key that is
+on neither list is not read, so a Wrangler binding type added later needs its
+keys added to those lists. The checker also reads the
 keys of every `[vars]` and `[env.<name>.vars]` table and the names in every
 `[secrets]` and `[env.<name>.secrets]` `required` list there. Any other
 form that could hide a var, a secret or an environment stops the check with
 `PRODUCTION_SOURCE_UNREADABLE` rather than being skipped: a dotted or quoted
 key, keys directly in `[env]`, an inline `env`, `vars` or `secrets` (or an
 inline table that sets one at any depth), and a table inside `vars` or
-`secrets`. The production files use none of these. Also read: the field
+`secrets`. The production files use none of these. Last, it reads the field
 names of `Env` in `worker/env.ts` and the keys of `.dev.vars.example`. No
 production name is written into the checker.
 

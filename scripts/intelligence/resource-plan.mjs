@@ -134,11 +134,11 @@ export function findWranglerConfigs(root, readDir = (dir) => readdirSync(join(ro
 }
 
 /** wrangler keys whose string values name a resource or binding. */
-const NAME_KEYS = new Set(['name', 'binding', 'database_name', 'bucket_name', 'preview_bucket_name', 'queue', 'dead_letter_queue', 'class_name', 'service', 'script_name', 'index_name', 'pattern', 'zone_name', 'custom_domain']);
+const NAME_KEYS = new Set(['name', 'binding', 'database_name', 'bucket_name', 'preview_bucket_name', 'queue', 'dead_letter_queue', 'class_name', 'service', 'script_name', 'index_name', 'pattern', 'zone_name', 'custom_domain', 'route', 'pipeline', 'namespace', 'secret_name', 'dataset']);
 /** wrangler keys whose string values are lists of names. */
-const NAME_LIST_KEYS = new Set(['new_classes', 'new_sqlite_classes', 'deleted_classes']);
+const NAME_LIST_KEYS = new Set(['new_classes', 'new_sqlite_classes', 'deleted_classes', 'routes']);
 /** wrangler keys whose values identify an account or a resource. */
-const ID_KEYS = new Set(['account_id', 'database_id', 'preview_database_id', 'namespace_id', 'id', 'preview_id']);
+const ID_KEYS = new Set(['account_id', 'database_id', 'preview_database_id', 'namespace_id', 'id', 'preview_id', 'store_id', 'certificate_id', 'service_id']);
 const TRACKED = new Set([...NAME_KEYS, ...NAME_LIST_KEYS, ...ID_KEYS]);
 
 /** Removes a trailing comment and reports the bracket depth change, reading quotes. */
