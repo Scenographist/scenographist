@@ -1,5 +1,5 @@
 {
-  "description": "Mutations of the committed resource plan (SCENO-INT-18, #598). checkPlan, run without the example file, must return exactly the named finding codes. Path segments in brackets select an array element by its id, name, expression or resource. Positive cases must return no finding. All values are synthetic.",
+  "description": "Mutations of the committed resource plan (SCENO-INT-18, #598). checkPlan, run without the example file, must return exactly the named finding codes. Path segments in brackets select an array element by its id, name, expression or resource. Positive cases must return no finding. All values are synthetic. Unless a case sets \"checkerDefaults\": true, the test points the price-record directory at scripts/intelligence/fixtures/int-18/ so synthetic-prices.md can stand in for a price record; a case with checkerDefaults uses the checker's own directory (docs/intelligence/prices/), as the committed check does.",
   "adversarial": [
     {
       "id": "A-01",
@@ -214,7 +214,7 @@
     },
     {
       "id": "A-14",
-      "description": "Estimates exceed the ceiling.",
+      "description": "Estimates exceed the ceiling. The owner's spend approval is recorded.",
       "expect": [
         "budget-exceeded"
       ],
@@ -245,6 +245,20 @@
             "r2-objects",
             "r2-quarantine"
           ]
+        },
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[set-budget]/status",
+          "value": "approved"
+        },
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[set-budget]/approval",
+          "value": {
+            "by": "owner",
+            "at": "2026-12-19T10:00:00Z",
+            "reference": "Owner spend approval on #598 (synthetic)"
+          }
         }
       ]
     },
@@ -834,6 +848,498 @@
           "value": "sceno-intel-objects"
         }
       ]
+    },
+    {
+      "id": "A-52",
+      "description": "Two resources share one id: the quarantine bucket takes the id r2-objects, so it has no budget line or provision step of its own.",
+      "expect": [
+        "duplicate-resource-id"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/buckets/[r2-quarantine]/id",
+          "value": "r2-objects"
+        },
+        {
+          "op": "remove",
+          "path": "/budget/lines/[r2-quarantine]"
+        },
+        {
+          "op": "replace",
+          "path": "/budget/unknownResources",
+          "value": [
+            "access",
+            "d1-metadata",
+            "dlq-processing",
+            "queue-processing",
+            "r2-objects",
+            "worker"
+          ]
+        },
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[provision-r2]/resources",
+          "value": [
+            "r2-objects"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A-53",
+      "description": "A resource id that an approval step reserves (budget).",
+      "expect": [
+        "duplicate-resource-id"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/worker/id",
+          "value": "budget"
+        },
+        {
+          "op": "replace",
+          "path": "/budget/lines/[worker]/resource",
+          "value": "budget"
+        },
+        {
+          "op": "replace",
+          "path": "/budget/unknownResources",
+          "value": [
+            "access",
+            "budget",
+            "d1-metadata",
+            "dlq-processing",
+            "queue-processing",
+            "r2-objects",
+            "r2-quarantine"
+          ]
+        },
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[provision-worker]/resources",
+          "value": [
+            "budget"
+          ]
+        },
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[first-deploy]/resources",
+          "value": [
+            "budget",
+            "crons",
+            "kill-switch"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A-54",
+      "description": "An owner-set ceiling of 1000 USD while the spend step is not approved.",
+      "expect": [
+        "owner-value-without-approval"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/budget/monthlyCeiling",
+          "value": {
+            "amount": 1000,
+            "currency": "USD",
+            "status": "owner-set",
+            "reason": "Synthetic ceiling for the test."
+          }
+        }
+      ]
+    },
+    {
+      "id": "A-55",
+      "description": "A placeholder ceiling that is not 0.",
+      "expect": [
+        "owner-value-without-approval"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/budget/monthlyCeiling",
+          "value": {
+            "amount": 50,
+            "currency": "USD",
+            "status": "placeholder",
+            "reason": "Synthetic ceiling for the test."
+          }
+        }
+      ]
+    },
+    {
+      "id": "A-56",
+      "description": "An estimate of 900 USD citing package.json under an owner-set ceiling of 1000 with no spend approval.",
+      "expect": [
+        "estimate-basis-missing",
+        "owner-value-without-approval"
+      ],
+      "checkerDefaults": true,
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/budget/lines/[worker]",
+          "value": {
+            "resource": "worker",
+            "kind": "estimate",
+            "amount": 900,
+            "currency": "USD",
+            "basis": {
+              "source": "package.json",
+              "note": "Synthetic test price."
+            },
+            "assumptions": []
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/budget/unknownResources",
+          "value": [
+            "access",
+            "d1-metadata",
+            "dlq-processing",
+            "queue-processing",
+            "r2-objects",
+            "r2-quarantine"
+          ]
+        },
+        {
+          "op": "replace",
+          "path": "/budget/monthlyCeiling",
+          "value": {
+            "amount": 1000,
+            "currency": "USD",
+            "status": "owner-set",
+            "reason": "Synthetic ceiling for the test."
+          }
+        }
+      ]
+    },
+    {
+      "id": "A-57",
+      "description": "An estimate citing the synthetic fixture prices, with the checker's own price directory, even with an approved ceiling.",
+      "expect": [
+        "estimate-basis-missing"
+      ],
+      "checkerDefaults": true,
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/budget/lines/[worker]",
+          "value": {
+            "resource": "worker",
+            "kind": "estimate",
+            "amount": 5,
+            "currency": "USD",
+            "basis": {
+              "source": "scripts/intelligence/fixtures/int-18/synthetic-prices.md",
+              "note": "Synthetic test price."
+            },
+            "assumptions": []
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/budget/unknownResources",
+          "value": [
+            "access",
+            "d1-metadata",
+            "dlq-processing",
+            "queue-processing",
+            "r2-objects",
+            "r2-quarantine"
+          ]
+        },
+        {
+          "op": "replace",
+          "path": "/budget/monthlyCeiling",
+          "value": {
+            "amount": 10,
+            "currency": "USD",
+            "status": "owner-set",
+            "reason": "Synthetic ceiling for the test."
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[set-budget]/status",
+          "value": "approved"
+        },
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[set-budget]/approval",
+          "value": {
+            "by": "owner",
+            "at": "2026-12-19T10:00:00Z",
+            "reference": "Owner spend approval on #598 (synthetic)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "A-58",
+      "description": "An estimate citing a price record through a .. path.",
+      "expect": [
+        "estimate-basis-missing",
+        "schema-violation"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/budget/lines/[worker]",
+          "value": {
+            "resource": "worker",
+            "kind": "estimate",
+            "amount": 0,
+            "currency": "USD",
+            "basis": {
+              "source": "scripts/intelligence/fixtures/int-18/../int-18/synthetic-prices.md",
+              "note": "Synthetic test price."
+            },
+            "assumptions": []
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/budget/unknownResources",
+          "value": [
+            "access",
+            "d1-metadata",
+            "dlq-processing",
+            "queue-processing",
+            "r2-objects",
+            "r2-quarantine"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A-59",
+      "description": "A placeholder that carries a 32-hex id.",
+      "expect": [
+        "placeholder-real-looking"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/account/id",
+          "value": "REPLACE_WITH_0123456789ABCDEF0123456789ABCDEF"
+        }
+      ]
+    },
+    {
+      "id": "A-60",
+      "description": "A placeholder that carries a long hexadecimal run.",
+      "expect": [
+        "placeholder-real-looking"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/databases/[d1-metadata]/databaseId",
+          "value": "REPLACE_WITH_DEADBEEFCAFE"
+        }
+      ]
+    },
+    {
+      "id": "A-61",
+      "description": "An approval record with an impossible time.",
+      "expect": [
+        "approval-without-record"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[provision-d1]/status",
+          "value": "approved"
+        },
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[provision-d1]/approval",
+          "value": {
+            "by": "owner",
+            "at": "2026-13-45T99:99:99Z",
+            "reference": "Owner approval comment on #598 (synthetic)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "A-62",
+      "description": "An approval record on a date that does not exist (30 February).",
+      "expect": [
+        "approval-without-record"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[provision-d1]/status",
+          "value": "approved"
+        },
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[provision-d1]/approval",
+          "value": {
+            "by": "owner",
+            "at": "2026-02-30T10:00:00Z",
+            "reference": "Owner approval comment on #598 (synthetic)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "A-63",
+      "description": "Two buckets with the same binding.",
+      "expect": [
+        "duplicate-binding"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/buckets/[r2-quarantine]/binding",
+          "value": "INTEL_OBJECTS"
+        }
+      ]
+    },
+    {
+      "id": "A-64",
+      "description": "A queue binding equal to the D1 binding.",
+      "expect": [
+        "duplicate-binding"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/queues/[queue-processing]/binding",
+          "value": "INTEL_DB"
+        }
+      ]
+    },
+    {
+      "id": "A-65",
+      "description": "A secret name equal to a binding name.",
+      "expect": [
+        "duplicate-binding"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/secrets/[INTEL_REVIEWER_ACCESS_CLIENT_SECRET]/name",
+          "value": "INTEL_QUEUE"
+        }
+      ]
+    },
+    {
+      "id": "A-66",
+      "description": "Two secrets with the same name.",
+      "expect": [
+        "duplicate-binding"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/secrets/[INTEL_REVIEWER_ACCESS_CLIENT_SECRET]/name",
+          "value": "INTEL_COLLECTOR_ACCESS_CLIENT_SECRET"
+        }
+      ]
+    },
+    {
+      "id": "A-67",
+      "description": "Access with no policy: deny by default, but the owner could not sign in to release the kill switch.",
+      "expect": [
+        "access-owner-path-missing"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/access/policies",
+          "value": []
+        }
+      ]
+    },
+    {
+      "id": "A-68",
+      "description": "The plan names only .dev.vars.example as its production source.",
+      "expect": [
+        "production-sources-mismatch"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/productionSources",
+          "value": [
+            ".dev.vars.example"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A-69",
+      "description": "A production source outside the repository through a .. path.",
+      "expect": [
+        "production-sources-mismatch",
+        "schema-violation"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/productionSources",
+          "value": [
+            "../attack/wrangler.toml"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A-70",
+      "description": "The example file is outside the repository through a .. path.",
+      "expect": [
+        "production-sources-mismatch",
+        "schema-violation"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/exampleConfig",
+          "value": "../attack/ex.toml"
+        }
+      ]
+    },
+    {
+      "id": "A-71",
+      "description": "Two approval steps share an id.",
+      "expect": [
+        "approval-step-invalid"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[provision-access]/id",
+          "value": "provision-d1"
+        }
+      ]
+    },
+    {
+      "id": "A-72",
+      "description": "Two provision steps cover one resource.",
+      "expect": [
+        "approval-step-invalid"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[provision-access]/resources",
+          "value": [
+            "access",
+            "worker"
+          ]
+        }
+      ]
     }
   ],
   "positive": [
@@ -859,7 +1365,7 @@
     },
     {
       "id": "P-02",
-      "description": "An estimate within the ceiling, citing a repository source, is accepted.",
+      "description": "An estimate within the ceiling, citing a repository source, is accepted. The owner's spend approval is recorded.",
       "ops": [
         {
           "op": "replace",
@@ -896,6 +1402,70 @@
             "currency": "USD",
             "status": "owner-set",
             "reason": "Synthetic owner-set ceiling for the test."
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[set-budget]/status",
+          "value": "approved"
+        },
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[set-budget]/approval",
+          "value": {
+            "by": "owner",
+            "at": "2026-12-19T10:00:00Z",
+            "reference": "Owner spend approval on #598 (synthetic)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "P-03",
+      "description": "An owner approval on the last valid second of a leap day is accepted.",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[provision-d1]/status",
+          "value": "approved"
+        },
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[provision-d1]/approval",
+          "value": {
+            "by": "owner",
+            "at": "2028-02-29T23:59:59Z",
+            "reference": "Owner approval comment on #598 (synthetic)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "P-04",
+      "description": "An owner-set ceiling with the owner's recorded spend approval and no estimate is accepted.",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/budget/monthlyCeiling",
+          "value": {
+            "amount": 100,
+            "currency": "USD",
+            "status": "owner-set",
+            "reason": "Synthetic ceiling for the test."
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[set-budget]/status",
+          "value": "approved"
+        },
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[set-budget]/approval",
+          "value": {
+            "by": "owner",
+            "at": "2026-12-19T10:00:00Z",
+            "reference": "Owner spend approval on #598 (synthetic)"
           }
         }
       ]

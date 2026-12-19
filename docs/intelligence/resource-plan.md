@@ -105,12 +105,17 @@ Workers AI models only, which this stack does not use. So every budget line is
 
 **Ceiling.** 0 USD a month, status `placeholder`. No spending is approved. The
 owner sets the amount in the `set-budget` step; the status then becomes
-`owner-set`.
+`owner-set`. The checker refuses a `placeholder` ceiling that is not 0, and an
+`owner-set` ceiling unless the `set-budget` spend step is `approved` with the
+owner's record (`owner-value-without-approval`).
 
 **What the checker computes.** The sum of `estimate` lines must not exceed the
 ceiling. Today the sum is 0 and the ceiling is 0. Every `unknown` line must be
-listed in `budget.unknownResources`. An `estimate` must cite a price source that
-exists in the repository; otherwise `estimate-basis-missing`.
+listed in `budget.unknownResources`. An `estimate` must cite a committed price
+record under `docs/intelligence/prices/`; otherwise `estimate-basis-missing`.
+No such record exists today, so no estimate can be accepted. Any other file,
+including the synthetic test prices in `scripts/intelligence/fixtures/int-18/`,
+is refused. Only the tests point the checker at the fixture directory.
 
 **What the owner must confirm on the provider's pricing pages before
 approval:**
@@ -127,9 +132,12 @@ approval:**
 9. That a billing notification or spending limit exists for the ceiling. This
    plan cannot read billing settings; their state is unknown.
 
-To record a price, change a line to `kind: "estimate"` with the amount, the
-currency and a `basis.source` that is a committed file (for example a dated
-pricing note with its source and read date), in a reviewed pull request.
+To record a price, add a dated pricing note under `docs/intelligence/prices/`
+(the provider page, the price and the date it was read), then change the line
+to `kind: "estimate"` with the amount, the currency and that note as
+`basis.source`, in a reviewed pull request. The checker confirms only that the
+note exists in that directory. It cannot confirm that the price is right; the
+owner's review does.
 
 ## Approval procedure
 
@@ -139,12 +147,15 @@ Every step in `approvals.steps` starts as `not-approved` with `approval: null`:
 
 1. The owner reads this document and the cost review, and confirms prices on
    the provider's pages.
-2. The owner sets the ceiling, then records approval for one step in a pull
-   request: `status: "approved"` and
+2. The owner sets the ceiling and approves `set-budget` in the same pull
+   request, then records approval for one step at a time:
+   `status: "approved"` and
    `approval: { "by": "owner", "at": "<UTC time, YYYY-MM-DDTHH:MM:SSZ>", "reference": "<issue comment or PR>" }`.
 3. The checker refuses an approved step without that record
-   (`approval-without-record`), a record by anyone but the owner, and a record
-   on a step that is not approved (`approval-inconsistent`).
+   (`approval-without-record`), a record by anyone but the owner, a time that
+   is not a real UTC instant (for example 30 February or hour 25), and a record
+   on a step that is not approved (`approval-inconsistent`). Step ids are
+   unique, and each resource is in exactly one provision step.
 4. Only after the pull request is merged does the owner create that resource,
    by their normal process, and replace the matching placeholder in the plan
    and the example file in a further pull request.
@@ -167,12 +178,26 @@ binding and id in `wrangler.toml` and `cloudflare-pages/wrangler.toml`, the
 field names of `Env` in `worker/env.ts` and the keys of `.dev.vars.example`. No
 production name is written into the checker.
 
+The list of those files is fixed in the checker (`PRODUCTION_SOURCES`), as is
+the example file (`EXAMPLE_PATH`). The plan repeats both, but the checker reads
+its own list whatever the plan says, and reports `production-sources-mismatch`
+if the plan differs. Plan paths may not contain `.` or `..` segments. Before
+reading, the checker searches the tree for every `wrangler.toml`,
+`wrangler.json` and `wrangler.jsonc` (outside `node_modules`, `dist`,
+directories starting with a dot, and the synthetic fixtures under
+`scripts/intelligence/fixtures/`). If it finds one that is not in its list, it
+stops with `PRODUCTION_SOURCE_UNLISTED`. A new production Wrangler file must be
+added to the list, with a test, before the check passes again.
+
 | Finding | Meaning |
 |---|---|
 | `schema-violation` | The plan does not match its closed schema (includes unknown fields). |
+| `production-sources-mismatch` | The plan names production sources or an example file other than the checker's fixed ones. |
 | `name-collides-with-production` | A name or binding equals a production one, or the prefix overlaps a production name. |
 | `name-outside-prefix` | A name lacks `sceno-intel-`, or a binding or secret name lacks `INTEL_`. |
 | `shared-resource-id` | An id equals a production id, or two plan resources share a name or id. |
+| `duplicate-resource-id` | Two resources share a plan id, or a resource uses an id an approval step reserves (`budget`, `secrets`, `crons`, `kill-switch`). Each resource needs its own budget line and provision step. |
+| `duplicate-binding` | A binding or secret name is used twice. They share the Worker's environment. |
 | `authority-resource-mismatch` | A resource does not map to its store in the authority matrix. |
 | `queue-without-dlq` | A queue has no declared dead-letter queue, or is its own. |
 | `unbounded-retries` | Retries are missing or above 10. |
@@ -181,16 +206,18 @@ production name is written into the checker.
 | `secret-holder-not-permitted` | A human or an untrusted identity holds a secret. |
 | `access-public` | No Access application, a bypass policy, an empty include, or an include of everyone. |
 | `access-identity-not-permitted` | A service token for a non-writer, or an owner login for a machine. |
+| `access-owner-path-missing` | No allow policy lets the owner sign in, so nobody could release the kill switch. |
 | `worker-public-url` | `workers.dev`, preview URLs or routes are on. |
 | `bucket-public` | A bucket is public. |
 | `cron-missing`, `cron-unbounded`, `cron-ignores-kill-switch` | No cron; more than 4, or not a fixed minute at most hourly; a cron that does not stop for the kill switch. |
 | `budget-ceiling-missing`, `budget-currency-mismatch`, `budget-exceeded` | No ceiling amount; currencies differ; estimates above the ceiling. |
-| `budget-line-mismatch`, `budget-unknowns-unlisted`, `estimate-basis-missing` | Not exactly one line per resource; unknown lines not listed; an estimate without a repository source. |
+| `budget-line-mismatch`, `budget-unknowns-unlisted`, `estimate-basis-missing` | Not exactly one line per resource; unknown lines not listed; an estimate that does not cite a price record under `docs/intelligence/prices/`. |
+| `owner-value-without-approval` | A placeholder ceiling that is not 0, or an owner-set ceiling without the owner's recorded spend approval. |
 | `kill-switch-missing`, `kill-switch-incomplete`, `kill-switch-initially-released` | No kill switch; it does not stop ingestion, queue, cron and GPU; it starts released. |
 | `kill-switch-engage-not-authorized`, `kill-switch-release-not-owner` | An engager the matrix does not grant; a releaser other than the owner. |
 | `approval-without-record`, `approval-inconsistent`, `approval-step-missing`, `approval-step-invalid` | See the approval procedure; every resource needs a provision step, and spend and secrets need their steps. |
-| `placeholder-real-looking` | An account id, database id or hostname is not a `REPLACE_WITH_...` placeholder. |
-| `example-config-drift` | The example file differs from the plan, adds a key, a route or an environment table, or cannot be read. |
+| `placeholder-real-looking` | An account id, database id or hostname is not a `REPLACE_WITH_...` placeholder, or the placeholder carries a UUID, a 32-hex id or a run of more than 7 hexadecimal characters. Checked in the plan and in the example file. |
+| `example-config-drift` | The example file differs from the plan, adds a key, a route or an environment table, or cannot be read. Keys are compared inside their table entry, so a binding moved to another table, or swapped between two buckets, is drift. |
 
 ## The example configuration
 
@@ -214,7 +241,9 @@ intents and secrets files there are ignored by Git.
 - A production source that cannot be read completely (multi-line strings,
   dotted or quoted name keys, names in inline tables, a missing file) stops the
   check with `PRODUCTION_SOURCE_UNREADABLE`. An unknown kind of file stops it
-  with `PRODUCTION_SOURCE_UNSUPPORTED`. It never checks against a partial list.
+  with `PRODUCTION_SOURCE_UNSUPPORTED`. A Wrangler config in the tree that the
+  checker does not list stops it with `PRODUCTION_SOURCE_UNLISTED`. The list of
+  sources is fixed in the checker; the plan cannot shorten it.
 - An authority matrix that fails its own lint stops the check with
   `MATRIX_INVALID`.
 - A missing or unparsable plan stops with `PLAN_UNREADABLE`; a missing example
@@ -236,6 +265,14 @@ intents and secrets files there are ignored by Git.
   work.
 - Cron bounds allow at most one run an hour per trigger and at most 4 triggers.
   They say nothing about how long a run takes.
+- The config search skips `node_modules`, `dist`, directories that start with a
+  dot and the synthetic fixtures. A Wrangler file placed in one of those is not
+  read.
+- A price record is accepted if it exists under `docs/intelligence/prices/`.
+  The checker does not read the price in it; the owner's review does.
+- `revision` is an input. The schema checks only that it is 40 hexadecimal
+  characters; the test checks that the committed plan names the pinned
+  baseline. Nothing ties a revision to a commit that exists.
 
 ## Rollback
 

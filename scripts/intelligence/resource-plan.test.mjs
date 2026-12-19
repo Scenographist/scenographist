@@ -11,8 +11,9 @@ import { fileURLToPath } from 'node:url';
 import { committedMatrix } from './authority.mjs';
 import { checkSchema, validate } from './json-schema.mjs';
 import {
-  ERROR_CODES, FINDING_CODES, MAX_RETRIES, PLAN_CONTRACT, PLAN_PATH, PLAN_SCHEMA_ID, PLAN_SCHEMA_PATH,
-  checkCommittedPlan, checkPlan, expectedExamplePairs, isBoundedCron, readDotenvKeys, readEnvInterface, readProductionSources, readWranglerPairs, run,
+  ERROR_CODES, EXAMPLE_PATH, FINDING_CODES, MAX_RETRIES, PLAN_CONTRACT, PLAN_PATH, PLAN_SCHEMA_ID, PLAN_SCHEMA_PATH, PRICE_SOURCE_DIR, PRODUCTION_SOURCES,
+  checkCommittedPlan, checkPlan, checkPlanInTree, expectedExamplePairs, findWranglerConfigs, isBoundedCron, isRepositoryPath, isSafePlaceholder, isUtcTime,
+  readDotenvKeys, readEnvInterface, readProductionSources, readWranglerEntries, readWranglerPairs, run,
 } from './resource-plan.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -22,9 +23,12 @@ const readText = (path) => readFileSync(join(root, path), 'utf8');
 const BASELINE = '9f0cde63ad632c58d2c03a0cfa8896b4de8438ce';
 const plan = json(join(root, PLAN_PATH));
 const matrix = committedMatrix();
-const production = readProductionSources(readText, plan.productionSources);
-const exampleSource = readText(plan.exampleConfig);
+const production = readProductionSources(readText, PRODUCTION_SOURCES);
+const exampleSource = readText(EXAMPLE_PATH);
 const exists = (path) => existsSync(join(root, path));
+/** Fixture cases may cite the synthetic price file; cases with checkerDefaults use the checker's own price directory. */
+const FIXTURE_PRICE_DIR = 'scripts/intelligence/fixtures/int-18/';
+const contextFor = (m) => (m.checkerDefaults ? { production, matrix, exists } : { production, matrix, exists, priceSourceDir: FIXTURE_PRICE_DIR });
 const mutations = json(join(fixtures, 'plan-mutations.json'));
 const exampleEdits = json(join(fixtures, 'example-edits.json'));
 const codes = (result) => [...new Set(result.findings.map((f) => f.code))].sort();
@@ -140,7 +144,7 @@ test('production names and ids are read from the tree, not copied into the check
 
 test('a production name that changes in the tree is caught: a wrangler.toml naming the plan bucket collides', () => {
   const altered = (path) => (path === 'wrangler.toml' ? `${readText(path)}\n[[env.other.r2_buckets]]\nbinding = "OTHER"\nbucket_name = "sceno-intel-objects"\n` : readText(path));
-  const prod = readProductionSources(altered, plan.productionSources);
+  const prod = readProductionSources(altered, PRODUCTION_SOURCES);
   const result = checkPlan(plan, { production: prod, matrix, exists });
   assert.deepEqual(codes(result), ['name-collides-with-production']);
   // The bucket name collides, and a production name now starts with the plan's prefix.
@@ -179,7 +183,9 @@ test('the production reader fails closed on what it cannot read', () => {
   assert.deepEqual(readWranglerPairs('[[x]]\nname = "a" # c\nlist = [\n "b",\n "c"\n]\nn = 3\nsimple = { limit = 1 }\n', 't').map((p) => [p.table, p.key, p.value]), [
     ['x', 'name', 'a'], ['x', 'list', ['b', 'c']], ['x', 'n', 3], ['x', 'simple', undefined],
   ]);
-  for (const code of ['PRODUCTION_SOURCE_UNREADABLE', 'PRODUCTION_SOURCE_UNSUPPORTED', 'EXAMPLE_UNREADABLE', 'PLAN_UNREADABLE', 'MATRIX_INVALID', 'USAGE']) assert.ok(ERROR_CODES.includes(code));
+  for (const bad of ['../wrangler.toml', '/etc/wrangler.toml', 'a/./wrangler.toml', 'a//wrangler.toml', ''])
+    assert.equal(err(() => readProductionSources(reads({ [bad]: '' }), [bad])), 'PRODUCTION_SOURCE_UNSUPPORTED', bad);
+  for (const code of ['PRODUCTION_SOURCE_UNREADABLE', 'PRODUCTION_SOURCE_UNSUPPORTED', 'PRODUCTION_SOURCE_UNLISTED', 'EXAMPLE_UNREADABLE', 'PLAN_UNREADABLE', 'MATRIX_INVALID', 'USAGE']) assert.ok(ERROR_CODES.includes(code));
 });
 
 // ---------------------------------------------------------------------------
@@ -187,7 +193,7 @@ test('the production reader fails closed on what it cannot read', () => {
 
 for (const m of mutations.adversarial) {
   test(`${m.id} ${m.description} -> ${m.expect.join(', ')}`, () => {
-    const result = checkPlan(applyOps(plan, m.ops), { production, matrix, exists });
+    const result = checkPlan(applyOps(plan, m.ops), contextFor(m));
     assert.deepEqual(codes(result), m.expect, JSON.stringify(result.findings, null, 1));
     assert.equal(result.ok, false);
   });
@@ -195,7 +201,7 @@ for (const m of mutations.adversarial) {
 
 for (const p of mutations.positive) {
   test(`${p.id} ${p.description}`, () => {
-    const result = checkPlan(applyOps(plan, p.ops), { production, matrix, exists });
+    const result = checkPlan(applyOps(plan, p.ops), contextFor(p));
     assert.deepEqual(result.findings, []);
   });
 }
@@ -250,12 +256,13 @@ test('cron bounds: a fixed minute, at most hourly', () => {
 // The non-deployable example configuration.
 
 test('the example file matches the plan exactly and holds only placeholders', () => {
-  const pairs = readWranglerPairs(exampleSource, plan.exampleConfig, 'EXAMPLE_UNREADABLE');
+  const pairs = readWranglerPairs(exampleSource, EXAMPLE_PATH, 'EXAMPLE_UNREADABLE');
   assert.equal(pairs.find((p) => p.key === 'account_id').value, 'REPLACE_WITH_INTELLIGENCE_ACCOUNT_ID');
   assert.equal(pairs.find((p) => p.key === 'database_id').value, 'REPLACE_WITH_INTEL_D1_DATABASE_ID');
   assert.equal(pairs.find((p) => p.key === 'workers_dev').value, false);
   assert.ok(!existsSync(join(root, plan.worker.main)), 'the example points at an entry file that does not exist yet (#599), so it cannot build');
-  assert.ok(expectedExamplePairs(plan).includes('max_retries=3'));
+  assert.ok(expectedExamplePairs(plan).includes('[queues.consumers] dead_letter_queue="sceno-intel-processing-dlq", max_batch_size=10, max_batch_timeout=5, max_retries=3, queue="sceno-intel-processing"'));
+  assert.deepEqual(readWranglerEntries(exampleSource, EXAMPLE_PATH).map((e) => e.table), ['', 'triggers', 'd1_databases', 'r2_buckets', 'r2_buckets', 'queues.producers', 'queues.consumers']);
   assert.deepEqual(checkPlan(plan, { production, matrix, exampleSource, exists }).findings, []);
 });
 
@@ -268,7 +275,8 @@ for (const e of exampleEdits.cases) {
 }
 
 test('nothing deploys or reads the example: wrangler does not find it by name and no workflow, package script or deployment script names it', () => {
-  assert.doesNotMatch(plan.exampleConfig, /(^|\/)wrangler\.(toml|json|jsonc)$/);
+  assert.equal(plan.exampleConfig, EXAMPLE_PATH);
+  assert.doesNotMatch(EXAMPLE_PATH, /(^|\/)wrangler\.(toml|json|jsonc)$/);
   const files = [
     ...readdirSync(join(root, '.github/workflows')).map((f) => `.github/workflows/${f}`),
     ...readdirSync(join(root, 'scripts/deployment')).map((f) => `scripts/deployment/${f}`),
@@ -279,6 +287,75 @@ test('nothing deploys or reads the example: wrangler does not find it by name an
     const text = readText(file);
     assert.doesNotMatch(text, /wrangler\.intelligence|deployment\/intelligence|intelligence-worker/, file);
   }
+});
+
+// ---------------------------------------------------------------------------
+// Review regressions: the plan cannot choose what it is checked against.
+
+test('the production sources and the example file are fixed in the checker, and every Wrangler config of the tree is one of them', () => {
+  assert.deepEqual([...PRODUCTION_SOURCES], ['wrangler.toml', 'cloudflare-pages/wrangler.toml', 'worker/env.ts', '.dev.vars.example']);
+  assert.deepEqual(plan.productionSources, [...PRODUCTION_SOURCES]);
+  assert.equal(plan.exampleConfig, EXAMPLE_PATH);
+  assert.deepEqual(findWranglerConfigs(root), ['cloudflare-pages/wrangler.toml', 'wrangler.toml']);
+  for (const path of findWranglerConfigs(root)) assert.ok(PRODUCTION_SOURCES.includes(path), path);
+});
+
+test('the config search finds every wrangler.toml, .json and .jsonc and skips node_modules, dist, dot directories and the fixtures', () => {
+  const dir = (name) => ({ name, isDirectory: () => true, isFile: () => false });
+  const file = (name) => ({ name, isDirectory: () => false, isFile: () => true });
+  const tree = {
+    '': [file('wrangler.toml'), dir('svc'), dir('node_modules'), dir('dist'), dir('.wrangler'), dir('scripts')],
+    svc: [file('wrangler.jsonc'), file('wrangler.json'), file('wrangler.toml.bak'), dir('deep')],
+    'svc/deep': [file('wrangler.toml')],
+    scripts: [dir('intelligence')],
+    'scripts/intelligence': [dir('fixtures')],
+    node_modules: [file('wrangler.toml')],
+  };
+  const readDir = (d) => {
+    assert.ok(d in tree, `the search entered ${d}`);
+    return tree[d];
+  };
+  assert.deepEqual(findWranglerConfigs('/unused', readDir), ['svc/deep/wrangler.toml', 'svc/wrangler.json', 'svc/wrangler.jsonc', 'wrangler.toml']);
+});
+
+test('a Wrangler config the checker does not list stops the check (PRODUCTION_SOURCE_UNLISTED)', () => {
+  assert.throws(() => checkPlanInTree(plan, root, { listConfigs: () => ['cloudflare-pages/wrangler.toml', 'new-service/wrangler.toml', 'wrangler.toml'] }), (error) => error.code === 'PRODUCTION_SOURCE_UNLISTED' && /new-service\/wrangler\.toml/.test(error.message));
+  assert.equal(checkPlanInTree(plan, root).ok, true);
+});
+
+test('regression: a plan that names its own production sources and example file is still checked against the real ones', () => {
+  // The reviewer's input: only .dev.vars.example as the source, a scenographist- prefix,
+  // the production D1 database_name and bucket, and an example file outside the tree.
+  const attack = structuredClone(plan);
+  attack.productionSources = ['.dev.vars.example'];
+  attack.exampleConfig = '../attack18/ex.toml';
+  attack.namePrefix = 'scenographist-';
+  attack.databases[0].name = 'scenographist-preview';
+  attack.buckets[0].name = 'scenographist-assets';
+  const result = checkPlanInTree(attack, root);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.production.sources.map((s) => s.path), [...PRODUCTION_SOURCES]);
+  for (const code of ['production-sources-mismatch', 'schema-violation', 'name-collides-with-production', 'example-config-drift']) assert.ok(codes(result).includes(code), code);
+  const collisions = result.findings.filter((x) => x.code === 'name-collides-with-production').map((x) => x.path);
+  assert.ok(collisions.includes('/databases/0/name') && collisions.includes('/buckets/0/name'), JSON.stringify(collisions));
+});
+
+test('the committed plan cannot cite the synthetic prices: the checker default price directory is docs/intelligence/prices/', () => {
+  assert.equal(PRICE_SOURCE_DIR, 'docs/intelligence/prices/');
+  const doc = applyOps(plan, mutations.positive.find((m) => m.id === 'P-02').ops);
+  assert.deepEqual(checkPlan(doc, { production, matrix, exists, priceSourceDir: FIXTURE_PRICE_DIR }).findings, []);
+  assert.deepEqual(codes(checkPlanInTree(doc, root)), ['estimate-basis-missing']);
+});
+
+test('helpers: repository paths, placeholders and UTC times', () => {
+  for (const ok of ['wrangler.toml', '.dev.vars.example', 'a/b/c.md', 'a..b']) assert.equal(isRepositoryPath(ok), true, ok);
+  for (const bad of ['', '/abs', '../x', 'a/../b', './a', 'a//b', 'a\\b', 5]) assert.equal(isRepositoryPath(bad), false, String(bad));
+  for (const ok of ['REPLACE_WITH_INTELLIGENCE_ACCOUNT_ID', 'REPLACE_WITH_INTEL_D1_DATABASE_ID', 'REPLACE_WITH_INTELLIGENCE_HOSTNAME']) assert.equal(isSafePlaceholder(ok), true, ok);
+  for (const bad of ['REPLACE_WITH_0123456789ABCDEF0123456789ABCDEF', 'REPLACE_WITH_DEADBEEF', 'REPLACE_WITH_12345678', '0123456789abcdef0123456789abcdef', 'replace_with_x', 'REPLACE_WITH_', null])
+    assert.equal(isSafePlaceholder(bad), false, String(bad));
+  for (const ok of ['2026-12-19T10:00:00Z', '2028-02-29T23:59:59Z']) assert.equal(isUtcTime(ok), true, ok);
+  for (const bad of ['2026-13-45T99:99:99Z', '2026-02-30T10:00:00Z', '2027-02-29T10:00:00Z', '2026-12-19T24:00:00Z', '2026-12-19T10:00:60Z', '2026-12-19T10:00:00+00:00', '2026-12-19T10:00:00.000Z', null])
+    assert.equal(isUtcTime(bad), false, String(bad));
 });
 
 // ---------------------------------------------------------------------------

@@ -82,6 +82,43 @@
       ],
       "find": "workers_dev = false",
       "with": "workers_dev = true"
+    },
+    {
+      "id": "E-10",
+      "description": "A bucket binding moved into a [[kv_namespaces]] table: the same key and value in the wrong table.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "[[r2_buckets]]\nbinding = \"INTEL_OBJECTS\"\nbucket_name = \"sceno-intel-objects\"",
+      "with": "[[kv_namespaces]]\nbinding = \"INTEL_OBJECTS\"\n\n[[r2_buckets]]\nbucket_name = \"sceno-intel-objects\""
+    },
+    {
+      "id": "E-11",
+      "description": "The bindings of the two buckets are swapped.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "binding = \"INTEL_OBJECTS\"\nbucket_name = \"sceno-intel-objects\"\n\n[[r2_buckets]]\nbinding = \"INTEL_QUARANTINE\"",
+      "with": "binding = \"INTEL_QUARANTINE\"\nbucket_name = \"sceno-intel-objects\"\n\n[[r2_buckets]]\nbinding = \"INTEL_OBJECTS\""
+    },
+    {
+      "id": "E-12",
+      "description": "A placeholder account id that carries a 32-hex id.",
+      "expect": [
+        "example-config-drift",
+        "placeholder-real-looking"
+      ],
+      "find": "account_id = \"REPLACE_WITH_INTELLIGENCE_ACCOUNT_ID\"",
+      "with": "account_id = \"REPLACE_WITH_0123456789ABCDEF0123456789ABCDEF\""
+    },
+    {
+      "id": "E-13",
+      "description": "The crons moved out of [triggers] into the top level.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "routes = []\n\n[triggers]\ncrons = [\"23 3 * * *\", \"41 4 * * 0\"]",
+      "with": "routes = []\ncrons = [\"23 3 * * *\", \"41 4 * * 0\"]"
     }
   ]
 }

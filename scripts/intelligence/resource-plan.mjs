@@ -21,7 +21,7 @@
 //
 // No npm packages: node: built-ins and repository files only.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { canonicalJson, validate } from './json-schema.mjs';
@@ -32,24 +32,39 @@ export const PLAN_SCHEMA_PATH = 'schemas/intelligence/resource-plan.schema.json'
 export const PLAN_SCHEMA_ID = 'https://scenographist.invalid/intelligence/resource-plan-v1';
 export const PLAN_CONTRACT = 'scenographist.intelligence.resource-plan/1';
 export const MATRIX_PATH = 'docs/intelligence/authority-matrix.json';
+/**
+ * The production files the names are read from. Fixed here, not chosen by the
+ * plan under test: a plan that names other files is a finding, and the check
+ * reads these files whatever the plan says. Every Wrangler config found in the
+ * tree must be one of them (findWranglerConfigs).
+ */
+export const PRODUCTION_SOURCES = Object.freeze(['wrangler.toml', 'cloudflare-pages/wrangler.toml', 'worker/env.ts', '.dev.vars.example']);
+/** The non-deployable example configuration, also fixed here. */
+export const EXAMPLE_PATH = 'deployment/intelligence/wrangler.intelligence.example.toml';
+/** An estimate must cite a committed price record in this directory. */
+export const PRICE_SOURCE_DIR = 'docs/intelligence/prices/';
 
 /** Bounds the checker enforces. Changing one is a code change with tests. */
 export const MAX_RETRIES = 10;
 export const MAX_CRONS = 4;
 export const BINDING_PREFIX = 'INTEL_';
 export const PLACEHOLDER = /^REPLACE_WITH_[A-Z0-9_]{3,}$/;
+/** The longest run of hexadecimal characters a placeholder may contain. */
+export const MAX_PLACEHOLDER_HEX_RUN = 7;
 export const KILL_SWITCH_MUST_DISABLE = ['ingestion-endpoint', 'queue-consumer', 'cron-triggers', 'gpu-consumption'];
 
 /** Every finding checkPlan can return. */
 export const FINDING_CODES = [
   'schema-violation',
+  'production-sources-mismatch',
   'name-collides-with-production', 'name-outside-prefix', 'shared-resource-id',
+  'duplicate-resource-id', 'duplicate-binding',
   'authority-resource-mismatch',
   'queue-without-dlq', 'unbounded-retries',
   'secret-value-present', 'unknown-identity', 'secret-holder-not-permitted',
-  'access-public', 'access-identity-not-permitted', 'worker-public-url', 'bucket-public',
+  'access-public', 'access-identity-not-permitted', 'access-owner-path-missing', 'worker-public-url', 'bucket-public',
   'cron-missing', 'cron-unbounded', 'cron-ignores-kill-switch',
-  'budget-ceiling-missing', 'budget-currency-mismatch', 'budget-exceeded', 'budget-line-mismatch', 'budget-unknowns-unlisted', 'estimate-basis-missing',
+  'budget-ceiling-missing', 'budget-currency-mismatch', 'budget-exceeded', 'budget-line-mismatch', 'budget-unknowns-unlisted', 'estimate-basis-missing', 'owner-value-without-approval',
   'kill-switch-missing', 'kill-switch-incomplete', 'kill-switch-initially-released', 'kill-switch-engage-not-authorized', 'kill-switch-release-not-owner',
   'approval-without-record', 'approval-inconsistent', 'approval-step-missing', 'approval-step-invalid',
   'placeholder-real-looking',
@@ -57,7 +72,7 @@ export const FINDING_CODES = [
 ];
 
 /** Errors that stop a check: the inputs could not be read completely. */
-export const ERROR_CODES = ['PLAN_UNREADABLE', 'MATRIX_INVALID', 'PRODUCTION_SOURCE_UNREADABLE', 'PRODUCTION_SOURCE_UNSUPPORTED', 'EXAMPLE_UNREADABLE', 'USAGE'];
+export const ERROR_CODES = ['PLAN_UNREADABLE', 'MATRIX_INVALID', 'PRODUCTION_SOURCE_UNREADABLE', 'PRODUCTION_SOURCE_UNSUPPORTED', 'PRODUCTION_SOURCE_UNLISTED', 'EXAMPLE_UNREADABLE', 'USAGE'];
 
 export class ResourcePlanError extends Error {
   /** @param {string} code one of ERROR_CODES @param {string} message */
@@ -73,6 +88,40 @@ const PLAN_SCHEMA = JSON.parse(readFileSync(join(repoRoot, PLAN_SCHEMA_PATH), 'u
 
 // ---------------------------------------------------------------------------
 // Reading production names from the tree.
+
+/** True for a relative repository path with no empty, `.` or `..` segment. */
+export function isRepositoryPath(path) {
+  return typeof path === 'string' && path !== '' && !path.startsWith('/') && !path.includes('\\') && path.split('/').every((s) => s !== '' && s !== '.' && s !== '..');
+}
+
+/** File names Wrangler reads as its configuration by default. */
+const WRANGLER_CONFIG = /^wrangler\.(toml|json|jsonc)$/;
+/** Directories the config search does not enter: installed packages, build output, and synthetic fixtures. */
+const SEARCH_SKIP_DIRS = new Set(['node_modules', 'dist']);
+const SEARCH_SKIP_PATHS = new Set(['scripts/intelligence/fixtures']);
+
+/**
+ * Every Wrangler configuration file in the tree (wrangler.toml, wrangler.json,
+ * wrangler.jsonc), as sorted repository paths. Skips node_modules, dist,
+ * directories whose name starts with a dot (.git, .wrangler) and the synthetic
+ * fixtures under scripts/intelligence/fixtures.
+ * @param {string} root
+ * @param {(dir: string) => { name: string, isDirectory: () => boolean, isFile: () => boolean }[]} [readDir] lists a repository directory ('' is the root)
+ */
+export function findWranglerConfigs(root, readDir = (dir) => readdirSync(join(root, dir), { withFileTypes: true })) {
+  const found = [];
+  const walk = (dir) => {
+    const entries = [...readDir(dir)].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const e of entries) {
+      const path = dir ? `${dir}/${e.name}` : e.name;
+      if (e.isDirectory()) {
+        if (!e.name.startsWith('.') && !SEARCH_SKIP_DIRS.has(e.name) && !SEARCH_SKIP_PATHS.has(path)) walk(path);
+      } else if (e.isFile() && WRANGLER_CONFIG.test(e.name)) found.push(path);
+    }
+  };
+  walk('');
+  return found.sort();
+}
 
 /** wrangler keys whose string values name a resource or binding. */
 const NAME_KEYS = new Set(['name', 'binding', 'database_name', 'bucket_name', 'preview_bucket_name', 'queue', 'dead_letter_queue', 'class_name', 'service', 'script_name', 'index_name', 'pattern', 'zone_name', 'custom_domain']);
@@ -126,7 +175,18 @@ function parseTomlValue(raw) {
  * @param {string} source @param {string} label @param {string} [code]
  */
 export function readWranglerPairs(source, label, code = 'PRODUCTION_SOURCE_UNREADABLE') {
-  const pairs = [];
+  return readWranglerEntries(source, label, code).flatMap((e) => e.pairs);
+}
+
+/**
+ * The same file as a list of table entries, each { table, line, pairs }: the
+ * top level first (table ''), then one entry per `[table]` or `[[table]]`
+ * header in file order, so a key is always read together with the table it is in.
+ * @param {string} source @param {string} label @param {string} [code]
+ */
+export function readWranglerEntries(source, label, code = 'PRODUCTION_SOURCE_UNREADABLE') {
+  let pairs = [];
+  const entries = [{ table: '', line: 0, pairs }];
   let table = '';
   const lines = source.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
@@ -138,6 +198,8 @@ export function readWranglerPairs(source, label, code = 'PRODUCTION_SOURCE_UNREA
     const header = /^\s*(\[\[?)\s*([A-Za-z0-9_.-]+)\s*(\]\]?)$/.exec(text);
     if (header && header[1].length === header[3].length) {
       table = header[2];
+      pairs = [];
+      entries.push({ table, line: i + 1, pairs });
       continue;
     }
     const pair = /^\s*([A-Za-z0-9_.-]+|"[^"\\]*"|'[^']*')\s*=\s*(.*)$/.exec(text);
@@ -164,7 +226,7 @@ export function readWranglerPairs(source, label, code = 'PRODUCTION_SOURCE_UNREA
     }
     pairs.push({ table, key: last, value: parsed, line: i + 1 });
   }
-  return pairs;
+  return entries;
 }
 
 /** The field names of `export interface Env { ... }` in worker/env.ts: the production bindings, vars and secrets. */
@@ -197,6 +259,7 @@ export function readDotenvKeys(source, label) {
  * @param {string[]} paths
  */
 export function readProductionSources(readText, paths) {
+  for (const path of paths) if (!isRepositoryPath(path)) throw new ResourcePlanError('PRODUCTION_SOURCE_UNSUPPORTED', `${JSON.stringify(path)} is not a plain repository path (no absolute path, no . or .. segment)`);
   const names = new Set();
   const ids = new Set();
   const sources = [];
@@ -254,7 +317,27 @@ const LONG_TOKEN = /(?:^|[\s:=])([A-Za-z0-9+/_=-]{32,})(?=$|[\s.,;])/;
 const VALUE_FIELD = /value|secret|token|password|passphrase|credential|private|^key$/i;
 /** Ids that look like real Cloudflare ids: a UUID or 32 hex characters. */
 const REAL_LOOKING_ID = /[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}|\b[0-9a-f]{32}\b/i;
+const HEX_RUN = new RegExp(`[0-9a-f]{${MAX_PLACEHOLDER_HEX_RUN + 1},}`, 'i');
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+/**
+ * True for a placeholder that cannot be mistaken for, or carry, a real id: the
+ * REPLACE_WITH_... form, no UUID or 32-hex id inside it, and no run of more than
+ * MAX_PLACEHOLDER_HEX_RUN hexadecimal characters.
+ */
+export function isSafePlaceholder(value) {
+  return typeof value === 'string' && PLACEHOLDER.test(value) && !REAL_LOOKING_ID.test(value) && !HEX_RUN.test(value);
+}
+
+/** True for a UTC time YYYY-MM-DDTHH:MM:SSZ that is a real instant (it parses and prints back unchanged). */
+export function isUtcTime(value) {
+  if (typeof value !== 'string' || !ISO_TIME.test(value)) return false;
+  const t = Date.parse(value);
+  return Number.isFinite(t) && new Date(t).toISOString() === value.replace('Z', '.000Z');
+}
+
+/** The reason a placeholder is refused, for the message. */
+const placeholderProblem = (value) => (!PLACEHOLDER.test(value) ? 'is not a REPLACE_WITH_... placeholder' : 'is a placeholder that carries a real-looking id or a long hexadecimal run');
 
 function walkStrings(value, path, visit) {
   if (typeof value === 'string') visit(value, path);
@@ -298,12 +381,14 @@ const PLAN_STEP_EXTRAS = ['budget', 'secrets', 'crons', 'kill-switch'];
 /**
  * Checks a resource plan. Never throws on a bad plan.
  * @param {any} plan the parsed plan
- * @param {{ production: { names: string[], ids: string[] }, matrix: any, exampleSource?: string | null, exists?: (path: string) => boolean }} context
+ * @param {{ production: { names: string[], ids: string[] }, matrix: any, exampleSource?: string | null, exists?: (path: string) => boolean, priceSourceDir?: string }} context
  *   production names and ids read from the tree; the authority matrix; the text
- *   of the example wrangler file, if it is to be compared; whether a repository path exists.
+ *   of the example wrangler file, if it is to be compared; whether a repository
+ *   path exists; the directory an estimate's price source must be in (tests point
+ *   it at their synthetic fixtures; checkPlanInTree always uses PRICE_SOURCE_DIR).
  * @returns {{ ok: boolean, findings: { code: string, path: string, message: string }[], costs: any }}
  */
-export function checkPlan(plan, { production, matrix, exampleSource = null, exists = () => true }) {
+export function checkPlan(plan, { production, matrix, exampleSource = null, exists = () => true, priceSourceDir = PRICE_SOURCE_DIR }) {
   const findings = [];
   const f = (code, path, message) => findings.push({ code, path, message });
   if (!isObject(plan)) {
@@ -312,6 +397,11 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
   }
 
   for (const e of validate(PLAN_SCHEMA, plan).errors) f('schema-violation', e.path, `${e.keyword}: ${e.message}`);
+
+  // --- The production files and the example file are fixed by the checker, not by the plan.
+  if (canonicalJson(plan.productionSources) !== canonicalJson([...PRODUCTION_SOURCES]))
+    f('production-sources-mismatch', '/productionSources', `the production sources are fixed: ${JSON.stringify(PRODUCTION_SOURCES)}`);
+  if (plan.exampleConfig !== EXAMPLE_PATH) f('production-sources-mismatch', '/exampleConfig', `the example file is fixed: ${JSON.stringify(EXAMPLE_PATH)}`);
 
   const identities = new Map(list(matrix?.identities).map((i) => [i.id, i]));
   const ruleHolders = (action, resource) => new Set(list(matrix?.rules).filter((r) => list(r.actions).includes(action) && list(r.resources).includes(resource)).map((r) => r.identity));
@@ -353,6 +443,12 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
     if (kind === 'resource' && prefix && !value.startsWith(prefix)) f('name-outside-prefix', path, `${JSON.stringify(value)} does not start with ${JSON.stringify(prefix)}`);
     if (kind === 'binding' && !value.startsWith(BINDING_PREFIX)) f('name-outside-prefix', path, `${JSON.stringify(value)} does not start with ${BINDING_PREFIX}`);
   }
+  // Bindings and secret names share the Worker's env: each is used once.
+  const bindings = new Map();
+  for (const { value, path } of named.filter((n) => n.kind === 'binding')) {
+    if (bindings.has(value)) f('duplicate-binding', path, `${JSON.stringify(value)} is also used at ${bindings.get(value)}; a binding or secret name is used once`);
+    else bindings.set(value, path);
+  }
   // Within the plan: one name per resource (a DLQ that is its own queue, two buckets with one name).
   const seen = new Map();
   for (const { value, path, kind } of named.filter((n) => n.kind === 'resource' && !n.path.startsWith('/access/policies'))) {
@@ -370,11 +466,20 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
     if (prodIds.has(value.toLowerCase())) f('shared-resource-id', path, `${JSON.stringify(value)} is a production id`);
     if (seenIds.has(value)) f('shared-resource-id', path, `${JSON.stringify(value)} is also used at ${seenIds.get(value)}`);
     else seenIds.set(value, path);
-    if (!PLACEHOLDER.test(value)) f('placeholder-real-looking', path, `${JSON.stringify(value)} is not a REPLACE_WITH_... placeholder${REAL_LOOKING_ID.test(value) ? ' and looks like a real id' : ''}`);
+    if (!isSafePlaceholder(value)) f('placeholder-real-looking', path, `${JSON.stringify(value)} ${placeholderProblem(value)}${REAL_LOOKING_ID.test(value) ? ' (it looks like a real id)' : ''}`);
+  }
+
+  // --- Resource ids: unique, and not a name the approval steps reserve.
+  const resources = planResources(plan);
+  const resourceIdSeen = new Map();
+  for (const r of resources) {
+    if (r.id === '') continue;
+    if (resourceIdSeen.has(r.id)) f('duplicate-resource-id', `${r.path}/id`, `${JSON.stringify(r.id)} is also the id of ${resourceIdSeen.get(r.id)}; each resource needs its own budget line and provision step`);
+    else resourceIdSeen.set(r.id, r.path);
+    if (PLAN_STEP_EXTRAS.includes(r.id)) f('duplicate-resource-id', `${r.path}/id`, `${JSON.stringify(r.id)} is reserved for an approval step`);
   }
 
   // --- Authority resources.
-  const resources = planResources(plan);
   for (const r of resources) {
     if (r.kind === 'access') continue;
     const entry = r.kind === 'worker' ? plan.worker : getPath(plan, r.path);
@@ -437,6 +542,8 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
           f('access-identity-not-permitted', at, `${who.id} is not the human owner, or the policy is not an allow policy`);
       });
     });
+    const ownerPath = list(plan.access.policies).some((p) => p?.action === 'allow' && list(p.include).some((inc) => inc?.kind === 'owner-login' && inc.identity === 'owner'));
+    if (!ownerPath) f('access-owner-path-missing', '/access/policies', 'no allow policy lets the owner sign in, so nobody could release the kill switch or approve a replay');
   }
 
   // --- Crons.
@@ -448,6 +555,11 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
     if (c?.stopsWhenKillSwitchEngaged !== true) f('cron-ignores-kill-switch', `/crons/${i}/stopsWhenKillSwitchEngaged`, 'every cron run checks the kill switch first');
   });
 
+  // --- Approval records, used by the budget and the approvals checks.
+  const steps = list(plan.approvals?.steps);
+  const hasRecord = (a) => isObject(a) && a.by === 'owner' && identities.get('owner')?.kind === 'human' && isUtcTime(a.at) && typeof a.reference === 'string' && a.reference.trim().length > 0;
+  const approvedFor = (action, resource) => steps.some((s) => s?.action === action && list(s.resources).includes(resource) && s.status === 'approved' && hasRecord(s.approval));
+
   // --- Budget.
   const budget = isObject(plan.budget) ? plan.budget : {};
   const currency = budget.currency;
@@ -455,6 +567,12 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
   const ceilingOk = isObject(ceiling) && typeof ceiling.amount === 'number' && Number.isFinite(ceiling.amount) && ceiling.amount >= 0;
   if (!ceilingOk) f('budget-ceiling-missing', '/budget/monthlyCeiling', 'a monthly ceiling with an amount is required');
   else if (ceiling.currency !== currency) f('budget-currency-mismatch', '/budget/monthlyCeiling/currency', `the ceiling is in ${ceiling.currency}, the budget in ${currency}`);
+  if (ceilingOk) {
+    // Only the owner sets a ceiling: a placeholder is 0, and an owner-set amount needs the owner's recorded spend approval.
+    if (ceiling.status === 'placeholder' && ceiling.amount !== 0) f('owner-value-without-approval', '/budget/monthlyCeiling/amount', `a placeholder ceiling is 0, found ${ceiling.amount}`);
+    if (ceiling.status !== 'placeholder' && !approvedFor('spend', 'budget'))
+      f('owner-value-without-approval', '/budget/monthlyCeiling/status', `the ceiling is ${JSON.stringify(ceiling.status)} but no spend step for budget is approved with the owner's record`);
+  }
   const lines = list(budget.lines);
   const resourceIds = resources.map((r) => r.id);
   let estimated = 0;
@@ -470,7 +588,8 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
       if (typeof line.amount === 'number' && Number.isFinite(line.amount)) estimated += micros(line.amount);
       estimatedResources.push(line.resource);
       const source = line.basis?.source;
-      if (typeof source !== 'string' || !exists(source)) f('estimate-basis-missing', `${path}/basis/source`, 'an estimate cites a price source in the repository; none was found');
+      if (typeof source !== 'string' || !isRepositoryPath(source) || !source.startsWith(priceSourceDir) || !exists(source))
+        f('estimate-basis-missing', `${path}/basis/source`, `an estimate cites a committed price record under ${priceSourceDir}; ${JSON.stringify(source)} is not one`);
     } else if (line?.kind === 'unknown') unknownResources.push(line.resource);
   });
   for (const id of resourceIds) {
@@ -504,19 +623,24 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
   }
 
   // --- Approvals.
-  const steps = list(plan.approvals?.steps);
   const known = new Set([...resourceIds, ...PLAN_STEP_EXTRAS]);
+  const stepIds = new Map();
   steps.forEach((s, i) => {
     const path = `/approvals/steps/${i}`;
+    if (typeof s?.id === 'string') {
+      if (stepIds.has(s.id)) f('approval-step-invalid', `${path}/id`, `${JSON.stringify(s.id)} is also the id of ${stepIds.get(s.id)}`);
+      else stepIds.set(s.id, path);
+    }
     list(s?.resources).forEach((r, j) => !known.has(r) && f('approval-step-invalid', `${path}/resources/${j}`, `${JSON.stringify(r)} is not a resource of the plan`));
     const a = s?.approval;
     if (s?.status === 'approved') {
-      const recorded = isObject(a) && a.by === 'owner' && identities.get('owner')?.kind === 'human' && typeof a.at === 'string' && ISO_TIME.test(a.at) && typeof a.reference === 'string' && a.reference.trim().length > 0;
-      if (!recorded) f('approval-without-record', path, 'an approved step needs the owner\'s record: by "owner", at (UTC ISO time) and a reference');
+      if (!hasRecord(a)) f('approval-without-record', path, 'an approved step needs the owner\'s record: by "owner", at (a real UTC time YYYY-MM-DDTHH:MM:SSZ) and a reference');
     } else if (a !== null && a !== undefined) f('approval-inconsistent', `${path}/approval`, 'a step that is not approved carries no approval record');
   });
-  for (const id of resourceIds) {
-    if (!steps.some((s) => s?.action === 'provision' && list(s.resources).includes(id))) f('approval-step-missing', '/approvals/steps', `no provision step covers ${JSON.stringify(id)}`);
+  for (const id of new Set(resourceIds)) {
+    const n = steps.filter((s) => s?.action === 'provision' && list(s.resources).includes(id)).length;
+    if (n === 0) f('approval-step-missing', '/approvals/steps', `no provision step covers ${JSON.stringify(id)}`);
+    if (n > 1) f('approval-step-invalid', '/approvals/steps', `${n} provision steps cover ${JSON.stringify(id)}; exactly one is required`);
   }
   for (const [action, resource] of [['spend', 'budget'], ['store-secret', 'secrets']]) {
     if (resource === 'secrets' && list(plan.secrets).length === 0) continue;
@@ -551,50 +675,58 @@ function finish(findings, costs) {
 const COMPARED_KEYS = new Set(['name', 'main', 'account_id', 'workers_dev', 'preview_urls', 'binding', 'database_name', 'database_id', 'bucket_name', 'queue', 'max_batch_size', 'max_batch_timeout', 'max_retries', 'dead_letter_queue', 'crons']);
 const EXTRA_KEYS = new Set(['compatibility_date', 'compatibility_flags', 'migrations_dir', 'routes']);
 
-/** The `key=value` multiset the example file must hold for this plan. */
+/** One table entry as text: its table and its compared keys, sorted, so a key is matched only inside the table it belongs to. */
+function entryText(table, pairs) {
+  const body = pairs.map(([k, v]) => `${k}=${JSON.stringify(v)}`).sort().join(', ');
+  return `[${table}] ${body}`;
+}
+
+/**
+ * The table entries the example file must hold for this plan, as sorted text:
+ * the top level, [triggers], and one [[d1_databases]], [[r2_buckets]],
+ * [[queues.producers]] and [[queues.consumers]] entry per plan resource.
+ */
 export function expectedExamplePairs(plan) {
   const out = [];
-  const add = (key, value) => value !== undefined && value !== null && out.push(`${key}=${JSON.stringify(value)}`);
-  add('name', plan.worker?.name);
-  add('main', plan.worker?.main);
-  add('account_id', plan.account?.id);
-  add('workers_dev', plan.worker?.workersDev);
-  add('preview_urls', plan.worker?.previewUrls);
-  for (const d of list(plan.databases)) ['binding', 'name', 'databaseId'].forEach((k, i) => add(['binding', 'database_name', 'database_id'][i], d?.[k]));
-  for (const b of list(plan.buckets)) { add('binding', b?.binding); add('bucket_name', b?.name); }
+  const entry = (table, pairs) => {
+    const kept = pairs.filter(([, v]) => v !== undefined && v !== null);
+    if (kept.length) out.push(entryText(table, kept));
+  };
+  entry('', [['name', plan.worker?.name], ['main', plan.worker?.main], ['account_id', plan.account?.id], ['workers_dev', plan.worker?.workersDev], ['preview_urls', plan.worker?.previewUrls]]);
+  entry('triggers', [['crons', list(plan.crons).map((c) => c?.expression).filter((e) => typeof e === 'string').sort()]]);
+  for (const d of list(plan.databases)) entry('d1_databases', [['binding', d?.binding], ['database_name', d?.name], ['database_id', d?.databaseId]]);
+  for (const b of list(plan.buckets)) entry('r2_buckets', [['binding', b?.binding], ['bucket_name', b?.name]]);
   for (const q of list(plan.queues)) {
-    add('binding', q?.binding);
-    add('queue', q?.name);
-    add('queue', q?.name);
-    add('max_batch_size', q?.maxBatchSize);
-    add('max_batch_timeout', q?.maxBatchTimeoutSeconds);
-    add('max_retries', q?.maxRetries);
-    add('dead_letter_queue', q?.deadLetterQueue);
+    entry('queues.producers', [['binding', q?.binding], ['queue', q?.name]]);
+    entry('queues.consumers', [['queue', q?.name], ['max_batch_size', q?.maxBatchSize], ['max_batch_timeout', q?.maxBatchTimeoutSeconds], ['max_retries', q?.maxRetries], ['dead_letter_queue', q?.deadLetterQueue]]);
   }
-  for (const c of list(plan.crons)) add('crons', c?.expression);
   return out.sort();
 }
 
 function checkExample(plan, source, f) {
-  const label = str(plan.exampleConfig) || 'example';
-  let pairs;
+  const label = EXAMPLE_PATH;
+  let entries;
   try {
-    pairs = readWranglerPairs(source, label, 'EXAMPLE_UNREADABLE');
+    entries = readWranglerEntries(source, label, 'EXAMPLE_UNREADABLE');
   } catch (error) {
     if (!(error instanceof ResourcePlanError)) throw error;
     return f('example-config-drift', '/exampleConfig', error.message);
   }
   const actual = [];
-  for (const { table, key, value, line } of pairs) {
-    const at = `/exampleConfig#L${line}`;
-    if (table.startsWith('env.')) f('example-config-drift', at, `the example declares an environment table [${table}]; it has none`);
-    if (COMPARED_KEYS.has(key)) {
-      if (key === 'crons' && Array.isArray(value)) value.forEach((v) => actual.push(`crons=${JSON.stringify(v)}`));
-      else actual.push(`${key}=${JSON.stringify(value)}`);
-      if ((key === 'account_id' || key === 'database_id') && typeof value === 'string' && !PLACEHOLDER.test(value)) f('placeholder-real-looking', at, `${key} ${JSON.stringify(value)} is not a REPLACE_WITH_... placeholder`);
-    } else if (EXTRA_KEYS.has(key)) {
-      if (key === 'routes' && !(Array.isArray(value) && value.length === 0)) f('example-config-drift', at, 'the example declares routes; it has none');
-    } else f('example-config-drift', at, `the example sets ${key}, which the plan does not describe`);
+  for (const { table, line, pairs } of entries) {
+    if (table.startsWith('env.')) f('example-config-drift', `/exampleConfig#L${line}`, `the example declares an environment table [${table}]; it has none`);
+    const compared = [];
+    for (const { key, value, line: at } of pairs) {
+      const where = `/exampleConfig#L${at}`;
+      if (COMPARED_KEYS.has(key)) {
+        compared.push([key, key === 'crons' && Array.isArray(value) ? [...value].sort() : value]);
+        if ((key === 'account_id' || key === 'database_id') && typeof value === 'string' && !isSafePlaceholder(value)) f('placeholder-real-looking', where, `${key} ${JSON.stringify(value)} ${placeholderProblem(value)}`);
+      } else if (EXTRA_KEYS.has(key)) {
+        if (key === 'routes' && !(Array.isArray(value) && value.length === 0)) f('example-config-drift', where, 'the example declares routes; it has none');
+      } else f('example-config-drift', where, `the example sets ${key}, which the plan does not describe`);
+    }
+    if (compared.length) actual.push(entryText(table, compared));
+    else if (table !== '' && !pairs.some((p) => EXTRA_KEYS.has(p.key))) f('example-config-drift', `/exampleConfig#L${line}`, `the table [${table}] holds nothing the plan describes`);
   }
   actual.sort();
   const expected = expectedExamplePairs(plan);
@@ -609,41 +741,51 @@ function checkExample(plan, source, f) {
   };
   const missing = minus(expected, actual);
   const extra = minus(actual, expected);
-  if (missing.length) f('example-config-drift', '/exampleConfig', `the example lacks ${missing.join(', ')}`);
-  if (extra.length) f('example-config-drift', '/exampleConfig', `the example has ${extra.join(', ')}, which the plan does not`);
+  if (missing.length) f('example-config-drift', '/exampleConfig', `the example lacks ${missing.join('; ')}`);
+  if (extra.length) f('example-config-drift', '/exampleConfig', `the example has ${extra.join('; ')}, which the plan does not`);
 }
 
 // ---------------------------------------------------------------------------
 // The committed plan.
 
 /**
- * Checks the committed plan against the tree at `root`: production names from
- * plan.productionSources, the committed authority matrix (which must pass its
- * own lint) and the example configuration.
- * @param {string} [root] @param {string} [planPath]
+ * Checks a plan against the tree at `root`: production names from the fixed
+ * PRODUCTION_SOURCES (never from the plan), the committed authority matrix
+ * (which must pass its own lint) and the example file at EXAMPLE_PATH. Fails
+ * closed if the tree holds a Wrangler config that is not a listed source.
+ * @param {any} plan @param {string} [root]
+ * @param {{ listConfigs?: (root: string) => string[] }} [options] the config search (tests replace it)
  */
-export function checkCommittedPlan(root = repoRoot, planPath = PLAN_PATH) {
+export function checkPlanInTree(plan, root = repoRoot, { listConfigs = findWranglerConfigs } = {}) {
   const readText = (path) => readFileSync(join(root, path), 'utf8');
-  let plan;
-  try {
-    plan = JSON.parse(readText(planPath));
-  } catch (error) {
-    throw new ResourcePlanError('PLAN_UNREADABLE', `${planPath}: ${error.code ?? error.message}`);
-  }
   const matrix = JSON.parse(readText(MATRIX_PATH));
   const lint = lintMatrix(matrix);
   if (!lint.ok) throw new ResourcePlanError('MATRIX_INVALID', `${MATRIX_PATH} fails its lint: ${lint.violations.map((v) => v.invariant).join(', ')}`);
-  const sources = Array.isArray(plan?.productionSources) ? plan.productionSources : [];
-  if (sources.length === 0) throw new ResourcePlanError('PRODUCTION_SOURCE_UNREADABLE', 'the plan names no production source');
-  const production = readProductionSources(readText, sources);
+  const unlisted = listConfigs(root).filter((path) => !PRODUCTION_SOURCES.includes(path));
+  if (unlisted.length) throw new ResourcePlanError('PRODUCTION_SOURCE_UNLISTED', `${unlisted.join(', ')}: a Wrangler config that is not in PRODUCTION_SOURCES; add it there (with a test) before checking`);
+  const production = readProductionSources(readText, PRODUCTION_SOURCES);
   let exampleSource;
   try {
-    exampleSource = readText(String(plan.exampleConfig));
+    exampleSource = readText(EXAMPLE_PATH);
   } catch (error) {
-    throw new ResourcePlanError('EXAMPLE_UNREADABLE', `${plan.exampleConfig}: ${error.code ?? error.message}`);
+    throw new ResourcePlanError('EXAMPLE_UNREADABLE', `${EXAMPLE_PATH}: ${error.code ?? error.message}`);
   }
-  const exists = (path) => !path.split('/').includes('..') && existsSync(join(root, path));
+  const exists = (path) => isRepositoryPath(path) && existsSync(join(root, path));
   return { plan, production, ...checkPlan(plan, { production, matrix, exampleSource, exists }) };
+}
+
+/**
+ * Reads the plan at `planPath` (relative to `root`) and checks it with checkPlanInTree.
+ * @param {string} [root] @param {string} [planPath]
+ */
+export function checkCommittedPlan(root = repoRoot, planPath = PLAN_PATH) {
+  let plan;
+  try {
+    plan = JSON.parse(readFileSync(join(root, planPath), 'utf8'));
+  } catch (error) {
+    throw new ResourcePlanError('PLAN_UNREADABLE', `${planPath}: ${error.code ?? error.message}`);
+  }
+  return checkPlanInTree(plan, root);
 }
 
 const USAGE = 'usage: node scripts/intelligence/resource-plan.mjs [--root <dir>] [--plan <repository path>]';

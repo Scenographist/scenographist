@@ -22,14 +22,14 @@
     "status": { "const": "plan-only" },
     "authorityMatrix": { "const": "docs/intelligence/authority-matrix.json" },
     "productionSources": {
-      "description": "Repository files the production names are read from at check time.",
+      "description": "Repository files the production names are read from at check time. The checker reads its own fixed list (PRODUCTION_SOURCES in scripts/intelligence/resource-plan.mjs) whatever this says, and reports production-sources-mismatch when this differs.",
       "type": "array",
       "minItems": 1,
       "maxItems": 8,
       "uniqueItems": true,
       "items": { "$ref": "#/$defs/path" }
     },
-    "exampleConfig": { "$ref": "#/$defs/path" },
+    "exampleConfig": { "const": "deployment/intelligence/wrangler.intelligence.example.toml" },
     "namePrefix": { "type": "string", "pattern": "^[a-z][a-z0-9-]{2,30}-$" },
     "account": {
       "type": "object",
@@ -303,7 +303,7 @@
     "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
     "text": { "type": "string", "minLength": 1, "maxLength": 600 },
     "issue": { "type": "integer", "minimum": 1, "maximum": 100000 },
-    "path": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$", "maxLength": 200 },
+    "path": { "description": "A relative repository path. No segment is . or .., and none starts with two dots.", "type": "string", "pattern": "^\\.?[A-Za-z0-9_-][A-Za-z0-9_.-]*(/\\.?[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$", "maxLength": 200 },
     "binding": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{1,63}$" },
     "resourceName": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
     "placeholder": { "type": "string", "minLength": 1, "maxLength": 128 },
