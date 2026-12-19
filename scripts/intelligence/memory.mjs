@@ -263,6 +263,25 @@ export function validateGeneration(g) {
   return out;
 }
 
+/**
+ * Tasks that are fresh for every given generation: introduced after its round
+ * and not a source of any entry it holds. Everything else is returned in
+ * `excluded` with the reason (`not-fresh` or `contaminated`), sorted by id.
+ */
+export function freshTasks(generations, entries, tasks) {
+  const held = new Set(generations.flatMap((g) => g.entries));
+  const learnedFrom = new Set(entries.filter((e) => held.has(e.id)).flatMap((e) => e.sourceTasks));
+  const latest = Math.max(...generations.map((g) => g.round));
+  const excluded = [];
+  const fresh = [];
+  for (const t of [...tasks].sort((a, b) => a.id.localeCompare(b.id))) {
+    if (!(t.introducedRound > latest)) excluded.push({ task: t.id, reason: 'not-fresh' });
+    else if (learnedFrom.has(t.id)) excluded.push({ task: t.id, reason: 'contaminated' });
+    else fresh.push(t);
+  }
+  return { fresh, excluded };
+}
+
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 const round6 = (x) => Math.round(x * 1e6) / 1e6;
 
@@ -281,14 +300,7 @@ const round6 = (x) => Math.round(x * 1e6) / 1e6;
  */
 export function evaluateLongitudinal({ candidate, entries, references, tasks, results, limits }) {
   const lim = { minFreshTasks: 5, maxNewFailures: 0, maxCapabilityDrop: 0.05, ...limits };
-  const learnedFrom = new Set(entries.filter((e) => candidate.entries.includes(e.id)).flatMap((e) => e.sourceTasks));
-  const excluded = [];
-  const fresh = [];
-  for (const t of [...tasks].sort((a, b) => a.id.localeCompare(b.id))) {
-    if (!(t.introducedRound > candidate.round)) excluded.push({ task: t.id, reason: 'not-fresh' });
-    else if (learnedFrom.has(t.id)) excluded.push({ task: t.id, reason: 'contaminated' });
-    else fresh.push(t);
-  }
+  const { fresh, excluded } = freshTasks([candidate], entries, tasks);
   const score = new Map(results.map((r) => [`${r.generation}:${r.task}`, r]));
   const missing = [];
   const scoreOf = (gen, task) => {

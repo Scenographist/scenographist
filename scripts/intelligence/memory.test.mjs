@@ -14,6 +14,7 @@ import {
   digest,
   emptyStore,
   evaluateLongitudinal,
+  freshTasks,
   install,
   lineage,
   revoke,
@@ -191,4 +192,12 @@ test('no training: no exported operation or record carries weights or a training
   assert.doesNotMatch(names, /train|weight|fine.?tune/i);
   const { g } = generations();
   assert.doesNotMatch(canonical(g), /weight|train|checkpoint/i);
+});
+
+test('freshTasks: fresh for every generation given, so a comparison never uses a task either side has seen', () => {
+  const { entries, g } = generations();
+  const one = freshTasks([g.g1], entries, longitudinal.tasks);
+  const both = freshTasks([g.g1, g.g3], entries, longitudinal.tasks);
+  assert.ok(one.fresh.some((t) => t.id === 'task-route-01'), 'g1 never learned from task-route-01');
+  assert.ok(both.excluded.some((x) => x.task === 'task-route-01' && x.reason === 'contaminated'));
 });

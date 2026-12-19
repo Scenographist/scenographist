@@ -106,6 +106,7 @@ node --test scripts/intelligence/memory.test.mjs
 
 The suite contains:
 - 17 admission fixtures;
+- a `freshTasks` test (the shared fresh-task rule, also used by SCENO-INT-37);
 - 7 longitudinal scenarios;
 - tests for consolidation, generations, the store and the no-training rule.
 
