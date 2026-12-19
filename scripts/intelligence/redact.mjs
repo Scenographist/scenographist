@@ -65,7 +65,7 @@ export const PATTERNS = Object.freeze([
 // word(s) name a credential (githubToken, api_key, secret_key, client_secret,
 // pwd, auth), so token_count, password_policy and author are left alone.
 // A number, array or object under such a key is replaced too (review on #659).
-const SENSITIVE_KEY = /(?:^|_)(?:password|passwd|pass|pwd|secret|secret_?key|token|auth|api_?key|access_?key|authorization|cookie|private_?key|credentials?|session_?id)$/;
+const SENSITIVE_KEY = /(?:^|_)(?:password|passwd|passphrase|pass|pwd|secret|secret_?key|token|auth|api_?key|access_?key|authorization|cookie|private_?key|credentials?|session_?id)$/;
 const snake = (key) => key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[-.\s]+/g, '_').toLowerCase();
 
 export const isSensitiveKey = (key) => SENSITIVE_KEY.test(snake(key));

@@ -394,9 +394,10 @@ export function parseJsonl(input, opts = {}) {
 
 // ---------------------------------------------------------------- paths
 
-const SEGMENT = /^(?!\.{1,2}$)[A-Za-z0-9._@+-]{1,128}$/;
+// No leading "-" (a CLI would read an option) and no Windows device name before the first "." (#642 503c306).
+const SEGMENT = /^(?!\.{1,2}$)(?!-)(?!(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$))[A-Za-z0-9._@+-]{1,128}$/i;
 
-/** The rule of safePath in scripts/intelligence/manifest.mjs (#642): "/"-separated plain segments, no "." or "..". */
+/** The rule of safePath in scripts/intelligence/manifest.mjs (#642): "/"-separated plain segments, no "." or "..", no leading "-", no Windows device names. */
 export function safePath(path, opts = {}) {
   const lim = opts.lim ?? limits(opts.limits);
   if (typeof path !== 'string' || !path || path.length > lim.path) return false;

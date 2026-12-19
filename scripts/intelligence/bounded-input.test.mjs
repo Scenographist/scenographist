@@ -339,6 +339,9 @@ test('zip: structure that does not add up is refused', () => {
 // ---------------------------------------------------------------- paths and executables
 
 test('safePath matches the rule of #642 manifest.mjs', () => {
+  // The cases of #642's manifest.test.mjs (503c306), so the two copies stay identical.
+  for (const bad of ['-rf.json', 'dir/-x', 'CON', 'con.txt', 'receipts/Nul.json', 'aux.tar.gz', 'COM1', 'lpt9.log']) assert.equal(safePath(bad), false, bad);
+  for (const ok of ['a-b', 'console.json', 'com10.txt', 'icon.png', 'x.con', 'com0']) assert.ok(safePath(ok), ok);
   for (const ok of ['a', 'receipts/slot-1.json', 'a.b/c@d+e_f-g', `${'s/'.repeat(15)}x`]) assert.ok(safePath(ok), ok);
   for (const bad of ['', '.', '..', 'a/./b', 'a/../b', '/a', 'a/', 'a//b', 'a\\b', 'é', 'x'.repeat(129), `${'s/'.repeat(16)}x`, 'a b', null, 3]) assert.equal(safePath(bad), false, String(bad));
   assert.equal(safePath('x'.repeat(513).replace(/(.{100})/g, '$1/').slice(0, 513)), false);

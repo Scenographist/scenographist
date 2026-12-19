@@ -92,7 +92,7 @@ Every refusal is a `BoundedInputError` with a `code` from `CODES` and an `at` ob
 
 ### Paths
 
-`safePath` is the rule of `safePath` in `scripts/intelligence/manifest.mjs` (#642): one to 16 segments of 1–128 characters from `A–Z a–z 0–9 . _ @ + -`, joined by `/`, with no `.` or `..` segment and at most 512 characters. That refuses absolute paths, `..`, backslashes, drive letters, empty segments, spaces, control characters and every non-ASCII name. Because only ASCII is allowed, zip names are read as Latin-1 without any risk of a UTF-8 lookalike. Whichever of #642 and #587 merges second should import the other's function, so there is one copy.
+`safePath` is the rule of `safePath` in `scripts/intelligence/manifest.mjs` (#642, `503c306`): one to 16 segments of 1–128 characters from `A–Z a–z 0–9 . _ @ + -`, joined by `/`, at most 512 characters in all. No segment may be `.` or `..`, start with `-`, or be a Windows device name before its first `.` (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, in any case). That refuses absolute paths, `..`, backslashes, drive letters, empty segments, spaces, control characters and every non-ASCII name. Because only ASCII is allowed, zip names are read as Latin-1 without any risk of a UTF-8 lookalike. Whichever of #642 and #587 merges second should import the other's function, so there is one copy.
 
 ### Redaction
 
@@ -123,7 +123,7 @@ The kinds, in the order they are applied:
 | `url-credentials` | the `user:password` before `@` in a URL (the scheme and host are kept) |
 | `assignment` | the value in `…password=`, `…secret:`, `…token=`, `…api_key=`, `…access_key=`, `…private_key=`, `…client_secret=`, `…credential=` (4 characters or more) |
 | `email` | an e-mail address |
-| `sensitive-field` | the whole value, of any type (string, number, boolean, array or object), of a key whose last words name a credential: `password`, `passwd`, `pass`, `pwd`, `secret`, `secretKey`, `token`, `auth`, `apiKey`/`api_key`, `accessKey`, `authorization`, `cookie`, `privateKey`, `credential(s)`, `sessionId`. `null` and `''` are kept. `tokenCount`, `token_count`, `passwordPolicy` and `author` are not matched |
+| `sensitive-field` | the whole value, of any type (string, number, boolean, array or object), of a key whose last words name a credential: `password`, `passwd`, `passphrase`, `pass`, `pwd`, `secret`, `secretKey`, `token`, `auth`, `apiKey`/`api_key`, `accessKey`, `authorization`, `cookie`, `privateKey`, `credential(s)`, `sessionId`. `null` and `''` are kept. `tokenCount`, `token_count`, `passwordPolicy` and `author` are not matched |
 
 Keys are redacted as well as values. A value counts as already redacted only if it is exactly one mark followed by a delimiter or the end of the string. A value that merely starts with a mark, such as `[REDACTED:x]hunter22`, is redacted again (tested; this closed a bypass found during development). Redaction is deterministic and idempotent. Every pattern has a bounded quantifier, and the worst-case strings at the 256 KiB limit run well under a second each (tested).
 
@@ -139,7 +139,6 @@ Keys are redacted as well as values. A value counts as already redacted only if 
 - **Emails are redacted wherever they appear**, including in fields where an owner might want them. No allowlist exists yet.
 - **Zip64 is refused.** The zip format needs zip64 only past 4 GiB or 65 535 entries, which is far beyond the limits here. Whether GitHub's artifact zips ever use it below that is unverified. If a real artifact needs it, that is a deliberate change to this contract.
 - **`readZip` holds the archive in memory**, up to `streamBytes` (64 MiB). Streaming extraction to disk is left to the collector (#595). It should still call `safePath` and `isExecutable` on each entry.
-- **`safePath` keeps #642's rule exactly.** It therefore allows a leading `-`, which a command-line tool may read as an option, and Windows reserved names such as `CON` or `aux.txt`. Neither matters while extracted paths reach neither a shell nor a Windows host. Tightening the rule is a joint change with #642 (raised with Session 02 on 19 December 2026).
 - **Executable detection is by magic number and mode bits.** A text file that happens to start with `MZ` or `#!` is refused (a documented false positive). HTML or SVG with script is not detected. Nothing here renders content.
 - **Not yet checked against #583.** The closed schemas have no PR yet. Their validators should take the parsed values from `parseJsonl` rather than calling `JSON.parse`, which would let duplicate keys through. That question was sent to Session 01 on 19 December 2026.
 - **Mutation check, run locally.** Removing each guard in turn turned at least one test red, except `assertNoSecrets` inside `prepareJsonl`. That one is defence in depth, because redaction already removes everything the residue check would catch. It is tested directly instead.

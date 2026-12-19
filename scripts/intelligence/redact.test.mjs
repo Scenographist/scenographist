@@ -64,7 +64,7 @@ test('redaction is deterministic and idempotent', () => {
 });
 
 test('credential-named keys are recognised across naming styles, and look-alikes are not', () => {
-  for (const k of ['password', 'apiKey', 'api_key', 'API-KEY', 'clientSecret', 'Authorization', 'set-cookie', 'privateKey', 'credentials', 'githubToken', 'session_id', 'secret_key', 'awsSecretAccessKey', 'pass', 'pwd', 'auth', 'basicAuth'])
+  for (const k of ['password', 'apiKey', 'api_key', 'API-KEY', 'clientSecret', 'Authorization', 'set-cookie', 'privateKey', 'credentials', 'githubToken', 'session_id', 'secret_key', 'awsSecretAccessKey', 'pass', 'pwd', 'auth', 'basicAuth', 'passphrase', 'keyPassphrase'])
     assert.ok(isSensitiveKey(k), k);
   for (const k of ['tokens', 'tokenCount', 'token_count', 'secretSanta', 'keyboard', 'monkey', 'passwordPolicy', 'author', 'cookieConsent']) assert.equal(isSensitiveKey(k), false, k);
 });
