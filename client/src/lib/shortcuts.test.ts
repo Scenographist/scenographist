@@ -1,5 +1,5 @@
-import { afterEach, beforeAll, afterAll, expect, it } from "vitest";
-import { handleShortcut, registerShortcut, shortcutKey } from "./shortcuts";
+import { afterEach, beforeAll, afterAll, expect, it, vi } from "vitest";
+import { handleShortcut, registerShortcut, shortcutKey, SEQUENCE_MS, formatKey } from "./shortcuts";
 
 const ev = (key: string, mods: Partial<Record<"shiftKey" | "ctrlKey" | "altKey" | "metaKey", boolean>> & { altGraph?: boolean } = {}) => {
   const { altGraph, ...rest } = mods;
@@ -89,4 +89,57 @@ it("still ignores punctuation typed into a field, but not mod shortcuts", () => 
 it("refuses a Shift-modified punctuation or digit key, which could never run", () => {
   for (const key of ["shift+1", "shift+=", "mod+shift+["]) expect(() => add(key, key)).toThrow(/Unreachable shortcut/);
   expect(() => add("ok", "shift+a")).not.toThrow();
+});
+
+it("runs a two-key sequence (G then F) and lets the second key keep its own shortcut otherwise (#149)", () => {
+  add("seq", "g f");
+  add("single", "f");
+  window.dispatchEvent(ev("g"));
+  window.dispatchEvent(ev("f"));
+  expect(ran).toEqual(["seq"]);
+  window.dispatchEvent(ev("f"));
+  expect(ran).toEqual(["seq", "single"]);
+  // An unmatched second key is handled as itself.
+  window.dispatchEvent(ev("g"));
+  window.dispatchEvent(ev("x"));
+  window.dispatchEvent(ev("f"));
+  expect(ran).toEqual(["seq", "single", "single"]);
+});
+
+it("does not start a sequence while typing, and refuses a key that would shadow one", async () => {
+  add("seq", "g c");
+  const input = document.body.appendChild(document.createElement("input"));
+  try {
+    input.dispatchEvent(ev("g"));
+    input.dispatchEvent(ev("c"));
+    expect(ran).toEqual([]);
+  } finally {
+    input.remove();
+  }
+  expect(() => registerShortcut({ id: "lone-g", label: "G", key: "g", run: () => {} })).toThrow(/Duplicate shortcut/);
+  const lone = registerShortcut({ id: "lone-h", label: "H", key: "h", run: () => {} });
+  try {
+    expect(() => registerShortcut({ id: "seq-h", label: "H then J", key: "h j", run: () => {} })).toThrow(/Duplicate shortcut/);
+  } finally {
+    lone();
+  }
+});
+
+it("lets a sequence lapse after its time window", () => {
+  add("seq", "g r");
+  const now = Date.now();
+  const spy = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    window.dispatchEvent(ev("g"));
+    spy.mockReturnValue(now + SEQUENCE_MS + 1);
+    window.dispatchEvent(ev("r"));
+    expect(ran).toEqual([]);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("formats a sequence for the palette and the ? overlay", () => {
+  expect(formatKey("g f")).toBe("g then f");
+  expect(formatKey("mod+k")).toBe("⌘ / Ctrl+k");
 });

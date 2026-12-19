@@ -36,7 +36,8 @@ for(const width of [1440,390]) test(`read-only console uses real #126/#128 data,
   const ready=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/admin/overview');await page.goto('/admin');
   const actual=await (await ready).json() as Overview;await expect(page.getByTestId('admin-sections')).toBeVisible();
   expect(actual.contractVersion).toBe(3);
-  if(width===390)await key(page,'button','Toggle Sidebar');
+  // #149: phones have no rail; Operations is in the breadcrumb's workspace chooser.
+  if(width===390)await key(page,'button','Workspace: Operations. Switch workspace');
   await expect(page.getByTestId('link-operations')).toBeVisible();
   if(width===390)await page.keyboard.press('Escape');
   for(const [id,s]of Object.entries(actual.sections)){

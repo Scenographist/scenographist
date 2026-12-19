@@ -30,6 +30,16 @@ async function project(page: Page) {
   return created.id;
 }
 
+/** More › Account names the account; Esc closes More and returns focus to it. */
+async function accountInMore(page: Page, text: string) {
+  const more = page.getByRole('button', { name: 'More: apps, draw, voice, jobs, account' });
+  await more.click();
+  await expect(page.getByTestId('more-account')).toContainText(text);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('more-account')).toHaveCount(0);
+  await expect(more).toBeFocused();
+}
+
 for (const width of [1440, 390, 320]) test(`Settings account and storage agree with the sidebar and Files at ${width}px`, async ({ page, context }) => {
   await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
   await fixtureOwner(context, 'settings-account');
@@ -42,9 +52,10 @@ for (const width of [1440, 390, 320]) test(`Settings account and storage agree w
   const filesSummary = '2 files · 1.5 MB';
   await expect(page.getByTestId('files-summary')).toHaveText(filesSummary);
   const me = await (await context.request.get('/api/auth/user')).json() as { email: string };
+  // #149: the account moved from the sidebar into More › Account, at every width.
+  await accountInMore(page, me.email);
   await page.goto('/settings');
   await expect(page.getByTestId('settings-account-name')).toHaveText(me.email);
-  if (width === 1440) await expect(page.getByTestId('button-user-menu')).toContainText(me.email);
 
   // Keyboard reaches Data Controls (#154 two-column grid on phones).
   const data = page.getByTestId('tab-data');
@@ -67,8 +78,9 @@ for (const width of [1440, 390, 320]) test(`Settings account and storage agree w
   await page.reload();
   await page.getByTestId('tab-account').click();
   await expect(page.getByTestId('settings-account-name')).toHaveText(`${long.firstName} ${long.lastName}`);
-  if (width === 1440) await expect(page.getByTestId('button-user-menu')).toContainText(`${long.firstName} ${long.lastName}`);
   await noOverflow(page, `long profile ${width}`);
+  await page.goto(`/files?project=${id}`);
+  await accountInMore(page, `${long.firstName} ${long.lastName}`);
   expect(mutations).toEqual([]);
 });
 

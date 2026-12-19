@@ -18,9 +18,18 @@ function publish() {
 export function registerShortcut(command: Shortcut) {
   const key = command.key.trim().toLowerCase();
   // An empty key is a palette-only command.
+  // A key with a space is a sequence ("g f": G, then F). Its first key cannot
+  // also be a shortcut of its own, or one of the two could never run.
+  const first = key.split(" ")[0];
   if (
     registry.has(command.id) ||
-    (key && snapshot.some((c) => c.key === key))
+    (key &&
+      snapshot.some(
+        (c) =>
+          c.key === key ||
+          (key.includes(" ") && c.key === first) ||
+          (!key.includes(" ") && c.key.split(" ")[0] === key && c.key.includes(" ")),
+      ))
   )
     throw new Error(`Duplicate shortcut: ${command.key}`);
   // Punctuation and digits match as typed, without Shift (see shortcutKey),
@@ -78,6 +87,10 @@ export function shortcutKey(
     e.key.toLowerCase(),
   ].join("+");
 }
+/** How long the second key of a sequence ("g f") may follow the first. */
+export const SEQUENCE_MS = 1500;
+let pendingSequence: { prefix: string; at: number } | null = null;
+
 export function handleShortcut(e: KeyboardEvent) {
   if (e.defaultPrevented || e.isComposing || e.repeat) return;
   // A key event can target window or document, which have no closest().
@@ -93,6 +106,27 @@ export function handleShortcut(e: KeyboardEvent) {
       "[role=slider],[role=radio],[role=radiogroup],[role=tab],[role=tablist],[role=option],[role=listbox],[role=menuitem],[role=menu],[role=gridcell],[role=grid],[role=treeitem],[role=spinbutton],[aria-roledescription=sortable]",
     );
   const key = shortcutKey(e);
+  // A lone modifier press between the two keys of a sequence is ignored.
+  if (["shift", "control", "alt", "meta"].includes(e.key.toLowerCase())) return;
+  const pending = pendingSequence;
+  pendingSequence = null;
+  if (!typing && !arrowWidget) {
+    if (pending && Date.now() - pending.at <= SEQUENCE_MS) {
+      const sequence = snapshot.find(
+        (c) => c.key === `${pending.prefix} ${key}` && c.enabled?.() !== false,
+      );
+      if (sequence) {
+        e.preventDefault();
+        sequence.run();
+        return;
+      }
+    }
+    if (snapshot.some((c) => c.key.startsWith(`${key} `))) {
+      e.preventDefault();
+      pendingSequence = { prefix: key, at: Date.now() };
+      return;
+    }
+  }
   const match = snapshot.find(
     (c) =>
       !!c.key &&
@@ -109,7 +143,7 @@ export function handleShortcut(e: KeyboardEvent) {
 
 /** How a key is shown in the palette, the overlay and the gallery. */
 export function formatKey(key: string) {
-  return key ? key.replace("mod", "⌘ / Ctrl") : "";
+  return key ? key.split(" ").map((k) => k.replace("mod", "⌘ / Ctrl")).join(" then ") : "";
 }
 
 /** Screen names for id prefixes, in the order the ? overlay lists them. */

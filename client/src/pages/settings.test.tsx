@@ -103,8 +103,10 @@ describe("account identity", () => {
   it("follows an account change at once, leaving nothing of the previous account", async () => {
     serve(userA);
     open();
-    // The sidebar and Settings name the same account.
-    expect((await screen.findAllByText("Ada Fixture")).map((el) => el.dataset.testid ?? "sidebar")).toEqual(["sidebar", "settings-account-name"]);
+    // More › Account (#149, formerly the sidebar) and Settings name the same account.
+    await screen.findByTestId("settings-account-name");
+    fireEvent.click(screen.getByTestId("button-more"));
+    expect((await screen.findAllByText("Ada Fixture")).map((el) => el.dataset.testid).sort()).toEqual(["more-account-name", "settings-account-name"]);
     act(() => void queryClient.setQueryData(["/api/auth/user"], userB));
     await waitFor(() => expect(screen.getAllByText("Bo")).toHaveLength(2));
     expect((await screen.findByTestId("settings-account-name")).textContent).toBe("Bo");

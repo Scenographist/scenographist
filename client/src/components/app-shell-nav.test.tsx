@@ -1,0 +1,146 @@
+// Focused shell (#149): rail, breadcrumb workspace chooser, More and Commands,
+// against synthetic users and empty fixture responses only.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { queryClient } from "@/lib/queryClient";
+import App from "@/App";
+
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= () => {};
+
+const user = { id: "user-shell", email: "shell@example.test", firstName: "Sam", lastName: "Fixture", subscriptionTier: "concept" };
+function serve(me: object) {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://shell.test");
+    if (url.pathname === "/api/auth/user") return Response.json(me);
+    if (url.pathname === "/api/stripe/products") return Response.json({ data: [] });
+    if (url.pathname === "/api/usage/scenes") return Response.json({ scenes: [] });
+    return Response.json([]);
+  }));
+}
+const open = (path: string) => {
+  window.history.replaceState(null, "", path);
+  return render(<App />);
+};
+
+beforeEach(() => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }));
+});
+afterEach(() => {
+  cleanup();
+  queryClient.clear();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  window.localStorage.clear();
+  window.history.replaceState(null, "", "/");
+});
+
+describe("rail", () => {
+  it("keeps only Scenes and the returning user's last workspace", async () => {
+    window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ id: "studio", href: "/studio/scene-7" }));
+    serve(user);
+    open("/draw");
+    const rail = await screen.findByRole("navigation", { name: "Primary" });
+    const links = within(rail).getAllByRole("link").filter((a) => a.getAttribute("data-testid") !== "link-logo");
+    expect(links.map((a) => a.textContent?.replace(/S$/, ""))).toEqual(["Scenes", "Studio"]);
+    expect(within(rail).getByTestId("link-active-workspace").getAttribute("href")).toBe("/studio/scene-7");
+    expect(rail.textContent).toContain("Apps, Draw, Voice, Jobs and Account are in More");
+    for (const gone of ["link-draw", "link-voice", "link-apps", "link-render-queue", "button-user-menu"]) expect(within(rail).queryByTestId(gone)).toBeNull();
+  });
+});
+
+describe("workspace chooser", () => {
+  it("lists every workspace with its keys, says why Review and Operations are unavailable, and returns focus on Esc", async () => {
+    serve(user);
+    open("/dashboard");
+    const trigger = await screen.findByRole("button", { name: /Switch workspace/ });
+    expect(trigger.textContent).toBe("Workspace");
+    fireEvent.click(trigger);
+    const list = await screen.findByRole("navigation", { name: "Workspaces" });
+    expect(within(list).getByRole("link", { name: /First project/ }).getAttribute("href")).toBe("/projects/new");
+    expect(within(list).getByRole("link", { name: /Experience Studio/ }).getAttribute("href")).toBe("/studio");
+    expect(within(list).getByRole("link", { name: /Connect/ }).textContent).toContain("G C");
+    const review = within(list).getByRole("button", { name: /Review and installation/ });
+    expect(review.getAttribute("aria-disabled")).toBe("true");
+    expect(review.textContent).toContain("Open a scene first");
+    const ops = within(list).getByTestId("workspace-operations-locked");
+    expect(ops.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(ops);
+    expect(ops.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText(/Operations needs the Admin role/)).toBeTruthy();
+    expect(screen.queryByTestId("link-operations")).toBeNull();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("navigation", { name: "Workspaces" })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  it("G then F opens First project from anywhere outside a field", async () => {
+    serve(user);
+    open("/draw");
+    await screen.findByRole("button", { name: /Switch workspace/ });
+    act(() => {
+      fireEvent.keyDown(window, { key: "g" });
+      fireEvent.keyDown(window, { key: "f" });
+    });
+    await waitFor(() => expect(window.location.pathname).not.toBe("/draw"));
+  });
+});
+
+describe("More", () => {
+  it("holds Apps, Draw, Voice, Jobs and the account in one disclosure, also reachable from Commands", async () => {
+    serve(user);
+    open("/dashboard");
+    const more = await screen.findByRole("button", { name: "More: apps, draw, voice, jobs, account" });
+    fireEvent.click(more);
+    const nav = await screen.findByRole("navigation", { name: "More" });
+    expect(within(nav).getAllByRole("link").map((a) => [a.querySelector("span")?.textContent, a.getAttribute("href")])).toEqual([
+      ["Apps", "/apps"], ["Draw", "/draw"], ["Voice", "/voice"], ["Jobs", "/queue"], ["Files", "/files"], ["Tasks", "/tasks"],
+    ]);
+    const account = screen.getByRole("region", { name: "Account" });
+    expect(within(account).getByTestId("more-account-name").textContent).toBe("Sam Fixture");
+    expect(within(account).getByLabelText("Local time")).toBeTruthy();
+    expect(within(account).getByRole("link", { name: /Settings/ }).getAttribute("href")).toBe("/settings");
+    expect(within(account).getByRole("button", { name: /Sign out/ })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(more));
+
+    fireEvent.click(screen.getByRole("button", { name: /^Open commands/ }));
+    const palette = await screen.findByRole("dialog", { name: "Commands" });
+    for (const label of ["Go to Scenes", "Open Apps", "Open Draw", "Open Voice", "Open Jobs (render queue)", "Open Files", "Open Tasks", "Open Settings", "Open More: apps, draw, voice, jobs, account", "Switch workspace", "Workspace: First project", "Workspace: Connect"])
+      expect(within(palette).getByText(label)).toBeTruthy();
+    expect(within(palette).getByText("Workspace: Connect").parentElement?.textContent).toContain("g then c");
+  });
+});
+
+describe("status bar", () => {
+  it("says offline and back online in words, not colour alone", async () => {
+    serve(user);
+    open("/dashboard");
+    const status = await screen.findByTestId("connection-status");
+    expect(status.textContent).toBe("Signed in");
+    act(() => void window.dispatchEvent(new Event("offline")));
+    expect(status.textContent).toBe("Offline · this page stays open; reconnect to save");
+    act(() => void window.dispatchEvent(new Event("online")));
+    expect(status.textContent).toBe("Signed in · back online");
+  });
+});
+
+describe("disclosure triggers", () => {
+  it("point aria-controls only at a panel that exists", async () => {
+    serve(user);
+    open("/dashboard");
+    for (const name of [/Switch workspace/, /^More: /]) {
+      const trigger = await screen.findByRole("button", { name });
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+      expect(trigger.hasAttribute("aria-controls")).toBe(false);
+      fireEvent.click(trigger);
+      await waitFor(() => expect(document.getElementById(trigger.getAttribute("aria-controls") ?? "")).toBeTruthy());
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      await waitFor(() => expect(trigger.hasAttribute("aria-controls")).toBe(false));
+    }
+  });
+});

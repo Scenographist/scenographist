@@ -152,8 +152,16 @@ describe("navigation", () => {
   ])("hides the Operations link and command when isSuperAdmin %s", async (_name, flag) => {
     serve(() => overview(), me(flag));
     open("/dashboard");
+    // Jobs moved from the rail into More (#149); Operations is in the workspace chooser.
+    fireEvent.click(await screen.findByTestId("button-more"));
     await screen.findByTestId("link-render-queue");
     expect(screen.queryByTestId("link-operations")).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    fireEvent.click(screen.getByTestId("button-workspace-chooser"));
+    // Listed with a lock and the role it needs, but never as a link.
+    expect((await screen.findByTestId("workspace-operations-locked")).textContent).toContain("Admin role");
+    expect(screen.queryByTestId("link-operations")).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: /^Open commands/ }));
     await screen.findByText("Open Studio");
     expect(screen.queryByText("Open Operations")).toBeNull();
@@ -163,6 +171,7 @@ describe("navigation", () => {
   it("shows the Operations link and a palette command to a super admin", async () => {
     serve(() => overview(), me(true));
     open("/dashboard");
+    fireEvent.click(await screen.findByTestId("button-workspace-chooser"));
     const link = await screen.findByTestId("link-operations");
     expect(text(link)).toBe("Operations");
     expect(link.getAttribute("href")).toBe("/admin");

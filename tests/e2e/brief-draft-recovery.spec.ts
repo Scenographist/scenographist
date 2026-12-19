@@ -226,8 +226,8 @@ test('a draft keeps its project across tabs, project switching and sign-out/sign
   await briefB.getByRole('combobox', { name: 'Project' }).selectOption(original);
   expect(await load(tabB, original)).toMatchObject({ projectId: original, version: 1, brief: BRIEF, references: [{ key: firstKey, status: 'ready' }] });
 
-  // Sign out from the sidebar in tab two: tab one's session is gone too.
-  await tabB.getByTestId('button-user-menu').click();
+  // Sign out from More › Account (#149, formerly the sidebar) in tab two: tab one's session is gone too.
+  await tabB.getByTestId('button-more').click();
   await tabB.getByTestId('menu-signout').click();
   await expect(tabB).toHaveURL(/\/$/);
   const status = () => tabA.evaluate((p) => fetch(`/api/projects/${p}/brief-draft`, { credentials: 'include' }).then((r) => r.status), original);

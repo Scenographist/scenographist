@@ -1,0 +1,160 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { fixtureOwner } from './fixture-auth';
+
+// #149: the focused shell. The rail keeps Scenes and the active workspace;
+// Apps, Draw, Voice, Jobs and Account are in More; workspaces switch from the
+// breadcrumb chooser, G-sequences and Commands. Synthetic account and scene.
+test.use({ screenshot: 'off', trace: 'off' });
+
+async function scene(page: Page) {
+  const project = await (await page.context().request.post('/api/projects', { data: { title: 'Harbour light exhibition', category: 'stage-design', chatType: 'concept' } })).json();
+  return (await (await page.context().request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Harbour light, three rooms', bounds: { width: 24, depth: 18, height: 6 } } })).json()) as { id: string; title: string };
+}
+const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+const chooser = (page: Page) => page.getByRole('button', { name: /Switch workspace$/ });
+const more = (page: Page) => page.getByRole('button', { name: 'More: apps, draw, voice, jobs, account' });
+
+test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at 1440x900', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await fixtureOwner(context, 'shell-desktop');
+  const s = await scene(page);
+  await page.goto(`/studio/${s.id}`);
+  await expect(page.getByRole('heading', { name: s.title, exact: true })).toBeVisible();
+
+  // Rail: only Scenes and the active workspace.
+  const rail = page.getByRole('navigation', { name: 'Primary' });
+  await expect(rail.getByRole('link', { name: 'Scenes', exact: true })).toBeVisible();
+  await expect(rail.getByTestId('link-active-workspace')).toHaveAttribute('aria-current', 'page');
+  await expect(rail.getByTestId('link-active-workspace')).toContainText('Studio');
+  for (const moved of ['link-apps', 'link-draw', 'link-voice', 'link-render-queue', 'button-user-menu', 'link-new-scene']) await expect(page.getByTestId(moved)).toHaveCount(0);
+  await expect(rail).toContainText('Apps, Draw, Voice, Jobs and Account are in More');
+
+  // Compact breadcrumb: Scenes / workspace chooser; the clock left the top bar.
+  const crumbs = page.getByRole('navigation', { name: 'Breadcrumb' });
+  await expect(crumbs.getByRole('link', { name: 'Scenes', exact: true })).toHaveAttribute('href', '/dashboard');
+  await expect(chooser(page)).toHaveText('Experience Studio');
+  await expect(page.getByRole('banner').getByLabel('Local time')).toHaveCount(0);
+
+  // Chooser by keyboard: current is marked in words, Esc returns focus.
+  await chooser(page).focus();
+  await page.keyboard.press('Enter');
+  const list = page.getByRole('navigation', { name: 'Workspaces' });
+  await expect(list.getByRole('link', { name: /Experience Studio/ })).toHaveAttribute('aria-current', 'page');
+  await expect(list.getByRole('link', { name: /Experience Studio/ })).toContainText('Current');
+  await expect(list.getByRole('link', { name: /Review and installation/ })).toHaveAttribute('href', `/studio/${s.id}?review=1`);
+  await expect(list.getByRole('link', { name: /First project/ })).toContainText('G F');
+  // Operations without the role: listed with a lock, explained, never a link.
+  await expect(page.getByTestId('link-operations')).toHaveCount(0);
+  const ops = list.getByTestId('workspace-operations-locked');
+  await expect(ops).toContainText('Admin role');
+  await ops.click();
+  await expect(ops).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByText(/Operations needs the Admin role/)).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(`/studio/${s.id}`);
+  expect((await new AxeBuilder({ page }).include('[data-radix-popper-content-wrapper]').analyze()).violations.map((v) => v.id)).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
+  await expect(chooser(page)).toBeFocused();
+
+  // G then R keeps the scene and opens Review and installation.
+  await page.keyboard.press('g');
+  await page.keyboard.press('r');
+  await expect(page).toHaveURL(new RegExp(`/studio/${s.id}\\?review=1$`));
+  // Review opens its share sheet over the same scene; closing it leaves the workspace.
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(chooser(page)).toHaveText('Review and installation');
+
+  // More: one disclosure; every moved route is reachable from it.
+  await more(page).click();
+  const menu = page.getByRole('navigation', { name: 'More' });
+  for (const [name, href] of [['Apps', '/apps'], ['Draw', '/draw'], ['Voice', '/voice'], ['Jobs', '/queue'], ['Files', '/files'], ['Tasks', '/tasks']])
+    await expect(menu.getByRole('link', { name: new RegExp(`^${name}`) })).toHaveAttribute('href', href);
+  const account = page.getByRole('region', { name: 'Account' });
+  await expect(account).toContainText('@example.test');
+  await expect(account.getByLabel('Local time')).toBeVisible();
+  await expect(account.getByRole('link', { name: /Settings/ })).toHaveAttribute('href', '/settings');
+  await expect(account.getByRole('button', { name: /Sign out/ })).toBeVisible();
+  expect((await new AxeBuilder({ page }).include('[data-radix-popper-content-wrapper]').analyze()).violations.map((v) => v.id)).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(more(page)).toBeFocused();
+  await more(page).click();
+  await menu.getByRole('link', { name: /^Draw/ }).click();
+  await expect(page).toHaveURL(/\/draw$/);
+  await expect(chooser(page)).toHaveText('Draw');
+
+  // The returning user's last workspace stays in the rail on a More page.
+  await expect(rail.getByTestId('link-active-workspace')).toHaveAttribute('href', `/studio/${s.id}?review=1`);
+  await expect(rail.getByTestId('link-active-workspace')).not.toHaveAttribute('aria-current', 'page');
+
+  // Commands reaches the same places.
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByPlaceholder('Find a command').fill('Open Voice');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/voice$/);
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByPlaceholder('Find a command').fill('Workspace: Connect');
+  await expect(page.getByRole('option', { name: /Workspace: Connect/ })).toContainText('g then c');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/apps$/);
+  await expect(page.locator('#connect-heading')).toBeFocused();
+
+  // Interrupted → recovered: the status is words plus a mark, and the page stays.
+  const status = page.getByTestId('connection-status');
+  await context.setOffline(true);
+  await expect(status).toHaveText('Offline · this page stays open; reconnect to save');
+  await expect(page.locator('#connect-heading')).toBeVisible();
+  await context.setOffline(false);
+  await expect(status).toHaveText('Signed in · back online');
+  expect(await noOverflow(page)).toBe(true);
+});
+
+for (const [width, height] of [[390, 844], [320, 844]] as const) {
+  test(`phone: Back, chooser, Commands and More are 44 px targets with no rail at ${width}x${height}`, async ({ page, context }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width, height });
+    await fixtureOwner(context, `shell-phone-${width}`);
+    const s = await scene(page);
+    await page.goto(`/studio/${s.id}`);
+    await expect(page.getByRole('heading', { name: s.title, exact: true })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Primary' })).toHaveCount(0);
+    const back = page.getByRole('link', { name: 'Back to Scenes' });
+    for (const target of [back, chooser(page), page.getByRole('button', { name: /^Open commands/ }), more(page)]) {
+      const box = (await target.boundingBox())!;
+      expect(Math.min(box.height, box.width), await target.getAttribute('aria-label') ?? '').toBeGreaterThanOrEqual(44);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+    expect(await noOverflow(page)).toBe(true);
+
+    // More: rows are 44 px, the panel fits, Esc returns focus to More.
+    await more(page).click();
+    const menu = page.getByRole('navigation', { name: 'More' });
+    // Measure after the opening animation has settled.
+    await page.getByTestId('more-menu').evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+    for (const row of await menu.getByRole('link').all()) expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    const panel = (await page.getByTestId('more-menu').boundingBox())!;
+    expect(panel.x).toBeGreaterThanOrEqual(0);
+    expect(panel.x + panel.width).toBeLessThanOrEqual(width);
+    await page.keyboard.press('Escape');
+    await expect(more(page)).toBeFocused();
+
+    // Chooser: switch workspace without losing the scene.
+    await chooser(page).click();
+    const list = page.getByRole('navigation', { name: 'Workspaces' });
+    await expect(list.getByTestId('workspace-operations-locked')).toBeVisible();
+    await list.getByRole('link', { name: /Review and installation/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/studio/${s.id}\\?review=1$`));
+    await page.keyboard.press('Escape');
+
+    // Back returns to Scenes; there the chooser names its job and Back is gone.
+    await back.click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(chooser(page)).toHaveText('Workspace');
+    await expect(back).toHaveCount(0);
+    expect(await noOverflow(page)).toBe(true);
+  });
+}

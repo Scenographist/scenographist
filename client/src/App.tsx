@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect } from "react";
 import { useLocation } from "wouter";
 import { registerShortcut } from "@/lib/shortcuts";
-import { AppBreadcrumb, AppClock, WorkspaceStatus } from "@/components/app-chrome";
+import { WorkspaceStatus } from "@/components/app-chrome";
+import { AppBreadcrumb, BackToScenes, MoreMenu, ShellCommands } from "@/components/app-shell-nav";
 import { CommandPalette } from "@/components/command-palette";
 import { WorkspaceHelp } from "@/components/workspace-help";
 import { NewSceneSheet, openNewScene } from "@/components/new-scene/new-scene-sheet";
@@ -14,7 +15,7 @@ import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { ThemeProvider } from "@/components/theme-provider";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Button } from "@/components/ui/button";
-import { PenLine, Menu, Sparkles } from "lucide-react";
+import { PenLine } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useState, createContext, useContext } from "react";
 import NotFound from "@/pages/not-found";
@@ -165,7 +166,8 @@ function AuthenticatedApp() {
     });
   }, [operator, navigate]);
   const sidebarStyle = {
-    "--sidebar-width": "16rem",
+    // The rail holds only Scenes and the active workspace (#149).
+    "--sidebar-width": "10rem",
     "--sidebar-width-icon": "3rem",
   };
   const { headerActions } = useAppContext();
@@ -175,56 +177,50 @@ function AuthenticatedApp() {
       <div className="flex h-screen w-full">
         <AppSidebar />
         <div className="flex flex-col flex-1 min-w-0">
-          <header className="flex items-center justify-between gap-4 px-4 py-2 border-b shrink-0 h-14">
+          <header className="flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-4 py-2 border-b shrink-0 h-14">
             <div className="flex items-center gap-2 min-w-0">
-              <SidebarTrigger
-                data-testid="button-sidebar-toggle"
-                className="md:hidden"
-              >
-                <Menu className="h-6 w-6 stroke-[2.5]" />
-              </SidebarTrigger>
               <div className="hidden md:block">
                 <SidebarTrigger data-testid="button-sidebar-toggle-desktop" />
               </div>
-
-              <AppBreadcrumb />
-              {headerActions.title && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="gap-2 rounded-md h-9 px-3 ml-2 max-w-28 sm:max-w-48"
-                  onClick={headerActions.onTitleClick}
-                  data-testid="button-header-project-title"
-                >
-                  <Sparkles className="h-4 w-4" />
-                  <span className="font-medium truncate max-w-[200px]">
-                    {headerActions.title}
-                  </span>
-                </Button>
-              )}
+              <BackToScenes />
+              <AppBreadcrumb
+                scene={
+                  headerActions.title ? (
+                    <button
+                      type="button"
+                      className="min-w-0 max-w-28 sm:max-w-48 truncate text-left hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-sm"
+                      onClick={headerActions.onTitleClick}
+                      data-testid="button-header-project-title"
+                    >
+                      {headerActions.title}
+                    </button>
+                  ) : undefined
+                }
+              />
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              <AppClock />
-              <CommandPalette />
-              <WorkspaceHelp />
               {headerActions.rightElement || (
                 <Link href="/projects/new">
                   <Button
                     variant="outline"
                     size="default"
-                    className="gap-2 rounded-md h-9 w-9 sm:w-auto sm:px-3"
-                    // Below sm only the icon shows; the name must not depend on it.
+                    className="gap-2 rounded-md h-11 w-11 md:h-9 md:w-9 lg:w-auto lg:px-3"
+                    // Below lg only the icon shows; the name must not depend on it.
                     aria-label="New scene"
                     data-testid="button-new-scene-header"
                   >
                     <PenLine className="h-4 w-4 shrink-0" />
-                    <span className="hidden sm:inline text-sm">
+                    <span className="hidden lg:inline text-sm">
                       New scene
                     </span>
                   </Button>
                 </Link>
               )}
+              <CommandPalette />
+              <WorkspaceHelp />
+              <MoreMenu />
+              <ShellCommands />
             </div>
           </header>
           <main className="flex-1 overflow-hidden flex flex-col">
