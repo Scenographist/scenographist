@@ -77,7 +77,13 @@ export function WorkspaceStatus() {
         </span>
         {action}
       </span>
-      <span className="shrink-0">Scene coordinates · m · Y up</span>
+      {/* One line beside "Signed in" at 320 px wherever fonts render with
+          whole-pixel advances: the full label was 1 px too wide there and its
+          wrapped second line came out of Field mode's 60% canvas. Phones show
+          the short form; the words stay for assistive technology. */}
+      <span className="shrink-0 whitespace-nowrap" data-testid="coordinate-convention">
+        <span className="sr-only sm:not-sr-only">Scene coordinates · </span>m · Y up
+      </span>
     </footer>
   );
 }

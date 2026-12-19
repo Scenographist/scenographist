@@ -31,6 +31,8 @@ it("shows each status bar note once, with no repeated default log text", () => {
   const notes = Array.from(screen.getByRole("contentinfo", { name: "Workspace status" }).children).map((n) => n.textContent?.trim());
   expect(notes.length).toBeGreaterThan(0);
   expect(new Set(notes).size).toBe(notes.length);
+  // Phones show the short form; the full convention is still in the text.
+  expect(screen.getByTestId("coordinate-convention").textContent).toBe("Scene coordinates · m · Y up");
 });
 
 it("says in place when a signed-in session expires, and recovers once signed in again (#149)", async () => {
