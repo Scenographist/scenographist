@@ -1,0 +1,172 @@
+{
+  "golden": {
+    "golden-pending.json": {},
+    "golden-approved.json": {},
+    "golden-rejected.json": {},
+    "golden-revoked.json": {}
+  },
+  "malformed": {
+    "malformed-unknown-version.json": {
+      "errors": [
+        "UNKNOWN_SCHEMA_VERSION"
+      ]
+    },
+    "malformed-self-approval-principal.json": {
+      "errors": [
+        "SELF_APPROVAL"
+      ]
+    },
+    "malformed-self-approval-role.json": {
+      "errors": [
+        "ROLE_NOT_PERMITTED",
+        "SELF_APPROVAL"
+      ]
+    },
+    "malformed-owner-approves.json": {
+      "errors": [
+        "ROLE_NOT_PERMITTED"
+      ]
+    },
+    "malformed-reviewer-not-decider.json": {
+      "errors": [
+        "STATE_MISMATCH"
+      ]
+    },
+    "malformed-producer-is-reviewer-role.json": {
+      "errors": [
+        "ROLE_NOT_PERMITTED",
+        "SELF_APPROVAL"
+      ]
+    },
+    "malformed-pending-to-revoked.json": {
+      "errors": [
+        "INVALID_TRANSITION"
+      ]
+    },
+    "malformed-rejected-to-approved.json": {
+      "errors": [
+        "INVALID_TRANSITION"
+      ]
+    },
+    "malformed-broken-chain.json": {
+      "errors": [
+        "INVALID_TRANSITION"
+      ]
+    },
+    "malformed-state-not-history.json": {
+      "errors": [
+        "STATE_MISMATCH"
+      ]
+    },
+    "malformed-approved-without-reviewer.json": {
+      "errors": [
+        "STATE_MISMATCH"
+      ]
+    },
+    "malformed-approved-unsigned.json": {
+      "errors": [
+        "STATE_MISMATCH"
+      ]
+    },
+    "malformed-revocation-not-revoked.json": {
+      "errors": [
+        "STATE_MISMATCH"
+      ]
+    },
+    "malformed-revocation-differs.json": {
+      "errors": [
+        "STATE_MISMATCH"
+      ]
+    },
+    "malformed-pending-grants.json": {
+      "errors": [
+        "RIGHTS_CONFLICT"
+      ]
+    },
+    "malformed-rejected-grants.json": {
+      "errors": [
+        "RIGHTS_CONFLICT"
+      ]
+    },
+    "malformed-agent-revokes.json": {
+      "errors": [
+        "ROLE_NOT_PERMITTED"
+      ]
+    },
+    "malformed-reviewer-requests.json": {
+      "errors": [
+        "ROLE_NOT_PERMITTED"
+      ]
+    },
+    "malformed-decided-before-request.json": {
+      "errors": [
+        "TIME_ORDER"
+      ]
+    },
+    "malformed-id-digest.json": {
+      "errors": [
+        "ID_DIGEST_MISMATCH"
+      ]
+    },
+    "malformed-training-granted.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    },
+    "malformed-run-set.json": {
+      "errors": [
+        "WRONG_TYPE"
+      ]
+    },
+    "malformed-admits-admission.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    },
+    "malformed-offset-time.json": {
+      "errors": [
+        "TIME_NOT_UTC"
+      ]
+    },
+    "malformed-bad-signature-shape.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    },
+    "malformed-signed-by-producer.json": {
+      "errors": [
+        "SELF_APPROVAL"
+      ]
+    },
+    "malformed-signed-by-other-key.json": {
+      "errors": [
+        "ACTOR_MISMATCH"
+      ]
+    },
+    "malformed-request-by-other.json": {
+      "errors": [
+        "ACTOR_MISMATCH"
+      ]
+    },
+    "malformed-redacted-id.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
+    },
+    "malformed-redacted-sha.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
+    },
+    "malformed-redacted-principal.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
+    },
+    "malformed-redacted-enum.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
+    }
+  }
+}

@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scenographist.invalid/intelligence/browser-receipt-v1",
+  "title": "sceno.intelligence.browser-receipt/v1: one Playwright shard's safe summary at one tested commit (SCENO-INT-03 #583, written by #585)",
+  "description": "Closed over what scripts/e2e-diagnostics.mjs (publicDiagnostics, checkReport) and scripts/ci/shards.mjs (TEST_ID) emit: counts keys, outcome values, problem codes, spec file names and test ids. validate('browser-receipt', doc) adds the semantic rules (slot range, sorted unique ids, completed within planned, outcome and check consistency, count totals).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "repository", "testedSha", "run", "shard", "outcome", "counts", "flaky", "check", "planned", "completed"],
+  "properties": {
+    "schema": { "const": "sceno.intelligence.browser-receipt/v1" },
+    "repository": { "$ref": "#/$defs/repository" },
+    "testedSha": { "$ref": "#/$defs/sha1" },
+    "run": { "$ref": "#/$defs/run" },
+    "shard": {
+      "type": ["object", "null"],
+      "description": "The slot of the shard plan, or null when the plan was missing or invalid.",
+      "additionalProperties": false,
+      "required": ["slot", "total", "planDigest"],
+      "properties": {
+        "slot": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "total": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "planDigest": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "outcome": { "enum": ["passed", "failed", "incomplete", "empty", "unavailable"] },
+    "counts": {
+      "type": ["object", "null"],
+      "description": "publicDiagnostics().counts; null when the outcome is unavailable.",
+      "additionalProperties": false,
+      "required": ["tests", "results", "retries", "passed", "failed", "timedOut", "skipped", "interrupted", "unknown", "notRun", "expectedFailed"],
+      "properties": {
+        "tests": { "$ref": "#/$defs/count" },
+        "results": { "$ref": "#/$defs/count" },
+        "retries": { "$ref": "#/$defs/count" },
+        "passed": { "$ref": "#/$defs/count" },
+        "failed": { "$ref": "#/$defs/count" },
+        "timedOut": { "$ref": "#/$defs/count" },
+        "skipped": { "$ref": "#/$defs/count" },
+        "interrupted": { "$ref": "#/$defs/count" },
+        "unknown": { "$ref": "#/$defs/count" },
+        "notRun": { "$ref": "#/$defs/count" },
+        "expectedFailed": { "$ref": "#/$defs/count" }
+      }
+    },
+    "flaky": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991 },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "problems"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "problems": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code"],
+            "properties": {
+              "code": {
+                "enum": [
+                  "missing-report", "empty-suite", "all-skipped", "outcome-failed", "outcome-incomplete", "missing-test-id", "duplicate-test-id", "unapproved-skip",
+                  "skip-count-exceeded", "plan-missing", "plan-invalid", "plan-slot-invalid", "shard-mismatch", "planned-not-executed", "executed-not-planned"
+                ]
+              },
+              "id": { "$ref": "#/$defs/testId" },
+              "file": { "type": "string", "maxLength": 200, "pattern": "^(?:unknown-test|(?:tests/e2e/)?[a-zA-Z0-9_-]+\\.spec\\.[jt]s)$" },
+              "line": { "type": "integer", "minimum": 0, "maximum": 1000000000 },
+              "reason": { "enum": ["missing-or-invalid-report", "invalid-report", "report-too-large"] }
+            }
+          }
+        }
+      }
+    },
+    "planned": { "type": "array", "maxItems": 100000, "description": "Sorted, unique.", "items": { "$ref": "#/$defs/testId" } },
+    "completed": { "type": "array", "maxItems": 100000, "description": "Sorted, unique, a subset of planned.", "items": { "$ref": "#/$defs/testId" } }
+  },
+  "$defs": {
+    "repository": { "type": "string", "maxLength": 140, "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$" },
+    "sha1": { "type": "string", "maxLength": 40, "pattern": "^[0-9a-f]{40}$" },
+    "sha256": { "type": "string", "maxLength": 64, "pattern": "^[0-9a-f]{64}$" },
+    "count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "run": {
+      "type": ["object", "null"],
+      "description": "The CI run that produced the receipt, or null for a local run.",
+      "additionalProperties": false,
+      "required": ["id", "attempt", "job"],
+      "properties": {
+        "id": { "type": "string", "maxLength": 20, "pattern": "^[0-9]{1,20}$" },
+        "attempt": { "type": "integer", "minimum": 1, "maximum": 999999 },
+        "job": { "type": "string", "maxLength": 100, "pattern": "^[A-Za-z0-9_-]{1,100}$" }
+      }
+    },
+    "testId": {
+      "type": "string",
+      "maxLength": 194,
+      "description": "TEST_ID of scripts/ci/shards.mjs: <hex>[-<hex>]|<project>.",
+      "pattern": "^[0-9a-f]{1,64}(?:-[0-9a-f]{1,64})?\\|[A-Za-z0-9_-]{0,64}$"
+    }
+  }
+}

@@ -66,6 +66,7 @@ export function toSessionUser(row: UserRow): SessionUser {
     subscriptionTier: (row.subscription_tier as SessionUser["subscriptionTier"]) ?? "concept",
     stripeCustomerId: row.stripe_customer_id,
     subscriptionStatus: row.subscription_status ?? null,
+    createdAt: row.created_at,
   };
 }
 

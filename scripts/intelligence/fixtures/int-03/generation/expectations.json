@@ -1,0 +1,116 @@
+{
+  "golden": {
+    "golden-gen-1.json": {},
+    "golden-gen-2.json": {
+      "options": {
+        "predecessorFile": "golden-gen-1.json"
+      }
+    }
+  },
+  "malformed": {
+    "malformed-unknown-version.json": {
+      "errors": [
+        "UNKNOWN_SCHEMA_VERSION"
+      ]
+    },
+    "malformed-missing-predecessor.json": {
+      "errors": [
+        "PREDECESSOR_MISMATCH"
+      ]
+    },
+    "malformed-first-with-predecessor.json": {
+      "errors": [
+        "PREDECESSOR_MISMATCH"
+      ]
+    },
+    "malformed-skipped-number.json": {
+      "errors": [
+        "PREDECESSOR_MISMATCH"
+      ]
+    },
+    "malformed-epoch-regression.json": {
+      "errors": [
+        "EPOCH_REGRESSION"
+      ]
+    },
+    "malformed-predecessor-digest.json": {
+      "errors": [
+        "DIGEST_MISMATCH"
+      ],
+      "options": {
+        "predecessorFile": "golden-gen-1.json"
+      }
+    },
+    "malformed-predecessor-epoch-lie.json": {
+      "errors": [
+        "PREDECESSOR_MISMATCH"
+      ],
+      "options": {
+        "predecessorFile": "golden-gen-1.json"
+      }
+    },
+    "malformed-created-before-predecessor.json": {
+      "errors": [
+        "TIME_ORDER"
+      ],
+      "options": {
+        "predecessorFile": "golden-gen-1.json"
+      }
+    },
+    "malformed-duplicate-admission.json": {
+      "errors": [
+        "DUPLICATE_ID"
+      ]
+    },
+    "malformed-unsorted-admissions.json": {
+      "errors": [
+        "UNSORTED"
+      ]
+    },
+    "malformed-training-granted.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    },
+    "malformed-wrong-algorithm.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    },
+    "malformed-unsigned.json": {
+      "errors": [
+        "WRONG_TYPE"
+      ]
+    },
+    "malformed-no-admissions.json": {
+      "errors": [
+        "INVALID_VALUE"
+      ]
+    },
+    "malformed-impossible-date.json": {
+      "errors": [
+        "INVALID_TIME"
+      ]
+    },
+    "malformed-redacted-id.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
+    },
+    "malformed-redacted-sha.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
+    },
+    "malformed-redacted-repository.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
+    },
+    "malformed-redacted-enum.json": {
+      "errors": [
+        "REDACTED_STRUCTURED_FIELD"
+      ]
+    }
+  }
+}

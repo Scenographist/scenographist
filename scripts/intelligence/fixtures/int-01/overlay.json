@@ -1,0 +1,10 @@
+{
+  "comment": "Test files of the fixture tree. They are added in memory by check-inventory.test.mjs and are not on disk: scripts/ci/test-discovery.test.mjs counts every tracked file with a test name, and these are fixtures, not tests.",
+  "files": {
+    "tools/unit.test.mjs": "// run by `node --test tools/*.test.mjs`\n",
+    "tools/shell/from-shell.test.mjs": "// run by tools/extra.sh\n",
+    "tools/test_summary.py": "# run by python -I tools/test_summary.py\n",
+    "src/a/widget.test.ts": "// run by vitest through npm test\n",
+    "native/gap.test.ts": "// in the declared gap\n"
+  }
+}

@@ -40,9 +40,9 @@ export const STEPS = [
  * from their status).
  */
 export const ANNOUNCEMENTS = [
-  ...[['all', 'All'], ['images', 'Images'], ['docs', 'Docs'], ['cad', '3D & CAD']].map(([id, name]) => ({ id: `files-filter-${id}`, name, issue: 154, route: 'files', control: `"File type" tablist`, expected: `${name}, tab, selected when active (one of 4)` })),
-  ...[['all', 'All'], ['images', 'Images'], ['videos', 'Videos'], ['cad', '3D & CAD']].map(([id, name]) => ({ id: `apps-category-${id}`, name, issue: 154, route: 'apps', control: `"App categories" group`, expected: `${name}, button, pressed when active` })),
-  ...[['account', 'Account'], ['appearance', 'Appearance'], ['behavior', 'Behavior'], ['data', 'Data Controls']].map(([id, name]) => ({ id: `settings-section-${id}`, name, issue: 154, route: 'settings', control: `"Settings sections" navigation`, expected: `${name}, button, current page when active` })),
+  ...[['all', 'All'], ['images', 'Images'], ['docs', 'Docs'], ['cad', '3D & CAD']].map(([id, name]) => ({ id: `files-filter-${id}`, name, issue: 154, route: 'files', control: `Filters sheet, "File type" radio group`, expected: `${name}, radio button, checked when active (one of 4)` })),
+  ...[['all', 'All'], ['images', 'Images'], ['videos', 'Videos'], ['cad', '3D & CAD']].map(([id, name]) => ({ id: `apps-category-${id}`, name, issue: 154, route: 'apps', control: `Filters sheet, "App categories" radio group`, expected: `${name}, radio button, checked when active (one of 4)` })),
+  ...[['account', 'Account'], ['appearance', 'Appearance'], ['behavior', 'Behavior'], ['data', 'Data Controls']].map(([id, name]) => ({ id: `settings-section-${id}`, name, issue: 154, route: 'settings', control: `Section chooser, "Settings sections" navigation`, expected: `${name}, button, current page when active` })),
   { id: 'field-chooser', name: 'Choose an object', issue: 156, route: 'fieldDirect', control: 'Field mode Select', expected: 'Choose an object, dialog' },
   { id: 'field-object-screen', name: 'Screen', state: ['generating', '42'], issue: 156, route: 'fieldDirect', control: 'Choose an object dialog', expected: 'Screen · generating 42%, button' },
   { id: 'field-object-plinth', name: 'Plinth', state: ['failed'], issue: 156, route: 'fieldDirect', control: 'Choose an object dialog', expected: 'Plinth · failed, button' },
@@ -50,7 +50,8 @@ export const ANNOUNCEMENTS = [
   // Approved by the owner on 10 December 2026 (text only): Session 09's Field rows and Session 05's Studio rows.
   { id: 'field-action-select', name: 'Select', issue: 156, route: 'fieldDirect', control: '"Field actions" navigation', expected: 'Select Q, button, pressed (record how Q is spoken)' },
   { id: 'field-action-measure', name: 'Measure', issue: 156, route: 'fieldDirect', control: '"Field actions" navigation', expected: 'Measure M, button, not pressed' },
-  { id: 'field-action-comment', name: 'Comment', issue: 156, route: 'fieldDirect', control: '"Field actions" navigation', expected: 'Comment ⇧J, button, unavailable with nothing selected (record how ⇧ is spoken)' },
+  // Session 1 design pass (#156): Note replaced Comment in the thumb bar; posting to review moved into the Note sheet. Needs the owner's text approval again.
+  { id: 'field-action-note', name: 'Note', issue: 156, route: 'fieldDirect', control: '"Field actions" navigation', expected: 'Note N, button, unavailable with nothing selected (record how N is spoken)' },
   { id: 'field-action-more', name: 'More', issue: 156, route: 'fieldDirect', control: '"Field actions" navigation', expected: 'More ⇧M, button' },
   { id: 'field-selection-empty', name: 'No object selected', issue: 156, route: 'fieldDirect', control: '"Field selection" region, polite live', expected: 'No object selected' },
   { id: 'field-more-dialog', name: 'More tools', issue: 156, route: 'fieldDirect', control: 'Field actions › More', expected: 'More tools, dialog, Existing Studio tools use this scene and selection.' },

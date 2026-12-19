@@ -170,7 +170,10 @@ test('the card body still drags by pointer and by keyboard', async ({ page, cont
   await page.keyboard.press('Space');
   await expect(card).not.toHaveAttribute('aria-pressed', 'true');
 
-  // Pointer: drag the body onto the task in Done.
+  // Pointer: drag the body onto the task in Done. Focus scrolls the board
+  // only while the card is wholly out of view; bring all of it into view, as
+  // a person would before pressing on it.
+  await card.evaluate((el) => el.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
   const patch = page.waitForRequest(r => r.method() === 'PATCH' && new URL(r.url()).pathname === `/api/tasks/${mover}`);
   const from = (await card.locator('span.font-medium.text-sm').boundingBox())!;
   const to = (await page.getByTestId(`card-task-${target}`).boundingBox())!;

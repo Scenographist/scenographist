@@ -1,0 +1,58 @@
+[
+  {
+    "change_type": "added",
+    "manifest": "package-lock.json",
+    "ecosystem": "npm",
+    "name": "example-direct",
+    "version": "1.2.0",
+    "package_url": "pkg:npm/example-direct@1.2.0",
+    "license": "MIT",
+    "source_repository_url": null,
+    "scope": "runtime",
+    "vulnerabilities": [
+      { "severity": "high", "advisory_ghsa_id": "GHSA-2p57-rm9w-gvfp", "advisory_summary": "Synthetic advisory, not real", "advisory_url": "https://github.com/advisories/GHSA-2p57-rm9w-gvfp" }
+    ]
+  },
+  {
+    "change_type": "added",
+    "manifest": "package-lock.json",
+    "ecosystem": "npm",
+    "name": "example-new",
+    "version": "0.4.0",
+    "package_url": "pkg:npm/example-new@0.4.0",
+    "license": "MIT",
+    "source_repository_url": null,
+    "scope": "development",
+    "vulnerabilities": [
+      { "severity": "moderate", "advisory_ghsa_id": "GHSA-4v6r-xf9c-hwm2", "advisory_summary": "Synthetic advisory, not real", "advisory_url": "https://github.com/advisories/GHSA-4v6r-xf9c-hwm2" }
+    ]
+  },
+  {
+    "change_type": "removed",
+    "manifest": "package-lock.json",
+    "ecosystem": "npm",
+    "name": "example-old",
+    "version": "2.0.0",
+    "package_url": "pkg:npm/example-old@2.0.0",
+    "license": "MIT",
+    "source_repository_url": null,
+    "scope": "runtime",
+    "vulnerabilities": [
+      { "severity": "low", "advisory_ghsa_id": "GHSA-3q8x-vh5m-c7wj", "advisory_summary": "Synthetic advisory, not real", "advisory_url": "https://github.com/advisories/GHSA-3q8x-vh5m-c7wj" }
+    ]
+  },
+  {
+    "change_type": "added",
+    "manifest": "scripts/ci/lint-requirements.txt",
+    "ecosystem": "pip",
+    "name": "example-python",
+    "version": "1.0.0",
+    "package_url": "pkg:pypi/example-python@1.0.0",
+    "license": "MIT",
+    "source_repository_url": null,
+    "scope": "development",
+    "vulnerabilities": [
+      { "severity": "critical", "advisory_ghsa_id": "GHSA-5w7c-gr2m-jq3x", "advisory_summary": "Synthetic advisory, not real", "advisory_url": "https://github.com/advisories/GHSA-5w7c-gr2m-jq3x" }
+    ]
+  }
+]

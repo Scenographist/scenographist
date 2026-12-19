@@ -1,0 +1,6 @@
+{
+  "claims": [
+    { "issue": 902, "session": "Session B", "baseSha": "1111111111111111111111111111111111111111", "branch": "sb/second", "scope": "Synthetic claim two" },
+    { "issue": 901, "session": "Session A", "baseSha": "1111111111111111111111111111111111111111", "branch": "sa/first", "scope": "Synthetic claim one" }
+  ]
+}
