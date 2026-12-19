@@ -14,6 +14,11 @@ async function scene(page: Page) {
 const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 const chooser = (page: Page) => page.getByRole('button', { name: /Switch workspace$/ });
 const more = (page: Page) => page.getByRole('button', { name: 'More: apps, draw, voice, jobs, account' });
+// Popovers fade and zoom in for 150 ms. Scan or measure only once that has
+// finished: mid-fade the text is part-transparent, so axe blends it into the
+// background and reports contrast the settled panel does not have.
+const settled = (page: Page) =>
+  page.locator('[data-radix-popper-content-wrapper]').evaluateAll((els) => Promise.all(els.flatMap((el) => el.getAnimations({ subtree: true }).map((a) => a.finished))));
 // Review's share sheet listens for Esc once it has taken focus; on a slow
 // runner the sheet can be visible a moment before, and an earlier Esc is lost.
 async function closeReviewSheet(page: Page) {
@@ -63,6 +68,7 @@ test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at
   await expect(ops).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByText(/Operations needs the Admin role/)).toBeVisible();
   expect(new URL(page.url()).pathname).toBe(`/studio/${s.id}`);
+  await settled(page);
   expect((await new AxeBuilder({ page }).include('[data-radix-popper-content-wrapper]').analyze()).violations.map((v) => v.id)).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(list).toHaveCount(0);
@@ -86,6 +92,7 @@ test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at
   await expect(account.getByLabel('Local time')).toBeVisible();
   await expect(account.getByRole('link', { name: /Settings/ })).toHaveAttribute('href', '/settings');
   await expect(account.getByRole('button', { name: /Sign out/ })).toBeVisible();
+  await settled(page);
   expect((await new AxeBuilder({ page }).include('[data-radix-popper-content-wrapper]').analyze()).violations.map((v) => v.id)).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
@@ -174,8 +181,7 @@ for (const [width, height] of [[390, 844], [320, 844]] as const) {
     // More: rows are 44 px, the panel fits, Esc returns focus to More.
     await more(page).click();
     const menu = page.getByRole('navigation', { name: 'More' });
-    // Measure after the opening animation has settled.
-    await page.getByTestId('more-menu').evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+    await settled(page);
     for (const row of await menu.getByRole('link').all()) expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     const panel = (await page.getByTestId('more-menu').boundingBox())!;
     expect(panel.x).toBeGreaterThanOrEqual(0);
