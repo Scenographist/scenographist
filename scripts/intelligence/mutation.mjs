@@ -242,7 +242,7 @@ export function mutate({ root, target, testFiles, repository, sha, max = Infinit
   const file = rel(target);
   if (!FILE.test(file)) throw new Error('target must be a repository .mjs or .js file');
   const tests = testFiles.map(rel).sort();
-  if (!tests.length || !tests.every((t) => FILE.test(t) && /\.test\.(?:mjs|js)$/.test(t))) throw new Error('test files must be repository .test.mjs or .test.js files');
+  if (!tests.length || !tests.every((t) => FILE.test(t)) || tests.includes(file)) throw new Error('test files must be repository .mjs or .js files other than the target');
   const source = readFileSync(resolve(root, file), 'utf8');
   const targetUrl = pathToFileURL(resolve(root, file)).href;
   const dir = mkdtempSync(join(tmpdir(), 'mutation-'));

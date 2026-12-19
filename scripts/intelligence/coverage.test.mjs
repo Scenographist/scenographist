@@ -1,5 +1,5 @@
 // Coverage intelligence (SCENO-INT-26, #606). LCOV text fixtures, plus one
-// real run of Node's built-in coverage over fixtures/mutation/sample.test.mjs.
+// real run of Node's built-in coverage over fixtures/mutation/sample.suite.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -14,7 +14,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(here, '../..');
 const SHA = '9'.repeat(40);
 const SAMPLE = 'scripts/intelligence/fixtures/mutation/sample.mjs';
-const SAMPLE_TEST = 'scripts/intelligence/fixtures/mutation/sample.test.mjs';
+const SAMPLE_TEST = 'scripts/intelligence/fixtures/mutation/sample.suite.mjs';
 const lcov = (file, extra = '') =>
   [`SF:${file}`, 'FN:1,used', 'FN:5,unused', 'FNDA:3,used', 'FNDA:0,unused', 'FNF:2', 'FNH:1', 'BRDA:2,0,0,1', 'BRDA:2,0,1,-', 'BRF:2', 'BRH:1', 'DA:1,3', 'DA:2,3', 'DA:5,0', 'LF:3', 'LH:2', extra, 'end_of_record'].filter(Boolean).join('\n');
 
@@ -97,7 +97,8 @@ test('a failed test file, a missing report or a changed denominator is recorded,
     opts,
   );
   assert.deepEqual(changed.problems, ['denominator-changed']);
-  assert.throws(() => coverageDocument([{ testFile: 'scripts/ci/x.mjs', exitCode: 0, timedOut: false, lcov: '' }], opts), /test file/);
+  assert.throws(() => coverageDocument([{ testFile: 'node_modules/pkg/x.test.mjs', exitCode: 0, timedOut: false, lcov: '' }], opts), /test file/);
+  assert.throws(() => coverageDocument([{ testFile: '../outside.test.mjs', exitCode: 0, timedOut: false, lcov: '' }], opts), /test file/);
   assert.throws(() => coverageDocument([], { ...opts, sha: 'HEAD' }), /sha/);
 });
 

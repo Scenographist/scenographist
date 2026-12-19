@@ -199,8 +199,11 @@ export function coverageDocument(runs, { repository, sha, root }) {
   const exclusions = new Map();
   const problems = new Set();
   for (const { testFile, exitCode, timedOut, lcov } of runs) {
+    // A run is a repository module that `node --test` runs: usually a
+    // *.test.mjs file, or a suite under fixtures/. Either way it is excluded
+    // from the measured files below.
     const where = classifyPath(testFile, root);
-    if (where.reason !== 'test-file') throw new Error('every run must be a repository test file');
+    if (!where.file || where.reason === 'dependency') throw new Error('every run must be a repository test file');
     if (lcov === null) {
       problems.add('coverage-missing');
       tests.push({ testFile: where.file, exitCode: timedOut ? null : exitCode, symbols: [] });
@@ -209,6 +212,11 @@ export function coverageDocument(runs, { repository, sha, root }) {
     const parsed = parseLcov(lcov, root);
     for (const p of parsed.problems) problems.add(p);
     for (const e of parsed.exclusions) exclusions.set(e.file, e.reason);
+    const own = parsed.files.find((f) => f.file === where.file);
+    if (own) {
+      parsed.files = parsed.files.filter((f) => f !== own);
+      exclusions.set(own.file, 'test-file');
+    }
     if (parsed.outside) problems.add('outside-repository');
     const symbols = new Set();
     for (const f of parsed.files) {
@@ -275,7 +283,8 @@ export function validateCoverage(doc) {
     for (const t of doc.tests)
       if (
         !keysAre(t, ['testFile', 'exitCode', 'symbols']) ||
-        classifyPath(t.testFile ?? '', '/').reason !== 'test-file' ||
+        !['test-file', undefined].includes(classifyPath(t.testFile ?? '', '/').reason) ||
+        !classifyPath(t.testFile ?? '', '/').file ||
         !(t.exitCode === null || Number.isSafeInteger(t.exitCode)) ||
         !Array.isArray(t.symbols) ||
         !t.symbols.every((s) => SYMBOL.test(s)) ||
@@ -295,6 +304,7 @@ export function validateCoverage(doc) {
         !f.unexecuted.every((s) => SYMBOL.test(s) && s.startsWith(`${f.file}#`))
       )
         p.push('file');
+  if (Array.isArray(doc.tests) && Array.isArray(doc.files) && doc.files.some((f) => doc.tests.some((t) => t?.testFile === f?.file))) p.push('test-file-measured');
   if (!Array.isArray(doc.exclusions) || !doc.exclusions.every((e) => keysAre(e, ['file', 'reason']) && EXCLUSION_REASONS.includes(e.reason) && typeof e.file === 'string')) p.push('exclusions');
   if (!Array.isArray(doc.problems) || !doc.problems.every((x) => PROBLEMS.includes(x)) || canonical(doc.problems) !== canonical([...new Set(doc.problems)].sort())) p.push('problems');
   // Every symbol a test executed belongs to a measured file and is not listed as unexecuted.

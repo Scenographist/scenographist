@@ -13,7 +13,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(here, '../..');
 const SHA = '9'.repeat(40);
 const TARGET = 'scripts/intelligence/fixtures/mutation/sample.mjs';
-const TESTS = ['scripts/intelligence/fixtures/mutation/sample.test.mjs'];
+const TESTS = ['scripts/intelligence/fixtures/mutation/sample.suite.mjs'];
 const source = readFileSync(join(ROOT, TARGET), 'utf8');
 
 test('sites skip comments, strings, template text, regexes and property names', () => {
@@ -75,7 +75,7 @@ test('a budget excludes the later mutants by position, still counted in the deno
 });
 
 test('a failing baseline mutates nothing', () => {
-  const doc = mutate({ root: ROOT, target: TARGET, testFiles: ['scripts/intelligence/fixtures/mutation/missing.test.mjs'], repository: 'Scenographist/scenographist', sha: SHA });
+  const doc = mutate({ root: ROOT, target: TARGET, testFiles: ['scripts/intelligence/fixtures/mutation/missing.suite.mjs'], repository: 'Scenographist/scenographist', sha: SHA });
   assert.equal(doc.baseline, 'failed');
   assert.equal(doc.counts, null);
   assert.deepEqual(doc.mutants, []);
