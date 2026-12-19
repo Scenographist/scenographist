@@ -178,6 +178,7 @@ test('the production reader fails closed on what it cannot read', () => {
     // Quoted, escaped or dotted spellings of a tracked key inside an inline table (regression: blanked or missed).
     'd1_databases = [ { binding = "X", "database_name" = "x" } ]',
     'd1_databases = [ { "database\\u005fname" = "x" } ]',
+    'd1_databases = [ { "database\\x5fname" = "x" } ]',
     'd1_databases = [ { x.database_name = "x" } ]',
     "r2_buckets = [ { 'bucket_name' = 'x' } ]",
     'staging = { "name" = "x" }',

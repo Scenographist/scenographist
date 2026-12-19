@@ -163,9 +163,9 @@ const TOML_ESCAPES = { b: '\b', t: '\t', n: '\n', f: '\f', r: '\r', e: '\x1b', '
 /** The text a one-line TOML string stands for, escapes read; an escape TOML does not define is refused (`code`). */
 function decodeTomlQuoted(literal, where, code) {
   if (literal.startsWith("'")) return literal.slice(1, -1);
-  return literal.slice(1, -1).replace(/\\(u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|[\s\S])/g, (escape, body) => {
+  return literal.slice(1, -1).replace(/\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|[\s\S])/g, (escape, body) => {
     if (body.length === 1) {
-      if (!(body in TOML_ESCAPES)) throw new ResourcePlanError(code, `${where}: the escape ${escape} is not TOML`);
+      if (!(body in TOML_ESCAPES)) throw new ResourcePlanError(code, `${where}: the escape ${escape} is not one wrangler's TOML parser reads`);
       return TOML_ESCAPES[body];
     }
     const point = Number.parseInt(body.slice(1), 16);
