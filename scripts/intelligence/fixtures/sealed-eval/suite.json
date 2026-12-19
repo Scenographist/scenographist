@@ -1,0 +1,23 @@
+{
+  "schema": "sceno.intelligence.sealed-eval/v1",
+  "kind": "suite",
+  "id": "playback-paths-1",
+  "startSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+  "tasks": [
+    {
+      "id": "t1",
+      "prompt": "Which shared module defines the integer tick rate used by playback? Answer with its repository path only.",
+      "oracle": "exact"
+    },
+    {
+      "id": "t2",
+      "prompt": "Which two shared modules define the playback score schema and the playback engine? Give one repository path per line.",
+      "oracle": "set"
+    },
+    {
+      "id": "t3",
+      "prompt": "How many playback ticks are in one second? Answer with digits only.",
+      "oracle": "exact"
+    }
+  ]
+}
