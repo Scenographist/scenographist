@@ -479,6 +479,26 @@ function tomlStringArray(text, where) {
   return items.map((item) => tomlString(item, where));
 }
 
+const TOML_ESCAPES = { b: '\b', t: '\t', n: '\n', f: '\f', r: '\r', e: '\x1b', '"': '"', '\\': '\\' };
+
+/**
+ * The text a one-line TOML string stands for: a literal '...' as written, a basic "..." with its
+ * escapes read (\\uXXXX, \\UXXXXXXXX and the single-letter ones), so `"migr\\u0061tions"` reads as
+ * migrations. An escape TOML does not define, or a code point that is not a scalar value, stops the run.
+ */
+export function decodeTomlQuoted(literal) {
+  if (literal.startsWith("'")) return literal.slice(1, -1);
+  return literal.slice(1, -1).replace(/\\(u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|[\s\S])/g, (escape, body) => {
+    if (body.length === 1) {
+      if (!(body in TOML_ESCAPES)) throw new InventoryError('WRANGLER_UNREADABLE', `${WRANGLER}: the escape ${escape} is not TOML`);
+      return TOML_ESCAPES[body];
+    }
+    const code = Number.parseInt(body.slice(1), 16);
+    if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) throw new InventoryError('WRANGLER_UNREADABLE', `${WRANGLER}: the escape ${escape} is not a Unicode scalar value`);
+    return String.fromCodePoint(code);
+  });
+}
+
 /**
  * True when a value written inline (an inline table or list) sets `migrations` or
  * `d1_databases` at any depth, as in `env = { staging = { migrations = [ ... ] } }`.
@@ -486,7 +506,7 @@ function tomlStringArray(text, where) {
  */
 function declaresInline(value) {
   const unquoted = value.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, (literal) => {
-    const inner = literal.slice(1, -1);
+    const inner = decodeTomlQuoted(literal);
     return DECLARING_KEYS.has(inner) ? inner : '""';
   });
   return /(?:^|[{,.\s])(?:migrations|d1_databases)\s*=/.test(unquoted);

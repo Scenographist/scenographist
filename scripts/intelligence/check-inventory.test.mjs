@@ -347,6 +347,14 @@ test('inputs: readClaims, readSettings and readWrangler name what is wrong', () 
     'env = { staging.migrations = [] }\n',
     'env = {\n  staging = {\n    migrations = [ { tag = "s1" } ]\n  }\n}\n',
     '[env]\nstaging = { name = "s", d1_databases = [] }\n',
+    // Escaped spellings of the same keys (regression: \u escapes in a quoted key were blanked, not read).
+    'env = { staging = { "migr\\u0061tions" = [ { tag = "v9", new_classes = ["X"] } ] } }\n',
+    '[env]\nstaging = { "d1_databas\\u0065s" = [ { binding = "DB", migrations_dir = "other" } ] }\n',
+    'env = { staging = { "migr\\U00000061tions" = [] } }\n',
+    'env = { staging = { staging."d1\\u005fdatabases" = [] } }\n',
+    // An escape TOML does not define, or a surrogate code point, is refused rather than guessed.
+    'env = { staging = { "migr\\qations" = [] } }\n',
+    'env = { staging = { "\\ud800" = [] } }\n',
     // TOML refuses a key set twice; a migrations_dir must stay inside the tree.
     '[[d1_databases]]\nbinding = "DB"\nmigrations_dir = "a"\nmigrations_dir = "b"\n',
     '[[d1_databases]]\nmigrations_dir = "../outside"\n',
