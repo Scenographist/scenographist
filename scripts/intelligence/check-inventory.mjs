@@ -486,15 +486,15 @@ const TOML_ESCAPES = { b: '\b', t: '\t', n: '\n', f: '\f', r: '\r', e: '\x1b', '
  * escapes read (\\uXXXX, \\UXXXXXXXX and the single-letter ones), so `"migr\\u0061tions"` reads as
  * migrations. An escape TOML does not define, or a code point that is not a scalar value, stops the run.
  */
-export function decodeTomlQuoted(literal) {
+export function decodeTomlQuoted(literal, where = WRANGLER) {
   if (literal.startsWith("'")) return literal.slice(1, -1);
-  return literal.slice(1, -1).replace(/\\(u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|[\s\S])/g, (escape, body) => {
+  return literal.slice(1, -1).replace(/\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|[\s\S])/g, (escape, body) => {
     if (body.length === 1) {
-      if (!(body in TOML_ESCAPES)) throw new InventoryError('WRANGLER_UNREADABLE', `${WRANGLER}: the escape ${escape} is not TOML`);
+      if (!(body in TOML_ESCAPES)) throw new InventoryError('WRANGLER_UNREADABLE', `${where}: the escape ${escape} is not one wrangler's TOML parser reads`);
       return TOML_ESCAPES[body];
     }
     const code = Number.parseInt(body.slice(1), 16);
-    if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) throw new InventoryError('WRANGLER_UNREADABLE', `${WRANGLER}: the escape ${escape} is not a Unicode scalar value`);
+    if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) throw new InventoryError('WRANGLER_UNREADABLE', `${where}: the escape ${escape} is not a Unicode scalar value`);
     return String.fromCodePoint(code);
   });
 }
@@ -504,9 +504,9 @@ export function decodeTomlQuoted(literal) {
  * `d1_databases` at any depth, as in `env = { staging = { migrations = [ ... ] } }`.
  * Quoted keys count; any other string is blanked first, so `name = "migrations = x"` does not.
  */
-function declaresInline(value) {
+function declaresInline(value, where) {
   const unquoted = value.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, (literal) => {
-    const inner = decodeTomlQuoted(literal);
+    const inner = decodeTomlQuoted(literal, where);
     return DECLARING_KEYS.has(inner) ? inner : '""';
   });
   return /(?:^|[{,.\s])(?:migrations|d1_databases)\s*=/.test(unquoted);
@@ -593,7 +593,7 @@ export function readWrangler(source) {
       throw new InventoryError('WRANGLER_UNREADABLE', `${where}: ${key} written as \`${key} = ...\` is not read (only [[${table ? `${table}.` : ''}${key}]] tables are)`);
     // The same keys nested in an inline table, such as `env = { staging = { migrations = [...] } }` in the root
     // or `staging = { d1_databases = [...] }` under [env], are what wrangler reads as env.staging. Refused too.
-    if (current === null && declaresInline(value))
+    if (current === null && declaresInline(value, where))
       throw new InventoryError('WRANGLER_UNREADABLE', `${where}: ${key} is an inline value that sets migrations or d1_databases; only [[...migrations]] and [[...d1_databases]] tables are read`);
     if (current?.kind === 'durable') {
       if (key === 'tag') current.entry.tag = tomlString(value.trim(), where);

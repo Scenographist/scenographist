@@ -351,6 +351,7 @@ test('inputs: readClaims, readSettings and readWrangler name what is wrong', () 
     'env = { staging = { "migr\\u0061tions" = [ { tag = "v9", new_classes = ["X"] } ] } }\n',
     '[env]\nstaging = { "d1_databas\\u0065s" = [ { binding = "DB", migrations_dir = "other" } ] }\n',
     'env = { staging = { "migr\\U00000061tions" = [] } }\n',
+    'env = { staging = { "migr\\x61tions" = [] } }\n',
     'env = { staging = { staging."d1\\u005fdatabases" = [] } }\n',
     // An escape TOML does not define, or a surrogate code point, is refused rather than guessed.
     'env = { staging = { "migr\\qations" = [] } }\n',
@@ -363,6 +364,8 @@ test('inputs: readClaims, readSettings and readWrangler name what is wrong', () 
     'name = "a"\nname = "b"\n',
   ]) assert.equal(code(() => readWrangler(source)), 'WRANGLER_UNREADABLE', source);
   // The key names inside a string, or an inline table without them, are not refused.
+  // A \\xHH escape, which wrangler's smol-toml reads, is not refused in an ordinary value.
+  assert.deepEqual(readWrangler('[vars]\nSEPARATOR = "\\x1f"\nA = { b = "\\x41" }\n'), { directories: [], durableObjects: [] });
   assert.deepEqual(readWrangler('name = "migrations = x"\n[vars]\nA = { b = "d1_databases" }\nenv_note = { migrations_note = 1 }\n'), { directories: [], durableObjects: [] });
   // A key may repeat in different tables, including two elements of one [[...]] list.
   assert.equal(readWrangler('[[migrations]]\ntag = "a"\n[[migrations]]\ntag = "b"\n').durableObjects.length, 2);
