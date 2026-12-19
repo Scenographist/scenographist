@@ -108,6 +108,8 @@ jobs:
       - run: node --test scripts/device/collector.test.mjs
       - run: node --import tsx --test scripts/device/release-gate.test.ts
       - run: node --test scripts/study/score.test.mjs
+      # Offline repository graph and invalidation fixtures (SCENO-INT-23, #603).
+      - run: npm run test:intelligence
       - run: npm run check
       - run: npm test
       - run: node --import tsx --test scripts/security-smoke.test.mjs

@@ -123,7 +123,7 @@ The e2e spec changed in the same merge is outside the roots (see limitations).
 - **Python imports resolve relative to the importing file's directory**, which is how `gpu/sam3d` runs. Other layouts may show as packages.
 - **The digest binds content, not authority.** Anyone can recompute it, so provenance and admission belong to SCENO-INT-03 (#583) and SCENO-INT-35 (#615). This contract will align with #583's schema conventions once they land.
 - **Results depend on the TypeScript and Python versions**, which are recorded in `generator`. A different version invalidates everything.
-- **Not wired into CI.** `ci.yml` is owned by S01 (#581). Adding `npm run test:intelligence` to the `validate` job is proposed there.
+- **CI runs only the fixture tests.** One `validate` step runs `npm run test:intelligence`. The repository's test-discovery gate requires every test file to be run by a workflow. CI doesn't index the baseline or publish graphs.
 
 ## Rollback
 
@@ -131,6 +131,7 @@ The change only adds:
 - `scripts/intelligence/repo-graph.ts` and its test;
 - `tsconfig.intelligence.json`;
 - two `package.json` scripts;
+- one `validate` step in `ci.yml`;
 - this page.
 
 Nothing in production, CI or the application imports them. To roll back, revert the commit. No data, state or deployment is involved.
