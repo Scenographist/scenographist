@@ -189,3 +189,10 @@ test('CLI: receipt and verify exit 0 when verified, 1 when not, 2 when nothing u
   assert.equal(cli(['verify', join(dir, 'r1.json'), '--sha', SHA, '--run', '555']).status, 2);
   assert.equal(cli(['unknown']).status, 2);
 });
+
+test('validateReceipt runs the shared closed schema (#583) before its own checks', () => {
+  const errors = validateReceipt({ schema: 'sceno.intelligence.browser-receipt/v1', extra: 1 });
+  assert.ok(errors.includes('UNKNOWN_FIELD at /'), errors.join('; '));
+  assert.ok(errors.includes('MISSING_FIELD at /'), errors.join('; '));
+  assert.ok(validateReceipt('{}').includes('WRONG_TYPE at /'));
+});

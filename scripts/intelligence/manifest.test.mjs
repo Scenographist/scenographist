@@ -163,3 +163,14 @@ test('CLI: build prints the digest; verify exits 0 verified, 1 not verified, 2 u
   assert.equal(cli(['build', dir, '--name', 'x', '--sha', t.testedSha], { PATH: process.env.PATH, GITHUB_REPOSITORY: t.repository }).status, 2);
   assert.equal(cli(['nope']).status, 2);
 });
+
+test('validateManifest runs the shared closed schema (#583); digests are the shared ones', async () => {
+  const m = stored();
+  assert.deepEqual(validateManifest(m), []);
+  const errors = validateManifest({ ...m, extra: 1 });
+  assert.ok(errors.includes('UNKNOWN_FIELD at /'), errors.join('; '));
+  const shared = await import('./schemas.mjs');
+  assert.equal(manifestDigest(m), shared.manifestDigest(m));
+  assert.equal(manifestDigest(m), trusted().digest);
+  assert.equal(canonical, shared.canonicalJson);
+});

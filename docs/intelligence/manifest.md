@@ -17,8 +17,13 @@ Offline only: no upload, no API call, no token. Producing manifests in CI and
 passing the digest between jobs is SCENO-INT-08 (#588). Reading a digest
 back from GitHub in a pull collector is SCENO-INT-15 (#595).
 
-The schema is provisional until SCENO-INT-03 (#583). Until then,
-`validateManifest()` is the closed check.
+The closed schema is `schemas/intelligence/manifest.v1.schema.json` (SCENO-INT-03,
+#583). `validateManifest()` runs the shared validator (`validate('manifest', doc)` in
+`scripts/intelligence/schemas.mjs`) first, reporting its errors as
+`CODE at /json/pointer`, then this module's own consistency checks. A writer
+refuses to write a document either one rejects.
+`canonical()` and `manifestDigest()` are the shared `canonicalJson()` and
+`manifestDigest()` from `schemas.mjs`.
 
 ## Where the trusted digest comes from
 
@@ -121,7 +126,6 @@ Negative cases:
 
 ## Limitations
 
-- The schema is provisional until #583.
 - The manifest proves which bytes a job handed over. It does not prove that the
   job computed them honestly. A step in the producing job can still write
   anything; job separation and authority are SCENO-INT-02 (#582).
