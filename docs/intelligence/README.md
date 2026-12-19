@@ -1,0 +1,99 @@
+# Local AI Engineering Intelligence
+
+Evidence about the repository, produced by scripts in the repository. This is
+the index for the SCENO-INT issues and the conventions they share.
+
+It adds evidence. It does not replace production CI: `scripts/ci/gate.mjs`, the
+gate table, the job names and the existing tests are unchanged.
+
+## Index
+
+| Issue | What | Code | Schema | Document |
+|---|---|---|---|---|
+| #581 SCENO-INT-01 | Inventory of checks, gate table, test coverage, migrations and claims at one revision | `scripts/intelligence/check-inventory.mjs` | `schemas/intelligence/check-inventory.schema.json` | [check-inventory.md](check-inventory.md) |
+
+Shared modules, used by later issues:
+
+| Module | What |
+|---|---|
+| `scripts/intelligence/json-schema.mjs` | JSON Schema validator for a closed subset. Refuses a schema it cannot fully enforce. |
+| `scripts/intelligence/yaml-subset.mjs` | Reader for the YAML subset the workflow files use. Stops by name on anything else. |
+
+## Conventions
+
+**Paths.**
+
+- Code: `scripts/intelligence/<name>.mjs`.
+- Tests: `scripts/intelligence/<name>.test.mjs`, exactly one directory level.
+  CI runs `node --test scripts/intelligence/*.test.mjs`; a test file in a
+  subdirectory is not matched, and `scripts/ci/test-discovery.test.mjs` then
+  fails because no workflow runs it.
+- Fixtures: `scripts/intelligence/fixtures/<issue>/`, for example `int-01`.
+- Schemas: `schemas/intelligence/<name>.schema.json`.
+- Documents and committed evidence: `docs/intelligence/`.
+
+**No npm packages.** The `workflow-lint` job runs these tests without `npm ci`.
+Everything under `scripts/intelligence/` imports `node:` built-ins and files of
+this repository only. Plain ESM `.mjs` with JSDoc, `node:test` and
+`node:assert/strict`, in the style of `scripts/ci/*.mjs`.
+
+**Schema ids and versions.** A schema's `$id` is
+`https://scenographist.invalid/intelligence/<name>-v<major>`. The `.invalid`
+host is reserved and resolves nowhere; the id is a name, not an address. A
+document carries its schema's id and an integer version
+(`"schema": { "id": "...", "version": 1 }`). A change that makes an older
+document invalid, or changes what a field means, takes a new major: a new `$id`
+and a new version, with the old schema file kept while documents of it exist.
+
+**Closed schemas.** Every object schema sets `additionalProperties: false`.
+`json-schema.mjs` enforces this and fails closed:
+
+| Error code | When |
+|---|---|
+| `UNSUPPORTED_KEYWORD` | The schema uses a keyword the validator does not implement. |
+| `OPEN_OBJECT` | An object schema lacks `additionalProperties: false`. |
+| `UNCONSTRAINED_SCHEMA` | A schema has none of `type`, `const`, `enum`, `$ref`, `oneOf`, `anyOf`, or is a boolean. |
+| `BAD_SCHEMA` | A keyword has a value of the wrong shape. |
+| `UNSUPPORTED_REF`, `UNRESOLVED_REF` | A `$ref` is not `#` or `#/$defs/<name>`, or names nothing. |
+| `SCHEMA_VIOLATION` | A value does not match (from `assertValid`). |
+
+Implemented keywords: `type` (a name or a list, with `integer` and `null`),
+`const`, `enum`, `properties`, `required`, `additionalProperties: false`,
+`items`, `prefixItems`, `minItems`, `maxItems`, `uniqueItems`, `pattern`,
+`minLength`, `maxLength`, `minimum`, `maximum`, `oneOf`, `anyOf`, `$ref`,
+`$defs`. Annotations: `$schema`, `$id`, `$comment`, `title`, `description`. To
+use another keyword, implement it in `json-schema.mjs` with tests first.
+`format` is not implemented: use `pattern`.
+
+**Deterministic output.** No clock and no randomness. A revision and any
+timestamp are inputs. JSON output has sorted keys, two-space indent and one
+trailing newline (`canonicalJson` in `json-schema.mjs`). Arrays are sorted
+unless their order carries meaning, and the schema says so where it does.
+
+**The "unknown" rule.** Anything that cannot be read from the repository tree
+is recorded as the literal status `"unknown"` with a reason. This covers GitHub
+rulesets, branch protection, required checks, organisation settings and
+billing. It is never guessed and never inferred from a document that describes
+it. A value an owner supplies is recorded as owner-supplied with its
+provenance, and is not presented as verified.
+
+**Fail closed.** An input a script cannot fully read stops the run with a
+named error code. It does not produce output with a part missing.
+
+**No secrets, no network.** Fixtures are synthetic. No tokens, customer data,
+account ids, private host names or raw CI logs. Tests make no network request.
+Nothing here deploys, provisions, buys or downloads anything.
+
+## Running the tests
+
+```
+node --test scripts/intelligence/*.test.mjs
+```
+
+No install is needed. The same command runs in the `workflow-lint` job of
+`.github/workflows/ci.yml`, after `node --test scripts/ci/*.test.mjs`.
+
+## Rollback
+
+Revert the pull request. Nothing outside the repository changes: no setting,
+no deployment, no stored data.

@@ -1,0 +1,1 @@
+CREATE TABLE fixture_a (id TEXT PRIMARY KEY);

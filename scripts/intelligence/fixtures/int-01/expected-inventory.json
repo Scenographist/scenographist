@@ -1,0 +1,717 @@
+{
+  "actions": [
+    {
+      "action": "./.github/actions/preview",
+      "kind": "local",
+      "pin": "local",
+      "ref": null,
+      "references": 1,
+      "tag": null,
+      "uses": "./.github/actions/preview",
+      "workflows": [
+        ".github/workflows/docs-preview.yml"
+      ]
+    },
+    {
+      "action": "actions/checkout",
+      "kind": "repository",
+      "pin": "sha",
+      "ref": "0123456789abcdef0123456789abcdef01234567",
+      "references": 7,
+      "tag": "v1.2.3",
+      "uses": "actions/checkout@0123456789abcdef0123456789abcdef01234567",
+      "workflows": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/design-acceptance.yml",
+        ".github/workflows/docs-preview.yml",
+        ".github/workflows/experience-geometry.yml"
+      ]
+    },
+    {
+      "action": "actions/setup-node",
+      "kind": "repository",
+      "pin": "sha",
+      "ref": "89abcdef0123456789abcdef0123456789abcdef",
+      "references": 1,
+      "tag": "v2.0.0",
+      "uses": "actions/setup-node@89abcdef0123456789abcdef0123456789abcdef",
+      "workflows": [
+        ".github/workflows/ci.yml"
+      ]
+    },
+    {
+      "action": "docker://example.invalid/tool",
+      "kind": "docker",
+      "pin": "digest",
+      "ref": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+      "references": 1,
+      "tag": null,
+      "uses": "docker://example.invalid/tool@sha256:0000000000000000000000000000000000000000000000000000000000000001",
+      "workflows": [
+        ".github/workflows/docs-preview.yml"
+      ]
+    }
+  ],
+  "claims": {
+    "items": [
+      {
+        "baseSha": "1111111111111111111111111111111111111111",
+        "branch": "sa/first",
+        "issue": 901,
+        "scope": "Synthetic claim one",
+        "session": "Session A"
+      },
+      {
+        "baseSha": "1111111111111111111111111111111111111111",
+        "branch": "sb/second",
+        "issue": 902,
+        "scope": "Synthetic claim two",
+        "session": "Session B"
+      }
+    ],
+    "reason": null,
+    "sha256": "8e1e1f3f312eb15a3523f621590059d2ddd4829fdac962ef5ab1f66653620b02",
+    "source": "input-file"
+  },
+  "findings": [],
+  "gate": {
+    "inputDigest": "414c1a89c533ad969fefc23ad321969d78968f178251e89ca7e982a7ce6abdc4",
+    "job": "ci-gate",
+    "jobPresent": true,
+    "jobsNotInTable": [],
+    "needs": [
+      "changes",
+      "lint",
+      "unit"
+    ],
+    "needsNotInTable": [],
+    "table": {
+      "always": [
+        "changes",
+        "lint"
+      ],
+      "path": "scripts/ci/gate.mjs",
+      "routed": [
+        "unit"
+      ],
+      "sha256": "df3067b06b8a8caf68c79510757494e0566f7fec5e8ca759a4082e8b6733c505",
+      "source": "import"
+    },
+    "tableJobsNotNeeded": [],
+    "tableJobsWithoutJob": [],
+    "workflow": ".github/workflows/ci.yml",
+    "workflowPresent": true
+  },
+  "generatedAt": "2026-12-19T00:00:00Z",
+  "migrations": {
+    "d1": {
+      "count": 2,
+      "directories": [
+        "migrations"
+      ],
+      "files": [
+        {
+          "bytes": 46,
+          "name": "0001_initial.sql",
+          "path": "migrations/0001_initial.sql",
+          "sha256": "34a0452a644271de34d311c4ed2b4645216cb361f02eff4fd5ef3efe365359b6"
+        },
+        {
+          "bytes": 44,
+          "name": "0002_note.sql",
+          "path": "migrations/0002_note.sql",
+          "sha256": "f9cd23775eac260046d2b63499a9a9183057c940de349d1383bcd8d073f66cdc"
+        }
+      ]
+    },
+    "durableObjects": [
+      {
+        "classes": [
+          {
+            "kind": "new_sqlite_classes",
+            "names": [
+              "Alpha"
+            ]
+          }
+        ],
+        "environment": "default",
+        "order": 1,
+        "tag": "v1"
+      },
+      {
+        "classes": [
+          {
+            "kind": "deleted_classes",
+            "names": [
+              "Alpha"
+            ]
+          },
+          {
+            "kind": "new_sqlite_classes",
+            "names": [
+              "Beta",
+              "Gamma"
+            ]
+          }
+        ],
+        "environment": "default",
+        "order": 2,
+        "tag": "v2"
+      },
+      {
+        "classes": [
+          {
+            "kind": "new_classes",
+            "names": [
+              "Alpha"
+            ]
+          }
+        ],
+        "environment": "preview",
+        "order": 1,
+        "tag": "p1"
+      }
+    ],
+    "inputDigest": "1e7656a1d75ad09d3b115b0cdb09f85ef8c0b013077a27f481bc9b30bcf8f04a",
+    "wrangler": {
+      "path": "wrangler.toml",
+      "present": true,
+      "sha256": "e3edd173f79c46ea8a9ae1cf6797a76da550f6bb9b9a89f3b4bc3c33e3c1eb56"
+    }
+  },
+  "requiredChecks": {
+    "candidates": [
+      {
+        "check": "ci-gate",
+        "enforcement": {
+          "reason": "Rulesets, branch protection and required checks are repository settings. They are not in the repository tree and no --settings export was given.",
+          "status": "unknown"
+        },
+        "jobs": [
+          {
+            "events": [
+              "pull_request",
+              "push"
+            ],
+            "job": "ci-gate",
+            "matrix": false,
+            "reportedName": "ci-gate",
+            "workflow": ".github/workflows/ci.yml",
+            "workflowPathFiltered": false
+          }
+        ],
+        "present": true,
+        "proposedBy": 457
+      },
+      {
+        "check": "design-coverage",
+        "enforcement": {
+          "reason": "Rulesets, branch protection and required checks are repository settings. They are not in the repository tree and no --settings export was given.",
+          "status": "unknown"
+        },
+        "jobs": [
+          {
+            "events": [
+              "pull_request",
+              "push"
+            ],
+            "job": "design-coverage",
+            "matrix": false,
+            "reportedName": "design-coverage",
+            "workflow": ".github/workflows/design-acceptance.yml",
+            "workflowPathFiltered": false
+          }
+        ],
+        "present": true,
+        "proposedBy": 457
+      },
+      {
+        "check": "experience-geometry",
+        "enforcement": {
+          "reason": "Rulesets, branch protection and required checks are repository settings. They are not in the repository tree and no --settings export was given.",
+          "status": "unknown"
+        },
+        "jobs": [
+          {
+            "events": [
+              "pull_request",
+              "push"
+            ],
+            "job": "experience-geometry",
+            "matrix": false,
+            "reportedName": "experience-geometry",
+            "workflow": ".github/workflows/experience-geometry.yml",
+            "workflowPathFiltered": false
+          }
+        ],
+        "present": true,
+        "proposedBy": 457
+      }
+    ],
+    "inputDigest": "63f2e8af47ce1f20d72fd2368505e4cfa8ed3d768d443de576005efa15d25eda",
+    "settings": {
+      "reason": "Rulesets, branch protection and required checks are repository settings. They are not in the repository tree and no --settings export was given.",
+      "status": "unknown"
+    }
+  },
+  "revision": {
+    "binding": "asserted",
+    "sha": "1111111111111111111111111111111111111111"
+  },
+  "schema": {
+    "id": "https://scenographist.invalid/intelligence/check-inventory-v1",
+    "version": 1
+  },
+  "tests": {
+    "files": [
+      {
+        "declaredGap": true,
+        "path": "native/gap.test.ts",
+        "runByCi": false
+      },
+      {
+        "declaredGap": false,
+        "path": "src/a/widget.test.ts",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "tools/shell/from-shell.test.mjs",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "tools/test_summary.py",
+        "runByCi": true
+      },
+      {
+        "declaredGap": false,
+        "path": "tools/unit.test.mjs",
+        "runByCi": true
+      }
+    ],
+    "gap": {
+      "declared": [
+        "native/gap.test.ts"
+      ],
+      "path": "scripts/ci/test-discovery.mjs",
+      "source": "import"
+    },
+    "inputDigest": "ec985897d3f90e5d96ba52c5e10e4734232de6277df9554e27be77997d33fa64",
+    "notRun": [
+      "native/gap.test.ts"
+    ],
+    "run": 4,
+    "staleGap": [],
+    "total": 5,
+    "undeclaredNotRun": []
+  },
+  "workflows": [
+    {
+      "jobs": [
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@0123456789abcdef0123456789abcdef01234567"
+            }
+          ],
+          "id": "changes",
+          "if": null,
+          "matrix": false,
+          "name": null,
+          "needs": [],
+          "otherKeys": [
+            "outputs"
+          ],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": false,
+            "gateClass": "always",
+            "routed": false,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 1,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 2,
+          "timeoutMinutes": 5
+        },
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@0123456789abcdef0123456789abcdef01234567"
+            }
+          ],
+          "id": "ci-gate",
+          "if": "always()",
+          "matrix": false,
+          "name": null,
+          "needs": [
+            "changes",
+            "lint",
+            "unit"
+          ],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": true,
+            "gateClass": "gate",
+            "routed": false,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 1,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 2,
+          "timeoutMinutes": 5
+        },
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@0123456789abcdef0123456789abcdef01234567"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/setup-node@89abcdef0123456789abcdef0123456789abcdef"
+            }
+          ],
+          "id": "lint",
+          "if": null,
+          "matrix": false,
+          "name": null,
+          "needs": [],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": false,
+            "gateClass": "always",
+            "routed": false,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 2,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 4,
+          "timeoutMinutes": 10
+        },
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@0123456789abcdef0123456789abcdef01234567"
+            }
+          ],
+          "id": "unit",
+          "if": "needs.changes.outputs.full == 'true'",
+          "matrix": true,
+          "name": "Unit tests",
+          "needs": [
+            "changes"
+          ],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": true,
+            "gateClass": "routed",
+            "routed": true,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 2,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 3,
+          "timeoutMinutes": 15
+        }
+      ],
+      "name": "CI",
+      "otherKeys": [
+        "concurrency"
+      ],
+      "path": ".github/workflows/ci.yml",
+      "pathFiltered": false,
+      "permissions": [
+        "contents:read"
+      ],
+      "sha256": "a8db29696ea4f9f5f16a49b3d18479d245470c434c4198faa1ef06a71b893533",
+      "triggers": [
+        {
+          "branches": [],
+          "branchesIgnore": [],
+          "cron": [],
+          "event": "pull_request",
+          "otherKeys": [],
+          "paths": [],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        },
+        {
+          "branches": [
+            "main"
+          ],
+          "branchesIgnore": [],
+          "cron": [],
+          "event": "push",
+          "otherKeys": [],
+          "paths": [],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        }
+      ]
+    },
+    {
+      "jobs": [
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@0123456789abcdef0123456789abcdef01234567"
+            }
+          ],
+          "id": "design-coverage",
+          "if": null,
+          "matrix": false,
+          "name": null,
+          "needs": [],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": false,
+            "gateClass": "not-applicable",
+            "routed": false,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 1,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 2,
+          "timeoutMinutes": 5
+        }
+      ],
+      "name": "Design acceptance contract",
+      "otherKeys": [],
+      "path": ".github/workflows/design-acceptance.yml",
+      "pathFiltered": false,
+      "permissions": [
+        "contents:read"
+      ],
+      "sha256": "495ffb1955ccbd24190784b6906e7de9c5728f095327be5dc693fa73da58f11b",
+      "triggers": [
+        {
+          "branches": [],
+          "branchesIgnore": [],
+          "cron": [],
+          "event": "pull_request",
+          "otherKeys": [],
+          "paths": [],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        },
+        {
+          "branches": [
+            "main"
+          ],
+          "branchesIgnore": [],
+          "cron": [],
+          "event": "push",
+          "otherKeys": [],
+          "paths": [],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        }
+      ]
+    },
+    {
+      "jobs": [
+        {
+          "actions": [
+            {
+              "pin": "local",
+              "references": 1,
+              "uses": "./.github/actions/preview"
+            },
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@0123456789abcdef0123456789abcdef01234567"
+            },
+            {
+              "pin": "digest",
+              "references": 1,
+              "uses": "docker://example.invalid/tool@sha256:0000000000000000000000000000000000000000000000000000000000000001"
+            }
+          ],
+          "id": "preview",
+          "if": null,
+          "matrix": false,
+          "name": "Preview docs",
+          "needs": [],
+          "otherKeys": [],
+          "permissions": [
+            "contents:read",
+            "pull-requests:write"
+          ],
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": false,
+            "gateClass": "not-applicable",
+            "routed": false,
+            "workflowPathFiltered": true
+          },
+          "runSteps": 0,
+          "runsOn": [
+            "ubuntu-24.04"
+          ],
+          "steps": 3,
+          "timeoutMinutes": "${{ fromJSON(vars.DOCS_TIMEOUT || '5') }}"
+        }
+      ],
+      "name": "Docs preview",
+      "otherKeys": [],
+      "path": ".github/workflows/docs-preview.yml",
+      "pathFiltered": true,
+      "permissions": [
+        "contents:read"
+      ],
+      "sha256": "9596c9372d389f047e59491a865668693f33f18715b79d2fb7f2b50c3651b0b9",
+      "triggers": [
+        {
+          "branches": [],
+          "branchesIgnore": [],
+          "cron": [],
+          "event": "pull_request",
+          "otherKeys": [],
+          "paths": [
+            "docs/**",
+            "!docs/private/**"
+          ],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        },
+        {
+          "branches": [],
+          "branchesIgnore": [],
+          "cron": [
+            "15 3 * * 1"
+          ],
+          "event": "schedule",
+          "otherKeys": [],
+          "paths": [],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        },
+        {
+          "branches": [],
+          "branchesIgnore": [],
+          "cron": [],
+          "event": "workflow_dispatch",
+          "otherKeys": [
+            "inputs"
+          ],
+          "paths": [],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        }
+      ]
+    },
+    {
+      "jobs": [
+        {
+          "actions": [
+            {
+              "pin": "sha",
+              "references": 1,
+              "uses": "actions/checkout@0123456789abcdef0123456789abcdef01234567"
+            }
+          ],
+          "id": "experience-geometry",
+          "if": null,
+          "matrix": false,
+          "name": null,
+          "needs": [],
+          "otherKeys": [],
+          "permissions": null,
+          "reusableWorkflow": null,
+          "routing": {
+            "conditional": false,
+            "gateClass": "not-applicable",
+            "routed": false,
+            "workflowPathFiltered": false
+          },
+          "runSteps": 1,
+          "runsOn": [
+            "ubuntu-latest"
+          ],
+          "steps": 2,
+          "timeoutMinutes": 5
+        }
+      ],
+      "name": "Experience geometry",
+      "otherKeys": [],
+      "path": ".github/workflows/experience-geometry.yml",
+      "pathFiltered": false,
+      "permissions": [
+        "*:read-all"
+      ],
+      "sha256": "ea2dc0574586e15bbfc2c1bc9766a8f43f4907eaa95d355cd5e48f7211941ef6",
+      "triggers": [
+        {
+          "branches": [],
+          "branchesIgnore": [],
+          "cron": [],
+          "event": "pull_request",
+          "otherKeys": [],
+          "paths": [],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        },
+        {
+          "branches": [],
+          "branchesIgnore": [],
+          "cron": [],
+          "event": "push",
+          "otherKeys": [],
+          "paths": [],
+          "pathsIgnore": [],
+          "tags": [],
+          "tagsIgnore": [],
+          "types": []
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "claims": [
+    { "issue": 581, "session": "Session 01", "baseSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce", "branch": "s01/int-01-check-inventory", "scope": "SCENO-INT-01 Inventory pinned checks and rulesets" },
+    { "issue": 582, "session": "Session 01", "baseSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce", "branch": "s01/int-02-threat-authority", "scope": "SCENO-INT-02 Threat model and authority matrix" },
+    { "issue": 583, "session": "Session 01", "baseSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce", "branch": "s01/int-03-closed-schemas", "scope": "SCENO-INT-03 Closed schemas and semantic fixtures" },
+    { "issue": 598, "session": "Session 01", "baseSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce", "branch": "s01/int-18-resource-plan", "scope": "SCENO-INT-18 Private resource plan and cost review" }
+  ]
+}

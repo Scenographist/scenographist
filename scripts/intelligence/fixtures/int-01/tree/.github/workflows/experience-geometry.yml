@@ -1,0 +1,14 @@
+name: Experience geometry
+on: [pull_request, push]
+permissions: read-all
+jobs:
+  experience-geometry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567 # v1.2.3
+        with:
+          persist-credentials: false
+      - run: >-
+          echo geometry
+          checked
