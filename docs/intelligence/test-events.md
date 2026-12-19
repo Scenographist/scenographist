@@ -149,6 +149,10 @@ Negative cases:
 - The schema is provisional until #583.
 - IDs follow names: a rename looks like one test removed and another added.
 - Tests with duplicate titles depend on source order.
+- Known ID collision, pinned for `test-events/v2` with #583: a test whose last
+  title is literally `#n` (occurrence 1) hashes the same parts as the n-th
+  occurrence of its parent's title path. The closed check refuses the
+  resulting duplicate ID; the writer does not yet avoid it.
 - A real skip in a file whose setup failed is reported `setup-blocked`.
 - Test titles are not redacted (#587).
 - `testedSha` is whatever the caller passes. In a pull request run, `GITHUB_SHA` is the merge commit that was actually tested, not the head of the branch.
