@@ -204,23 +204,26 @@ function AuthenticatedApp() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {headerActions.rightElement || (
-                <Link href="/projects/new">
-                  <Button
-                    variant="outline"
-                    size="default"
-                    className="gap-2 rounded-md h-11 w-11 md:h-9 md:w-9 lg:w-auto lg:px-3"
-                    // Below lg only the icon shows; the name must not depend on it.
-                    aria-label="New scene"
-                    data-testid="button-new-scene-header"
-                  >
-                    <PenLine className="h-4 w-4 shrink-0" />
-                    <span className="hidden lg:inline text-sm">
-                      New scene
-                    </span>
-                  </Button>
-                </Link>
-              )}
+              {/* The rail no longer carries New scene (#149), so from md up it
+                  stays in the top bar beside a page's own actions. Phones have
+                  room for one: there a page's actions take its place, as
+                  before, and Studio keeps its own New scene. */}
+              {headerActions.rightElement}
+              <Link href="/projects/new" className={headerActions.rightElement ? "hidden md:inline-flex" : undefined}>
+                <Button
+                  variant="outline"
+                  size="default"
+                  className="gap-2 rounded-md h-11 w-11 md:h-9 md:w-9 lg:w-auto lg:px-3"
+                  // Below lg only the icon shows; the name must not depend on it.
+                  aria-label="New scene"
+                  data-testid="button-new-scene-header"
+                >
+                  <PenLine className="h-4 w-4 shrink-0" />
+                  <span className="hidden lg:inline text-sm">
+                    New scene
+                  </span>
+                </Button>
+              </Link>
               <CommandPalette />
               <WorkspaceHelp />
               <MoreMenu />

@@ -69,7 +69,9 @@ export function WorkspaceStatus() {
   return (
     <footer aria-label="Workspace status" className="flex flex-wrap items-center justify-between gap-x-3 border-t bg-card px-4 py-1 text-xs text-muted-foreground shrink-0">
       <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
-        <span role="status" data-testid="connection-status" className="flex min-w-0 items-center gap-1.5">
+        {/* Announced politely when it changes, but not a second role=status
+            on every page: each page's own status stays the one status there. */}
+        <span aria-live="polite" aria-atomic="true" data-testid="connection-status" className="flex min-w-0 items-center gap-1.5">
           {mark}
           {text}
         </span>

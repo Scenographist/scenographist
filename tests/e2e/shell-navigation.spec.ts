@@ -14,6 +14,15 @@ async function scene(page: Page) {
 const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 const chooser = (page: Page) => page.getByRole('button', { name: /Switch workspace$/ });
 const more = (page: Page) => page.getByRole('button', { name: 'More: apps, draw, voice, jobs, account' });
+// Review's share sheet listens for Esc once it has taken focus; on a slow
+// runner the sheet can be visible a moment before, and an earlier Esc is lost.
+async function closeReviewSheet(page: Page) {
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+}
 
 test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at 1440x900', async ({ page, context }) => {
   test.setTimeout(120_000);
@@ -64,9 +73,7 @@ test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at
   await page.keyboard.press('r');
   await expect(page).toHaveURL(new RegExp(`/studio/${s.id}\\?review=1$`));
   // Review opens its share sheet over the same scene; closing it leaves the workspace.
-  await expect(page.getByRole('dialog')).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await closeReviewSheet(page);
   await expect(chooser(page)).toHaveText('Review and installation');
 
   // More: one disclosure; every moved route is reachable from it.
@@ -142,9 +149,7 @@ test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at
 
   // S, the Studio row's key, keeps the scene like the row does.
   await page.goto(`/studio/${s.id}?review=1`);
-  await expect(page.getByRole('dialog')).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await closeReviewSheet(page);
   await page.keyboard.press('s');
   await expect(page).toHaveURL(new RegExp(`/studio/${s.id}$`));
 });
@@ -184,7 +189,7 @@ for (const [width, height] of [[390, 844], [320, 844]] as const) {
     await expect(list.getByTestId('workspace-operations-locked')).toBeVisible();
     await list.getByRole('link', { name: /Review and installation/ }).click();
     await expect(page).toHaveURL(new RegExp(`/studio/${s.id}\\?review=1$`));
-    await page.keyboard.press('Escape');
+    await closeReviewSheet(page);
 
     // Back returns to Scenes; there the chooser names its job and Back is gone.
     await back.click();
