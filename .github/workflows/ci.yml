@@ -121,6 +121,8 @@ jobs:
       - run: node --import tsx --test scripts/security-smoke.test.mjs
       # #415 offline cloud pilot: fixture-only (fake provider, fake clock), no GPU or network.
       - run: node --import tsx --test native/cloud/*.test.ts
+      # SCENO-INT-12 (#592): audio timing and gain receipt against an independent reference; offline, software only.
+      - run: node --import tsx --test scripts/intelligence/domain/audio/*.test.ts
       # #619 render and simulation oracles: CPU reference and closed-form answers only, no GPU.
       - run: node --import tsx --test scripts/intelligence/domain/oracles/render-sim/*.test.ts
       # #620 audio interoperability oracles: integer time, offline render and MVR axes; no audio device.
