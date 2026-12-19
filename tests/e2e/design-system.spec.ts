@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { openAllScenes } from './brief-destination';
 
 const viewports = [
   { name: 'desktop', width: 1440, height: 900 },
@@ -98,6 +99,7 @@ test('keyboard focus, Projects recovery and established interfaces remain usable
       } else {
         await expect(page.locator('main').getByRole('heading').first()).toBeVisible();
         if (route === '/dashboard') {
+          await openAllScenes(page);
           const card = page.getByTestId(`scene-card-${scene.id}`);
           await card.hover();
           await expect(card).toHaveCSS('border-top-color', 'rgb(27, 29, 31)');

@@ -9,6 +9,9 @@ for (const width of [1440,390]) test(`free manual rows work without a hosted quo
   await page.route('**/api/breakdowns/price?*',r=>r.fulfill({status:503,json:{error:'Synthetic unavailable historical quote'}}));
   await page.goto('/projects/new');
   const sheet=page.getByRole('dialog',{name:'New scene'});
+  // #353: the sheet opens on creation; free brief authoring is under More options.
+  await sheet.getByText('More options').click();
+  await sheet.getByRole('button',{name:'Write a brief instead'}).click();
   await expect(sheet.getByRole('button',{name:'Start breakdown',exact:true})).toBeDisabled();
   await sheet.getByRole('combobox',{name:'Project',exact:true}).selectOption(project.id);
   const made = page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname==='/api/breakdowns/manual');
@@ -20,6 +23,8 @@ for (const width of [1440,390]) test(`free manual rows work without a hosted quo
   await expect.poll(async()=> (await (await context.request.get(`/api/breakdowns/${id}`)).json()).rows[0].element).toBe('Sculpture plinth');
   await page.keyboard.press('Escape');
   await page.getByTestId('button-new-scene-header').click();
+  // #353: choosing the project as the destination restores its saved draft.
+  await sheet.getByRole('button',{name:'Change'}).click();
   await sheet.getByRole('combobox',{name:'Project',exact:true}).selectOption(project.id);
   await expect(sheet.getByLabel('Element 1',{exact:true})).toHaveValue('Sculpture plinth');
   await sheet.getByRole('button',{name:'Review confirmation'}).click();

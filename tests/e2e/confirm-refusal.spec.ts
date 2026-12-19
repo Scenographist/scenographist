@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import compatibility from '../../evals/breakdown/compatibility.json' with { type: 'json' };
 import { fixtureOwner } from './fixture-auth';
+import { briefDestinationKnown, openBrief } from './brief-destination';
 
 // #6 (S04 handoff): a stale New scene sheet confirms a breakdown that another
 // session already confirmed and whose scene was then deleted. The Worker's 409
@@ -42,6 +43,7 @@ async function atConfirm(page: Page, context: BrowserContext, group: string, tit
     await route.fulfill({ status: 201, json: await (await context.request.get(`/api/breakdowns/${breakdownId}`)).json() });
   });
   await page.goto('/dashboard');
+  await briefDestinationKnown(page);
   await page.getByRole('textbox', { name: 'Brief' }).fill(fixture.brief);
   await page.getByRole('textbox', { name: 'Brief' }).press('ControlOrMeta+Enter');
   const start = page.getByRole('button', { name: 'Start breakdown', exact: true });
@@ -65,6 +67,7 @@ test('a confirm refused because the confirmed scene was deleted reads plainly an
     await route.fulfill({ status: 201, json: await (await context.request.get(`/api/breakdowns/${breakdownId}`)).json() });
   });
   await page.goto('/dashboard');
+  await briefDestinationKnown(page);
   await page.getByRole('textbox', { name: 'Brief' }).fill(fixture.brief);
   await page.getByRole('textbox', { name: 'Brief' }).press('ControlOrMeta+Enter');
   const start = page.getByRole('button', { name: 'Start breakdown', exact: true });
@@ -137,6 +140,7 @@ test('closing the sheet after a refusal and opening another project shows no sta
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const other = await (await context.request.post('/api/projects', { data: { title: 'Second synthetic room', category: 'stage-design', chatType: 'concept' } })).json() as { id: string };
   await page.goto('/dashboard');
+  await openBrief(page);
   const brief = page.getByRole('region', { name: 'Brief' });
   await brief.getByRole('combobox', { name: 'Project' }).selectOption(other.id);
   await brief.getByRole('textbox', { name: 'Brief' }).fill('A second synthetic brief');

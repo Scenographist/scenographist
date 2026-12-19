@@ -30,6 +30,8 @@ test('an interrupted second reference preserves the first R2 receipt and retries
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(`/studio/${scene.id}`);
   await page.getByRole('button', { name: '+ New scene N', exact: true }).click();
+  // #353: the sheet opens on creation; the brief is under More options.
+  await page.getByText('More options').click(); await page.getByRole('button', { name: 'Write a brief instead' }).click();
   await page.getByLabel('Design brief or script page').fill(cases[0].brief);
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
   const first = { name: 'first.png', mimeType: 'image/png', buffer: png };
@@ -71,6 +73,7 @@ test('brief references and keyboard attribution remain usable at desktop, tablet
     await page.setViewportSize(viewport);await page.emulateMedia({reducedMotion:'reduce'});
     await page.goto(`/studio/${scene.id}`);
     await page.getByRole('button',{name:'+ New scene N',exact:true}).click();
+    await page.getByText('More options').click(); await page.getByRole('button', { name: 'Write a brief instead' }).click();
     await page.getByLabel('Reference images').setInputFiles({name:'oversize.png',mimeType:'image/png',buffer:Buffer.alloc(5*1024*1024+1)});
     await expect(page.getByRole('alert')).toContainText('at most 5 MB');
     expect(uploads).toBe(0);
@@ -111,6 +114,8 @@ test('price failure blocks model actions and a recorded failed run reopens for r
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(`/studio/${scene.id}`);
   await page.getByRole('button', { name: '+ New scene N', exact: true }).click();
+  // #353: the sheet opens on creation; the brief is under More options.
+  await page.getByText('More options').click(); await page.getByRole('button', { name: 'Write a brief instead' }).click();
   await page.getByLabel('Design brief or script page').fill(fixture.brief);
   await expect(page.getByRole('button', { name: 'Retry price', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Start breakdown', exact: true })).toBeDisabled();
