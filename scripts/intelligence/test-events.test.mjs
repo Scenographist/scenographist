@@ -128,6 +128,9 @@ test('negative: unknown statuses and unusable titles are problems', () => {
   r.testResults.find((f) => f.name.endsWith('same-title.test.ts')).assertionResults[0].title = 'bad\u0007title';
   const c = codes(events(r));
   for (const code of ['unknown-test-status', 'unknown-file-status', 'invalid-title']) assert.ok(c.includes(code), code);
+  const lone = report();
+  lone.testResults[0].assertionResults[0].title = 'half \ud83d pair';
+  assert.ok(codes(events(lone)).includes('invalid-title'));
   const long = report();
   long.testResults[0].assertionResults[0].title = 'x'.repeat(301);
   assert.ok(codes(events(long)).includes('invalid-title'));

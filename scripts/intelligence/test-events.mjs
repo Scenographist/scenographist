@@ -96,7 +96,8 @@ export function safeFile(name, root) {
   return FILE.test(posix) ? posix : null;
 }
 
-const validTitle = (t) => typeof t === 'string' && t.length > 0 && t.length <= MAX_TITLE && !CONTROL.test(t);
+// isWellFormed: a lone UTF-16 surrogate cannot be encoded as UTF-8 JSON (#583 refuses it).
+const validTitle = (t) => typeof t === 'string' && t.length > 0 && t.length <= MAX_TITLE && t.isWellFormed() && !CONTROL.test(t);
 
 /** The run identity from GitHub's environment, or null when it is not complete and valid. */
 export function runFromEnv(env) {

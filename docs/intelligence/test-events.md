@@ -102,7 +102,7 @@ A file whose reported path is outside the checkout is dropped. Its path is not
 repeated in the problem.
 
 Test titles are kept as written. They are bounded to 300 characters, at most 20
-levels deep, and contain no control characters. A title built with `it.each`
+levels deep, contain no control characters, and contain no lone UTF-16 surrogate. A title built with `it.each`
 from data would carry that data. Secret redaction is SCENO-INT-07 (#587).
 
 ## Failure handling
