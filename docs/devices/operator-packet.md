@@ -291,7 +291,7 @@ These checks were reported by Session 09 on 9 December. The first three came wit
 
 | Row | Control | Expected name and role |
 | --- | --- | --- |
-| F1 | "Field actions" landmark | Buttons "Select Q" (pressed), "Measure M", "Comment ⇧J" (unavailable with nothing selected), "More ⇧M". Record how ⇧ is spoken |
+| F1 | "Field actions" landmark | Buttons "Select Q" (pressed), "Measure M", "Note N" (unavailable with nothing selected), "More ⇧M". Record how ⇧ is spoken |
 | F2 | "Field selection" region, polite live | Choosing Screen announces "Screen" and its provenance tag; with nothing selected, "No object selected" |
 | F3 | Choose an object | As section 9; choosing a row closes the dialog and focus returns to "Select Q" |
 | F4 | More | Dialog "More tools", description "Existing Studio tools use this scene and selection."; the scene behind cannot be reached by swiping; "Close" returns focus to "More ⇧M" |
@@ -373,7 +373,7 @@ Use the default verbosity. Swipe to each control, and write down **what you hear
 | `field-object-screen` | `fieldDirect` | Choose an object | Screen · generating 42%, button |
 | `field-object-plinth` | `fieldDirect` | Choose an object | Plinth · failed, button |
 | `field-object-assembly` | `fieldDirect` | Choose an object | Assembly · candidates ready, button |
-| `field-action-select` · `-measure` · `-comment` · `-more` | `fieldDirect` | "Field actions" navigation | Select Q (pressed) / Measure M / Comment ⇧J (unavailable with nothing selected) / More ⇧M, button. Record how Q and ⇧ are spoken |
+| `field-action-select` · `-measure` · `-note` · `-more` | `fieldDirect` | "Field actions" navigation | Select Q (pressed) / Measure M / Note N (unavailable with nothing selected) / More ⇧M, button. Record how Q, N and ⇧ are spoken |
 | `field-selection-empty` | `fieldDirect` | "Field selection" region, polite live | No object selected |
 | `field-more-dialog` | `fieldDirect` | Field actions › More | More tools, dialog, "Existing Studio tools use this scene and selection." Close returns to More |
 | `field-measure-dialog` | `fieldDirect` | Field actions › Measure | Measure scene distance, dialog |

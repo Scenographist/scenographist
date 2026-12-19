@@ -43,13 +43,15 @@ const directions = [
 ] as const;
 type Direction = (typeof directions)[number]["id"];
 
-export function GuidedSaveState({ pending, connection, refused }: { pending: boolean; connection: string; refused?: string }) {
-  // Status is text plus a mark, never colour alone.
+export function GuidedSaveState({ pending, connection, refused, compact = false }: { pending: boolean; connection: string; refused?: string; compact?: boolean }) {
+  // Status is text plus a mark, never colour alone. Compact (Field's slim
+  // header, #156) shows a short word; the full wording stays its title.
+  const label = (full: string, short: string) => compact ? <span title={full}>{short}</span> : full;
   if (pending) return <StatusLabel role="status" intent="working" data-testid="guided-save-state"><span aria-hidden>◌</span>Saving…</StatusLabel>;
-  if (refused) return <StatusLabel role="status" intent="error" data-testid="guided-save-state"><span aria-hidden>✕</span>Last edit not saved · rolled back</StatusLabel>;
+  if (refused) return <StatusLabel role="status" intent="error" data-testid="guided-save-state"><span aria-hidden>✕</span>{label("Last edit not saved · rolled back", "Not saved · rolled back")}</StatusLabel>;
   if (connection !== "live")
-    return <StatusLabel role="status" intent="warning" data-testid="guided-save-state"><span aria-hidden>↻</span>{connection === "connecting" ? "Connecting…" : "Reconnecting · checking for saved changes"}</StatusLabel>;
-  return <StatusLabel role="status" data-testid="guided-save-state"><span aria-hidden>✓</span>All changes saved</StatusLabel>;
+    return <StatusLabel role="status" intent="warning" data-testid="guided-save-state"><span aria-hidden>↻</span>{connection === "connecting" ? "Connecting…" : label("Reconnecting · checking for saved changes", "Reconnecting…")}</StatusLabel>;
+  return <StatusLabel role="status" data-testid="guided-save-state"><span aria-hidden>✓</span>{label("All changes saved", "Saved")}</StatusLabel>;
 }
 
 export function WorkspaceSwitch({ value, onChange, guidedRef, advancedRef, className }: {

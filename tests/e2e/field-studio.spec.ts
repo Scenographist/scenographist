@@ -118,6 +118,14 @@ const action = (page: Page, name: string) => actions(page).getByRole('button', {
 // render. An Escape in the frame after focus lands can be ignored (3 of 150
 // immediate presses, on main too), so wait two frames first. Not a retry.
 const settle = (page: Page) => page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+// Field's Note sheet (#156) posts a draft through the existing saved-take review.
+async function postToReview(page: Page, how: 'key' | 'tap') {
+  const note = action(page, 'Note');
+  if (how === 'key') await key(note); else await note.tap();
+  const sheet = page.getByRole('dialog', { name: /^Note on / });await expect(sheet).toBeVisible();
+  const post = sheet.getByRole('button', { name: /^Post to review/ });
+  if (how === 'key') await key(post); else await post.tap();
+}
 async function close(page: Page) {
   const dialog = page.getByRole('dialog');
   await expect.poll(() => dialog.evaluate(el => el.contains(document.activeElement))).toBe(true);
@@ -146,7 +154,7 @@ test('real opt-in Studio gives the canvas 60% of screen height and keeps primary
       const box = (await canvas.boundingBox())!;
       expect(box.height / height).toBeGreaterThanOrEqual(.6);
       await expect(canvas).toBeInViewport({ ratio: 1 });
-      for (const name of ['Select', 'Measure', 'Comment', 'More']) {
+      for (const name of ['Select', 'Measure', 'Note', 'More']) {
         const button = action(page, name), b = (await button.boundingBox())!;
         expect(Math.min(b.width, b.height)).toBeGreaterThanOrEqual(44);
         expect(b.y + b.height).toBeLessThanOrEqual(height);expect(b.x + b.width).toBeLessThanOrEqual(width);
@@ -159,7 +167,7 @@ test('real opt-in Studio gives the canvas 60% of screen height and keeps primary
     expect((await f.read()).objects).toEqual(f.scene.objects);
     await info.attach('viewport-measurements', { body: JSON.stringify({ measurements, browser: browser.version(), renderer: await rendererInfo(page), device: 'Chromium emulation; no VoiceOver/TalkBack or physical-device claim' }), contentType: 'application/json' });
     await page.reload();await expect(page.getByTestId('studio-field-mode')).toBeVisible();
-    await page.getByRole('button', { name: 'Full Studio', exact: true }).tap();
+    await page.getByRole('button', { name: 'Back to Studio', exact: true }).tap();
     await expect(page.getByTestId('studio-field-mode')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Field mode', exact: true })).toBeFocused();
   } finally { await context.close(); }
@@ -170,7 +178,7 @@ test('keyboard field selection, coordinates, secondary sheets and saved-take com
   await page.addInitScript(() => { (window as any).fieldPointers=0;for(const type of ['pointerdown','mousedown','touchstart'])window.addEventListener(type,()=>{(window as any).fieldPointers++;},true); });
   const f = await fixture(context);const errors: string[] = [];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(`/studio/${f.scene.id}`);await expect(page.getByRole('button',{name:'Field mode',exact:true})).toBeVisible();await page.locator('body').press('Shift+B');
-  await expect(page.getByTestId('studio-field-mode')).toBeVisible();await expect(page.getByRole('button',{name:'Full Studio',exact:true})).toBeFocused();
+  await expect(page.getByTestId('studio-field-mode')).toBeVisible();await expect(page.getByRole('button',{name:'Back to Studio',exact:true})).toBeFocused();
   const audit = async (state: string) => {
     const result = await new AxeBuilder({ page }).analyze();
     await info.attach(`axe-${state}`,{body:JSON.stringify(result),contentType:'application/json'});
@@ -252,7 +260,8 @@ test('touch Plan picking mirrors selection and measures actual points without ed
   const context=await expertWorkspace(await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,reducedMotion:'reduce'}));
   try {
     const page=await context.newPage();const f=await fixture(context);await page.goto(`/studio/${f.scene.id}?field=1`);
-    await action(page,'More').tap();await page.getByLabel('Field view').selectOption('plan');await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).tap();await expect(action(page,'More')).toBeFocused();
+    // One canvas with a Plan/3D switch on it (#156), in place of the view menu in More.
+    const plan=page.getByRole('group',{name:'Field view'}).getByRole('button',{name:'Plan',exact:true});await plan.tap();await expect(plan).toHaveAttribute('aria-pressed','true');
     const canvas=page.getByTestId('field-viewport').locator('canvas');await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();
     const box=(await canvas.boundingBox())!,px=box.height/(24*1.3);
     await canvas.tap({position:{x:box.width/2+3*px,y:box.height/2}});await expect(page.getByTestId('field-selection')).toContainText('Screen');
@@ -274,9 +283,9 @@ test('unsaved or missing comment targets fail closed, and DOM generation-state n
   ]}}));
   await page.goto(`/studio/${f.scene.id}?field=1`);await key(action(page,'Select'));const chooser=page.getByRole('dialog',{name:'Choose an object'});
   await expect(chooser.getByRole('button',{name:'Screen · generating 42%',exact:true})).toBeVisible();await expect(chooser.getByRole('button',{name:'Plinth · failed',exact:true})).toBeVisible();await expect(chooser.getByRole('button',{name:'Assembly · candidates ready',exact:true})).toBeVisible();
-  await key(chooser.getByRole('button',{name:'Screen · generating 42%',exact:true}));await key(action(page,'Comment'));
+  await key(chooser.getByRole('button',{name:'Screen · generating 42%',exact:true}));await postToReview(page,'key');
   const share=page.getByRole('dialog',{name:'Share for review'});await expect(share.getByTestId('share-create')).toBeDisabled();await expect(share.getByRole('region',{name:'Comment target'})).toContainText('not available');
-  await close(page);await expect(action(page,'Comment')).toBeFocused();expect((await f.read()).objects).toEqual(f.scene.objects);
+  await close(page);await expect(action(page,'Note')).toBeFocused();expect((await f.read()).objects).toEqual(f.scene.objects);
 });
 
 // Session 09 extension (#156): the secondary sheet across rotation, large text,
@@ -380,7 +389,7 @@ test('enlarged text in 844×390 keeps the field canvas at least half the field w
           && area.height > 0 && rendered.width >= section.width/2 - 1;
       }).toBe(true);
       expect(await field.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-      for (const name of ['Select', 'Measure', 'Comment', 'More']) {
+      for (const name of ['Select', 'Measure', 'Note', 'More']) {
         const button = action(page, name);await button.scrollIntoViewIfNeeded();await expect(button).toBeInViewport({ ratio: 1 });
         const b = (await button.boundingBox())!;expect(Math.min(b.width, b.height)).toBeGreaterThanOrEqual(44);
         expect(await button.evaluate(el => { const content = [...el.childNodes].reduce((w, n) => { const r = document.createRange();r.selectNodeContents(n);return Math.max(w, r.getBoundingClientRect().width); }, 0);return content <= el.clientWidth + 1; })).toBe(true);
@@ -414,7 +423,7 @@ test('field ↔ full Studio round trip keeps the selection, and the free viewpor
   await expect(page.getByRole('button', { name: /^move W$/i })).toBeVisible();
   await expect.poll(() => tris(page)).toBeGreaterThan(plain);
   await page.locator('body').press('i');await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Screen');
-  await page.locator('body').press('Shift+B');await expect(page.getByTestId('studio-field-mode')).toBeVisible();await expect(page.getByRole('button', { name: 'Full Studio', exact: true })).toBeFocused();
+  await page.locator('body').press('Shift+B');await expect(page.getByTestId('studio-field-mode')).toBeVisible();await expect(page.getByRole('button', { name: 'Back to Studio', exact: true })).toBeFocused();
   await expect(page.getByTestId('field-selection')).toContainText('Screen');await expect.poll(() => tris(page)).toBe(plain);
   await page.locator('body').press('Shift+B');await expect(page.getByRole('button', { name: 'Field mode', exact: true })).toBeFocused();
   // Full Studio returns to the Inspector panel chosen before; V shows the viewport.
@@ -430,11 +439,11 @@ test('field ↔ full Studio round trip keeps the selection, and the free viewpor
 test('a sheet keeps the scene inert, scopes an abandoned draft to its object, and full Studio dismisses it cleanly; tablet widths stay viewport-first', async ({ page, context }, info) => {
   test.setTimeout(120_000);await page.setViewportSize({ width: 390, height: 844 });await page.emulateMedia({ reducedMotion: 'reduce' });
   const f = await fixture(context);await page.goto(`/studio/${f.scene.id}?field=1`);await expect(page.getByTestId('studio-field-mode')).toBeVisible();
-  // Nothing selected: Comment is natively disabled, so it is announced as unavailable.
-  await expect(action(page, 'Comment')).toBeDisabled();
-  expect(await actions(page).ariaSnapshot()).toBe('- navigation "Field actions":\n  - button "Select Q" [pressed]\n  - button "Measure M"\n  - button "Comment ⇧J" [disabled]\n  - button "More ⇧M"');
+  // Nothing selected: Note is natively disabled, so it is announced as unavailable.
+  await expect(action(page, 'Note')).toBeDisabled();
+  expect(await actions(page).ariaSnapshot()).toBe('- navigation "Field actions":\n  - button "Select Q" [pressed]\n  - button "Measure M"\n  - button "Note N" [disabled]\n  - button "More ⇧M"');
   await page.locator('body').press('q');await key(page.getByRole('dialog', { name: 'Choose an object' }).getByRole('button', { name: 'Screen', exact: true }));
-  await expect(action(page, 'Comment')).toBeEnabled();
+  await expect(action(page, 'Note')).toBeEnabled();
   await page.locator('body').press('Shift+M');const more = page.getByRole('dialog', { name: 'More tools' });await expect(more).toBeVisible();
   // The scene behind the modal sheet is hidden from AT and cannot take focus.
   expect(await page.evaluate(() => { const v = document.querySelector<HTMLElement>('[aria-label="Scene viewport"]')!;v.focus();return { hidden: !!v.closest('[aria-hidden="true"]'), focused: document.activeElement === v }; })).toEqual({ hidden: true, focused: false });
@@ -548,7 +557,7 @@ test('short portrait keeps the bottom bar, selection names its generation state,
     // Comment: a shrinking visible height keeps the focused input in view; a refused link
     // keeps focus in the sheet through Creating… and Retry, and sends one request per attempt.
     await page.setViewportSize({ width: 320, height: 568 });
-    await action(page, 'Comment').tap();const sheet = page.getByTestId('share-sheet');await expect(sheet).toBeVisible();
+    await postToReview(page, 'tap');const sheet = page.getByTestId('share-sheet');await expect(sheet).toBeVisible();
     const create = sheet.getByTestId('share-create');await expect(create).toBeEnabled();
     const password = sheet.getByLabel(/password/i).first();await password.focus();
     await page.setViewportSize({ width: 320, height: 380 });
@@ -598,7 +607,7 @@ test('Share for review offers the same controls in 844×390 landscape as in 390�
       const page = await context.newPage();const f = await fixture(context);
       await page.goto(`/studio/${f.scene.id}?field=1`);await expect(page.getByTestId('studio-field-mode')).toBeVisible();
       await key(action(page, 'Select'));await key(page.getByRole('dialog', { name: 'Choose an object' }).getByRole('button', { name: 'Screen', exact: true }));
-      await key(action(page, 'Comment'));
+      await postToReview(page, 'key');
       const sheet = page.getByTestId('share-sheet');await expect(sheet).toBeVisible();
       // Ready state before reading names: the takes picker has loaded (it reads "Loading
       // takes…" until then), the comment target is verified in that take, and the links
@@ -627,7 +636,7 @@ test('Share for review offers the same controls in 844×390 landscape as in 390�
         await expect.poll(async () => { const b = await c.boundingBox();return !!b && b.y >= 0 && b.y + b.height <= height + 1 && b.x >= -1 && b.x + b.width <= width + 1; }, { message: `${names[i]} in view at ${width}×${height}` }).toBe(true);
       }
       seen[`${width}x${height}`] = names;
-      await close(page);await expect(action(page, 'Comment')).toBeFocused();
+      await close(page);await expect(action(page, 'Note')).toBeFocused();
       expect((await f.read()).objects).toEqual(f.scene.objects);
     } finally { await context.close(); }
   }

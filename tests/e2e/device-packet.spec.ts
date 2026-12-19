@@ -196,7 +196,7 @@ test('every listed announcement matches an accessible name in today\'s DOM (not 
   const nav = page.getByRole('navigation', { name: 'Field actions' });
   await expect(nav.getByRole('button', { name: 'Select Q', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(nav.getByRole('button', { name: 'Measure M', exact: true })).toHaveAttribute('aria-pressed', 'false');
-  await expect(nav.getByRole('button', { name: 'Comment ⇧J', exact: true })).toBeDisabled();
+  await expect(nav.getByRole('button', { name: 'Note N', exact: true })).toBeDisabled();
   await expect(nav.getByRole('button', { name: 'More ⇧M', exact: true })).toBeVisible();
   const region = page.getByRole('region', { name: 'Field selection' });
   await expect(region).toHaveText('No object selected');
@@ -209,7 +209,7 @@ test('every listed announcement matches an accessible name in today\'s DOM (not 
   await expect(page.getByRole('dialog', { name: 'Measure scene distance' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(nav.getByRole('button', { name: 'Measure M', exact: true })).toBeFocused(); // focus returns to the opening action
-  for (const id of ['field-action-select', 'field-action-measure', 'field-action-comment', 'field-action-more', 'field-selection-empty', 'field-more-dialog', 'field-measure-dialog']) seen[id] = id;
+  for (const id of ['field-action-select', 'field-action-measure', 'field-action-note', 'field-action-more', 'field-selection-empty', 'field-more-dialog', 'field-measure-dialog']) seen[id] = id;
 
   // Session 05's Studio rows, at desktop width (a phone shows the outliner behind its switch).
   await page.setViewportSize({ width: 1440, height: 900 });

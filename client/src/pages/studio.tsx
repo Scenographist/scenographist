@@ -69,6 +69,8 @@ import {
 import { rejectedPrimitive } from "@/components/studio/blockout";
 import { useStudioShortcuts } from "@/components/studio/studio-shortcuts";
 import { FieldStudio, type FieldPanel } from "@/components/studio/field-studio";
+import { useFieldNotes } from "@/components/studio/field-notes";
+import { partParams } from "@/components/studio/part-view";
 import { closeSheetEntry } from "@/lib/sheet-history";
 import { PendingWalk, useStudioGuidanceCommand } from "@/components/studio/studio-guide";
 import { GuidedStudio, WorkspaceSwitch, type GuidedView } from "@/components/studio/guided-studio";
@@ -130,6 +132,8 @@ export default function Studio() {
   },[reopenCamera]);
   const changeGuidance=useCallback((enabled:boolean)=>applyWorkspace(enabled?'guided':'advanced'),[applyWorkspace]);
   const changeGuidedView=useCallback((view:GuidedView)=>{reopenCamera();setGuidedView(view);},[reopenCamera]);
+  const guidedViewRef=useRef(guidedView);
+  guidedViewRef.current=guidedView;
   const [walkRequested,setWalkRequested]=useState<string|null>(null);
   const walkDone=useCallback(()=>setWalkRequested(null),[]);
   const dockContents = useRef<HTMLDivElement>(null);
@@ -169,20 +173,34 @@ export default function Studio() {
   useStudioGuidanceCommand(guided,changeGuidance,!fieldMode && !!id && !!query.data);
   const [fieldPanel, setFieldPanel] = useState<FieldPanel>(null);
   const [commentObjectId, setCommentObjectId] = useState<string>();
-  useEffect(() => { setCommentObjectId(undefined); setFieldPanel(null); }, [id]);
+  // #156: Field's measurement and drafts live here, so closing a sheet,
+  // rotating or going Back to Studio keeps them. Field shares Guided's Plan/3D.
+  const [fieldMeasurement, setFieldMeasurement] = useState<number | null>(null);
+  const [fieldNotes, setFieldNote] = useFieldNotes(id);
+  const [fieldReturn, setFieldReturn] = useState(false);
+  const fieldNoteTarget = useRef<string | null>(null);
+  useEffect(() => { setCommentObjectId(undefined); setFieldPanel(null); setFieldMeasurement(null); setFieldReturn(false); }, [id]);
   const fieldEntry = useRef<HTMLButtonElement>(null);
   const wasField = useRef(fieldMode);
   const setFieldMode = useCallback((enabled: boolean) => {
     const params = new URLSearchParams(search);
     if (enabled) params.set("field", "1"); else params.delete("field");
     setFieldPanel(null);
+    // The camera carries across the layout change, as Guided/Advanced does.
+    reopenCamera();
     // An open field sheet's history entry goes first, or Back's restore of
     // it would undo this URL change (#156).
     const url = `/studio/${id}${params.size ? `?${params}` : ""}`;
     void closeSheetEntry().then(() => navigate(url, { replace: true }));
-  }, [search, id, navigate]);
+  }, [search, id, navigate, reopenCamera]);
   useEffect(() => {
-    if (wasField.current && !fieldMode) fieldEntry.current?.focus({ preventScroll: true });
+    if (wasField.current && !fieldMode) {
+      setFieldReturn(true);
+      // Focus returns to the control that opened Field; Guided's opener sat in
+      // the closed Scene tools sheet, so its workspace switch stands in.
+      (fieldEntry.current ?? guidedButton.current)?.focus({ preventScroll: true });
+    }
+    if (fieldMode) setFieldReturn(false);
     wasField.current = fieldMode;
   }, [fieldMode]);
   useShortcut({ id: "studio-field-toggle", label: fieldMode ? "Full Studio" : "Enter viewport-first Field mode", key: "shift+b", run: () => setFieldMode(!fieldMode), enabled: () => !!id && !!query.data });
@@ -316,7 +334,11 @@ export default function Studio() {
           label: `Studio panel: ${name}`,
           key: ["o", "i", "v"][i],
           run: () => {
-            if (fieldMode) setFieldPanel(name === "Outliner" ? "select" : name === "Inspector" ? "inspect" : null);
+            // In Field, V switches Plan/3D on its one canvas.
+            if (fieldMode) {
+              if (name === "Viewport") { changeGuidedView(guidedViewRef.current === "plan" ? "perspective" : "plan"); setFieldPanel(null); }
+              else setFieldPanel(name === "Outliner" ? "select" : "inspect");
+            }
             else {
               setMobilePanel(name);
               // Outliner and Inspector are Advanced panels (#5).
@@ -355,9 +377,13 @@ export default function Studio() {
       ),
       registerShortcut({
         id: "studio-new-scene",
-        label: "New scene",
+        // Field (#156): N drafts a note on the selected object instead.
+        label: fieldMode ? "Field: draft a note on the selection" : "New scene",
         key: "n",
-        run: () => openNewScene({ projectId: scene?.projectId ?? projectId }),
+        run: () => {
+          if (!fieldMode) openNewScene({ projectId: scene?.projectId ?? projectId });
+          else if (fieldNoteTarget.current) setFieldPanel("note");
+        },
       }),
       registerShortcut({
         id: "studio-dock",
@@ -367,7 +393,7 @@ export default function Studio() {
       }),
     ];
     return () => unregister.forEach((fn) => fn());
-  }, [scene?.projectId, projectId, changeMode, fieldMode, setFieldMode, guided, applyWorkspace]);
+  }, [scene?.projectId, projectId, changeMode, fieldMode, setFieldMode, guided, applyWorkspace, changeGuidedView]);
   useStudioShortcuts({
     scene,
     selected,
@@ -525,6 +551,7 @@ export default function Studio() {
       .catch(() => measuredJobs.current.delete(job.id));
   };
   const selectedObject = scene.objects.find((o) => o.id === selected[0]);
+  fieldNoteTarget.current = selected.length === 1 && selectedObject?.visible ? selectedObject.id : null;
   const canIsolate =
     !isolated && !!selectedObject && selectedObject.kind !== "part" && selected.length === 1;
   const addWorld = () => {
@@ -731,9 +758,13 @@ export default function Studio() {
         onComment={id => { setCommentObjectId(id); setShareOpen(true); }}
         onTakes={() => setTakesOpen(true)} onShare={openShare} onExport={openExport}
         jobs={objectJobs} disabled={query.pending} assetUrl={resolveAsset}
-        saveMessage={query.pending ? "Saving…" : query.connection !== "live" ? "Reconnecting…" : undefined} refused={query.refused?.message}
+        history={query} connection={query.connection} refused={query.refused?.message}
+        view={guidedView} onViewChange={changeGuidedView} measurement={fieldMeasurement} onMeasurement={setFieldMeasurement}
+        notes={fieldNotes} onNote={setFieldNote} goTo={goTo} onCamera={(p) => (pose.current = p)}
         inspector={<Inspector scene={scene} object={selectedObject} selection={selection} mode={mode} onSelect={setSelected} onEdit={edit} disabled={query.pending} />}
-      /> : guided ? <GuidedStudio
+      /> : <>{fieldReturn && <FieldReturnNotice scene={scene} selected={selected} view={guided ? guidedView : undefined}
+        measurement={fieldMeasurement} drafts={Object.keys(fieldNotes).length} onDismiss={() => setFieldReturn(false)} />}
+      {guided ? <GuidedStudio
         scene={scene} selected={selected} tool={tool} mobile={mobile}
         onSelect={choose} setSelected={setSelected} onEdit={edit} disabled={query.pending} assetUrl={resolveAsset}
         history={query} connection={query.connection} refusedMessage={query.refused?.message}
@@ -966,7 +997,7 @@ export default function Studio() {
           </div>
         )}
       </div>
-      </>}
+      </>}</>}
       <PendingWalk sceneId={scene.id} requested={walkRequested} onDone={walkDone} />
       <TakesPanel
         scene={scene}
@@ -1015,6 +1046,26 @@ export default function Studio() {
           )}
         </SheetContent>
       </Sheet>
+    </div>
+  );
+}
+
+/** #156: after Back from Field, say what was kept; the workspace itself is as it was. */
+function FieldReturnNotice({ scene, selected, view, measurement, drafts, onDismiss }: {
+  scene: Scene; selected: string[]; view?: "perspective" | "plan"; measurement: number | null; drafts: number; onDismiss: () => void;
+}) {
+  const object = selected.length === 1 ? scene.objects.find((o) => o.id === selected[0]) : undefined;
+  const name = object ? (object.kind === "part" ? partParams(object).name : object.name) : undefined;
+  const kept = [
+    view && (view === "plan" ? "Plan" : "3D"),
+    name ? `${name} selected` : selected.length > 1 ? `${selected.length} objects selected` : undefined,
+    measurement !== null ? `${formatLength(measurement)} measurement` : undefined,
+    drafts ? `${drafts} draft ${drafts === 1 ? "note" : "notes"}` : undefined,
+  ].filter(Boolean);
+  return (
+    <div role="status" data-testid="field-return-notice" className="flex flex-wrap items-center gap-2 border-b bg-card px-3 py-1 text-xs">
+      <span className="min-w-0 flex-1">Back from Field{kept.length ? ` · ${kept.join(", ")} kept` : ""}</span>
+      <Button size="sm" variant="ghost" className="min-h-9" onClick={onDismiss}>Dismiss</Button>
     </div>
   );
 }
