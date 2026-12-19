@@ -182,11 +182,13 @@ The list of those files is fixed in the checker (`PRODUCTION_SOURCES`), as is
 the example file (`EXAMPLE_PATH`). The plan repeats both, but the checker reads
 its own list whatever the plan says, and reports `production-sources-mismatch`
 if the plan differs. Plan paths may not contain `.` or `..` segments. Before
-reading, the checker searches the tree for every `wrangler.toml`,
-`wrangler.json` and `wrangler.jsonc` (outside `node_modules`, `dist`,
-directories starting with a dot, and the synthetic fixtures under
-`scripts/intelligence/fixtures/`). If it finds one that is not in its list, it
-stops with `PRODUCTION_SOURCE_UNLISTED`. A new production Wrangler file must be
+reading, the checker searches the tree for every file whose name starts with
+`wrangler` and ends in `.toml`, `.json` or `.jsonc` (`wrangler.toml`,
+`wrangler.jsonc`, `wrangler.production.toml`, `wrangler-staging.json`). It
+skips `node_modules` at any depth, `dist` at the root only, directories
+starting with a dot, and the synthetic fixtures under
+`scripts/intelligence/fixtures/`. If it finds a file that is neither in its
+list nor the fixed example file, it stops with `PRODUCTION_SOURCE_UNLISTED`. A new production Wrangler file must be
 added to the list, with a test, before the check passes again.
 
 | Finding | Meaning |
@@ -209,14 +211,14 @@ added to the list, with a test, before the check passes again.
 | `access-owner-path-missing` | No allow policy lets the owner sign in, so nobody could release the kill switch. |
 | `worker-public-url` | `workers.dev`, preview URLs or routes are on. |
 | `bucket-public` | A bucket is public. |
-| `cron-missing`, `cron-unbounded`, `cron-ignores-kill-switch` | No cron; more than 4, or not a fixed minute at most hourly; a cron that does not stop for the kill switch. |
+| `cron-missing`, `cron-unbounded`, `cron-ignores-kill-switch` | No cron; more than 4, or not a fixed minute at most hourly, or a field out of range (day 1-31, month 1-12, weekday 0-6), or a day that exists in no listed month (`5 3 31 2 *`); a cron that does not stop for the kill switch. |
 | `budget-ceiling-missing`, `budget-currency-mismatch`, `budget-exceeded` | No ceiling amount; currencies differ; estimates above the ceiling. |
 | `budget-line-mismatch`, `budget-unknowns-unlisted`, `estimate-basis-missing` | Not exactly one line per resource; unknown lines not listed; an estimate that does not cite a price record under `docs/intelligence/prices/`. |
 | `owner-value-without-approval` | A placeholder ceiling that is not 0, or an owner-set ceiling without the owner's recorded spend approval. |
 | `kill-switch-missing`, `kill-switch-incomplete`, `kill-switch-initially-released` | No kill switch; it does not stop ingestion, queue, cron and GPU; it starts released. |
 | `kill-switch-engage-not-authorized`, `kill-switch-release-not-owner` | An engager the matrix does not grant; a releaser other than the owner. |
 | `approval-without-record`, `approval-inconsistent`, `approval-step-missing`, `approval-step-invalid` | See the approval procedure; every resource needs a provision step, and spend and secrets need their steps. |
-| `placeholder-real-looking` | An account id, database id or hostname is not a `REPLACE_WITH_...` placeholder, or the placeholder carries a UUID, a 32-hex id or a run of more than 7 hexadecimal characters. Checked in the plan and in the example file. |
+| `placeholder-real-looking` | An account id, database id or hostname is not a `REPLACE_WITH_...` placeholder, or the placeholder carries a UUID, a 32-hex id, a run of more than 7 hexadecimal characters, more than 8 characters in total in `_`-separated segments made only of 0-9 and A-F, or more than 4 digits. The last two stop an id split into short chunks. Checked in the plan and in the example file. |
 | `example-config-drift` | The example file differs from the plan, adds a key, a route or an environment table, or cannot be read. Keys are compared inside their table entry, so a binding moved to another table, or swapped between two buckets, is drift. |
 
 ## The example configuration
@@ -230,7 +232,8 @@ deploy:
 - no `workers.dev`, no preview URLs, no routes, no environment tables.
 
 Wrangler finds only `wrangler.toml`, `wrangler.json` or `wrangler.jsonc` by
-default. No workflow, package script or file in `scripts/deployment/` names
+default. The checker's config search does find this file by its name and
+accepts it only at its fixed path. No workflow, package script or file in `scripts/deployment/` names
 this file; a test checks that. The deployment tests in `scripts/deployment/`
 read the root `wrangler.toml` only and do not enumerate other Wrangler files.
 `deployment/` already holds committed examples (`intent.example.json`); local
@@ -239,8 +242,10 @@ intents and secrets files there are ignored by Git.
 ## Failure handling
 
 - A production source that cannot be read completely (multi-line strings,
-  dotted or quoted name keys, names in inline tables, a missing file) stops the
-  check with `PRODUCTION_SOURCE_UNREADABLE`. An unknown kind of file stops it
+  dotted or quoted name keys, a name or id in an inline table, alone or inside
+  a list such as `d1_databases = [ { database_name = "x" } ]`, a string escape
+  the reader does not decode such as `\U`, a missing file) stops the check with
+  `PRODUCTION_SOURCE_UNREADABLE` and exit 2. An unknown kind of file stops it
   with `PRODUCTION_SOURCE_UNSUPPORTED`. A Wrangler config in the tree that the
   checker does not list stops it with `PRODUCTION_SOURCE_UNLISTED`. The list of
   sources is fixed in the checker; the plan cannot shorten it.
@@ -265,9 +270,20 @@ intents and secrets files there are ignored by Git.
   work.
 - Cron bounds allow at most one run an hour per trigger and at most 4 triggers.
   They say nothing about how long a run takes.
-- The config search skips `node_modules`, `dist`, directories that start with a
-  dot and the synthetic fixtures. A Wrangler file placed in one of those is not
-  read.
+- The config search skips `node_modules`, a root `dist`, directories that
+  start with a dot and the synthetic fixtures. A Wrangler file placed in one of
+  those, or a config file whose name does not start with `wrangler` (passed to
+  Wrangler with `--config`), is not found.
+- Approval records are self-attested. The checker checks that an approved step
+  has an owner record with a real UTC time and a reference. It does not check
+  that the time is plausible (a date in 1970 or 2099 is accepted), that the
+  reference exists, or the order of steps (a deploy step can be approved while
+  provision steps are not). The owner's review must check these.
+- Value detection outside `secrets[]` recognises only known credential
+  prefixes. A short value, or `token=` followed by a value in prose, is not
+  found.
+- An Access policy name may equal another resource name. Names of Access
+  policies are not resources and are not checked for collisions.
 - A price record is accepted if it exists under `docs/intelligence/prices/`.
   The checker does not read the price in it; the owner's review does.
 - `revision` is an input. The schema checks only that it is 40 hexadecimal

@@ -5,15 +5,16 @@
 // Run with `node --test scripts/intelligence/*.test.mjs` (no npm install needed).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { committedMatrix } from './authority.mjs';
 import { checkSchema, validate } from './json-schema.mjs';
 import {
-  ERROR_CODES, EXAMPLE_PATH, FINDING_CODES, MAX_RETRIES, PLAN_CONTRACT, PLAN_PATH, PLAN_SCHEMA_ID, PLAN_SCHEMA_PATH, PRICE_SOURCE_DIR, PRODUCTION_SOURCES,
+  ERROR_CODES, EXAMPLE_PATH, FINDING_CODES, MATRIX_PATH, MAX_RETRIES, PLAN_CONTRACT, PLAN_PATH, PLAN_SCHEMA_ID, PLAN_SCHEMA_PATH, PRICE_SOURCE_DIR, PRODUCTION_SOURCES,
   checkCommittedPlan, checkPlan, checkPlanInTree, expectedExamplePairs, findWranglerConfigs, isBoundedCron, isRepositoryPath, isSafePlaceholder, isUtcTime,
-  readDotenvKeys, readEnvInterface, readProductionSources, readWranglerEntries, readWranglerPairs, run,
+  ResourcePlanError, readDotenvKeys, readEnvInterface, readProductionSources, readWranglerEntries, readWranglerPairs, run,
 } from './resource-plan.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -172,6 +173,11 @@ test('the production reader fails closed on what it cannot read', () => {
     'd1_databases.database_name = "x"',
     '"bucket_name" = "x"',
     'env = { staging = { name = "x" } }',
+    'd1_databases = [ { binding = "DB", database_name = "x" } ]',
+    'r2_buckets = [ { bucket_name = "x" }, ]',
+    'producers = [\n  { queue = "x" },\n]',
+    'list = [ "a", { id = "x" } ]',
+    'name = "a\\U0000006Fb"',
     'name = 5',
     'new_sqlite_classes = "A"',
     'crons = [\n"1 * * * *"',
@@ -186,6 +192,43 @@ test('the production reader fails closed on what it cannot read', () => {
   for (const bad of ['../wrangler.toml', '/etc/wrangler.toml', 'a/./wrangler.toml', 'a//wrangler.toml', ''])
     assert.equal(err(() => readProductionSources(reads({ [bad]: '' }), [bad])), 'PRODUCTION_SOURCE_UNSUPPORTED', bad);
   for (const code of ['PRODUCTION_SOURCE_UNREADABLE', 'PRODUCTION_SOURCE_UNSUPPORTED', 'PRODUCTION_SOURCE_UNLISTED', 'EXAMPLE_UNREADABLE', 'PLAN_UNREADABLE', 'MATRIX_INVALID', 'USAGE']) assert.ok(ERROR_CODES.includes(code));
+});
+
+const productionEdits = json(join(fixtures, 'production-edits.json'));
+const withProductionEdit = (append) => (path) => (path === 'wrangler.toml' ? `${readText(path)}${append}` : readText(path));
+
+for (const r of productionEdits.adversarial) {
+  test(`${r.id} ${r.description} -> ${r.expect}`, () => {
+    assert.throws(() => readProductionSources(withProductionEdit(r.append), PRODUCTION_SOURCES), (error) => error instanceof ResourcePlanError && error.code === r.expect && /wrangler\.toml:\d+/.test(error.message));
+  });
+}
+for (const r of productionEdits.positive) {
+  test(`${r.id} ${r.description}`, () => {
+    const prod = readProductionSources(withProductionEdit(r.append), PRODUCTION_SOURCES);
+    assert.deepEqual(prod.names, production.names);
+    assert.deepEqual(checkPlan(plan, { production: prod, matrix, exists }).findings, []);
+  });
+}
+
+test('regression: the command line exits 2 (not 0 with no finding, not 1) on a production wrangler.toml it cannot read', () => {
+  const files = [PLAN_PATH, PLAN_SCHEMA_PATH, MATRIX_PATH, EXAMPLE_PATH, ...PRODUCTION_SOURCES];
+  for (const r of [...productionEdits.adversarial, ...productionEdits.positive]) {
+    const tmp = mkdtempSync(join(tmpdir(), 'int18-'));
+    try {
+      for (const path of files) {
+        mkdirSync(dirname(join(tmp, path)), { recursive: true });
+        writeFileSync(join(tmp, path), path === 'wrangler.toml' ? `${readText(path)}${r.append}` : readText(path));
+      }
+      const out = run(['--root', tmp]);
+      if (r.expect) {
+        assert.equal(out.status, 2, `${r.id}: ${out.stderr}`);
+        assert.match(out.stderr, new RegExp(r.expect));
+        assert.equal(out.stdout, '');
+      } else assert.equal(out.status, 0, `${r.id}: ${out.stderr}`);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -248,6 +291,9 @@ test('findings are deterministic: same input, same bytes, sorted by code and pat
 
 test('cron bounds: a fixed minute, at most hourly', () => {
   for (const ok of ['23 3 * * *', '41 4 * * 0', '0 * * * *', '5 6 1,15 * *']) assert.equal(isBoundedCron(ok), true, ok);
+  // Field values must exist and the day must exist in a listed month.
+  for (const bad of ['5 3 0 0 *', '5 3 0 * *', '5 3 * 0 *', '5 3 * 13 *', '5 3 * * 7', '5 3 31 2 *', '5 3 30,31 2 *', '5 3 31 4,6 *']) assert.equal(isBoundedCron(bad), false, bad);
+  for (const ok of ['5 3 29 2 *', '5 3 31 1 *', '5 3 31 2,3 *', '5 3 1 12 0']) assert.equal(isBoundedCron(ok), true, ok);
   for (const bad of ['* * * * *', '*/5 * * * *', '0-59 * * * *', '0,30 * * * *', '60 * * * *', '1 24 * * *', '1 2 * *', '1 2 * * * *', '1  2 * * *', '@hourly', 5]) assert.equal(isBoundedCron(bad), false, String(bad));
   assert.equal(MAX_RETRIES, 10);
 });
@@ -296,8 +342,9 @@ test('the production sources and the example file are fixed in the checker, and 
   assert.deepEqual([...PRODUCTION_SOURCES], ['wrangler.toml', 'cloudflare-pages/wrangler.toml', 'worker/env.ts', '.dev.vars.example']);
   assert.deepEqual(plan.productionSources, [...PRODUCTION_SOURCES]);
   assert.equal(plan.exampleConfig, EXAMPLE_PATH);
-  assert.deepEqual(findWranglerConfigs(root), ['cloudflare-pages/wrangler.toml', 'wrangler.toml']);
-  for (const path of findWranglerConfigs(root)) assert.ok(PRODUCTION_SOURCES.includes(path), path);
+  // The search also finds the example file (its name starts with wrangler); it is the one fixed non-production config.
+  assert.deepEqual(findWranglerConfigs(root), ['cloudflare-pages/wrangler.toml', EXAMPLE_PATH, 'wrangler.toml']);
+  for (const path of findWranglerConfigs(root)) assert.ok(PRODUCTION_SOURCES.includes(path) || path === EXAMPLE_PATH, path);
 });
 
 test('the config search finds every wrangler.toml, .json and .jsonc and skips node_modules, dist, dot directories and the fixtures', () => {
@@ -305,8 +352,10 @@ test('the config search finds every wrangler.toml, .json and .jsonc and skips no
   const file = (name) => ({ name, isDirectory: () => false, isFile: () => true });
   const tree = {
     '': [file('wrangler.toml'), dir('svc'), dir('node_modules'), dir('dist'), dir('.wrangler'), dir('scripts')],
-    svc: [file('wrangler.jsonc'), file('wrangler.json'), file('wrangler.toml.bak'), dir('deep')],
+    svc: [file('wrangler.jsonc'), file('wrangler.json'), file('wrangler.toml.bak'), file('wrangler.production.toml'), file('wrangler-staging.json'), file('wranglerish.md'), dir('deep'), dir('dist')],
     'svc/deep': [file('wrangler.toml')],
+    // dist is skipped only at the root: a nested dist (apps/dist/wrangler.toml) is searched.
+    'svc/dist': [file('wrangler.toml')],
     scripts: [dir('intelligence')],
     'scripts/intelligence': [dir('fixtures')],
     node_modules: [file('wrangler.toml')],
@@ -315,11 +364,14 @@ test('the config search finds every wrangler.toml, .json and .jsonc and skips no
     assert.ok(d in tree, `the search entered ${d}`);
     return tree[d];
   };
-  assert.deepEqual(findWranglerConfigs('/unused', readDir), ['svc/deep/wrangler.toml', 'svc/wrangler.json', 'svc/wrangler.jsonc', 'wrangler.toml']);
+  assert.deepEqual(findWranglerConfigs('/unused', readDir), ['svc/deep/wrangler.toml', 'svc/dist/wrangler.toml', 'svc/wrangler-staging.json', 'svc/wrangler.json', 'svc/wrangler.jsonc', 'svc/wrangler.production.toml', 'wrangler.toml']);
 });
 
 test('a Wrangler config the checker does not list stops the check (PRODUCTION_SOURCE_UNLISTED)', () => {
   assert.throws(() => checkPlanInTree(plan, root, { listConfigs: () => ['cloudflare-pages/wrangler.toml', 'new-service/wrangler.toml', 'wrangler.toml'] }), (error) => error.code === 'PRODUCTION_SOURCE_UNLISTED' && /new-service\/wrangler\.toml/.test(error.message));
+  // Regression: an alternate config name and a nested dist are not unseen.
+  for (const extra of ['wrangler.production.toml', 'apps/dist/wrangler.toml'])
+    assert.throws(() => checkPlanInTree(plan, root, { listConfigs: () => ['cloudflare-pages/wrangler.toml', extra, 'wrangler.toml'] }), (error) => error.code === 'PRODUCTION_SOURCE_UNLISTED', extra);
   assert.equal(checkPlanInTree(plan, root).ok, true);
 });
 
@@ -351,6 +403,10 @@ test('helpers: repository paths, placeholders and UTC times', () => {
   for (const ok of ['wrangler.toml', '.dev.vars.example', 'a/b/c.md', 'a..b']) assert.equal(isRepositoryPath(ok), true, ok);
   for (const bad of ['', '/abs', '../x', 'a/../b', './a', 'a//b', 'a\\b', 5]) assert.equal(isRepositoryPath(bad), false, String(bad));
   for (const ok of ['REPLACE_WITH_INTELLIGENCE_ACCOUNT_ID', 'REPLACE_WITH_INTEL_D1_DATABASE_ID', 'REPLACE_WITH_INTELLIGENCE_HOSTNAME']) assert.equal(isSafePlaceholder(ok), true, ok);
+  // An id split into short hexadecimal or digit chunks (the reviewer's bypass) is refused.
+  for (const bad of ['REPLACE_WITH_D1_ID_0123456_789ABCD_EF01234_56789AB_CDEF', 'REPLACE_WITH_ABCDEF_ABCDEF_ABC', 'REPLACE_WITH_ID_12_34_5', 'REPLACE_WITH_X1Y2Z3W4V5'])
+    assert.equal(isSafePlaceholder(bad), false, bad);
+  for (const ok of ['REPLACE_WITH_D1_ID', 'REPLACE_WITH_BUCKET_2_NAME', 'REPLACE_WITH_DEAD_BEEF']) assert.equal(isSafePlaceholder(ok), true, ok);
   for (const bad of ['REPLACE_WITH_0123456789ABCDEF0123456789ABCDEF', 'REPLACE_WITH_DEADBEEF', 'REPLACE_WITH_12345678', '0123456789abcdef0123456789abcdef', 'replace_with_x', 'REPLACE_WITH_', null])
     assert.equal(isSafePlaceholder(bad), false, String(bad));
   for (const ok of ['2026-12-19T10:00:00Z', '2028-02-29T23:59:59Z']) assert.equal(isUtcTime(ok), true, ok);

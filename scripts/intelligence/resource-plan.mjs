@@ -51,6 +51,10 @@ export const BINDING_PREFIX = 'INTEL_';
 export const PLACEHOLDER = /^REPLACE_WITH_[A-Z0-9_]{3,}$/;
 /** The longest run of hexadecimal characters a placeholder may contain. */
 export const MAX_PLACEHOLDER_HEX_RUN = 7;
+/** The most characters a placeholder may have in `_`-separated segments made only of 0-9 and A-F. */
+export const MAX_PLACEHOLDER_HEX_TOTAL = 8;
+/** The most decimal digits a placeholder may contain. */
+export const MAX_PLACEHOLDER_DIGITS = 4;
 export const KILL_SWITCH_MUST_DISABLE = ['ingestion-endpoint', 'queue-consumer', 'cron-triggers', 'gpu-consumption'];
 
 /** Every finding checkPlan can return. */
@@ -94,17 +98,23 @@ export function isRepositoryPath(path) {
   return typeof path === 'string' && path !== '' && !path.startsWith('/') && !path.includes('\\') && path.split('/').every((s) => s !== '' && s !== '.' && s !== '..');
 }
 
-/** File names Wrangler reads as its configuration by default. */
-const WRANGLER_CONFIG = /^wrangler\.(toml|json|jsonc)$/;
-/** Directories the config search does not enter: installed packages, build output, and synthetic fixtures. */
-const SEARCH_SKIP_DIRS = new Set(['node_modules', 'dist']);
-const SEARCH_SKIP_PATHS = new Set(['scripts/intelligence/fixtures']);
+/**
+ * File names the config search treats as a Wrangler config: the default names
+ * (wrangler.toml, wrangler.json, wrangler.jsonc) and any name Wrangler can be
+ * pointed at with --config that starts with `wrangler` and ends in .toml, .json
+ * or .jsonc (wrangler.production.toml, wrangler-staging.json).
+ */
+const WRANGLER_CONFIG = /^wrangler(?:[._-][A-Za-z0-9_.-]*)?\.(?:toml|json|jsonc)$/;
+/** Directories the config search does not enter at any depth: installed packages. */
+const SEARCH_SKIP_DIRS = new Set(['node_modules']);
+/** Repository paths the config search does not enter: build output at the root, and the synthetic fixtures. */
+const SEARCH_SKIP_PATHS = new Set(['dist', 'scripts/intelligence/fixtures']);
 
 /**
- * Every Wrangler configuration file in the tree (wrangler.toml, wrangler.json,
- * wrangler.jsonc), as sorted repository paths. Skips node_modules, dist,
- * directories whose name starts with a dot (.git, .wrangler) and the synthetic
- * fixtures under scripts/intelligence/fixtures.
+ * Every Wrangler configuration file in the tree (see WRANGLER_CONFIG), as
+ * sorted repository paths. Skips node_modules at any depth, dist at the root
+ * only, directories whose name starts with a dot (.git, .wrangler) and the
+ * synthetic fixtures under scripts/intelligence/fixtures.
  * @param {string} root
  * @param {(dir: string) => { name: string, isDirectory: () => boolean, isFile: () => boolean }[]} [readDir] lists a repository directory ('' is the root)
  */
@@ -217,9 +227,16 @@ export function readWranglerEntries(source, label, code = 'PRODUCTION_SOURCE_UNR
     const last = rawKey.replace(/^["']|["']$/g, '').split('.').at(-1);
     if (rawKey !== last && TRACKED.has(last)) throw new ResourcePlanError(code, `${where}: the key ${rawKey} is a dotted or quoted form of ${last}, which is not read`);
     const unquoted = value.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, '""');
-    if (/^\s*\{/.test(value) && [...TRACKED].some((k) => new RegExp(`(?:^|[{,\\s])${k}\\s*=`).test(unquoted)))
+    // An inline table anywhere in the value (alone, or inside a list such as
+    // `d1_databases = [ { database_name = "x" } ]`) that sets a tracked key is not read.
+    if (/\{/.test(unquoted) && [...TRACKED].some((k) => new RegExp(`(?:^|[{,\\s])${k}\\s*=`).test(unquoted)))
       throw new ResourcePlanError(code, `${where}: ${last} is an inline table that sets a resource name or id, which is not read`);
-    const parsed = parseTomlValue(value);
+    let parsed;
+    try {
+      parsed = parseTomlValue(value);
+    } catch (error) {
+      throw new ResourcePlanError(code, `${where}: ${last} has a value that is not read (${error.message})`);
+    }
     if (TRACKED.has(last)) {
       const ok = NAME_LIST_KEYS.has(last) ? Array.isArray(parsed) : typeof parsed === 'string';
       if (!ok) throw new ResourcePlanError(code, `${where}: ${last} must be ${NAME_LIST_KEYS.has(last) ? 'a list of strings' : 'a plain string'}`);
@@ -326,7 +343,12 @@ const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
  * MAX_PLACEHOLDER_HEX_RUN hexadecimal characters.
  */
 export function isSafePlaceholder(value) {
-  return typeof value === 'string' && PLACEHOLDER.test(value) && !REAL_LOOKING_ID.test(value) && !HEX_RUN.test(value);
+  if (typeof value !== 'string' || !PLACEHOLDER.test(value) || REAL_LOOKING_ID.test(value) || HEX_RUN.test(value)) return false;
+  // An id split into short hexadecimal chunks (REPLACE_WITH_ID_0123456_789ABCD_...) is refused too.
+  const segments = value.split('_');
+  const hexOnly = segments.filter((s) => /^[0-9A-F]+$/.test(s)).reduce((n, s) => n + s.length, 0);
+  const digitCount = (value.match(/[0-9]/g) ?? []).length;
+  return hexOnly <= MAX_PLACEHOLDER_HEX_TOTAL && digitCount <= MAX_PLACEHOLDER_DIGITS;
 }
 
 /** True for a UTC time YYYY-MM-DDTHH:MM:SSZ that is a real instant (it parses and prints back unchanged). */
@@ -345,15 +367,25 @@ function walkStrings(value, path, visit) {
   else if (isObject(value)) for (const [k, v] of Object.entries(value)) walkStrings(v, `${path}/${k}`, visit);
 }
 
-/** True when a cron expression runs at most hourly with a fixed minute: `M H|* D M W` with digits or digit lists. */
+/** The longest each month can be (February in a leap year). */
+const MONTH_DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+/**
+ * True when a cron expression runs at most hourly with a fixed minute and can
+ * run at all: `M H|* D M W` with digits or digit lists, minute 0-59, hour 0-23,
+ * day of month 1-31, month 1-12, day of week 0-6, and at least one listed day
+ * of month that exists in a listed month (`5 3 31 2 *` never runs).
+ */
 export function isBoundedCron(expression) {
   if (typeof expression !== 'string') return false;
   const fields = expression.split(' ');
   if (fields.length !== 5) return false;
-  const [minute, hour, ...rest] = fields;
-  const digits = (f, max) => /^\d{1,2}$/.test(f) && Number(f) <= max;
-  const digitList = (f, max) => f.split(',').every((p) => digits(p, max));
-  return digits(minute, 59) && (hour === '*' || digits(hour, 23)) && rest.every((f, i) => f === '*' || digitList(f, [31, 12, 6][i]));
+  const [minute, hour, day, month, weekday] = fields;
+  const digits = (f, min, max) => /^\d{1,2}$/.test(f) && Number(f) >= min && Number(f) <= max;
+  const digitList = (f, min, max) => f === '*' || f.split(',').every((p) => digits(p, min, max));
+  if (!(digits(minute, 0, 59) && (hour === '*' || digits(hour, 0, 23)) && digitList(day, 1, 31) && digitList(month, 1, 12) && digitList(weekday, 0, 6))) return false;
+  if (day === '*' || month === '*') return true;
+  return day.split(',').some((d) => month.split(',').some((m) => Number(d) <= MONTH_DAYS[Number(m) - 1]));
 }
 
 /** Integer micro-units, so sums do not depend on floating-point order. */
@@ -761,7 +793,7 @@ export function checkPlanInTree(plan, root = repoRoot, { listConfigs = findWrang
   const matrix = JSON.parse(readText(MATRIX_PATH));
   const lint = lintMatrix(matrix);
   if (!lint.ok) throw new ResourcePlanError('MATRIX_INVALID', `${MATRIX_PATH} fails its lint: ${lint.violations.map((v) => v.invariant).join(', ')}`);
-  const unlisted = listConfigs(root).filter((path) => !PRODUCTION_SOURCES.includes(path));
+  const unlisted = listConfigs(root).filter((path) => !PRODUCTION_SOURCES.includes(path) && path !== EXAMPLE_PATH);
   if (unlisted.length) throw new ResourcePlanError('PRODUCTION_SOURCE_UNLISTED', `${unlisted.join(', ')}: a Wrangler config that is not in PRODUCTION_SOURCES; add it there (with a test) before checking`);
   const production = readProductionSources(readText, PRODUCTION_SOURCES);
   let exampleSource;

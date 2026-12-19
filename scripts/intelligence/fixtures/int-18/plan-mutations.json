@@ -1340,6 +1340,20 @@
           ]
         }
       ]
+    },
+    {
+      "id": "A-73",
+      "description": "An empty secrets list: the stack needs at least one named secret with a holder.",
+      "expect": [
+        "schema-violation"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/secrets",
+          "value": []
+        }
+      ]
     }
   ],
   "positive": [
