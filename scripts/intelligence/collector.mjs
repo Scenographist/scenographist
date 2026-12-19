@@ -1,0 +1,492 @@
+#!/usr/bin/env node
+// Trusted local pull collector (SCENO-INT-15, #595).
+//
+// Collects one GitHub Actions run attempt from outside the run: its metadata
+// and its artifacts, read-only, through the REST API. Nothing from the run is
+// executed, imported or rendered. Each artifact is:
+//   1. listed by the API, with GitHub's recorded zip digest;
+//   2. downloaded with a byte cap. The redirect is followed once, only to an
+//      allow-listed storage host, and the token is never sent there;
+//   3. refused unless the zip bytes hash to the recorded digest;
+//   4. read in memory by readZip (#587): no traversal, symlink, executable,
+//      bomb or duplicate gets through;
+//   5. bound to the run by its manifest.json (#586), against a manifest digest
+//      and job the caller holds, never against anything in the zip;
+//   6. reduced to a record, and its JSON, JSONL and text members are redacted
+//      (#587) before anything is persisted.
+//
+// The run's provenance decides trust: a run from a fork or from an event that
+// runs base-branch code on pull-request content (pull_request_target,
+// workflow_run) is collected but never "verified".
+//
+// The outcome is never a pass for a missing, expired, unreadable or
+// unverifiable artifact.
+
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdirSync, openSync, writeSync, fsyncSync, closeSync, renameSync, rmSync, existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { BoundedInputError, readBounded, decodeUtf8, parseJson, parseJsonl, readZip } from './bounded-input.mjs';
+import { redactValue, redactString, assertNoSecrets, prepareJsonl } from './redact.mjs';
+import { MANIFEST_FILE, validateManifest, manifestDigest } from './manifest.mjs';
+
+export const SCHEMA = 'sceno.intelligence.collection/v1';
+
+export const LIMITS = Object.freeze({
+  metadataBytes: 4 * 1024 ** 2, // one API JSON response
+  artifactPages: 10, // 100 artifacts a page
+  artifacts: 1000,
+  zipBytes: 64 * 1024 ** 2, // the readZip in-memory limit of #587
+});
+
+/** Hosts GitHub redirects artifact downloads to. A suffix match on a whole label. */
+export const DOWNLOAD_HOSTS = Object.freeze(['.blob.core.windows.net', '.actions.githubusercontent.com']);
+
+/**
+ * Events whose runs execute code from the repository itself. Anything else
+ * (pull_request_target, workflow_run, unknown) may run base-branch
+ * credentials over pull-request content, so it is not trusted.
+ */
+export const TRUSTED_EVENTS = Object.freeze(['push', 'pull_request', 'merge_group', 'workflow_dispatch', 'schedule']);
+
+export const OUTCOMES = Object.freeze(['verified', 'unbound', 'untrusted', 'refused', 'missing']);
+
+export const PROBLEMS = Object.freeze([
+  // metadata
+  'bad-request', 'metadata-unreadable', 'metadata-mismatch', 'too-many-artifacts', 'not-listed', 'duplicate-artifact',
+  // download
+  'expired', 'no-artifact-digest', 'too-large', 'download-failed', 'redirect-refused', 'size-mismatch', 'zip-digest-mismatch',
+  // content (readZip codes are reported as zip:<code>)
+  'zip-refused',
+  // manifest binding
+  'no-manifest', 'invalid-manifest', 'no-trusted-manifest', 'manifest-digest-mismatch', 'identity-mismatch',
+  'missing-member', 'member-mismatch', 'extra-member',
+  // provenance
+  'fork', 'untrusted-event',
+  // persistence
+  'already-collected',
+]);
+
+const REPOSITORY = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+const RUN_ID = /^[1-9]\d{0,19}$/;
+const SHA = /^[0-9a-f]{40}$/;
+const HEX64 = /^[0-9a-f]{64}$/;
+const DIGEST = /^sha256:([0-9a-f]{64})$/;
+const ARTIFACT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const JOB = /^[A-Za-z0-9_-]{1,100}$/;
+const WORKFLOW = /^\.github\/workflows\/[A-Za-z0-9_.-]{1,100}\.ya?ml$/;
+
+export class CollectorError extends Error {
+  constructor(code, detail) {
+    super(detail ? `${code}: ${detail}` : code);
+    this.name = 'CollectorError';
+    this.code = code;
+  }
+}
+const fail = (code, detail) => {
+  throw new CollectorError(code, detail);
+};
+
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+// ---------------------------------------------------------------- transport
+
+/**
+ * Read-only access to the REST API. `fetch` is injected (tests pass a fake;
+ * the CLI passes globalThis.fetch). The token goes to apiBase only. Error
+ * messages never include a URL: a download redirect carries a signed query.
+ */
+export function makeTransport({ fetch, token, apiBase = 'https://api.github.com', downloadHosts = DOWNLOAD_HOSTS } = {}) {
+  if (typeof fetch !== 'function') fail('bad-request', 'no fetch');
+  const base = new URL(apiBase);
+  if (base.protocol !== 'https:' || base.username || base.password || base.search) fail('bad-request', 'apiBase');
+  const apiHeaders = {
+    accept: 'application/vnd.github+json',
+    'x-github-api-version': '2022-11-28',
+    ...(token ? { authorization: `Bearer ${token}` } : {}),
+  };
+  const api = (path) => new URL(path, base);
+
+  return {
+    /** GET a JSON document from the API under the metadata byte cap, parsed strictly. */
+    async getJson(path) {
+      let res;
+      try {
+        res = await fetch(api(path), { method: 'GET', headers: apiHeaders, redirect: 'error' });
+      } catch {
+        fail('metadata-unreadable', 'request failed');
+      }
+      if (res.status !== 200) {
+        await res.body?.cancel?.();
+        fail('metadata-unreadable', `status ${res.status}`);
+      }
+      try {
+        const bytes = await readBounded(res.body, LIMITS.metadataBytes);
+        return parseJson(decodeUtf8(bytes, { limits: { streamBytes: LIMITS.metadataBytes } }));
+      } catch (e) {
+        if (e instanceof BoundedInputError) fail('metadata-unreadable', e.code);
+        throw e;
+      }
+    },
+
+    /** Downloads an artifact zip: the API answers 302, the storage host answers 200. */
+    async getZip(path, maxBytes) {
+      let res;
+      try {
+        res = await fetch(api(path), { method: 'GET', headers: apiHeaders, redirect: 'manual' });
+      } catch {
+        fail('download-failed', 'request failed');
+      }
+      if (res.status === 410) fail('expired');
+      if (res.status !== 302) {
+        await res.body?.cancel?.();
+        fail('download-failed', `status ${res.status}`);
+      }
+      const target = allowedDownload(res.headers.get('location'), downloadHosts);
+      let blob;
+      try {
+        // No authorization header: storage takes the signed URL, and the token
+        // must not leave the API host.
+        blob = await fetch(target, { method: 'GET', headers: {}, redirect: 'error' });
+      } catch {
+        fail('download-failed', 'request failed');
+      }
+      if (blob.status !== 200) {
+        await blob.body?.cancel?.();
+        fail('download-failed', `status ${blob.status}`);
+      }
+      try {
+        return await readBounded(blob.body, maxBytes);
+      } catch (e) {
+        if (e instanceof BoundedInputError) fail('too-large');
+        throw e;
+      }
+    },
+  };
+}
+
+/** The redirect target, if it is plain https to an allow-listed storage host. */
+export function allowedDownload(location, hosts = DOWNLOAD_HOSTS) {
+  let url;
+  try {
+    url = new URL(location);
+  } catch {
+    fail('redirect-refused', 'not a URL');
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) fail('redirect-refused', 'scheme, credentials or port');
+  const host = url.hostname.toLowerCase();
+  if (!hosts.some((suffix) => host.endsWith(suffix) && host.length > suffix.length)) fail('redirect-refused', 'host');
+  return url;
+}
+
+// ---------------------------------------------------------------- request
+
+/**
+ * What the caller asks for, all from its own context, never from the run:
+ *   repository  owner/name
+ *   runId       decimal string
+ *   attempt     positive integer
+ *   expect      { [artifactName]: { manifestDigest, job } }, optional. The
+ *               manifest digest the producing job published (#588) and the
+ *               job that uploaded the artifact. Without it, an artifact can
+ *               be at most "unbound".
+ */
+export function checkRequest(req) {
+  if (!req || typeof req !== 'object') fail('bad-request');
+  if (!REPOSITORY.test(req.repository ?? '')) fail('bad-request', 'repository');
+  if (typeof req.runId !== 'string' || !RUN_ID.test(req.runId)) fail('bad-request', 'runId');
+  if (!Number.isSafeInteger(req.attempt) || req.attempt < 1 || req.attempt > 1_000) fail('bad-request', 'attempt');
+  const expect = req.expect ?? {};
+  if (typeof expect !== 'object' || Array.isArray(expect)) fail('bad-request', 'expect');
+  for (const [name, e] of Object.entries(expect)) {
+    if (!ARTIFACT.test(name) || !e || !HEX64.test(e.manifestDigest ?? '') || !JOB.test(e.job ?? '')) fail('bad-request', 'expect');
+  }
+  return { repository: req.repository, runId: req.runId, attempt: req.attempt, expect };
+}
+
+// ---------------------------------------------------------------- run
+
+/** The run attempt's metadata, checked against the request. */
+export function readRun(meta, req) {
+  const run = {
+    id: String(meta?.id ?? ''),
+    attempt: meta?.run_attempt,
+    workflowPath: meta?.path,
+    headSha: meta?.head_sha,
+    event: meta?.event,
+    status: meta?.status,
+    conclusion: meta?.conclusion ?? null,
+    repository: meta?.repository?.full_name,
+    headRepository: meta?.head_repository?.full_name ?? null,
+  };
+  if (run.id !== req.runId || run.attempt !== req.attempt || run.repository !== req.repository) fail('metadata-mismatch', 'run identity');
+  if (!SHA.test(run.headSha ?? '') || typeof run.event !== 'string' || typeof run.status !== 'string') fail('metadata-mismatch', 'run fields');
+  // The path can carry a ref suffix ("…/ci.yml@refs/heads/main"); only the file binds.
+  run.workflowPath = typeof run.workflowPath === 'string' ? run.workflowPath.split('@')[0] : '';
+  if (!WORKFLOW.test(run.workflowPath)) fail('metadata-mismatch', 'workflow path');
+  return run;
+}
+
+/** Trust from provenance alone. Reasons are problem codes. */
+export function trustOf(run) {
+  const reasons = [];
+  if (run.headRepository !== run.repository) reasons.push('fork');
+  if (!TRUSTED_EVENTS.includes(run.event)) reasons.push('untrusted-event');
+  return { trusted: reasons.length === 0, event: run.event, headRepository: run.headRepository, reasons };
+}
+
+async function listArtifacts(transport, req) {
+  const base = `/repos/${req.repository}/actions/runs/${req.runId}/artifacts?per_page=100`;
+  const all = [];
+  for (let page = 1; page <= LIMITS.artifactPages; page++) {
+    const body = await transport.getJson(`${base}&page=${page}`);
+    if (!Array.isArray(body?.artifacts) || !Number.isSafeInteger(body?.total_count)) fail('metadata-unreadable', 'artifact list');
+    all.push(...body.artifacts);
+    if (body.total_count > LIMITS.artifacts) fail('too-many-artifacts');
+    if (all.length >= body.total_count || body.artifacts.length === 0) return all;
+  }
+  fail('too-many-artifacts');
+}
+
+// ---------------------------------------------------------------- artifact
+
+function readArtifact(a, run) {
+  const name = a?.name;
+  if (!ARTIFACT.test(name ?? '') || !Number.isSafeInteger(a?.id) || a.id < 1 || !Number.isSafeInteger(a?.size_in_bytes) || a.size_in_bytes < 0)
+    fail('metadata-mismatch', 'artifact fields');
+  if (String(a.workflow_run?.id ?? '') !== run.id || a.workflow_run?.head_sha !== run.headSha) fail('metadata-mismatch', 'artifact run');
+  const m = DIGEST.exec(a.digest ?? '');
+  return { id: a.id, name, sizeBytes: a.size_in_bytes, expired: a.expired === true, zipSha256: m ? m[1] : null };
+}
+
+/** Members compared in memory against the manifest (the rule of verifyArtifact in #586, without a directory). */
+function bindManifest(entries, run, artifact, expected, problems) {
+  const file = entries.find((e) => e.path === MANIFEST_FILE);
+  if (!file) return problems.push('no-manifest'), null;
+  let manifest;
+  try {
+    manifest = parseJson(decodeUtf8(file.data));
+  } catch {
+    return problems.push('invalid-manifest'), null;
+  }
+  if (validateManifest(manifest).length) return problems.push('invalid-manifest'), null;
+  const digest = manifestDigest(manifest);
+  if (!expected) return problems.push('no-trusted-manifest'), digest;
+  if (digest !== expected.manifestDigest) problems.push('manifest-digest-mismatch');
+  const w = manifest.workflow;
+  if (manifest.repository !== run.repository || manifest.testedSha !== run.headSha || w.path !== run.workflowPath || w.runId !== run.id || w.runAttempt !== run.attempt || w.job !== expected.job || manifest.artifact.name !== artifact.name)
+    problems.push('identity-mismatch');
+  const present = new Map(entries.filter((e) => e !== file).map((e) => [e.path, e]));
+  for (const m of manifest.members) {
+    const e = present.get(m.path);
+    if (!e) problems.push('missing-member');
+    else if (e.data.length !== m.size || sha256(e.data) !== m.sha256) problems.push('member-mismatch');
+    present.delete(m.path);
+  }
+  if (present.size) problems.push('extra-member');
+  return digest;
+}
+
+/** Redacted bytes to persist for one member, or null when the type is not kept. */
+export function storable(path, data) {
+  const lower = path.toLowerCase();
+  try {
+    if (lower.endsWith('.jsonl')) return { text: prepareJsonl(parseJsonl(data)).text };
+    if (lower.endsWith('.json')) {
+      const { value } = redactValue(parseJson(decodeUtf8(data)));
+      assertNoSecrets(value);
+      return { text: JSON.stringify(value) + '\n' };
+    }
+    if (lower.endsWith('.txt') || lower.endsWith('.log')) {
+      const { text } = redactString(decodeUtf8(data));
+      assertNoSecrets(text);
+      return { text };
+    }
+  } catch (e) {
+    return { refused: e instanceof BoundedInputError ? e.code : e.code === 'secret-residue' ? 'secret-residue' : 'unreadable' };
+  }
+  return null;
+}
+
+async function collectArtifact(transport, req, run, trust, raw) {
+  const problems = [];
+  let artifact;
+  try {
+    artifact = readArtifact(raw, run);
+  } catch (e) {
+    return { artifact: { name: ARTIFACT.test(raw?.name ?? '') ? raw.name : null }, outcome: 'refused', problems: [e.code], members: [], files: [] };
+  }
+  const result = (outcome, extra = {}) => ({ artifact, outcome, problems: [...new Set(problems)], members: [], files: [], ...extra });
+
+  if (artifact.expired) return problems.push('expired'), result('missing');
+  if (!artifact.zipSha256) return problems.push('no-artifact-digest'), result('refused');
+  if (artifact.sizeBytes > LIMITS.zipBytes) return problems.push('too-large'), result('refused');
+
+  let zip;
+  try {
+    zip = await transport.getZip(`/repos/${req.repository}/actions/artifacts/${artifact.id}/zip`, Math.min(LIMITS.zipBytes, artifact.sizeBytes));
+  } catch (e) {
+    if (!(e instanceof CollectorError)) throw e;
+    problems.push(e.code);
+    return result(e.code === 'expired' || e.code === 'download-failed' ? 'missing' : 'refused');
+  }
+  if (zip.length !== artifact.sizeBytes) problems.push('size-mismatch');
+  if (sha256(zip) !== artifact.zipSha256) problems.push('zip-digest-mismatch');
+  if (problems.length) return result('refused');
+
+  let entries;
+  try {
+    entries = readZip(zip);
+  } catch (e) {
+    if (!(e instanceof BoundedInputError)) throw e;
+    problems.push('zip-refused');
+    return result('refused', { zipCode: e.code });
+  }
+
+  const binding = [];
+  const manifestDigestHex = bindManifest(entries, run, artifact, req.expect[artifact.name], binding);
+  problems.push(...binding, ...trust.reasons);
+
+  const members = [];
+  const files = [];
+  for (const e of entries) {
+    const kept = storable(e.path, e.data);
+    members.push({ path: e.path, size: e.data.length, sha256: sha256(e.data), stored: !!kept?.text, ...(kept?.refused ? { refused: kept.refused } : {}) });
+    if (kept?.text !== undefined) files.push({ path: e.path, text: kept.text });
+  }
+
+  // Unbound: nothing to bind against. A manifest the caller expected but the zip lacks is a refusal.
+  const expected = req.expect[artifact.name] !== undefined;
+  const unbound = binding.length === 1 && (binding[0] === 'no-trusted-manifest' || (binding[0] === 'no-manifest' && !expected));
+  const outcome = binding.length && !unbound ? 'refused' : !trust.trusted ? 'untrusted' : unbound ? 'unbound' : 'verified';
+  return result(outcome, { manifestDigest: manifestDigestHex, members, files });
+}
+
+// ---------------------------------------------------------------- collect
+
+/**
+ * Collects one run attempt. Returns { run, trust, artifacts: [record] }, where
+ * each record holds the redacted files to persist. Throws CollectorError for a
+ * bad request or run metadata that does not match it.
+ */
+export async function collectRun(transport, request) {
+  const req = checkRequest(request);
+  const run = readRun(await transport.getJson(`/repos/${req.repository}/actions/runs/${req.runId}/attempts/${req.attempt}`), req);
+  const trust = trustOf(run);
+  const listed = await listArtifacts(transport, req);
+  // Two artifacts under one name cannot both be the one the caller means:
+  // neither is downloaded.
+  const count = new Map();
+  for (const raw of listed) count.set(raw?.name, (count.get(raw?.name) ?? 0) + 1);
+  const seen = new Set();
+  const artifacts = [];
+  for (const raw of listed) {
+    const name = raw?.name;
+    if (count.get(name) > 1) {
+      if (!seen.has(name) && ARTIFACT.test(name ?? '')) artifacts.push({ artifact: { name }, outcome: 'refused', problems: ['duplicate-artifact'], members: [], files: [] });
+      seen.add(name);
+      continue;
+    }
+    const record = await collectArtifact(transport, req, run, trust, raw);
+    seen.add(record.artifact.name);
+    artifacts.push(record);
+  }
+  // An expected artifact the run does not list is missing, never a pass.
+  for (const name of Object.keys(req.expect).sort()) {
+    if (!seen.has(name)) artifacts.push({ artifact: { name }, outcome: 'missing', problems: ['not-listed'], members: [], files: [] });
+  }
+  artifacts.sort((a, b) => (a.artifact.name < b.artifact.name ? -1 : a.artifact.name > b.artifact.name ? 1 : 0));
+  return { schema: SCHEMA, repository: req.repository, run, trust, artifacts };
+}
+
+/** The persisted record of one artifact: everything except file contents. */
+export function recordOf(collection, a) {
+  return {
+    schema: SCHEMA,
+    repository: collection.repository,
+    run: collection.run,
+    trust: collection.trust,
+    artifact: a.artifact,
+    outcome: a.outcome,
+    problems: a.problems,
+    ...(a.zipCode ? { zipCode: a.zipCode } : {}),
+    ...(a.manifestDigest ? { manifestDigest: a.manifestDigest } : {}),
+    members: a.members,
+  };
+}
+
+// ---------------------------------------------------------------- persist
+
+function writeFileDurable(path, text) {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const fd = openSync(path, 'wx', 0o600);
+  try {
+    writeSync(fd, text);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Writes <outDir>/<runId>/<attempt>/<artifact>/record.json and the redacted
+ * files under files/. Each artifact directory is built under a temporary name
+ * and renamed into place; an existing directory is never overwritten.
+ * Returns the paths written, relative to outDir.
+ */
+export function writeCollection(outDir, collection) {
+  const written = [];
+  for (const a of collection.artifacts) {
+    if (!a.artifact.name) continue;
+    const rel = join(collection.run.id, String(collection.run.attempt), a.artifact.name);
+    const target = join(outDir, rel);
+    if (existsSync(target)) fail('already-collected', rel);
+    const tmp = join(dirname(target), `.${a.artifact.name}.${randomBytes(6).toString('hex')}.tmp`);
+    try {
+      writeFileDurable(join(tmp, 'record.json'), JSON.stringify(recordOf(collection, a), null, 2) + '\n');
+      for (const f of a.files) writeFileDurable(join(tmp, 'files', f.path), f.text);
+      renameSync(tmp, target);
+    } catch (e) {
+      rmSync(tmp, { recursive: true, force: true });
+      throw e;
+    }
+    written.push(rel);
+  }
+  return written;
+}
+
+// ---------------------------------------------------------------- CLI
+
+const USAGE = 'Usage: collector.mjs <owner/name> <run-id> <attempt> --out <dir> [--expect <expect.json>]';
+
+async function main(argv, env) {
+  const [repository, runId, attemptText, ...rest] = argv;
+  const flags = {};
+  for (let i = 0; i < rest.length; i += 2) {
+    if (!['--out', '--expect'].includes(rest[i]) || rest[i + 1] === undefined) throw new CollectorError('bad-request', USAGE);
+    flags[rest[i].slice(2)] = rest[i + 1];
+  }
+  if (!flags.out || !/^\d{1,4}$/.test(attemptText ?? '')) throw new CollectorError('bad-request', USAGE);
+  let expect = {};
+  if (flags.expect) {
+    const { readFileSync } = await import('node:fs');
+    expect = parseJson(decodeUtf8(readFileSync(flags.expect)));
+  }
+  const transport = makeTransport({ fetch: globalThis.fetch, token: env.GITHUB_TOKEN });
+  const collection = await collectRun(transport, { repository, runId, attempt: Number(attemptText), expect });
+  const written = writeCollection(flags.out, collection);
+  for (const a of collection.artifacts) console.log(`${a.outcome}\t${a.artifact.name}\t${a.problems.join(',')}`);
+  console.error(`collector: ${written.length} artifact(s) written`);
+  return collection.artifacts.every((a) => a.outcome === 'verified') ? 0 : 1;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  main(process.argv.slice(2), process.env).then(
+    (code) => process.exit(code),
+    (e) => {
+      console.error(e instanceof CollectorError || e instanceof BoundedInputError ? `collector: ${e.code}` : 'collector: failed');
+      process.exit(2);
+    },
+  );
+}
+
