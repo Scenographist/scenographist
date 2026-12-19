@@ -12,7 +12,10 @@
 // wall's centre line by more than half its thickness, the sill below the wall's
 // base, the head above the wall's top. An opening with no host wall, or whose
 // host wall is hidden, says so.
-// Distances are metres to the millimetre; under 1 mm is treated as inside.
+// Distances are metres to the millimetre. An excess of up to and including
+// 1 mm is inside (owner decision on #494): each excess is rounded to whole
+// nanometres first, so the verdict at exactly 1 mm does not depend on where
+// the wall sits or how it is rotated.
 import type { Scene, SceneObject } from "../../scene";
 import { boxOf, openingType, rotate } from "../geometry";
 import { csv, id, sourceText, type Cell, type PackSource } from "../experience/packs";
@@ -24,6 +27,9 @@ export const OPENING_HEADER = [
 ];
 export const FIT_INSIDE = "within host wall";
 const TOLERANCE = 0.001;
+const nanometres = (metres: number) => Math.round(metres * 1e9);
+/** True when an excess (metres) is past the 1 mm tolerance, compared in whole nanometres. */
+const beyond = (excess: number) => nanometres(excess) > nanometres(TOLERANCE);
 const metres = (v: number) => `${Number(v.toFixed(3))} m`;
 
 /** How an opening sits in its host wall: FIT_INSIDE, or one note per way it leaves the wall. */
@@ -43,12 +49,12 @@ export function openingFit(opening: SceneObject, wall: SceneObject | undefined):
   const centre = (opening.position.x - wall.position.x) * -along.z + (opening.position.z - wall.position.z) * along.x;
   const notes: string[] = [];
   const past = Math.max(Math.max(...corners) - half, -half - Math.min(...corners));
-  if (past > TOLERANCE) notes.push(`extends ${metres(past)} past host wall end`);
+  if (beyond(past)) notes.push(`extends ${metres(past)} past host wall end`);
   const off = Math.abs(centre) - thickness / 2;
-  if (off > TOLERANCE) notes.push(`centre ${metres(off)} off host wall line`);
+  if (beyond(off)) notes.push(`centre ${metres(off)} off host wall line`);
   const o = boxOf(opening), w = boxOf(wall);
-  if (w.min.y - o.min.y > TOLERANCE) notes.push(`sill ${metres(w.min.y - o.min.y)} below host wall base`);
-  if (o.max.y - w.max.y > TOLERANCE) notes.push(`head ${metres(o.max.y - w.max.y)} above host wall top`);
+  if (beyond(w.min.y - o.min.y)) notes.push(`sill ${metres(w.min.y - o.min.y)} below host wall base`);
+  if (beyond(o.max.y - w.max.y)) notes.push(`head ${metres(o.max.y - w.max.y)} above host wall top`);
   return notes.length ? notes.join("; ") : FIT_INSIDE;
 }
 

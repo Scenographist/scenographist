@@ -76,3 +76,46 @@ describe("opening fit in its host wall", () => {
     ]);
   });
 });
+
+// #494: the owner decided an excess of exactly 1 mm is inside. The replay is the
+// 3,280-placement probe from docs/session-handoffs/2026-12-14/A3-boundary-probe.ts:
+// 41 yaws x 4 origins (one 1 km away) x 4 boundaries x 5 excesses. Before the
+// nanometre rounding, the exact 1 mm case split 76/88 (end), 82/82 (centre),
+// 123/41 (sill) and 82/82 (head). Every other excess must keep its verdict.
+describe("exactly 1 mm past a wall boundary (#494)", () => {
+  const offsets = [0, 0.0009, 0.001, 0.0011, 0.01];
+  const origins = [[0, 0, 0], [4, 2, -3], [-19, -3, 18], [1000, 900, -1000]];
+  const verdicts = (kind: "end" | "centre" | "sill" | "head", excess: number) => {
+    const counts = { inside: 0, outside: 0 };
+    for (let step = 0; step < 41; step++) {
+      const yaw = step * 8, angle = (yaw * Math.PI) / 180, rotation = { x: 0, y: yaw, z: 0 };
+      for (const [x, y, z] of origins) {
+        const host = obj("w", { kind: "wall", position: { x, y: y + 1.4, z }, size: { width: 4, height: 2.8, depth: 0.2 }, rotation });
+        const along = kind === "end" ? 1.5 + excess : 0;
+        const across = kind === "centre" ? 0.1 + excess : 0;
+        const centreHeight = kind === "sill" ? 0.5 - excess : kind === "head" ? 2.3 + excess : 0.5;
+        const opening = obj("o", {
+          kind: "opening", parentId: "w", rotation, size: { width: 1, height: 1, depth: 0.2 },
+          position: { x: x + along * Math.cos(angle) + across * Math.sin(angle), y: y + centreHeight, z: z - along * Math.sin(angle) + across * Math.cos(angle) },
+        });
+        counts[openingFit(opening, host) === FIT_INSIDE ? "inside" : "outside"]++;
+      }
+    }
+    return counts;
+  };
+  for (const kind of ["end", "centre", "sill", "head"] as const) {
+    it(`${kind}: every placement agrees, and exactly 1 mm is inside`, () => {
+      expect(offsets.map((excess) => verdicts(kind, excess))).toEqual([
+        { inside: 164, outside: 0 },
+        { inside: 164, outside: 0 },
+        { inside: 164, outside: 0 },
+        { inside: 0, outside: 164 },
+        { inside: 0, outside: 164 },
+      ]);
+    });
+  }
+  it("1 mm plus one nanometre is outside, and its note still reads in millimetres", () => {
+    expect(openingFit(door({ position: { x: 1.501000001, y: 1.05, z: 0 } }), wall())).toBe("extends 0.001 m past host wall end");
+    expect(openingFit(door({ position: { x: 1.501, y: 1.05, z: 0 } }), wall())).toBe(FIT_INSIDE);
+  });
+});
