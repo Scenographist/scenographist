@@ -46,8 +46,15 @@ for (const width of [1440, 390, 320]) test(`Settings account and storage agree w
   await expect(page.getByTestId('settings-account-name')).toHaveText(me.email);
   if (width === 1440) await expect(page.getByTestId('button-user-menu')).toContainText(me.email);
 
-  // Keyboard reaches Data Controls (#154 two-column grid on phones).
+  // Keyboard reaches Data Controls (#154: through the Section chooser on phones).
   const data = page.getByTestId('tab-data');
+  if (width < 640) {
+    const chooser = page.getByTestId('settings-section-chooser');
+    for (let i = 0; i < 30 && !(await chooser.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+    await expect(chooser).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(chooser).toHaveAttribute('aria-expanded', 'true');
+  }
   for (let i = 0; i < 30 && !(await data.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
   await expect(data).toBeFocused();
   await page.keyboard.press('Enter');
@@ -65,6 +72,7 @@ for (const width of [1440, 390, 320]) test(`Settings account and storage agree w
   const long = { firstName: 'Bartholomew-Alexandrina', lastName: 'Fitzgerald-Montgomery-Vanderbilt-Featherstonehaugh' };
   await page.route('**/api/auth/user', async (r) => r.fulfill({ json: { ...(await (await r.fetch()).json()), ...long, email: `${'very-long-synthetic-address'.repeat(3)}@example.test` } }));
   await page.reload();
+  if (width < 640) await page.getByTestId('settings-section-chooser').click();
   await page.getByTestId('tab-account').click();
   await expect(page.getByTestId('settings-account-name')).toHaveText(`${long.firstName} ${long.lastName}`);
   if (width === 1440) await expect(page.getByTestId('button-user-menu')).toContainText(`${long.firstName} ${long.lastName}`);
