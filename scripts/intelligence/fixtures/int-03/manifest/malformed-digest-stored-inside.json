@@ -1,0 +1,32 @@
+{
+  "schema": "sceno.intelligence.manifest/v1",
+  "repository": "Scenographist/scenographist",
+  "testedSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+  "workflow": {
+    "path": ".github/workflows/ci.yml",
+    "runId": "555",
+    "runAttempt": 1,
+    "job": "studio-e2e-shard"
+  },
+  "artifact": {
+    "name": "studio-e2e-1"
+  },
+  "members": [
+    {
+      "path": "public-summary.json",
+      "size": 40,
+      "sha256": "4b15a030e9e3797d7d6d9d1b178b7538551d0d3ec426e3836d36a232135f251c"
+    },
+    {
+      "path": "receipts/notes.txt",
+      "size": 18,
+      "sha256": "e9024f1a07d29d52ad3aa5e1a18e94db1f3a9fd32b89e39d47c472cd99071e13"
+    },
+    {
+      "path": "receipts/slot-1.json",
+      "size": 21,
+      "sha256": "8a3528f531675df2dd9f51cbbf61eb4b2083e40ae49177281b9c6cb7208eff5f"
+    }
+  ],
+  "digest": "3e7475657f3638ded7e52824290b97aa8658d6916d6a9a9b9f579e0e9c254bdd"
+}

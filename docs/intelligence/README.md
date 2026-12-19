@@ -12,6 +12,7 @@ gate table, the job names and the existing tests are unchanged.
 |---|---|---|---|---|
 | #581 SCENO-INT-01 | Inventory of checks, gate table, test coverage, migrations and claims at one revision | `scripts/intelligence/check-inventory.mjs` | `schemas/intelligence/check-inventory.schema.json` | [check-inventory.md](check-inventory.md) |
 | #582 SCENO-INT-02 | Threat model, authority matrix of the producer, collector, reviewer, local agent and owner, and signed ingestion requests | `scripts/intelligence/authority.mjs` | `schemas/intelligence/authority-matrix.schema.json`, `authority-request.schema.json`, `ingestion-public-keys.schema.json` | [threat-model.md](threat-model.md), [authority.md](authority.md) |
+| #583 SCENO-INT-03 | Closed schemas of the seven record kinds (test-events, browser-receipt, manifest, domain-receipt, repair, admission, generation) with semantic checks and golden and malformed fixtures | `scripts/intelligence/schemas.mjs` | `schemas/intelligence/<kind>.v1.schema.json` | [schemas.md](schemas.md) |
 
 Shared modules, used by later issues:
 
@@ -20,6 +21,7 @@ Shared modules, used by later issues:
 | `scripts/intelligence/json-schema.mjs` | JSON Schema validator for a closed subset. Refuses a schema it cannot fully enforce. |
 | `scripts/intelligence/yaml-subset.mjs` | Reader for the YAML subset the workflow files use. Stops by name on anything else. |
 | `scripts/intelligence/authority.mjs` | `authorize`, `lintMatrix` and `verifyIngestionRequest` over `docs/intelligence/authority-matrix.json`. Every intelligence component checks its actions here. |
+| `scripts/intelligence/schemas.mjs` | `validate(kind, document, options)` for every intelligence record: closed schema plus semantic rules, named error codes. Also `canonicalJson`, `recordDigest`, `manifestDigest` and the id helpers. |
 
 ## Conventions
 
@@ -46,6 +48,11 @@ document carries its schema's id and an integer version
 (`"schema": { "id": "...", "version": 1 }`). A change that makes an older
 document invalid, or changes what a field means, takes a new major: a new `$id`
 and a new version, with the old schema file kept while documents of it exist.
+
+The intelligence records of SCENO-INT-03 (#583) carry their version in one
+string instead: `"schema": "sceno.intelligence.<kind>/v1"`, in files named
+`schemas/intelligence/<kind>.v1.schema.json` (agreed with the sessions that
+write them). [schemas.md](schemas.md) has the versioning rules.
 
 **Closed schemas.** Every object schema sets `additionalProperties: false`.
 `json-schema.mjs` enforces this and fails closed:

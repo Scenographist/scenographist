@@ -1,0 +1,26 @@
+{
+  "schema": "sceno.intelligence.generation/v1",
+  "repository": "Scenographist/scenographist",
+  "testedSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+  "run": null,
+  "number": 1,
+  "predecessor": null,
+  "manifestDigest": "72d20c7b6368eaa9f79c199cd683bcb085bdd4d25615aa11dd25488dc370ad96",
+  "admissions": [
+    "[REDACTED:token]",
+    "adm_1d6dc12619fbf79cfe5201922e6fe0a3"
+  ],
+  "rights": {
+    "retrieval": "granted",
+    "evaluation": "granted",
+    "repair-guidance": "denied",
+    "training": "denied"
+  },
+  "revocationEpoch": 3,
+  "createdAt": "2026-12-19T13:00:00Z",
+  "signature": {
+    "keyId": "reviewer-01",
+    "algorithm": "Ed25519",
+    "value": "HKHw_Fxpq4s0YfhtqggDfNx3bbFt1XHMigOh42FrZFBbLV3MVOPeCZTJIEPmbDqFqpwwVC2KE1ctxrmarSiigA"
+  }
+}
