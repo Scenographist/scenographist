@@ -300,6 +300,14 @@ The expiry alert:
   read, so of two runs on one day only one sends. If the send fails, or the
   alert is not configured, the claim is given back and the step fails, so
   the next run tries again.
+- **Headers.** The raw message carries `Message-ID` (a random UUID at the
+  sender's domain) and `Date`. The send_email binding refuses a raw
+  message without `Message-ID` (`E_FIELD_MISSING`), so without it every
+  alert failed: the daily run failed each day once the warning was due, and
+  the kill-switch alert stayed pending (fourteenth review,
+  R14-ALERT-MSGID-1). `test/workerd.test.ts` sends the kill-switch alert
+  through Miniflare's own send_email binding, and a control without the
+  header shows the alert left pending.
 
 ### The metrics-only binding
 
@@ -536,7 +544,7 @@ steps. The run then throws, so the platform records a failure.
   method the two share through their prototype, and so reach the
   dead-letter binding without naming it (fifth review, R5-PROTO-1, not
   checked in workerd). The prototype bans above are a backstop, not a
-  proof: thirteen review rounds each found a nearby gap. The structural fix is to give the Worker no send-capable binding
+  proof: fourteen review rounds each found a nearby gap. The structural fix is to give the Worker no send-capable binding
   on the dead-letter queue, and read its backlog another way (the queue
   metrics API, or a separate metrics-only Worker). That changes the plan's
   "no API token, no new secret", so it is an owner decision.
@@ -592,10 +600,12 @@ npx tsc -p tsconfig.intelligence-worker.json
 ```
 
 `test/workerd.test.ts` starts workerd through Miniflare, a dependency of
-wrangler, three times, for about 30 s in all. It uses local D1, R2 and queue
-emulation only: no network, account or provider.
+wrangler, four times, for about 40 s in all. It uses local D1, R2, queue and
+send_email emulation only: no network, account or provider. The emulated
+send_email binding writes the message to a local `.eml` file; nothing is
+sent.
 
-Mutation checks removed or weakened 231 guards one at a time, and at least
+Mutation checks removed or weakened 233 guards one at a time, and at least
 one test failed each time:
 
 - **The consumer:**
@@ -621,6 +631,7 @@ one test failed each time:
   - the owner CHECK and each clause of the `approved_at` CHECK (pattern,
     length and digit-only fraction, calendar round trip);
   - the dead letter's event-state match;
+  - the owner alert's `Message-ID` and `Date` headers;
   - the D1 change counts of `transitionBatch` and `deadLetter` (trigger
     writes counted), and the emulation's `total_changes()` count;
   - the approval rule on `dead-lettered -> queued`.

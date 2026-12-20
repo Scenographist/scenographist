@@ -108,9 +108,13 @@ export async function alertOwner(
     throw new Error('owner-alert-not-configured');
   }
   const { EmailMessage } = await loadEmail();
+  // send_email refuses a raw message without Message-ID (E_FIELD_MISSING); Date is required by RFC 5322 (#674 review 14).
+  const domain = env.INTEL_ALERT_FROM.slice(env.INTEL_ALERT_FROM.lastIndexOf('@') + 1);
   const raw = [
     `From: ${env.INTEL_ALERT_FROM}`,
     `To: ${env.INTEL_ALERT_TO}`,
+    `Message-ID: <${crypto.randomUUID()}@${domain}>`,
+    `Date: ${new Date().toUTCString()}`,
     `Subject: [sceno-intel] ${code}`,
     'Content-Type: text/plain; charset=utf-8',
     '',

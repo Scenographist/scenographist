@@ -1,10 +1,12 @@
 // The Worker in real workerd (Miniflare, local: no network, no Cloudflare account, no provider), for
-// what the node:sqlite emulation cannot show (thirteenth review of #674):
+// what the node:sqlite emulation cannot show (thirteenth and fourteenth reviews of #674):
 //  - the lockdown (src/lockdown.ts) refuses every built-in hook the review found, and the review's
 //    end-to-end proof (a WeakMap hook that writes INTEL_KEYS through the raw binding) writes nothing;
 //  - without the lockdown, the same proof does write a key (the control);
 //  - under the lockdown a signed ingest, the queue consumer and the daily cron still work, and the
 //    consumer processes the batch on its first delivery (D1 counts trigger writes, R13-D1-CHANGES-1).
+//  - the owner alert passes workerd's own send_email binding, which refuses one without Message-ID
+//    (R14-ALERT-MSGID-1).
 //
 // Harness only, not the deploy: schemas.mjs reads its schemas with node:fs and json-schema.mjs resolves
 // import.meta.url at load, and workerd has neither the repository's files nor a module URL for a bundle.
@@ -32,6 +34,10 @@ interface BundleOpts {
   lockdown: 'probe' | 'index' | 'none';
   variants: boolean;
   redactHook?: string;
+  /** Bind a real send_email binding and post a kill-switch batch, which emails the owner. */
+  alert?: boolean;
+  /** Control: alertOwner as before review 14, with no Message-ID header. */
+  noMessageId?: boolean;
 }
 
 async function bundle(opts: BundleOpts): Promise<string> {
@@ -66,6 +72,18 @@ async function bundle(opts: BundleOpts): Promise<string> {
         name: 'redact-hook',
         setup(b) {
           if (opts.redactHook) b.onLoad({ filter: /redact\.mjs$/ }, (a) => ({ contents: `${opts.redactHook}\n${readFileSync(a.path, 'utf8')}`, loader: 'js' }));
+        },
+      },
+      {
+        name: 'no-message-id',
+        setup(b) {
+          if (opts.noMessageId)
+            b.onLoad({ filter: /src[\\/]index\.ts$/ }, (a) => {
+              const src = readFileSync(a.path, 'utf8');
+              const line = /^ *`Message-ID: [^\n]*\n/m;
+              assert.match(src, line);
+              return { contents: src.replace(line, ''), loader: 'ts' };
+            });
         },
       },
       {
@@ -106,6 +124,8 @@ interface Run {
   lifecycle: { state: string; seq: number }[];
   logs: string[];
   cron: unknown;
+  /** The kill-switch post's status and ownerAlert, when opts.alert. */
+  killSwitch?: { status: number; ownerAlert: unknown };
 }
 
 async function run(opts: BundleOpts): Promise<Run> {
@@ -127,6 +147,12 @@ async function run(opts: BundleOpts): Promise<Run> {
       r2Buckets: ['INTEL_QUARANTINE'],
       queueProducers: { INTEL_QUEUE: 'intel-q', INTEL_DLQ_METRICS: 'intel-dlq' },
       queueConsumers: { 'intel-q': { maxBatchTimeout: 1, maxRetries: 1 } },
+      ...(opts.alert
+        ? {
+            email: { send_email: [{ name: 'INTEL_OWNER_ALERT', destination_address: 'owner@example.invalid' }] },
+            bindings: { INTEL_ALERT_FROM: 'alerts@example.invalid', INTEL_ALERT_TO: 'owner@example.invalid' },
+          }
+        : {}),
     } as never),
   );
   try {
@@ -137,6 +163,9 @@ async function run(opts: BundleOpts): Promise<Run> {
     await db.prepare("UPDATE kill_switch SET engaged = 0, changed_by = 'owner' WHERE id = 1").run();
     const pair = generateKeyPairSync('ed25519');
     await keys.prepare('INSERT INTO ingestion_public_keys VALUES (?, ?, ?, ?, ?)').bind('collector-k1', 'collector', 'Ed25519', encodePublicKey(pair.publicKey), 'active').run();
+    // Inserted before the first request: the Worker caches the key registry for up to 60 s.
+    const reviewer = generateKeyPairSync('ed25519');
+    if (opts.alert) await keys.prepare('INSERT INTO ingestion_public_keys VALUES (?, ?, ?, ?, ?)').bind('reviewer-k1', 'reviewer', 'Ed25519', encodePublicKey(reviewer.publicKey), 'active').run();
     const attempts = (await (await mf.dispatchFetch('https://intel.invalid/__attempts')).json()) as Record<string, string>;
     const body = `${JSON.stringify(JSON.parse(read('scripts/intelligence/fixtures/int-03/test-events/golden-client-mixed.json')))}\n`;
     const s = signIngestionRequest({
@@ -154,8 +183,18 @@ async function run(opts: BundleOpts): Promise<Run> {
     }
     const worker = (await mf.getWorker()) as unknown as { scheduled(o: object): Promise<unknown> };
     const cron = await worker.scheduled({ cron: '23 3 * * *', scheduledTime: new Date() });
+    let killSwitch: Run['killSwitch'];
+    if (opts.alert) {
+      // A reviewer engages the kill switch; the Worker emails the owner through the real send_email binding.
+      const k = signIngestionRequest({
+        path: '/v1/batches/kill-switch', body: `${JSON.stringify(JSON.parse(read('scripts/intelligence/fixtures/int-03/kill-switch/golden-engage.json')))}\n`,
+        keyId: 'reviewer-k1', privateKey: reviewer.privateKey, timestamp: Math.floor(Date.now() / 1000), nonce: randomBytes(18).toString('base64url'),
+      });
+      const kr = await mf.dispatchFetch(`https://intel.invalid${k.path}`, { method: 'POST', headers: k.headers, body: k.body });
+      killSwitch = { status: kr.status, ownerAlert: ((await kr.json()) as { ownerAlert?: unknown }).ownerAlert };
+    }
     const keyRows = (await keys.prepare('SELECT key_id, status FROM ingestion_public_keys ORDER BY key_id').all<Run['keys'][number]>()).results;
-    return { attempts, ingest: res.status, keys: keyRows, lifecycle, logs, cron };
+    return { attempts, ingest: res.status, keys: keyRows, lifecycle, logs, cron, killSwitch };
   } finally {
     await mf.dispose();
     process.stdout.write = write;
@@ -163,19 +202,31 @@ async function run(opts: BundleOpts): Promise<Run> {
 }
 
 test('workerd: under the lockdown every built-in hook is refused, no key is written, and ingest, queue and cron work', { timeout: 120_000 }, async () => {
-  const r = await run({ lockdown: 'probe', variants: true });
+  const r = await run({ lockdown: 'probe', variants: true, alert: true });
   const hooks = Object.entries(r.attempts).filter(([name]) => !name.startsWith('instance override'));
   assert.ok(hooks.length >= 14, `${hooks.length} hooks tried`);
   assert.deepEqual(hooks.filter(([, outcome]) => outcome !== 'refused'), [], 'every hook refused');
   assert.equal(r.attempts['instance override: Error subclass name'], 'works');
   assert.equal(r.attempts['instance override: array toString'], 'works');
   assert.equal(r.ingest, 202);
-  assert.deepEqual(r.keys, [{ key_id: 'collector-k1', status: 'active' }], 'no key written by the hook');
+  assert.deepEqual(r.keys, [
+    { key_id: 'collector-k1', status: 'active' },
+    { key_id: 'reviewer-k1', status: 'active' },
+  ], 'no key written by the hook');
   assert.deepEqual(r.lifecycle, [{ state: 'processed', seq: 2 }]);
   // Processed on its first delivery: no retry (before the D1 change-count fix, every step threw once it had committed).
   assert.deepEqual(r.logs.filter((l) => l.includes('queue-retry')), []);
   assert.ok(r.logs.some((l) => l.includes('"event":"queue-processed"') && l.includes('"attempts":1')), 'processed at attempt 1');
   assert.deepEqual(r.cron, { outcome: 'ok', noRetry: false });
+  // The owner alert goes through workerd's own send_email binding (review 14, R14-ALERT-MSGID-1).
+  assert.deepEqual(r.killSwitch, { status: 202, ownerAlert: 'sent' });
+  assert.deepEqual(r.logs.filter((l) => l.includes('owner-alert-failed')), []);
+});
+
+test('workerd control: send_email refuses the owner alert without a Message-ID, so it stays pending', { timeout: 120_000 }, async () => {
+  const r = await run({ lockdown: 'index', variants: false, alert: true, noMessageId: true });
+  assert.deepEqual(r.killSwitch, { status: 202, ownerAlert: 'pending' });
+  assert.ok(r.logs.some((l) => l.includes('"event":"owner-alert-failed"')), 'the send was refused');
 });
 
 test('workerd control: without the lockdown the review PoC writes an active reviewer key through readOnlyD1', { timeout: 120_000 }, async () => {

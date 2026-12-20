@@ -613,6 +613,11 @@ test('the owner alert sends codes and counts only, and is refused (left pending)
   const m = sent[0] as EmailMessage;
   assert.deepEqual([m.from, m.to], ['alerts@example.invalid', 'owner@example.invalid']);
   assert.deepEqual(m.raw.split('\r\n\r\n')[1].split('\r\n'), ['code: kill-switch-engaged', 'batches: 1']);
+  // send_email refuses a raw message without Message-ID; Date is required by RFC 5322 (#674 review 14).
+  const headers = m.raw.split('\r\n\r\n')[0].split('\r\n');
+  assert.match(headers.find((h) => h.startsWith('Message-ID: ')) ?? '', /^Message-ID: <[0-9a-f-]{36}@example\.invalid>$/);
+  const date = (headers.find((h) => h.startsWith('Date: ')) ?? '').slice(6);
+  assert.ok(Math.abs(Date.parse(date) - Date.now()) < 60_000, date);
 });
 
 test('the Worker entry routes batches and answers 404 elsewhere', async () => {
