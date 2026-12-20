@@ -146,3 +146,35 @@ it('keeps project CAD meshes for history and clears them on owner project deleti
   expect(removed.status).toBe(204);
   expect(await env.BUCKET.head(key)).toBeNull();
 });
+
+it('saves the notched planar panel and keeps its durable feature IDs through a pocket edit', async () => {
+  const { supplementalStepFixtures } = await import('../../shared/native-cad/assembly-fixture');
+  const recipe = structuredClone(supplementalStepFixtures[0].definitions[0].recipe);
+  if (recipe.version !== 2) throw new Error('Expected planar panel fixture');
+  const owner = await registerUser('cad-planar@example.test');
+  const scene = await createScene(owner);
+  const route = `/api/scenes/${scene.id}/cad-parts/apply`;
+  const created = await requestAs(owner, route, json('POST', {
+    operationId: 'planar-panel', baseRevision: scene.revision, spec: recipe,
+  }));
+  expect(created.status).toBe(200);
+  const first = await created.json() as CadApplyReceipt;
+  expect(first.params.volumeM3).toBeCloseTo(0.178, 12);
+  expect(first.params.featureIds).toEqual(expect.arrayContaining(['outline', 'depth', 'opening', 'pocket']));
+  const invalid = structuredClone(recipe);
+  invalid.pockets[0].depth = 0.11;
+  const reply = await requestAs(owner, route, json('POST', {
+    operationId: 'overdepth-pocket', objectId: first.objectId, baseRevision: first.sceneRevision, spec: invalid,
+  }));
+  expect(reply.status).toBe(400);
+  expect((await getScene(owner, scene.id)).objects[0].params).toEqual(first.params);
+  recipe.pockets[0].depth = 0.025;
+  const applied = await requestAs(owner, route, json('POST', {
+    operationId: 'shallower-pocket', objectId: first.objectId, baseRevision: first.sceneRevision, spec: recipe,
+  }));
+  expect(applied.status).toBe(200);
+  const second = await applied.json() as CadApplyReceipt;
+  expect(second.params.volumeM3).toBeCloseTo(0.181, 12);
+  expect(second.params.featureIds).toEqual(first.params.featureIds);
+  expect(second.params.meshSha256).not.toBe(first.params.meshSha256);
+});
