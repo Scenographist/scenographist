@@ -5,12 +5,12 @@
 
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import type { D1Like, D1Result, D1Statement, R2Like } from '../src/stores.ts';
+import type { D1Batchable, D1Result, D1Statement, R2Listable } from '../src/stores.ts';
 
 const root = new URL('../../', import.meta.url);
 export const read = (path: string) => readFileSync(new URL(path, root), 'utf8');
 
-export interface EmulatedD1 extends D1Like {
+export interface EmulatedD1 extends D1Batchable {
   sqlite: DatabaseSync;
   statements: string[];
   /** When set, every statement throws (a store outage). */
@@ -22,7 +22,9 @@ export interface EmulatedD1 extends D1Like {
 }
 
 export function emulatedD1(schemaSql: string): EmulatedD1 {
+  // D1 enforces foreign keys; node:sqlite does too by default (stated here so it does not depend on that default).
   const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
   sqlite.exec(schemaSql);
   const d1: EmulatedD1 = {
     sqlite,
@@ -56,12 +58,28 @@ export function emulatedD1(schemaSql: string): EmulatedD1 {
       };
       return s;
     },
+    /** As D1: the statements run in order in one transaction; any error rolls all of them back. */
+    async batch(statements: D1Statement[]): Promise<D1Result[]> {
+      if (d1.down) throw new Error('D1 unavailable');
+      const results: D1Result[] = [];
+      sqlite.exec('BEGIN');
+      try {
+        for (const st of statements) results.push(await st.run());
+        sqlite.exec('COMMIT');
+      } catch (e) {
+        sqlite.exec('ROLLBACK');
+        throw e;
+      }
+      return results;
+    },
   };
   return d1;
 }
 
-export interface EmulatedR2 extends R2Like {
-  objects: Map<string, { bytes: Uint8Array; customMetadata?: Record<string, string>; contentType?: string }>;
+export interface EmulatedR2 extends R2Listable {
+  objects: Map<string, { bytes: Uint8Array; customMetadata?: Record<string, string>; contentType?: string; uploaded: Date }>;
+  /** The upload time of the next put (R2 sets it on the server). */
+  clock: () => Date;
   down: boolean;
 }
 
@@ -69,23 +87,36 @@ export function emulatedR2(): EmulatedR2 {
   const r2: EmulatedR2 = {
     objects: new Map(),
     down: false,
+    clock: () => new Date(0),
     async head(key) {
       if (r2.down) throw new Error('R2 unavailable');
       return r2.objects.has(key) ? { key } : null;
     },
     async put(key, value, options) {
       if (r2.down) throw new Error('R2 unavailable');
-      r2.objects.set(key, { bytes: new Uint8Array(value), customMetadata: options?.customMetadata, contentType: options?.httpMetadata?.contentType });
+      r2.objects.set(key, { bytes: new Uint8Array(value), customMetadata: options?.customMetadata, contentType: options?.httpMetadata?.contentType, uploaded: r2.clock() });
       return { key };
+    },
+    /** Lexicographic, paged by an opaque cursor (here: the last key returned), as R2 list. */
+    async list({ prefix, cursor, limit }) {
+      if (r2.down) throw new Error('R2 unavailable');
+      const keys = [...r2.objects.keys()].filter((k) => k.startsWith(prefix) && (cursor === undefined || k > cursor)).sort();
+      const page = keys.slice(0, limit);
+      const truncated = keys.length > limit;
+      return { objects: page.map((key) => ({ key, uploaded: r2.objects.get(key)!.uploaded })), truncated, ...(truncated ? { cursor: page[page.length - 1] } : {}) };
     },
   };
   return r2;
 }
 
-/** Fresh INTEL_DB (the #599 migration) and INTEL_KEYS (keys-schema.sql). */
+/** Every INTEL_DB migration, in order, as wrangler applies them. */
+export const MIGRATIONS = ['0001_ingestion.sql', '0002_metadata_outbox.sql'];
+export const migrationsSql = (upTo = MIGRATIONS.length) => MIGRATIONS.slice(0, upTo).map((m) => read(`intelligence-worker/migrations/${m}`)).join('\n');
+
+/** Fresh INTEL_DB (every migration) and INTEL_KEYS (keys-schema.sql). */
 export function emulatedDatabases() {
   return {
-    db: emulatedD1(read('intelligence-worker/migrations/0001_ingestion.sql')),
+    db: emulatedD1(migrationsSql()),
     keys: emulatedD1(read('intelligence-worker/keys-schema.sql')),
   };
 }

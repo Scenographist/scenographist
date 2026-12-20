@@ -9,27 +9,29 @@
 //   4. Write the bytes to INTEL_QUARANTINE under their SHA-256.
 //   5. Parse the body strictly as JSONL (#587), check every record for
 //      secret residue (#587) and validate it against its kind (#583).
-//   6. Record the batch in INTEL_DB once: validated or rejected. A repeated
-//      body is idempotent and answers with the first batch row.
+//   6. Record the batch in INTEL_DB once, validated or rejected, in one D1
+//      transaction with its records, lifecycle row and outbox message (#600,
+//      metadata.ts). A repeated body is idempotent and answers with the
+//      first batch row.
 //   7. A validated kill-switch request engages the switch and alerts the owner.
 //
-// Nothing here moves a batch out of quarantine or queues it: that is #600
-// (metadata and outbox) and #601 (queue). Nothing here deletes anything.
+// Nothing here moves a batch out of quarantine or queues it: the outbox
+// message is sent by #601 (queue). Nothing here deletes anything.
 
 import { verifyRequest, statusOf, sha256Hex, type ClaimNonce, type IngestionConfig, type PreparedRegistry } from './verify.ts';
 import {
   claimNonce as claimNonceInDb,
   engageKillSwitch,
   findBatch,
-  insertBatch,
   markOwnerAlerted,
   ownerAlertPending,
   putQuarantine,
   quarantineKey,
   readKillSwitch,
-  type D1Like,
+  type D1Batchable,
   type R2Like,
 } from './stores.ts';
+import { recordBatch, recordRow, type RecordRow } from './metadata.ts';
 
 export const CONTRACT = 'sceno.intelligence.ingestion/v1';
 export const MAX_PROBLEMS = 50;
@@ -60,7 +62,7 @@ export interface IngestDeps {
   /** Unix seconds. */
   now: () => number;
   registry: (now: number) => Promise<PreparedRegistry>;
-  db: D1Like;
+  db: D1Batchable;
   quarantine: R2Like;
   /** parseJsonl of #587: throws an error with a closed `code` and, where known, `at.line`. */
   parseJsonl: (bytes: Uint8Array) => unknown[];
@@ -70,6 +72,8 @@ export interface IngestDeps {
   validateRecord: (kind: string, record: unknown) => { code: string; path: string }[];
   /** Every property name the kind's schema declares (#583): the only names a problem path may carry. */
   fieldNames: (kind: string) => ReadonlySet<string>;
+  /** recordDigest of #583: SHA-256 hex over the record's canonical JSON. */
+  recordDigest: (record: unknown) => string;
   alertOwner: (code: string, counts: Record<string, number>) => Promise<void>;
   log: (entry: Record<string, unknown>) => void;
 }
@@ -292,9 +296,11 @@ export async function handleIngest(request: Request, deps: IngestDeps): Promise<
     if (existing) return await answer(existing.state, existing.record_count, true);
     await putQuarantine(deps.quarantine, qKey, bytes, { kind, keyId, identity, receivedAt, contract: CONTRACT });
     const state = checked.problems.length ? 'rejected' : 'validated';
-    const inserted = await insertBatch(
+    const rows: RecordRow[] = state === 'validated' ? checked.records.map((r, i) => recordRow(kind, r, i + 1, deps.recordDigest(r))) : [];
+    const inserted = await recordBatch(
       deps.db,
       { batchId, kind, state, recordCount: checked.records.length, problems: JSON.stringify(checked.problems), keyId, identity, nonce, receivedAt, quarantineKey: qKey },
+      rows,
       { requireReleased: kind !== 'kill-switch' },
     );
     if (inserted) return await answer(state, checked.records.length, false);

@@ -95,8 +95,10 @@ reason. No input text is echoed, in the response or in the batch row.
    a second email (at least once).
 
 The API never releases the kill switch, never deletes anything, never moves a
-batch out of quarantine and never queues it. Those are #600 (metadata and
-outbox), #601 (queue) and #602 (objects and retention).
+batch out of quarantine and never queues it. Step 6 writes the batch row in
+one transaction with its records, lifecycle row and outbox message (#600,
+[metadata-outbox.md](metadata-outbox.md)); #601 sends the message to the
+queue, and #602 handles objects and retention.
 
 ## Storage
 
@@ -282,5 +284,5 @@ Mutation checks run during development:
   unless the code casts it away; `readOnlyD1` and review are the last layers.
 - **Paths outside the prefix.** `index.ts` answers 404 for any path outside
   `/v1/batches/` before looking at the method.
-- **No `nonce` cleanup.** Expired nonce rows are deleted by the daily cron
-  (#600/#601), not here.
+- **No `nonce` cleanup here.** Expired nonce rows are deleted by the daily
+  cron (`scheduled` in `index.ts`, #600), not by the API.
