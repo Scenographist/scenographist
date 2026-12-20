@@ -81,7 +81,15 @@ it('seals the editable A/B inputs and regenerates compiled bytes from frozen fil
   const first = await compile(b);
   const second = await compile(b);
   expect(first.status).toBe(200);
-  expect(await first.text()).toBe(await second.text());
+  const original = await first.text();
+  expect(original).toBe(await second.text());
+  const derivedKey = `users/${owner.id}/projects/${created.projectId}/takes/${b}/native-world-take-v1/compiled/${frozenB.digest}.json`;
+  const derived = await env.BUCKET.get(derivedKey);
+  expect(await derived?.text()).toBe(original);
+  await env.BUCKET.put(derivedKey, 'modified');
+  expect((await compile(b)).status).toBe(409);
+  await env.BUCKET.delete(derivedKey);
+  expect(await (await compile(b)).text()).toBe(original);
 
   const meshFile = path(a) + '/files/' + defA.mesh.sha256;
   const download = await requestAs(owner, meshFile);

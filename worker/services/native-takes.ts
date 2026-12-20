@@ -84,7 +84,15 @@ export async function readCompiledNativeTake(env: Env, userId: string, takeId: s
   const context = await takeContext(env, userId, takeId);
   const { manifest, digest } = await loadManifest(env, context);
   try {
-    return await compileFrozenNativeTake(manifest, digest, hash => verifiedFile(env, fileKey(context.prefix, hash), hash));
+    const result = await compileFrozenNativeTake(manifest, digest, hash => verifiedFile(env, fileKey(context.prefix, hash), hash));
+    const key = `${context.prefix}/compiled/${digest}.json`;
+    const stored = await env.BUCKET.put(key, Uint8Array.from(result.bytes), {
+      onlyIf: { etagDoesNotMatch: '*' },
+      httpMetadata: { contentType: 'application/json' },
+      customMetadata: { sha256: result.digest },
+    });
+    if (!stored) await verifiedFile(env, key, result.digest, result.bytes.byteLength);
+    return result;
   } catch (error) {
     if (error instanceof ApiError) throw error;
     throw new ApiError(409, error instanceof Error ? error.message : 'Native take could not be compiled');
