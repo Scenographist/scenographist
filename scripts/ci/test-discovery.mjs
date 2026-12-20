@@ -26,7 +26,6 @@ const PY_TEST = /(?:^|\/)test_[^/]+\.py$|_test\.py$/;
  */
 export const NOT_RUN_BY_CI = [
   'native/agent/agent.test.ts',
-  'native/render/backend-compare.test.ts',
   'native/render/shot-agent.test.ts',
   'native/render/shot-delivery.test.ts',
   'native/render/shot.test.ts',
