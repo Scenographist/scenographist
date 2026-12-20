@@ -195,9 +195,14 @@ rename would leave an empty claim, and the attempt would read as
 - **GitHub's digest is computed by the uploading runner.** It proves the bytes
   did not change after upload. It does not prove the job was honest; that is
   the manifest and job separation (#586, #582).
-- **Artifacts are listed per run, not per attempt.** An artifact from another
-  attempt is caught by the manifest's `runAttempt` (`identity-mismatch`), and
-  an unbound one cannot be told apart. #596 should record this.
+- **Artifacts are listed per run, not per attempt.** Since #596, an artifact
+  created outside the attempt's `[run_started_at, updated_at]` window is left
+  out and counted in `otherAttempts`. Inside the window, or without usable
+  times, the manifest's `runAttempt` binds it (`identity-mismatch`). An
+  unbound one cannot be told apart. See `docs/intelligence/backfill.md`.
+- **IDs and errors:** each record has an idempotent `id` (`eventId`). Errors
+  carry the HTTP `status` (`null` for a failed request), and `isTransient`
+  classifies them for retries (#596).
 - **Exit code:** `unbound` is not a failure of the collector. The CLI still
   exits `1` unless everything is `verified`.
 - **Whole zip in memory:** the zip is read into memory (64 MiB at most), as

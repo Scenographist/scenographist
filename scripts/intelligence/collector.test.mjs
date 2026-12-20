@@ -23,6 +23,9 @@ import {
   recordOf,
   storable,
   trustOf,
+  eventId,
+  inAttempt,
+  isTransient,
 } from './collector.mjs';
 import { manifestDigest, validateManifest } from './manifest.mjs';
 
@@ -160,6 +163,7 @@ function fakeApi({ meta = runMeta(), artifacts, pageSize = 100, redirect = () =>
       expired: a.expired ?? false,
       digest: 'digest' in a ? a.digest : `sha256:${sha256(a.bytes)}`,
       workflow_run: { id: Number(RUN_ID), head_sha: a.headSha ?? SHA },
+      ...(a.createdAt ? { created_at: a.createdAt } : {}),
       _location: url.href,
     };
   });
@@ -632,9 +636,10 @@ test('refusals without a usable name are kept in the run record', async () => {
     writeCollection(out, c);
     const run = JSON.parse(readFileSync(join(out, RUN_ID, '1', '_run.json'), 'utf8'));
     assert.deepEqual(run.artifacts, [
-      { name: NAME, outcome: 'unbound', problems: ['no-trusted-manifest'] },
+      { id: eventId(REPO, RUN_ID, 1, NAME), name: NAME, outcome: 'unbound', problems: ['no-trusted-manifest'] },
       { name: null, outcome: 'refused', problems: ['metadata-mismatch'] },
     ]);
+    assert.equal(run.otherAttempts, 0);
     assert.deepEqual(run.trust, c.trust);
   } finally {
     rmSync(out, { recursive: true, force: true });
@@ -660,4 +665,49 @@ test('the CLI refuses bad arguments without any network call', () => {
     assert.equal(r.status, 2, args.join(' '));
     assert.match(r.stderr, /^collector: bad-request\n$/);
   }
+});
+
+// ---------------------------------------------------------------- attempts, identity, retries (#596)
+
+test('artifacts created outside the attempt window belong to another attempt', async () => {
+  const { bytes } = artifactZip({ members: MEMBERS });
+  const meta = runMeta({ run_attempt: 2, run_started_at: '2026-12-19T10:00:00Z', updated_at: '2026-12-19T10:30:00Z' });
+  const api = fakeApi({ meta, artifacts: [{ bytes, name: 'first-attempt', createdAt: '2026-12-19T09:10:00Z' }, { bytes, name: 'second-attempt', createdAt: '2026-12-19T10:20:00Z' }] });
+  const c = await collectRun(transportFor(api), request({}, 2));
+  assert.deepEqual(c.artifacts.map((a) => a.artifact.name), ['second-attempt']);
+  assert.equal(c.otherAttempts, 1);
+  assert.equal(api.calls.filter((x) => x.url.includes('/zip')).length, 1, 'the other attempt is never downloaded');
+  // An expected artifact of another attempt is missing here, never borrowed.
+  const e = await collectRun(transportFor(fakeApi({ meta, artifacts: [{ bytes, name: 'first-attempt', createdAt: '2026-12-19T09:10:00Z' }] })), request({ 'first-attempt': { manifestDigest: 'a'.repeat(64), job: JOB } }, 2));
+  assert.deepEqual(e.artifacts.map((a) => [a.artifact.name, a.outcome, a.problems]), [['first-attempt', 'missing', ['not-listed']]]);
+  // Without usable times nothing is left out.
+  const run = { startedAt: null, updatedAt: null };
+  assert.equal(inAttempt({ created_at: '2020-01-01T00:00:00Z' }, run), true);
+  assert.equal(inAttempt({ created_at: 'yesterday' }, { startedAt: '2026-12-19T10:00:00Z', updatedAt: '2026-12-19T10:30:00Z' }), true);
+  assert.equal(inAttempt({ created_at: '2026-12-19T10:30:00Z' }, { startedAt: '2026-12-19T10:00:00Z', updatedAt: '2026-12-19T10:30:00Z' }), true, 'inclusive');
+});
+
+test('event IDs are stable and distinct per repository, run, attempt and name', () => {
+  const id = eventId(REPO, RUN_ID, 1, NAME);
+  assert.match(id, /^col_[0-9a-f]{40}$/);
+  assert.equal(eventId(REPO, Number(RUN_ID), '1', NAME), id, 'types do not matter');
+  const others = [eventId(REPO, RUN_ID, 2, NAME), eventId(REPO, '4242424243', 1, NAME), eventId('a/b', RUN_ID, 1, NAME), eventId(REPO, RUN_ID, 1, 'other')];
+  assert.equal(new Set([id, ...others]).size, 5);
+});
+
+test('failures carry their HTTP status, and only network, 429 and 5xx are transient', async () => {
+  const status = async (code) => {
+    try {
+      await makeTransport({ fetch: async () => new Response(null, { status: code }) }).getJson('/x');
+    } catch (e) {
+      return e;
+    }
+  };
+  for (const code of [429, 500, 502, 503]) assert.equal(isTransient(await status(code)), true, String(code));
+  for (const code of [401, 403, 404, 410, 422]) assert.equal(isTransient(await status(code)), false, String(code));
+  const offline = await makeTransport({ fetch: async () => { throw new Error('offline'); } }).getJson('/x').catch((e) => e);
+  assert.equal(offline.status, null);
+  assert.equal(isTransient(offline), true);
+  assert.equal(isTransient(new Error('x')), false);
+  assert.equal(isTransient(new CollectorError('bad-request')), false);
 });
