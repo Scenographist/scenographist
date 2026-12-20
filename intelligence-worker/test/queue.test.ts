@@ -10,7 +10,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import plan from '../../docs/intelligence/resource-plan.json' with { type: 'json' };
 import { signIngestionRequest } from '../../scripts/intelligence/authority.mjs';
-import worker, { DAILY_CRON, runDaily, runQueue, type Env } from '../src/index.ts';
+import worker, { DAILY_CRON, DLQ_MONITOR_CRON, runDaily, runDlqMonitor, runQueue, type Env } from '../src/index.ts';
 import { OUTBOX_CONTRACT, transitionBatch } from '../src/metadata.ts';
 import {
   backoffSeconds,
@@ -77,15 +77,24 @@ async function deadLettered(r: Rig, text = TEST_EVENTS): Promise<string> {
 }
 const ok: ProcessOutcome = { ok: true };
 
-test('the plan and the example config: 3 retries into the dead-letter queue, a 10-day expiry warning, the daily cron', () => {
+test('the plan and the example config: 3 retries into the dead-letter queue, a 10-day expiry warning, the dead-letter check on its own exempt cron', () => {
   const p = plan as unknown as { queues: { binding: string; maxRetries: number; deadLetterQueue: string }[]; deadLetterQueues: { name: string; metricsBinding: { binding: string; sendCalls: string }; monitoring: { cron: string; statusTable: string; expiryWarningDays: number } }[] };
   assert.equal(p.queues[0].binding, 'INTEL_QUEUE');
   assert.equal(p.queues[0].maxRetries, MAX_RETRIES);
   assert.equal(p.deadLetterQueues[0].name, p.queues[0].deadLetterQueue);
   assert.deepEqual([p.deadLetterQueues[0].metricsBinding.binding, p.deadLetterQueues[0].metricsBinding.sendCalls], ['INTEL_DLQ_METRICS', 'forbidden']);
-  assert.deepEqual([p.deadLetterQueues[0].monitoring.cron, p.deadLetterQueues[0].monitoring.statusTable], [DAILY_CRON, 'dlq_status']);
+  assert.deepEqual([p.deadLetterQueues[0].monitoring.cron, p.deadLetterQueues[0].monitoring.statusTable], [DLQ_MONITOR_CRON, 'dlq_status']);
+  // The dead-letter check keeps running while the kill switch is engaged (#676); the daily run stops.
+  const crons = (plan as unknown as { crons: { expression: string; stopsWhenKillSwitchEngaged: boolean; killSwitchExemption?: { task: string; allows: string[] } }[] }).crons;
+  const byExpr = Object.fromEntries(crons.map((c) => [c.expression, c]));
+  assert.equal(byExpr[DAILY_CRON].stopsWhenKillSwitchEngaged, true);
+  assert.equal(byExpr[DLQ_MONITOR_CRON].stopsWhenKillSwitchEngaged, false);
+  assert.deepEqual(byExpr[DLQ_MONITOR_CRON].killSwitchExemption?.task, 'dlq-monitor');
+  assert.deepEqual([...(byExpr[DLQ_MONITOR_CRON].killSwitchExemption?.allows ?? [])].sort(), ['dlq-metrics-read', 'dlq-status-write', 'owner-alert-dlq-near-expiry']);
+  assert.deepEqual((plan as unknown as { killSwitch: { exemptCrons: string[] } }).killSwitch.exemptCrons, [DLQ_MONITOR_CRON]);
   assert.equal(p.deadLetterQueues[0].monitoring.expiryWarningDays, EXPIRY_WARNING_DAYS);
   const toml = read('deployment/intelligence/wrangler.intelligence.example.toml');
+  for (const cron of [DLQ_MONITOR_CRON, DAILY_CRON]) assert.ok(toml.includes(`"${cron}"`), cron);
   assert.match(toml, /\[\[queues\.consumers\]\][^[]*max_retries = 3\b[^[]*dead_letter_queue = "sceno-intel-processing-dlq"/);
   // A stuck batch has outlived every delivery of its message: 1 + MAX_RETRIES, each delayed at most MAX_DELAY_SECONDS.
   assert.ok(STUCK_QUEUED_SECONDS > (1 + MAX_RETRIES) * MAX_DELAY_SECONDS);
@@ -533,7 +542,7 @@ test('dlq_status: depth, bytes and the oldest message age from metrics(); one ex
   assert.deepEqual((await status({ backlogCount: -1, backlogBytes: Number.NaN, oldestMessageTimestamp: 'not a date' })).oldestMessageAgeSeconds, null);
   assert.throws(() => exec(r.env.INTEL_DB, "INSERT INTO dlq_status (id, backlog_count, backlog_bytes, dead_lettered_batches, recorded_at) VALUES (2, 0, 0, 0, 'x')"), /CHECK/);
 
-  // Through the daily run: the alert is sent once a day; a failed send is not marked and is retried the next run.
+  // Through the dead-letter check: the alert is sent once a day; a failed send is not marked and is retried the next run.
   const sent: string[] = [];
   const logs: Record<string, unknown>[] = [];
   r.dlq.metrics = { backlogCount: 1, backlogBytes: 10, oldestMessageTimestamp: new Date((now - 11 * day) * 1000) };
@@ -542,7 +551,7 @@ test('dlq_status: depth, bytes and the oldest message age from metrics(); one ex
     if (failSend) throw new Error('send failed');
     sent.push(`${code} ${JSON.stringify(counts)}`);
   };
-  const run = (at: number) => runDaily({ cron: DAILY_CRON, scheduledTime: at * 1000 }, r.env, { log: (e) => void logs.push(e), alert });
+  const run = (at: number) => runDaily({ cron: DLQ_MONITOR_CRON, scheduledTime: at * 1000 }, r.env, { log: (e) => void logs.push(e), alert });
   await assert.rejects(run(now), /dlq-status/);
   assert.equal(one(r.env.INTEL_DB, 'SELECT alerted_on FROM dlq_status')!.alerted_on, null);
   failSend = false;
@@ -561,28 +570,44 @@ test('dlq_status: depth, bytes and the oldest message age from metrics(); one ex
   assert.equal(await claimDlqAlert(r.env.INTEL_DB, t + 1), false);
   await releaseDlqAlert(r.env.INTEL_DB, t, claim.previous);
   assert.deepEqual(await claimDlqAlert(r.env.INTEL_DB, t + 2), claim, 'released: the next run claims it again');
-  // The metrics call failing fails the step; the earlier steps still ran.
+  // The metrics call failing fails the run. The check does nothing else: no reconcile, no dispatch.
   r.dlq.metrics = null;
   await assert.rejects(run(now + 2 * day), /dlq-status/);
-  assert.ok(logs.some((e) => e.event === 'reconciled'));
+  assert.deepEqual(logs.filter((e) => e.event === 'reconciled' || e.event === 'reconcile-skipped'), []);
 });
 
-test('the daily run stops while the kill switch is engaged: no dispatch, no sweep, no metrics call', async () => {
+test('the daily run stops while the kill switch is engaged; the exempt dead-letter check runs and does nothing else', async () => {
   const r = rig();
+  const day = 86_400;
   await accept(r);
   engage(r);
   const logs: Record<string, unknown>[] = [];
-  await runDaily({ cron: DAILY_CRON, scheduledTime: r.clock.now * 1000 }, r.env, { log: (e) => void logs.push(e), alert: async () => assert.fail('no alert') });
+  const sent: string[] = [];
+  const opts = { log: (e: Record<string, unknown>) => void logs.push(e), alert: async (code: string) => void sent.push(code) };
+  await runDaily({ cron: DAILY_CRON, scheduledTime: r.clock.now * 1000 }, r.env, opts);
   assert.deepEqual([...logs], [{ event: 'reconcile-skipped', reason: 'kill-switch-engaged' }]);
   assert.equal(r.env.INTEL_QUEUE.sent.length, 0);
-  assert.equal(r.dlq.calls, 0);
+  assert.equal(r.dlq.calls, 0, 'the daily run no longer reads the dead-letter queue');
   assert.equal(count(r.env.INTEL_DB, 'dlq_status'), 0);
-  r.release();
-  await runDaily({ cron: '41 4 * * 0', scheduledTime: r.clock.now * 1000 }, r.env, { log: (e) => void logs.push(e) });
-  assert.equal(r.dlq.calls, 0, 'the weekly cron is #602');
-  await runDaily({ cron: DAILY_CRON, scheduledTime: r.clock.now * 1000 }, r.env, { log: (e) => void logs.push(e) });
-  assert.equal(r.env.INTEL_QUEUE.sent.length, 1, 'released: the outbox is swept');
+  // Engaged: the dead-letter check still records the status and alerts the owner, and dispatches nothing (#676 exemption).
+  r.dlq.metrics = { backlogCount: 1, backlogBytes: 10, oldestMessageTimestamp: new Date((r.clock.now - 11 * day) * 1000) };
+  logs.length = 0;
+  await runDaily({ cron: DLQ_MONITOR_CRON, scheduledTime: r.clock.now * 1000 }, r.env, opts);
   assert.equal(r.dlq.calls, 1);
+  assert.equal(count(r.env.INTEL_DB, 'dlq_status'), 1);
+  assert.deepEqual(sent, ['dlq-expiry-warning']);
+  assert.deepEqual(logs.map((e) => e.event), ['dlq-status']);
+  assert.equal(r.env.INTEL_QUEUE.sent.length, 0, 'no dispatch while engaged');
+  assert.equal(lifecycle(r, one(r.env.INTEL_DB, 'SELECT batch_id FROM batch_lifecycle')!.batch_id as string)!.state, 'validated', 'no sweep, no transition');
+  // runDlqMonitor answers only its own cron.
+  await runDlqMonitor({ cron: DAILY_CRON, scheduledTime: r.clock.now * 1000 }, r.env, opts);
+  assert.equal(r.dlq.calls, 1);
+  r.release();
+  await runDaily({ cron: '41 4 * * 0', scheduledTime: r.clock.now * 1000 }, r.env, opts);
+  assert.equal(r.dlq.calls, 1, 'the weekly cron is #602');
+  await runDaily({ cron: DAILY_CRON, scheduledTime: r.clock.now * 1000 }, r.env, opts);
+  assert.equal(r.env.INTEL_QUEUE.sent.length, 1, 'released: the outbox is swept');
+  assert.equal(r.dlq.calls, 1, 'still not by the daily run');
 });
 
 // Compile-time checks (tsc in CI): the dead-letter binding has no methods, so neither a send nor

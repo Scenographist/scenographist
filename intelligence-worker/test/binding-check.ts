@@ -35,7 +35,7 @@ export function withoutComments(text: string): string {
  * this table, so the two cannot drift apart (fourth review of #674, R4-SYNC-1): to pass env to a
  * new function, add it here, and its declaration is then pinned too.
  */
-export const ENV_PARAMS: Record<string, number> = { registryFor: 0, depsFor: 0, alertOwner: 0, runDaily: 1, runQueue: 1 };
+export const ENV_PARAMS: Record<string, number> = { registryFor: 0, depsFor: 0, alertOwner: 0, runDaily: 1, runDlqMonitor: 1, runQueue: 1 };
 
 /**
  * Functions that receive a binding, by their home file: each is declared only there, as a top-level
