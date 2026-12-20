@@ -43,7 +43,8 @@ const ENV_FORMS = [
  * new function, add it here, and its declaration is then pinned too.
  */
 export const ENV_PARAMS: Record<string, number> = { registryFor: 0, depsFor: 0, alertOwner: 0, runDaily: 1, runQueue: 1 };
-const ENV_CALLERS = new RegExp(`(?:^|[^\\w$.])(?:${Object.keys(ENV_PARAMS).map((fn) => `${fn}\\(${'[A-Za-z_$][\\w$]*, '.repeat(ENV_PARAMS[fn])}`).join('|')})$`);
+const escapeRe = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const ENV_CALLERS = new RegExp(`(?:^|[^\\w$.])(?:${Object.keys(ENV_PARAMS).map((fn) => `${escapeRe(fn)}\\(${'[A-Za-z_$][\\w$]*, '.repeat(ENV_PARAMS[fn])}`).join('|')})$`);
 
 /**
  * Functions that receive a binding, by their home file: each is declared only there, as a top-level
@@ -59,7 +60,15 @@ export const HOMES: Record<string, string> = { readDlqMetrics: 'queue.ts', dispa
  */
 const REACH_AROUND = new Set(['arguments', 'Reflect', 'globalThis', 'eval', 'Function', 'Proxy', 'structuredClone']);
 /** Object's reflection over values: a whole bindings object could be walked through these (#674 review). */
-const OBJECT_REFLECTION = new Set(['values', 'entries', 'assign', 'getOwnPropertyDescriptor', 'getOwnPropertyDescriptors', 'fromEntries', 'defineProperty', 'defineProperties']);
+const OBJECT_REFLECTION = new Set(['values', 'entries', 'assign', 'getOwnPropertyDescriptor', 'getOwnPropertyDescriptors', 'fromEntries', 'defineProperty', 'defineProperties', 'getPrototypeOf', 'setPrototypeOf']);
+/**
+ * Members that reach an object's prototype. The two queue bindings are instances of one runtime
+ * class, so code holding INTEL_QUEUE could hook a method the dead-letter binding shares (fifth review
+ * of #674, R5-PROTO-1). A backstop only: the structural fix is an owner decision.
+ */
+const PROTOTYPE_MEMBERS = new Set(['constructor', 'prototype', '__proto__']);
+/** verify.ts's plain-object test, the one reviewed use of a prototype in src/. */
+const PINNED_PROTOTYPE_USE = { 'verify.ts': 'Object.getPrototypeOf(v) === Object.prototype' } as Record<string, string>;
 
 function syntaxFindings(name: string, text: string): string[] {
   const file = ts.createSourceFile('check.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
@@ -75,6 +84,21 @@ function syntaxFindings(name: string, text: string): string[] {
     if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'Object' && OBJECT_REFLECTION.has(node.name.text)) {
       out.push(`${name}: Object.${node.name.text} is not allowed in src/`);
     }
+    // Element access by a literal name is caught by the string check below.
+    if (ts.isPropertyAccessExpression(node) && PROTOTYPE_MEMBERS.has(node.name.text)) {
+      out.push(`${name}: prototype access is not allowed in src/`);
+    }
+    if (ts.isStringLiteralLike(node) && PROTOTYPE_MEMBERS.has(node.text)) out.push(`${name}: names a prototype member`);
+    // `this` only in class members: a plain function called as a method would capture its receiver (R5-PROTO-1).
+    if (node.kind === ts.SyntaxKind.ThisKeyword) {
+      let fn: ts.Node | undefined = node.parent;
+      while (fn && !ts.isFunctionLike(fn) && !ts.isClassLike(fn)) fn = fn.parent;
+      while (fn && ts.isArrowFunction(fn)) {
+        fn = fn.parent;
+        while (fn && !ts.isFunctionLike(fn) && !ts.isClassLike(fn)) fn = fn.parent;
+      }
+      if (!fn || ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn)) out.push(`${name}: this outside a class member`);
+    }
     // The Worker's env reaches src/ only through the default export's handlers (pinned in index.ts), never as a module.
     if (ts.isStringLiteralLike(node) && /^cloudflare:workers$/.test(node.text)) out.push(`${name}: cloudflare:workers is not allowed in src/`);
     ts.forEachChild(node, visit);
@@ -87,12 +111,16 @@ function syntaxFindings(name: string, text: string): string[] {
 export function bindingFindings(name: string, text: string): string[] {
   // Only .ts sources may sit under src/: anything else could be bundled without being scanned.
   if (!name.endsWith('.ts') || /\.(?:m|c)ts$/.test(name)) return [`${name}: not a .ts source, so not scanned`];
+  const findings: string[] = [];
+  const pinned = PINNED_PROTOTYPE_USE[name];
+  if (pinned) text = text.replace(pinned, 'true');
   const src = withoutComments(text);
-  const findings: string[] = syntaxFindings(name, text);
+  findings.push(...syntaxFindings(name, text));
   for (const m of src.matchAll(/\benv\b/g)) {
     const at = m.index!;
     const after = src.slice(at);
-    const before = src.slice(Math.max(0, at - 40), at);
+    // The whole prefix, not a window: a window could start inside a longer name (fifth review of #674, R5-WIN-1).
+    const before = src.slice(0, at);
     const end = src.indexOf('\n', at);
     const line = src.slice(src.lastIndexOf('\n', at) + 1, end === -1 ? undefined : end).trim();
     const form = ENV_FORMS.findIndex((re) => re.test(after));
@@ -129,12 +157,18 @@ function callerFindings(name: string, src: string): string[] {
   const visit = (node: ts.Node): void => {
     // Declarations that bind the name in scope (a property or method name binds nothing: `x.f(env` is refused by the env rules).
     const parent = node.parent as (ts.Node & { name?: ts.Node }) | undefined;
+    // The producer dispatchOutbox holds is never reassigned or shadowed, so its one sendBatch line sends to INTEL_QUEUE (R5-PROTO-1).
+    if (ts.isIdentifier(node) && node.text === 'producer' && parent) {
+      const assigned = ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
+      const declared = (parent as { name?: ts.Node }).name === node && !ts.isPropertyAccessExpression(parent) && !ts.isPropertyAssignment(parent) && !ts.isPropertySignature(parent);
+      if (assigned || (declared && !(name === 'queue.ts' && ts.isParameter(parent) && ts.isFunctionDeclaration(parent.parent) && parent.parent.name?.text === 'dispatchOutbox'))) out.push(`${name}: producer is reassigned or declared again`);
+    }
     const binds = !!parent && (ts.isFunctionDeclaration(parent) || ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent) || ts.isClassDeclaration(parent) || ts.isImportSpecifier(parent) || ts.isImportClause(parent) || ts.isNamespaceImport(parent) || ts.isImportEqualsDeclaration(parent) || ts.isEnumDeclaration(parent) || ts.isModuleDeclaration(parent));
-    if (ts.isIdentifier(node) && ts.isImportSpecifier(node.parent) && (Object.hasOwn(HOMES, node.text) || Object.hasOwn(ENV_PARAMS, node.text))) {
+    if (ts.isIdentifier(node) && ts.isImportSpecifier(node.parent) && Object.hasOwn(HOMES, node.text)) {
       const spec = node.parent;
       const from = spec.parent.parent.parent.moduleSpecifier;
       const home = HOMES[node.text];
-      if (!home || spec.propertyName || !ts.isStringLiteral(from) || from.text !== `./${home}`) out.push(`${name}: ${node.text} may only be imported from ./${home ?? 'index.ts (never)'} under its own name`);
+      if (spec.propertyName || !ts.isStringLiteral(from) || from.text !== `./${home}`) out.push(`${name}: ${node.text} may only be imported from ./${home} under its own name`);
     } else if (ts.isIdentifier(node) && Object.hasOwn(HOMES, node.text) && binds && parent!.name === node) {
       if (name !== HOMES[node.text] || parent!.parent !== file) out.push(`${name}: ${node.text} may only be declared at the top level of ${HOMES[node.text]}`);
     } else if (ts.isIdentifier(node) && Object.hasOwn(ENV_PARAMS, node.text) && binds && parent!.name === node) {
@@ -200,7 +234,7 @@ function exportFindings(name: string, src: string): string[] {
  * The queue rules of #601 (resource plan deadLetterQueues[0].metricsBinding:
  * metrics-only, sendCalls forbidden). INTEL_DLQ_METRICS and INTEL_QUEUE are
  * named only in index.ts, each in exactly the listed forms, so the
- * dead-letter binding reaches nothing but readDlqMetrics (which calls
+ * dead-letter binding is named nowhere but readDlqMetrics (which calls
  * metrics() and nothing else). And send or sendBatch, under any spelling a
  * name scan sees, appears only in its listed places: the producer call in
  * dispatchOutbox, the owner alert, and their two type declarations. A send
@@ -233,7 +267,9 @@ function queueFindings(name: string, src: string): string[] {
     sends = sends.split(form).join('');
   }
   // Any other send or sendBatch, or a string naming one. A name built at run time ('se' + 'nd') is not seen
-  // here; it cannot reach the dead-letter binding, which only readDlqMetrics receives (below).
+  // here; it cannot reach the dead-letter binding by name, which only readDlqMetrics receives (below).
+  // Code holding INTEL_QUEUE could still reach a method the two bindings share through their
+  // prototype; the prototype bans in syntaxFindings are a backstop for that, not a proof (R5-PROTO-1).
   if (/send/i.test(sends)) out.push(`${name}: send or sendBatch outside its listed places`);
   // The dead-letter binding's type (a brand with no methods) is named only where listed, so nothing
   // else accepts it, and readDlqMetrics, the one function that does, only calls metrics() through
@@ -251,7 +287,7 @@ function queueFindings(name: string, src: string): string[] {
   // Best effort only: a name assembled at run time ('dlq_re' + 'plays') is not seen. The structural
   // fix keeps approvals out of the Worker's reach and is an owner decision (third review of #674).
   const reviewed = name === 'queue.ts' ? Object.values(APPROVAL_SQL) : [];
-  if (decodedStrings(src).some((t) => /replays/i.test(t) && !reviewed.includes(t)) || namesAndPatterns(src).some((t) => /replays/i.test(t))) {
+  if (decodedStrings(src).some((t) => /replays/i.test(t) && !reviewed.includes(t)) || namesAndPatterns(src).some((t) => /dlq_?replays/i.test(t))) {
     out.push(`${name}: names the approvals table (dlq_replays) outside its reviewed statements`);
   }
   out.push(...entryFindings(name, src));

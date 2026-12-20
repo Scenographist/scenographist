@@ -650,6 +650,17 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
     "export let side: unknown = 1;\nside = { fetch: async () => new Response('') };",
     // The approvals table named by an identifier or a regular expression (R4-SCAN-1).
     'function s1() { return `${/dlq_replays/.source}`; }',
+    'class C { #dlq_replays = 1; get n() { return this.#dlq_replays; } }',
+    // Fifth review of #674: env passed in another position (R5-COV-1), and prototype reach (R5-PROTO-1).
+    'function t1(x: unknown, env: Env) { return registryFor(x, env); }',
+    'function t2(c: { cron: string; scheduledTime: number }, env: Env) { return runDaily(env, c); }',
+    'function p1(q: object) { return (q as unknown as { constructor: { prototype: object } }).constructor.prototype; }',
+    "function p2(q: object) { return (q as unknown as Record<string, unknown>)['__proto__']; }",
+    'function p3(q: object) { return Object.getPrototypeOf(q); }',
+    'function p4(q: object) { return Object.setPrototypeOf(q, null); }',
+    "function p5(q: Record<string, unknown>) { const k = 'prototype'; return q[k]; }",
+    'function p6(this: unknown) { return this; }',
+    'const p7 = function () { return () => this; };',
     'function s2() { return Object.keys({ dlq_replays: 0 })[0]; }',
     'function dlq_replays() { return 1; }\nfunction s3() { return dlq_replays.name; }',
     'export const p = (x: object) => Object.getOwnPropertyDescriptors(x);',
@@ -679,8 +690,20 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
   }
   assert.notDeepEqual(bindingFindings('index.ts', inIndex("import { dispatchOutbox as send2 } from './queue.ts';")), []);
   assert.notDeepEqual(bindingFindings('ingest.ts', "import { readOnlyD1 } from './queue.ts';\n"), []);
+  // A caller name that ends in a listed one, with an argument long enough to push the listed name to a
+  // window's edge (fifth review of #674, R5-WIN-1): refused at every length.
+  for (let n = 1; n <= 45; n++) {
+    const a = 'a'.repeat(n);
+    assert.notDeepEqual(bindingFindings('index.ts', inIndex(`function trigger(${a}: unknown, env: Env) { return evilrunDaily(${a}, env); }`)), [], `length ${n}`);
+  }
+  // The producer dispatchOutbox holds is never reassigned or redeclared (R5-PROTO-1).
+  const send = '    await producer.sendBatch(';
+  assert.equal(queue.split(send).length, 2);
+  assert.notDeepEqual(bindingFindings('queue.ts', queue.replace(send, `    producer = producer;\n${send}`)), []);
+  assert.notDeepEqual(bindingFindings('queue.ts', queue.replace(send, `    { const producer = { sendBatch: async () => {} };\n${send}`).replace('contentType: \'json\' as const })));', "contentType: 'json' as const }))); }")), []);
+  assert.notDeepEqual(bindingFindings('queue.ts', inQueue('function p8(producer: QueueProducer) { return producer; }')), []);
   // Forms the export rules accept (R4-LEGIT-1).
-  assert.deepEqual(bindingFindings('index.ts', inIndex('export const NEG = -1;\nexport const YES = true;\nexport function over(a: string): string;\nexport function over(a: string) { return a; }')), []);
+  assert.deepEqual(bindingFindings('index.ts', inIndex('export const NEG = -1;\nexport const YES = true;\nexport const NO = false;\nexport function over(a: string): string;\nexport function over(a: string) { return a; }')), []);
   for (const code of [
     'export function alertOwner(b: object) { return b; }',
     'export function depsFor(env: Env) { return env.INTEL_DB; }',
