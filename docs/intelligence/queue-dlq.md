@@ -318,10 +318,15 @@ only protection. Five layers:
    members `constructor`, `prototype` and `__proto__` are refused anywhere:
    as identifiers, property or destructuring names, or strings. `Object` is
    used only as `Object.keys`, `Object.hasOwn` or `Object.freeze`. `this`
-   appears only in a class method, accessor, constructor, field initializer
-   or static block. The `producer` that `dispatchOutbox` holds is used only
-   as its parameter and read as `producer.<member>` (fifth and sixth
-   reviews, R5-PROTO-1, R6-PROTO-1, R6-THIS-1, R6-PROD-1).
+   appears only in the body or parameters of a class method, accessor or
+   constructor, or in a field initializer or static block. An arrow function
+   keeps the `this` around it, so `[1].map(() => this.x)` in a method and
+   `f = () => this.x` as a field are allowed. A method's computed name runs
+   outside the class, so its `this` is refused, and decorators are refused
+   in `src/` (seventh review, R7-THIS-1). The `producer` that
+   `dispatchOutbox` holds is used only as its parameter and read as
+   `producer.<member>` (fifth and sixth reviews, R5-PROTO-1, R6-PROTO-1,
+   R6-THIS-1, R6-PROD-1).
    The default export of `index.ts` is pinned: exactly `scheduled`, `queue`
    and `fetch`, each with its reviewed parameter list, so a handler cannot
    take the bindings under another name. The functions the bindings are
@@ -340,7 +345,10 @@ only protection. Five layers:
    (`stores.ts`), `readDlqMetrics` and `dispatchOutbox` (`queue.ts`), are
    declared only at the top level of their home file and imported only from
    it under their own name, so a local function cannot shadow them (fourth
-   review, R4-SHADOW-1).
+   review, R4-SHADOW-1). A named function or class expression counts as a
+   declaration (`function readDlqMetrics(b) { ... }` used as a value binds
+   the name inside itself), so it is refused like any other local
+   declaration (seventh review, R7-FNEXPR-1).
 4. **Where any send appears.** `send` and `sendBatch` may appear only in
    their four listed places:
    - the `sendBatch` in `dispatchOutbox` and its `QueueProducer` declaration;
@@ -357,7 +365,10 @@ only protection. Five layers:
    R3-RT-1).
 
 `INTEL_QUEUE` is likewise named only in its `Env` field and the two
-`dispatchOutbox(env.INTEL_DB, env.INTEL_QUEUE, {` calls.
+`dispatchOutbox(env.INTEL_DB, env.INTEL_QUEUE, {` calls. `dispatchOutbox`
+itself is named only by its declaration in `queue.ts` and, in `index.ts`, by
+its import and those two calls, so it never receives another producer
+(R7-FNEXPR-1).
 
 **What the check cannot see.** It is lexical, like the #599 check for
 `INTEL_KEYS`, and name-based. A binding reached through a module not listed
@@ -418,7 +429,7 @@ steps. The run then throws, so the platform records a failure.
   method the two share through their prototype, and so reach the
   dead-letter binding without naming it (fifth review, R5-PROTO-1, not
   checked in workerd). The prototype bans above are a backstop, not a
-  proof: six review rounds each found a nearby gap. The structural fix is to give the Worker no send-capable binding
+  proof: seven review rounds each found a nearby gap. The structural fix is to give the Worker no send-capable binding
   on the dead-letter queue, and read its backlog another way (the queue
   metrics API, or a separate metrics-only Worker). That changes the plan's
   "no API token, no new secret", so it is an owner decision.
@@ -464,7 +475,7 @@ npm run test:intelligence-worker
 npx tsc -p tsconfig.intelligence-worker.json
 ```
 
-Mutation checks removed or weakened 87 guards one at a time, and at least
+Mutation checks removed or weakened 98 guards one at a time, and at least
 one test failed each time:
 
 - **The consumer:**
@@ -504,7 +515,8 @@ one test failed each time:
     identifier and regular-expression scan for the approvals table;
   - the syntax-tree `env` and `Env` rules (exact callee, position,
     `readOnlyD1` for keys, upper-case reads), the reflective-name, prototype,
-    `Object`, `this` and `producer` rules;
+    `Object`, `this`, decorator and `producer` rules, function-expression
+    shadowing and the `dispatchOutbox` count;
   - the decoded-literal scan;
   - the stuck sweep's seq guard;
   - the approvals-name rule;

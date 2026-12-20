@@ -80,14 +80,17 @@ function syntaxFindings(name: string, text: string): string[] {
     // Ways to reach a binding without naming it where the name scan looks: the handler's own
     // arguments, reflection, the global object, and code built from strings (#601 review).
     if (ts.isIdentifier(node) && REACH_AROUND.has(ts.idText(node))) out.push(`${name}: ${ts.idText(node)} is not allowed in src/`);
-    const word = ts.isIdentifier(node) || ts.isPrivateIdentifier(node) ? ts.idText(node as ts.Identifier) : ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node) ? node.text : null;
+    // A private name's text keeps its `#`: `#getPrototypeOf` is checked as getPrototypeOf (R7-COV-1).
+    const word = ts.isIdentifier(node) ? ts.idText(node) : ts.isPrivateIdentifier(node) ? ts.idText(node).slice(1) : ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node) ? node.text : null;
     if (word !== null && REFLECTIVE.has(word)) out.push(`${name}: ${word} is not allowed in src/`);
     if (word !== null && PROTOTYPE_MEMBERS.has(word)) out.push(`${name}: prototype access is not allowed in src/`);
     if (ts.isIdentifier(node) && node.text === 'Object' && !(ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node && OBJECT_ALLOWED.has(node.parent.name.text))) {
       out.push(`${name}: Object is used only as Object.keys, Object.hasOwn or Object.freeze`);
     }
-    // `this` only in a class member: the nearest function (an arrow counts) is a method, accessor or
-    // constructor of a class, or the `this` sits in a class field initializer or static block (R5-PROTO-1, R6-THIS-1).
+    // `this` only in a class member: the nearest function that binds `this` (an arrow does not) is a
+    // method, accessor or constructor of a class and the `this` is in its body or parameters, or it sits
+    // in a class field initializer or static block (R5-PROTO-1, R6-THIS-1). A method's computed name and
+    // its decorators run in the scope around the class, so they are not inside it (R7-THIS-1).
     if (node.kind === ts.SyntaxKind.ThisKeyword) {
       let at: ts.Node = node;
       let ok = false;
@@ -97,13 +100,16 @@ function syntaxFindings(name: string, text: string): string[] {
           ok = true;
           break;
         }
-        if (ts.isFunctionLike(up)) {
-          ok = (ts.isMethodDeclaration(up) || ts.isGetAccessorDeclaration(up) || ts.isSetAccessorDeclaration(up) || ts.isConstructorDeclaration(up)) && ts.isClassLike(up.parent);
+        if (ts.isFunctionLike(up) && !ts.isArrowFunction(up)) {
+          const member = ts.isMethodDeclaration(up) || ts.isGetAccessorDeclaration(up) || ts.isSetAccessorDeclaration(up) || ts.isConstructorDeclaration(up);
+          ok = member && ts.isClassLike(up.parent) && (at === (up as ts.FunctionLikeDeclarationBase).body || ts.isParameter(at));
           break;
         }
       }
       if (!ok) out.push(`${name}: this outside a class member`);
     }
+    // Decorators run in the scope around the class, with that scope's `this` (R7-THIS-1); src/ uses none.
+    if (ts.isDecorator(node)) out.push(`${name}: decorators are not allowed in src/`);
     // The Worker's env reaches src/ only through the default export's handlers (pinned in index.ts), never as a module.
     if (ts.isStringLiteralLike(node) && /^cloudflare:workers$/.test(node.text)) out.push(`${name}: cloudflare:workers is not allowed in src/`);
     ts.forEachChild(node, visit);
@@ -149,7 +155,7 @@ function callerFindings(name: string, src: string): string[] {
     // so it is never reassigned or shadowed and its one sendBatch line sends to INTEL_QUEUE (R5-PROTO-1, R6-PROD-1).
     if (ts.isIdentifier(node) && node.text === 'producer' && parent && !(ts.isPropertyAccessExpression(parent) && parent.name === node)) {
       const read = ts.isPropertyAccessExpression(parent) && parent.expression === node;
-      const param = name === 'queue.ts' && ts.isParameter(parent) && parent.name === node && ts.isFunctionDeclaration(parent.parent) && parent.parent.name?.text === 'dispatchOutbox';
+      const param = ts.isParameter(parent) && parent.name === node && ts.isFunctionDeclaration(parent.parent) && parent.parent.name?.text === 'dispatchOutbox';
       if (!read && !param) out.push(`${name}: producer is used other than as dispatchOutbox's parameter, read as producer.<member>`);
     }
     // Env types only a parameter named exactly `env`, or is the interface's own name, so no other name holds the bindings.
@@ -170,7 +176,8 @@ function callerFindings(name: string, src: string): string[] {
       const ok = declared || (member && !keys) || (keys && call(parent.parent, 'readOnlyD1', 0)) || call(parent, null, null);
       if (!ok) out.push(`${name}: env used other than as a parameter, a static read or a listed call: \`${parent.getText(file).split('\n')[0]}\``);
     }
-    const binds = !!parent && (ts.isFunctionDeclaration(parent) || ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent) || ts.isClassDeclaration(parent) || ts.isImportSpecifier(parent) || ts.isImportClause(parent) || ts.isNamespaceImport(parent) || ts.isImportEqualsDeclaration(parent) || ts.isEnumDeclaration(parent) || ts.isModuleDeclaration(parent));
+    // A named function or class expression binds its name inside itself (seventh review of #674, R7-FNEXPR-1).
+    const binds = !!parent && (ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent) || ts.isClassExpression(parent) || ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent) || ts.isClassDeclaration(parent) || ts.isImportSpecifier(parent) || ts.isImportClause(parent) || ts.isNamespaceImport(parent) || ts.isImportEqualsDeclaration(parent) || ts.isEnumDeclaration(parent) || ts.isModuleDeclaration(parent));
     if (ts.isIdentifier(node) && ts.isImportSpecifier(node.parent) && Object.hasOwn(HOMES, node.text)) {
       const spec = node.parent;
       const from = spec.parent.parent.parent.moduleSpecifier;
@@ -268,6 +275,11 @@ function queueFindings(name: string, src: string): string[] {
     rest = rest.split(form).join('');
   }
   for (const binding of ['INTEL_QUEUE', 'INTEL_DLQ_METRICS', 'DLQ_METRICS']) if (rest.includes(binding)) out.push(`${name}: names ${binding} outside its listed forms`);
+  // dispatchOutbox is named only by its declaration in queue.ts and, in index.ts, by its import and the two
+  // pinned calls above, so the producer it sends to is always env.INTEL_QUEUE (R7-FNEXPR-1).
+  const dispatches = src.match(/\bdispatchOutbox\b/g)?.length ?? 0;
+  const dispatchesExpected = name === 'index.ts' ? 3 : name === 'queue.ts' ? 1 : 0;
+  if (dispatches !== dispatchesExpected) out.push(`${name}: expected dispatchOutbox ${dispatchesExpected} times, found ${dispatches}`);
   let sends = src;
   for (const [form, n] of Object.entries(SEND_FORMS[name] ?? {})) {
     if (sends.split(form).length - 1 !== n) out.push(`${name}: expected ${n} of ${form}`);

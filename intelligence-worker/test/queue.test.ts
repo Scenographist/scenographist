@@ -667,6 +667,16 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
     'const o2 = { get g() { return this; } };',
     'class Base {}\nfunction c1() { let cap: unknown; class C extends ((cap = this), Base) {} return [C, cap]; }',
     'function c2() { class C { static [String(this)] = 1; } return C; }',
+    // Seventh review of #674: a decorator or a method's computed name captures the outer `this` (R7-THIS-1).
+    'function grab2(this: unknown) { let cap: unknown; const d = (x: unknown) => { cap = x; return (m: unknown) => m; }; class C { @d(this) m() { return 1; } } return [C, cap]; }',
+    'function grab3(this: unknown) { class C { [String(this)]() { return 1; } } return C; }',
+    'function dec() { const d = (m: unknown) => m; class C { @d m() { return 1; } } return C; }',
+    // One probe per guard no other probe reached (R7-COV-1).
+    'function oc(q: object) { return Object.create(q); }',
+    'function a1() { return (() => this)(); }',
+    'const t1b = () => this;',
+    'interface Env2 { x: 1 }\nfunction e2(b: Env) { return b; }',
+    'class P { #getPrototypeOf = 1; get n() { return this.#getPrototypeOf; } }',
     // One prototype member at a time, and approvals-name spellings (R6-COV-1).
     'function k1(q: object) { return (q as unknown as { constructor: unknown }).constructor; }',
     "function k2() { const k = 'constructor'; return k; }",
@@ -700,12 +710,33 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
     assert.equal(index.split(from).length, 2, from);
     assert.notDeepEqual(bindingFindings('index.ts', index.replace(from, to)), [], to);
   }
+  // The readDlqMetrics import, found by name whatever the line layout (R7-COV-1).
+  const metricsImport = /\breadDlqMetrics,\s*/;
+  assert.equal(index.match(new RegExp(metricsImport, 'g'))?.length, 1);
   // A local readDlqMetrics shadowing the reviewed one (R4-SHADOW-1), and the other binding receivers.
-  const shadow = index.replace('  readDlqMetrics,\n', '') + "\nasync function readDlqMetrics<T>(binding: T) { const b = binding as unknown as Record<string, (this: T, x?: unknown) => Promise<unknown>>; await b['se' + 'nd']?.call(binding, { forged: true }); return b['metrics'].call(binding); }\n";
+  const shadow = index.replace(metricsImport, '') + "\nasync function readDlqMetrics<T>(binding: T) { const b = binding as unknown as Record<string, (this: T, x?: unknown) => Promise<unknown>>; await b['se' + 'nd']?.call(binding, { forged: true }); return b['metrics'].call(binding); }\n";
   assert.notEqual(shadow, index);
   assert.notDeepEqual(bindingFindings('index.ts', shadow), []);
+  assert.notDeepEqual(bindingFindings('index.ts', index.replace(metricsImport, 'readDlqMetrics as readMetrics, ')), []);
+  // A named function expression shadowing a home name inside itself, then handing out the raw binding (R7-FNEXPR-1).
+  const dispatchCall = 'const r = await dispatchOutbox(env.INTEL_DB, env.INTEL_QUEUE, {';
+  assert.equal(index.split(dispatchCall).length, 2);
+  const grab = index.replace(metricsImport, '').replace(dispatchCall, 'const grab = function readDlqMetrics(b?: unknown): unknown { return b ?? readDlqMetrics(env.INTEL_DLQ_METRICS); };\n      await dispatchOutbox(env.INTEL_DB, grab() as QueueProducer, { now, limit: 1, log });\n      ' + dispatchCall);
+  assert.notDeepEqual(bindingFindings('index.ts', grab), []);
+  // The same with the function expression alone (no extra dispatchOutbox), and readOnlyD1 the same way.
+  assert.notDeepEqual(bindingFindings('index.ts', index.replace(metricsImport, '').replace(dispatchCall, 'const grab = function readDlqMetrics(b?: unknown): unknown { return b ?? readDlqMetrics(env.INTEL_DLQ_METRICS); };\n      ' + dispatchCall)), []);
+  assert.notDeepEqual(bindingFindings('index.ts', index.replace(dispatchCall, '(function readOnlyD1(b?: unknown): unknown { return b; })();\n      ' + dispatchCall)), []);
+  assert.notDeepEqual(bindingFindings('index.ts', index.replace(dispatchCall, 'const K = class readOnlyD1 {};\n      ' + dispatchCall)), []);
+  // dispatchOutbox given another producer, or named anywhere else (R7-FNEXPR-1).
+  assert.notDeepEqual(bindingFindings('index.ts', index.replace(dispatchCall, 'await dispatchOutbox(env.INTEL_DB, env.INTEL_DB as unknown as QueueProducer, { now, limit: 1, log });\n      ' + dispatchCall)), []);
+  assert.notDeepEqual(bindingFindings('ingest.ts', "import { dispatchOutbox } from './queue.ts';\n"), []);
+  assert.notDeepEqual(bindingFindings('queue.ts', inQueue('function g6(db: D1Batchable, q: QueueProducer) { return dispatchOutbox(db, q, { now: 0, limit: 1, log: () => {} }); }')), []);
+  // A home name declared again inside its own home file, below the top level.
+  const stores = files.find((f) => f.name === 'stores.ts')!.text;
+  assert.notDeepEqual(bindingFindings('stores.ts', `${stores}\nfunction g5() { const f = (readOnlyD1: unknown) => readOnlyD1; return f; }\n`), []);
+  // A listed caller declared as a function expression in index.ts, with the pinned parameter.
+  assert.notDeepEqual(bindingFindings('index.ts', inIndex('const twin = function registryFor(env: Env) { return env.INTEL_DB; };')), []);
   for (const [from, to, extra] of [
-    ['  readDlqMetrics,\n', '  readDlqMetrics as readMetrics,\n', ''],
     ['RegistryCache, readOnlyD1,', 'RegistryCache,', '\nfunction readOnlyD1(b: unknown) { return b as D1Like; }\n'],
   ]) {
     assert.equal(index.split(from).length, 2, from);
@@ -737,6 +768,13 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
   }
   assert.notDeepEqual(bindingFindings('queue.ts', queue.replace(send, `    { const producer = { sendBatch: async () => {} };\n${send}`).replace('contentType: \'json\' as const })));', "contentType: 'json' as const }))); }")), []);
   assert.notDeepEqual(bindingFindings('queue.ts', inQueue('function p8(producer: QueueProducer) { return producer; }')), []);
+  // A producer parameter read only as producer.<member>, outside dispatchOutbox (R7-COV-1).
+  assert.notDeepEqual(bindingFindings('queue.ts', inQueue('function p9(producer: { y: number }) { return producer.y; }')), []);
+  assert.notDeepEqual(bindingFindings('ingest.ts', 'export function p9(producer: { y: number }) { return producer.y; }\n'), []);
+  // The Env interface declared outside index.ts (R7-COV-1).
+  assert.notDeepEqual(bindingFindings('queue.ts', inQueue('interface Env { x: 1 }')), []);
+  // `this` the checker accepts: an arrow in a method or a class field keeps the instance's `this`.
+  assert.deepEqual(bindingFindings('queue.ts', inQueue('class Lex { x = 1; f = () => this.x; m(y = this.x) { return [y].map(() => this.x); } }')), []);
   // Forms the export rules accept (R4-LEGIT-1).
   assert.deepEqual(bindingFindings('index.ts', inIndex('export const NEG = -1;\nexport const YES = true;\nexport const NO = false;\nexport function over(a: string): string;\nexport function over(a: string) { return a; }')), []);
   for (const code of [
