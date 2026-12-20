@@ -1,5 +1,7 @@
 """Reproducible independent checks, including negative controls. No provider or network access."""
 import copy
+from hashlib import sha256
+from importlib.metadata import version
 from io import BytesIO
 import json
 from pathlib import Path
@@ -20,16 +22,28 @@ from experience import experience_csv_checks
 root = Path(sys.argv[1]) / "contracts"
 suite = Suite()
 scene = load(root / "scene-snapshot.json")
+readbacks = []
+
+
+def capture(asset, parser, check):
+    path = root / asset
+    asset_digest = sha256(path.read_bytes()).hexdigest()
+    measurements = {}
+    summary = check(path, measurements)
+    require(sha256(path.read_bytes()).hexdigest() == asset_digest, "export asset changed during readback")
+    readbacks.append({"asset": "contracts/" + asset, "sha256": asset_digest, "parser": parser,
+                      "version": version(parser), "measurements": measurements})
+    return summary
 suite.run("Scene JSON schema, hierarchy, materials, shots and canonical metres", lambda: snapshot(scene))
 suite.run("Actual contributor manifest sizes, references and material metadata", lambda: manifests(root,scene))
 suite.run("CSV independent parsing, quoting, grouping, Unicode and professional units", lambda: csv_checks(root))
 suite.run("PDF all production writers, pages, fonts, provenance, table and shot pagination", lambda: all_pdfs(root))
 suite.run("CSV installer schedules (#140/#47): stored scene values, Bottom (m), evidence, stop order, notes",lambda: experience_csv_checks(root))
 for units in ["metric","imperial"]:
-    suite.run(f"PDF physical geometry and {units} scale bar", lambda u=units: scale_pdf(root/f"scale-{u}.pdf",u))
+    suite.run(f"PDF physical geometry and {units} scale bar", lambda u=units: capture(f"scale-{u}.pdf", "pypdf", lambda path, measured: scale_pdf(path, u, measured)))
 suite.run("GLB decoded triangles, volume, normals, world poses, materials and bounds", lambda: glb(root/"engine/scene.glb",scene))
 suite.run("Collision GLB boxes and wedge decoded volume, world poses and bounds", lambda: glb(root/"engine/collision.glb",scene,True))
-suite.run("DXF audit and compound world-pose bounds in metre Z-up coordinates", lambda:dxf(root/"stage/layout.dxf",scene))
+suite.run("DXF audit and compound world-pose bounds in metre Z-up coordinates", lambda: capture("stage/layout.dxf", "ezdxf", lambda path, measured: dxf(path, scene, measured)))
 suite.run("OpenUSD native validation, world poses, bounds, cameras and lights", lambda: usd(root,scene))
 for name in ["chair","chair-copy"]:
     suite.run(f"USDZ original fixture copied through production contributor: {name}",
@@ -146,5 +160,10 @@ with tempfile.TemporaryDirectory() as tmp:
     suite.run("Reject DXF unit conversion drift",lambda:dxf(path,scene),rejects=True)
 
 ok=suite.report(root.parent/"independent-report.json")
+(root.parent/"parser-readbacks.json").write_text(json.dumps({
+    "schema": "scenographist.export-parser-readbacks/v1", "results": readbacks,
+    "sourceSha256": sha256((root/"scene-snapshot.json").read_bytes()).hexdigest(),
+}, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+
 print(f"{len(suite.results)} independent cases; {sum(not x['pass'] for x in suite.results)} failures")
 sys.exit(0 if ok else 1)

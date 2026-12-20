@@ -90,7 +90,7 @@ def glb(path, scene, collision=False):
     return {"nodes": len(doc.nodes),"submittedTriangles":triangles,"axes":"right-handed Y-up metres"}
 
 
-def dxf(path, scene):
+def dxf(path, scene, evidence=None):
     document=ezdxf.readfile(path)
     audit=document.audit()
     require(not audit.errors and not audit.fixes,"DXF needs parser repairs")
@@ -98,6 +98,9 @@ def dxf(path, scene):
     faces=list(document.modelspace().query("3DFACE"))
     objects=[o for o in scene["objects"] if o["visible"] and o["kind"] not in ["part","world"]]
     require(len(faces)==6*len(objects),"DXF face/object count")
+    measured = {"format.revision": [1009, int(document.dxfversion.removeprefix("AC"))],
+                "units.insunits": [6, document.units], "geometry.faces": [6*len(objects), len(faces)],
+                "audit.errors": [0, len(audit.errors)], "audit.repairs": [0, len(audit.fixes)]}
     # This writer emits six faces per object in scene order, with no block/assembly semantics.
     for index,obj in enumerate(objects):
         pts=[]
@@ -105,8 +108,14 @@ def dxf(path, scene):
             require(face.dxf.layer==("EXACT" if obj["provenance"]=="exact" else "VISUAL_ONLY"),"DXF source provenance layer")
             pts.extend([list(face.dxf.get("vtx"+str(i))) for i in range(4)])
         lo,hi=bounds(obj)
-        near([min(p[i] for p in pts) for i in range(3)],[lo[0],-hi[2],lo[1]],2e-6)
-        near([max(p[i] for p in pts) for i in range(3)],[hi[0],-lo[2],hi[1]],2e-6)
+        for side, operation, expected in (("min", min, [lo[0],-hi[2],lo[1]]), ("max", max, [hi[0],-lo[2],hi[1]])):
+            actual = [operation(p[i] for p in pts) for i in range(3)]
+            near(actual, expected, 2e-6)
+            if evidence is not None:
+                for axis, want, got in zip("xyz", expected, actual):
+                    measured[f"bounds.object-{index}.{side}-{axis}"] = [want, got]
+    if evidence is not None:
+        evidence.update(measured)
     return {"faces":len(faces),"axes":"X=scene X,Y=-scene Z,Z=scene Y","units":"metres"}
 
 

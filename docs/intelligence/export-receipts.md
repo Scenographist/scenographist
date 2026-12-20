@@ -2,9 +2,7 @@
 
 `scripts/intelligence/export-receipts.mjs` writes one
 `sceno.intelligence.domain-receipt/v1` record ([schemas.md](schemas.md), #583)
-per GLB file, with check `export.gltf-validation` and domain `export`. This
-first slice covers glTF binary. The other export formats are listed under
-[Not covered](#not-covered).
+per GLB file, with check `export.gltf-validation` and domain `export`. The GLB adapter handles binary glTF. The independent parser adapter below covers DXF and the PDF scale fixtures.
 
 Each file is read twice, independently:
 
@@ -116,14 +114,35 @@ passes this receipt, because the counts include every mesh, as the validator
 does. Whether the writer should omit unused meshes is a question for the
 export owners.
 
+## DXF geometry and PDF physical scale
+
+The existing parser suite writes `parser-readbacks.json` for the DXF fixture
+and the metric and imperial PDF scale fixtures. The receipt builder checks
+the asset and source snapshot digests and records the pinned parser version.
+Receipts are included in the existing `export-fixtures` artifact.
+
+- DXF records the format revision, INSUNITS, audit counts, face count and
+  six world bounding coordinates per object in scene order. Coordinates use
+  metres with the parser check's 2e-6 m tolerance.
+- PDF records the format version, paper width and height, both physical
+  rectangle edges and their counts, and the scale-bar length. The parser
+  measures the transformed page vectors in millimetres. The rectangle and
+  scale bar carry a 1e-5 mm bound. The paper tolerance is 1e-6 points
+  converted to millimetres.
+
+```bash
+python scripts/export-validation/validate.py export-fixtures
+node scripts/intelligence/parser-export-receipts.mjs export-fixtures export-fixtures/receipts "$(git rev-parse HEAD)"
+```
+
+The parser and product checks retain their existing thresholds. These receipts
+describe synthetic fixtures and use a null receiving-application field.
+
 ## Not covered
 
-- DXF, IFC, USD/USDZ, MVR/GDTF and PDF readbacks in
-  `scripts/validate_exports.py` and `scripts/export-validation/validate.py`.
-  Their reports record a pass flag and details per case, not a numeric
-  expected and actual per measurement, and do not bind file digests. They need
-  the same treatment in follow-up work on #590. MVR already has its own receipt
-  (#593, `docs/intelligence/mvr-receipts.md`).
+- The USD/USDZ and IFC parser checks still run independently. This adapter
+  does not produce v1 numeric receipts for those cases. MVR has its existing
+  [separate receipt](mvr-receipts.md).
 - The deliberate corruptions in `gltf.mjs` (missing mesh, bad material,
   overrun accessor, wrong bounds, NaN position, truncation) stay in that
   script's own gate and its `khronos-negative-report.json`.

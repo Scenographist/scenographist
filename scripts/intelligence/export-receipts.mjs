@@ -92,7 +92,7 @@ export function parseGlb(bytes) {
   result.length = view.getUint32(8, true);
   if (result.length !== bytes.length) return result;
   let offset = 12;
-  let first = true;
+  let chunkIndex = 0;
   let ok = true;
   while (offset < bytes.length) {
     if (offset + 8 > bytes.length) {
@@ -106,7 +106,7 @@ export function parseGlb(bytes) {
       ok = false;
       break;
     }
-    if (first) {
+    if (chunkIndex === 0) {
       if (type !== CHUNK_JSON) {
         ok = false;
         break;
@@ -117,8 +117,11 @@ export function parseGlb(bytes) {
         ok = false;
         break;
       }
+    } else if (type === CHUNK_JSON || (type === CHUNK_BIN && chunkIndex !== 1)) {
+      ok = false;
+      break;
     } else if (type === CHUNK_BIN) result.binChunks += 1;
-    first = false;
+    chunkIndex += 1;
     offset = start + length;
   }
   result.jsonChunk = ok && result.json !== null && typeof result.json === 'object' && !Array.isArray(result.json);
