@@ -4,8 +4,13 @@
 // Walks a repository's Actions runs and collects every attempt of every
 // completed run with the trusted collector of #595. Progress lives in a
 // checkpoint, so it can be stopped and run again at any time:
-//   - a cursor walks the whole history, page by page, across invocations;
-//     the newest page is also read on every invocation, for new runs;
+//   - the walk is anchored on run IDs, not page numbers: the newest run
+//     reached so far and the oldest. Each invocation first reads forward from
+//     the newest anchor to the front of the list, then back from the oldest
+//     one into older history. New runs arriving in between only shift pages;
+//     the anchors are found again by ID;
+//   - a run not yet completed is kept as pending and checked again by ID,
+//     so it never holds the walk back;
 //   - an attempt is marked done only after its directory is fully written
 //     (writeCollection writes an attempt whole or not at all);
 //   - an attempt already on disk (a crash between the write and the
@@ -21,7 +26,7 @@
 // Every collected artifact has an idempotent ID (eventId in collector.mjs).
 
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, mkdirSync, openSync, writeSync, fsyncSync, closeSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, mkdirSync, openSync, writeSync, fsyncSync, closeSync, renameSync, rmSync, rmdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BoundedInputError, decodeUtf8, parseJson } from './bounded-input.mjs';
@@ -31,7 +36,9 @@ export const SCHEMA = 'sceno.intelligence.backfill-checkpoint/v1';
 export const CHECKPOINT_FILE = 'checkpoint.json';
 
 export const LIMITS = Object.freeze({
-  pages: 10, // history pages of 100 per invocation
+  pages: 10, // run-list pages of 100 taken per invocation
+  idleReads: 5, // run-list pages read only to find an anchor, per invocation
+  pendingRuns: 500, // runs not yet completed, checked again each invocation
   attemptsPerRun: 20,
   checkpointEntries: 100_000,
   retries: 3, // extra tries for a transient failure
@@ -64,17 +71,26 @@ const fieldsOf = (v) => (isObject(v) ? Object.keys(v).sort().join(',') : '');
 // ---------------------------------------------------------------- checkpoint
 
 /** A new checkpoint. `workflow` is the workflow file the walk is limited to, or null for all runs. */
-export const emptyCheckpoint = (repository, workflow = null) => ({ schema: SCHEMA, repository, workflow, cursor: { next: 1, done: false }, attempts: {} });
+export const emptyCheckpoint = (repository, workflow = null) => ({ schema: SCHEMA, repository, workflow, walk: { newest: null, oldest: null, done: false }, pending: [], attempts: {} });
+
+const RUN_ID = /^[1-9]\d{0,19}$/;
+const isAnchor = (a) => fieldsOf(a) === 'id,rank' && typeof a.id === 'string' && RUN_ID.test(a.id) && Number.isSafeInteger(a.rank) && a.rank >= 1;
+/** Run IDs are compared as numbers; they may pass 2^53. */
+const compareIds = (a, b) => (BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0);
 
 /** Closed check of a parsed checkpoint. Returns a list of problems; empty when valid. */
 export function validateCheckpoint(c, repository) {
   if (!isObject(c)) return ['not an object'];
   const problems = [];
-  if (fieldsOf(c) !== 'attempts,cursor,repository,schema,workflow') problems.push('fields');
+  if (fieldsOf(c) !== 'attempts,pending,repository,schema,walk,workflow') problems.push('fields');
   if (c.schema !== SCHEMA) problems.push('schema');
   if (c.repository !== repository) problems.push('repository');
   if (c.workflow !== null && !WORKFLOW_FILE.test(c.workflow ?? '')) problems.push('workflow');
-  if (fieldsOf(c.cursor) !== 'done,next' || !Number.isSafeInteger(c.cursor.next) || c.cursor.next < 1 || typeof c.cursor.done !== 'boolean') problems.push('cursor');
+  const w = c.walk;
+  const anchors = isObject(w) && ((w.newest === null && w.oldest === null) || (isAnchor(w.newest) && isAnchor(w.oldest) && compareIds(w.oldest.id, w.newest.id) <= 0 && w.oldest.rank <= w.newest.rank));
+  if (fieldsOf(w) !== 'done,newest,oldest' || typeof w.done !== 'boolean' || !anchors) problems.push('walk');
+  const pending = Array.isArray(c.pending) ? c.pending : null;
+  if (!pending || pending.length > LIMITS.pendingRuns || pending.some((id, i) => typeof id !== 'string' || !RUN_ID.test(id) || (i > 0 && compareIds(pending[i - 1], id) >= 0))) problems.push('pending');
   if (!isObject(c.attempts)) return [...problems, 'attempts'];
   const entries = Object.entries(c.attempts);
   if (entries.length > LIMITS.checkpointEntries) problems.push('too many entries');
@@ -125,7 +141,7 @@ export function readCheckpoint(outDir, repository, workflow = null) {
   }
   const problems = validateCheckpoint(c, repository);
   if (problems.length) fail('checkpoint-invalid', problems[0]);
-  // The cursor counts pages of one listing; another workflow filter is another listing.
+  // The anchors belong to one listing; another workflow filter is another listing.
   if (c.workflow !== workflow) fail('checkpoint-scope', 'the store was walked with another workflow filter');
   return c;
 }
@@ -138,7 +154,8 @@ const compareKeys = (a, b) => {
 
 /** Keys sorted, one entry per line, so the file is the same bytes for the same state. */
 function canonicalCheckpoint(c) {
-  const head = JSON.stringify({ schema: c.schema, repository: c.repository, workflow: c.workflow, cursor: { next: c.cursor.next, done: c.cursor.done } });
+  const anchor = (a) => (a === null ? null : { id: a.id, rank: a.rank });
+  const head = JSON.stringify({ schema: c.schema, repository: c.repository, workflow: c.workflow, walk: { newest: anchor(c.walk.newest), oldest: anchor(c.walk.oldest), done: c.walk.done }, pending: c.pending });
   const lines = Object.keys(c.attempts)
     .sort(compareKeys)
     .map((key) => '    ' + JSON.stringify({ key, ...c.attempts[key] }));
@@ -183,37 +200,24 @@ export function writeCheckpoint(outDir, c) {
 // ---------------------------------------------------------------- runs
 
 /**
- * Reads `count` pages of 100 runs from page `from`, newest first. No status,
- * branch or other filter is sent: GitHub returns at most 1,000 results when
- * one is, which would hide older history. Returns
- *   runs     [{ id, attempts }] for completed runs, each once, highest attempt
- *   settled  the first page holding a run not yet completed, or else the page
- *            after the last one read: the cursor may move up to it, never
- *            past an unfinished run
- *   last     the last page read
- *   end      true when the last page of the listing was read
+ * Reads one page of 100 runs, newest first. No status, branch or other
+ * filter is sent: GitHub returns at most 1,000 results when one is, which
+ * would hide older history. Returns { total, runs: [{ id, attempts, completed }] }.
  */
-export async function listRuns(transport, { repository, workflow, from = 1, count = 1 }) {
+export async function readRunPage(transport, { repository, workflow, page }) {
   const base = workflow ? `/repos/${repository}/actions/workflows/${workflow}/runs` : `/repos/${repository}/actions/runs`;
-  const seen = new Map();
-  let unfinished = null;
-  const done = (page, end) => ({ runs: [...seen].map(([id, attempts]) => ({ id, attempts })), settled: unfinished ?? page + 1, last: page, end });
-  for (let page = from; page < from + count; page++) {
-    const body = await transport.getJson(`${base}?per_page=100&page=${page}`);
-    if (!Array.isArray(body?.workflow_runs) || !Number.isSafeInteger(body?.total_count)) fail('runs-unreadable', 'run list');
-    for (const r of body.workflow_runs) {
-      if (!Number.isSafeInteger(r?.id) || r.id < 1 || !Number.isSafeInteger(r?.run_attempt) || r.run_attempt < 1 || typeof r?.status !== 'string') fail('runs-unreadable', 'run fields');
-      if (r.status !== 'completed') {
-        unfinished ??= page;
-        continue;
-      }
-      const id = String(r.id);
-      seen.set(id, Math.max(seen.get(id) ?? 0, r.run_attempt));
-    }
-    if (body.workflow_runs.length < 100 || page * 100 >= body.total_count) return done(page, true);
-  }
-  return done(from + count - 1, false);
+  const body = await transport.getJson(`${base}?per_page=100&page=${page}`);
+  if (!Array.isArray(body?.workflow_runs) || !Number.isSafeInteger(body?.total_count) || body.workflow_runs.length > 100) fail('runs-unreadable', 'run list');
+  const runs = body.workflow_runs.map((r) => {
+    if (!Number.isSafeInteger(r?.id) || r.id < 1 || !Number.isSafeInteger(r?.run_attempt) || r.run_attempt < 1 || typeof r?.status !== 'string') fail('runs-unreadable', 'run fields');
+    return { id: String(r.id), attempts: r.run_attempt, completed: r.status === 'completed' };
+  });
+  for (let i = 1; i < runs.length; i++) if (compareIds(runs[i - 1].id, runs[i].id) <= 0) fail('runs-unreadable', 'run order');
+  return { total: body.total_count, runs };
 }
+
+/** The page that held the run of this rank (1 = oldest) when the list had `total` runs. */
+const pageOf = (total, rank) => Math.max(1, Math.floor(Math.max(0, total - rank) / 100) + 1);
 
 // ---------------------------------------------------------------- retries
 
@@ -261,7 +265,8 @@ function storedRunRecord(outDir, repository, runId, attempt) {
  *   repository  owner/name
  *   outDir      the store; checkpoint.json lives at its root
  *   workflow    optional workflow file name (ci.yml) to limit the walk; fixed per store
- *   pages       history pages this invocation (default 10)
+ *   pages       run-list pages taken this invocation (default 10), plus at
+ *               most 5 read only to find where the walk stopped
  *   expectFor   optional (runId, attempt) => expect map for collectRun
  *   retries     extra tries for transient failures (default 3)
  *   sleep       ms => Promise, for backoff (tests pass a recorder)
@@ -278,82 +283,240 @@ export async function backfill(opts) {
   if (!Number.isSafeInteger(pages) || pages < 1 || pages > LIMITS.pages) fail('bad-request', 'pages');
 
   const checkpoint = readCheckpoint(outDir, repository, workflow ?? null);
-  const summary = { collected: [], recovered: [], skipped: 0, failed: [], gaveUp: 0, tooManyAttempts: [], complete: checkpoint.cursor.done, stopped: null };
-  const list = (from, count) => withRetries(() => listRuns(transport, { repository, workflow, from, count }), retries, sleep);
+  const walk = checkpoint.walk;
+  const pending = new Set(checkpoint.pending);
+  const summary = { collected: [], recovered: [], skipped: 0, failed: [], gaveUp: 0, tooManyAttempts: [], pending: 0, complete: walk.done, stopped: null };
+  const save = () => {
+    checkpoint.pending = [...pending].sort(compareIds);
+    writeCheckpoint(outDir, checkpoint);
+  };
 
-  let head;
-  let history = null;
+  const tried = new Set(); // each attempt is tried at most once per invocation
+
+  /** Collects these attempt keys, oldest first. Returns false when the invocation must stop. */
+  async function collectKeys(keys) {
+    for (const key of [...new Set(keys)].filter((k) => !tried.has(k)).sort(compareKeys)) {
+      tried.add(key);
+      const [runId, n] = key.split('/');
+      const attempt = Number(n);
+      const previous = checkpoint.attempts[key];
+      if (previous?.state === 'collected') {
+        summary.skipped++;
+        continue;
+      }
+      if (previous && previous.tries >= LIMITS.failedTries) {
+        summary.gaveUp++;
+        continue;
+      }
+      if (!previous && Object.keys(checkpoint.attempts).length >= LIMITS.checkpointEntries) {
+        summary.stopped = 'checkpoint-full';
+        return false;
+      }
+      let entry;
+      try {
+        entry = await collectAttempt({ transport, repository, outDir, runId, attempt, expect: expectFor(runId, attempt), retries, sleep });
+      } catch (e) {
+        if (!(e instanceof RateLimitStop)) throw e;
+        summary.stopped = 'rate-limited';
+        return false;
+      }
+      const tries = (previous?.tries ?? 0) + 1;
+      checkpoint.attempts[key] = entry.state === 'collected' ? { state: 'collected', tries, artifacts: entry.artifacts } : { state: 'failed', tries, code: entry.code };
+      save();
+      if (entry.state === 'failed') summary.failed.push({ key, code: entry.code });
+      else (entry.recovered ? summary.recovered : summary.collected).push(key);
+    }
+    return true;
+  }
+
+  /** Takes runs from the list: completed ones are collected, the others kept as pending. */
+  async function take(runs) {
+    const keys = [];
+    for (const run of runs) {
+      if (!run.completed) {
+        if (!pending.has(run.id) && pending.size >= LIMITS.pendingRuns) {
+          summary.stopped = 'pending-full';
+          return false;
+        }
+        pending.add(run.id);
+        continue;
+      }
+      pending.delete(run.id);
+      if (run.attempts > LIMITS.attemptsPerRun && !summary.tooManyAttempts.includes(run.id)) summary.tooManyAttempts.push(run.id);
+      for (let attempt = 1; attempt <= Math.min(run.attempts, LIMITS.attemptsPerRun); attempt++) keys.push(`${run.id}/${attempt}`);
+    }
+    return collectKeys(keys);
+  }
+
+  // Pages that took runs count against `pages`; pages read only to find an
+  // anchor count against idleReads. Both bound every loop below.
+  let taken = 0;
+  let idle = 0;
+  const canRead = () => taken < pages && idle < LIMITS.idleReads;
+  const counted = (took) => (took ? taken++ : idle++);
+  const readPage = (page) => withRetries(() => readRunPage(transport, { repository, workflow, page }), retries, sleep);
+
   try {
-    // The newest page, every time: new runs and new attempts of recent runs.
-    head = await list(1, 1);
-    // Then the history, from where the last invocation stopped.
-    if (!checkpoint.cursor.done) history = await list(checkpoint.cursor.next, pages);
+    // 1. Failed attempts, by key, wherever they are in the list now.
+    const failed = Object.entries(checkpoint.attempts).filter(([, e]) => e.state === 'failed').map(([key]) => key);
+    if (!(await collectKeys(failed))) return finish();
+
+    // 2. Runs that were not completed last time, by ID.
+    for (const id of [...pending].sort(compareIds)) {
+      let run;
+      try {
+        const r = await withRetries(() => transport.getJson(`/repos/${repository}/actions/runs/${id}`), retries, sleep);
+        if (String(r?.id) !== id || !Number.isSafeInteger(r?.run_attempt) || r.run_attempt < 1 || typeof r?.status !== 'string') fail('runs-unreadable', 'run fields');
+        run = { id, attempts: r.run_attempt, completed: r.status === 'completed' };
+      } catch (e) {
+        if (e instanceof RateLimitStop) throw e;
+        if (isTransient(e)) continue;
+        // Gone or unreadable: keep a failed entry, tried by key and given up like any other.
+        pending.delete(id);
+        const key = `${id}/1`;
+        if (!checkpoint.attempts[key]) checkpoint.attempts[key] = { state: 'failed', tries: 1, code: e instanceof CollectorError || e instanceof BackfillError ? e.code : 'run-unreadable' };
+        save();
+        continue;
+      }
+      if (run.completed && !(await take([run]))) return finish();
+    }
+
+    // 3. Forward: from the newest run reached so far to the front of the list.
+    const first = await readPage(1);
+    let total = first.total;
+    if (walk.newest === null) {
+      if (first.runs.length === 0) {
+        walk.done = true;
+      } else {
+        if (!(await take(first.runs))) return finish();
+        counted(true);
+        walk.newest = { id: first.runs[0].id, rank: first.total };
+        walk.oldest = { id: first.runs.at(-1).id, rank: first.total - first.runs.length + 1 };
+        walk.done = first.total <= first.runs.length;
+      }
+      save();
+    } else {
+      let page = pageOf(total, walk.newest.rank);
+      let body = page === 1 ? first : null;
+      let after = null; // the page just read below this one, if its first run was the anchor
+      for (;;) {
+        if (!body) {
+          if (!canRead()) break;
+          body = await readPage(page);
+          total = body.total;
+        }
+        // Runs newer than the anchor are at the top of the page, down to the anchor.
+        let count = body.runs.findIndex((r) => compareIds(r.id, walk.newest.id) <= 0);
+        if (count !== -1 && body.runs[count].id === walk.newest.id) {
+          // Found where the anchor is now. If the ranks put it elsewhere (runs
+          // were deleted, or the count changed), correct both ranks by the
+          // same amount, so the history read below lands on its page too.
+          const error = (page - 1) * 100 + count - (body.total - walk.newest.rank);
+          if (error !== 0) {
+            walk.newest = { id: walk.newest.id, rank: walk.newest.rank - error };
+            walk.oldest = { id: walk.oldest.id, rank: Math.min(walk.newest.rank, Math.max(1, walk.oldest.rank - error)) };
+          }
+        }
+        if (count === -1) {
+          // No anchor here: the whole page is newer. That is contiguous only if
+          // the page below began at the anchor, or this is the end of the list.
+          const joined = after?.page === page + 1 && compareIds(after.firstId, walk.newest.id) <= 0;
+          if (!joined && body.runs.length === 100) {
+            counted(false);
+            after = null;
+            page++;
+            body = null;
+            continue;
+          }
+          count = body.runs.length;
+        }
+        counted(count > 0);
+        if (count > 0) {
+          if (!(await take(body.runs.slice(0, count)))) return finish();
+          walk.newest = { id: body.runs[0].id, rank: body.total - (page - 1) * 100 };
+          save();
+        }
+        if (page === 1) break;
+        after = { page, firstId: body.runs[0]?.id ?? walk.newest.id };
+        page--;
+        body = null;
+      }
+    }
+
+    // New attempts of runs on the newest page (a re-run of a recent run):
+    // its runs are taken whole, and the attempts already collected are skipped.
+    if (walk.newest && !(await take(first.runs.filter((r) => compareIds(r.id, walk.newest.id) <= 0)))) return finish();
+
+    // 4. Back: from the oldest run reached so far into older history,
+    // starting at the page that holds that run now.
+    let page = walk.done ? 0 : pageOf(total, walk.oldest.rank);
+    let before = null; // the page just read above this one, when it ended at or above the anchor
+    while (!walk.done && canRead()) {
+      const body = page === 1 ? first : await readPage(page);
+      const from = body.runs.findIndex((r) => compareIds(r.id, walk.oldest.id) < 0);
+      if (body.runs.length === 0 || from === -1) {
+        counted(false);
+        if (body.runs.length === 100) {
+          // All at or above the anchor: older runs are further down.
+          before = { page, lastId: body.runs.at(-1).id };
+          page++;
+        } else if (body.runs.length > 0 || page === 1 || before?.page === page - 1) {
+          // The end of the list, with nothing older than the anchor.
+          walk.done = true;
+          save();
+        } else {
+          // Past the end because the list shrank: step back.
+          before = null;
+          page--;
+        }
+        continue;
+      }
+      if (from === 0 && page > 1 && !(before?.page === page - 1 && compareIds(before.lastId, walk.oldest.id) >= 0)) {
+        // The page starts below the anchor: the runs just older than it may be on the page above.
+        counted(false);
+        before = null;
+        page--;
+        continue;
+      }
+      counted(true);
+      if (!(await take(body.runs.slice(from)))) return finish();
+      walk.oldest = { id: body.runs.at(-1).id, rank: body.total - ((page - 1) * 100 + body.runs.length - 1) };
+      walk.done = (page - 1) * 100 + body.runs.length >= body.total;
+      save();
+      before = { page, lastId: body.runs.at(-1).id };
+      page++;
+    }
   } catch (e) {
-    if (e instanceof RateLimitStop) return { ...summary, stopped: 'rate-limited' };
+    if (e instanceof RateLimitStop) {
+      summary.stopped = 'rate-limited';
+      return finish();
+    }
     throw e;
   }
+  return finish();
 
-  const counts = new Map();
-  for (const r of [...head.runs, ...(history?.runs ?? [])]) counts.set(r.id, Math.max(counts.get(r.id) ?? 0, r.attempts));
-  const work = new Set();
-  for (const [runId, count] of counts) {
-    if (count > LIMITS.attemptsPerRun) summary.tooManyAttempts.push(runId);
-    for (let attempt = 1; attempt <= Math.min(count, LIMITS.attemptsPerRun); attempt++) work.add(`${runId}/${attempt}`);
+  function finish() {
+    summary.pending = pending.size;
+    summary.complete = walk.done;
+    return summary;
   }
-  // Failed attempts are tried again by key, whether or not their run is in
-  // the pages read: the cursor may have passed them.
-  for (const [key, e] of Object.entries(checkpoint.attempts)) if (e.state === 'failed') work.add(key);
-  // Oldest first, so a stopped backfill has finished a contiguous stretch of history.
-  const keys = [...work].sort(compareKeys);
-
-  for (const key of keys) {
-    const [runId, n] = key.split('/');
-    const attempt = Number(n);
-    const previous = checkpoint.attempts[key];
-    if (previous?.state === 'collected') {
-      summary.skipped++;
-      continue;
-    }
-    if (previous && previous.tries >= LIMITS.failedTries) {
-      summary.gaveUp++;
-      continue;
-    }
-    if (!previous && Object.keys(checkpoint.attempts).length >= LIMITS.checkpointEntries) {
-      summary.stopped = 'checkpoint-full';
-      break;
-    }
-    let entry;
-    try {
-      entry = await collectAttempt({ transport, repository, outDir, runId, attempt, expect: expectFor(runId, attempt), retries, sleep });
-    } catch (e) {
-      if (!(e instanceof RateLimitStop)) throw e;
-      summary.stopped = 'rate-limited';
-      break;
-    }
-    const tries = (previous?.tries ?? 0) + 1;
-    checkpoint.attempts[key] = entry.state === 'collected' ? { state: 'collected', tries, artifacts: entry.artifacts } : { state: 'failed', tries, code: entry.code };
-    writeCheckpoint(outDir, checkpoint);
-    if (entry.state === 'failed') summary.failed.push({ key, code: entry.code });
-    else (entry.recovered ? summary.recovered : summary.collected).push(key);
-  }
-
-  // The cursor moves only after a full pass over what was read, and never
-  // past a run still in progress. Failed attempts do not hold it back: they
-  // stay in the checkpoint as "failed" and are tried again by key.
-  if (history && !summary.stopped) {
-    checkpoint.cursor = { next: history.settled, done: history.end && history.settled > history.last };
-    writeCheckpoint(outDir, checkpoint);
-  }
-  summary.complete = checkpoint.cursor.done;
-  return summary;
 }
 
 async function collectAttempt({ transport, repository, outDir, runId, attempt, expect, retries, sleep }) {
   // Already on disk: written by an earlier invocation that stopped before its
   // checkpoint. Check it and keep it; nothing is downloaded again.
-  if (existsSync(join(outDir, runId, String(attempt)))) {
+  const dir = join(outDir, runId, String(attempt));
+  if (existsSync(dir)) {
     const stored = storedRunRecord(outDir, repository, runId, attempt);
-    return stored ? { state: 'collected', artifacts: stored.artifacts.length, recovered: true } : { state: 'failed', code: 'store-mismatch' };
+    if (stored) return { state: 'collected', artifacts: stored.artifacts.length, recovered: true };
+    // An empty directory is a claim left by a crash inside writeCollection,
+    // before its rename. Remove it and collect again: rmdir refuses anything
+    // that is not empty, so nothing written is lost.
+    try {
+      rmdirSync(dir);
+    } catch {
+      return { state: 'failed', code: 'store-mismatch' };
+    }
   }
   let collection;
   for (let i = 0; ; i++) {
@@ -403,7 +566,7 @@ async function main(argv, env) {
   if (!flags.out || (flags.pages !== undefined && !/^\d{1,2}$/.test(flags.pages))) throw new BackfillError('bad-request', USAGE);
   const transport = makeTransport({ fetch: globalThis.fetch, token: env.GITHUB_TOKEN });
   const s = await backfill({ transport, repository, outDir: flags.out, workflow: flags.workflow, pages: flags.pages === undefined ? undefined : Number(flags.pages) });
-  console.log(JSON.stringify({ collected: s.collected.length, recovered: s.recovered.length, skipped: s.skipped, failed: s.failed, gaveUp: s.gaveUp, tooManyAttempts: s.tooManyAttempts, complete: s.complete, stopped: s.stopped }));
+  console.log(JSON.stringify({ collected: s.collected.length, recovered: s.recovered.length, skipped: s.skipped, failed: s.failed, gaveUp: s.gaveUp, tooManyAttempts: s.tooManyAttempts, pending: s.pending, complete: s.complete, stopped: s.stopped }));
   return s.failed.length || s.stopped ? 1 : 0;
 }
 
