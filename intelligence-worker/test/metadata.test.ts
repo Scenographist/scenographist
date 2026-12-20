@@ -17,6 +17,7 @@ import {
   reconcile,
   recordBatch,
   recordRow,
+  NotATransition,
   transitionBatch,
   TRANSITIONS,
   type BatchInput,
@@ -50,7 +51,7 @@ const input = (over: Partial<BatchInput> = {}): BatchInput => ({
   quarantineKey: `batches/test-events/${'a'.repeat(64)}.jsonl`,
   ...over,
 });
-const row1 = (line = 1): RecordRow => [line, 'd'.repeat(64), 'sceno.intelligence.test-events/v1', null, 'Scenographist/scenographist', 'f'.repeat(40), '1', 1, null, null, null, null];
+const row1 = (line = 1): RecordRow => [line, 'd'.repeat(64), 'sceno.intelligence.test-events/v1', null, 'Scenographist/scenographist', 'f'.repeat(40), '1', 1, null, null, null, null, null, null];
 
 test('migrations: the emulation applies every file in migrations/, in name order', () => {
   const files = readdirSync(new URL('../migrations/', import.meta.url)).sort();
@@ -73,7 +74,7 @@ test('a validated batch writes its row, records, lifecycle, first event and outb
       batch_id: b.batchId, kind: 'test-events', line: 1, record_digest: recordDigest(record), schema: 'sceno.intelligence.test-events/v1', record_key: null,
       repository: record.repository, tested_sha: record.testedSha, run_id: record.run.id, run_attempt: record.run.attempt,
       key_id: 'collector-k1', identity: 'collector', received_at: new Date(T0 * 1000).toISOString(),
-      rights_retrieval: null, rights_evaluation: null, rights_repair: null, rights_training: null,
+      rights_retrieval: null, rights_evaluation: null, rights_repair: null, rights_training: null, record_state: null, record_version: null,
     },
   ]);
   assert.deepEqual(rows(db, 'SELECT batch_id, kind, state, seq FROM batch_lifecycle'), [{ batch_id: b.batchId, kind: 'test-events', state: 'validated', seq: 0 }]);
@@ -114,10 +115,19 @@ test('provenance and rights: an admission keeps its id and rights; a manifest it
   const a = await body(await r.post({ key: 'reviewer-k1', kind: 'admission', body: JSON.stringify(admission) + '\n' }));
   assert.equal(a.state, 'validated', JSON.stringify(a));
   const db = r.env.INTEL_DB;
-  assert.deepEqual(one(db, 'SELECT record_key, identity, key_id, run_id, rights_retrieval, rights_evaluation, rights_repair, rights_training FROM ingestion_records WHERE kind = ?', 'admission'), {
+  assert.deepEqual(one(db, 'SELECT record_key, identity, key_id, run_id, rights_retrieval, rights_evaluation, rights_repair, rights_training, record_state, record_version FROM ingestion_records WHERE kind = ?', 'admission'), {
     record_key: admission.id, identity: 'reviewer', key_id: 'reviewer-k1', run_id: null,
-    rights_retrieval: 'granted', rights_evaluation: 'granted', rights_repair: 'granted', rights_training: 'denied',
+    rights_retrieval: 'granted', rights_evaluation: 'granted', rights_repair: 'granted', rights_training: 'denied', record_state: 'approved', record_version: 2,
   });
+  const current = () => one(db, 'SELECT * FROM admission_rights_current WHERE admission_id = ?', admission.id as string);
+  assert.deepEqual(current(), { admission_id: admission.id, version: 2, state: 'approved', retrieval: 'granted', evaluation: 'granted', repair_guidance: 'granted', training: 'denied' });
+  // The revocation of the same admission: its row grants nothing, and the current rights of the id are denied.
+  const revoked = fixture('admission', 'golden-revoked');
+  assert.equal((await body(await r.post({ key: 'reviewer-k1', kind: 'admission', body: JSON.stringify(revoked) + '\n' }))).state, 'validated');
+  assert.deepEqual(one(db, "SELECT rights_retrieval, rights_evaluation, rights_repair, rights_training FROM ingestion_records WHERE record_state = 'revoked'"), {
+    rights_retrieval: 'denied', rights_evaluation: 'denied', rights_repair: 'denied', rights_training: 'denied',
+  });
+  assert.deepEqual(current(), { admission_id: admission.id, version: 3, state: 'revoked', retrieval: 'denied', evaluation: 'denied', repair_guidance: 'denied', training: 'denied' });
   const m = await body(await r.post({ key: 'collector-k1', kind: 'manifest', body: golden('manifest/golden-artifact.json') }));
   assert.equal(m.state, 'validated', JSON.stringify(m));
   assert.deepEqual(one(db, 'SELECT record_key, run_id, run_attempt FROM ingestion_records WHERE kind = ?', 'manifest'), { record_key: '555.1.studio-e2e-shard', run_id: '555', run_attempt: 1 });
@@ -125,13 +135,15 @@ test('provenance and rights: an admission keeps its id and rights; a manifest it
   assert.equal(k.state, 'validated');
   assert.equal(one(db, 'SELECT count(*) AS n FROM outbox WHERE kind = ?', 'kill-switch')?.n, 0);
   assert.equal(one(db, 'SELECT state FROM batch_lifecycle WHERE kind = ?', 'kill-switch')?.state, 'validated');
-  assert.deepEqual((await pendingOutbox(db, 10)).map((x) => x.kind).sort(), ['admission', 'manifest']);
+  await assert.rejects(transitionBatch(db, { batchId: k.batchId, kind: 'kill-switch', from: 'validated', seq: 0, to: 'queued', at: 't' }), NotATransition);
+  assert.throws(() => exec(db, "UPDATE batch_lifecycle SET state = 'queued', seq = 1 WHERE kind = 'kill-switch'"), /not a transition/);
+  assert.deepEqual((await pendingOutbox(db, 10)).map((x) => x.kind).sort(), ['admission', 'admission', 'manifest']);
 });
 
 test('recordRow: per-kind keys, and rights stored only when complete with training denied', () => {
   const gen = fixture('generation', 'golden-gen-1');
   assert.deepEqual(recordRow('generation', gen, 1, 'd'.repeat(64)).slice(3, 4), ['generation-1']);
-  assert.deepEqual(recordRow('generation', gen, 1, 'd'.repeat(64)).slice(8), ['granted', 'granted', 'denied', 'denied']);
+  assert.deepEqual(recordRow('generation', gen, 1, 'd'.repeat(64)).slice(8), ['granted', 'granted', 'denied', 'denied', null, null]);
   const repair = fixture('repair', 'golden-verified');
   assert.deepEqual(recordRow('repair', repair, 3, 'd'.repeat(64)).slice(0, 8), [3, 'd'.repeat(64), 'sceno.intelligence.repair/v1', repair.id, repair.repository, repair.testedSha, '557', 1]);
   const admission = fixture('admission', 'golden-approved');
@@ -142,9 +154,15 @@ test('recordRow: per-kind keys, and rights stored only when complete with traini
     { retrieval: 'yes', evaluation: 'granted', 'repair-guidance': 'granted', training: 'denied' },
     'granted',
     null,
-  ]) assert.deepEqual(recordRow('admission', { ...admission, rights }, 1, 'd'.repeat(64)).slice(8), [null, null, null, null], JSON.stringify(rights));
+  ]) assert.deepEqual(recordRow('admission', { ...admission, rights }, 1, 'd'.repeat(64)).slice(8), ['denied', 'denied', 'denied', 'denied', 'approved', 2], JSON.stringify(rights));
+  // An admission grants only while approved: pending, rejected and revoked grant nothing whatever their rights block says.
+  for (const name of ['golden-pending', 'golden-rejected', 'golden-revoked']) {
+    const doc = fixture('admission', name);
+    const row = recordRow('admission', { ...doc, rights: admission.rights }, 1, 'd'.repeat(64));
+    assert.deepEqual(row.slice(8), ['denied', 'denied', 'denied', 'denied', doc.state, (doc.history as unknown[]).length], name);
+  }
   // Rights of a kind that has none are ignored.
-  assert.deepEqual(recordRow('test-events', { rights: admission.rights }, 1, 'd'.repeat(64)).slice(8), [null, null, null, null]);
+  assert.deepEqual(recordRow('test-events', { rights: admission.rights }, 1, 'd'.repeat(64)).slice(8), [null, null, null, null, null, null]);
   // Wrong types are stored as NULL, never as text.
   assert.deepEqual(recordRow('repair', { id: 7, run: { id: 5, attempt: '1' }, repository: ['x'] }, 1, 'd'.repeat(64)).slice(2, 8), ['', null, null, null, null, null]);
 });
@@ -153,23 +171,36 @@ test('the tables refuse what the code never writes: training granted, partial ri
   const db = emulatedD1(migrationsSql());
   await recordBatch(db, input(), [row1()], { requireReleased: false });
   const insertRecord = (line: number, rights: (string | null)[]) =>
-    exec(db, 'INSERT INTO ingestion_records VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?)',
+    exec(db, 'INSERT INTO ingestion_records VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)',
       'a'.repeat(64), 'test-events', line, 'd'.repeat(64), 's', 'k', 'collector', 't', ...rights);
   assert.throws(() => insertRecord(2, ['granted', 'granted', 'granted', 'granted']), /CHECK/);
   assert.throws(() => insertRecord(3, ['granted', null, null, null]), /CHECK/);
   assert.throws(() => insertRecord(4, [null, null, null, null].map(() => 'maybe')), /CHECK/);
   assert.throws(() => exec(db, 'UPDATE ingestion_records SET repository = ?', 'x'), /append-only/);
   assert.throws(() => exec(db, 'DELETE FROM ingestion_records'), /append-only/);
+  // An admission row grants only while approved, and every admission row carries its state and version.
+  const adm = input({ batchId: 'c'.repeat(64), kind: 'admission', keyId: 'reviewer-k1', identity: 'reviewer', quarantineKey: `batches/admission/${'c'.repeat(64)}.jsonl` });
+  await recordBatch(db, adm, [], { requireReleased: false });
+  const insertAdmission = (line: number, state: string | null, version: number | null, rights: string) =>
+    exec(db, 'INSERT INTO ingestion_records VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      adm.batchId, 'admission', line, 'd'.repeat(64), 's', 'k', 'reviewer', 't', state, version, rights, rights, rights, 'denied');
+  assert.throws(() => insertAdmission(1, 'revoked', 3, 'granted'), /CHECK/);
+  assert.throws(() => insertAdmission(2, 'pending-review', 1, 'granted'), /CHECK/);
+  assert.throws(() => insertAdmission(3, null, null, 'denied'), /CHECK/);
+  assert.throws(() => insertAdmission(4, 'approved', 4, 'granted'), /CHECK/);
+  insertAdmission(5, 'approved', 2, 'granted');
+  insertAdmission(6, 'revoked', 3, 'denied');
   const rejected = input({ batchId: 'b'.repeat(64), state: 'rejected', problems: '[{"line":1,"code":"x","path":""}]' });
   await recordBatch(db, rejected, [row1()], { requireReleased: false });
   assert.equal(one(db, 'SELECT count(*) AS n FROM ingestion_records WHERE batch_id = ?', rejected.batchId)?.n, 0, 'rows passed with a rejected batch are not written');
+  assert.throws(() => exec(db, 'INSERT INTO ingestion_records SELECT ?, kind, 9, record_digest, schema, record_key, repository, tested_sha, run_id, run_attempt, key_id, identity, received_at, record_state, record_version, rights_retrieval, rights_evaluation, rights_repair, rights_training FROM ingestion_records WHERE line = 1', rejected.batchId), /for validated batches/);
   // The statements select from the stored row, not from the input: a validated input over a rejected row writes no record and no message.
   assert.equal(await recordBatch(db, { ...rejected, state: 'validated' }, [row1()], { requireReleased: false }), false);
   assert.equal(one(db, 'SELECT count(*) AS n FROM ingestion_records WHERE batch_id = ?', rejected.batchId)?.n, 0);
   assert.equal(one(db, 'SELECT count(*) AS n FROM outbox WHERE batch_id = ?', rejected.batchId)?.n, 0);
   assert.throws(() => exec(db, "INSERT INTO outbox (message_id, batch_id, kind, topic, payload, created_at) VALUES ('m', ?, 'test-events', 'process-batch', '{}', 't')", rejected.batchId), /validated batches only/);
   assert.throws(() => exec(db, "INSERT INTO outbox (message_id, batch_id, kind, topic, payload, created_at) VALUES ('m', ?, 'test-events', 'other', '{}', 't')", 'a'.repeat(64)), /CHECK/);
-  assert.throws(() => exec(db, "INSERT INTO batch_lifecycle VALUES (?, 'test-events', 'queued', 0, 't')", 'c'.repeat(64)), /starts in the state/);
+  assert.throws(() => exec(db, "INSERT INTO batch_lifecycle VALUES (?, 'test-events', 'queued', 0, 't')", 'c'.repeat(64)), /starts once/);
 });
 
 test('state machine: only the closed transitions, one step at a time, each one an event with a unique id', async () => {
@@ -222,6 +253,36 @@ test('outbox: payload and identity are fixed, dispatched_at is set once, attempt
   assert.throws(() => exec(db, 'DELETE FROM outbox'), /never deleted/);
   assert.deepEqual(await pendingOutbox(db, 10), [], 'a dispatched message is no longer pending');
   for (const bad of [0, 1001, 1.5, Number.NaN]) await assert.rejects(pendingOutbox(db, bad), RangeError);
+});
+
+test('INSERT OR REPLACE, REPLACE and forged inserts cannot rewrite, reset or invent any append-only or closed row', async () => {
+  const db = emulatedD1(migrationsSql());
+  const b = input();
+  await recordBatch(db, b, [row1()], { requireReleased: false });
+  await transitionBatch(db, { batchId: b.batchId, kind: b.kind, from: 'validated', seq: 0, to: 'queued', at: 't1' });
+  await transitionBatch(db, { batchId: b.batchId, kind: b.kind, from: 'queued', seq: 1, to: 'processed', at: 't2' });
+  exec(db, "UPDATE outbox SET dispatched_at = 't1', attempts = 1");
+  const before = ['ingestion_batches', 'ingestion_records', 'batch_lifecycle', 'batch_events', 'outbox', 'batch_state_transitions'].map((t) => rows(db, `SELECT * FROM ${t}`));
+  for (const verb of ['INSERT OR REPLACE', 'REPLACE', 'INSERT OR IGNORE', 'INSERT']) {
+    const tries: [string, unknown[]][] = [
+      [`${verb} INTO batch_lifecycle VALUES (?, 'test-events', 'validated', 0, 'tX')`, [b.batchId]],
+      [`${verb} INTO outbox (message_id, batch_id, kind, topic, payload, created_at) SELECT message_id, batch_id, kind, topic, '{}', created_at FROM outbox`, []],
+      [`${verb} INTO ingestion_records SELECT batch_id, kind, line, ?, schema, record_key, repository, tested_sha, run_id, run_attempt, key_id, identity, received_at, record_state, record_version, rights_retrieval, rights_evaluation, rights_repair, rights_training FROM ingestion_records`, ['e'.repeat(64)]],
+      [`${verb} INTO batch_events VALUES (? || ':test-events:0', ?, 'test-events', 0, NULL, 'validated', 'tX')`, [b.batchId, b.batchId]],
+      [`${verb} INTO batch_events VALUES (? || ':test-events:3', ?, 'test-events', 3, 'processed', 'validated', 'tX')`, [b.batchId, b.batchId]],
+      [`${verb} INTO ingestion_batches SELECT batch_id, kind, 'rejected', record_count, problems, key_id, identity, nonce, received_at, quarantine_key FROM ingestion_batches`, []],
+      [`${verb} INTO batch_state_transitions VALUES ('processed', 'queued')`, []],
+      [`${verb} INTO batch_state_transitions VALUES ('validated', 'queued')`, []],
+    ];
+    for (const [sql, params] of tries) assert.throws(() => exec(db, sql, ...(params as string[])), /append-only|closed|starts once|new, for validated|written by the lifecycle/, sql);
+  }
+  // The current step's event cannot be forged either: the lifecycle row already has its event.
+  assert.throws(() => exec(db, "INSERT INTO batch_events VALUES (? || ':test-events:2', ?, 'test-events', 2, 'queued', 'processed', 't2')", b.batchId, b.batchId), /written by the lifecycle/);
+  assert.throws(() => exec(db, "UPDATE ingestion_batches SET state = 'rejected'"), /append-only/);
+  assert.throws(() => exec(db, 'DELETE FROM ingestion_batches'), /append-only/);
+  const after = ['ingestion_batches', 'ingestion_records', 'batch_lifecycle', 'batch_events', 'outbox', 'batch_state_transitions'].map((t) => rows(db, `SELECT * FROM ${t}`));
+  assert.deepEqual(after, before, 'nothing changed');
+  assert.deepEqual(await pendingOutbox(db, 10), []);
 });
 
 test('atomicity: a failure in any statement of the batch leaves no row at all; the object in quarantine is the only trace', async () => {
@@ -291,15 +352,15 @@ test('reconcile: adds the missing outbox message of a batch recorded before 0002
   assert.equal(count(db, 'outbox'), 0);
   const q = emulatedR2();
   for (const b of [v, rej]) await q.put(b.quarantineKey, new Uint8Array([1]));
-  const opts = { now: T0, graceSeconds: 900, maxObjects: 1000 };
-  assert.deepEqual(await reconcile(db, q, opts), { outboxAdded: 1, lifecycleAdded: 0, objectsWithoutBatch: 0, batchesWithoutObject: 0, resolved: 0, complete: true });
+  const opts = { now: T0, graceSeconds: 900, maxObjects: 1000, maxRows: 100 };
+  assert.deepEqual(await reconcile(db, q, opts), { outboxAdded: 1, objectsWithoutBatch: 0, batchesWithoutObject: 0, findingsWritten: 0, resolved: 0, complete: true });
   const [m] = await pendingOutbox(db, 10);
   assert.equal(m.batchId, v.batchId);
   // The message reconciliation adds is the one ingestion would have written.
   const fresh = emulatedD1(migrationsSql());
   await recordBatch(fresh, v, [row1()], { requireReleased: false });
   assert.deepEqual(rows(db, 'SELECT * FROM outbox'), rows(fresh, 'SELECT * FROM outbox'));
-  assert.deepEqual(await reconcile(db, q, opts), { outboxAdded: 0, lifecycleAdded: 0, objectsWithoutBatch: 0, batchesWithoutObject: 0, resolved: 0, complete: true });
+  assert.deepEqual(await reconcile(db, q, opts), { outboxAdded: 0, objectsWithoutBatch: 0, batchesWithoutObject: 0, findingsWritten: 0, resolved: 0, complete: true });
 });
 
 test('reconcile: an object without a batch row after the grace period, and a row without its object, are findings; a retry resolves them', async () => {
@@ -310,14 +371,14 @@ test('reconcile: an object without a batch row after the grace period, and a row
   r.env.INTEL_DB.failOn = null;
   const db = r.env.INTEL_DB;
   const q = r.env.INTEL_QUARANTINE;
-  const opts = { now: T0 + 60, graceSeconds: 900, maxObjects: 1000 };
+  const opts = { now: T0 + 60, graceSeconds: 900, maxObjects: 1000, maxRows: 100 };
   assert.equal((await reconcile(db, q, opts)).objectsWithoutBatch, 0, 'within the grace period, a write may still be in flight');
   const late = { ...opts, now: T0 + 901 };
-  assert.deepEqual(await reconcile(db, q, late), { outboxAdded: 0, lifecycleAdded: 0, objectsWithoutBatch: 1, batchesWithoutObject: 0, resolved: 0, complete: true });
+  assert.deepEqual(await reconcile(db, q, late), { outboxAdded: 0, objectsWithoutBatch: 1, batchesWithoutObject: 0, findingsWritten: 1, resolved: 0, complete: true });
   const [key] = [...q.objects.keys()];
   assert.deepEqual(rows(db, 'SELECT finding_id, code, subject, resolved_at FROM reconciliation_findings'), [{ finding_id: `object-without-batch:${key}`, code: 'object-without-batch', subject: key, resolved_at: null }]);
-  await reconcile(db, q, late);
-  assert.equal(count(db, 'reconciliation_findings'), 1, 'a second run updates the same finding');
+  assert.equal((await reconcile(db, q, late)).findingsWritten, 0, 'an open finding is not rewritten');
+  assert.equal(count(db, 'reconciliation_findings'), 1);
   // The sender retries; the row is written, the finding resolved, nothing else changes.
   assert.equal((await r.post({ key: 'collector-k1', kind: 'test-events', body: TEST_EVENTS })).status, 202);
   assert.equal((await reconcile(db, q, late)).resolved, 1);
@@ -328,20 +389,89 @@ test('reconcile: an object without a batch row after the grace period, and a row
   assert.equal(report.batchesWithoutObject, 1);
   assert.equal(one(db, "SELECT count(*) AS n FROM reconciliation_findings WHERE code = 'batch-without-object' AND resolved_at IS NULL")?.n, 1);
   assert.equal(count(db, 'ingestion_batches'), 1, 'reconciliation deletes nothing');
+  // Once processed, the batch no longer needs its object: the finding is resolved, and not raised again.
+  const [{ batch_id: id }] = rows(db, 'SELECT batch_id FROM ingestion_batches') as { batch_id: string }[];
+  await transitionBatch(db, { batchId: id, kind: 'test-events', from: 'validated', seq: 0, to: 'queued', at: 't1' });
+  await transitionBatch(db, { batchId: id, kind: 'test-events', from: 'queued', seq: 1, to: 'processed', at: 't2' });
+  assert.deepEqual(await reconcile(db, q, late), { outboxAdded: 0, objectsWithoutBatch: 0, batchesWithoutObject: 0, findingsWritten: 0, resolved: 1, complete: true });
+  assert.equal(one(db, 'SELECT count(*) AS n FROM reconciliation_findings WHERE resolved_at IS NULL')?.n, 0);
+});
+
+test('reconcile is bounded: retired batches cost nothing, rows newer than the grace period are not findings, a truncated scan resolves nothing it did not see', async () => {
+  const db = emulatedD1(migrationsSql());
+  const q = emulatedR2();
+  const at = (s: number) => new Date(s * 1000).toISOString();
+  // 120 processed batches whose objects retention has deleted.
+  for (let i = 0; i < 120; i++) {
+    const id = i.toString(16).padStart(64, '0');
+    await recordBatch(db, input({ batchId: id, nonce: `n${i}`.padEnd(24, 'x'), receivedAt: at(T0 - 86400), quarantineKey: `batches/test-events/${id}.jsonl` }), [row1()], { requireReleased: false });
+    await transitionBatch(db, { batchId: id, kind: 'test-events', from: 'validated', seq: 0, to: 'queued', at: 't1' });
+    await transitionBatch(db, { batchId: id, kind: 'test-events', from: 'queued', seq: 1, to: 'processed', at: 't2' });
+  }
+  const opts = { now: T0, graceSeconds: 900, maxObjects: 1000, maxRows: 5 };
+  for (let run = 0; run < 3; run++) {
+    db.statements.length = 0;
+    assert.deepEqual(await reconcile(db, q, opts), { outboxAdded: 0, objectsWithoutBatch: 0, batchesWithoutObject: 0, findingsWritten: 0, resolved: 0, complete: true });
+    assert.ok(!db.statements.some((sql) => sql.includes('reconciliation_findings (')), 'no finding written');
+  }
+  // A batch received during the listing (after the cutoff) with no object yet is not a finding.
+  const fresh = 'f'.repeat(64);
+  await recordBatch(db, input({ batchId: fresh, receivedAt: at(T0 - 10), quarantineKey: `batches/test-events/${fresh}.jsonl` }), [row1()], { requireReleased: false });
+  assert.equal((await reconcile(db, q, opts)).batchesWithoutObject, 0);
+  // Ten unprocessed batches without objects and maxRows 5: five findings, complete false, and a later truncated run resolves none.
+  for (let i = 0; i < 10; i++) {
+    const id = (1000 + i).toString(16).padStart(64, 'e');
+    await recordBatch(db, input({ batchId: id, nonce: `m${i}`.padEnd(24, 'x'), receivedAt: at(T0 - 3600 + i), quarantineKey: `batches/test-events/${id}.jsonl` }), [row1()], { requireReleased: false });
+  }
+  const first = await reconcile(db, q, opts);
+  assert.equal(first.batchesWithoutObject, 5);
+  assert.equal(first.complete, false);
+  const second = await reconcile(db, q, opts);
+  assert.equal(second.resolved, 0);
+  assert.equal(second.findingsWritten, 0);
+  // Five older ones move the scan window: the first five are no longer seen, and stay open (unknown, not resolved).
+  for (let i = 0; i < 5; i++) {
+    const id = (2000 + i).toString(16).padStart(64, 'e');
+    await recordBatch(db, input({ batchId: id, nonce: `o${i}`.padEnd(24, 'x'), receivedAt: at(T0 - 7200 + i), quarantineKey: `batches/test-events/${id}.jsonl` }), [row1()], { requireReleased: false });
+  }
+  const third = await reconcile(db, q, opts);
+  assert.deepEqual([third.resolved, third.findingsWritten, third.complete], [0, 5, false]);
+  assert.equal(one(db, 'SELECT count(*) AS n FROM reconciliation_findings WHERE resolved_at IS NULL')?.n, 10);
+});
+
+test('admission_rights_current: the latest version of an id decides; two different records at that version grant nothing', async () => {
+  const db = emulatedD1(migrationsSql());
+  const adm = input({ kind: 'admission', keyId: 'reviewer-k1', identity: 'reviewer', quarantineKey: `batches/admission/${'a'.repeat(64)}.jsonl` });
+  const row = (line: number, digest: string, id: string, state: string, version: number, right: string): RecordRow =>
+    [line, digest.repeat(64), 'sceno.intelligence.admission/v1', id, null, null, null, null, right, right, right, 'denied', state, version];
+  await recordBatch(db, adm, [
+    row(1, '1', 'adm_a', 'pending-review', 1, 'denied'),
+    row(2, '2', 'adm_a', 'approved', 2, 'granted'),
+    row(3, '3', 'adm_b', 'approved', 2, 'granted'),
+    row(4, '4', 'adm_b', 'approved', 2, 'granted'),
+  ], { requireReleased: false });
+  assert.deepEqual(rows(db, 'SELECT admission_id, version, state, retrieval, evaluation, repair_guidance, training FROM admission_rights_current ORDER BY admission_id'), [
+    { admission_id: 'adm_a', version: 2, state: 'approved', retrieval: 'granted', evaluation: 'granted', repair_guidance: 'granted', training: 'denied' },
+    { admission_id: 'adm_b', version: 2, state: 'conflict', retrieval: 'denied', evaluation: 'denied', repair_guidance: 'denied', training: 'denied' },
+  ]);
 });
 
 test('reconcile: a listing over maxObjects is not complete, and records no object finding', async () => {
   const db = emulatedD1(migrationsSql());
   const q = emulatedR2();
   for (let i = 0; i < 5; i++) await q.put(`batches/test-events/${String(i).repeat(64)}.jsonl`, new Uint8Array([1]));
-  const report = await reconcile(db, q, { now: T0, graceSeconds: 0, maxObjects: 3 });
+  const report = await reconcile(db, q, { now: T0, graceSeconds: 0, maxObjects: 3, maxRows: 100 });
   assert.equal(report.complete, false);
   assert.equal(count(db, 'reconciliation_findings'), 0);
   // Paged listing: every object is seen across pages.
-  const full = await reconcile(db, q, { now: T0, graceSeconds: 0, maxObjects: 10 });
+  const full = await reconcile(db, q, { now: T0, graceSeconds: 0, maxObjects: 10, maxRows: 100 });
   assert.equal(full.objectsWithoutBatch, 5);
   q.down = true;
-  await assert.rejects(reconcile(db, q, { now: T0, graceSeconds: 0, maxObjects: 10 }), /R2 unavailable/);
+  await assert.rejects(reconcile(db, q, { now: T0, graceSeconds: 0, maxObjects: 10, maxRows: 100 }), /R2 unavailable/);
+  // A key in quarantine that is not a batch key is reported, never parsed into a lookup.
+  q.down = false;
+  await q.put('batches/x/../../etc.jsonl', new Uint8Array([1]));
+  assert.equal((await reconcile(db, q, { now: T0, graceSeconds: 0, maxObjects: 10, maxRows: 100 })).objectsWithoutBatch, 6);
 });
 
 test('rollback: the down script returns INTEL_DB to the 0001 schema exactly, keeps 0001 rows, and 0002 applies again', async () => {
@@ -379,7 +509,7 @@ test('the daily cron: stops while the kill switch is engaged; otherwise deletes 
     await run(DAILY_CRON);
     assert.deepEqual(rows(db, 'SELECT nonce FROM ingestion_nonces'), [{ nonce: 'live' }]);
     assert.equal(count(db, 'reconciliation_findings'), 1);
-    assert.deepEqual(JSON.parse(logs.at(-1)!), { event: 'reconciled', noncesDeleted: 1, outboxAdded: 0, lifecycleAdded: 0, objectsWithoutBatch: 1, batchesWithoutObject: 0, resolved: 0, complete: true });
+    assert.deepEqual(JSON.parse(logs.at(-1)!), { event: 'reconciled', noncesDeleted: 1, outboxAdded: 0, objectsWithoutBatch: 1, batchesWithoutObject: 0, findingsWritten: 1, resolved: 0, complete: true });
   } finally {
     console.log = realLog;
   }

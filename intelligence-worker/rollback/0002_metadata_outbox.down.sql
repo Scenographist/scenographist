@@ -4,15 +4,24 @@
 -- writes these tables is rolled back to the #599 version (otherwise every
 -- batch write fails on the missing tables and answers 503).
 --
--- It deletes every row of the tables below: records, lifecycle, events,
--- outbox messages not yet dispatched, and reconciliation findings. Export
--- them first if they are needed. ingestion_batches, the nonces and the kill
--- switch of 0001 are not touched, and no quarantine object is deleted.
+-- It deletes every row of the tables below: records, lifecycle, events, all
+-- outbox messages (dispatched or not) and reconciliation findings. That is
+-- the processing history: after a later re-apply every kept batch starts
+-- again as validated or rejected, and reconciliation queues every validated
+-- one again, processed or not. Export these tables first, and restore them
+-- instead of relying on the re-apply, on any database that processed
+-- batches. ingestion_batches rows, the nonces and the kill switch of 0001
+-- are kept (0001 rows become mutable again, as before 0002), and no
+-- quarantine object is deleted.
 --
 -- Then remove the migration's entry so a later apply runs 0002 again:
 --   DELETE FROM d1_migrations WHERE name = '0002_metadata_outbox.sql';
 -- Dropping a table drops its indexes and triggers with it.
 
+DROP TRIGGER ingestion_batches_no_replace;
+DROP TRIGGER ingestion_batches_no_update;
+DROP TRIGGER ingestion_batches_no_delete;
+DROP VIEW admission_rights_current;
 DROP TABLE reconciliation_findings;
 DROP TABLE outbox;
 DROP TABLE batch_lifecycle;

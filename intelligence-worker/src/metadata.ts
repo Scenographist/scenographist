@@ -38,7 +38,7 @@ export const TRANSITIONS: readonly (readonly [LifecycleState, LifecycleState])[]
   ['dead-lettered', 'queued'],
 ];
 
-/** One row of ingestion_records, as a compact array (see RECORD_COLUMNS). */
+/** One row of ingestion_records, as a compact array (positions read by the insert's json_extract). */
 export type RecordRow = [
   line: number,
   recordDigest: string,
@@ -52,20 +52,29 @@ export type RecordRow = [
   evaluation: string | null,
   repair: string | null,
   training: string | null,
+  recordState: string | null,
+  recordVersion: number | null,
 ];
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const int = (v: unknown): number | null => (Number.isSafeInteger(v) ? (v as number) : null);
 const obj = (v: unknown): Record<string, unknown> | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 
+const ADMISSION_STATES = new Set(['pending-review', 'approved', 'rejected', 'revoked']);
+const DENIED: [string, string, string, string] = ['denied', 'denied', 'denied', 'denied'];
+const NONE: [null, null, null, null] = [null, null, null, null];
+
 /**
- * The provenance and rights of one validated record. Called on records that
- * passed the kind's schema (#583), so every field read here has its declared
- * type; anything else is stored as NULL rather than trusted.
+ * The provenance and effective rights of one validated record. Called on
+ * records that passed the kind's schema (#583), so every field read here has
+ * its declared type; anything else is stored as NULL rather than trusted.
  *   recordKey: admission and repair ids, "generation-<n>" for a generation,
  *   "<runId>.<attempt>.<job>" for a manifest; NULL for the others.
  *   run: the record's run object, or a manifest's workflow run.
- *   rights: admission and generation only, all four or none.
+ *   rights (admission, generation): all four or none, training denied. An
+ *   admission grants only while approved; in any other state every right is
+ *   denied, whatever its rights block says (schemas.md, admission states).
+ *   recordState and recordVersion (history length): admissions only.
  */
 export function recordRow(kind: string, record: unknown, line: number, digest: string): RecordRow {
   const r = obj(record) ?? {};
@@ -75,14 +84,24 @@ export function recordRow(kind: string, record: unknown, line: number, digest: s
   if (kind === 'admission' || kind === 'repair') recordKey = str(r.id);
   else if (kind === 'generation' && int(r.number) !== null) recordKey = `generation-${r.number}`;
   else if (workflow && str(workflow.runId) && int(workflow.runAttempt) !== null && str(workflow.job)) recordKey = `${workflow.runId}.${workflow.runAttempt}.${workflow.job}`;
+
+  let state: string | null = null;
+  let version: number | null = null;
+  if (kind === 'admission') {
+    state = typeof r.state === 'string' && ADMISSION_STATES.has(r.state) ? r.state : 'pending-review';
+    const n = Array.isArray(r.history) ? r.history.length : 0;
+    version = n >= 1 && n <= 3 ? n : 1;
+  }
   const rights = kind === 'admission' || kind === 'generation' ? obj(r.rights) : null;
   const right = (name: string) => {
     const v = rights ? rights[name] : null;
     return v === 'granted' || v === 'denied' ? v : null;
   };
   let granted: [string | null, string | null, string | null, string | null] = [right('retrieval'), right('evaluation'), right('repair-guidance'), right('training')];
-  // All four or none, and training is never granted: anything else stores none (the CHECK would refuse it).
-  if (granted.some((v) => v === null) || granted[3] !== 'denied') granted = [null, null, null, null];
+  // All four or none, and training is never granted: anything else grants nothing.
+  if (granted.some((v) => v === null) || granted[3] !== 'denied') granted = kind === 'admission' ? [...DENIED] : [...NONE];
+  // An admission that is not approved grants nothing.
+  if (kind === 'admission' && state !== 'approved') granted = [...DENIED];
   return [
     line,
     digest,
@@ -93,6 +112,8 @@ export function recordRow(kind: string, record: unknown, line: number, digest: s
     run ? str(run.id) : workflow ? str(workflow.runId) : null,
     run ? int(run.attempt) : workflow ? int(workflow.runAttempt) : null,
     ...granted,
+    state,
+    version,
   ];
 }
 
@@ -118,18 +139,12 @@ export function chunkRows(rows: readonly RecordRow[], maxBytes = MAX_ROWS_JSON_B
   return out;
 }
 
-/** The outbox payload of batch row b, in SQL. */
-const OUTBOX_PAYLOAD_SQL =
-  `json_object('contract', '${OUTBOX_CONTRACT}', 'messageId', '${OUTBOX_TOPIC}:' || b.batch_id || ':' || b.kind, 'topic', '${OUTBOX_TOPIC}', ` +
-  `'batchId', b.batch_id, 'kind', b.kind, 'quarantineKey', b.quarantine_key, 'recordCount', b.record_count)`;
-
-/** Inserts the outbox message of every batch row b that the WHERE clause selects and that needs one. */
+/** The outbox row of batch row b: its payload is built in SQL from b alone, so ingest and reconciliation write the same bytes. */
 const OUTBOX_INSERT =
   'INSERT INTO outbox (message_id, batch_id, kind, topic, payload, created_at) ' +
-  `SELECT '${OUTBOX_TOPIC}:' || b.batch_id || ':' || b.kind, b.batch_id, b.kind, '${OUTBOX_TOPIC}', ${OUTBOX_PAYLOAD_SQL}, b.received_at ` +
-  "FROM ingestion_batches b WHERE b.state = 'validated' AND b.kind <> 'kill-switch' AND ";
-
-const LIFECYCLE_INSERT = 'INSERT INTO batch_lifecycle (batch_id, kind, state, seq, updated_at) SELECT b.batch_id, b.kind, b.state, 0, b.received_at FROM ingestion_batches b WHERE ';
+  `SELECT '${OUTBOX_TOPIC}:' || b.batch_id || ':' || b.kind, b.batch_id, b.kind, '${OUTBOX_TOPIC}', ` +
+  `json_object('contract', '${OUTBOX_CONTRACT}', 'messageId', '${OUTBOX_TOPIC}:' || b.batch_id || ':' || b.kind, 'topic', '${OUTBOX_TOPIC}', ` +
+  `'batchId', b.batch_id, 'kind', b.kind, 'quarantineKey', b.quarantine_key, 'recordCount', b.record_count), b.received_at `;
 
 export interface BatchInput {
   batchId: string;
@@ -145,15 +160,25 @@ export interface BatchInput {
 }
 
 /**
+ * The batch row this request wrote: the nonce is claimed once per key
+ * (#599), so no other request's row matches. Each child insert also skips a
+ * row that already exists, so a repeat writes nothing rather than tripping
+ * the append-only triggers and failing the transaction.
+ */
+const OWN_ROW = 'b.batch_id = ?1 AND b.kind = ?2 AND b.key_id = ?3 AND b.nonce = ?4';
+
+/**
  * The statements that record one batch, for one D1 batch (one transaction):
- *   1. the ingestion_batches row (#599), conditional on the kill switch being
- *      released when requireReleased, and on no row for (batch_id, kind);
+ *   1. the ingestion_batches row (#599), only when no row exists for
+ *      (batch_id, kind) and, with requireReleased, the kill switch is
+ *      released at the write;
  *   2. its records (validated only), in chunks read with json_each;
  *   3. its lifecycle row (the first batch_events row follows by trigger);
  *   4. its outbox message (validated, not kill-switch).
- * Statements 2 to 4 select from the batch row, so when statement 1 changed
- * nothing (switch engaged: no row) they write nothing either, and when a row
- * already existed they hit their primary keys and change nothing.
+ * Statements 2 to 4 select the stored row that this request wrote (same key
+ * id and nonce) and take its state from that row, not from the input. When
+ * statement 1 wrote nothing (switch engaged, or a row already there), they
+ * write nothing.
  */
 export function batchStatements(db: D1Like, b: BatchInput, rows: readonly RecordRow[], { requireReleased }: { requireReleased: boolean }): D1Statement[] {
   const statements: D1Statement[] = [
@@ -161,30 +186,35 @@ export function batchStatements(db: D1Like, b: BatchInput, rows: readonly Record
       .prepare(
         'INSERT INTO ingestion_batches (batch_id, kind, state, record_count, problems, key_id, identity, nonce, received_at, quarantine_key) ' +
           'SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 ' +
-          (requireReleased ? 'WHERE (SELECT engaged FROM kill_switch WHERE id = 1) = 0 ' : 'WHERE 1 ') +
-          'ON CONFLICT (batch_id, kind) DO NOTHING',
+          'WHERE NOT EXISTS (SELECT 1 FROM ingestion_batches x WHERE x.batch_id = ?1 AND x.kind = ?2)' +
+          (requireReleased ? ' AND (SELECT engaged FROM kill_switch WHERE id = 1) = 0' : ''),
       )
       .bind(b.batchId, b.kind, b.state, b.recordCount, b.problems, b.keyId, b.identity, b.nonce, b.receivedAt, b.quarantineKey),
   ];
+  const own = (sql: string, ...more: unknown[]) => db.prepare(sql).bind(b.batchId, b.kind, b.keyId, b.nonce, ...more);
   if (b.state === 'validated') {
     for (const chunk of chunkRows(rows)) {
       statements.push(
-        db
-          .prepare(
-            'INSERT INTO ingestion_records (batch_id, kind, line, record_digest, schema, record_key, repository, tested_sha, run_id, run_attempt, key_id, identity, received_at, ' +
-              'rights_retrieval, rights_evaluation, rights_repair, rights_training) ' +
-              "SELECT b.batch_id, b.kind, json_extract(j.value, '$[0]'), json_extract(j.value, '$[1]'), json_extract(j.value, '$[2]'), json_extract(j.value, '$[3]'), " +
-              "json_extract(j.value, '$[4]'), json_extract(j.value, '$[5]'), json_extract(j.value, '$[6]'), json_extract(j.value, '$[7]'), b.key_id, b.identity, b.received_at, " +
-              "json_extract(j.value, '$[8]'), json_extract(j.value, '$[9]'), json_extract(j.value, '$[10]'), json_extract(j.value, '$[11]') " +
-              "FROM ingestion_batches b, json_each(?3) j WHERE b.batch_id = ?1 AND b.kind = ?2 AND b.state = 'validated' " +
-              'ON CONFLICT (batch_id, kind, line) DO NOTHING',
-          )
-          .bind(b.batchId, b.kind, chunk),
+        own(
+          'INSERT INTO ingestion_records (batch_id, kind, line, record_digest, schema, record_key, repository, tested_sha, run_id, run_attempt, key_id, identity, received_at, ' +
+            'rights_retrieval, rights_evaluation, rights_repair, rights_training, record_state, record_version) ' +
+            "SELECT b.batch_id, b.kind, json_extract(j.value, '$[0]'), json_extract(j.value, '$[1]'), json_extract(j.value, '$[2]'), json_extract(j.value, '$[3]'), " +
+            "json_extract(j.value, '$[4]'), json_extract(j.value, '$[5]'), json_extract(j.value, '$[6]'), json_extract(j.value, '$[7]'), b.key_id, b.identity, b.received_at, " +
+            "json_extract(j.value, '$[8]'), json_extract(j.value, '$[9]'), json_extract(j.value, '$[10]'), json_extract(j.value, '$[11]'), " +
+            "json_extract(j.value, '$[12]'), json_extract(j.value, '$[13]') " +
+            `FROM ingestion_batches b, json_each(?5) j WHERE ${OWN_ROW} AND b.state = 'validated' ` +
+            'AND NOT EXISTS (SELECT 1 FROM ingestion_records r WHERE r.batch_id = b.batch_id AND r.kind = b.kind AND r.line = json_extract(j.value, \'$[0]\'))',
+          chunk,
+        ),
       );
     }
   }
-  statements.push(db.prepare(LIFECYCLE_INSERT + 'b.batch_id = ?1 AND b.kind = ?2 ON CONFLICT (batch_id, kind) DO NOTHING').bind(b.batchId, b.kind));
-  statements.push(db.prepare(OUTBOX_INSERT + 'b.batch_id = ?1 AND b.kind = ?2 ON CONFLICT DO NOTHING').bind(b.batchId, b.kind));
+  statements.push(own(`INSERT INTO batch_lifecycle (batch_id, kind, state, seq, updated_at) SELECT b.batch_id, b.kind, b.state, 0, b.received_at FROM ingestion_batches b WHERE ${OWN_ROW} ` +
+    'AND NOT EXISTS (SELECT 1 FROM batch_lifecycle l WHERE l.batch_id = b.batch_id AND l.kind = b.kind)'));
+  statements.push(
+    own(OUTBOX_INSERT + `FROM ingestion_batches b WHERE ${OWN_ROW} AND b.state = 'validated' AND b.kind <> 'kill-switch' ` +
+      'AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.batch_id = b.batch_id AND o.kind = b.kind)'),
+  );
   return statements;
 }
 
@@ -212,13 +242,23 @@ export async function pendingOutbox(db: D1Like, limit: number): Promise<OutboxMe
   return (results ?? []).map((r) => JSON.parse(r.payload) as OutboxMessage);
 }
 
+/** Thrown for a step that is not one of TRANSITIONS, or for a kill-switch batch, before any write. */
+export class NotATransition extends Error {
+  constructor(from: string, to: string) {
+    super(`not a transition: ${from} -> ${to}`);
+    this.name = 'NotATransition';
+  }
+}
+
 /**
- * Moves a batch one step, from `from` at `seq` to `to`. Answers true when it
- * moved, false when the batch was no longer at (from, seq): another writer
- * moved it first. A step outside the closed transitions throws (the trigger
- * refuses it).
+ * Moves a batch one step, from `from` at `seq` to `to`. A step outside the
+ * closed transitions, or any step of a kill-switch batch, throws
+ * NotATransition before the write (the triggers refuse it too). Otherwise
+ * answers true when it moved, false when the batch was no longer at
+ * (from, seq): another writer moved it first.
  */
 export async function transitionBatch(db: D1Like, p: { batchId: string; kind: string; from: LifecycleState; seq: number; to: LifecycleState; at: string }): Promise<boolean> {
+  if (p.kind === 'kill-switch' || !TRANSITIONS.some(([f, t]) => f === p.from && t === p.to)) throw new NotATransition(p.from, p.to);
   const res = await db
     .prepare('UPDATE batch_lifecycle SET state = ?5, seq = seq + 1, updated_at = ?6 WHERE batch_id = ?1 AND kind = ?2 AND state = ?3 AND seq = ?4')
     .bind(p.batchId, p.kind, p.from, p.seq, p.to, p.at)
@@ -231,58 +271,68 @@ export async function transitionBatch(db: D1Like, p: { batchId: string; kind: st
 
 // ---------------------------------------------------------------- reconciliation
 
+/** The states in which a batch still needs its quarantine object: it has not been processed. */
+export const NEEDS_OBJECT: readonly LifecycleState[] = ['validated', 'queued', 'dead-lettered'];
+
+const QUARANTINE_KEY = /^batches\/([a-z][a-z-]{0,31})\/([0-9a-f]{64})\.jsonl$/;
+
 export interface ReconcileOptions {
-  /** Unix seconds. */
+  /** Unix seconds; the run's start. */
   now: number;
-  /** An object younger than this may belong to a write still in flight: not a finding yet. */
+  /** An object or batch row younger than this may belong to a write or a listing still in flight: not a finding yet. */
   graceSeconds: number;
   /** The listing stops after this many objects; the object checks are then skipped (complete: false). */
   maxObjects: number;
+  /** At most this many outbox repairs and batch rows checked per run; more leaves complete: false. */
+  maxRows: number;
 }
 
 export interface ReconcileReport {
   /** Outbox messages added for validated batches that had none. */
   outboxAdded: number;
-  /** Lifecycle rows added for batches that had none. */
-  lifecycleAdded: number;
-  /** Quarantine objects past the grace period with no batch row. */
+  /** Quarantine objects past the grace period with no batch row (open now). */
   objectsWithoutBatch: number;
-  /** Batch rows whose quarantine object is missing. */
+  /** Unprocessed batch rows past the grace period whose quarantine object is missing (open now). */
   batchesWithoutObject: number;
-  /** Earlier findings no longer true (a retry wrote the row). */
+  /** Findings written this run: new, or resolved ones true again. Open ones are not rewritten. */
+  findingsWritten: number;
+  /** Earlier findings no longer true. */
   resolved: number;
-  /** false when the listing stopped at maxObjects or was cut short: the object checks did not run. */
+  /** false when a limit was reached or the listing was cut short: findings that need the whole picture were not resolved. */
   complete: boolean;
 }
 
 /**
  * Repairs what one transaction per batch cannot leave behind but older or
  * interrupted writes can, and records what it cannot repair:
- *   - a validated batch row with no outbox message: the message is added;
- *   - a batch row with no lifecycle row: the row is added;
- *   - a quarantine object with no batch row (the put succeeded, the D1 write
- *     did not): recorded as object-without-batch; the sender's retry of the
- *     same signed body writes the row, and the finding is then resolved;
- *   - a batch row whose quarantine object is missing: batch-without-object.
- * It deletes nothing and never moves a batch along the state machine. Every
+ *   - a batch in state validated with no outbox message: the message is
+ *     added (the same bytes ingest writes);
+ *   - a quarantine object past the grace period with no batch row (the put
+ *     succeeded, the D1 write did not): object-without-batch; the sender's
+ *     retry of the same signed body writes the row, and the finding is then
+ *     resolved;
+ *   - a batch not yet processed (NEEDS_OBJECT), received before the grace
+ *     period, whose object is missing: batch-without-object.
+ * The work is bounded: it reads batches by lifecycle state (unprocessed
+ * only, so it does not grow with every batch ever ingested), at most
+ * maxRows of them, and writes a finding only when it is new or reopened. It
+ * deletes nothing and never moves a batch along the state machine. Every
  * statement is idempotent, so two runs at once only repeat work.
  */
 export async function reconcile(db: D1Batchable, quarantine: R2Listable, opts: ReconcileOptions): Promise<ReconcileReport> {
   const at = new Date(opts.now * 1000).toISOString();
-  const [outbox, lifecycle] = await db.batch([
-    db.prepare(OUTBOX_INSERT + 'NOT EXISTS (SELECT 1 FROM outbox o WHERE o.batch_id = b.batch_id AND o.kind = b.kind) ON CONFLICT DO NOTHING'),
-    db.prepare(LIFECYCLE_INSERT + 'NOT EXISTS (SELECT 1 FROM batch_lifecycle l WHERE l.batch_id = b.batch_id AND l.kind = b.kind) ON CONFLICT DO NOTHING'),
-  ]);
-  const report: ReconcileReport = {
-    outboxAdded: outbox?.meta?.changes ?? 0,
-    lifecycleAdded: lifecycle?.meta?.changes ?? 0,
-    objectsWithoutBatch: 0,
-    batchesWithoutObject: 0,
-    resolved: 0,
-    complete: false,
-  };
+  const cutoff = new Date((opts.now - opts.graceSeconds) * 1000).toISOString();
+  const outbox = await db
+    .prepare(
+      OUTBOX_INSERT +
+        "FROM batch_lifecycle l JOIN ingestion_batches b ON b.batch_id = l.batch_id AND b.kind = l.kind WHERE l.state = 'validated' AND b.kind <> 'kill-switch' " +
+        'AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.batch_id = b.batch_id AND o.kind = b.kind) LIMIT ?1',
+    )
+    .bind(opts.maxRows)
+    .run();
+  const report: ReconcileReport = { outboxAdded: outbox?.meta?.changes ?? 0, objectsWithoutBatch: 0, batchesWithoutObject: 0, findingsWritten: 0, resolved: 0, complete: false };
 
-  // List the quarantine under batches/, up to maxObjects.
+  // 1. The quarantine under batches/, up to maxObjects. Past that, no finding is written or resolved.
   const objects = new Map<string, number>();
   let cursor: string | undefined;
   for (;;) {
@@ -294,39 +344,67 @@ export async function reconcile(db: D1Batchable, quarantine: R2Listable, opts: R
     cursor = page.cursor;
   }
 
-  const finding = (code: string, subject: string) =>
-    db
-      .prepare(
-        'INSERT INTO reconciliation_findings (finding_id, code, subject, first_seen, last_seen) VALUES (?1, ?2, ?3, ?4, ?4) ' +
-          'ON CONFLICT (finding_id) DO UPDATE SET last_seen = ?4, resolved_at = NULL',
-      )
-      .bind(`${code}:${subject}`, code, subject, at);
-
-  const statements: D1Statement[] = [];
-  const rows = await db.prepare('SELECT batch_id, kind, quarantine_key FROM ingestion_batches').all<{ batch_id: string; kind: string; quarantine_key: string }>();
-  const rowKeys = new Set<string>();
-  for (const r of rows.results ?? []) {
-    rowKeys.add(r.quarantine_key);
-    if (!objects.has(r.quarantine_key)) {
-      report.batchesWithoutObject++;
-      statements.push(finding('batch-without-object', r.quarantine_key));
-    }
-  }
+  // 2. Objects past the grace period whose batch row is missing, looked up by primary key in chunks.
+  const orphans = new Set<string>();
+  const candidates: [string, string, string][] = [];
   for (const [key, uploaded] of objects) {
-    if (rowKeys.has(key) || opts.now - uploaded < opts.graceSeconds) continue;
-    report.objectsWithoutBatch++;
-    statements.push(finding('object-without-batch', key));
+    if (opts.now - uploaded < opts.graceSeconds) continue;
+    const m = QUARANTINE_KEY.exec(key);
+    if (m) candidates.push([key, m[1], m[2]]);
+    else orphans.add(key);
   }
-  // A finding whose subject is consistent again (row written, object present) is resolved.
-  const open = await db.prepare('SELECT finding_id, code, subject FROM reconciliation_findings WHERE resolved_at IS NULL').all<{ finding_id: string; code: string; subject: string }>();
+  for (let i = 0; i < candidates.length; i += 500) {
+    const chunk = candidates.slice(i, i + 500);
+    const found = await db
+      .prepare("SELECT json_extract(j.value, '$[0]') AS k FROM json_each(?1) j JOIN ingestion_batches b ON b.kind = json_extract(j.value, '$[1]') AND b.batch_id = json_extract(j.value, '$[2]')")
+      .bind(JSON.stringify(chunk))
+      .all<{ k: string }>();
+    const present = new Set((found.results ?? []).map((r) => r.k));
+    for (const [key] of chunk) if (!present.has(key)) orphans.add(key);
+  }
+
+  // 3. Unprocessed batches received before the grace period whose object is missing.
+  const needing = await db
+    .prepare(
+      'SELECT b.quarantine_key AS k FROM batch_lifecycle l JOIN ingestion_batches b ON b.batch_id = l.batch_id AND b.kind = l.kind ' +
+        `WHERE l.state IN (${NEEDS_OBJECT.map((s) => `'${s}'`).join(', ')}) AND b.kind <> 'kill-switch' AND b.received_at < ?1 ORDER BY b.received_at LIMIT ?2`,
+    )
+    .bind(cutoff, opts.maxRows + 1)
+    .all<{ k: string }>();
+  const needed = (needing.results ?? []).map((r) => r.k);
+  const rowsComplete = needed.length <= opts.maxRows;
+  const missing = new Set(needed.slice(0, opts.maxRows).filter((k) => !objects.has(k)));
+
+  // 4. Findings: write the new ones, resolve the open ones no longer true.
+  const open = await db
+    .prepare('SELECT finding_id, code, subject FROM reconciliation_findings WHERE resolved_at IS NULL')
+    .all<{ finding_id: string; code: string; subject: string }>();
+  const openIds = new Set((open.results ?? []).map((f) => f.finding_id));
+  const statements: D1Statement[] = [];
+  const finding = (code: string, subject: string) => {
+    if (openIds.has(`${code}:${subject}`)) return;
+    report.findingsWritten++;
+    statements.push(
+      db
+        .prepare(
+          'INSERT INTO reconciliation_findings (finding_id, code, subject, first_seen) VALUES (?1, ?2, ?3, ?4) ' +
+            'ON CONFLICT (finding_id) DO UPDATE SET resolved_at = NULL WHERE resolved_at IS NOT NULL',
+        )
+        .bind(`${code}:${subject}`, code, subject, at),
+    );
+  };
+  for (const key of orphans) finding('object-without-batch', key);
+  for (const key of missing) finding('batch-without-object', key);
+  report.objectsWithoutBatch = orphans.size;
+  report.batchesWithoutObject = missing.size;
   for (const f of open.results ?? []) {
-    const fixed = f.code === 'object-without-batch' ? rowKeys.has(f.subject) || !objects.has(f.subject) : objects.has(f.subject) || !rowKeys.has(f.subject);
-    if (fixed) {
-      report.resolved++;
-      statements.push(db.prepare('UPDATE reconciliation_findings SET resolved_at = ?2 WHERE finding_id = ?1 AND resolved_at IS NULL').bind(f.finding_id, at));
-    }
+    const still = f.code === 'object-without-batch' ? orphans.has(f.subject) : missing.has(f.subject);
+    // A batch-without-object outside a truncated scan is unknown, not resolved.
+    if (still || (f.code === 'batch-without-object' && !rowsComplete)) continue;
+    report.resolved++;
+    statements.push(db.prepare('UPDATE reconciliation_findings SET resolved_at = ?2 WHERE finding_id = ?1 AND resolved_at IS NULL').bind(f.finding_id, at));
   }
   for (let i = 0; i < statements.length; i += 50) await db.batch(statements.slice(i, i + 50));
-  report.complete = true;
+  report.complete = rowsComplete && report.outboxAdded < opts.maxRows;
   return report;
 }

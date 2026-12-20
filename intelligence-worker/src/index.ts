@@ -125,6 +125,8 @@ export const DAILY_CRON = '23 3 * * *';
 export const RECONCILE_GRACE_SECONDS = 900;
 /** The listing held in memory per run; past it the object checks are skipped and logged (#602 keeps quarantine bounded). */
 export const RECONCILE_MAX_OBJECTS = 200_000;
+/** Outbox repairs and unprocessed batch rows checked per run. */
+export const RECONCILE_MAX_ROWS = 10_000;
 
 export default {
   /**
@@ -142,7 +144,7 @@ export default {
       return;
     }
     const noncesDeleted = await pruneNonces(env.INTEL_DB, now);
-    const report = await reconcile(env.INTEL_DB, env.INTEL_QUARANTINE, { now, graceSeconds: RECONCILE_GRACE_SECONDS, maxObjects: RECONCILE_MAX_OBJECTS });
+    const report = await reconcile(env.INTEL_DB, env.INTEL_QUARANTINE, { now, graceSeconds: RECONCILE_GRACE_SECONDS, maxObjects: RECONCILE_MAX_OBJECTS, maxRows: RECONCILE_MAX_ROWS });
     log({ event: report.complete ? 'reconciled' : 'reconcile-incomplete', noncesDeleted, ...report });
   },
 
