@@ -46,7 +46,20 @@ export interface Env {
   INTEL_ALERT_TO?: string;
 }
 
-const config: IngestionConfig = checkIngestionConfig((matrix as unknown as { ingestion: IngestionConfig }).ingestion);
+/**
+ * Freezes a value and everything it holds. The run functions read `config`, so nothing may change it
+ * after review: under the lockdown a frozen array also refuses an own `includes` (fifth review of #679,
+ * PIN-MUT-CONFIG-1).
+ */
+function deepFrozen<T>(value: T): T {
+  if (typeof value === 'object' && value !== null) {
+    for (const key of Object.keys(value)) deepFrozen((value as Record<string, unknown>)[key]);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+const config: IngestionConfig = deepFrozen(checkIngestionConfig((matrix as unknown as { ingestion: IngestionConfig }).ingestion));
 const cacheSeconds = config.authentication.keyManagement.maxRegistryCacheSeconds ?? 60;
 
 /** Keyed on the read-only view, so the raw key binding is never held here. */

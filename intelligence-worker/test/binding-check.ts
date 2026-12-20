@@ -50,6 +50,16 @@ const ENV_INTERFACE =
  * The reviewed src/lockdown.ts, by SHA-256 of its text, and the first statement of index.ts, which runs it
  * before every other module (thirteenth review of #674, R13-GRAPH-PROTO-1).
  */
+/**
+ * The whole entry module, by SHA-256 of its text without comments, whitespace collapsed (fifth review
+ * of #679, PIN-MUT-CONFIG-1 and -2). Pinning the run functions and what they reach left the rest of
+ * index.ts free: a top-level statement could change the state they read (an own `includes` on
+ * `config.kinds`), and the unpinned fetch body could keep a binding for later. Every change to index.ts
+ * now needs a new digest, which a reviewer sees. The rules below still run; the test runs its probes
+ * with this pin off so each rule is shown to stand on its own.
+ */
+export const INDEX_SHA256 = '9ca1b7b8ad6e649afb2872756f1a25bc4f81863794a917ef50eb8a040634721a';
+export const indexDigest = (text: string) => createHash('sha256').update(withoutComments(text).replace(/\s+/g, ' ').trim()).digest('hex');
 export const LOCKDOWN_SHA256 = '56baba0b4a708fecaaaa1cf81bb9d597b31b2354e8534fcc46a08e72c1b0e472';
 const LOCKDOWN_IMPORT = "import './lockdown.ts';";
 
@@ -153,6 +163,8 @@ function syntaxFindings(name: string, text: string): string[] {
     // Only reviewed modules: the Worker's env reaches src/ only through the default export's handlers (pinned in
     // index.ts), never as the cloudflare:workers module, which no longer needs a ban of its own (R12-IMPORT-1).
     out.push(...importFinding(name, file, node, SRC_IMPORTS));
+    // The matrix's objects are the ones `config` is built from: only the pinned entry module may hold them (fifth review of #679).
+    if (name !== 'index.ts' && ts.isStringLiteral(node) && node.text === MATRIX_IMPORT) out.push(`${name}: only index.ts imports the authority matrix`);
     ts.forEachChild(node, visit);
   };
   visit(file);
@@ -166,6 +178,7 @@ function syntaxFindings(name: string, text: string): string[] {
  * bundled into the Worker and runs in its isolate, so it is scanned too: see graphFindings and the module
  * graph walk in the test. Within src/, an import names a sibling `./<name>.ts`.
  */
+const MATRIX_IMPORT = '../../docs/intelligence/authority-matrix.json';
 export const OUTSIDE_IMPORTS = new Set([
   '../../scripts/intelligence/bounded-input.mjs',
   '../../scripts/intelligence/redact.mjs',
@@ -319,7 +332,7 @@ function chainTop(n: ts.Node): ts.Node {
 }
 
 /** Findings for one file under src/ (its path relative to src/): an empty list means it passes. */
-export function bindingFindings(name: string, text: string): string[] {
+export function bindingFindings(name: string, text: string, opts: { pinIndex?: boolean } = {}): string[] {
   // Only .ts sources may sit under src/: anything else could be bundled without being scanned.
   if (!name.endsWith('.ts') || /\.(?:m|c)ts$/.test(name)) return [`${name}: not a .ts source, so not scanned`];
   // lockdown.ts must use reflection, so it is pinned by digest instead of scanned: a change to it is a change to review.
@@ -332,6 +345,7 @@ export function bindingFindings(name: string, text: string): string[] {
   if (name === 'index.ts') {
     const first = ts.createSourceFile('index.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS).statements[0];
     if (!first || first.getText() !== LOCKDOWN_IMPORT) findings.push(`${name}: the first statement must be ${LOCKDOWN_IMPORT}`);
+    if (opts.pinIndex !== false && indexDigest(text) !== INDEX_SHA256) findings.push(`${name}: differs from the reviewed entry module (update INDEX_SHA256 only with a review)`);
   }
   // tsc is the second layer: no directive may silence it (R8-REASSIGN-1). tsc honours @ts-nocheck in any
   // letter case (R9-TSDIR-1), so any `@ts-` in any case is refused, in comments, strings or code alike.
@@ -752,7 +766,8 @@ export function entryClosure(src: string): EntryClosure {
     if (!Object.hasOwn(ENTRY_BODY_SHA256, rootName)) out.declarations[rootName] = createHash('sha256').update(flat(root.getText(file))).digest('hex');
     const visit = (node: ts.Node): void => {
       if (ts.isIdentifier(node) && !isMemberName(node)) {
-        const symbol = checker.getSymbolAtLocation(node);
+        // `{ hook }` names the value `hook`, not the property (fifth review of #679, PIN-SHORTHAND-1).
+        const symbol = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node ? checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node);
         const decls = symbol?.declarations ?? [];
         if (decls.length > 1) out.problems.push(`${node.text} has more than one declaration`);
         const d = decls[0];
@@ -809,7 +824,8 @@ export const ENTRY_CLOSURE: Omit<EntryClosure, 'problems'> = {
     RECONCILE_MAX_ROWS: '47a06fc931e12b05f14110036977c9bec568aa71827b6ca9ba7bc17178efdf08',
     STUCK_SWEEP_LIMIT: '1a1e1ead96a6cdd2d5af5f255e9cd09ce2421c8f5da5a78e5119181459adca6e',
     alertOwner: '6b284b26445221ba6982180a66ccc563a6493009f82fbc55d205635d3f56df76',
-    config: 'e7216fb6bf40cee401c06c8909e9bda97b75d0baaa5b82a163b6be4283070f1d',
+    config: '5f2626c63e57e18b7ee2c7b601f066bcb9885a2b8b319ad05db89b71da99414d',
+    deepFrozen: '2dd88616c44cb3832fa1a14c6522d4d2bc8c82a2d9493115c3d8c00318bce3cf',
     consoleLog: '72864194a22a58005141ee49ee72ed851385232be52d675872b07f9b3e0a6d98',
     nowSeconds: '28c0a064595e27ee19c134b8888bc33d170c0764d05dfc61f13ae9f350b73543',
   },

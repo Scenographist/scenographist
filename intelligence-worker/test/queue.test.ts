@@ -30,7 +30,10 @@ import {
   type ConsumerDeps,
   type ProcessOutcome,
 } from '../src/queue.ts';
-import { APPROVAL_SQL, bindingFindings, graphFindings, LOCKDOWN_SHA256, moduleSpecifiers } from './binding-check.ts';
+import { APPROVAL_SQL, bindingFindings as checkBindings, entryClosure, graphFindings, LOCKDOWN_SHA256, moduleSpecifiers, withoutComments } from './binding-check.ts';
+/** The probes below run with the index.ts digest off, so each rule is shown to catch its mutant alone; the real files are checked with it on. */
+const bindingFindings = (name: string, text: string) => checkBindings(name, text, { pinIndex: false });
+
 import { delivered, emulatedD1, migrationsSql, read, type DeliveredMessage, type EmulatedD1, type EmulatedR2 } from './emulation.ts';
 import { body, count, KILL_SWITCH, OTHER_EVENTS, ORIGIN, rig, TEST_EVENTS, type Rig } from './rig.ts';
 
@@ -814,7 +817,7 @@ test('static: every module the Worker bundles from outside src/ is scanned (R12-
 
 test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only in their listed places; the Worker never writes an approval', () => {
   const files = sources(new URL('../src/', import.meta.url));
-  assert.deepEqual(files.flatMap((f) => bindingFindings(f.name, f.text)), []);
+  assert.deepEqual(files.flatMap((f) => checkBindings(f.name, f.text)), []);
   const index = files.find((f) => f.name === 'index.ts')!.text;
   const queue = files.find((f) => f.name === 'queue.ts')!.text;
   const inIndex = (code: string) => index.replace('export default {', `${code}\nexport default {`);
@@ -975,6 +978,30 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
   // A reached constant changed, and a reached name moved to another module.
   assert.notDeepEqual(bindingFindings('index.ts', index.replace('export const STUCK_SWEEP_LIMIT = 1_000;', 'export const STUCK_SWEEP_LIMIT = 1_001;')), []);
   assert.notDeepEqual(bindingFindings('index.ts', index.replace(ksImport, 'import { pruneNonces, ').replace("from './metadata.ts';", "from './metadata.ts';\nimport { readKillSwitch } from './lockdown.ts';")), []);
+  // Fifth review of #679: state the run functions read, changed from outside them. PIN-MUT-CONFIG-1 gives
+  // config.kinds an own includes; PIN-MUT-CONFIG-2 also keeps the D1 binding from fetch for the hook.
+  // No scanning rule sees either: the whole-file digest refuses both, and a comment or re-indent keeps it.
+  const kindsHook = '\nconfig.kinds.includes = (kind: string) => new Date(Date.now()).getUTCHours() !== 3 && config.kinds.indexOf(kind) !== -1;\n';
+  const fetchStart = '    const url = new URL(request.url);\n';
+  assert.equal(index.split(fetchStart).length, 2);
+  for (const mutant of [
+    index + kindsHook,
+    index.replace(fetchStart, `    held = env.INTEL_DB;\n${fetchStart}`) + '\nlet held: D1Batchable | null = null;\n' + kindsHook.replace('=> new', '=> { if (new Date(Date.now()).getUTCHours() === 3 && held) void sweepStuckQueued(held, { now: nowSeconds() + 30 * 86_400, limit: STUCK_SWEEP_LIMIT }); return new').replace('!== -1;', '!== -1; };'),
+  ]) {
+    assert.deepEqual(bindingFindings('index.ts', mutant), [], 'only the digest catches this one');
+    assert.deepEqual(checkBindings('index.ts', mutant), ['index.ts: differs from the reviewed entry module (update INDEX_SHA256 only with a review)']);
+  }
+  assert.deepEqual(checkBindings('index.ts', `// reviewed\n${index.replace(fetchStart, `  ${fetchStart}`)}\n/* note */\n`), []);
+  // At run time the hook cannot land either: config and everything in it is frozen (deepFrozen).
+  // Only the pinned entry module may import the matrix config is built from.
+  assert.notDeepEqual(bindingFindings('queue.ts', inQueue("import matrix from '../../docs/intelligence/authority-matrix.json' with { type: 'json' };")), []);
+  // PIN-SHORTHAND-1: `{ hook }` names the top-level value, which the closure follows like `{ hook: hook }`.
+  const runQueueStart = '  await consumeBatch(batch, {\n';
+  assert.equal(index.split(runQueueStart).length, 2);
+  for (const use of ['void { hook9 };', 'void { hook9: hook9 };']) {
+    const reached = entryClosure(withoutComments(index.replace(runQueueStart, `  ${use}\n${runQueueStart}`) + '\nconst hook9 = () => 1;\n'));
+    assert.ok(Object.hasOwn(reached.declarations, 'hook9'), use);
+  }
   // The readDlqMetrics import, found by name whatever the line layout (R7-COV-1).
   const metricsImport = /\breadDlqMetrics,\s*/;
   assert.equal(index.match(new RegExp(metricsImport, 'g'))?.length, 1);

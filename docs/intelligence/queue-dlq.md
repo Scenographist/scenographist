@@ -566,9 +566,27 @@ steps. The run then throws, so the platform records a failure.
   imports and merged or multi-name declarations in the closure are
   refused. A changed constant (`STUCK_SWEEP_LIMIT`), a name moved to
   another module, or a shadowing local all fail (fourth review of #679,
-  PIN-FREE-ID-1). This pins `index.ts` only. The imported functions are
+  PIN-FREE-ID-1). Shorthand properties (`{ hook }`) are followed like
+  `{ hook: hook }` (PIN-SHORTHAND-1).
+- **And the whole entry module.** Pinning the functions and what they reach
+  still left the rest of `index.ts` free. A top-level statement could give
+  `config.kinds` its own `includes`, which the consumer calls before it
+  checks the kill switch. The unpinned `fetch` body could also keep the D1
+  binding for later (fifth review of #679, PIN-MUT-CONFIG-1 and -2). Two
+  fixes:
+  - `INDEX_SHA256` pins all of `index.ts`, by SHA-256 of its text without
+    comments, whitespace collapsed. Every change to the entry module needs
+    a new digest, which a reviewer sees.
+  - `config` and everything in it is frozen (`deepFrozen`). Under the
+    lockdown, a frozen array also refuses an own `includes`: S01's line
+    now throws when the module loads, in Node and in workerd.
+  Only `index.ts` may import the authority matrix that `config` is built
+  from. The other rules still run on `index.ts`. The tests run their
+  probes with the digest off, so each rule is shown to catch its mutant
+  without it.
+- **Scope.** These pins cover `index.ts` only. The imported functions are
   pinned by module name, and their behaviour is covered by their own tests
-  and by the existing binding rules for each module, not by this digest.
+  and by the binding rules for each module, not by these digests.
 - Tests:
   - `queue.test.ts` runs it with the switch engaged and released, with a
     stuck queued batch, an undispatched outbox row, an expired nonce and an
