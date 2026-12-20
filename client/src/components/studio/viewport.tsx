@@ -21,6 +21,7 @@ import { formatLength, useDisplayUnits } from "@/lib/units";
 import { blockoutSettings } from "@shared/scene";
 import { planEdges, snapCoordinate } from "@shared/blockout-geometry";
 import { objectRenderers } from "./renderers";
+import { streamFrozenNativeWorld } from "./frozen-native-preview";
 import { nativeCompositionMeshes } from "./native-starters";
 import { layoutFor, mountWorld } from "./world-renderer";
 import type { WorldLayout } from "@shared/world";
@@ -75,6 +76,7 @@ export interface ViewportMarker {
 }
 interface Props {
   scene: Scene;
+  nativePreview?: Omit<Parameters<typeof streamFrozenNativeWorld>[0], "world" | "projectId">;
   /** #19 read-only surface picking (review pins): object id and local point. */
   onPick?: (hit: { objectId: string; local: Vec3; world: Vec3 }) => void;
   /** #19 controlled camera: a new `key` flies the orbit camera there. */
@@ -163,6 +165,7 @@ export function Viewport({
   hoveredId = null,
   explode = 0,
   onDoubleSelect,
+  nativePreview,
   worldLayout,
   contextLostHint = "The outliner and inspector still edit the scene. Your scene is safe.",
   restartFocus,
@@ -381,7 +384,11 @@ export function Viewport({
     const loader = new GLTFLoader();
     const abort = new AbortController();
     const worldDisposers: (() => void)[] = [];
-    const native = isolatedId ? undefined : nativeCompositionMeshes(scene);
+    const nativeStream = nativePreview ? streamFrozenNativeWorld({
+      ...nativePreview, world, projectId: scene.projectId,
+    }) : undefined;
+    if (nativeStream) worldDisposers.push(() => nativeStream.dispose());
+    const native = isolatedId || nativeStream ? undefined : nativeCompositionMeshes(scene);
     if (native) world.add(native);
     const ownedPartMaterials = new Set<THREE.Material>();
     for (const object of scene.objects) {
@@ -986,6 +993,7 @@ export function Viewport({
       if (disposed) return;
       frame = requestAnimationFrame(render);
       syncBridge();
+      nativeStream?.update(orbit.target);
       const view = viewportBridge.get().view;
       // Lens view overrides are perspective shots. The plan camera stays orthographic.
       if (view && camera instanceof THREE.PerspectiveCamera) {
@@ -1138,6 +1146,7 @@ export function Viewport({
     !!onPlanPoint,
     transformLocked,
     extras,
+    nativePreview,
     cameraPose ? JSON.stringify(cameraPose) : "",
     worldLayout,
     isolatedId,

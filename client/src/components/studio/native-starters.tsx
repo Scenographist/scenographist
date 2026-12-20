@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { composeNativeWorld, NATIVE_COMPOSITION_KEY, type NativeComposition } from '@shared/native/composition';
 import { compileNativeRecipe, nativeRecipeSchema, type NativeRecipe } from '@shared/native/recipe';
+import { takesSettings } from '@shared/takes';
 import { blockoutSettings, paletteOf, type Scene, type SceneOp } from '@shared/scene';
 
 type Instance = NativeComposition['instances'][number];
@@ -55,13 +56,40 @@ export function nativeCompositionMeshes(scene: Scene) {
   return root;
 }
 
-export function NativeStarters({ scene, disabled, onEdit }: {
+export function NativeStarters({ scene, disabled, onEdit, onPreview }: {
   scene: Scene;
   disabled: boolean;
   onEdit: (ops: SceneOp[]) => void;
+  onPreview: (takeId: string) => void;
 }) {
   const saved = savedComposition(scene);
   const [selected, setSelected] = useState('');
+  const [open, setOpen] = useState(false);
+  const [sealing, setSealing] = useState(false);
+  const [sealError, setSealError] = useState('');
+  const takeId = takesSettings(scene).currentTakeId;
+  async function preview() {
+    if (!takeId) return;
+    setSealing(true);
+    setSealError('');
+    try {
+      const response = await fetch(`/api/takes/${encodeURIComponent(takeId)}/native-world/v1`, {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' }, body: '{}',
+      });
+      if (!response.ok) {
+        const problem = await response.json().catch(() => null) as { error?: string } | null;
+        throw new Error(problem?.error ?? 'Could not seal the frozen take');
+      }
+      onPreview(takeId);
+      setOpen(false);
+    } catch (error) {
+      setSealError(error instanceof Error ? error.message : 'Could not preview the frozen take');
+    } finally {
+      setSealing(false);
+    }
+  }
+
   const items = saved?.instances.filter(instance => instance.definitionId !== null) ?? [];
   const instance = items.find(item => item.id === selected) ?? items.at(-1);
   const recipe = saved?.definitions.find(definition => definition.id === instance?.definitionId);
@@ -86,7 +114,7 @@ export function NativeStarters({ scene, disabled, onEdit }: {
     setSelected(placed.id);
   }
 
-  return <Dialog>
+  return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger asChild><Button size="sm" variant="ghost" className="justify-start text-xs">Native assets</Button></DialogTrigger>
     <DialogContent className="max-h-[85dvh] overflow-auto">
       <DialogTitle>Native assets</DialogTitle>
@@ -98,9 +126,16 @@ export function NativeStarters({ scene, disabled, onEdit }: {
       {saved && instance && recipe && <>
         <label className="grid gap-1 text-sm">Native instance
           <select className="rounded border bg-background p-2" value={instance.id} onChange={event => setSelected(event.target.value)}>
-            {items.map(item => <option key={item.id} value={item.id}>{saved.definitions.find(definition => definition.id === item.definitionId)?.name}</option>)}
+            {items.map((item, index) => <option key={item.id} value={item.id}>{saved.definitions.find(definition => definition.id === item.definitionId)?.name} · {index + 1}</option>)}
           </select>
         </label>
+        <Button size="sm" variant="outline" disabled={disabled || structuralLock || saved.instances.length >= 256}
+          onClick={() => {
+            const linked: Instance = { ...instance, id: crypto.randomUUID(),
+              position: [instance.position[0] + 3.5, instance.position[1], instance.position[2]] };
+            write({ ...saved, revision: saved.revision + 1, instances: [...saved.instances, linked] });
+            setSelected(linked.id);
+          }}>Add linked instance</Button>
         <NativeDimensions key={`${instance.id}:${saved.revision}`} recipe={recipe} instance={instance}
           disabled={disabled || structuralLock || instance.locked}
           onApply={(definition, position, rotation) => write({
@@ -113,6 +148,11 @@ export function NativeStarters({ scene, disabled, onEdit }: {
           onApply={updated => write({ ...saved, revision: saved.revision + 1,
             instances: saved.instances.map(item => item.id === updated.id ? updated : item),
           })} />
+        <p className="text-xs text-muted-foreground">Create a take after editing to include your latest changes in the frozen preview.</p>
+        <Button size="sm" variant="outline" disabled={disabled || sealing || !takeId} onClick={() => void preview()}>
+          {sealing ? 'Opening frozen preview…' : 'Preview current frozen take'}
+        </Button>
+        {sealError && <p role="alert" className="text-sm text-destructive">{sealError}</p>}
       </>}
     </DialogContent>
   </Dialog>;
@@ -131,8 +171,9 @@ function NativeDimensions({ recipe, instance, disabled, onApply }: {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
+    const changed = dimensions.some(([key]) => Number(fields.get(key)) !== recipe[key as keyof typeof recipe]);
     const proposed = nativeRecipeSchema.safeParse({
-      ...recipe, revision: recipe.revision + 1,
+      ...recipe, revision: recipe.revision + Number(changed),
       ...Object.fromEntries(dimensions.map(([key]) => [key, Number(fields.get(key))])),
     });
     if (!proposed.success) {
