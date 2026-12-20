@@ -11,6 +11,7 @@ import {stepFile} from '../services/buildsheet/step';
 import {evaluatePlanarCad,planarCadSchema} from '../../shared/native-cad/planar';
 import {evaluateAnalyticCad,analyticCadSchema} from '../../shared/native-cad/analytic';
 import {nativeCadGlb} from '../services/export/native-cad-glb';
+import {checkFabrication,fabricationInputSchema} from '../../shared/native-cad/fabrication';
 const routes=new Hono<AppEnv>();
 const base='/api/scenes/:id/cad-parts';
 routes.use(`${base}/*`,bodyLimit({maxSize:128*1024,onError:c=>c.json({error:"Parametric specifications can be at most 128 KiB"},413)}));
@@ -35,6 +36,20 @@ routes.post(`${base}/native-preview`,async c=>{
  const result=await constructNative(c);
  c.header('Cache-Control','private, no-store');
  return c.json({...result,notice:'Parametric preview only; review dimensions and fabrication before use.',execution:{engine:result.evaluator,providerCalls:0,costCredits:0,appliedToScene:false}});
+});
+routes.post(`${base}/fabrication-check`, async c => {
+  await ownedScene(c.env.DB, c.req.param('id'), c.get('userId'));
+  const input = await parseBody(await c.req.json().catch(() => null), z.object({
+    spec: z.union([cadPartSchema, planarCadSchema, analyticCadSchema]),
+    checks: fabricationInputSchema,
+  }).strict());
+  try {
+    const part = input.spec.version === 1 ? constructCadPart(input.spec)
+      : input.spec.version === 2 ? evaluatePlanarCad(input.spec) : evaluateAnalyticCad(input.spec);
+    return c.json(checkFabrication(input.checks, part.volumeM3));
+  } catch (error) {
+    throw badRequest(error instanceof Error ? error.message : 'Invalid fabrication check');
+  }
 });
 routes.post(`${base}/native-glb`,async c=>{
  const result=await constructNative(c);

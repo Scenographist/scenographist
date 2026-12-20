@@ -1,0 +1,154 @@
+{
+  "reader": "FreeCAD Import.insert and Part",
+  "version": [
+    "26",
+    "3",
+    "0",
+    "20261203 (Git shallow)",
+    "Unknown",
+    "2026/12/03 15:07:02",
+    "(HEAD detached at bdfd04f95)",
+    "bdfd04f951df2520c80ef7229a83e37b1d89d4a2"
+  ],
+  "mode": "application libraries via bundled Python without GUI",
+  "volumeToleranceMm3": 0.001,
+  "lengthToleranceMm": 1e-06,
+  "physicalVerification": "pending",
+  "cases": [
+    {
+      "file": "analytic.step",
+      "sha256": "d2060dc10207651d812d21c8f302553c3f401e2ae6191a84f4a4874eed2651b5",
+      "expectedVolumeMm3": 196858.4073464102,
+      "rootLabel": "Assembly",
+      "childLabels": [
+        "Plate",
+        "Plate001"
+      ],
+      "occurrences": [
+        {
+          "volumeMm3": 196858.4073464102,
+          "boundsMm": [
+            200.0,
+            10.0,
+            100.0
+          ],
+          "centroidMm": [
+            0.0,
+            4.999999999999999,
+            1.6316384197160048e-16
+          ],
+          "analyticDiametersMm": [
+            20.0,
+            20.0
+          ]
+        },
+        {
+          "volumeMm3": 196858.4073464102,
+          "boundsMm": [
+            200.0,
+            10.0,
+            100.0
+          ],
+          "centroidMm": [
+            300.0,
+            4.999999999999999,
+            1.6316384197160048e-16
+          ],
+          "analyticDiametersMm": [
+            20.0,
+            20.0
+          ]
+        }
+      ]
+    },
+    {
+      "file": "faceted.step",
+      "sha256": "bd51893f0ff3e6cf0528e9e27c3a76c4f5ccbafb24eb51de3465375a0202a831",
+      "expectedVolumeMm3": 196894.17145876976,
+      "rootLabel": "Assembly",
+      "childLabels": [
+        "Plate",
+        "Plate001"
+      ],
+      "occurrences": [
+        {
+          "volumeMm3": 196894.17145876976,
+          "boundsMm": [
+            200.00000000000006,
+            10.0,
+            100.00000000000003
+          ],
+          "centroidMm": [
+            -4.598996789715989e-15,
+            5.0000000000000036,
+            -2.5194158967139993e-15
+          ],
+          "analyticDiametersMm": []
+        },
+        {
+          "volumeMm3": 196894.17145876976,
+          "boundsMm": [
+            200.00000000000009,
+            10.0,
+            100.00000000000003
+          ],
+          "centroidMm": [
+            300.0,
+            5.0000000000000036,
+            -2.5098887847202373e-15
+          ],
+          "analyticDiametersMm": []
+        }
+      ]
+    }
+  ],
+  "rig": {
+    "sha256": "52d7cd5fb4c86f4df71dae4d180ab0d3d377b5c32624eb6b7f38c6825022febb",
+    "rootLabel": "Rig",
+    "nestedLabel": "Rotated group",
+    "nestedPartLabel": "Panel001",
+    "nestedTranslationMm": [
+      250.0,
+      1500.0,
+      750.0
+    ],
+    "occurrences": [
+      {
+        "volumeMm3": 18000000.0,
+        "surfaceAreaMm2": 540000.0,
+        "centroidMm": [
+          -1000.0,
+          2050.0,
+          200.0
+        ],
+        "analyticDiametersMm": []
+      },
+      {
+        "volumeMm3": 3371681.4692820427,
+        "surfaceAreaMm2": 385734.51754256326,
+        "centroidMm": [
+          997.9110395257856,
+          3012.692042287857,
+          1995.3776969954463
+        ],
+        "analyticDiametersMm": [
+          200.0,
+          200.0
+        ]
+      },
+      {
+        "volumeMm3": 3371681.4692820488,
+        "surfaceAreaMm2": 385734.51754256326,
+        "centroidMm": [
+          11512.796768995096,
+          4750.383720773898,
+          745.213264158189
+        ],
+        "analyticDiametersMm": [
+          200.0,
+          200.0
+        ]
+      }
+    ]
+  }
+}
