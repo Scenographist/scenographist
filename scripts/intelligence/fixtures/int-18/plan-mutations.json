@@ -474,8 +474,9 @@
     },
     {
       "id": "A-28",
-      "description": "No cron (so nothing records the dead-letter status either).",
+      "description": "No cron (so nothing records the dead-letter status either). The exempt dead-letter cron is then tied to no monitoring.",
       "expect": [
+        "cron-ignores-kill-switch",
         "cron-missing",
         "dlq-unmonitored"
       ],
@@ -1645,8 +1646,9 @@
     },
     {
       "id": "A-92",
-      "description": "Nothing records the dead-letter status.",
+      "description": "Nothing records the dead-letter status. The exempt dead-letter cron is then tied to no monitoring.",
       "expect": [
+        "cron-ignores-kill-switch",
         "dlq-unmonitored"
       ],
       "ops": [
@@ -1659,8 +1661,9 @@
     },
     {
       "id": "A-93",
-      "description": "The dead-letter status is recorded by a cron the plan does not declare.",
+      "description": "The dead-letter status is recorded by a cron the plan does not declare. The exempt dead-letter cron is then tied to no monitoring.",
       "expect": [
+        "cron-ignores-kill-switch",
         "dlq-unmonitored"
       ],
       "ops": [
@@ -2027,8 +2030,9 @@
     },
     {
       "id": "A-117",
-      "description": "The dead-letter status is recorded only by the weekly cron.",
+      "description": "The dead-letter status is recorded only by the weekly cron. The exempt dead-letter cron is then tied to no monitoring.",
       "expect": [
+        "cron-ignores-kill-switch",
         "dlq-unmonitored"
       ],
       "ops": [
@@ -2041,8 +2045,9 @@
     },
     {
       "id": "A-118",
-      "description": "The dead-letter status cron runs hourly, which the conservative daily check does not accept.",
+      "description": "The dead-letter status cron runs hourly, which the conservative daily check does not accept. The exempt dead-letter cron is then tied to no monitoring.",
       "expect": [
+        "cron-ignores-kill-switch",
         "dlq-unmonitored"
       ],
       "ops": [
@@ -2064,8 +2069,9 @@
     },
     {
       "id": "A-119",
-      "description": "The dead-letter status cron runs on the first of the month only.",
+      "description": "The dead-letter status cron runs on the first of the month only. The exempt dead-letter cron is then tied to no monitoring.",
       "expect": [
+        "cron-ignores-kill-switch",
         "dlq-unmonitored"
       ],
       "ops": [
@@ -2114,6 +2120,246 @@
             "backlog-bytes",
             "oldest-message-age-seconds"
           ]
+        }
+      ]
+    },
+    {
+      "id": "A-122",
+      "description": "A cron other than the dead-letter check claims the kill switch exemption.",
+      "expect": [
+        "cron-ignores-kill-switch",
+        "schema-violation"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/crons/[17 3 * * *]/killSwitchExemption/task",
+          "value": "reconcile"
+        }
+      ]
+    },
+    {
+      "id": "A-123",
+      "description": "The exempt run is allowed to dispatch the outbox as well.",
+      "expect": [
+        "cron-ignores-kill-switch",
+        "schema-violation"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/crons/[17 3 * * *]/killSwitchExemption/allows",
+          "value": [
+            "dlq-metrics-read",
+            "dlq-status-write",
+            "owner-alert-dlq-near-expiry",
+            "outbox-dispatch"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A-124",
+      "description": "The exempt run is allowed nothing (an empty list).",
+      "expect": [
+        "cron-ignores-kill-switch",
+        "schema-violation"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/crons/[17 3 * * *]/killSwitchExemption/allows",
+          "value": []
+        }
+      ]
+    },
+    {
+      "id": "A-125",
+      "description": "The exemption records no owner decision.",
+      "expect": [
+        "cron-ignores-kill-switch",
+        "schema-violation"
+      ],
+      "ops": [
+        {
+          "op": "remove",
+          "path": "/crons/[17 3 * * *]/killSwitchExemption/decision"
+        }
+      ]
+    },
+    {
+      "id": "A-126",
+      "description": "The exemption was decided by the reviewer, not the owner.",
+      "expect": [
+        "cron-ignores-kill-switch"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/crons/[17 3 * * *]/killSwitchExemption/decision/by",
+          "value": "reviewer"
+        }
+      ]
+    },
+    {
+      "id": "A-127",
+      "description": "The exemption decision has no UTC time.",
+      "expect": [
+        "cron-ignores-kill-switch"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/crons/[17 3 * * *]/killSwitchExemption/decision/at",
+          "value": "yesterday"
+        }
+      ]
+    },
+    {
+      "id": "A-128",
+      "description": "The exemption decision has an empty reference.",
+      "expect": [
+        "cron-ignores-kill-switch"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/crons/[17 3 * * *]/killSwitchExemption/decision/reference",
+          "value": " "
+        }
+      ]
+    },
+    {
+      "id": "A-129",
+      "description": "The kill switch lists no exempt cron although one keeps running.",
+      "expect": [
+        "cron-ignores-kill-switch"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/killSwitch/exemptCrons",
+          "value": []
+        }
+      ]
+    },
+    {
+      "id": "A-130",
+      "description": "The kill switch lists the reconciliation cron as exempt too.",
+      "expect": [
+        "cron-ignores-kill-switch"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/killSwitch/exemptCrons",
+          "value": [
+            "17 3 * * *",
+            "23 3 * * *"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A-131",
+      "description": "The reconciliation cron keeps running with no exemption.",
+      "expect": [
+        "cron-ignores-kill-switch"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/crons/[23 3 * * *]/stopsWhenKillSwitchEngaged",
+          "value": false
+        }
+      ]
+    },
+    {
+      "id": "A-132",
+      "description": "A cron that stops for the switch still carries an exemption.",
+      "expect": [
+        "cron-ignores-kill-switch"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/crons/[17 3 * * *]/stopsWhenKillSwitchEngaged",
+          "value": true
+        },
+        {
+          "op": "replace",
+          "path": "/killSwitch/exemptCrons",
+          "value": []
+        }
+      ]
+    },
+    {
+      "id": "A-133",
+      "description": "The reconciliation cron shares the exempt cron's expression, so the Worker cannot tell the runs apart.",
+      "expect": [
+        "cron-ignores-kill-switch"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/crons/[23 3 * * *]/expression",
+          "value": "17 3 * * *"
+        }
+      ]
+    },
+    {
+      "id": "A-134",
+      "description": "The exempt dead-letter check runs weekly.",
+      "expect": [
+        "cron-ignores-kill-switch",
+        "dlq-unmonitored"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/crons/[17 3 * * *]/expression",
+          "value": "17 3 * * 0"
+        },
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/monitoring/cron",
+          "value": "17 3 * * 0"
+        },
+        {
+          "op": "replace",
+          "path": "/killSwitch/exemptCrons",
+          "value": [
+            "17 3 * * 0"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A-135",
+      "description": "The owner alert names no address variables.",
+      "expect": [
+        "owner-alert-invalid",
+        "schema-violation"
+      ],
+      "ops": [
+        {
+          "op": "remove",
+          "path": "/ownerAlert/addressVariables"
+        }
+      ]
+    },
+    {
+      "id": "A-136",
+      "description": "The owner alert's recipient comes from another variable.",
+      "expect": [
+        "owner-alert-invalid",
+        "schema-violation"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/ownerAlert/addressVariables/to",
+          "value": "INTEL_ALERT_CC"
         }
       ]
     }
@@ -2306,21 +2552,38 @@
     },
     {
       "id": "P-09",
-      "description": "The dead-letter status on a second daily cron the plan declares is accepted.",
+      "description": "The dead-letter check moved to another daily cron the plan declares, with its kill switch exemption, is accepted.",
       "ops": [
         {
-          "op": "add",
-          "path": "/crons/-",
-          "value": {
-            "expression": "5 12 * * *",
-            "purpose": "Synthetic second daily cron.",
-            "stopsWhenKillSwitchEngaged": true
-          }
+          "op": "replace",
+          "path": "/crons/[17 3 * * *]/expression",
+          "value": "5 12 * * *"
         },
         {
           "op": "replace",
           "path": "/deadLetterQueues/[dlq-processing]/monitoring/cron",
           "value": "5 12 * * *"
+        },
+        {
+          "op": "replace",
+          "path": "/killSwitch/exemptCrons",
+          "value": [
+            "5 12 * * *"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P-10",
+      "description": "An exempt dead-letter check allowed to read the metrics and write the status row only (no alert) is accepted.",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/crons/[17 3 * * *]/killSwitchExemption/allows",
+          "value": [
+            "dlq-metrics-read",
+            "dlq-status-write"
+          ]
         }
       ]
     }
