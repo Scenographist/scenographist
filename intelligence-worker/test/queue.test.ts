@@ -775,6 +775,35 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
   assert.notDeepEqual(bindingFindings('queue.ts', inQueue('interface Env { x: 1 }')), []);
   // `this` the checker accepts: an arrow in a method or a class field keeps the instance's `this`.
   assert.deepEqual(bindingFindings('queue.ts', inQueue('class Lex { x = 1; f = () => this.x; m(y = this.x) { return [y].map(() => this.x); } }')), []);
+  // Eighth review of #674 (R8-AMBIENT-1): the pinned registryFor moved inside depsFor, with an ambient
+  // stand-in at the top, and the global object reachable as self, window or global.
+  const regStart = 'function registryFor(env: Env): RegistryCache {';
+  const regText = index.slice(index.indexOf(regStart), index.indexOf('\n}\n', index.indexOf(regStart)) + 3);
+  const depsStart = 'export function depsFor(env: Env, overrides: Partial<IngestDeps> = {}): IngestDeps {\n';
+  assert.ok(regText.startsWith(regStart) && regText.endsWith('\n}\n') && index.split(depsStart).length === 2);
+  const nested = index.replace(regText, '').replace(depsStart, depsStart + regText);
+  assert.notDeepEqual(bindingFindings('index.ts', nested), []);
+  assert.notDeepEqual(bindingFindings('index.ts', nested.replace(depsStart, 'declare global { function registryFor(env: Env): void; }\n' + depsStart)), []);
+  assert.notDeepEqual(bindingFindings('index.ts', index.replace(regText, `declare ${regStart.replace(' {', ';')}\n${regText}`)), []);
+  for (const code of ['declare global { const x2: number; }', 'declare function x3(): void;', 'declare const x4: number;', 'declare module \'./x5.ts\' {}', 'namespace N5 {}', 'const s9 = self;', 'const w9 = window;', 'const g9 = global;']) {
+    assert.notDeepEqual(bindingFindings('queue.ts', inQueue(code)), [], code);
+  }
+  const shared = files.find((f) => f.name === 'shared.d.ts')!.text;
+  assert.deepEqual(bindingFindings('shared.d.ts', shared), []);
+  for (const code of ['declare global { const x6: number; }', 'declare namespace N6 { const x6: number; }']) {
+    assert.notDeepEqual(bindingFindings('shared.d.ts', `${shared}\n${code}\n`), [], code);
+  }
+  // A home function declared again below the top level of its home file.
+  assert.notDeepEqual(bindingFindings('stores.ts', `${stores}\nfunction g7() { function readOnlyD1(b: unknown) { return b; } return readOnlyD1(1); }\n`), []);
+  // readOnlyD1 rebound in its home file, keeping the raw binding (R8-REASSIGN-1), and directives that silence tsc.
+  assert.notDeepEqual(bindingFindings('stores.ts', `${stores}\nexport function rb(f: typeof readOnlyD1) { readOnlyD1 = f; }\n`), []);
+  assert.notDeepEqual(bindingFindings('stores.ts', `${stores}\nexport function rc() { [readOnlyD1] = [readOnlyD1]; }\n`), []);
+  assert.notDeepEqual(bindingFindings('stores.ts', `${stores}\nexport const rd = { readOnlyD1 };\n`), []);
+  for (const d of ['@ts-ignore', '@ts-expect-error', '@ts-nocheck']) assert.notDeepEqual(bindingFindings('queue.ts', inQueue(`// ${d}\nconst q9 = 1;`)), [], d);
+  // Forms the checker accepts: the name in a type query, and in a string (counted as identifiers, R8-COUNT-FP-1).
+  assert.deepEqual(bindingFindings('index.ts', inIndex("type T9 = typeof readOnlyD1;\nconst LOGF = { after: 'dispatchOutbox' };")), []);
+  const ingest = files.find((f) => f.name === 'ingest.ts')!.text;
+  assert.deepEqual(bindingFindings('ingest.ts', `${ingest}\nconst M9 = 'dispatchOutbox';\n`), []);
   // Forms the export rules accept (R4-LEGIT-1).
   assert.deepEqual(bindingFindings('index.ts', inIndex('export const NEG = -1;\nexport const YES = true;\nexport const NO = false;\nexport function over(a: string): string;\nexport function over(a: string) { return a; }')), []);
   for (const code of [

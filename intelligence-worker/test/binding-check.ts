@@ -48,7 +48,7 @@ export const HOMES: Record<string, string> = { readDlqMetrics: 'queue.ts', dispa
  * Unicode escape (`INTEL\u005fKEYS` is the identifier INTEL_KEYS), and the
  * `any` type, which erases the KeysBinding brand.
  */
-const REACH_AROUND = new Set(['arguments', 'Reflect', 'globalThis', 'eval', 'Function', 'Proxy', 'structuredClone']);
+const REACH_AROUND = new Set(['arguments', 'Reflect', 'globalThis', 'self', 'window', 'global', 'eval', 'Function', 'Proxy', 'structuredClone']);
 /**
  * Reflection that walks an object's members or prototype: refused as an identifier, a property or
  * destructuring name, or a string, anywhere in src/ (#674 reviews 2 to 6, R6-PROTO-1). `Object`
@@ -108,6 +108,15 @@ function syntaxFindings(name: string, text: string): string[] {
       }
       if (!ok) out.push(`${name}: this outside a class member`);
     }
+    // Ambient declarations: only a brand (`declare const x: unique symbol;`) and the module typings of
+    // shared.d.ts. `declare global` or an ambient function could stand in for a pinned declaration
+    // while the real one sits elsewhere (eighth review of #674, R8-AMBIENT-1).
+    if (ts.isModuleDeclaration(node)) {
+      if (name !== 'shared.d.ts' || !ts.isStringLiteral(node.name)) out.push(`${name}: module or global declarations are not allowed in src/`);
+    } else if (ts.canHaveModifiers(node) && ts.getModifiers(node)?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) {
+      const brand = ts.isVariableStatement(node) && node.declarationList.declarations.every((d) => !!d.type && ts.isTypeOperatorNode(d.type) && d.type.operator === ts.SyntaxKind.UniqueKeyword);
+      if (!brand) out.push(`${name}: declare is used only for a unique symbol brand`);
+    }
     // Decorators run in the scope around the class, with that scope's `this` (R7-THIS-1); src/ uses none.
     if (ts.isDecorator(node)) out.push(`${name}: decorators are not allowed in src/`);
     // The Worker's env reaches src/ only through the default export's handlers (pinned in index.ts), never as a module.
@@ -127,6 +136,8 @@ export function bindingFindings(name: string, text: string): string[] {
   if (pinned) text = text.replace(pinned, 'true');
   const src = withoutComments(text);
   findings.push(...syntaxFindings(name, text));
+  // tsc is the second layer: no directive may silence it (R8-REASSIGN-1).
+  if (/@ts-(?:expect-error|ignore|nocheck)/.test(text)) findings.push(`${name}: a @ts- directive silences the type check`);
   // The name itself, strings included, appears only in the allowed places.
   const allowed = name === 'index.ts' ? ['INTEL_KEYS: KeysBinding;', 'readOnlyD1(env.INTEL_KEYS)'] : name === 'stores.ts' ? ["'INTEL_KEYS is read-only: one SELECT statement only'"] : [];
   let rest = src;
@@ -149,7 +160,6 @@ function callerFindings(name: string, src: string): string[] {
   const file = ts.createSourceFile('check.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const out: string[] = [];
   const visit = (node: ts.Node): void => {
-    // Declarations that bind the name in scope (a property or method name binds nothing: `x.f(env` is refused by the env rules).
     const parent = node.parent as (ts.Node & { name?: ts.Node }) | undefined;
     // The producer dispatchOutbox holds is only declared as its parameter and only read as producer.<member>,
     // so it is never reassigned or shadowed and its one sendBatch line sends to INTEL_QUEUE (R5-PROTO-1, R6-PROD-1).
@@ -176,23 +186,40 @@ function callerFindings(name: string, src: string): string[] {
       const ok = declared || (member && !keys) || (keys && call(parent.parent, 'readOnlyD1', 0)) || call(parent, null, null);
       if (!ok) out.push(`${name}: env used other than as a parameter, a static read or a listed call: \`${parent.getText(file).split('\n')[0]}\``);
     }
-    // A named function or class expression binds its name inside itself (seventh review of #674, R7-FNEXPR-1).
-    const binds = !!parent && (ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent) || ts.isClassExpression(parent) || ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent) || ts.isClassDeclaration(parent) || ts.isImportSpecifier(parent) || ts.isImportClause(parent) || ts.isNamespaceImport(parent) || ts.isImportEqualsDeclaration(parent) || ts.isEnumDeclaration(parent) || ts.isModuleDeclaration(parent));
+    // The one declaration a name in HOMES or ENV_PARAMS may have is a function declaration; any other
+    // (a variable, parameter, class, a named function or class expression, an ambient form) is refused
+    // by the reference rule below (R4-SHADOW-1, R7-FNEXPR-1, R8-AMBIENT-1).
+    const fnDecl = !!parent && ts.isFunctionDeclaration(parent) && parent.name === node;
+    // A name in HOMES or ENV_PARAMS is only declared, imported, called, or named in a type query:
+    // never assigned, incremented, destructured into, aliased or exported under another name (R8-REASSIGN-1).
+    if (ts.isIdentifier(node) && parent && (Object.hasOwn(HOMES, node.text) || Object.hasOwn(ENV_PARAMS, node.text))) {
+      if (node.text === 'dispatchOutbox') dispatches++;
+      const member = (ts.isPropertyAccessExpression(parent) || ts.isPropertyAssignment(parent) || ts.isPropertySignature(parent)) && parent.name === node;
+      const called = ts.isCallExpression(parent) && parent.expression === node;
+      const declared = fnDecl || ts.isImportSpecifier(parent);
+      if (!member && !called && !declared && !ts.isTypeQueryNode(parent)) out.push(`${name}: ${node.text} is used other than by a call`);
+    }
     if (ts.isIdentifier(node) && ts.isImportSpecifier(node.parent) && Object.hasOwn(HOMES, node.text)) {
       const spec = node.parent;
       const from = spec.parent.parent.parent.moduleSpecifier;
       const home = HOMES[node.text];
       if (spec.propertyName || !ts.isStringLiteral(from) || from.text !== `./${home}`) out.push(`${name}: ${node.text} may only be imported from ./${home} under its own name`);
-    } else if (ts.isIdentifier(node) && Object.hasOwn(HOMES, node.text) && binds && parent!.name === node) {
+    } else if (ts.isIdentifier(node) && Object.hasOwn(HOMES, node.text) && fnDecl) {
       if (name !== HOMES[node.text] || parent!.parent !== file) out.push(`${name}: ${node.text} may only be declared at the top level of ${HOMES[node.text]}`);
-    } else if (ts.isIdentifier(node) && Object.hasOwn(ENV_PARAMS, node.text) && binds && parent!.name === node) {
-      // Only a function has parameters, so any other declaration of the name fails here.
-      const pinned = name === 'index.ts' && (parent as ts.SignatureDeclarationBase).parameters?.[ENV_PARAMS[node.text]]?.getText(file) === 'env: Env';
+    } else if (ts.isIdentifier(node) && Object.hasOwn(ENV_PARAMS, node.text) && fnDecl) {
+      // A top-level function of index.ts whose listed parameter is written `env: Env`.
+      const pinned = name === 'index.ts' && parent!.parent === file && (parent as ts.SignatureDeclarationBase).parameters?.[ENV_PARAMS[node.text]]?.getText(file) === 'env: Env';
       if (!pinned) out.push(`${name}: ${node.text} may only be declared in index.ts, as a function taking \`env: Env\``);
     }
     ts.forEachChild(node, visit);
   };
+  // dispatchOutbox is named only by its declaration in queue.ts and, in index.ts, by its import and the
+  // two pinned calls, so the producer it sends to is always env.INTEL_QUEUE (R7-FNEXPR-1). Counted as
+  // identifiers, so a string or comment that mentions it does not count (R8-COUNT-FP-1).
+  let dispatches = 0;
   visit(file);
+  const dispatchesExpected = name === 'index.ts' ? 3 : name === 'queue.ts' ? 1 : 0;
+  if (dispatches !== dispatchesExpected) out.push(`${name}: expected dispatchOutbox ${dispatchesExpected} times, found ${dispatches}`);
   return out;
 }
 
@@ -275,11 +302,6 @@ function queueFindings(name: string, src: string): string[] {
     rest = rest.split(form).join('');
   }
   for (const binding of ['INTEL_QUEUE', 'INTEL_DLQ_METRICS', 'DLQ_METRICS']) if (rest.includes(binding)) out.push(`${name}: names ${binding} outside its listed forms`);
-  // dispatchOutbox is named only by its declaration in queue.ts and, in index.ts, by its import and the two
-  // pinned calls above, so the producer it sends to is always env.INTEL_QUEUE (R7-FNEXPR-1).
-  const dispatches = src.match(/\bdispatchOutbox\b/g)?.length ?? 0;
-  const dispatchesExpected = name === 'index.ts' ? 3 : name === 'queue.ts' ? 1 : 0;
-  if (dispatches !== dispatchesExpected) out.push(`${name}: expected dispatchOutbox ${dispatchesExpected} times, found ${dispatches}`);
   let sends = src;
   for (const [form, n] of Object.entries(SEND_FORMS[name] ?? {})) {
     if (sends.split(form).length - 1 !== n) out.push(`${name}: expected ${n} of ${form}`);

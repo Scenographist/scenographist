@@ -310,9 +310,13 @@ only protection. Five layers:
    places, and `readDlqMetrics` must be exactly
    `return (binding as unknown as DlqMetricsReader).metrics();`.
 3. **No reaching around the names.** The check refuses these identifiers
-   anywhere in `src/`: `arguments`, `Reflect`, `globalThis`, `eval`,
+   anywhere in `src/`: `arguments`, `Reflect`, `globalThis`, `self`,
+   `window`, `global`, `eval`,
    `Function`, `Proxy` and `structuredClone`, and the module name `cloudflare:workers`, which exposes `env` without a
-   parameter. It also refuses the `any` type and escaped identifiers (#599).
+   parameter. It also refuses the `any` type and escaped identifiers (#599),
+   `@ts-ignore`, `@ts-expect-error` and `@ts-nocheck`, so the type check
+   stays a second layer, and every `declare` except a `unique symbol` brand
+   and the module typings in `shared.d.ts` (eighth review, R8-AMBIENT-1).
    Reflective names (`getPrototypeOf`, `getOwnPropertyNames`,
    `defineProperty`, `values`, `__lookupGetter__` and the rest) and the
    members `constructor`, `prototype` and `__proto__` are refused anywhere:
@@ -348,7 +352,11 @@ only protection. Five layers:
    review, R4-SHADOW-1). A named function or class expression counts as a
    declaration (`function readDlqMetrics(b) { ... }` used as a value binds
    the name inside itself), so it is refused like any other local
-   declaration (seventh review, R7-FNEXPR-1).
+   declaration (seventh review, R7-FNEXPR-1). Since the eighth review
+   (R8-AMBIENT-1, R8-REASSIGN-1), each of these names and the listed callers
+   may be only declared as a top-level function of its home file, imported,
+   called, or named in a `typeof` type: never assigned, incremented,
+   destructured into, put in an object, or declared any other way.
 4. **Where any send appears.** `send` and `sendBatch` may appear only in
    their four listed places:
    - the `sendBatch` in `dispatchOutbox` and its `QueueProducer` declaration;
@@ -368,7 +376,8 @@ only protection. Five layers:
 `dispatchOutbox(env.INTEL_DB, env.INTEL_QUEUE, {` calls. `dispatchOutbox`
 itself is named only by its declaration in `queue.ts` and, in `index.ts`, by
 its import and those two calls, so it never receives another producer
-(R7-FNEXPR-1).
+(R7-FNEXPR-1). The count is of identifiers, so a string or comment that
+mentions it does not count (R8-COUNT-FP-1).
 
 **What the check cannot see.** It is lexical, like the #599 check for
 `INTEL_KEYS`, and name-based. A binding reached through a module not listed
@@ -429,7 +438,7 @@ steps. The run then throws, so the platform records a failure.
   method the two share through their prototype, and so reach the
   dead-letter binding without naming it (fifth review, R5-PROTO-1, not
   checked in workerd). The prototype bans above are a backstop, not a
-  proof: seven review rounds each found a nearby gap. The structural fix is to give the Worker no send-capable binding
+  proof: eight review rounds each found a nearby gap. The structural fix is to give the Worker no send-capable binding
   on the dead-letter queue, and read its backlog another way (the queue
   metrics API, or a separate metrics-only Worker). That changes the plan's
   "no API token, no new secret", so it is an owner decision.
@@ -475,7 +484,7 @@ npm run test:intelligence-worker
 npx tsc -p tsconfig.intelligence-worker.json
 ```
 
-Mutation checks removed or weakened 98 guards one at a time, and at least
+Mutation checks removed or weakened 111 guards one at a time, and at least
 one test failed each time:
 
 - **The consumer:**
@@ -516,7 +525,8 @@ one test failed each time:
   - the syntax-tree `env` and `Env` rules (exact callee, position,
     `readOnlyD1` for keys, upper-case reads), the reflective-name, prototype,
     `Object`, `this`, decorator and `producer` rules, function-expression
-    shadowing and the `dispatchOutbox` count;
+    shadowing and the `dispatchOutbox` count, the call-only rule for listed
+    names, the `declare`, `@ts-` directive and global-object bans;
   - the decoded-literal scan;
   - the stuck sweep's seq guard;
   - the approvals-name rule;
