@@ -505,13 +505,13 @@ test('reconcile: a listing over maxObjects is not complete, and records no objec
 
 test('rollback: the down script returns INTEL_DB to the 0001 schema exactly, keeps 0001 rows, and 0002 applies again', async () => {
   const at1 = emulatedD1(migrationsSql(1));
-  const db = emulatedD1(migrationsSql());
+  const db = emulatedD1(migrationsSql(2));
   await recordBatch(db, input(), [row1()], { requireReleased: false });
   db.sqlite.exec(read('intelligence-worker/rollback/0002_metadata_outbox.down.sql'));
   assert.deepEqual(schemaOf(db), schemaOf(at1));
   assert.equal(count(db, 'ingestion_batches'), 1, 'the 0001 rows stay');
   db.sqlite.exec(read('intelligence-worker/migrations/0002_metadata_outbox.sql'));
-  assert.deepEqual(schemaOf(db), schemaOf(emulatedD1(migrationsSql())));
+  assert.deepEqual(schemaOf(db), schemaOf(emulatedD1(migrationsSql(2))));
   assert.equal(count(db, 'batch_lifecycle'), 1, 'the re-applied migration starts the lifecycle of the kept row');
 });
 
@@ -538,7 +538,7 @@ test('the daily cron: stops while the kill switch is engaged; otherwise deletes 
     await run(DAILY_CRON);
     assert.deepEqual(rows(db, 'SELECT nonce FROM ingestion_nonces'), [{ nonce: 'live' }]);
     assert.equal(count(db, 'reconciliation_findings'), 1);
-    assert.deepEqual(JSON.parse(logs.at(-1)!), { event: 'reconciled', noncesDeleted: 1, outboxAdded: 0, objectsWithoutBatch: 1, batchesWithoutObject: 0, findingsWritten: 1, resolved: 0, complete: true });
+    assert.deepEqual(logs.map((l) => JSON.parse(l)).find((e) => e.event === 'reconciled'), { event: 'reconciled', noncesDeleted: 1, outboxAdded: 0, objectsWithoutBatch: 1, batchesWithoutObject: 0, findingsWritten: 1, resolved: 0, complete: true });
   } finally {
     console.log = realLog;
   }

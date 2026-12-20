@@ -1,0 +1,556 @@
+// Queue processing, dead letters, owner-approved replay and the dead-letter
+// queue status (SCENO-INT-21, #601), on emulated bindings: D1 is node:sqlite
+// running the real migrations, R2 an in-memory map, the queue a recorder,
+// deliveries built by hand. Nothing reaches a network, a Cloudflare account
+// or a production binding.
+
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import plan from '../../docs/intelligence/resource-plan.json' with { type: 'json' };
+import { signIngestionRequest } from '../../scripts/intelligence/authority.mjs';
+import worker, { DAILY_CRON, runDaily, runQueue } from '../src/index.ts';
+import { OUTBOX_CONTRACT, transitionBatch } from '../src/metadata.ts';
+import {
+  backoffSeconds,
+  consumeBatch,
+  deadLetter,
+  dispatchOutbox,
+  EXPIRY_WARNING_DAYS,
+  MAX_DELAY_SECONDS,
+  MAX_RETRIES,
+  parseMessage,
+  recordDlqStatus,
+  STUCK_QUEUED_SECONDS,
+  sweepStuckQueued,
+  verifyQuarantined,
+  type ConsumerDeps,
+  type ProcessOutcome,
+} from '../src/queue.ts';
+import { bindingFindings } from './binding-check.ts';
+import { delivered, emulatedD1, migrationsSql, read, type DeliveredMessage, type EmulatedD1 } from './emulation.ts';
+import { body, count, KILL_SWITCH, OTHER_EVENTS, ORIGIN, rig, TEST_EVENTS, type Rig } from './rig.ts';
+
+// node:sqlite rows have a null prototype: copied to plain objects for deepEqual.
+const rows = (db: EmulatedD1, sql: string, ...params: (string | number | null)[]) => db.sqlite.prepare(sql).all(...params).map((x) => ({ ...(x as object) })) as Record<string, unknown>[];
+const one = (db: EmulatedD1, sql: string, ...params: (string | number | null)[]) => {
+  const x = db.sqlite.prepare(sql).get(...params);
+  return x === undefined ? undefined : ({ ...(x as object) } as Record<string, unknown>);
+};
+const exec = (db: EmulatedD1, sql: string, ...params: (string | number | null)[]) => db.sqlite.prepare(sql).run(...params);
+const schemaOf = (db: EmulatedD1) => rows(db, "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name");
+const KIND = 'test-events';
+
+/** A batch accepted through the real ingestion path: its row, lifecycle (validated) and outbox message exist. */
+async function accept(r: Rig, text = TEST_EVENTS, status = 202): Promise<string> {
+  const res = await r.post({ key: 'collector-k1', kind: KIND, body: text });
+  assert.equal(res.status, status);
+  return (await body(res)).batchId as string;
+}
+const deps = (r: Rig, over: Partial<ConsumerDeps> = {}): ConsumerDeps => ({
+  db: r.env.INTEL_DB,
+  kinds: r.deps.config.kinds,
+  now: () => r.clock.now,
+  process: (m) => verifyQuarantined(r.env.INTEL_QUARANTINE, m),
+  log: (e) => void r.logs.push(e),
+  ...over,
+});
+const dispatch = (r: Rig, limit = 10) => dispatchOutbox(r.env.INTEL_DB, r.env.INTEL_QUEUE, { now: r.clock.now, limit, log: (e) => void r.logs.push(e) });
+const consume = (r: Rig, messages: DeliveredMessage[], over: Partial<ConsumerDeps> = {}) => consumeBatch({ queue: 'sceno-intel-processing', messages }, deps(r, over));
+const lifecycle = (r: Rig, batchId: string) => one(r.env.INTEL_DB, 'SELECT state, seq FROM batch_lifecycle WHERE batch_id = ? AND kind = ?', batchId, KIND);
+const events = (r: Rig, batchId: string) => rows(r.env.INTEL_DB, 'SELECT seq, from_state, to_state FROM batch_events WHERE batch_id = ? ORDER BY seq', batchId).map((e) => `${e.from_state}->${e.to_state}`);
+const deadLetters = (r: Rig, batchId: string) => rows(r.env.INTEL_DB, 'SELECT seq, reason_code, attempts FROM batch_dead_letters WHERE batch_id = ? ORDER BY seq', batchId);
+const engage = (r: Rig) => void exec(r.env.INTEL_DB, "UPDATE kill_switch SET engaged = 1, changed_by = 'owner' WHERE id = 1");
+const approve = (r: Rig, batchId: string, seq: number, over: { by?: string; reason?: string } = {}) =>
+  exec(r.env.INTEL_DB, 'INSERT INTO dlq_replays (batch_id, kind, seq, approved_by, approved_at, reason) VALUES (?, ?, ?, ?, ?, ?)', batchId, KIND, seq, over.by ?? 'owner', '2027-01-15T09:00:00.000Z', over.reason ?? 'object restored');
+const ok: ProcessOutcome = { ok: true };
+
+test('the plan and the example config: 3 retries into the dead-letter queue, a 10-day expiry warning, the daily cron', () => {
+  const p = plan as unknown as { queues: { binding: string; maxRetries: number; deadLetterQueue: string }[]; deadLetterQueues: { name: string; metricsBinding: { binding: string; sendCalls: string }; monitoring: { cron: string; statusTable: string; expiryWarningDays: number } }[] };
+  assert.equal(p.queues[0].binding, 'INTEL_QUEUE');
+  assert.equal(p.queues[0].maxRetries, MAX_RETRIES);
+  assert.equal(p.deadLetterQueues[0].name, p.queues[0].deadLetterQueue);
+  assert.deepEqual([p.deadLetterQueues[0].metricsBinding.binding, p.deadLetterQueues[0].metricsBinding.sendCalls], ['INTEL_DLQ_METRICS', 'forbidden']);
+  assert.deepEqual([p.deadLetterQueues[0].monitoring.cron, p.deadLetterQueues[0].monitoring.statusTable], [DAILY_CRON, 'dlq_status']);
+  assert.equal(p.deadLetterQueues[0].monitoring.expiryWarningDays, EXPIRY_WARNING_DAYS);
+  const toml = read('deployment/intelligence/wrangler.intelligence.example.toml');
+  assert.match(toml, /\[\[queues\.consumers\]\][^[]*max_retries = 3\b[^[]*dead_letter_queue = "sceno-intel-processing-dlq"/);
+  // A stuck batch has outlived every delivery of its message: 1 + MAX_RETRIES, each delayed at most MAX_DELAY_SECONDS.
+  assert.ok(STUCK_QUEUED_SECONDS > (1 + MAX_RETRIES) * MAX_DELAY_SECONDS);
+});
+
+test('an accepted batch is sent once, processed once: validated -> queued -> processed', async () => {
+  const r = rig();
+  const id = await accept(r);
+  assert.deepEqual(await dispatch(r), { dispatched: 1, replayed: 0, failed: 0, skipped: null });
+  assert.equal(r.env.INTEL_QUEUE.sent.length, 1);
+  const [msg] = r.env.INTEL_QUEUE.sent as Record<string, unknown>[];
+  assert.deepEqual(msg, JSON.parse(one(r.env.INTEL_DB, 'SELECT payload FROM outbox')!.payload as string));
+  assert.equal(msg.contract, OUTBOX_CONTRACT);
+  assert.deepEqual(lifecycle(r, id), { state: 'queued', seq: 1 });
+  assert.deepEqual(one(r.env.INTEL_DB, 'SELECT attempts, dispatched_at IS NOT NULL AS sent FROM outbox'), { attempts: 1, sent: 1 });
+  assert.deepEqual(await dispatch(r), { dispatched: 0, replayed: 0, failed: 0, skipped: null }, 'nothing left to send');
+
+  const m = delivered(msg);
+  assert.deepEqual(await consume(r, [m]), ['processed']);
+  assert.deepEqual(m.settled, { ack: true });
+  assert.deepEqual(lifecycle(r, id), { state: 'processed', seq: 2 });
+  assert.deepEqual(events(r, id), ['null->validated', 'validated->queued', 'queued->processed']);
+});
+
+test('the Worker entry sends the outbox message after an accepted post, through ctx.waitUntil', async () => {
+  const r = rig();
+  const now = Math.floor(Date.now() / 1000);
+  const signed = signIngestionRequest({ path: `/v1/batches/${KIND}`, body: TEST_EVENTS, keyId: 'collector-k1', privateKey: r.pairs['collector-k1'].privateKey, timestamp: now, nonce: randomBytes(18).toString('base64url') });
+  const pending: Promise<unknown>[] = [];
+  const original = console.log;
+  console.log = () => {};
+  try {
+    const res = await worker.fetch(new Request(ORIGIN + signed.path, { method: 'POST', headers: signed.headers, body: signed.body }), r.env, { waitUntil: (p) => void pending.push(p) });
+    assert.equal(res.status, 202);
+    assert.equal(pending.length, 1);
+    await Promise.all(pending);
+    assert.equal(r.env.INTEL_QUEUE.sent.length, 1);
+    // The same body again is a duplicate (200): nothing more is sent.
+    const again = signIngestionRequest({ path: `/v1/batches/${KIND}`, body: TEST_EVENTS, keyId: 'collector-k1', privateKey: r.pairs['collector-k1'].privateKey, timestamp: now, nonce: randomBytes(18).toString('base64url') });
+    const dup = await worker.fetch(new Request(ORIGIN + again.path, { method: 'POST', headers: again.headers, body: again.body }), r.env, { waitUntil: (p) => void pending.push(p) });
+    assert.equal(dup.status, 200);
+    assert.equal(pending.length, 1);
+    // A failed send after the response is logged, not thrown; the outbox keeps the message for the daily run.
+    r.env.INTEL_QUEUE.down = true;
+    const third = signIngestionRequest({ path: `/v1/batches/${KIND}`, body: OTHER_EVENTS, keyId: 'collector-k1', privateKey: r.pairs['collector-k1'].privateKey, timestamp: now, nonce: randomBytes(18).toString('base64url') });
+    assert.equal((await worker.fetch(new Request(ORIGIN + third.path, { method: 'POST', headers: third.headers, body: third.body }), r.env, { waitUntil: (p) => void pending.push(p) })).status, 202);
+    await Promise.all(pending);
+    assert.equal(count(r.env.INTEL_DB, 'outbox WHERE dispatched_at IS NULL'), 1);
+  } finally {
+    console.log = original;
+  }
+});
+
+test('duplicate delivery: a message sent twice (lost record of the send) and delivered twice is processed once', async () => {
+  const r = rig();
+  const id = await accept(r);
+  // The send succeeds but recording it fails: the next run sends the same message again.
+  r.env.INTEL_DB.failOn = /UPDATE outbox SET dispatched_at/;
+  await assert.rejects(dispatch(r));
+  r.env.INTEL_DB.failOn = null;
+  assert.deepEqual(lifecycle(r, id), { state: 'validated', seq: 0 }, 'the record rolled back as one batch');
+  assert.equal((await dispatch(r)).dispatched, 1);
+  const sent = r.env.INTEL_QUEUE.sent;
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[0], sent[1], 'the same message id and bytes');
+  let calls = 0;
+  const process = async () => (calls++, ok);
+  const first = delivered(sent[0], 1, 'a');
+  const second = delivered(sent[1], 1, 'b');
+  const third = delivered(sent[0], 2, 'a');
+  assert.deepEqual(await consume(r, [first, second], { process }), ['processed', 'duplicate']);
+  assert.deepEqual(await consume(r, [third], { process }), ['duplicate']);
+  assert.equal(calls, 1);
+  for (const m of [first, second, third]) assert.deepEqual(m.settled, { ack: true });
+  assert.deepEqual(events(r, id), ['null->validated', 'validated->queued', 'queued->processed']);
+});
+
+test('out-of-order delivery: a message that arrives before its send is recorded is processed, and the late record changes no state', async () => {
+  const r = rig();
+  const id = await accept(r);
+  const payload = JSON.parse(one(r.env.INTEL_DB, 'SELECT payload FROM outbox')!.payload as string);
+  // Delivered while the batch is still validated (the dispatcher has not recorded its send).
+  const m = delivered(payload);
+  assert.deepEqual(await consume(r, [m]), ['processed']);
+  assert.deepEqual(lifecycle(r, id), { state: 'processed', seq: 2 });
+  // The dispatcher's record comes after: the message is marked sent; the lifecycle is not touched.
+  assert.equal((await dispatch(r)).dispatched, 1);
+  assert.deepEqual(lifecycle(r, id), { state: 'processed', seq: 2 });
+  assert.deepEqual(events(r, id), ['null->validated', 'validated->queued', 'queued->processed']);
+  // A processing race: another delivery processed the batch while this one ran. This one acks without a second transition.
+  const r2 = rig();
+  const id2 = await accept(r2);
+  await dispatch(r2);
+  const [msg] = r2.env.INTEL_QUEUE.sent;
+  const late = delivered(msg, 1, 'late');
+  const racing = async () => {
+    await transitionBatch(r2.env.INTEL_DB, { batchId: id2, kind: KIND, from: 'queued', seq: 1, to: 'processed', at: '2027-01-15T08:00:01.000Z' });
+    return ok;
+  };
+  assert.deepEqual(await consume(r2, [late], { process: racing }), ['duplicate']);
+  assert.deepEqual(late.settled, { ack: true });
+  assert.deepEqual(events(r2, id2), ['null->validated', 'validated->queued', 'queued->processed']);
+});
+
+test('poison messages: anything not exactly an outbox message for a queueable batch is retried to the dead-letter queue, unread and unwritten', async () => {
+  const r = rig();
+  const id = await accept(r);
+  const rejectedId = await accept(r, '{"not":"a test event"}\n', 422);
+  assert.equal(one(r.env.INTEL_DB, 'SELECT state FROM ingestion_batches WHERE batch_id = ?', rejectedId)!.state, 'rejected');
+  await dispatch(r);
+  const good = r.env.INTEL_QUEUE.sent[0] as Record<string, unknown>;
+  const other = 'b'.repeat(64);
+  const bad: [string, unknown][] = [
+    ['not an object', 'process-batch'],
+    ['null', null],
+    ['an array', [good]],
+    ['an extra key', { ...good, extra: 1 }],
+    ['a missing key', { ...good, recordCount: undefined }],
+    ['another contract', { ...good, contract: 'sceno.intelligence.outbox/v2' }],
+    ['another topic', { ...good, topic: 'delete-batch' }],
+    ['an upper-case id', { ...good, batchId: id.toUpperCase(), messageId: `process-batch:${id.toUpperCase()}:${KIND}`, quarantineKey: `batches/${KIND}/${id.toUpperCase()}.jsonl` }],
+    ['an unknown kind', { ...good, kind: 'secrets', messageId: `process-batch:${id}:secrets`, quarantineKey: `batches/secrets/${id}.jsonl` }],
+    ['the kill-switch kind', { ...good, kind: 'kill-switch', messageId: `process-batch:${id}:kill-switch`, quarantineKey: `batches/kill-switch/${id}.jsonl` }],
+    ['a messageId of another batch', { ...good, messageId: `process-batch:${other}:${KIND}` }],
+    ['a quarantineKey outside the batch', { ...good, quarantineKey: 'batches/../keys.jsonl' }],
+    ['a negative recordCount', { ...good, recordCount: -1 }],
+    ['an unknown batch', { ...good, batchId: other, messageId: `process-batch:${other}:${KIND}`, quarantineKey: `batches/${KIND}/${other}.jsonl` }],
+    ['a rejected batch', { ...good, batchId: rejectedId, messageId: `process-batch:${rejectedId}:${KIND}`, quarantineKey: `batches/${KIND}/${rejectedId}.jsonl` }],
+  ];
+  let calls = 0;
+  const process = async () => (calls++, ok);
+  const before = schemaOf(r.env.INTEL_DB).length + count(r.env.INTEL_DB, 'batch_events');
+  for (const [label, b] of bad) {
+    const m = delivered(JSON.parse(JSON.stringify(b ?? null)));
+    assert.deepEqual(await consume(r, [m], { process }), ['poison'], label);
+    assert.deepEqual(m.settled, { retry: true }, `${label}: retried without delay, so it reaches the dead-letter queue`);
+  }
+  assert.equal(calls, 0);
+  assert.equal(schemaOf(r.env.INTEL_DB).length + count(r.env.INTEL_DB, 'batch_events'), before, 'nothing written');
+  assert.deepEqual(lifecycle(r, id), { state: 'queued', seq: 1 });
+  assert.ok(r.logs.filter((e) => e.event === 'queue-poison').every((e) => !JSON.stringify(e).includes('secrets') && !JSON.stringify(e).includes('..')), 'the body is not echoed in logs');
+  assert.ok(parseMessage(good, r.deps.config.kinds));
+});
+
+test('a permanent failure dead-letters at once: a missing object, or bytes that no longer hash to the batch id', async () => {
+  for (const [label, damage, reason] of [
+    ['missing', (r: Rig, key: string) => void r.env.INTEL_QUARANTINE.objects.delete(key), 'object-missing'],
+    ['changed', (r: Rig, key: string) => void (r.env.INTEL_QUARANTINE.objects.get(key)!.bytes = new TextEncoder().encode(OTHER_EVENTS)), 'digest-mismatch'],
+  ] as const) {
+    const r = rig();
+    const id = await accept(r);
+    await dispatch(r);
+    const msg = r.env.INTEL_QUEUE.sent[0] as { quarantineKey: string };
+    damage(r, msg.quarantineKey);
+    const m = delivered(msg);
+    assert.deepEqual(await consume(r, [m]), ['dead-lettered'], label);
+    assert.deepEqual(m.settled, { ack: true }, 'recorded in D1, so acked: it does not occupy the dead-letter queue');
+    assert.deepEqual(lifecycle(r, id), { state: 'dead-lettered', seq: 2 });
+    assert.deepEqual(deadLetters(r, id), [{ seq: 2, reason_code: reason, attempts: 1 }]);
+    // A stray copy later is acked without processing: only an owner approval brings it back.
+    const stray = delivered(msg, 2);
+    assert.deepEqual(await consume(r, [stray], { process: async () => assert.fail('not processed') }), ['duplicate']);
+    assert.deepEqual(stray.settled, { ack: true });
+  }
+});
+
+test('a transient failure is retried with backoff, and dead-lettered as retries-exhausted on the last delivery', async () => {
+  const r = rig();
+  const id = await accept(r);
+  await dispatch(r);
+  const [msg] = r.env.INTEL_QUEUE.sent;
+  r.env.INTEL_QUARANTINE.down = true;
+  const delays: unknown[] = [];
+  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+    const m = delivered(msg, attempt);
+    assert.deepEqual(await consume(r, [m]), ['retry']);
+    delays.push(m.settled);
+  }
+  assert.deepEqual(delays, [30, 60, 120].map((delaySeconds) => ({ retry: true, delaySeconds })));
+  assert.deepEqual(lifecycle(r, id), { state: 'queued', seq: 1 });
+  const last = delivered(msg, MAX_RETRIES + 1);
+  assert.deepEqual(await consume(r, [last]), ['dead-lettered']);
+  assert.deepEqual(last.settled, { ack: true });
+  assert.deepEqual(deadLetters(r, id), [{ seq: 2, reason_code: 'retries-exhausted', attempts: MAX_RETRIES + 1 }]);
+  assert.equal(backoffSeconds(1000), MAX_DELAY_SECONDS);
+});
+
+test('a D1 outage is retried and writes nothing; on the last delivery the message goes to the dead-letter queue', async () => {
+  const r = rig();
+  const id = await accept(r);
+  await dispatch(r);
+  const [msg] = r.env.INTEL_QUEUE.sent;
+  r.env.INTEL_DB.down = true;
+  const m = delivered(msg, 1);
+  assert.deepEqual(await consume(r, [m]), ['retry'], 'the switch is unreadable, so the consumer waits (fail closed)');
+  assert.deepEqual(m.settled, { retry: true, delaySeconds: MAX_DELAY_SECONDS });
+  // D1 answers the switch but fails on the lifecycle write.
+  r.env.INTEL_DB.down = false;
+  r.env.INTEL_DB.failOn = /UPDATE batch_lifecycle/;
+  const last = delivered(msg, MAX_RETRIES + 1);
+  assert.deepEqual(await consume(r, [last]), ['retry']);
+  assert.ok('retry' in last.settled!, 'not acked: the platform moves it to the dead-letter queue');
+  r.env.INTEL_DB.failOn = null;
+  assert.deepEqual(lifecycle(r, id), { state: 'queued', seq: 1 });
+  assert.deepEqual(deadLetters(r, id), []);
+});
+
+test('the kill switch: the consumer processes nothing while it is engaged, and the dispatcher sends nothing', async () => {
+  const r = rig();
+  const id = await accept(r);
+  await dispatch(r);
+  const [msg] = r.env.INTEL_QUEUE.sent;
+  const id2 = await accept(r, OTHER_EVENTS);
+  engage(r);
+  assert.deepEqual(await dispatch(r), { dispatched: 0, replayed: 0, failed: 0, skipped: 'kill-switch-engaged' });
+  assert.equal(r.env.INTEL_QUEUE.sent.length, 1);
+  assert.deepEqual(lifecycle(r, id2), { state: 'validated', seq: 0 });
+  const process = async () => assert.fail('nothing is processed while the switch is engaged');
+  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+    const m = delivered(msg, attempt);
+    assert.deepEqual(await consume(r, [m], { process }), ['retry']);
+    assert.deepEqual(m.settled, { retry: true, delaySeconds: MAX_DELAY_SECONDS });
+  }
+  const last = delivered(msg, MAX_RETRIES + 1);
+  assert.deepEqual(await consume(r, [last], { process }), ['dead-lettered']);
+  assert.deepEqual(deadLetters(r, id), [{ seq: 2, reason_code: 'kill-switch-engaged', attempts: MAX_RETRIES + 1 }]);
+  // A kill-switch batch never enters the queue: it has no outbox message, and transitionBatch refuses it.
+  const ks = await r.post({ key: 'reviewer-k1', kind: 'kill-switch', body: KILL_SWITCH });
+  assert.equal(ks.status, 202);
+  assert.equal(count(r.env.INTEL_DB, "outbox WHERE kind = 'kill-switch'"), 0);
+  // The handler of the Worker reads the switch too.
+  const viaEntry = delivered(msg, 1);
+  await runQueue({ queue: 'sceno-intel-processing', messages: [viaEntry] }, r.env, { log: () => {} });
+  assert.deepEqual(viaEntry.settled, { retry: true, delaySeconds: MAX_DELAY_SECONDS }, 'waits without reading the batch');
+});
+
+test('owner-approved replay: the approval names the current dead letter, is sent once, and the batch is processed', async () => {
+  const r = rig();
+  const id = await accept(r);
+  await dispatch(r);
+  const [msg] = r.env.INTEL_QUEUE.sent as { quarantineKey: string }[];
+  const saved = r.env.INTEL_QUARANTINE.objects.get(msg.quarantineKey)!;
+  r.env.INTEL_QUARANTINE.objects.delete(msg.quarantineKey);
+  await consume(r, [delivered(msg)]);
+  assert.deepEqual(lifecycle(r, id), { state: 'dead-lettered', seq: 2 });
+
+  // Refused approvals: not the owner, not the current dead letter, an empty reason, sent already.
+  assert.throws(() => approve(r, id, 2, { by: 'reviewer' }), /CHECK/);
+  assert.throws(() => approve(r, id, 1), /current dead letter/);
+  assert.throws(() => approve(r, id, 2, { reason: '' }), /CHECK/);
+  assert.throws(() => exec(r.env.INTEL_DB, "INSERT INTO dlq_replays VALUES (?, ?, 2, 'owner', 'x', 'r', 'already')", id, KIND), /current dead letter/);
+  assert.equal(count(r.env.INTEL_DB, 'dlq_replays'), 0);
+  // Without an approval nothing is replayed.
+  assert.deepEqual(await dispatch(r), { dispatched: 0, replayed: 0, failed: 0, skipped: null });
+
+  r.env.INTEL_QUARANTINE.objects.set(msg.quarantineKey, saved);
+  approve(r, id, 2);
+  assert.throws(() => approve(r, id, 2), /once/, 'one approval per dead letter');
+  assert.throws(() => exec(r.env.INTEL_DB, 'INSERT OR REPLACE INTO dlq_replays VALUES (?, ?, 2, ?, ?, ?, NULL)', id, KIND, 'owner', 'x', 'y'), /once/);
+  // The send fails once: the batch is already queued, and the next run sends it.
+  r.env.INTEL_QUEUE.down = true;
+  assert.deepEqual(await dispatch(r), { dispatched: 0, replayed: 0, failed: 1, skipped: null });
+  assert.deepEqual(lifecycle(r, id), { state: 'queued', seq: 3 });
+  r.env.INTEL_QUEUE.down = false;
+  assert.deepEqual(await dispatch(r), { dispatched: 0, replayed: 1, failed: 0, skipped: null });
+  assert.deepEqual(await dispatch(r), { dispatched: 0, replayed: 0, failed: 0, skipped: null }, 'sent once');
+  assert.equal(r.env.INTEL_QUEUE.sent.length, 2);
+  assert.deepEqual(r.env.INTEL_QUEUE.sent[1], msg, 'the same message: dedup still holds');
+  assert.equal(one(r.env.INTEL_DB, 'SELECT sent_at IS NOT NULL AS sent FROM dlq_replays')!.sent, 1);
+  assert.throws(() => exec(r.env.INTEL_DB, "UPDATE dlq_replays SET sent_at = 'again'"), /once/);
+  assert.throws(() => exec(r.env.INTEL_DB, "UPDATE dlq_replays SET reason = 'other'"), /once/);
+  assert.throws(() => exec(r.env.INTEL_DB, 'DELETE FROM dlq_replays'), /never deleted/);
+
+  const m = delivered(r.env.INTEL_QUEUE.sent[1]);
+  assert.deepEqual(await consume(r, [m]), ['processed']);
+  assert.deepEqual(events(r, id), ['null->validated', 'validated->queued', 'queued->dead-lettered', 'dead-lettered->queued', 'queued->processed']);
+  // The used approval cannot bring the batch back again, even if it is dead-lettered later.
+  assert.throws(() => approve(r, id, 2), /once/);
+});
+
+test('a stale approval is not replayed: the batch moved on before the dispatcher ran', async () => {
+  const r = rig();
+  const id = await accept(r);
+  await dispatch(r);
+  await consume(r, [delivered(r.env.INTEL_QUEUE.sent[0])], { process: async () => ({ ok: false, permanent: true, reason: 'object-missing' }) });
+  approve(r, id, 2);
+  // Someone else replays at the same time and the batch is processed and done.
+  await transitionBatch(r.env.INTEL_DB, { batchId: id, kind: KIND, from: 'dead-lettered', seq: 2, to: 'queued', at: 'x' });
+  await transitionBatch(r.env.INTEL_DB, { batchId: id, kind: KIND, from: 'queued', seq: 3, to: 'processed', at: 'y' });
+  assert.deepEqual(await dispatch(r), { dispatched: 0, replayed: 0, failed: 0, skipped: null });
+  assert.equal(r.logs.filter((e) => e.event === 'replay-stale').length, 1);
+
+  // The batch was replayed and dead-lettered again: the old approval does not approve the new dead letter.
+  for (const moves of [2, 3]) {
+    const r2 = rig();
+    const id2 = await accept(r2);
+    await dispatch(r2);
+    await consume(r2, [delivered(r2.env.INTEL_QUEUE.sent[0])], { process: async () => ({ ok: false, permanent: true, reason: 'object-missing' }) });
+    approve(r2, id2, 2);
+    await transitionBatch(r2.env.INTEL_DB, { batchId: id2, kind: KIND, from: 'dead-lettered', seq: 2, to: 'queued', at: 'x' });
+    await deadLetter(r2.env.INTEL_DB, { batchId: id2, kind: KIND, seq: 3, reason: 'object-missing', attempts: 1, at: 'y' });
+    if (moves === 3) await transitionBatch(r2.env.INTEL_DB, { batchId: id2, kind: KIND, from: 'dead-lettered', seq: 4, to: 'queued', at: 'z' });
+    assert.deepEqual(await dispatch(r2), { dispatched: 0, replayed: 0, failed: 0, skipped: null }, `after ${moves} moves`);
+    assert.equal(r2.env.INTEL_QUEUE.sent.length, 1);
+    assert.deepEqual(lifecycle(r2, id2), moves === 3 ? { state: 'queued', seq: 5 } : { state: 'dead-lettered', seq: 4 });
+  }
+});
+
+test('dead letters: the record names one queued -> dead-lettered event and is append-only', async () => {
+  const r = rig();
+  const id = await accept(r);
+  const at = '2027-01-15T08:00:00.000Z';
+  assert.equal(await deadLetter(r.env.INTEL_DB, { batchId: id, kind: KIND, seq: 1, reason: 'stuck-queued', attempts: 0, at }), false, 'not queued: nothing moves');
+  assert.deepEqual(deadLetters(r, id), []);
+  await dispatch(r);
+  assert.throws(() => exec(r.env.INTEL_DB, "INSERT INTO batch_dead_letters VALUES (?, ?, 2, 'stuck-queued', 0, 'x')", id, KIND), /names one/, 'no event, no record');
+  assert.throws(() => exec(r.env.INTEL_DB, "INSERT INTO batch_dead_letters VALUES (?, ?, 1, 'stuck-queued', 0, 'x')", id, KIND), /names one/, 'the event at seq 1 is validated -> queued');
+  assert.equal(await deadLetter(r.env.INTEL_DB, { batchId: id, kind: KIND, seq: 1, reason: 'stuck-queued', attempts: 0, at }), true);
+  assert.equal(await deadLetter(r.env.INTEL_DB, { batchId: id, kind: KIND, seq: 1, reason: 'stuck-queued', attempts: 0, at }), false, 'once');
+  assert.deepEqual(deadLetters(r, id), [{ seq: 2, reason_code: 'stuck-queued', attempts: 0 }]);
+  // Queued again (a replay) at seq 3: a dead letter for the earlier queued step (seq 1) moves nothing.
+  await transitionBatch(r.env.INTEL_DB, { batchId: id, kind: KIND, from: 'dead-lettered', seq: 2, to: 'queued', at });
+  assert.equal(await deadLetter(r.env.INTEL_DB, { batchId: id, kind: KIND, seq: 1, reason: 'stuck-queued', attempts: 0, at }), false);
+  assert.deepEqual(lifecycle(r, id), { state: 'queued', seq: 3 });
+  assert.throws(() => exec(r.env.INTEL_DB, "INSERT OR REPLACE INTO batch_dead_letters VALUES (?, ?, 2, 'object-missing', 0, 'x')", id, KIND), /names one/);
+  assert.throws(() => exec(r.env.INTEL_DB, "UPDATE batch_dead_letters SET reason_code = 'object-missing'"), /append-only/);
+  assert.throws(() => exec(r.env.INTEL_DB, 'DELETE FROM batch_dead_letters'), /append-only/);
+  // The reason codes the Worker writes are exactly those the table accepts.
+  const migration = read('intelligence-worker/migrations/0003_queue_dlq.sql');
+  const allowed = [...migration.match(/reason_code IN \(([^)]*)\)/)![1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  assert.deepEqual(allowed, ['object-missing', 'digest-mismatch', 'retries-exhausted', 'kill-switch-engaged', 'stuck-queued']);
+  for (const code of allowed) assert.match(read('intelligence-worker/src/queue.ts'), new RegExp(`'${code}'`));
+});
+
+test('the stuck-queued sweep dead-letters batches queued longer than every delivery could take, oldest first, bounded', async () => {
+  const r = rig();
+  const ids = [await accept(r), await accept(r, OTHER_EVENTS)];
+  await dispatch(r);
+  const queuedAt = Date.parse(one(r.env.INTEL_DB, 'SELECT updated_at FROM batch_lifecycle WHERE batch_id = ?', ids[0])!.updated_at as string) / 1000;
+  const db = r.env.INTEL_DB;
+  assert.equal(await sweepStuckQueued(db, { now: queuedAt + STUCK_QUEUED_SECONDS, limit: 10 }), 0, 'not older than the cutoff yet');
+  assert.equal(await sweepStuckQueued(db, { now: queuedAt + STUCK_QUEUED_SECONDS + 1, limit: 1 }), 1, 'bounded');
+  assert.equal(await sweepStuckQueued(db, { now: queuedAt + STUCK_QUEUED_SECONDS + 1, limit: 10 }), 1);
+  for (const id of ids) assert.deepEqual(deadLetters(r, id), [{ seq: 2, reason_code: 'stuck-queued', attempts: 0 }]);
+});
+
+test('a failed send leaves the outbox message undispatched with one more attempt, and the batch validated', async () => {
+  const r = rig();
+  const id = await accept(r);
+  r.env.INTEL_QUEUE.down = true;
+  assert.deepEqual(await dispatch(r), { dispatched: 0, replayed: 0, failed: 1, skipped: null });
+  assert.deepEqual(one(r.env.INTEL_DB, 'SELECT attempts, dispatched_at FROM outbox'), { attempts: 1, dispatched_at: null });
+  assert.deepEqual(lifecycle(r, id), { state: 'validated', seq: 0 });
+  r.env.INTEL_QUEUE.down = false;
+  assert.equal((await dispatch(r)).dispatched, 1);
+  assert.deepEqual(one(r.env.INTEL_DB, 'SELECT attempts, dispatched_at IS NOT NULL AS sent FROM outbox'), { attempts: 2, sent: 1 });
+  await assert.rejects(dispatchOutbox(r.env.INTEL_DB, r.env.INTEL_QUEUE, { now: r.clock.now, limit: Number.NaN, log: () => {} }));
+});
+
+test('dlq_status: depth, bytes and the oldest message age from metrics(); one expiry alert a day, marked only once sent', async () => {
+  const r = rig();
+  const day = 86_400;
+  const now = r.clock.now;
+  const status = (over: Partial<NonNullable<Rig['dlq']['metrics']>>) => recordDlqStatus(r.env.INTEL_DB, { backlogCount: 2, backlogBytes: 300, oldestMessageTimestamp: null, ...over }, now);
+  assert.deepEqual(await status({ backlogCount: 0, backlogBytes: 0 }), { backlogCount: 0, backlogBytes: 0, oldestMessageAgeSeconds: null, deadLetteredBatches: 0, alertDue: false });
+  assert.deepEqual((await status({ oldestMessageTimestamp: new Date((now - EXPIRY_WARNING_DAYS * day) * 1000) })).alertDue, false, 'exactly 10 days: not yet');
+  const row = await status({ oldestMessageTimestamp: (now - EXPIRY_WARNING_DAYS * day - 1) * 1000 });
+  assert.deepEqual(row, { backlogCount: 2, backlogBytes: 300, oldestMessageAgeSeconds: EXPIRY_WARNING_DAYS * day + 1, deadLetteredBatches: 0, alertDue: true });
+  assert.deepEqual(one(r.env.INTEL_DB, 'SELECT backlog_count, backlog_bytes, oldest_message_age_seconds, alerted_on FROM dlq_status'), { backlog_count: 2, backlog_bytes: 300, oldest_message_age_seconds: EXPIRY_WARNING_DAYS * day + 1, alerted_on: null });
+  // Bad values from the API do not reach the row as bad values.
+  assert.deepEqual((await status({ backlogCount: -1, backlogBytes: Number.NaN, oldestMessageTimestamp: 'not a date' })).oldestMessageAgeSeconds, null);
+  assert.throws(() => exec(r.env.INTEL_DB, "INSERT INTO dlq_status (id, backlog_count, backlog_bytes, dead_lettered_batches, recorded_at) VALUES (2, 0, 0, 0, 'x')"), /CHECK/);
+
+  // Through the daily run: the alert is sent once a day; a failed send is not marked and is retried the next run.
+  const sent: string[] = [];
+  const logs: Record<string, unknown>[] = [];
+  r.dlq.metrics = { backlogCount: 1, backlogBytes: 10, oldestMessageTimestamp: new Date((now - 11 * day) * 1000) };
+  let failSend = true;
+  const alert = async (code: string, counts: Record<string, number>) => {
+    if (failSend) throw new Error('send failed');
+    sent.push(`${code} ${JSON.stringify(counts)}`);
+  };
+  const run = (at: number) => runDaily({ cron: DAILY_CRON, scheduledTime: at * 1000 }, r.env, { log: (e) => void logs.push(e), alert });
+  await assert.rejects(run(now), /dlq-status/);
+  assert.equal(one(r.env.INTEL_DB, 'SELECT alerted_on FROM dlq_status')!.alerted_on, null);
+  failSend = false;
+  await run(now + 60);
+  await run(now + 120);
+  assert.deepEqual(sent, ['dlq-expiry-warning {"backlogCount":1,"oldestMessageAgeDays":11}'], 'once that day, codes and counts only');
+  await run(now + day);
+  assert.equal(sent.length, 2, 'again the next day');
+  assert.equal(r.dlq.calls, 4);
+  // The metrics call failing fails the step; the earlier steps still ran.
+  r.dlq.metrics = null;
+  await assert.rejects(run(now + 2 * day), /dlq-status/);
+  assert.ok(logs.some((e) => e.event === 'reconciled'));
+});
+
+test('the daily run stops while the kill switch is engaged: no dispatch, no sweep, no metrics call', async () => {
+  const r = rig();
+  await accept(r);
+  engage(r);
+  const logs: Record<string, unknown>[] = [];
+  await runDaily({ cron: DAILY_CRON, scheduledTime: r.clock.now * 1000 }, r.env, { log: (e) => void logs.push(e), alert: async () => assert.fail('no alert') });
+  assert.deepEqual([...logs], [{ event: 'reconcile-skipped', reason: 'kill-switch-engaged' }]);
+  assert.equal(r.env.INTEL_QUEUE.sent.length, 0);
+  assert.equal(r.dlq.calls, 0);
+  assert.equal(count(r.env.INTEL_DB, 'dlq_status'), 0);
+  r.release();
+  await runDaily({ cron: '41 4 * * 0', scheduledTime: r.clock.now * 1000 }, r.env, { log: (e) => void logs.push(e) });
+  assert.equal(r.dlq.calls, 0, 'the weekly cron is #602');
+  await runDaily({ cron: DAILY_CRON, scheduledTime: r.clock.now * 1000 }, r.env, { log: (e) => void logs.push(e) });
+  assert.equal(r.env.INTEL_QUEUE.sent.length, 1, 'released: the outbox is swept');
+  assert.equal(r.dlq.calls, 1);
+});
+
+/** Every file under src/, recursively. */
+function sources(dir: URL, prefix = ''): { name: string; text: string }[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? sources(new URL(`${e.name}/`, dir), `${prefix}${e.name}/`) : [{ name: prefix + e.name, text: readFileSync(new URL(e.name, dir), 'utf8') }],
+  );
+}
+
+test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only in their listed places; the Worker never writes an approval', () => {
+  const files = sources(new URL('../src/', import.meta.url));
+  assert.deepEqual(files.flatMap((f) => bindingFindings(f.name, f.text)), []);
+  const index = files.find((f) => f.name === 'index.ts')!.text;
+  const queue = files.find((f) => f.name === 'queue.ts')!.text;
+  const inIndex = (code: string) => index.replace('export default {', `${code}\nexport default {`);
+  const inQueue = (code: string) => queue + `\n${code}\n`;
+  for (const code of [
+    'async function x(env: Env) { await env.INTEL_DLQ_METRICS.send({}); }',
+    'async function x(env: Env) { await env.INTEL_DLQ_METRICS.sendBatch([]); }',
+    'function x(env: Env) { return env.INTEL_DLQ_METRICS; }',
+    'function x(env: Env) { return readDlqMetrics(env.INTEL_DLQ_METRICS) && env.INTEL_DLQ_METRICS; }',
+    "async function x(env: Env) { const q = env.INTEL_QUEUE; await q['send']({}); }",
+    'async function x(env: Env) { await env.INTEL_QUEUE.send({}); }',
+    "const s = 'send';",
+    'function x(env: Env) { const b: DlqMetricsBinding = env.INTEL_QUEUE; return b; }',
+    'const again = readDlqMetrics;',
+  ]) assert.notDeepEqual(bindingFindings('index.ts', inIndex(code)), [], code);
+  for (const code of [
+    'export const m = (b: DlqMetricsBinding) => (b as unknown as QueueProducer).sendBatch([]);',
+    'export const n = (q: QueueProducer) => q.sendBatch([]);',
+    "export const SQL = 'INSERT INTO dlq_replays VALUES (1)';",
+    "export const SQL = 'INSERT OR REPLACE INTO dlq_replays VALUES (1)';",
+    "export const SQL = 'UPDATE dlq_replays SET approved_by = 1';",
+    "export const SQL = 'DELETE FROM dlq_replays';",
+    'export const x = INTEL_DLQ_METRICS;',
+    'export const y = (b: DlqMetricsBinding) => b;',
+  ]) assert.notDeepEqual(bindingFindings('queue.ts', inQueue(code)), [], code);
+  const reader = 'export async function readDlqMetrics(binding: DlqMetricsBinding): Promise<DlqMetrics> {\n  return binding.metrics();\n}';
+  assert.ok(queue.includes(reader));
+  for (const body of ['await binding.metrics();\n  return binding.metrics();', "return (binding as unknown as Record<string, () => Promise<DlqMetrics>>)['se' + 'nd']();"]) {
+    assert.notDeepEqual(bindingFindings('queue.ts', queue.replace('return binding.metrics();', body)), [], body);
+  }
+  // Any other file: no send at all, no queue binding.
+  assert.notDeepEqual(bindingFindings('helper.ts', 'export const f = (q: { send(x: unknown): void }) => q.send(1);'), []);
+  assert.notDeepEqual(bindingFindings('helper.ts', 'export const f = (env: { INTEL_QUEUE: unknown }) => 1;'), []);
+  assert.deepEqual(bindingFindings('helper.ts', 'export const f = 1; // sends nothing'), [], 'comments are not code');
+});
+
+test('rollback: the 0003 down script returns INTEL_DB to the 0002 schema exactly, keeps 0001-0002 rows, and 0003 applies again', async () => {
+  const at2 = emulatedD1(migrationsSql(2));
+  const r = rig();
+  const id = await accept(r);
+  await dispatch(r);
+  await consume(r, [delivered(r.env.INTEL_QUEUE.sent[0])], { process: async () => ({ ok: false, permanent: true, reason: 'object-missing' }) });
+  approve(r, id, 2);
+  await recordDlqStatus(r.env.INTEL_DB, { backlogCount: 0, backlogBytes: 0 }, r.clock.now);
+  const db = r.env.INTEL_DB;
+  db.sqlite.exec(read('intelligence-worker/rollback/0003_queue_dlq.down.sql'));
+  assert.deepEqual(schemaOf(db), schemaOf(at2));
+  assert.equal(count(db, 'batch_events'), 3, 'the 0002 rows stay');
+  db.sqlite.exec(read('intelligence-worker/migrations/0003_queue_dlq.sql'));
+  assert.deepEqual(schemaOf(db), schemaOf(emulatedD1(migrationsSql())));
+  assert.equal(count(db, 'batch_dead_letters'), 0, 'the reasons are gone; the dead-lettered state stays in batch_lifecycle');
+  assert.match(read('intelligence-worker/rollback/0003_queue_dlq.down.sql'), /DELETE FROM d1_migrations WHERE name = '0003_queue_dlq\.sql'/);
+});

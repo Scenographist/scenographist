@@ -97,8 +97,10 @@ reason. No input text is echoed, in the response or in the batch row.
 The API never releases the kill switch, never deletes anything, never moves a
 batch out of quarantine and never queues it. Step 6 writes the batch row in
 one transaction with its records, lifecycle row and outbox message (#600,
-[metadata-outbox.md](metadata-outbox.md)); #601 sends the message to the
-queue, and #602 handles objects and retention.
+[metadata-outbox.md](metadata-outbox.md)). The Worker entry sends the
+message to the queue after the 202 response, through `ctx.waitUntil`, and
+the daily run sends what is left (#601, [queue-dlq.md](queue-dlq.md)); #602
+handles objects and retention.
 
 ## Storage
 

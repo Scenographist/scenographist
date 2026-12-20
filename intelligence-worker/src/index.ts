@@ -6,8 +6,9 @@
 //
 // Bindings used here: INTEL_DB, INTEL_KEYS (through readOnlyD1 only),
 // INTEL_QUARANTINE and INTEL_OWNER_ALERT. INTEL_DB also holds the metadata
-// and outbox of #600 (metadata.ts). INTEL_OBJECTS, INTEL_QUEUE and
-// INTEL_DLQ_METRICS belong to #601 and #602 and are not touched.
+// and outbox of #600 (metadata.ts). INTEL_QUEUE carries the outbox to the
+// queue consumer, and INTEL_DLQ_METRICS is read for metrics() only (#601,
+// queue.ts). INTEL_OBJECTS belongs to #602 and is not touched.
 
 import matrix from '../../docs/intelligence/authority-matrix.json' with { type: 'json' };
 import { parseJsonl } from '../../scripts/intelligence/bounded-input.mjs';
@@ -15,13 +16,28 @@ import { assertNoSecrets } from '../../scripts/intelligence/redact.mjs';
 import { loadSchema, recordDigest, validate } from '../../scripts/intelligence/schemas.mjs';
 import { handleIngest, type IngestDeps } from './ingest.ts';
 import { reconcile } from './metadata.ts';
-import { pruneNonces, readKillSwitch, RegistryCache, readOnlyD1, type D1Batchable, type D1Like, type KeysBinding, type R2Listable } from './stores.ts';
+import {
+  consumeBatch,
+  dispatchOutbox,
+  DISPATCH_LIMIT,
+  markDlqAlerted,
+  readDlqMetrics,
+  recordDlqStatus,
+  sweepStuckQueued,
+  verifyQuarantined,
+  type DlqMetricsBinding,
+  type MessageBatchLike,
+  type QueueProducer,
+} from './queue.ts';
+import { pruneNonces, readKillSwitch, RegistryCache, readOnlyD1, type D1Batchable, type D1Like, type KeysBinding, type R2Readable } from './stores.ts';
 import { checkIngestionConfig, type IngestionConfig } from './verify.ts';
 
 export interface Env {
   INTEL_DB: D1Batchable;
   INTEL_KEYS: KeysBinding;
-  INTEL_QUARANTINE: R2Listable;
+  INTEL_QUARANTINE: R2Readable;
+  INTEL_QUEUE: QueueProducer;
+  INTEL_DLQ_METRICS: DlqMetricsBinding;
   INTEL_OWNER_ALERT?: { send(message: unknown): Promise<void> };
   INTEL_ALERT_FROM?: string;
   INTEL_ALERT_TO?: string;
@@ -119,7 +135,7 @@ export function depsFor(env: Env, overrides: Partial<IngestDeps> = {}): IngestDe
   };
 }
 
-/** The daily cron of the resource plan (crons[0]): reconciliation here (#600); the dead-letter status is #601's. */
+/** The daily cron of the resource plan (crons[0]): reconciliation (#600), then the outbox sweep and the dead-letter status (#601). */
 export const DAILY_CRON = '23 3 * * *';
 /** An object younger than this may belong to an ingest still writing its row. */
 export const RECONCILE_GRACE_SECONDS = 900;
@@ -127,30 +143,109 @@ export const RECONCILE_GRACE_SECONDS = 900;
 export const RECONCILE_MAX_OBJECTS = 200_000;
 /** Outbox repairs and unprocessed batch rows checked per run. */
 export const RECONCILE_MAX_ROWS = 10_000;
+/** Outbox messages sent after each accepted ingest; the daily run sends what is left. */
+export const DISPATCH_AFTER_ACCEPT = 10;
+/** sendBatch calls per daily run (DISPATCH_LIMIT messages each). */
+export const DAILY_DISPATCH_ROUNDS = 20;
+/** Stuck queued batches dead-lettered per daily run. */
+export const STUCK_SWEEP_LIMIT = 1_000;
 
-export default {
-  /**
-   * The daily run: checks the kill switch first and stops while it is
-   * engaged (resource plan crons[0], stopsWhenKillSwitchEngaged); then
-   * deletes expired nonces and reconciles partial writes. It never deletes
-   * an object or a batch row. Other crons are not #600's and do nothing here.
-   */
-  async scheduled(controller: { cron: string; scheduledTime: number }, env: Env): Promise<void> {
-    const log = (entry: Record<string, unknown>) => console.log(JSON.stringify(entry));
-    if (controller.cron !== DAILY_CRON) return;
-    const now = Math.floor(controller.scheduledTime / 1000);
-    if ((await readKillSwitch(env.INTEL_DB)).engaged) {
-      log({ event: 'reconcile-skipped', reason: 'kill-switch-engaged' });
-      return;
+const consoleLog = (entry: Record<string, unknown>) => console.log(JSON.stringify(entry));
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+/** What a Worker's ctx offers: work that outlives the response. */
+export interface WaitUntil {
+  waitUntil(promise: Promise<unknown>): void;
+}
+
+export interface DailyOptions {
+  log?: (entry: Record<string, unknown>) => void;
+  /** The owner alert; by default alertOwner on INTEL_OWNER_ALERT. */
+  alert?: (code: string, counts: Record<string, number>) => Promise<void>;
+}
+
+/**
+ * The daily run: checks the kill switch first and stops while it is
+ * engaged (resource plan crons[0], stopsWhenKillSwitchEngaged). Then:
+ * expired nonces are deleted, partial writes reconciled (#600), the outbox
+ * and owner-approved replays sent, batches stuck in queued dead-lettered,
+ * and the dead-letter queue's depth and oldest message written to
+ * dlq_status, with one owner alert a day for a message older than 10 days
+ * (#601). A failed step does not stop the later ones; the run then fails,
+ * so the platform records it. It never deletes an object or a batch row.
+ * Other crons are not #600's or #601's and do nothing here.
+ */
+export async function runDaily(controller: { cron: string; scheduledTime: number }, env: Env, opts: DailyOptions = {}): Promise<void> {
+  const log = opts.log ?? consoleLog;
+  const alert = opts.alert ?? ((code: string, counts: Record<string, number>) => alertOwner(env, code, counts, log));
+  if (controller.cron !== DAILY_CRON) return;
+  const now = Math.floor(controller.scheduledTime / 1000);
+  if ((await readKillSwitch(env.INTEL_DB)).engaged) {
+    log({ event: 'reconcile-skipped', reason: 'kill-switch-engaged' });
+    return;
+  }
+  const failed: string[] = [];
+  const step = async (name: string, run: () => Promise<void>) => {
+    try {
+      await run();
+    } catch {
+      failed.push(name);
+      log({ event: 'daily-step-failed', step: name });
     }
+  };
+  await step('reconcile', async () => {
     const noncesDeleted = await pruneNonces(env.INTEL_DB, now);
     const report = await reconcile(env.INTEL_DB, env.INTEL_QUARANTINE, { now, graceSeconds: RECONCILE_GRACE_SECONDS, maxObjects: RECONCILE_MAX_OBJECTS, maxRows: RECONCILE_MAX_ROWS });
     log({ event: report.complete ? 'reconciled' : 'reconcile-incomplete', noncesDeleted, ...report });
-  },
+  });
+  await step('dispatch', async () => {
+    for (let round = 0; round < DAILY_DISPATCH_ROUNDS; round++) {
+      const r = await dispatchOutbox(env.INTEL_DB, env.INTEL_QUEUE, { now, limit: DISPATCH_LIMIT, log });
+      if (r.failed) throw new Error('dispatch-failed');
+      if (r.skipped || r.dispatched + r.replayed < DISPATCH_LIMIT) break;
+    }
+  });
+  await step('stuck-queued', async () => {
+    const deadLettered = await sweepStuckQueued(env.INTEL_DB, { now, limit: STUCK_SWEEP_LIMIT });
+    if (deadLettered) log({ event: 'stuck-queued-dead-lettered', batches: deadLettered });
+  });
+  await step('dlq-status', async () => {
+    const status = await recordDlqStatus(env.INTEL_DB, await readDlqMetrics(env.INTEL_DLQ_METRICS), now);
+    log({ event: 'dlq-status', ...status });
+    if (status.alertDue) {
+      await alert('dlq-expiry-warning', { backlogCount: status.backlogCount, oldestMessageAgeDays: Math.floor((status.oldestMessageAgeSeconds ?? 0) / 86_400) });
+      await markDlqAlerted(env.INTEL_DB, now);
+    }
+  });
+  if (failed.length) throw new Error(`daily run failed: ${failed.join(', ')}`);
+}
 
-  async fetch(request: Request, env: Env): Promise<Response> {
+/** The processing queue's consumer (#601): see consumeBatch. The kill switch is read first. */
+export async function runQueue(batch: MessageBatchLike, env: Env, opts: { log?: (entry: Record<string, unknown>) => void; now?: () => number } = {}): Promise<void> {
+  await consumeBatch(batch, {
+    db: env.INTEL_DB,
+    kinds: config.kinds,
+    now: opts.now ?? nowSeconds,
+    process: (message) => verifyQuarantined(env.INTEL_QUARANTINE, message),
+    log: opts.log ?? consoleLog,
+  });
+}
+
+export default {
+  scheduled: (controller: { cron: string; scheduledTime: number }, env: Env) => runDaily(controller, env),
+  queue: (batch: MessageBatchLike, env: Env) => runQueue(batch, env),
+  async fetch(request: Request, env: Env, ctx?: WaitUntil): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname.startsWith(config.endpoint.pathPrefix)) return handleIngest(request, depsFor(env));
+    if (url.pathname.startsWith(config.endpoint.pathPrefix)) {
+      const response = await handleIngest(request, depsFor(env));
+      // A new batch was accepted: send its outbox message after the response. If this fails, the daily run sends it.
+      if (response.status === 202 && ctx) {
+        ctx.waitUntil(
+          dispatchOutbox(env.INTEL_DB, env.INTEL_QUEUE, { now: nowSeconds(), limit: DISPATCH_AFTER_ACCEPT, log: consoleLog }).catch(() => consoleLog({ event: 'dispatch-failed', after: 'accept' })),
+        );
+      }
+      return response;
+    }
     return new Response(JSON.stringify({ contract: 'sceno.intelligence.ingestion/v1', error: 'unknown-path' }), {
       status: 404,
       headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },

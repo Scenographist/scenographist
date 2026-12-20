@@ -7,7 +7,8 @@ import { encodePublicKey, signIngestionRequest } from '../../scripts/intelligenc
 import { depsFor, type Env } from '../src/index.ts';
 import { handleIngest, type IngestDeps } from '../src/ingest.ts';
 import type { KeysBinding } from '../src/stores.ts';
-import { emulatedDatabases, emulatedR2, read, type EmulatedD1, type EmulatedR2 } from './emulation.ts';
+import type { DlqMetrics } from '../src/queue.ts';
+import { emulatedDatabases, emulatedQueue, emulatedR2, read, type EmulatedD1, type EmulatedQueue, type EmulatedR2 } from './emulation.ts';
 
 export const ORIGIN = 'https://intel.invalid';
 export const golden = (path: string) => JSON.stringify(JSON.parse(read(`scripts/intelligence/fixtures/int-03/${path}`))) + '\n';
@@ -22,7 +23,9 @@ export type Pair = { publicKey: KeyObject; privateKey: KeyObject };
 export const asKeysBinding = (d: EmulatedD1) => d as EmulatedD1 & KeysBinding;
 
 export interface Rig {
-  env: Env & { INTEL_DB: EmulatedD1; INTEL_KEYS: EmulatedD1 & KeysBinding; INTEL_QUARANTINE: EmulatedR2 };
+  env: Env & { INTEL_DB: EmulatedD1; INTEL_KEYS: EmulatedD1 & KeysBinding; INTEL_QUARANTINE: EmulatedR2; INTEL_QUEUE: EmulatedQueue };
+  /** What INTEL_DLQ_METRICS.metrics() answers; `null` makes it throw. */
+  dlq: { metrics: DlqMetrics | null; calls: number };
   pairs: Record<string, Pair>;
   logs: Record<string, unknown>[];
   alerts: string[];
@@ -46,13 +49,19 @@ export function rig({ released = true } = {}): Rig {
   }
   pairs.stranger = generateKeyPairSync('ed25519');
   keys.statements.length = 0;
-  const env = { INTEL_DB: db, INTEL_KEYS: asKeysBinding(keys), INTEL_QUARANTINE: emulatedR2() };
+  const dlq: Rig['dlq'] = { metrics: { backlogCount: 0, backlogBytes: 0, oldestMessageTimestamp: null }, calls: 0 };
+  const metrics = async () => {
+    dlq.calls++;
+    if (!dlq.metrics) throw new Error('metrics unavailable');
+    return dlq.metrics;
+  };
+  const env = { INTEL_DB: db, INTEL_KEYS: asKeysBinding(keys), INTEL_QUARANTINE: emulatedR2(), INTEL_QUEUE: emulatedQueue(), INTEL_DLQ_METRICS: { metrics } };
   const logs: Record<string, unknown>[] = [];
   const alerts: string[] = [];
   const clock = { now: 1_800_000_000 };
   const deps = depsFor(env, { now: () => clock.now, log: (e) => logs.push(e), alertOwner: async (code) => void alerts.push(code) });
   const r: Rig = {
-    env, pairs, logs, alerts, clock, deps,
+    env, dlq, pairs, logs, alerts, clock, deps,
     request: ({ key, kind, body, nonce, timestamp, path, mutate }) => {
       const signed = signIngestionRequest({
         path: path ?? `/v1/batches/${kind}`, body, keyId: key, privateKey: pairs[key].privateKey,

@@ -11,7 +11,7 @@ import worker, { alertOwner, type Env } from '../src/index.ts';
 import { handleIngest, safePointer } from '../src/ingest.ts';
 import { readOnlyD1, ReadOnlyViolation, REGISTRY_SQL } from '../src/stores.ts';
 import { bindingFindings, withoutComments } from './binding-check.ts';
-import { emulatedDatabases, emulatedR2, read } from './emulation.ts';
+import { emulatedDatabases, emulatedQueue, emulatedR2, read } from './emulation.ts';
 import { asKeysBinding, body, count, golden, KILL_SWITCH, ORIGIN, OTHER_EVENTS, rig, TEST_EVENTS, type Rig } from './rig.ts';
 
 // Compile-time check (tsc in CI): the raw key binding has no methods, so a direct use does not type-check.
@@ -549,7 +549,7 @@ test('the owner alert sends codes and counts only, and is refused (left pending)
     constructor(readonly from: string, readonly to: string, readonly raw: string) {}
   }
   const loadEmail = async () => ({ EmailMessage });
-  const base = { INTEL_DB: emulatedDatabases().db, INTEL_KEYS: asKeysBinding(emulatedDatabases().keys), INTEL_QUARANTINE: emulatedR2() };
+  const base = { INTEL_DB: emulatedDatabases().db, INTEL_KEYS: asKeysBinding(emulatedDatabases().keys), INTEL_QUARANTINE: emulatedR2(), INTEL_QUEUE: emulatedQueue(), INTEL_DLQ_METRICS: { metrics: async () => ({ backlogCount: 0, backlogBytes: 0 }) } };
   await assert.rejects(alertOwner({ ...base, INTEL_OWNER_ALERT: binding }, 'kill-switch-engaged', { batches: 1 }, (e) => logs.push(e), loadEmail), /owner-alert-not-configured/);
   assert.deepEqual([...logs], [{ event: 'owner-alert-not-configured', code: 'kill-switch-engaged' }], 'not sent, so the caller leaves it pending');
   assert.equal(sent.length, 0);

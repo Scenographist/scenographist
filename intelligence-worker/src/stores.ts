@@ -31,6 +31,11 @@ export interface R2Listable extends R2Like {
   list(options: { prefix: string; cursor?: string; limit: number }): Promise<{ objects: { key: string; uploaded: Date | string }[]; truncated: boolean; cursor?: string }>;
 }
 
+/** The read the queue consumer makes on quarantine (#601): an object's bytes, or null when it is missing. */
+export interface R2Readable extends R2Listable {
+  get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
+}
+
 // ---------------------------------------------------------------- INTEL_KEYS
 
 declare const rawKeysBinding: unique symbol;

@@ -1,0 +1,352 @@
+# Queue processing, dead letters and replay (SCENO-INT-21, #601)
+
+This page covers how an accepted batch moves from the outbox to processing:
+how its message is sent once and processed once under at-least-once
+delivery, where a message goes when processing fails, how the owner replays
+it, and how the dead-letter queue is watched. Everything here runs locally,
+on emulated bindings. Nothing is provisioned, deployed or sent to a real
+queue.
+
+**Files**
+
+- Schema: `intelligence-worker/migrations/0003_queue_dlq.sql`
+- Code: `intelligence-worker/src/queue.ts`
+- Wiring: `src/index.ts` (`runQueue`, `runDaily`, and the dispatch after an accepted post in `fetch`)
+- Tests: `intelligence-worker/test/queue.test.ts`
+- Static check: `intelligence-worker/test/binding-check.ts` (`queueFindings`)
+- Rollback: `intelligence-worker/rollback/0003_queue_dlq.down.sql`
+
+**Related issues.**
+
+- #599: the ingestion API ([ingestion.md](ingestion.md)).
+- #600: the batch state machine and the outbox ([metadata-outbox.md](metadata-outbox.md)).
+- #602: verified objects and retention. It extends the processing step.
+- #598: the resource plan, `queues[0]` and `deadLetterQueues[0]` ([resource-plan.md](resource-plan.md)).
+
+## Resources
+
+From the resource plan and the example config. Nothing here creates them.
+
+| Binding | Resource | Use |
+|---|---|---|
+| `INTEL_QUEUE` | `sceno-intel-processing`, producer and consumer | The outbox is sent here; the Worker's `queue()` handler consumes it. Batch size 10, batch timeout 5 s, `max_retries = 3`. |
+| (none) | `sceno-intel-processing-dlq` | `dead_letter_queue` of the consumer. 14-day retention, set when the queue is created. No consumer. |
+| `INTEL_DLQ_METRICS` | `sceno-intel-processing-dlq`, producer | `metrics()` only. Never `send` or `sendBatch`. |
+
+`MAX_RETRIES = 3` in `queue.ts` is tested against the plan and the example
+config. A message is delivered at most 4 times. Delivery 4 is the last.
+
+## The message
+
+The message is the outbox row's `payload` from #600, sent byte for byte:
+`sceno.intelligence.outbox/v1`, topic `process-batch`, with `messageId`,
+`batchId`, `kind`, `quarantineKey` and `recordCount`.
+
+The consumer accepts a body only if all of these hold. `parseMessage` checks
+them:
+
+- It has exactly those seven keys.
+- The contract and topic are the ones above.
+- `batchId` is 64 lowercase hex characters.
+- `kind` is one of the ingestion kinds and is not `kill-switch`.
+- `messageId` is `process-batch:<batchId>:<kind>`.
+- `quarantineKey` is `batches/<kind>/<batchId>.jsonl`.
+- `recordCount` is a non-negative integer.
+
+No part of the body is ever logged.
+
+## Dispatch: outbox to queue
+
+`dispatchOutbox(db, INTEL_QUEUE, { now, limit })` runs at two points:
+
+- **After each accepted post.** `fetch` passes it to `ctx.waitUntil` when
+  ingest answers 202, with a limit of 10. A failure there is logged and
+  ignored; the outbox keeps the message.
+- **In the daily run.** Up to 20 rounds of 100 messages each.
+
+The order is **send first, record after**:
+
+1. Nothing is sent while the kill switch is engaged
+   (`skipped: 'kill-switch-engaged'`).
+2. Up to `limit` messages (100 at most) are gathered, approved replays
+   first, then undispatched outbox messages oldest first. They go out in one
+   `sendBatch`.
+3. Then, in one D1 batch:
+   - each outbox message gets `dispatched_at` (set once) and `attempts + 1`;
+   - its batch moves `validated -> queued`, only if it is still `validated`;
+   - each replay approval gets `sent_at`.
+
+A crash between steps 2 and 3 sends the same message again on the next run.
+The consumer makes that harmless (see Deduplication). The reverse order
+could record a send that never happened and lose the message.
+
+If `sendBatch` throws, `attempts` of the outbox messages goes up by one and
+nothing else changes. The next run sends them again.
+
+## The consumer
+
+`runQueue` → `consumeBatch` reads the kill switch once per message batch,
+then settles every message exactly once with `ack()` or `retry()`.
+
+### Deduplication
+
+Deduplication is by state, not by remembering message ids. A message names
+one batch (`messageId` is one per batch and kind). What the consumer does
+depends on the batch's state in `batch_lifecycle`:
+
+| State | Action |
+|---|---|
+| `processed` | Ack. A duplicate. |
+| `dead-lettered` | Ack without processing. Only an owner approval brings a batch back, never a stray copy. |
+| `validated` | The message arrived before the dispatcher recorded its send (out of order). The batch is moved to `queued`, then processed. The dispatcher's late record leaves the state alone. |
+| `queued` | Process. On success the batch moves `queued -> processed`. If another delivery moved it first, the message is acked as a duplicate. |
+| `rejected`, or no row | Poison (below). |
+
+Every step is a compare-and-set on `(state, seq)` (`transitionBatch`,
+`deadLetter`), so two deliveries of one message process it at most once.
+Processing itself must be idempotent. In #601 it only reads.
+
+### Processing
+
+The step in #601 is `verifyQuarantined`. The quarantine object must exist,
+and its bytes must still hash (SHA-256) to the batch id. #602 adds the move
+to verified storage after this check, under the same rules.
+
+### Failures
+
+| Case | Settled as | D1 |
+|---|---|---|
+| Object missing (`object-missing`) or bytes changed (`digest-mismatch`) | Ack, at once | `queued -> dead-lettered`, plus a reason row |
+| Transient (R2 error), deliveries 1–3 | `retry`, delay 30 s, 60 s, 120 s | nothing |
+| Transient, delivery 4 | Ack | `queued -> dead-lettered`, `retries-exhausted` |
+| D1 error (read or write) | `retry` with backoff; after delivery 4 the platform moves it to the dead-letter queue | nothing (each write is one transaction) |
+| Poison: not a valid message, unknown batch, or a rejected batch | `retry`, no delay; the platform moves it to the dead-letter queue | nothing |
+| Kill switch engaged or unreadable, deliveries 1–3 | `retry`, delay 43,200 s (12 h, the Queues maximum), before any D1 read | nothing |
+| Kill switch engaged, delivery 4 | Ack | `queued -> dead-lettered`, `kill-switch-engaged`; nothing processed |
+
+**D1 is the record of dead letters.** A dead-lettered batch is a lifecycle
+state with one `batch_dead_letters` row giving the reason. It is acked, so
+it does not sit in the dead-letter queue and expire there after 14 days.
+
+The platform dead-letter queue holds only what could not be recorded:
+
+- poison messages;
+- messages whose every delivery failed to reach D1.
+
+Its depth is therefore an anomaly signal. The daily status reports it.
+
+The kill switch disables the queue consumer (plan `killSwitch.disables`).
+While it is engaged, a message waits up to about 48 hours (4 deliveries, 12
+hours apart) and is then recorded as `kill-switch-engaged`. The owner
+replays it after release. To keep messages in the queue longer, the owner
+can pause delivery of the processing queue in the dashboard. That stays a
+manual owner action.
+
+### Stuck batches
+
+A batch can stay `queued` with no message left: every delivery failed to
+reach D1, or the message was deleted. The daily run dead-letters, as
+`stuck-queued`, any batch queued for longer than `STUCK_QUEUED_SECONDS`:
+
+```
+4 deliveries × 43,200 s + 3,600 s = 176,400 s (about 49 h)
+```
+
+That is longer than any message can live in the processing queue. It
+dead-letters at most 1,000 batches a run, oldest first.
+
+## Owner-approved replay
+
+Replay of a dead letter needs the owner (authority rule R-14,
+human-interactive). After an interactive sign-in, the owner inserts the
+approval in the D1 console, as for keys:
+
+```sql
+INSERT INTO dlq_replays (batch_id, kind, seq, approved_by, approved_at, reason)
+SELECT batch_id, kind, seq, 'owner', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'object restored'
+FROM batch_lifecycle WHERE batch_id = '<batch id>' AND kind = '<kind>' AND state = 'dead-lettered';
+```
+
+The table refuses:
+
+- an approval that is not `approved_by = 'owner'`;
+- an empty reason, or one longer than 200 characters;
+- an approval whose batch is not dead-lettered at exactly that `seq`. An
+  approval cannot be reused for a later dead letter of the same batch;
+- a second approval for the same dead letter, `INSERT OR REPLACE` included;
+- any update but setting `sent_at` once;
+- any delete.
+
+The Worker never writes an approval. The static check fails on
+`INTO dlq_replays`, on `DELETE FROM dlq_replays`, and on any
+`UPDATE dlq_replays SET` other than the `sent_at` one.
+
+The next dispatch, after a post or in the daily run, sends the replay:
+
+1. The batch moves `dead-lettered -> queued`.
+2. The same outbox message is sent again. Deduplication still holds, because
+   the batch is in `queued`.
+3. `sent_at` is set.
+
+If the send fails, the batch stays `queued` at `seq + 1`, and the next run
+sends it. An approval whose batch has moved on is logged as `replay-stale`
+and not sent. That covers a batch processed, or dead-lettered again, since
+the approval.
+
+Messages in the platform dead-letter queue have no consumer. To replay one
+(poison, or D1 unreachable), the owner first fixes the cause. Then, if the
+batch is `queued`, the stuck-batch sweep dead-letters it within about 49 h,
+and it is replayed through an approval as above. If the message is invalid,
+there is nothing to replay; the depth and age in `dlq_status` show it until
+it expires.
+
+## Dead-letter queue status
+
+The daily run (cron `23 3 * * *`) reads `INTEL_DLQ_METRICS.metrics()` and
+writes the single `dlq_status` row:
+
+| Column | Meaning |
+|---|---|
+| `backlog_count`, `backlog_bytes` | Messages and bytes in the dead-letter queue. A negative or non-integer value is stored as 0. |
+| `oldest_message_at`, `oldest_message_age_seconds` | The oldest message, or both NULL when the queue is empty or the timestamp is not a date |
+| `dead_lettered_batches` | Batches in state `dead-lettered` in D1 |
+| `recorded_at` | When the row was written |
+| `alerted_on` | UTC day of the last expiry alert |
+
+The expiry alert:
+
+- **When it fires.** The oldest message is older than 10 days
+  (`expiryWarningDays`), and no alert was sent that UTC day.
+- **What it sends.** One owner alert, `dlq-expiry-warning`, with codes and
+  counts only: `backlogCount` and `oldestMessageAgeDays`.
+- **When it is marked.** `alerted_on` is set only after the send succeeds.
+  A failed or unconfigured alert fails that step, and the next run tries
+  again.
+
+### The metrics-only binding
+
+The plan forbids send calls on `INTEL_DLQ_METRICS`. Four layers enforce it:
+
+1. **Type.** `DlqMetricsBinding` has `metrics()` only, so tsc refuses `send`
+   and `sendBatch` on it.
+2. **Where it is named.** The static check allows `INTEL_DLQ_METRICS` only as
+   `INTEL_DLQ_METRICS: DlqMetricsBinding;` and
+   `readDlqMetrics(env.INTEL_DLQ_METRICS)` in `index.ts`.
+3. **What may touch it.**
+   - `DlqMetricsBinding` is named only in its declaration, the `Env` field
+     and `readDlqMetrics`'s parameter, so no cast to it or from it is
+     possible.
+   - `readDlqMetrics` must be exactly `return binding.metrics();`.
+4. **Where any send appears.** `send` and `sendBatch` may appear only in
+   their four listed places:
+   - the `sendBatch` in `dispatchOutbox` and its `QueueProducer` declaration;
+   - the owner alert's `send` and its declaration.
+
+   Anything else matching `send` in any `src/` file fails, strings included.
+
+`INTEL_QUEUE` is likewise named only in its `Env` field and the two
+`dispatchOutbox(env.INTEL_DB, env.INTEL_QUEUE, {` calls.
+
+**What the check cannot see.** It is lexical, like the #599 check for
+`INTEL_KEYS`. It does not see a name built at run time (`'se' + 'nd'`), but
+such a name has no path to the dead-letter binding, because only
+`readDlqMetrics` receives it. The tests run the check on the real sources
+and on these bypasses:
+
+- a send on the binding;
+- an alias of the binding;
+- a cast;
+- a changed `readDlqMetrics`;
+- a string `'send'`;
+- an approval insert, update or delete.
+
+## Daily run
+
+`runDaily`, cron `23 3 * * *`:
+
+1. Reads the kill switch. While it is engaged, the run stops: no dispatch,
+   no sweep, no `metrics()` call. This follows the plan
+   (`stopsWhenKillSwitchEngaged: true`).
+2. Deletes expired nonces and reconciles (#600).
+3. Dispatches the outbox and approved replays.
+4. Runs the stuck-batch sweep.
+5. Writes `dlq_status` and sends the expiry alert if one is due.
+
+A failed step is logged as `daily-step-failed` and does not stop the later
+steps. The run then throws, so the platform records a failure.
+
+## Limitations
+
+- **The daily check stops while the kill switch is engaged.** So the
+  dead-letter queue is not watched during an engagement. A message that is
+  10 days old at engagement time can expire unreported if the engagement
+  lasts more than four days. Whether the check should keep running is an
+  open owner question. The code follows the plan until it is answered.
+- **The platform's own retries.** A message settled with `retry()` on its
+  last delivery goes to the dead-letter queue. That is the Queues behaviour
+  documented for `max_retries`, and it is not checked against a live queue
+  here.
+- **Live behaviour not exercised.**
+  - The emulation does not reproduce the batching, the visibility timeouts
+    or the delay limits of a real queue.
+  - The 43,200 s maximum delay comes from the Queues documentation and has
+    not been measured.
+  - Nothing has been run against a real queue.
+- **One process step.** Processing here is a read-only check. #602 must keep
+  its additions idempotent, because a batch can be processed again after a
+  crash between processing and the `queued -> processed` write.
+
+## Rollback
+
+1. Roll the Worker back to the #600 version, and remove the queue consumer
+   or pause its delivery. Otherwise every delivery fails on the missing
+   tables and is retried into the dead-letter queue.
+2. Export `batch_dead_letters`, `dlq_replays` and `dlq_status` if their rows
+   are needed.
+3. Run `intelligence-worker/rollback/0003_queue_dlq.down.sql`. It drops the
+   three 0003 tables with their indexes and triggers. The 0001 and 0002
+   tables and rows are kept: a dead-lettered batch stays dead-lettered, and
+   its events stay.
+4. Remove the migration's entry:
+   `DELETE FROM d1_migrations WHERE name = '0003_queue_dlq.sql';`
+
+The test applies every migration and writes a dead letter, an approval and
+a status row. It then runs the down script and compares the whole
+`sqlite_master` to 0001–0002 alone. It then applies 0003 again.
+
+## Tests
+
+```bash
+npm run test:intelligence-worker
+```
+
+```bash
+npx tsc -p tsconfig.intelligence-worker.json
+```
+
+Mutation checks removed or weakened each of these guards in turn, and at
+least one test failed each time:
+
+- the seq guard of `deadLetter`;
+- the kill-switch wait before any D1 read, the fail-closed default when the
+  switch is unreadable, and the dispatcher's kill-switch stop;
+- each `parseMessage` rule: exact keys, kind, `messageId`, `quarantineKey`;
+- the rejected-batch and dead-lettered checks;
+- the last-delivery bound;
+- the retries-exhausted dead letter;
+- the queued-state seq check of a replay;
+- the digest check;
+- the once-a-day alert and the 10-day boundary;
+- the stuck cutoff;
+- the `attempts` bump on a failed send;
+- the `validated -> queued` record;
+- the metric sanitising;
+- the kill-switch dead-letter race;
+- the approval's seq match, `sent_at` once, and the insert-time NULL
+  `sent_at`;
+- the dead letter's event-state match;
+- the owner CHECK.
+
+One mutation survived: removing the seq comparison for a dead-lettered
+approval in `dispatchOutbox`. It is equivalent, because `transitionBatch`
+compares the same seq in its UPDATE and moves nothing on a mismatch.
