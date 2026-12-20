@@ -72,8 +72,8 @@ export function nativeCellsFromTake(manifest: FrozenNativeManifest): NativeCells
     worldId: manifest.composition.id,
     worldRevision: manifest.source.sceneRevision,
     frame: 'metres/Y-up/right-handed',
-    assets: [...assets.values()],
+    assets: Array.from(assets.values()),
     objects: details.map(detail => detail.object),
-    cells: [...cells.values()],
+    cells: Array.from(cells.values()),
   });
 }

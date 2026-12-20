@@ -43,7 +43,7 @@ export async function buildFrozenNativeTake(source: NativeTakeSource, raw: unkno
   const used = new Set(composition.instances.flatMap(instance => Object.values(instance.materialOverrides)));
   const palette = ordered(materials.filter(material => used.has(material.id)));
   const known = new Set(palette.map(material => material.id));
-  if ([...used].some(id => id !== null && !known.has(id))) throw new Error('The frozen composition has an unresolved material override');
+  if (Array.from(used).some(id => id !== null && !known.has(id))) throw new Error('The frozen composition has an unresolved material override');
   const manifest = {
     contract: NATIVE_TAKE_CONTRACT,
     scope: 'native-composition' as const,
@@ -77,7 +77,7 @@ export async function compileFrozenNativeTake(
   if (sealed.digest !== expectedDigest || await nativeDigest(encode(manifest)) !== expectedDigest) {
     throw new Error('Native take manifest does not match its frozen digest or evaluator');
   }
-  for (const [hash, expected] of sealed.files) {
+  for (const [hash, expected] of Array.from(sealed.files)) {
     const stored = await read(hash);
     if (!stored || stored.byteLength !== expected.byteLength || await nativeDigest(stored) !== hash) {
       throw new Error(`Frozen input is missing or corrupt: ${hash}`);
