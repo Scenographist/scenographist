@@ -27,8 +27,9 @@
 // What remains: repository-relative test file paths, test titles (from the
 // source at the tested commit), outcomes, integer durations and counts.
 //
-// The schema here is provisional: SCENO-INT-03 (#583) owns the closed schemas.
-// validateTestEvents() is the closed check until that lands.
+// The closed schema is schemas/intelligence/test-events.v1.schema.json
+// (#583); validateTestEvents() runs its shared validator, then this module's
+// consistency checks.
 //
 // Usage:
 //   node scripts/intelligence/test-events.mjs <vitest-report.json> <out.json>
@@ -38,10 +39,12 @@
 // Exit: 0 written and consistent; 1 written with problems (check.ok false);
 // 2 nothing written (unreadable report, bad arguments, no tested commit).
 // Test failures are content, not problems: they do not change the exit code.
-import { createHash } from 'node:crypto';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { assertionId, validate } from './schemas.mjs';
+
+export { assertionId };
 
 export const SCHEMA = 'sceno.intelligence.test-events/v1';
 export const SUITES = ['worker', 'client'];
@@ -77,15 +80,6 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 const isInt = (v) => Number.isSafeInteger(v) && v >= 0;
 const millis = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1e10 ? Math.round(v) : null);
 
-/**
- * "a_" + 32 hex of SHA-256 over suite, file and title path, NUL-separated.
- * Vitest allows two tests with the same title path in one file; the second and
- * later ones add their occurrence number, so the first keeps the plain ID.
- */
-export function assertionId(suite, file, titlePath, occurrence = 1) {
-  const parts = [suite, file, ...titlePath, ...(occurrence > 1 ? [`#${occurrence}`] : [])];
-  return `a_${createHash('sha256').update(parts.join('\0')).digest('hex').slice(0, 32)}`;
-}
 
 /** The repository-relative path of a reported file, or null when it is outside root or not a test file path. */
 export function safeFile(name, root) {
@@ -244,8 +238,18 @@ function closedKeys(obj, keys, optional = []) {
   return keys.every((key) => k.includes(key)) && k.every((key) => keys.includes(key) || optional.includes(key));
 }
 
-/** Reasons a test-events document is not a closed, internally consistent test-events/v1 document. Empty when valid. */
+/**
+ * Reasons a document is not a valid test-events/v1. Empty when valid.
+ * The shared closed schema and validator (scripts/intelligence/schemas.mjs,
+ * #583) run first, as "CODE at /path"; this module's own consistency checks
+ * (counts, check.ok, identities) run after them.
+ */
 export function validateTestEvents(doc) {
+  const shared = validate('test-events', doc).map((e) => `${e.code} at ${e.path || '/'}`);
+  return [...shared, ...validateTestEventsLocal(doc)];
+}
+
+function validateTestEventsLocal(doc) {
   const errors = [];
   const err = (m) => errors.push(m);
   if (!closedKeys(doc, ['schema', 'repository', 'testedSha', 'suite', 'run', 'counts', 'files', 'events', 'check'])) return ['top-level fields are not exactly the test-events/v1 fields'];

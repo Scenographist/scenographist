@@ -8,10 +8,12 @@ It is evidence for the intelligence programme. It does not replace or change any
 production CI job: nothing here runs `vitest`, changes its configuration or
 reads a job's result.
 
-The schema below is provisional. SCENO-INT-03 (#583, Session 01) owns the closed
-schemas. When #583 lands, the document is checked against its schema, and this
-page links there instead of repeating it. Until then, `validateTestEvents()` in
-the module is the closed check.
+The closed schema is `schemas/intelligence/test-events.v1.schema.json` (SCENO-INT-03,
+#583). `validateTestEvents()` runs the shared validator (`validate('test-events', doc)` in
+`scripts/intelligence/schemas.mjs`) first, reporting its errors as
+`CODE at /json/pointer`, then this module's own consistency checks. A writer
+refuses to write a document either one rejects.
+`assertionId()` is the shared one from `schemas.mjs`.
 
 ## Use
 
@@ -146,7 +148,6 @@ Negative cases:
 
 ## Limitations
 
-- The schema is provisional until #583.
 - IDs follow names: a rename looks like one test removed and another added.
 - Tests with duplicate titles depend on source order.
 - Known ID collision, pinned for `test-events/v2` with #583: a test whose last
