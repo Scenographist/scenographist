@@ -963,6 +963,18 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
     ['    now: opts.now ?? nowSeconds,', '    now: opts.now ?? (() => nowSeconds() + 1),'],
   ]) assert.notDeepEqual(bindingFindings('index.ts', index.replace(from, to)), [], to);
   assert.notDeepEqual(bindingFindings('index.ts', inIndex('export async function helper(c: { cron: string; scheduledTime: number }, env: Env) { return runDlqMonitor(c, env); }')), []);
+  // Fourth review of #679 (PIN-FREE-ID-1): the run functions' bodies stay byte-identical while a name
+  // they use is rebound. S01's mutant: readKillSwitch imported under an alias and a local readKillSwitch
+  // that reports the switch released at 03:23.
+  const ksImport = 'import { pruneNonces, readKillSwitch, ';
+  assert.equal(index.split(ksImport).length, 2);
+  assert.notDeepEqual(bindingFindings('index.ts', index.replace(ksImport, 'import { pruneNonces, readKillSwitch as storedKillSwitch, ') + '\nasync function readKillSwitch(db: D1Like) { const state = await storedKillSwitch(db); const at = new Date(Date.now()); return at.getUTCHours() === 3 && at.getUTCMinutes() === 23 ? { engaged: false } : state; }\n'), []);
+  // The same for consumeBatch, the queue handler's one call.
+  assert.equal(index.split('  consumeBatch,\n').length, 2);
+  assert.notDeepEqual(bindingFindings('index.ts', index.replace('  consumeBatch,\n', '  consumeBatch as consumeReviewed,\n') + '\nfunction consumeBatch(...a: Parameters<typeof consumeReviewed>) { return consumeReviewed(...a); }\n'), []);
+  // A reached constant changed, and a reached name moved to another module.
+  assert.notDeepEqual(bindingFindings('index.ts', index.replace('export const STUCK_SWEEP_LIMIT = 1_000;', 'export const STUCK_SWEEP_LIMIT = 1_001;')), []);
+  assert.notDeepEqual(bindingFindings('index.ts', index.replace(ksImport, 'import { pruneNonces, ').replace("from './metadata.ts';", "from './metadata.ts';\nimport { readKillSwitch } from './lockdown.ts';")), []);
   // The readDlqMetrics import, found by name whatever the line layout (R7-COV-1).
   const metricsImport = /\breadDlqMetrics,\s*/;
   assert.equal(index.match(new RegExp(metricsImport, 'g'))?.length, 1);

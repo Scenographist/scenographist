@@ -550,9 +550,25 @@ steps. The run then throws, so the platform records a failure.
   each of the three functions, as printed without comments with whitespace
   collapsed, like `lockdown.ts`. The behaviour tests run at fixed times, so a
   statement that acts only at the real cron hour (before the kill-switch
-  read, or in the exempt check) would pass them; the digest refuses any
-  change (third review of #679, B1-BODY-PRE-KILLSWITCH). A change to these
-  functions needs a new digest, which a reviewer sees in the diff.
+  read, or in the exempt check) would pass them; the digest refuses a
+  change to their text (third review of #679, B1-BODY-PRE-KILLSWITCH). A
+  change to these functions needs a new digest, which a reviewer sees in
+  the diff.
+- **And what they reach.** The digest covers only the functions' own text,
+  so a name they use could still be rebound: S01's mutant imported
+  `readKillSwitch` under an alias and declared a local `readKillSwitch`
+  that reports the switch released at 03:23, with every body unchanged.
+  `entryClosure` follows every name the three functions use, through the
+  top-level declarations they reach. Each name must be an inner
+  declaration, a global, a type, an unaliased import or a top-level
+  declaration. `ENTRY_CLOSURE` pins the imports (name and module) and the
+  SHA-256 of each top-level declaration reached, the same way. Aliased
+  imports and merged or multi-name declarations in the closure are
+  refused. A changed constant (`STUCK_SWEEP_LIMIT`), a name moved to
+  another module, or a shadowing local all fail (fourth review of #679,
+  PIN-FREE-ID-1). This pins `index.ts` only. The imported functions are
+  pinned by module name, and their behaviour is covered by their own tests
+  and by the existing binding rules for each module, not by this digest.
 - Tests:
   - `queue.test.ts` runs it with the switch engaged and released, with a
     stuck queued batch, an undispatched outbox row, an expired nonce and an

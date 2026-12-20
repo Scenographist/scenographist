@@ -695,6 +695,126 @@ export const ENTRY_BODY_SHA256: Record<string, string> = {
   runQueue: 'f35cdc1328111dff3eb1d73e3d25240f923a9763c9d626629db64307f8444f94',
 };
 
+/**
+ * What the run functions' names resolve to, followed through every top-level declaration they reach
+ * (fourth review of #679, PIN-FREE-ID-1). The digests above pin their text, but `readKillSwitch` in
+ * runDaily could name a local function that wraps the real import, imported under another name. So
+ * each identifier the closure uses must resolve, by the type checker, to one of:
+ *  - a declaration inside the function itself (covered by its digest);
+ *  - a global (no declaration in the file; a top-level `const Math` would be a declaration);
+ *  - a type (an interface, a type alias or a type-only import: no run-time effect);
+ *  - an import of that exact name, not renamed, from the listed module;
+ *  - a top-level declaration of index.ts, pinned by SHA-256 like the bodies, and followed in turn.
+ * A name with more than one declaration (an overload, a merged namespace) is refused.
+ */
+export interface EntryClosure {
+  imports: Record<string, string>;
+  declarations: Record<string, string>;
+  problems: string[];
+}
+
+export function entryClosure(src: string): EntryClosure {
+  const host = ts.createCompilerHost({ noLib: true, noResolve: true });
+  const file = ts.createSourceFile('/index.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  host.getSourceFile = (f) => (f === '/index.ts' ? file : undefined);
+  const checker = ts.createProgram(['/index.ts'], { noLib: true, noResolve: true, types: [] }, host).getTypeChecker();
+  const flat = (t: string) => t.replace(/\s+/g, ' ');
+  const out: EntryClosure = { imports: {}, declarations: {}, problems: [] };
+  const topOf = (node: ts.Node): ts.Statement | null => {
+    let n: ts.Node = node;
+    while (n.parent && n.parent !== file) n = n.parent;
+    return n.parent === file ? (n as ts.Statement) : null;
+  };
+  const declaredName = (st: ts.Statement): string | null => {
+    if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name) return st.name.text;
+    if (ts.isVariableStatement(st) && st.declarationList.declarations.length === 1 && ts.isIdentifier(st.declarationList.declarations[0].name)) return st.declarationList.declarations[0].name.text;
+    return null;
+  };
+  const queue: ts.Statement[] = [];
+  const seen = new Set<ts.Statement>();
+  const follow = (st: ts.Statement) => {
+    if (seen.has(st)) return;
+    seen.add(st);
+    queue.push(st);
+  };
+  for (const fn of Object.keys(ENTRY_BODY_SHA256)) {
+    const decl = file.statements.find((st) => ts.isFunctionDeclaration(st) && st.name?.text === fn);
+    if (decl) follow(decl);
+    else out.problems.push(`${fn} not declared`);
+  }
+  while (queue.length) {
+    const root = queue.shift()!;
+    const rootName = declaredName(root);
+    if (rootName === null) {
+      out.problems.push(`an unnamed or multi-name top-level declaration is reached: \`${flat(root.getText(file)).slice(0, 80)}\``);
+      continue;
+    }
+    if (!Object.hasOwn(ENTRY_BODY_SHA256, rootName)) out.declarations[rootName] = createHash('sha256').update(flat(root.getText(file))).digest('hex');
+    const visit = (node: ts.Node): void => {
+      if (ts.isIdentifier(node) && !isMemberName(node)) {
+        const symbol = checker.getSymbolAtLocation(node);
+        const decls = symbol?.declarations ?? [];
+        if (decls.length > 1) out.problems.push(`${node.text} has more than one declaration`);
+        const d = decls[0];
+        if (d && !(d.pos >= root.pos && d.end <= root.end)) {
+          if (ts.isInterfaceDeclaration(d) || ts.isTypeAliasDeclaration(d) || ts.isTypeParameterDeclaration(d)) {
+            // A type: no run-time effect.
+          } else if (ts.isImportSpecifier(d)) {
+            const from = d.parent.parent.parent.moduleSpecifier;
+            if (d.isTypeOnly || d.parent.parent.isTypeOnly) {
+              // A type-only import.
+            } else if (d.propertyName) out.problems.push(`${node.text} is imported under another name`);
+            else out.imports[node.text] = ts.isStringLiteral(from) ? from.text : '?';
+          } else if (ts.isImportClause(d) || ts.isNamespaceImport(d)) {
+            const imp = ts.isImportClause(d) ? d.parent : d.parent.parent;
+            out.imports[node.text] = `${ts.isImportClause(d) ? 'default' : '*'} ${ts.isStringLiteral(imp.moduleSpecifier) ? imp.moduleSpecifier.text : '?'}`;
+          } else {
+            const st = topOf(d);
+            if (!st) out.problems.push(`${node.text} resolves outside the file's statements`);
+            else follow(st);
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(root);
+  }
+  return out;
+}
+
+/** The reviewed closure of the run functions (entryClosure). Update only with a review. */
+export const ENTRY_CLOSURE: Omit<EntryClosure, 'problems'> = {
+  imports: {
+    DISPATCH_LIMIT: './queue.ts',
+    checkIngestionConfig: './verify.ts',
+    claimDlqAlert: './queue.ts',
+    consumeBatch: './queue.ts',
+    dispatchOutbox: './queue.ts',
+    matrix: 'default ../../docs/intelligence/authority-matrix.json',
+    pruneNonces: './stores.ts',
+    readDlqMetrics: './queue.ts',
+    readKillSwitch: './stores.ts',
+    reconcile: './metadata.ts',
+    recordDlqStatus: './queue.ts',
+    releaseDlqAlert: './queue.ts',
+    sweepStuckQueued: './queue.ts',
+    verifyQuarantined: './queue.ts',
+  },
+  declarations: {
+    DAILY_CRON: 'd2307a36700a551ff9b90990ae314f024177abc29bd98f4b5a2b9447dbe4bc06',
+    DAILY_DISPATCH_ROUNDS: '6694c9909bd46277834b0a2ff30639c4750cef892b390427e74ea323b78b3d33',
+    DLQ_MONITOR_CRON: 'bcd55c47660034de168d7ed2f911cd025087dce3fad0fed7dfac62d7e440cfed',
+    RECONCILE_GRACE_SECONDS: 'bd6c01969ccdafc38a5fdb7da65632828d1adf283cb94b629f02ad9c53ae39b0',
+    RECONCILE_MAX_OBJECTS: '09a8f2507a860cef089468d2abf5e381cab1961c878e2614f4248ef65c769dac',
+    RECONCILE_MAX_ROWS: '47a06fc931e12b05f14110036977c9bec568aa71827b6ca9ba7bc17178efdf08',
+    STUCK_SWEEP_LIMIT: '1a1e1ead96a6cdd2d5af5f255e9cd09ce2421c8f5da5a78e5119181459adca6e',
+    alertOwner: '6b284b26445221ba6982180a66ccc563a6493009f82fbc55d205635d3f56df76',
+    config: 'e7216fb6bf40cee401c06c8909e9bda97b75d0baaa5b82a163b6be4283070f1d',
+    consoleLog: '72864194a22a58005141ee49ee72ed851385232be52d675872b07f9b3e0a6d98',
+    nowSeconds: '28c0a064595e27ee19c134b8888bc33d170c0764d05dfc61f13ae9f350b73543',
+  },
+};
+
 function entryCallFindings(name: string, file: ts.SourceFile, entry: ts.ObjectLiteralExpression): string[] {
   const out: string[] = [];
   const flat = (t: string) => t.replace(/\s+/g, ' ');
@@ -730,6 +850,11 @@ function entryCallFindings(name: string, file: ts.SourceFile, entry: ts.ObjectLi
     const digest = decls.length === 1 ? createHash('sha256').update(flat(decls[0].getText(file))).digest('hex') : '';
     if (digest !== ENTRY_BODY_SHA256[fn]) out.push(`${name}: ${fn} differs from the reviewed one (update ENTRY_BODY_SHA256 only with a review)`);
   }
+  const closure = entryClosure(file.text);
+  for (const p of closure.problems) out.push(`${name}: the run functions' closure: ${p}`);
+  const sorted = (o: Record<string, string>) => JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]]));
+  if (sorted(closure.imports) !== sorted(ENTRY_CLOSURE.imports) || sorted(closure.declarations) !== sorted(ENTRY_CLOSURE.declarations))
+    out.push(`${name}: what the run functions reach differs from the reviewed closure (update ENTRY_CLOSURE only with a review)`);
   return out;
 }
 
