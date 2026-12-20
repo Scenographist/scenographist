@@ -1,5 +1,7 @@
 # Saved native CAD parts and STEP handoff
 
+In Studio, open Parametric CAD in the scene Inspector to enter an explicitly dimensioned part. Preview before applying it. Select a CAD part to edit its recipe or restore an earlier revision. Restoring a later recipe redoes the geometry change.
+
 The owner-scoped `/api/scenes/:id/cad-parts/preview` and `/native-preview` routes evaluate explicit dimensions without editing the scene or running a provider. Use their returned recipe for `POST /api/scenes/:id/cad-parts/apply`. The request carries an operation ID and current scene revision, with an object ID for an edit. Repeat the same request after an interrupted response to retrieve its receipt. If the scene revision changed before an operation committed, reload and preview the edit against the new revision.
 
 The scene stores the recipe, evaluated cubic metres, stable feature identities and independent recipe and display-mesh SHA-256 digests. V1 saved cuts require explicit IDs. Edit the recipe to change geometry. Scene pose remains separately editable. The authored dimensions and evaluated solids require review, and the Studio mesh serves as a visual representation.

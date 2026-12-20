@@ -3,7 +3,7 @@ import { evaluatePlanarCad } from '../../shared/native-cad/planar';
 import { evaluateAnalyticCad } from '../../shared/native-cad/analytic';
 import { CAD_KIND, type CadApplyInput, type CadApplyReceipt, type SavedCadParams } from '../../shared/native-cad/saved';
 import { canonicalJson, sha256Hex } from '../../shared/export/take-publication';
-import type { Scene, SceneObjectInput, SceneOp } from '../../shared/scene';
+import { blockoutSettings, type Scene, type SceneObjectInput, type SceneOp } from '../../shared/scene';
 import type { Env } from '../env';
 import { ApiError } from '../lib/errors';
 import { writeLayoutGlb } from './export/glb';
@@ -51,6 +51,17 @@ async function evaluate(scene: Scene, raw: SavedCadParams['recipe']) {
   };
 }
 
+const meshPrefix = (userId: string, projectId: string) => `users/${userId}/projects/${projectId}/cad/`;
+
+export async function deleteProjectCadMeshes(env: Env, userId: string, projectId: string) {
+  let cursor: string | undefined;
+  do {
+    const page = await env.BUCKET.list({ prefix: meshPrefix(userId, projectId), cursor });
+    if (page.objects.length) await env.BUCKET.delete(page.objects.map(object => object.key));
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+}
+
 export async function prepareCadApply(env: Env, scene: Scene, userId: string, input: CadApplyInput) {
   const requestDigest = await sha256Hex(canonicalJson(input));
   const existing = await env.DB.prepare(
@@ -61,6 +72,7 @@ export async function prepareCadApply(env: Env, scene: Scene, userId: string, in
     return { replay: JSON.parse(existing.receipt) as CadApplyReceipt } as const;
   }
   if (scene.revision !== input.baseRevision) throw new ApiError(409, 'Scene revision changed; reload and retry');
+  if (blockoutSettings(scene).structureLocked) throw new ApiError(409, 'Scene structure is locked');
   const objectId = input.objectId ?? `cad-${input.operationId}`;
   const before = scene.objects.find(object => object.id === objectId);
   if (input.objectId && !before) throw new ApiError(404, 'Saved CAD object not found');
@@ -84,7 +96,7 @@ export async function prepareCadApply(env: Env, scene: Scene, userId: string, in
   }
   const recipeSha256 = await sha256Hex(canonicalJson(artifact.recipe));
   const meshSha256 = await sha256Hex(artifact.bytes);
-  const asset = `users/${userId}/projects/${scene.projectId}/cad/${meshSha256}.glb`;
+  const asset = `${meshPrefix(userId, scene.projectId)}${meshSha256}.glb`;
   const written = await env.BUCKET.put(asset, Uint8Array.from(artifact.bytes), {
     onlyIf: { etagDoesNotMatch: '*' },
     httpMetadata: { contentType: 'model/gltf-binary' },

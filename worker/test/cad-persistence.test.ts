@@ -132,3 +132,17 @@ it('binds the STEP archive to an owned frozen take and deduplicates a repeated d
   const replay = await requestAs(owner, download);
   expect(new Uint8Array(await replay.arrayBuffer())).toEqual(bytes);
 });
+
+it('keeps project CAD meshes for history and clears them on owner project deletion', async () => {
+  const owner = await registerUser('cad-delete@example.test');
+  const scene = await createScene(owner);
+  const response = await requestAs(owner, `/api/scenes/${scene.id}/cad-parts/apply`, json('POST', {
+    operationId: 'panel', baseRevision: scene.revision, spec: proposeCadPart('panel width 2m depth 20mm height 1m'),
+  }));
+  expect(response.status).toBe(200);
+  const key = (await getScene(owner, scene.id)).objects[0].asset!;
+  expect(await env.BUCKET.head(key)).not.toBeNull();
+  const removed = await requestAs(owner, `/api/projects/${scene.projectId}`, { method: 'DELETE' });
+  expect(removed.status).toBe(204);
+  expect(await env.BUCKET.head(key)).toBeNull();
+});
