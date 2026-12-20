@@ -169,8 +169,8 @@ function assignmentTarget(e: ts.Node): boolean {
     if (ts.isPrefixUnaryExpression(up) || ts.isPostfixUnaryExpression(up)) return up.operator === ts.SyntaxKind.PlusPlusToken || up.operator === ts.SyntaxKind.MinusMinusToken;
     if (ts.isForOfStatement(up) || ts.isForInStatement(up)) return up.initializer === e;
     // Inside an array literal, a spread or an object literal's property value: a target if the literal is one.
-    if (ts.isArrayLiteralExpression(up) || ts.isSpreadElement(up) || ts.isSpreadAssignment(up) || ts.isShorthandPropertyAssignment(up) || (ts.isPropertyAssignment(up) && up.initializer === e)) {
-      e = ts.isPropertyAssignment(up) || ts.isShorthandPropertyAssignment(up) || ts.isSpreadAssignment(up) ? up.parent : up;
+    if (ts.isArrayLiteralExpression(up) || ts.isSpreadElement(up) || ts.isSpreadAssignment(up) || (ts.isPropertyAssignment(up) && up.initializer === e)) {
+      e = ts.isPropertyAssignment(up) || ts.isSpreadAssignment(up) ? up.parent : up;
       continue;
     }
     return false;
@@ -238,7 +238,9 @@ function callerFindings(name: string, src: string): string[] {
       if (name !== HOMES[node.text] || parent!.parent !== file) out.push(`${name}: ${node.text} may only be declared at the top level of ${HOMES[node.text]}`);
     } else if (ts.isIdentifier(node) && Object.hasOwn(ENV_PARAMS, node.text) && fnDecl) {
       // A top-level function of index.ts whose listed parameter is written `env: Env`.
-      const pinned = name === 'index.ts' && parent!.parent === file && (parent as ts.SignatureDeclarationBase).parameters?.[ENV_PARAMS[node.text]]?.getText(file) === 'env: Env';
+      // No `this` parameter: it is erased at run time, so it would shift the pinned position by one (R10-THISPARAM-1).
+      const noThis = !(parent as ts.FunctionDeclaration).parameters.some((p) => ts.isIdentifier(p.name) && p.name.text === 'this');
+      const pinned = name === 'index.ts' && parent!.parent === file && noThis && (parent as ts.SignatureDeclarationBase).parameters?.[ENV_PARAMS[node.text]]?.getText(file) === 'env: Env';
       if (!pinned) out.push(`${name}: ${node.text} may only be declared in index.ts, as a function taking \`env: Env\``);
     }
     ts.forEachChild(node, visit);

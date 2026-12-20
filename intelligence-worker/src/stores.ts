@@ -61,10 +61,27 @@ export class ReadOnlyViolation extends Error {
 const readOnlyViews = new WeakMap<object, D1Like>();
 
 /**
+ * A read-only statement: first and all, and bind returning another such
+ * statement. The runtime statement stays in this closure. workerd's
+ * D1PreparedStatement has public, writable `statement` and `dbSession`
+ * fields, so handing it out would let its holder change the SQL or reach the
+ * session's ungated exec and batch (tenth review of #674, R10-STMT-1).
+ */
+function readOnlyStatement(stmt: D1Statement): D1Statement {
+  return Object.freeze({
+    bind: (...params: unknown[]) => readOnlyStatement(stmt.bind(...params)),
+    first: <T = Record<string, unknown>>() => stmt.first<T>(),
+    all: <T = Record<string, unknown>>() => stmt.all<T>(),
+    run: (): Promise<D1Result> => Promise.reject(new ReadOnlyViolation()),
+  });
+}
+
+/**
  * The key database, read-only by construction. A D1 binding cannot be made
  * read-only (#598), so every statement through INTEL_KEYS goes through here:
  * one statement, starting with SELECT, no ";" and no comment that could hide
- * a second statement. One view per binding, so callers can key a cache on the
+ * a second statement, and the statement it returns is a read-only wrapper,
+ * never the runtime one. One view per binding, so callers can key a cache on the
  * view and never hold the raw binding. The static test in
  * test/ingest.test.ts checks that INTEL_KEYS is named nowhere else.
  */
@@ -75,7 +92,7 @@ export function readOnlyD1(binding: KeysBinding | D1Like): D1Like {
     view = Object.freeze({
       prepare(sql: string) {
         if (typeof sql !== 'string' || !/^\s*SELECT\s/i.test(sql) || /;|--|\/\*/.test(sql)) throw new ReadOnlyViolation();
-        return db.prepare(sql);
+        return readOnlyStatement(db.prepare(sql));
       },
     });
     readOnlyViews.set(db, view);

@@ -820,6 +820,10 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
     'function q4(env: Env) { delete env.INTEL_ALERT_TO; }',
     'function q5(env: Env) { return (env.INTEL_DB as unknown as () => unknown)(); }',
     'function q5b(env: Env) { return (env.INTEL_DB as unknown as () => unknown)?.(); }',
+    // Tenth review of #674: each unwrap on its own (R10-COV-1).
+    'function q5c(env: Env) { return (env.INTEL_DB as unknown as () => unknown)!(); }',
+    'function q5d(env: Env) { return ((env.INTEL_DB as unknown as () => unknown) satisfies unknown)(); }',
+    'function q5e(env: Env) { return (<() => unknown>(<unknown>env.INTEL_DB))(); }',
     'function q6(env: Env) { return new (env.INTEL_DB as unknown as new () => object)(); }',
     'function q7(env: Env) { return (env.INTEL_DB as unknown as (s: TemplateStringsArray) => unknown)`x`; }',
     'function q8(env: Env, f: D1Batchable) { [env.INTEL_DB] = [f]; }',
@@ -830,7 +834,11 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
     'function q8f(env: Env, f: D1Batchable) { ({ ...(env.INTEL_DB as unknown as object) } = { a: f }); }',
   ]) assert.notDeepEqual(bindingFindings('index.ts', inIndex(code)), [], code);
   // Reads the rule accepts: in an object, an array, a spread, and a member call on the binding.
-  assert.deepEqual(bindingFindings('index.ts', inIndex('function q9(env: Env) { let d: unknown; d = env.INTEL_DB; const o = { db: env.INTEL_DB, list: [env.INTEL_DB], ...{ to: env.INTEL_ALERT_TO } }; return [d, o, env.INTEL_DB.prepare]; }')), []);
+  assert.deepEqual(bindingFindings('index.ts', inIndex('function q9(env: Env) { let d: unknown; d = env.INTEL_DB; let a: unknown; ({ a = env.INTEL_DB } = {} as { a?: unknown }); const o = { db: env.INTEL_DB, list: [env.INTEL_DB], ...{ to: env.INTEL_ALERT_TO } }; return [d, a, o, env.INTEL_DB.prepare]; }')), []);
+  // An erased `this` parameter in front of the pinned env (R10-THISPARAM-1).
+  const runQueueDecl = 'export async function runQueue(batch: MessageBatchLike, env: Env,';
+  assert.equal(index.split(runQueueDecl).length, 2);
+  assert.notDeepEqual(bindingFindings('index.ts', index.replace(runQueueDecl, 'export async function runQueue(this: void, env: Env, batch: MessageBatchLike,')), []);
   // A directive in any letter case (R9-TSDIR-1), and declare forms that are not a unique symbol brand (R9-BRAND-COV-1).
   for (const d of ['@TS-NOCHECK', '@ts-NoCheck']) assert.notDeepEqual(bindingFindings('queue.ts', inQueue(`// ${d}\nconst q10 = 1;`)), [], d);
   for (const code of ['declare const x7: readonly string[];', 'declare const x8: keyof DlqMetrics;']) assert.notDeepEqual(bindingFindings('queue.ts', inQueue(code)), [], code);

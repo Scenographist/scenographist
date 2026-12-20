@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { encodePublicKey, signIngestionRequest } from '../../scripts/intelligence/authority.mjs';
 import worker, { alertOwner, type Env } from '../src/index.ts';
 import { handleIngest, safePointer } from '../src/ingest.ts';
-import { readOnlyD1, ReadOnlyViolation, REGISTRY_SQL } from '../src/stores.ts';
+import { readOnlyD1, ReadOnlyViolation, REGISTRY_SQL, type D1Like } from '../src/stores.ts';
 import { bindingFindings, withoutComments } from './binding-check.ts';
 import { emulatedDatabases, emulatedQueue, emulatedR2, read } from './emulation.ts';
 import { asDlqBinding, asKeysBinding, body, count, golden, KILL_SWITCH, ORIGIN, OTHER_EVENTS, rig, TEST_EVENTS, type Rig } from './rig.ts';
@@ -494,6 +494,58 @@ test('INTEL_KEYS is read-only: readOnlyD1 refuses every statement but one SELECT
     'DROP TABLE ingestion_public_keys', 'SELECT 1; DROP TABLE ingestion_public_keys', 'SELECT 1 -- x', 'SELECT /* x */ 1', 'WITH x AS (SELECT 1) SELECT * FROM x',
     'PRAGMA writable_schema = 1', ' select\tkey_id FROM t; ', 'REPLACE INTO ingestion_public_keys VALUES (1)',
   ]) assert.throws(() => ro.prepare(sql), ReadOnlyViolation, sql);
+});
+
+test('INTEL_KEYS is read-only: the statement readOnlyD1 returns hides the runtime one (R10-STMT-1)', async () => {
+  // Shaped like workerd's D1PreparedStatement: run() executes this.statement on this.dbSession, both public and writable.
+  const writes: string[] = [];
+  class Session {
+    exec(sql: string) {
+      writes.push(`exec ${sql}`);
+      return Promise.resolve({});
+    }
+  }
+  class Statement {
+    statement: string;
+    dbSession = new Session();
+    params: unknown[] = [];
+    constructor(sql: string) {
+      this.statement = sql;
+    }
+    bind(...params: unknown[]) {
+      const next = new Statement(this.statement);
+      next.params = params;
+      return next;
+    }
+    first() {
+      return Promise.resolve({ sql: this.statement, params: this.params });
+    }
+    all() {
+      return Promise.resolve({ results: [{ sql: this.statement, params: this.params }] });
+    }
+    run() {
+      writes.push(`run ${this.statement}`);
+      return Promise.resolve({});
+    }
+  }
+  const raw = { prepare: (sql: string) => new Statement(sql) };
+  const stmt = readOnlyD1(raw as unknown as D1Like).prepare(REGISTRY_SQL);
+  const bound = stmt.bind('k1');
+  for (const s of [stmt, bound]) {
+    assert.ok(Object.isFrozen(s));
+    assert.deepEqual(Object.keys(s).sort(), ['all', 'bind', 'first', 'run']);
+    const loose = s as unknown as Record<string, unknown>;
+    assert.equal(loose.statement, undefined);
+    assert.equal(loose.dbSession, undefined);
+    assert.throws(() => {
+      loose.statement = 'DELETE FROM ingestion_public_keys';
+    }, TypeError);
+    await assert.rejects(s.run(), ReadOnlyViolation);
+  }
+  // Reads still reach the database, with the checked SQL and the bound parameters.
+  assert.deepEqual(await stmt.all(), { results: [{ sql: REGISTRY_SQL, params: [] }] });
+  assert.deepEqual(await bound.first(), { sql: REGISTRY_SQL, params: ['k1'] });
+  assert.deepEqual(writes, []);
 });
 
 /** Every file under src/, recursively, whatever its extension: bindingFindings refuses any that is not .ts. */

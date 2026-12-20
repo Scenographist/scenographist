@@ -352,7 +352,9 @@ only protection. Five layers:
    constructed or used as a template tag as a whole, so no method can be
    installed on `env` and called with `env` as its `this`. The `Env`
    interface is declared once, with exactly the reviewed members, so a new
-   member is a new binding to review (ninth review, R9-ENVTHIS-1). The functions that receive a binding, `readOnlyD1`
+   member is a new binding to review (ninth review, R9-ENVTHIS-1). A listed
+   caller may not take a `this` parameter, which is erased at run time and
+   would shift the pinned position (tenth review, R10-THISPARAM-1). The functions that receive a binding, `readOnlyD1`
    (`stores.ts`), `readDlqMetrics` and `dispatchOutbox` (`queue.ts`), are
    declared only at the top level of their home file and imported only from
    it under their own name, so a local function cannot shadow them (fourth
@@ -445,7 +447,7 @@ steps. The run then throws, so the platform records a failure.
   method the two share through their prototype, and so reach the
   dead-letter binding without naming it (fifth review, R5-PROTO-1, not
   checked in workerd). The prototype bans above are a backstop, not a
-  proof: nine review rounds each found a nearby gap. The structural fix is to give the Worker no send-capable binding
+  proof: ten review rounds each found a nearby gap. The structural fix is to give the Worker no send-capable binding
   on the dead-letter queue, and read its backlog another way (the queue
   metrics API, or a separate metrics-only Worker). That changes the plan's
   "no API token, no new secret", so it is an owner decision.
@@ -491,7 +493,7 @@ npm run test:intelligence-worker
 npx tsc -p tsconfig.intelligence-worker.json
 ```
 
-Mutation checks removed or weakened 131 guards one at a time, and at least
+Mutation checks removed or weakened 140 guards one at a time, and at least
 one test failed each time:
 
 - **The consumer:**
@@ -534,7 +536,8 @@ one test failed each time:
     `Object`, `this`, decorator and `producer` rules, function-expression
     shadowing and the `dispatchOutbox` count, the call-only rule for listed
     names, the `declare`, `@ts-` directive and global-object bans, the
-    read-only `env.NAME` rule and the `Env` interface pin;
+    read-only `env.NAME` rule and the `Env` interface pin, the `this`
+    parameter ban, and the read-only statement wrapper of `readOnlyD1`;
   - the decoded-literal scan;
   - the stuck sweep's seq guard;
   - the approvals-name rule;
