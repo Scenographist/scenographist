@@ -41,6 +41,10 @@ export const ENV_PARAMS: Record<string, number> = { registryFor: 0, depsFor: 0, 
  * function, and imported only from there under its own name. A local function of the same name
  * (shadowing the real one) or an aliased import fails (fourth review of #674, R4-SHADOW-1).
  */
+/** The reviewed Env interface of index.ts, whitespace collapsed. A new member is a new binding to review. */
+const ENV_INTERFACE =
+  'export interface Env { INTEL_DB: D1Batchable; INTEL_KEYS: KeysBinding; INTEL_QUARANTINE: R2Readable; INTEL_QUEUE: QueueProducer; INTEL_DLQ_METRICS: DlqMetricsBinding; INTEL_OWNER_ALERT?: { send(message: unknown): Promise<void> }; INTEL_ALERT_FROM?: string; INTEL_ALERT_TO?: string; }';
+
 export const HOMES: Record<string, string> = { readDlqMetrics: 'queue.ts', dispatchOutbox: 'queue.ts', readOnlyD1: 'stores.ts' };
 
 /**
@@ -136,8 +140,9 @@ export function bindingFindings(name: string, text: string): string[] {
   if (pinned) text = text.replace(pinned, 'true');
   const src = withoutComments(text);
   findings.push(...syntaxFindings(name, text));
-  // tsc is the second layer: no directive may silence it (R8-REASSIGN-1).
-  if (/@ts-(?:expect-error|ignore|nocheck)/.test(text)) findings.push(`${name}: a @ts- directive silences the type check`);
+  // tsc is the second layer: no directive may silence it (R8-REASSIGN-1). tsc honours @ts-nocheck in any
+  // letter case (R9-TSDIR-1), so any `@ts-` in any case is refused, in comments, strings or code alike.
+  if (/@ts-/i.test(text)) findings.push(`${name}: a @ts- directive silences the type check`);
   // The name itself, strings included, appears only in the allowed places.
   const allowed = name === 'index.ts' ? ['INTEL_KEYS: KeysBinding;', 'readOnlyD1(env.INTEL_KEYS)'] : name === 'stores.ts' ? ["'INTEL_KEYS is read-only: one SELECT statement only'"] : [];
   let rest = src;
@@ -156,6 +161,22 @@ export function bindingFindings(name: string, text: string): string[] {
  * bindings under another name (`runQueue(batch, b: Parameters<typeof runDaily>[1])`, third review
  * of #674, R3-BIND-1), or a local readDlqMetrics could shadow the reviewed one (R4-SHADOW-1).
  */
+/** Whether this expression is written to: assigned, compound-assigned, incremented, or a destructuring or for-in/of target. */
+function assignmentTarget(e: ts.Node): boolean {
+  for (;;) {
+    const up = e.parent;
+    if (ts.isBinaryExpression(up)) return up.left === e && up.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && up.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
+    if (ts.isPrefixUnaryExpression(up) || ts.isPostfixUnaryExpression(up)) return up.operator === ts.SyntaxKind.PlusPlusToken || up.operator === ts.SyntaxKind.MinusMinusToken;
+    if (ts.isForOfStatement(up) || ts.isForInStatement(up)) return up.initializer === e;
+    // Inside an array literal, a spread or an object literal's property value: a target if the literal is one.
+    if (ts.isArrayLiteralExpression(up) || ts.isSpreadElement(up) || ts.isSpreadAssignment(up) || ts.isShorthandPropertyAssignment(up) || (ts.isPropertyAssignment(up) && up.initializer === e)) {
+      e = ts.isPropertyAssignment(up) || ts.isShorthandPropertyAssignment(up) || ts.isSpreadAssignment(up) ? up.parent : up;
+      continue;
+    }
+    return false;
+  }
+}
+
 function callerFindings(name: string, src: string): string[] {
   const file = ts.createSourceFile('check.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const out: string[] = [];
@@ -179,7 +200,16 @@ function callerFindings(name: string, src: string): string[] {
     // on the syntax tree, so no name that merely ends in a listed one passes (sixth review of #674, R6-UNI-1).
     if (ts.isIdentifier(node) && node.text === 'env' && parent && !(ts.isPropertyAccessExpression(parent) && parent.name === node)) {
       const declared = ts.isParameter(parent) && parent.name === node;
-      const member = ts.isPropertyAccessExpression(parent) && parent.expression === node && /^[A-Z][A-Z_]*$/.test(parent.name.text);
+      // env.NAME is only read: never assigned, deleted, called or constructed as a whole, so no method
+      // can be installed on env and called with env as its `this` (ninth review of #674, R9-ENVTHIS-1).
+      const read = (a: ts.Node) => {
+        // Through parentheses and type assertions: `(env.X as F)()` calls env.X all the same.
+        while (ts.isParenthesizedExpression(a.parent) || ts.isAsExpression(a.parent) || ts.isTypeAssertionExpression(a.parent) || ts.isNonNullExpression(a.parent) || ts.isSatisfiesExpression(a.parent)) a = a.parent;
+        const up = a.parent;
+        const callee = (ts.isCallExpression(up) || ts.isNewExpression(up)) && up.expression === a;
+        return !assignmentTarget(a) && !ts.isDeleteExpression(up) && !callee && !(ts.isTaggedTemplateExpression(up) && up.tag === a);
+      };
+      const member = ts.isPropertyAccessExpression(parent) && parent.expression === node && /^[A-Z][A-Z_]*$/.test(parent.name.text) && read(parent);
       const keys = member && parent.name.text === 'INTEL_KEYS';
       const call = (c: ts.Node, fn: string | null, index: number | null) =>
         ts.isCallExpression(c) && ts.isIdentifier(c.expression) && (fn === null ? Object.hasOwn(ENV_PARAMS, c.expression.text) : c.expression.text === fn) && (index === null ? c.arguments.indexOf(node as ts.Expression) === ENV_PARAMS[c.expression.text] : c.arguments.indexOf(parent as ts.Expression) === index);
@@ -218,6 +248,9 @@ function callerFindings(name: string, src: string): string[] {
   // identifiers, so a string or comment that mentions it does not count (R8-COUNT-FP-1).
   let dispatches = 0;
   visit(file);
+  // The Env interface is declared once, in index.ts, with exactly the reviewed members (R9-ENVTHIS-1).
+  const envs = file.statements.filter((st) => ts.isInterfaceDeclaration(st) && st.name.text === 'Env');
+  if (name === 'index.ts' && (envs.length !== 1 || envs[0].getText(file).replace(/\s+/g, ' ') !== withoutComments(ENV_INTERFACE).trim().replace(/\s+/g, ' '))) out.push(`${name}: the Env interface differs from the reviewed one`);
   const dispatchesExpected = name === 'index.ts' ? 3 : name === 'queue.ts' ? 1 : 0;
   if (dispatches !== dispatchesExpected) out.push(`${name}: expected dispatchOutbox ${dispatchesExpected} times, found ${dispatches}`);
   return out;

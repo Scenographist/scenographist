@@ -314,8 +314,10 @@ only protection. Five layers:
    `window`, `global`, `eval`,
    `Function`, `Proxy` and `structuredClone`, and the module name `cloudflare:workers`, which exposes `env` without a
    parameter. It also refuses the `any` type and escaped identifiers (#599),
-   `@ts-ignore`, `@ts-expect-error` and `@ts-nocheck`, so the type check
-   stays a second layer, and every `declare` except a `unique symbol` brand
+   any `@ts-` text in any letter case (tsc honours `@ts-nocheck` however it
+   is written, ninth review, R9-TSDIR-1), so the type check stays a second
+   layer; the scan also refuses the text in a comment or string, which fails
+   closed, and every `declare` except a `unique symbol` brand
    and the module typings in `shared.d.ts` (eighth review, R8-AMBIENT-1).
    Reflective names (`getPrototypeOf`, `getOwnPropertyNames`,
    `defineProperty`, `values`, `__lookupGetter__` and the rest) and the
@@ -345,7 +347,12 @@ only protection. Five layers:
    read `env.NAME` (`env.INTEL_KEYS` only as `readOnlyD1`'s argument), or
    the argument at its listed position of a call whose callee is exactly a
    listed name. A name that merely ends in one (`érunDaily`) fails, and
-   `Env` types only a parameter named exactly `env`. The functions that receive a binding, `readOnlyD1`
+   `Env` types only a parameter named exactly `env`. `env.NAME` is only read:
+   never assigned, incremented, deleted, destructured into, called,
+   constructed or used as a template tag as a whole, so no method can be
+   installed on `env` and called with `env` as its `this`. The `Env`
+   interface is declared once, with exactly the reviewed members, so a new
+   member is a new binding to review (ninth review, R9-ENVTHIS-1). The functions that receive a binding, `readOnlyD1`
    (`stores.ts`), `readDlqMetrics` and `dispatchOutbox` (`queue.ts`), are
    declared only at the top level of their home file and imported only from
    it under their own name, so a local function cannot shadow them (fourth
@@ -438,7 +445,7 @@ steps. The run then throws, so the platform records a failure.
   method the two share through their prototype, and so reach the
   dead-letter binding without naming it (fifth review, R5-PROTO-1, not
   checked in workerd). The prototype bans above are a backstop, not a
-  proof: eight review rounds each found a nearby gap. The structural fix is to give the Worker no send-capable binding
+  proof: nine review rounds each found a nearby gap. The structural fix is to give the Worker no send-capable binding
   on the dead-letter queue, and read its backlog another way (the queue
   metrics API, or a separate metrics-only Worker). That changes the plan's
   "no API token, no new secret", so it is an owner decision.
@@ -484,7 +491,7 @@ npm run test:intelligence-worker
 npx tsc -p tsconfig.intelligence-worker.json
 ```
 
-Mutation checks removed or weakened 111 guards one at a time, and at least
+Mutation checks removed or weakened 131 guards one at a time, and at least
 one test failed each time:
 
 - **The consumer:**
@@ -526,7 +533,8 @@ one test failed each time:
     `readOnlyD1` for keys, upper-case reads), the reflective-name, prototype,
     `Object`, `this`, decorator and `producer` rules, function-expression
     shadowing and the `dispatchOutbox` count, the call-only rule for listed
-    names, the `declare`, `@ts-` directive and global-object bans;
+    names, the `declare`, `@ts-` directive and global-object bans, the
+    read-only `env.NAME` rule and the `Env` interface pin;
   - the decoded-literal scan;
   - the stuck sweep's seq guard;
   - the approvals-name rule;

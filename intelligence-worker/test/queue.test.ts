@@ -804,6 +804,36 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
   assert.deepEqual(bindingFindings('index.ts', inIndex("type T9 = typeof readOnlyD1;\nconst LOGF = { after: 'dispatchOutbox' };")), []);
   const ingest = files.find((f) => f.name === 'ingest.ts')!.text;
   assert.deepEqual(bindingFindings('ingest.ts', `${ingest}\nconst M9 = 'dispatchOutbox';\n`), []);
+  // Ninth review of #674 (R9-ENVTHIS-1): a method installed on env and called with env as `this`, and
+  // every other way to write, delete, call or construct env.NAME as a whole.
+  const envBody = 'INTEL_ALERT_TO?: string;\n}';
+  assert.equal(index.split(envBody).length, 2);
+  const leak = index.replace(envBody, 'INTEL_ALERT_TO?: string;\n  LEAK?: () => Record<string, unknown>;\n}').replace('export default {', 'class Grabber { grab() { return this as unknown as Record<string, unknown>; } }\nfunction q0(env: Env) { env.LEAK = new Grabber().grab; return env.LEAK(); }\nexport default {');
+  assert.notDeepEqual(bindingFindings('index.ts', leak), []);
+  assert.notDeepEqual(bindingFindings('index.ts', index.replace(envBody, 'INTEL_ALERT_TO?: string;\n  LEAK?: () => unknown;\n}')), []);
+  assert.notDeepEqual(bindingFindings('index.ts', inIndex('interface Env { LEAK?: () => unknown }')), []);
+  for (const code of [
+    'function q1(env: Env, f: D1Batchable) { env.INTEL_DB = f; }',
+    "function q2(env: Env) { env.INTEL_ALERT_TO += 'x'; }",
+    'function q3(env: Env) { env.INTEL_ALERT_TO++; }',
+    'function q3b(env: Env) { --env.INTEL_ALERT_TO; }',
+    'function q4(env: Env) { delete env.INTEL_ALERT_TO; }',
+    'function q5(env: Env) { return (env.INTEL_DB as unknown as () => unknown)(); }',
+    'function q5b(env: Env) { return (env.INTEL_DB as unknown as () => unknown)?.(); }',
+    'function q6(env: Env) { return new (env.INTEL_DB as unknown as new () => object)(); }',
+    'function q7(env: Env) { return (env.INTEL_DB as unknown as (s: TemplateStringsArray) => unknown)`x`; }',
+    'function q8(env: Env, f: D1Batchable) { [env.INTEL_DB] = [f]; }',
+    'function q8b(env: Env, f: D1Batchable) { ({ a: env.INTEL_DB } = { a: f }); }',
+    'function q8c(env: Env, f: D1Batchable[]) { [...(env.INTEL_DB as unknown as D1Batchable[])] = f; }',
+    "function q8d(env: Env) { for (env.INTEL_ALERT_TO of ['a']); }",
+    'function q8e(env: Env) { for (env.INTEL_ALERT_TO in {}); }',
+    'function q8f(env: Env, f: D1Batchable) { ({ ...(env.INTEL_DB as unknown as object) } = { a: f }); }',
+  ]) assert.notDeepEqual(bindingFindings('index.ts', inIndex(code)), [], code);
+  // Reads the rule accepts: in an object, an array, a spread, and a member call on the binding.
+  assert.deepEqual(bindingFindings('index.ts', inIndex('function q9(env: Env) { let d: unknown; d = env.INTEL_DB; const o = { db: env.INTEL_DB, list: [env.INTEL_DB], ...{ to: env.INTEL_ALERT_TO } }; return [d, o, env.INTEL_DB.prepare]; }')), []);
+  // A directive in any letter case (R9-TSDIR-1), and declare forms that are not a unique symbol brand (R9-BRAND-COV-1).
+  for (const d of ['@TS-NOCHECK', '@ts-NoCheck']) assert.notDeepEqual(bindingFindings('queue.ts', inQueue(`// ${d}\nconst q10 = 1;`)), [], d);
+  for (const code of ['declare const x7: readonly string[];', 'declare const x8: keyof DlqMetrics;']) assert.notDeepEqual(bindingFindings('queue.ts', inQueue(code)), [], code);
   // Forms the export rules accept (R4-LEGIT-1).
   assert.deepEqual(bindingFindings('index.ts', inIndex('export const NEG = -1;\nexport const YES = true;\nexport const NO = false;\nexport function over(a: string): string;\nexport function over(a: string) { return a; }')), []);
   for (const code of [
