@@ -173,7 +173,7 @@ export async function verifyRequest(args: { request: SignedRequest; now: number;
     if (!isPlainObject(request) || typeof request.method !== 'string' || typeof request.path !== 'string' || !isPlainObject(request.headers)) return deny('malformed-request');
     const { method, path, headers, body } = request;
     if (typeof body !== 'string' && !(body instanceof Uint8Array)) return deny('malformed-request');
-    if (Object.entries(headers).some(([k, v]) => k !== k.toLowerCase() || typeof v !== 'string')) return deny('malformed-request');
+    if (Object.keys(headers).some((k) => k !== k.toLowerCase() || typeof headers[k] !== 'string')) return deny('malformed-request');
     if (method !== config.endpoint.method) return deny('method-not-allowed');
     const kind = path.startsWith(config.endpoint.pathPrefix) ? path.slice(config.endpoint.pathPrefix.length) : null;
     if (kind === null || !config.kinds.includes(kind)) return deny('unknown-path');

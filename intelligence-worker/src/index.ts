@@ -71,7 +71,8 @@ export function schemaFieldNames(kind: string): ReadonlySet<string> {
     const walk = (node: unknown): void => {
       if (Array.isArray(node)) return node.forEach(walk);
       if (node === null || typeof node !== 'object') return;
-      for (const [k, v] of Object.entries(node)) {
+      for (const k of Object.keys(node)) {
+        const v = (node as Record<string, unknown>)[k];
         if (k === 'properties' && v !== null && typeof v === 'object' && !Array.isArray(v)) Object.keys(v).forEach((n) => found.add(n));
         walk(v);
       }
@@ -112,7 +113,7 @@ export async function alertOwner(
     'Content-Type: text/plain; charset=utf-8',
     '',
     `code: ${code}`,
-    ...Object.entries(counts).map(([k, v]) => `${k}: ${v}`),
+    ...Object.keys(counts).map((k) => `${k}: ${counts[k]}`),
   ].join('\r\n');
   await env.INTEL_OWNER_ALERT.send(new EmailMessage(env.INTEL_ALERT_FROM, env.INTEL_ALERT_TO, raw));
 }

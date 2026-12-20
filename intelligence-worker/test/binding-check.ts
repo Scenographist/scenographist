@@ -38,7 +38,9 @@ const ENV_CALLERS = /(?:^|[^\w$.])(?:(?:registryFor|depsFor|alertOwner)\(|runDai
  * Unicode escape (`INTEL\u005fKEYS` is the identifier INTEL_KEYS), and the
  * `any` type, which erases the KeysBinding brand.
  */
-const REACH_AROUND = new Set(['arguments', 'Reflect', 'globalThis', 'eval', 'Function', 'Proxy']);
+const REACH_AROUND = new Set(['arguments', 'Reflect', 'globalThis', 'eval', 'Function', 'Proxy', 'structuredClone']);
+/** Object's reflection over values: a whole bindings object could be walked through these (#674 review). */
+const OBJECT_REFLECTION = new Set(['values', 'entries', 'assign', 'getOwnPropertyDescriptor', 'getOwnPropertyDescriptors', 'fromEntries']);
 
 function syntaxFindings(name: string, text: string): string[] {
   const file = ts.createSourceFile('check.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
@@ -51,6 +53,11 @@ function syntaxFindings(name: string, text: string): string[] {
     // Ways to reach a binding without naming it where the name scan looks: the handler's own
     // arguments, reflection, the global object, and code built from strings (#601 review).
     if (ts.isIdentifier(node) && REACH_AROUND.has(ts.idText(node))) out.push(`${name}: ${ts.idText(node)} is not allowed in src/`);
+    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'Object' && OBJECT_REFLECTION.has(node.name.text)) {
+      out.push(`${name}: Object.${node.name.text} is not allowed in src/`);
+    }
+    // The Worker's env reaches src/ only through the default export's handlers (pinned in index.ts), never as a module.
+    if (ts.isStringLiteralLike(node) && /^cloudflare:workers$/.test(node.text)) out.push(`${name}: cloudflare:workers is not allowed in src/`);
     ts.forEachChild(node, visit);
   };
   visit(file);
@@ -146,7 +153,10 @@ function queueFindings(name: string, src: string): string[] {
   // anywhere else (quoted, bracketed, schema-qualified, split, or in a changed statement) fails.
   let unnamed = src;
   for (const sql of name === 'queue.ts' ? Object.values(APPROVAL_SQL) : []) unnamed = unnamed.split(`'${sql.replaceAll("'", "\\'")}'`).join("''");
-  if (/replays/i.test(unnamed)) out.push(`${name}: names the approvals table (dlq_replays) outside its reviewed statements`);
+  if (/replays/i.test(unnamed) || decodedStrings(src).some((t) => /replays/i.test(t) && !Object.values(APPROVAL_SQL).includes(t))) {
+    out.push(`${name}: names the approvals table (dlq_replays) outside its reviewed statements`);
+  }
+  out.push(...entryFindings(name, src));
   return out;
 }
 
@@ -156,5 +166,46 @@ export const APPROVAL_SQL: Record<string, string> = {
     "SELECT r.batch_id, r.kind, r.seq, l.state, l.seq AS lseq, o.payload FROM dlq_replays r JOIN batch_lifecycle l ON l.batch_id = r.batch_id AND l.kind = r.kind JOIN outbox o ON o.batch_id = r.batch_id AND o.kind = r.kind WHERE r.sent_at IS NULL AND ((l.state = 'dead-lettered' AND l.seq = r.seq) OR (l.state = 'queued' AND l.seq = r.seq + 1)) ORDER BY r.approved_at, r.batch_id, r.kind LIMIT ?1",
   APPROVAL_SENT_SQL: 'UPDATE dlq_replays SET sent_at = ?4 WHERE batch_id = ?1 AND kind = ?2 AND seq = ?3 AND sent_at IS NULL',
   STUCK_SQL:
-    "SELECT l.batch_id, l.kind, l.seq FROM batch_lifecycle l WHERE l.state = 'queued' AND l.updated_at < ?1 AND NOT EXISTS (SELECT 1 FROM dlq_replays r WHERE r.batch_id = l.batch_id AND r.kind = l.kind AND (r.sent_at IS NULL OR r.sent_at >= ?1)) ORDER BY l.updated_at LIMIT ?2",
+    "SELECT l.batch_id, l.kind, l.seq FROM batch_lifecycle l WHERE l.state = 'queued' AND l.updated_at < ?1 AND NOT EXISTS (SELECT 1 FROM dlq_replays r WHERE r.batch_id = l.batch_id AND r.kind = l.kind AND r.seq = l.seq - 1 AND (r.sent_at IS NULL OR r.sent_at >= ?1)) ORDER BY l.updated_at LIMIT ?2",
 };
+
+/** Every string and template text in the source, decoded (escapes resolved), as the program sees it. */
+function decodedStrings(src: string): string[] {
+  const file = ts.createSourceFile('check.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const out: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) out.push(node.text);
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return out;
+}
+
+/**
+ * The Worker's handlers are where Cloudflare passes the bindings in, under any parameter name.
+ * index.ts must export exactly these three, each taking the bindings as `env: Env` and, for the
+ * two arrow forms, handing them straight to the listed function; no other file has a default
+ * export. Everything after that is covered by the env rules above (#674 review).
+ */
+export const ENTRY_HANDLERS: Record<string, string> = {
+  scheduled: 'scheduled: (controller: { cron: string; scheduledTime: number; }, env: Env) => runDaily(controller, env)',
+  queue: 'queue: (batch: MessageBatchLike, env: Env) => runQueue(batch, env)',
+  fetch: 'request: Request, env: Env, ctx?: WaitUntil',
+};
+
+function entryFindings(name: string, src: string): string[] {
+  const file = ts.createSourceFile('check.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const defaults = file.statements.filter((st) => ts.isExportAssignment(st) || (ts.canHaveModifiers(st) && ts.getModifiers(st)?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword)));
+  if (name !== 'index.ts') return defaults.length ? [`${name}: only index.ts has a default export`] : [];
+  const out: string[] = [];
+  const entry = defaults.length === 1 && ts.isExportAssignment(defaults[0]) && ts.isObjectLiteralExpression(defaults[0].expression) ? defaults[0].expression : null;
+  if (!entry) return [`${name}: the default export must be one object literal`];
+  const seen = entry.properties.map((p) => {
+    const key = p.name && ts.isIdentifier(p.name) ? p.name.text : '?';
+    const flat = (t: string) => t.replace(/\s+/g, ' ');
+    if (key === 'fetch' && ts.isMethodDeclaration(p)) return flat(p.parameters.map((x) => x.getText(file)).join(', ')) === ENTRY_HANDLERS.fetch ? key : `${key}!`;
+    return ts.isPropertyAssignment(p) && flat(p.getText(file)) === ENTRY_HANDLERS[key] ? key : `${key}!`;
+  });
+  if (seen.join() !== Object.keys(ENTRY_HANDLERS).join()) out.push(`${name}: the default export's handlers are not the pinned ones: ${seen.join(', ')}`);
+  return out;
+}

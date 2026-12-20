@@ -303,7 +303,7 @@ const APPROVALS_SQL =
   'SELECT r.batch_id, r.kind, r.seq, l.state, l.seq AS lseq, o.payload FROM dlq_replays r JOIN batch_lifecycle l ON l.batch_id = r.batch_id AND l.kind = r.kind JOIN outbox o ON o.batch_id = r.batch_id AND o.kind = r.kind WHERE r.sent_at IS NULL AND ((l.state = \'dead-lettered\' AND l.seq = r.seq) OR (l.state = \'queued\' AND l.seq = r.seq + 1)) ORDER BY r.approved_at, r.batch_id, r.kind LIMIT ?1';
 const APPROVAL_SENT_SQL = 'UPDATE dlq_replays SET sent_at = ?4 WHERE batch_id = ?1 AND kind = ?2 AND seq = ?3 AND sent_at IS NULL';
 const STUCK_SQL =
-  'SELECT l.batch_id, l.kind, l.seq FROM batch_lifecycle l WHERE l.state = \'queued\' AND l.updated_at < ?1 AND NOT EXISTS (SELECT 1 FROM dlq_replays r WHERE r.batch_id = l.batch_id AND r.kind = l.kind AND (r.sent_at IS NULL OR r.sent_at >= ?1)) ORDER BY l.updated_at LIMIT ?2';
+  'SELECT l.batch_id, l.kind, l.seq FROM batch_lifecycle l WHERE l.state = \'queued\' AND l.updated_at < ?1 AND NOT EXISTS (SELECT 1 FROM dlq_replays r WHERE r.batch_id = l.batch_id AND r.kind = l.kind AND r.seq = l.seq - 1 AND (r.sent_at IS NULL OR r.sent_at >= ?1)) ORDER BY l.updated_at LIMIT ?2';
 
 /**
  * Sends undispatched outbox messages and approved replays to INTEL_QUEUE,

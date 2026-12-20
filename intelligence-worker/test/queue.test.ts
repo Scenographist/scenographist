@@ -353,7 +353,9 @@ test('owner-approved replay: the approval names the current dead letter, is sent
   assert.throws(() => exec(r.env.INTEL_DB, "INSERT INTO dlq_replays VALUES (?, ?, 2, 'owner', 'x', 'r', 'already')", id, KIND), /current dead letter/);
   assert.equal(count(r.env.INTEL_DB, 'dlq_replays'), 0);
   assert.throws(() => approve(r, id, 2, { at: '15/01/2027 09:00' }), /CHECK/, 'approved_at is an ISO 8601 UTC time');
-  assert.throws(() => approve(r, id, 2, { at: 'x' }), /CHECK/);
+  for (const at of ['x', '2026-19-39T29:59:59Z', '2027-01-15T12:00:00 garbage Z', '2027-01-15T12:00:00ZZ', '2027-02-30T00:00:00Z', '2027-01-15T09:00:00.Z', '2027-01-15T09:00:00 Z', '2027-01-15T09:00:00.1234567890123Z']) {
+    assert.throws(() => approve(r, id, 2, { at }), /CHECK/, at);
+  }
   // Without an approval nothing is replayed, and the step back to queued is refused outright.
   assert.deepEqual(await dispatch(r), { dispatched: 0, replayed: 0, failed: 0, skipped: null });
   await assert.rejects(transitionBatch(r.env.INTEL_DB, { batchId: id, kind: KIND, from: 'dead-lettered', seq: 2, to: 'queued', at: 'x' }), /owner approval/);
@@ -489,6 +491,19 @@ test('the stuck-queued sweep dead-letters only batches whose message outlived th
   assert.equal((await dispatchOutbox(r2.env.INTEL_DB, r2.env.INTEL_QUEUE, { now: later, limit: 10, log: () => {} })).replayed, 1);
   assert.equal(await sweepStuckQueued(r2.env.INTEL_DB, { now: later + 60, limit: 10 }), 0, 'sent just now');
   assert.equal(await sweepStuckQueued(r2.env.INTEL_DB, { now: later + STUCK_QUEUED_SECONDS + 1, limit: 10 }), 1, 'once its own message has outlived retention');
+
+  // An older approval left unsent (send ok, record lost) does not block the sweep of a later replay (second review, finding 3).
+  const r3 = rig();
+  const id3 = await deadLettered(r3);
+  approve(r3, id3, 2);
+  await transitionBatch(r3.env.INTEL_DB, { batchId: id3, kind: KIND, from: 'dead-lettered', seq: 2, to: 'queued', at: '2027-01-15T10:00:00.000Z' });
+  await deadLetter(r3.env.INTEL_DB, { batchId: id3, kind: KIND, seq: 3, reason: 'object-missing', attempts: 1, at: '2027-01-15T11:00:00.000Z' });
+  approve(r3, id3, 4, { at: '2027-01-15T12:00:00.000Z' });
+  assert.equal((await dispatch(r3)).replayed, 1, 'the seq 4 approval is sent; seq 2 stays unsent and stale');
+  assert.deepEqual(rows(r3.env.INTEL_DB, 'SELECT seq, sent_at IS NULL AS unsent FROM dlq_replays ORDER BY seq'), [{ seq: 2, unsent: 1 }, { seq: 4, unsent: 0 }]);
+  const sentAt = Date.parse(one(r3.env.INTEL_DB, 'SELECT sent_at FROM dlq_replays WHERE seq = 4')!.sent_at as string) / 1000;
+  assert.equal(await sweepStuckQueued(r3.env.INTEL_DB, { now: sentAt + STUCK_QUEUED_SECONDS + 1, limit: 10 }), 1, 'the lost seq 4 message is swept');
+  assert.deepEqual(lifecycle(r3, id3), { state: 'dead-lettered', seq: 6 });
 });
 
 test('a failed send leaves the outbox message undispatched with one more attempt, and the batch validated', async () => {
@@ -611,6 +626,13 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
     "export const z = Reflect.ownKeys({});",
     "export const w = (globalThis as unknown as Record<string, unknown>)['x'];",
     "export const v = new Function('return 1');",
+    // A renamed handler parameter, and walking the bindings object (second review of #674, finding 2).
+    "export default { queue: async (batch: unknown, e: Parameters<typeof runQueue>[1]) => { for (const v of Object.values(e)) await (v as unknown as Record<string, ((b: unknown) => Promise<void>) | undefined>)['se' + 'nd']?.({}); } };",
+    'export const o = (x: object) => Object.entries(x);',
+    'export const p = (x: object) => Object.getOwnPropertyDescriptors(x);',
+    "import { env as workerEnv } from 'cloudflare:workers';",
+    "import 'cloudflare:workers';",
+    'export const c = structuredClone({});',
   ]) assert.notDeepEqual(bindingFindings('index.ts', inIndex(code)), [], code);
   for (const code of [
     'export const m = (b: DlqMetricsBinding) => (b as unknown as QueueProducer).sendBatch([]);',
@@ -646,6 +668,24 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
     assert.ok(queue.includes(sql), constant);
     assert.notDeepEqual(bindingFindings('queue.ts', queue.replace(sql, sql.replace('SELECT', 'SELECT 1,').replace('UPDATE dlq_replays SET sent_at', 'UPDATE dlq_replays SET approved_by = 1, sent_at'))), [], constant);
   }
+  // The default export is pinned: a changed or added handler, or a renamed env parameter, fails.
+  for (const [from, to] of [
+    ['(controller: { cron: string; scheduledTime: number }, env: Env) => runDaily(controller, env)', '(controller: { cron: string; scheduledTime: number }, e: Env) => runDaily(controller, e)'],
+    ['(batch: MessageBatchLike, env: Env) => runQueue(batch, env)', '(batch: MessageBatchLike, env: Env) => runQueue(batch, env).then(() => undefined)'],
+    ['async fetch(request: Request, env: Env, ctx?: WaitUntil)', 'async fetch(request: Request, bindings: Env, ctx?: WaitUntil)'],
+    ['export default {', 'export default {\n  email: (m: unknown, env: Env) => runQueue({ queue: "", messages: [] }, env),'],
+  ]) {
+    assert.ok(index.includes(from), from);
+    assert.notDeepEqual(bindingFindings('index.ts', index.replace(from, to)), [], to);
+  }
+  assert.notDeepEqual(bindingFindings('helper.ts', 'export default {};'), [], 'only index.ts has a default export');
+  // Approval statements written with escapes or templates (second review, finding 1): matched on the decoded value.
+  for (const sql of [
+    "'INSERT INTO dlq_\\x72eplays VALUES (1)'",
+    "'INSERT INTO dlq_\\u0072eplays VALUES (1)'",
+    '`INSERT INTO dlq_\\u{72}eplays VALUES (${1})`',
+    '`INSERT INTO ${"main"}.dlq_replays VALUES (1)`',
+  ]) assert.notDeepEqual(bindingFindings('queue.ts', inQueue(`export const SQL = ${sql};`)), [], sql);
   // Any other file: no send at all, no queue binding.
   assert.notDeepEqual(bindingFindings('helper.ts', 'export const f = (q: { send(x: unknown): void }) => q.send(1);'), []);
   assert.notDeepEqual(bindingFindings('helper.ts', 'export const f = (env: { INTEL_QUEUE: unknown }) => 1;'), []);

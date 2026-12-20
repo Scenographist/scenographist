@@ -175,8 +175,13 @@ never swept. A batch is swept only if all of these hold:
 
 - it has been `queued` for longer than the bound;
 - no replay of it was sent within the bound;
-- no approved replay is waiting to be sent (an earlier send failed, and the
-  dispatcher still owes it).
+- no approved replay of its current dead letter is waiting to be sent (an
+  earlier send failed, and the dispatcher still owes it). Only an approval
+  for the dead letter just before the current `queued` event counts
+  (`r.seq = l.seq - 1`), and only while unsent or sent within the bound. An
+  old approval that was never sent, because its batch moved on, does not
+  keep a later stuck batch from being swept (second review of #674,
+  finding 3).
 
 The sweep runs before the dispatch in the daily run. It dead-letters at
 most 1,000 batches a run, oldest first.
@@ -196,7 +201,10 @@ FROM batch_lifecycle WHERE batch_id = '<batch id>' AND kind = '<kind>' AND state
 The table refuses:
 
 - an approval that is not `approved_by = 'owner'`;
-- an `approved_at` that is not an ISO 8601 UTC time;
+- an `approved_at` that is not an ISO 8601 UTC time: `YYYY-MM-DDTHH:MM:SSZ`,
+  or the same with 1 to 9 fractional digits, and a real calendar date and
+  time (SQLite's `strftime` must give back the same first 19 characters, so
+  February 30 is refused);
 - an empty reason, or one longer than 200 characters;
 - an approval whose batch is not dead-lettered at exactly that `seq`. An
   approval cannot be reused for a later dead letter of the same batch;
@@ -219,7 +227,17 @@ in `binding-check.ts`:
 - the sweep's guard.
 
 Any other mention fails the check: quoted, bracketed, schema-qualified,
-split across strings, or inside a changed statement.
+split across strings, or inside a changed statement. The check also decodes
+every string and template literal in `src/` and refuses the name in the
+decoded text, so escapes such as `\x72eplays` or `\u0072eplays` do not hide it.
+
+**This is an interim guard.** The second review of #674 (finding 1) showed
+that a lexical check can be defeated by code built to defeat it, for example
+a name assembled at run time from pieces that are each harmless. The
+structural fix keeps approvals out of the Worker's reach: either in
+`sceno-intel-keys`, which the Worker binds read-only, or as owner-signed
+rows the Worker verifies. Both change the authority matrix and the resource
+plan, so they are an owner decision and are not in this pull request.
 
 The next dispatch, after a post or in the daily run, sends the replay:
 
@@ -290,8 +308,14 @@ only protection. Four layers:
    `return (binding as unknown as DlqMetricsReader).metrics();`.
 3. **No reaching around the names.** The check refuses these identifiers
    anywhere in `src/`: `arguments`, `Reflect`, `globalThis`, `eval`,
-   `Function` and `Proxy`. It also refuses the `any` type and escaped
-   identifiers (#599).
+   `Function`, `Proxy` and `structuredClone`; the reflection functions
+   `Object.values`, `Object.entries`, `Object.assign`, `Object.fromEntries`,
+   `Object.getOwnPropertyDescriptor` and `Object.getOwnPropertyDescriptors`;
+   and the module name `cloudflare:workers`, which exposes `env` without a
+   parameter. It also refuses the `any` type and escaped identifiers (#599).
+   The default export of `index.ts` is pinned: exactly `scheduled`, `queue`
+   and `fetch`, each with its reviewed parameter list, so a handler cannot
+   take the bindings under another name.
 4. **Where any send appears.** `send` and `sendBatch` may appear only in
    their four listed places:
    - the `sendBatch` in `dispatchOutbox` and its `QueueProducer` declaration;
@@ -303,8 +327,8 @@ only protection. Four layers:
 `dispatchOutbox(env.INTEL_DB, env.INTEL_QUEUE, {` calls.
 
 **What the check cannot see.** It is lexical, like the #599 check for
-`INTEL_KEYS`, and name-based. A handler's parameters renamed from `env`, or
-a binding reached through a module not listed here, are for review. The
+`INTEL_KEYS`, and name-based. A binding reached through a module not listed
+here, or a name assembled at run time, is for review. The
 tests run the check on the real sources and on these bypasses:
 
 - a send on the binding;
@@ -314,7 +338,11 @@ tests run the check on the real sources and on these bypasses:
 - `Reflect.get(arguments[1], 'INTE' + 'L_DLQ_METRICS')` (from the review);
 - `globalThis`, `new Function`;
 - a string `'send'`;
-- approval writes, quoted, bracketed, schema-qualified or split.
+- a renamed handler parameter walked with `Object.values` (from the second
+  review), `Object.entries`, `structuredClone`, `cloudflare:workers`, and a
+  changed default export;
+- approval writes, quoted, bracketed, schema-qualified, split, escaped or
+  in a template.
 
 ## Daily run
 
@@ -346,6 +374,9 @@ steps. The run then throws, so the platform records a failure.
   last delivery goes to the dead-letter queue. That is the Queues behaviour
   documented for `max_retries`, and it is not checked against a live queue
   here.
+- **The approval guard is lexical** (see Owner-approved replay). Until the
+  owner chooses the structural fix, code review is the remaining guard
+  against Worker code that forges an approval.
 - **Live behaviour not exercised.**
   - The emulation does not reproduce the batching, the visibility timeouts
     or the delay limits of a real queue.
@@ -385,7 +416,7 @@ npm run test:intelligence-worker
 npx tsc -p tsconfig.intelligence-worker.json
 ```
 
-Mutation checks removed or weakened 34 guards one at a time, and at least
+Mutation checks removed or weakened 39 guards one at a time, and at least
 one test failed each time:
 
 - **The consumer:**
@@ -412,7 +443,11 @@ one test failed each time:
   - the dead letter's event-state match;
   - the approval rule on `dead-lettered -> queued`.
 - **The static check:**
-  - the ban on reaching around names;
+  - the ban on reaching around names, the `Object` reflection ban and the
+    `cloudflare:workers` ban;
+  - the default-export pin;
+  - the decoded-literal scan;
+  - the stuck sweep's seq guard;
   - the approvals-name rule;
   - the `DlqMetricsReader` and `readDlqMetrics` rules;
   - the send rule.
