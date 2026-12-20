@@ -298,7 +298,7 @@ export interface ReconcileReport {
   findingsWritten: number;
   /** Earlier findings no longer true. */
   resolved: number;
-  /** false when a limit was reached or the listing was cut short: findings that need the whole picture were not resolved. */
+  /** true when the listing was whole, the outbox repairs were under maxRows and the batch scan reached its end (the cursor wrapped). */
   complete: boolean;
 }
 
@@ -314,8 +314,11 @@ export interface ReconcileReport {
  *   - a batch not yet processed (NEEDS_OBJECT), received before the grace
  *     period, whose object is missing: batch-without-object.
  * The work is bounded: it reads batches by lifecycle state (unprocessed
- * only, so it does not grow with every batch ever ingested), at most
- * maxRows of them, and writes a finding only when it is new or reopened. It
+ * only, so it does not grow with every batch ever ingested), at most maxRows
+ * of them per run from a stored cursor that wraps at the end (so every one
+ * is checked within ceil(unprocessed / maxRows) runs), and writes a finding
+ * only when it is new or reopened. An open finding is re-checked directly,
+ * wherever the cursor is. It
  * deletes nothing and never moves a batch along the state machine. Every
  * statement is idempotent, so two runs at once only repeat work.
  */
@@ -363,23 +366,40 @@ export async function reconcile(db: D1Batchable, quarantine: R2Listable, opts: R
     for (const [key] of chunk) if (!present.has(key)) orphans.add(key);
   }
 
-  // 3. Unprocessed batches received before the grace period whose object is missing.
-  const needing = await db
+  // 3. Unprocessed batches received before the grace period whose object is missing: the next
+  //    maxRows of them after the stored cursor, wrapping at the end, so no batch is starved.
+  const needsSql = `l.state IN (${NEEDS_OBJECT.map((st) => `'${st}'`).join(', ')}) AND b.kind <> 'kill-switch' AND b.received_at < ?1`;
+  const cur = await db.prepare('SELECT scan_received_at, scan_batch_id, scan_kind FROM reconcile_state WHERE id = 1').first<{ scan_received_at: string; scan_batch_id: string; scan_kind: string }>();
+  const from = cur ?? { scan_received_at: '', scan_batch_id: '', scan_kind: '' };
+  const page = await db
     .prepare(
-      'SELECT b.quarantine_key AS k FROM batch_lifecycle l JOIN ingestion_batches b ON b.batch_id = l.batch_id AND b.kind = l.kind ' +
-        `WHERE l.state IN (${NEEDS_OBJECT.map((s) => `'${s}'`).join(', ')}) AND b.kind <> 'kill-switch' AND b.received_at < ?1 ORDER BY b.received_at LIMIT ?2`,
+      'SELECT b.quarantine_key AS k, b.received_at AS r, b.batch_id AS id, b.kind AS kind FROM batch_lifecycle l JOIN ingestion_batches b ON b.batch_id = l.batch_id AND b.kind = l.kind ' +
+        `WHERE ${needsSql} AND (b.received_at, b.batch_id, b.kind) > (?2, ?3, ?4) ORDER BY b.received_at, b.batch_id, b.kind LIMIT ?5`,
     )
-    .bind(cutoff, opts.maxRows + 1)
-    .all<{ k: string }>();
-  const needed = (needing.results ?? []).map((r) => r.k);
-  const rowsComplete = needed.length <= opts.maxRows;
-  const missing = new Set(needed.slice(0, opts.maxRows).filter((k) => !objects.has(k)));
+    .bind(cutoff, from.scan_received_at, from.scan_batch_id, from.scan_kind, opts.maxRows + 1)
+    .all<{ k: string; r: string; id: string; kind: string }>();
+  const scanned = (page.results ?? []).slice(0, opts.maxRows);
+  const reachedEnd = (page.results ?? []).length <= opts.maxRows;
+  const last = scanned[scanned.length - 1];
+  const next = reachedEnd || !last ? ['', '', ''] : [last.r, last.id, last.kind];
+  const missing = new Set(scanned.map((x) => x.k).filter((k) => !objects.has(k)));
 
   // 4. Findings: write the new ones, resolve the open ones no longer true.
   const open = await db
     .prepare('SELECT finding_id, code, subject FROM reconciliation_findings WHERE resolved_at IS NULL')
     .all<{ finding_id: string; code: string; subject: string }>();
-  const openIds = new Set((open.results ?? []).map((f) => f.finding_id));
+  const openList = open.results ?? [];
+  // An open batch-without-object finding outside this run's page is re-checked directly: still unprocessed and still no object.
+  const stillNeeded = new Set<string>();
+  const openBatchKeys = openList.filter((f) => f.code === 'batch-without-object').map((f) => f.subject);
+  for (let i = 0; i < openBatchKeys.length; i += 500) {
+    const res = await db
+      .prepare(`SELECT b.quarantine_key AS k FROM json_each(?2) j JOIN ingestion_batches b ON b.quarantine_key = j.value JOIN batch_lifecycle l ON l.batch_id = b.batch_id AND l.kind = b.kind WHERE ${needsSql}`)
+      .bind(cutoff, JSON.stringify(openBatchKeys.slice(i, i + 500)))
+      .all<{ k: string }>();
+    for (const r of res.results ?? []) stillNeeded.add(r.k);
+  }
+  const openIds = new Set(openList.map((f) => f.finding_id));
   const statements: D1Statement[] = [];
   const finding = (code: string, subject: string) => {
     if (openIds.has(`${code}:${subject}`)) return;
@@ -397,14 +417,14 @@ export async function reconcile(db: D1Batchable, quarantine: R2Listable, opts: R
   for (const key of missing) finding('batch-without-object', key);
   report.objectsWithoutBatch = orphans.size;
   report.batchesWithoutObject = missing.size;
-  for (const f of open.results ?? []) {
-    const still = f.code === 'object-without-batch' ? orphans.has(f.subject) : missing.has(f.subject);
-    // A batch-without-object outside a truncated scan is unknown, not resolved.
-    if (still || (f.code === 'batch-without-object' && !rowsComplete)) continue;
+  for (const f of openList) {
+    const still = f.code === 'object-without-batch' ? orphans.has(f.subject) : missing.has(f.subject) || (stillNeeded.has(f.subject) && !objects.has(f.subject));
+    if (still) continue;
     report.resolved++;
     statements.push(db.prepare('UPDATE reconciliation_findings SET resolved_at = ?2 WHERE finding_id = ?1 AND resolved_at IS NULL').bind(f.finding_id, at));
   }
+  statements.push(db.prepare('UPDATE reconcile_state SET scan_received_at = ?1, scan_batch_id = ?2, scan_kind = ?3 WHERE id = 1').bind(...next));
   for (let i = 0; i < statements.length; i += 50) await db.batch(statements.slice(i, i + 50));
-  report.complete = rowsComplete && report.outboxAdded < opts.maxRows;
+  report.complete = reachedEnd && report.outboxAdded < opts.maxRows;
   return report;
 }

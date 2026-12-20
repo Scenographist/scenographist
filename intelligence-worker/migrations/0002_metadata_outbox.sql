@@ -61,6 +61,11 @@ CREATE TABLE ingestion_records (
      AND (rights_retrieval IS NULL) = (rights_repair IS NULL)
      AND (rights_retrieval IS NULL) = (rights_training IS NULL)),
   CHECK ((kind = 'admission') = (record_state IS NOT NULL) AND (record_state IS NULL) = (record_version IS NULL)),
+  CHECK (kind <> 'admission'
+     OR ((record_state = 'pending-review' AND record_version = 1)
+      OR (record_state IN ('approved', 'rejected') AND record_version = 2)
+      OR (record_state = 'revoked' AND record_version = 3))),
+  CHECK (kind <> 'admission' OR rights_retrieval IS NOT NULL),
   CHECK (kind <> 'admission' OR record_state = 'approved'
      OR (rights_retrieval = 'denied' AND rights_evaluation = 'denied' AND rights_repair = 'denied')),
   FOREIGN KEY (batch_id, kind) REFERENCES ingestion_batches (batch_id, kind)
@@ -160,7 +165,7 @@ CREATE TRIGGER batch_events_from_lifecycle BEFORE INSERT ON batch_events
 WHEN EXISTS (SELECT 1 FROM batch_events e WHERE e.event_id = NEW.event_id OR (e.batch_id = NEW.batch_id AND e.kind = NEW.kind AND e.seq = NEW.seq))
   OR NEW.event_id IS NOT NEW.batch_id || ':' || NEW.kind || ':' || NEW.seq
   OR NOT EXISTS (SELECT 1 FROM batch_lifecycle l WHERE l.batch_id = NEW.batch_id AND l.kind = NEW.kind AND l.seq = NEW.seq AND l.state = NEW.to_state AND l.updated_at = NEW.at)
-  OR (NEW.seq = 0) <> (NEW.from_state IS NULL)
+  OR NEW.seq IS NULL OR (NEW.seq = 0) <> (NEW.from_state IS NULL)
 BEGIN SELECT RAISE(ABORT, 'batch_events are written by the lifecycle only'); END;
 CREATE TRIGGER batch_lifecycle_first_event AFTER INSERT ON batch_lifecycle
 BEGIN
@@ -203,7 +208,7 @@ CREATE TRIGGER outbox_immutable BEFORE UPDATE ON outbox
 WHEN NEW.message_id IS NOT OLD.message_id OR NEW.batch_id IS NOT OLD.batch_id OR NEW.kind IS NOT OLD.kind
   OR NEW.topic IS NOT OLD.topic OR NEW.payload IS NOT OLD.payload OR NEW.created_at IS NOT OLD.created_at
   OR (OLD.dispatched_at IS NOT NULL AND NEW.dispatched_at IS NOT OLD.dispatched_at)
-  OR NEW.attempts < OLD.attempts
+  OR NEW.attempts IS NULL OR NEW.attempts < OLD.attempts
 BEGIN SELECT RAISE(ABORT, 'only dispatched_at (once) and attempts (up) may change'); END;
 CREATE TRIGGER outbox_no_delete BEFORE DELETE ON outbox
 BEGIN SELECT RAISE(ABORT, 'outbox rows are never deleted'); END;
@@ -221,6 +226,18 @@ CREATE TABLE reconciliation_findings (
   resolved_at TEXT
 ) WITHOUT ROWID;
 CREATE INDEX reconciliation_findings_open ON reconciliation_findings (code) WHERE resolved_at IS NULL;
+
+-- Where the last reconciliation run stopped in its scan of unprocessed
+-- batches, ordered by (received_at, batch_id, kind). The next run resumes
+-- after it and wraps to the start once it reaches the end, so every batch is
+-- checked within ceil(unprocessed / maxRows) runs. One row.
+CREATE TABLE reconcile_state (
+  id               INTEGER PRIMARY KEY CHECK (id = 1),
+  scan_received_at TEXT NOT NULL,
+  scan_batch_id    TEXT NOT NULL,
+  scan_kind        TEXT NOT NULL
+);
+INSERT INTO reconcile_state (id, scan_received_at, scan_batch_id, scan_kind) VALUES (1, '', '', '');
 
 -- Batches recorded before this migration: their lifecycle starts now, in the
 -- state of their row. Their outbox messages are left to reconciliation, which

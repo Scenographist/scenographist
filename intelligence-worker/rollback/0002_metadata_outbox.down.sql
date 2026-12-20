@@ -22,6 +22,7 @@ DROP TRIGGER ingestion_batches_no_replace;
 DROP TRIGGER ingestion_batches_no_update;
 DROP TRIGGER ingestion_batches_no_delete;
 DROP VIEW admission_rights_current;
+DROP TABLE reconcile_state;
 DROP TABLE reconciliation_findings;
 DROP TABLE outbox;
 DROP TABLE batch_lifecycle;

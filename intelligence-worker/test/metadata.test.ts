@@ -188,6 +188,12 @@ test('the tables refuse what the code never writes: training granted, partial ri
   assert.throws(() => insertAdmission(2, 'pending-review', 1, 'granted'), /CHECK/);
   assert.throws(() => insertAdmission(3, null, null, 'denied'), /CHECK/);
   assert.throws(() => insertAdmission(4, 'approved', 4, 'granted'), /CHECK/);
+  // State and version go together, and an admission row always carries its four rights.
+  for (const [state, version] of [['revoked', 1], ['pending-review', 3], ['approved', 1], ['rejected', 3]] as const) {
+    assert.throws(() => insertAdmission(7, state, version, 'denied'), /CHECK/, `${state} v${version}`);
+  }
+  assert.throws(() => exec(db, 'INSERT INTO ingestion_records VALUES (?, ?, 8, ?, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL)',
+    adm.batchId, 'admission', 'd'.repeat(64), 's', 'k', 'reviewer', 't', 'approved', 2), /CHECK/);
   insertAdmission(5, 'approved', 2, 'granted');
   insertAdmission(6, 'revoked', 3, 'denied');
   const rejected = input({ batchId: 'b'.repeat(64), state: 'rejected', problems: '[{"line":1,"code":"x","path":""}]' });
@@ -250,6 +256,9 @@ test('outbox: payload and identity are fixed, dispatched_at is set once, attempt
   assert.throws(() => exec(db, "UPDATE outbox SET dispatched_at = '2027-01-15T09:00:00.000Z'"), /only dispatched_at/);
   assert.throws(() => exec(db, 'UPDATE outbox SET dispatched_at = NULL'), /only dispatched_at/);
   assert.throws(() => exec(db, 'UPDATE outbox SET attempts = 0'), /only dispatched_at/);
+  // NULL is not a way around the comparison: UPDATE OR REPLACE would otherwise write the default 0.
+  for (const verb of ['UPDATE', 'UPDATE OR REPLACE', 'UPDATE OR IGNORE']) assert.throws(() => exec(db, `${verb} outbox SET attempts = NULL`), /only dispatched_at/, verb);
+  assert.equal(one(db, 'SELECT attempts FROM outbox')?.attempts, 1);
   assert.throws(() => exec(db, 'DELETE FROM outbox'), /never deleted/);
   assert.deepEqual(await pendingOutbox(db, 10), [], 'a dispatched message is no longer pending');
   for (const bad of [0, 1001, 1.5, Number.NaN]) await assert.rejects(pendingOutbox(db, bad), RangeError);
@@ -397,7 +406,7 @@ test('reconcile: an object without a batch row after the grace period, and a row
   assert.equal(one(db, 'SELECT count(*) AS n FROM reconciliation_findings WHERE resolved_at IS NULL')?.n, 0);
 });
 
-test('reconcile is bounded: retired batches cost nothing, rows newer than the grace period are not findings, a truncated scan resolves nothing it did not see', async () => {
+test('reconcile is bounded: retired batches cost nothing, rows newer than the grace period are not findings, the scan cursor covers every batch and keeps open findings it did not page', async () => {
   const db = emulatedD1(migrationsSql());
   const q = emulatedR2();
   const at = (s: number) => new Date(s * 1000).toISOString();
@@ -418,25 +427,45 @@ test('reconcile is bounded: retired batches cost nothing, rows newer than the gr
   const fresh = 'f'.repeat(64);
   await recordBatch(db, input({ batchId: fresh, receivedAt: at(T0 - 10), quarantineKey: `batches/test-events/${fresh}.jsonl` }), [row1()], { requireReleased: false });
   assert.equal((await reconcile(db, q, opts)).batchesWithoutObject, 0);
-  // Ten unprocessed batches without objects and maxRows 5: five findings, complete false, and a later truncated run resolves none.
+  // Ten unprocessed batches without objects and maxRows 5: the cursor covers five per run, then wraps.
+  const ids: string[] = [];
   for (let i = 0; i < 10; i++) {
     const id = (1000 + i).toString(16).padStart(64, 'e');
+    ids.push(id);
     await recordBatch(db, input({ batchId: id, nonce: `m${i}`.padEnd(24, 'x'), receivedAt: at(T0 - 3600 + i), quarantineKey: `batches/test-events/${id}.jsonl` }), [row1()], { requireReleased: false });
   }
   const first = await reconcile(db, q, opts);
-  assert.equal(first.batchesWithoutObject, 5);
-  assert.equal(first.complete, false);
+  assert.deepEqual([first.batchesWithoutObject, first.findingsWritten, first.complete], [5, 5, false]);
   const second = await reconcile(db, q, opts);
-  assert.equal(second.resolved, 0);
-  assert.equal(second.findingsWritten, 0);
-  // Five older ones move the scan window: the first five are no longer seen, and stay open (unknown, not resolved).
-  for (let i = 0; i < 5; i++) {
-    const id = (2000 + i).toString(16).padStart(64, 'e');
-    await recordBatch(db, input({ batchId: id, nonce: `o${i}`.padEnd(24, 'x'), receivedAt: at(T0 - 7200 + i), quarantineKey: `batches/test-events/${id}.jsonl` }), [row1()], { requireReleased: false });
-  }
+  assert.deepEqual([second.batchesWithoutObject, second.findingsWritten, second.resolved, second.complete], [5, 5, 0, true], 'the next five, and the scan wraps');
+  assert.deepEqual({ ...(one(db, 'SELECT scan_received_at, scan_batch_id, scan_kind FROM reconcile_state') as object) }, { scan_received_at: '', scan_batch_id: '', scan_kind: '' });
   const third = await reconcile(db, q, opts);
-  assert.deepEqual([third.resolved, third.findingsWritten, third.complete], [0, 5, false]);
+  assert.deepEqual([third.findingsWritten, third.resolved], [0, 0], 'open findings outside the page stay open while still true');
   assert.equal(one(db, 'SELECT count(*) AS n FROM reconciliation_findings WHERE resolved_at IS NULL')?.n, 10);
+  // An object that reappears for a batch outside the current page is resolved by the direct re-check.
+  await q.put(`batches/test-events/${ids[9]}.jsonl`, new Uint8Array([1]));
+  const fourth = await reconcile(db, q, opts);
+  assert.equal(fourth.resolved, 1);
+  assert.equal(one(db, 'SELECT resolved_at FROM reconciliation_findings WHERE subject = ?', `batches/test-events/${ids[9]}.jsonl`)?.resolved_at, at(T0));
+});
+
+test('reconcile does not starve newer batches: past maxRows old rows, a newer batch without its object is reported within the cycle', async () => {
+  const db = emulatedD1(migrationsSql());
+  const q = emulatedR2();
+  const at = (s: number) => new Date(s * 1000).toISOString();
+  for (let i = 0; i < 5; i++) {
+    const id = (3000 + i).toString(16).padStart(64, 'c');
+    const key = `batches/test-events/${id}.jsonl`;
+    await recordBatch(db, input({ batchId: id, nonce: `p${i}`.padEnd(24, 'x'), receivedAt: at(T0 - 7200 + i), quarantineKey: key }), [row1()], { requireReleased: false });
+    await q.put(key, new Uint8Array([1]));
+  }
+  const newer = 'd'.repeat(64);
+  await recordBatch(db, input({ batchId: newer, receivedAt: at(T0 - 3600), quarantineKey: `batches/test-events/${newer}.jsonl` }), [row1()], { requireReleased: false });
+  const opts = { now: T0, graceSeconds: 900, maxObjects: 1000, maxRows: 5 };
+  const found = [];
+  for (let run = 0; run < 3; run++) found.push((await reconcile(db, q, opts)).batchesWithoutObject);
+  assert.deepEqual(found, [0, 1, 0], 'second run reaches it; the third (wrapped) leaves the finding open without rewriting it');
+  assert.equal(one(db, "SELECT count(*) AS n FROM reconciliation_findings WHERE code = 'batch-without-object' AND resolved_at IS NULL")?.n, 1);
 });
 
 test('admission_rights_current: the latest version of an id decides; two different records at that version grant nothing', async () => {

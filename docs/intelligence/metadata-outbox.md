@@ -85,7 +85,12 @@ All four are set, or none is, and `rights_training` can only be `denied`.
 
 An admission row also carries `record_state` and `record_version` (its history
 length: 1 pending, 2 decided, 3 revoked). CHECK constraints enforce all of
-this; a granted right on an admission row that is not `approved` is refused.
+this:
+
+- state and version go together (pending-review v1, approved or rejected v2,
+  revoked v3);
+- an admission row always has its four rights;
+- a granted right on an admission row that is not `approved` is refused.
 A malformed block grants nothing, though the #583 schema refuses one before
 this point. Evidence kinds carry no rights: an admission grants them (#615).
 
@@ -219,10 +224,19 @@ batch ever ingested:
 - **Unprocessed batches only.** Batch rows are read through `batch_lifecycle`
   by state, so a processed batch whose object #602 has retired costs nothing
   (tested with 120 retired batches over three runs: no finding written).
-- **Row limit.** At most `RECONCILE_MAX_ROWS` (10,000) outbox repairs and
-  batch rows per run. Past that the run reports `complete: false`, and an
-  open finding outside the rows it saw stays open: it is unknown, not
-  resolved (tested).
+- **Row limit and cursor.** At most `RECONCILE_MAX_ROWS` (10,000) outbox
+  repairs and batch rows per run.
+  - The batch scan resumes after the cursor stored in `reconcile_state`
+    (last received_at, batch_id, kind) and wraps to the start once it reaches
+    the end. Every unprocessed batch is therefore checked within
+    ceil(unprocessed / 10,000) runs, and newer batches are never starved
+    behind the oldest ones (tested).
+  - `complete` is true on the run that reaches the end of the scan.
+  - An open `batch-without-object` finding outside the current page is
+    re-checked directly: still unprocessed and still no object keeps it open;
+    otherwise it is resolved (tested).
+  - Outbox repairs cannot starve: a repaired batch leaves the set of batches
+    missing a message.
 - **Findings written only when new or reopened.** An open finding is not
   rewritten.
 - **Grace period on both sides.** It is 15 minutes. An object that young may
@@ -255,6 +269,11 @@ batch ever ingested:
   and documents `batch()` as a transaction, but no live D1 run was made (no
   provisioning). Check this on the first owner-run deployment: write a batch
   with the outbox statement failing, then confirm no row exists.
+- **D1 query count.** A run makes about RECONCILE_MAX_OBJECTS / 500 lookups
+  for listed objects, plus open-findings / 500, plus about 6 other statements.
+  That is about 400 at the current limits, under the 1,000 queries per
+  invocation of Workers Paid, which the plan requires. Raising
+  RECONCILE_MAX_OBJECTS must keep it under that limit.
 - **R2 listing cost grows with the quarantine.** Each run lists the
   quarantine under `batches/`, so its cost and memory grow with the
   quarantine's size until #602 retention bounds it. At the planned 50,000
@@ -273,7 +292,7 @@ batch ever ingested:
    the missing tables and answers 503.
 2. Export the 0002 tables if their rows are needed.
 3. Run `intelligence-worker/rollback/0002_metadata_outbox.down.sql`. It drops
-   the six 0002 tables with their indexes and triggers, the view, and the
+   the seven 0002 tables with their indexes and triggers, the view, and the
    three triggers 0002 put on `ingestion_batches`. The 0001 tables and rows
    are kept, and `ingestion_batches` becomes mutable again, as before 0002.
 4. Remove the migration's entry:
@@ -312,8 +331,10 @@ failed each time:
 - the training CHECK;
 - `dispatched_at` set once;
 - the lifecycle backfill;
-- the state filter, the received-at cutoff and the truncated-scan rule in
-  reconciliation;
+- the state filter, the received-at cutoff, the scan cursor and the direct
+  re-check of open findings in reconciliation;
+- the NULL-safe `attempts` check;
+- the admission state/version CHECK and the non-NULL rights CHECK;
 - the open-finding skip;
 - the single transaction;
 - the `maxObjects` stop;
