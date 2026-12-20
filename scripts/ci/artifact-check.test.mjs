@@ -151,11 +151,14 @@ test('ci.yml: every upload is preceded by its check and runs only when it is saf
   const seen = [];
   lines.forEach((line, i) => {
     if (!/^ {6}- uses: actions\/upload-artifact@/.test(line)) return;
-    assert.equal(lines[i + 1], "        if: always() && steps.artifact.outputs.safe == 'true'", `line ${i + 2}`);
+    // The check step's id is `artifact`, or `artifact-<suffix>` where one job uploads twice; the upload reads that same id.
+    const id = /^ {6}- id: (artifact(?:-[a-z]+)?)$/.exec(lines[i - 3])?.[1];
+    assert.ok(id, `line ${i - 2}: ${lines[i - 3]}`);
+    assert.equal(lines[i + 1], `        if: always() && steps.${id}.outputs.safe == 'true'`, `line ${i + 2}`);
     assert.equal(lines[i + 2], '        with:');
     const name = /^ {10}name: (\S+?)(?:-\$\{\{ matrix\.shard \}\})?$/.exec(lines[i + 3])?.[1];
     assert.ok(name in ARTIFACTS, `line ${i + 4}: ${lines[i + 3]}`);
-    assert.deepEqual(lines.slice(i - 3, i), ['      - id: artifact', '        if: always()', `        run: node scripts/ci/artifact-check.mjs ${name}`], name);
+    assert.deepEqual(lines.slice(i - 3, i), [`      - id: ${id}`, '        if: always()', `        run: node scripts/ci/artifact-check.mjs ${name}`], name);
     const end = lines.findIndex((l, k) => k > i && /^ {0,6}\S/.test(l) && !l.trimStart().startsWith('#'));
     const path = lines.slice(i, end < 0 ? undefined : end).map((l) => /^ {10}path: (.+)$/.exec(l)?.[1]).find(Boolean);
     assert.equal(path, ARTIFACTS[name].path, name);
