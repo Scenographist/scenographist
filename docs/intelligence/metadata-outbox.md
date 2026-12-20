@@ -11,12 +11,13 @@ deployed.
 - Schema: `intelligence-worker/migrations/0002_metadata_outbox.sql`
 - Code: `intelligence-worker/src/metadata.ts`
 - Ingest write: `src/ingest.ts`, step 6
-- Daily run: `src/index.ts`, `scheduled`
+- Daily run: `src/index.ts`, `runDaily`
 - Tests: `intelligence-worker/test/metadata.test.ts`
 - Rollback: `intelligence-worker/rollback/0002_metadata_outbox.down.sql`
 
 **Related issues.** The ingestion API is #599
-([ingestion.md](ingestion.md)). The queue and the dead-letter queue are #601.
+([ingestion.md](ingestion.md)). The queue and the dead-letter queue are #601
+([queue-dlq.md](queue-dlq.md)).
 Verified objects and retention are #602.
 
 ## Contract
@@ -283,8 +284,8 @@ batch ever ingested:
   `ingestion_records` rows: reconciliation does not re-read quarantine
   objects. Nothing has been deployed, so no such batch exists.
 - **Daily DLQ check while the kill switch is engaged.** Whether it should run
-  is an open owner question for #601. Reconciliation follows the plan and
-  stops.
+  is an open owner question (see [queue-dlq.md](queue-dlq.md)). The whole
+  daily run follows the plan and stops.
 
 ## Rollback
 

@@ -53,6 +53,14 @@ const input = (over: Partial<BatchInput> = {}): BatchInput => ({
 });
 const row1 = (line = 1): RecordRow => [line, 'd'.repeat(64), 'sceno.intelligence.test-events/v1', null, 'Scenographist/scenographist', 'f'.repeat(40), '1', 1, null, null, null, null, null, null];
 
+test('emulation: meta.changes counts trigger writes, as D1 does (checked in workerd, #674 review 13)', async () => {
+  const d1 = emulatedD1('');
+  d1.sqlite.exec('CREATE TABLE t (x); CREATE TABLE u (y); CREATE TRIGGER t_log AFTER INSERT ON t BEGIN INSERT INTO u VALUES (NEW.x); END;');
+  assert.equal((await d1.prepare('INSERT INTO t VALUES (1)').run()).meta?.changes, 2);
+  assert.equal((await d1.prepare('INSERT INTO u VALUES (2)').run()).meta?.changes, 1);
+  assert.equal((await d1.prepare('DELETE FROM u WHERE y = 9').run()).meta?.changes, 0);
+});
+
 test('migrations: the emulation applies every file in migrations/, in name order', () => {
   const files = readdirSync(new URL('../migrations/', import.meta.url)).sort();
   assert.deepEqual(files, MIGRATIONS);
@@ -220,6 +228,9 @@ test('state machine: only the closed transitions, one step at a time, each one a
   assert.equal(await step('validated', 0, 'queued'), true);
   assert.equal(await step('validated', 0, 'queued'), false, 'a second writer that read the same state moves nothing');
   assert.equal(await step('queued', 1, 'dead-lettered'), true);
+  // A replay needs the owner's approval of this dead letter (0003, #601).
+  await assert.rejects(step('dead-lettered', 2, 'queued'), /owner approval/);
+  exec(db, "INSERT INTO dlq_replays (batch_id, kind, seq, approved_by, approved_at, reason) VALUES (?, ?, 2, 'owner', '2027-01-15T09:00:00.000Z', 'test')", b.batchId, b.kind);
   assert.equal(await step('dead-lettered', 2, 'queued'), true, 'replay');
   assert.equal(await step('queued', 3, 'processed'), true);
   await assert.rejects(step('processed', 4, 'queued'), /not a transition/);
@@ -505,13 +516,13 @@ test('reconcile: a listing over maxObjects is not complete, and records no objec
 
 test('rollback: the down script returns INTEL_DB to the 0001 schema exactly, keeps 0001 rows, and 0002 applies again', async () => {
   const at1 = emulatedD1(migrationsSql(1));
-  const db = emulatedD1(migrationsSql());
+  const db = emulatedD1(migrationsSql(2));
   await recordBatch(db, input(), [row1()], { requireReleased: false });
   db.sqlite.exec(read('intelligence-worker/rollback/0002_metadata_outbox.down.sql'));
   assert.deepEqual(schemaOf(db), schemaOf(at1));
   assert.equal(count(db, 'ingestion_batches'), 1, 'the 0001 rows stay');
   db.sqlite.exec(read('intelligence-worker/migrations/0002_metadata_outbox.sql'));
-  assert.deepEqual(schemaOf(db), schemaOf(emulatedD1(migrationsSql())));
+  assert.deepEqual(schemaOf(db), schemaOf(emulatedD1(migrationsSql(2))));
   assert.equal(count(db, 'batch_lifecycle'), 1, 'the re-applied migration starts the lifecycle of the kept row');
 });
 
@@ -538,7 +549,7 @@ test('the daily cron: stops while the kill switch is engaged; otherwise deletes 
     await run(DAILY_CRON);
     assert.deepEqual(rows(db, 'SELECT nonce FROM ingestion_nonces'), [{ nonce: 'live' }]);
     assert.equal(count(db, 'reconciliation_findings'), 1);
-    assert.deepEqual(JSON.parse(logs.at(-1)!), { event: 'reconciled', noncesDeleted: 1, outboxAdded: 0, objectsWithoutBatch: 1, batchesWithoutObject: 0, findingsWritten: 1, resolved: 0, complete: true });
+    assert.deepEqual(logs.map((l) => JSON.parse(l)).find((e) => e.event === 'reconciled'), { event: 'reconciled', noncesDeleted: 1, outboxAdded: 0, objectsWithoutBatch: 1, batchesWithoutObject: 0, findingsWritten: 1, resolved: 0, complete: true });
   } finally {
     console.log = realLog;
   }

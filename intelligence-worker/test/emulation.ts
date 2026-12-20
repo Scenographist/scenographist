@@ -5,7 +5,7 @@
 
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import type { D1Batchable, D1Result, D1Statement, R2Listable } from '../src/stores.ts';
+import type { D1Batchable, D1Result, D1Statement, R2Readable } from '../src/stores.ts';
 
 const root = new URL('../../', import.meta.url);
 export const read = (path: string) => readFileSync(new URL(path, root), 'utf8');
@@ -52,8 +52,14 @@ export function emulatedD1(schemaSql: string): EmulatedD1 {
           return { results: stmt().all(...(params as never[])) as T[] };
         },
         async run(): Promise<D1Result> {
-          const r = stmt().run(...(params as never[]));
-          return { meta: { changes: Number(r.changes) } };
+          // As D1 (checked in workerd through Miniflare): meta.changes counts every row the statement
+          // wrote, its triggers' writes included, so an UPDATE whose trigger logs the step reports 2.
+          // node:sqlite's own count (sqlite3_changes) leaves trigger writes out (#674 review 13).
+          const total = () => Number((sqlite.prepare('SELECT total_changes() AS n').get() as { n: number }).n);
+          const st = stmt(); // runs the test's `before` hook, whose own writes are not this statement's
+          const before = total();
+          st.run(...(params as never[]));
+          return { meta: { changes: total() - before } };
         },
       };
       return s;
@@ -76,7 +82,7 @@ export function emulatedD1(schemaSql: string): EmulatedD1 {
   return d1;
 }
 
-export interface EmulatedR2 extends R2Listable {
+export interface EmulatedR2 extends R2Readable {
   objects: Map<string, { bytes: Uint8Array; customMetadata?: Record<string, string>; contentType?: string; uploaded: Date }>;
   /** The upload time of the next put (R2 sets it on the server). */
   clock: () => Date;
@@ -97,6 +103,11 @@ export function emulatedR2(): EmulatedR2 {
       r2.objects.set(key, { bytes: new Uint8Array(value), customMetadata: options?.customMetadata, contentType: options?.httpMetadata?.contentType, uploaded: r2.clock() });
       return { key };
     },
+    async get(key) {
+      if (r2.down) throw new Error('R2 unavailable');
+      const o = r2.objects.get(key);
+      return o ? { arrayBuffer: async () => o.bytes.slice().buffer } : null;
+    },
     /** Lexicographic, paged by an opaque cursor (here: the last key returned), as R2 list. */
     async list({ prefix, cursor, limit }) {
       if (r2.down) throw new Error('R2 unavailable');
@@ -110,7 +121,7 @@ export function emulatedR2(): EmulatedR2 {
 }
 
 /** Every INTEL_DB migration, in order, as wrangler applies them. */
-export const MIGRATIONS = ['0001_ingestion.sql', '0002_metadata_outbox.sql'];
+export const MIGRATIONS = ['0001_ingestion.sql', '0002_metadata_outbox.sql', '0003_queue_dlq.sql'];
 export const migrationsSql = (upTo = MIGRATIONS.length) => MIGRATIONS.slice(0, upTo).map((m) => read(`intelligence-worker/migrations/${m}`)).join('\n');
 
 /** Fresh INTEL_DB (every migration) and INTEL_KEYS (keys-schema.sql). */
@@ -119,4 +130,50 @@ export function emulatedDatabases() {
     db: emulatedD1(migrationsSql()),
     keys: emulatedD1(read('intelligence-worker/keys-schema.sql')),
   };
+}
+
+/** INTEL_QUEUE: records every message sent; `down` makes sendBatch throw. */
+export interface EmulatedQueue {
+  sent: unknown[];
+  down: boolean;
+  sendBatch(messages: { body: unknown; contentType?: 'json' }[]): Promise<void>;
+}
+export function emulatedQueue(): EmulatedQueue {
+  const q: EmulatedQueue = {
+    sent: [],
+    down: false,
+    async sendBatch(messages) {
+      if (q.down) throw new Error('Queue unavailable');
+      // As Queues: the body is serialised, so the consumer never shares the producer's object.
+      for (const m of messages) q.sent.push(JSON.parse(JSON.stringify(m.body)));
+    },
+  };
+  return q;
+}
+
+/** One delivered message as the consumer API gives it; records how it was settled. */
+export interface DeliveredMessage {
+  id: string;
+  body: unknown;
+  attempts: number;
+  settled: { ack: true } | { retry: true; delaySeconds?: number } | null;
+  ack(): void;
+  retry(options?: { delaySeconds?: number }): void;
+}
+export function delivered(body: unknown, attempts = 1, id = `m-${attempts}`): DeliveredMessage {
+  const m: DeliveredMessage = {
+    id,
+    body: JSON.parse(JSON.stringify(body)),
+    attempts,
+    settled: null,
+    ack() {
+      if (m.settled) throw new Error('settled twice');
+      m.settled = { ack: true };
+    },
+    retry(options) {
+      if (m.settled) throw new Error('settled twice');
+      m.settled = { retry: true, ...(options?.delaySeconds === undefined ? {} : { delaySeconds: options.delaySeconds }) };
+    },
+  };
+  return m;
 }

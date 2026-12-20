@@ -97,8 +97,10 @@ reason. No input text is echoed, in the response or in the batch row.
 The API never releases the kill switch, never deletes anything, never moves a
 batch out of quarantine and never queues it. Step 6 writes the batch row in
 one transaction with its records, lifecycle row and outbox message (#600,
-[metadata-outbox.md](metadata-outbox.md)); #601 sends the message to the
-queue, and #602 handles objects and retention.
+[metadata-outbox.md](metadata-outbox.md)). The Worker entry sends the
+message to the queue after the 202 response, through `ctx.waitUntil`, and
+the daily run sends what is left (#601, [queue-dlq.md](queue-dlq.md)); #602
+handles objects and retention.
 
 ## Storage
 
@@ -113,6 +115,11 @@ queue, and #602 handles objects and retention.
 **INTEL_KEYS is read-only.** A D1 binding cannot be made read-only (#598). The
 Worker reaches the binding only through `readOnlyD1`, which refuses anything
 other than one statement starting with `SELECT`, with no `;` and no comment.
+The statement it returns is a frozen wrapper with `bind`, `first` and `all`
+(and a `run` that refuses), never the runtime one: workerd's prepared
+statement has public, writable `statement` and `dbSession` fields, so its
+holder could change the SQL or reach the session's `exec` (#601 review,
+R10-STMT-1).
 `Env` declares the binding as `KeysBinding`, a type with no methods that only
 `readOnlyD1` accepts, so `tsc` (in `npm run check`) refuses any direct use of it
 under any name, as long as the value is not widened; the static check refuses

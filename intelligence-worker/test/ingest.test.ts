@@ -9,10 +9,10 @@ import { test } from 'node:test';
 import { encodePublicKey, signIngestionRequest } from '../../scripts/intelligence/authority.mjs';
 import worker, { alertOwner, type Env } from '../src/index.ts';
 import { handleIngest, safePointer } from '../src/ingest.ts';
-import { readOnlyD1, ReadOnlyViolation, REGISTRY_SQL } from '../src/stores.ts';
+import { readOnlyD1, ReadOnlyViolation, REGISTRY_SQL, type D1Like } from '../src/stores.ts';
 import { bindingFindings, withoutComments } from './binding-check.ts';
-import { emulatedDatabases, emulatedR2, read } from './emulation.ts';
-import { asKeysBinding, body, count, golden, KILL_SWITCH, ORIGIN, OTHER_EVENTS, rig, TEST_EVENTS, type Rig } from './rig.ts';
+import { emulatedDatabases, emulatedQueue, emulatedR2, read } from './emulation.ts';
+import { asDlqBinding, asKeysBinding, body, count, golden, KILL_SWITCH, ORIGIN, OTHER_EVENTS, rig, TEST_EVENTS, type Rig } from './rig.ts';
 
 // Compile-time check (tsc in CI): the raw key binding has no methods, so a direct use does not type-check.
 export function rawKeysUseDoesNotCompile(env: Env): void {
@@ -496,6 +496,58 @@ test('INTEL_KEYS is read-only: readOnlyD1 refuses every statement but one SELECT
   ]) assert.throws(() => ro.prepare(sql), ReadOnlyViolation, sql);
 });
 
+test('INTEL_KEYS is read-only: the statement readOnlyD1 returns hides the runtime one (R10-STMT-1)', async () => {
+  // Shaped like workerd's D1PreparedStatement: run() executes this.statement on this.dbSession, both public and writable.
+  const writes: string[] = [];
+  class Session {
+    exec(sql: string) {
+      writes.push(`exec ${sql}`);
+      return Promise.resolve({});
+    }
+  }
+  class Statement {
+    statement: string;
+    dbSession = new Session();
+    params: unknown[] = [];
+    constructor(sql: string) {
+      this.statement = sql;
+    }
+    bind(...params: unknown[]) {
+      const next = new Statement(this.statement);
+      next.params = params;
+      return next;
+    }
+    first() {
+      return Promise.resolve({ sql: this.statement, params: this.params });
+    }
+    all() {
+      return Promise.resolve({ results: [{ sql: this.statement, params: this.params }] });
+    }
+    run() {
+      writes.push(`run ${this.statement}`);
+      return Promise.resolve({});
+    }
+  }
+  const raw = { prepare: (sql: string) => new Statement(sql) };
+  const stmt = readOnlyD1(raw as unknown as D1Like).prepare(REGISTRY_SQL);
+  const bound = stmt.bind('k1');
+  for (const s of [stmt, bound]) {
+    assert.ok(Object.isFrozen(s));
+    assert.deepEqual(Object.keys(s).sort(), ['all', 'bind', 'first', 'run']);
+    const loose = s as unknown as Record<string, unknown>;
+    assert.equal(loose.statement, undefined);
+    assert.equal(loose.dbSession, undefined);
+    assert.throws(() => {
+      loose.statement = 'DELETE FROM ingestion_public_keys';
+    }, TypeError);
+    await assert.rejects(s.run(), ReadOnlyViolation);
+  }
+  // Reads still reach the database, with the checked SQL and the bound parameters.
+  assert.deepEqual(await stmt.all(), { results: [{ sql: REGISTRY_SQL, params: [] }] });
+  assert.deepEqual(await bound.first(), { sql: REGISTRY_SQL, params: ['k1'] });
+  assert.deepEqual(writes, []);
+});
+
 /** Every file under src/, recursively, whatever its extension: bindingFindings refuses any that is not .ts. */
 function sources(dir: URL, prefix = ''): { name: string; text: string }[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
@@ -549,7 +601,7 @@ test('the owner alert sends codes and counts only, and is refused (left pending)
     constructor(readonly from: string, readonly to: string, readonly raw: string) {}
   }
   const loadEmail = async () => ({ EmailMessage });
-  const base = { INTEL_DB: emulatedDatabases().db, INTEL_KEYS: asKeysBinding(emulatedDatabases().keys), INTEL_QUARANTINE: emulatedR2() };
+  const base = { INTEL_DB: emulatedDatabases().db, INTEL_KEYS: asKeysBinding(emulatedDatabases().keys), INTEL_QUARANTINE: emulatedR2(), INTEL_QUEUE: emulatedQueue(), INTEL_DLQ_METRICS: asDlqBinding({ metrics: async () => ({ backlogCount: 0, backlogBytes: 0 }) }) };
   await assert.rejects(alertOwner({ ...base, INTEL_OWNER_ALERT: binding }, 'kill-switch-engaged', { batches: 1 }, (e) => logs.push(e), loadEmail), /owner-alert-not-configured/);
   assert.deepEqual([...logs], [{ event: 'owner-alert-not-configured', code: 'kill-switch-engaged' }], 'not sent, so the caller leaves it pending');
   assert.equal(sent.length, 0);
@@ -561,6 +613,11 @@ test('the owner alert sends codes and counts only, and is refused (left pending)
   const m = sent[0] as EmailMessage;
   assert.deepEqual([m.from, m.to], ['alerts@example.invalid', 'owner@example.invalid']);
   assert.deepEqual(m.raw.split('\r\n\r\n')[1].split('\r\n'), ['code: kill-switch-engaged', 'batches: 1']);
+  // send_email refuses a raw message without Message-ID; Date is required by RFC 5322 (#674 review 14).
+  const headers = m.raw.split('\r\n\r\n')[0].split('\r\n');
+  assert.match(headers.find((h) => h.startsWith('Message-ID: ')) ?? '', /^Message-ID: <[0-9a-f-]{36}@example\.invalid>$/);
+  const date = (headers.find((h) => h.startsWith('Date: ')) ?? '').slice(6);
+  assert.ok(Math.abs(Date.parse(date) - Date.now()) < 60_000, date);
 });
 
 test('the Worker entry routes batches and answers 404 elsewhere', async () => {
