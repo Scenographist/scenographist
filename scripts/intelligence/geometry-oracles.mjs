@@ -334,8 +334,10 @@ export function aabbIntersection(a, b) {
   const max = [0, 1, 2].map((i) => Math.min(a.max[i], b.max[i]));
   if (min.some((lo, i) => lo > max[i])) return { kind: 'disjoint', box: null, volume: 0, volumeBound: 0 };
   if (min.some((lo, i) => lo === max[i])) return { kind: 'touch', box: { min, max }, volume: 0, volumeBound: 0 };
-  const volume = (max[0] - min[0]) * (max[1] - min[1]) * (max[2] - min[2]);
-  return { kind: 'overlap', box: { min, max }, volume, volumeBound: gamma(5) * volume };
+  const { ints: [lx, ly, lz, ux, uy, uz], exponent } = commonScale([...min, ...max]);
+  const { value, bound } = roundedRatio((ux - lx) * (uy - ly) * (uz - lz), 1n, 3 * exponent);
+  finite(value, 'overlap volume');
+  return { kind: 'overlap', box: { min, max }, volume: value, volumeBound: bound };
 }
 
 // --- transforms ----------------------------------------------------------------------
@@ -692,6 +694,16 @@ export function exactSignedVolume6(mesh) {
  */
 export function meshVolume(mesh) {
   const { vertices, triangles } = checkMesh(mesh);
+  // A conservative exponent range keeps products, cancellation and the error
+  // estimates away from overflow and gradual underflow. Else use the exact sum.
+  const extreme = vertices.some((point) => point.some((value) =>
+    value !== 0 && (Math.abs(value) < 2 ** -256 || Math.abs(value) > 2 ** 256)));
+  if (extreme) {
+    const { n, e } = exactSignedVolume6(mesh);
+    const { value, bound } = roundedRatio(n, 6n, e);
+    finite(value, 'signed mesh volume');
+    return { volume: value, bound };
+  }
   let sum = 0;
   let magnitudes = 0;
   let permanents = 0;

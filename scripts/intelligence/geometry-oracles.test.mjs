@@ -178,6 +178,25 @@ test('box overlap is exact and classified', () => {
   assert.throws(() => g.aabbIntersection({ min: [1, 0, 0], max: [0, 1, 1] }, a), { code: 'MALFORMED_INPUT' });
 });
 
+test('overlap and mesh volumes have valid bounds across extreme intermediate ranges', () => {
+  const origin = [0, 0, 0];
+  const cases = [
+    { max: [2 ** 600, 2 ** 600, 2 ** -600], expected: 2 ** 600, bound: 0 },
+    { max: [2 ** -359, 2 ** -359, 2 ** -359], expected: 0, bound: Number.MIN_VALUE },
+  ];
+  for (const { max, expected, bound } of cases) {
+    const box = { min: origin, max };
+    const intersection = g.aabbIntersection(box, box);
+    assert.equal(intersection.kind, 'overlap');
+    assert.equal(intersection.volume, expected);
+    assert.equal(intersection.volumeBound, bound);
+    assert.deepEqual(g.meshVolume(g.boxMesh(origin, max)), { volume: expected, bound });
+  }
+  const beyondRange = { min: origin, max: [2 ** 450, 2 ** 450, 2 ** 450] };
+  assert.throws(() => g.aabbIntersection(beyondRange, beyondRange), { code: 'NON_FINITE' });
+  assert.throws(() => g.meshVolume(g.boxMesh(origin, beyondRange.max)), { code: 'NON_FINITE' });
+});
+
 test('quarter turns are exact integer matrices in the product convention', () => {
   assert.deepEqual(g.quarterTurnMatrix([0, 0, 0]), [[1, 0, 0], [0, 1, 0], [0, 0, 1]]);
   assert.deepEqual(g.quarterTurnMatrix([0, 0, 90]), [[0, -1, 0], [1, 0, 0], [0, 0, 1]]);

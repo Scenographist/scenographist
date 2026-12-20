@@ -36,11 +36,11 @@ whatever made the inputs (a tessellator, a CAD kernel, a scanner).
 |---|---|---|
 | Exact arithmetic | `dyadic`, `commonScale`, `dyadicToNumber` | Each finite double read as n · 2^e with n a BigInt. `dyadicToNumber` rounds to nearest, ties to even. |
 | Predicates | `orient2d`, `orient3d`, and their `Exact`, `Detail` and `Naive` forms | Exact sign for every finite input. A float evaluation with Shewchuk's stage-A bound decides easy cases. BigInt arithmetic decides the rest. `Detail` says which stage decided. `Naive` is unprotected and is there only for comparison. |
-| Intersections | `segmentIntersection2d`, `onSegment2d`, `aabbIntersection` | Exact classification: proper, touch, overlap or disjoint for segments; overlap, touch or disjoint for boxes. Touch and overlap points and the overlap box are exact. A proper crossing is rounded to nearest, ties to even, from an exact rational. The compatibility flag remains `pointExact: false`. `pointErrorBound` gives two absolute bounds, zero for an exact coordinate, half a rounding step otherwise, rounded up to the smallest positive subnormal when needed. The box overlap volume carries `volumeBound` = gamma(5)·volume. |
+| Intersections | `segmentIntersection2d`, `onSegment2d`, `aabbIntersection` | Exact classification: proper, touch, overlap or disjoint for segments; overlap, touch or disjoint for boxes. Touch and overlap points and the overlap box are exact. A proper crossing is rounded to nearest, ties to even, from an exact rational. The compatibility flag remains `pointExact: false`. `pointErrorBound` gives two absolute bounds, zero for an exact coordinate, half a rounding step otherwise, rounded up to the smallest positive subnormal when needed. The box overlap volume rounds the exact product of the three extents and carries an absolute rounding bound. |
 | Transforms | `rotationMatrix`, `quarterTurnMatrix`, `applyRotation`, `rotationErrorBound`, `placePoint`, `trigErrorBound` | The convention of `shared/lens/geometry.ts`: degrees, X applied first, then Y, then Z (M = Rz·Ry·Rx). Quarter turns give exact integer matrices. `applyRotation` uses the product's operation order, so `rotationErrorBound` (Euclidean) applies to that function's output. |
 | Axis change | `Y_UP_TO_Z_UP`, `Z_UP_TO_Y_UP`, `yUpToZUp`, `zUpToYUp`, `conjugateYUpToZUp`, `sceneMetresToZUpMillimetres` | Scene (right-handed, Y-up, metres) to exchange (right-handed, Z-up): C(x, y, z) = (x, −z, y), as `shared/export/mvr-transform.ts` and `toZUp` do it. C is the exact +90° turn about X, so handedness is kept. Points and orientations (C·R·Cᵀ) convert exactly, because C only moves and negates components. Metres to millimetres rounds once per component, within u·‖1000v‖. A scene turn about +Z becomes a turn about −Y, not +Y. A test shows that renaming Euler axes gets this sign wrong. |
 | Mesh topology | `meshTopology`, `checkMesh`, `exactlyCollinear3` | Exact counts: boundary edges, non-manifold edges and vertices, edges wound the same way by both neighbours, degenerate faces (repeated index or exactly collinear corners), components, Euler characteristic, genus, and `watertight`. |
-| Volume | `exactSignedVolume6`, `meshVolume` | Exact six-times-volume as n · 2^e, and a float divergence-theorem volume with a rounding bound. |
+| Volume | `exactSignedVolume6`, `meshVolume` | Exact six-times-volume as n · 2^e, and a float divergence-theorem volume with a rounding bound. Extreme coordinate scales use the exact sum before rounding. |
 | Analytical solids | `analytic.box`, `analytic.cylinder`, `analytic.sphere`, `analytic.regularPrism` | Volume and area with bounds that include the rounding of `Math.PI`, `Math.sin` and `Math.cos`. B-rep counts are given for the box and for the cylinder as OpenCascade builds it (one seam edge). The regular prism is what a cylinder tessellated with n segments encloses, with its chordal deviation. |
 | B-rep | `eulerPoincare` | V − E + F − (L − F) = 2(S − G), over counts as a CAD reader reports them. Loops default to faces and genus to 0. |
 | Generators | `boxMesh`, `prismMesh`, `torusMesh` | Deterministic, closed and outward-wound meshes for expected-value tests: genus 0, 0 and 1. |
@@ -54,6 +54,11 @@ Refusals throw `GeometryOracleError` with a stable `code`:
 | `NON_FINITE` | A coordinate, angle or value is NaN, ±Infinity or not a number. |
 | `MALFORMED_INPUT` | A point has the wrong number of components, a box has min > max, a size is not positive, `gamma(n)` is out of range, or B-rep counts are not non-negative integers or have fewer loops than faces. |
 | `MALFORMED_MESH` | A mesh has no vertices or triangles array, a vertex that is not three numbers, or a triangle index that is not an integer naming a vertex. |
+
+A box or mesh volume outside binary64's finite range is refused with
+`NON_FINITE`. A positive volume that rounds to zero has a nonzero bound. The
+finite extreme fixtures cover an intermediate overflow with a representable
+answer and a volume below the smallest subnormal.
 
 When a bound comes out vacuous (larger than the value it bounds), believe it.
 `meshVolume` on a small box a million units from the origin gives −27 for a
