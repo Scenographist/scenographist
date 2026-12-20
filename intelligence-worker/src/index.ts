@@ -5,21 +5,23 @@
 // Contract and failure handling: docs/intelligence/ingestion.md.
 //
 // Bindings used here: INTEL_DB, INTEL_KEYS (through readOnlyD1 only),
-// INTEL_QUARANTINE and INTEL_OWNER_ALERT. INTEL_OBJECTS, INTEL_QUEUE and
-// INTEL_DLQ_METRICS belong to #600 to #602 and are not touched.
+// INTEL_QUARANTINE and INTEL_OWNER_ALERT. INTEL_DB also holds the metadata
+// and outbox of #600 (metadata.ts). INTEL_OBJECTS, INTEL_QUEUE and
+// INTEL_DLQ_METRICS belong to #601 and #602 and are not touched.
 
 import matrix from '../../docs/intelligence/authority-matrix.json' with { type: 'json' };
 import { parseJsonl } from '../../scripts/intelligence/bounded-input.mjs';
 import { assertNoSecrets } from '../../scripts/intelligence/redact.mjs';
-import { loadSchema, validate } from '../../scripts/intelligence/schemas.mjs';
+import { loadSchema, recordDigest, validate } from '../../scripts/intelligence/schemas.mjs';
 import { handleIngest, type IngestDeps } from './ingest.ts';
-import { RegistryCache, readOnlyD1, type D1Like, type KeysBinding, type R2Like } from './stores.ts';
+import { reconcile } from './metadata.ts';
+import { pruneNonces, readKillSwitch, RegistryCache, readOnlyD1, type D1Batchable, type D1Like, type KeysBinding, type R2Listable } from './stores.ts';
 import { checkIngestionConfig, type IngestionConfig } from './verify.ts';
 
 export interface Env {
-  INTEL_DB: D1Like;
+  INTEL_DB: D1Batchable;
   INTEL_KEYS: KeysBinding;
-  INTEL_QUARANTINE: R2Like;
+  INTEL_QUARANTINE: R2Listable;
   INTEL_OWNER_ALERT?: { send(message: unknown): Promise<void> };
   INTEL_ALERT_FROM?: string;
   INTEL_ALERT_TO?: string;
@@ -110,13 +112,40 @@ export function depsFor(env: Env, overrides: Partial<IngestDeps> = {}): IngestDe
     assertNoSecrets: (value) => assertNoSecrets(value),
     validateRecord: (kind, record) => validate(kind, record),
     fieldNames: (kind) => schemaFieldNames(kind),
+    recordDigest: (record) => recordDigest(record),
     alertOwner: (code, counts) => alertOwner(env, code, counts, log),
     log,
     ...overrides,
   };
 }
 
+/** The daily cron of the resource plan (crons[0]): reconciliation here (#600); the dead-letter status is #601's. */
+export const DAILY_CRON = '23 3 * * *';
+/** An object younger than this may belong to an ingest still writing its row. */
+export const RECONCILE_GRACE_SECONDS = 900;
+/** The listing held in memory per run; past it the object checks are skipped and logged (#602 keeps quarantine bounded). */
+export const RECONCILE_MAX_OBJECTS = 200_000;
+
 export default {
+  /**
+   * The daily run: checks the kill switch first and stops while it is
+   * engaged (resource plan crons[0], stopsWhenKillSwitchEngaged); then
+   * deletes expired nonces and reconciles partial writes. It never deletes
+   * an object or a batch row. Other crons are not #600's and do nothing here.
+   */
+  async scheduled(controller: { cron: string; scheduledTime: number }, env: Env): Promise<void> {
+    const log = (entry: Record<string, unknown>) => console.log(JSON.stringify(entry));
+    if (controller.cron !== DAILY_CRON) return;
+    const now = Math.floor(controller.scheduledTime / 1000);
+    if ((await readKillSwitch(env.INTEL_DB)).engaged) {
+      log({ event: 'reconcile-skipped', reason: 'kill-switch-engaged' });
+      return;
+    }
+    const noncesDeleted = await pruneNonces(env.INTEL_DB, now);
+    const report = await reconcile(env.INTEL_DB, env.INTEL_QUARANTINE, { now, graceSeconds: RECONCILE_GRACE_SECONDS, maxObjects: RECONCILE_MAX_OBJECTS });
+    log({ event: report.complete ? 'reconciled' : 'reconcile-incomplete', noncesDeleted, ...report });
+  },
+
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname.startsWith(config.endpoint.pathPrefix)) return handleIngest(request, depsFor(env));

@@ -18,9 +18,17 @@ export interface D1Statement {
 export interface D1Like {
   prepare(sql: string): D1Statement;
 }
+/** INTEL_DB: D1 runs the statements of one batch() call as one transaction, all or none. */
+export interface D1Batchable extends D1Like {
+  batch(statements: D1Statement[]): Promise<D1Result[]>;
+}
 export interface R2Like {
   head(key: string): Promise<unknown | null>;
   put(key: string, value: Uint8Array, options?: { httpMetadata?: { contentType?: string }; customMetadata?: Record<string, string> }): Promise<unknown>;
+}
+/** The listing reconciliation reads (#600). */
+export interface R2Listable extends R2Like {
+  list(options: { prefix: string; cursor?: string; limit: number }): Promise<{ objects: { key: string; uploaded: Date | string }[]; truncated: boolean; cursor?: string }>;
 }
 
 // ---------------------------------------------------------------- INTEL_KEYS
@@ -114,6 +122,15 @@ export async function claimNonce(db: D1Like, keyId: string, nonce: string, expir
   throw new Error('nonce store gave no change count');
 }
 
+/**
+ * Deletes nonce rows whose expiry has passed (0001: a replay after that is
+ * refused as expired by its timestamp). Answers the number deleted.
+ */
+export async function pruneNonces(db: D1Like, now: number): Promise<number> {
+  const res = await db.prepare('DELETE FROM ingestion_nonces WHERE expires_at < ?1').bind(now).run();
+  return res?.meta?.changes ?? 0;
+}
+
 export interface KillSwitchState {
   engaged: boolean;
 }
@@ -171,31 +188,6 @@ export interface BatchRow {
 /** The batch row of a content address, if it was stored before. */
 export async function findBatch(db: D1Like, batchId: string, kind: string): Promise<BatchRow | null> {
   return db.prepare('SELECT batch_id, kind, state, record_count FROM ingestion_batches WHERE batch_id = ?1 AND kind = ?2').bind(batchId, kind).first<BatchRow>();
-}
-
-/**
- * Records a batch once. The primary key (batch_id, kind) makes a repeated
- * body idempotent: a second insert changes nothing, and the caller reads the
- * first row back. With requireReleased, the insert also changes nothing when
- * the kill switch is engaged (or its row is missing) at the moment of the
- * write, so an engage that lands between the switch read and this write
- * still stops the batch: the caller finds no row and refuses.
- */
-export async function insertBatch(
-  db: D1Like,
-  b: { batchId: string; kind: string; state: BatchState; recordCount: number; problems: string; keyId: string; identity: string; nonce: string; receivedAt: string; quarantineKey: string },
-  { requireReleased }: { requireReleased: boolean },
-): Promise<boolean> {
-  const res = await db
-    .prepare(
-      'INSERT INTO ingestion_batches (batch_id, kind, state, record_count, problems, key_id, identity, nonce, received_at, quarantine_key) ' +
-        'SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 ' +
-        (requireReleased ? 'WHERE (SELECT engaged FROM kill_switch WHERE id = 1) = 0 ' : 'WHERE 1 ') +
-        'ON CONFLICT (batch_id, kind) DO NOTHING',
-    )
-    .bind(b.batchId, b.kind, b.state, b.recordCount, b.problems, b.keyId, b.identity, b.nonce, b.receivedAt, b.quarantineKey)
-    .run();
-  return res?.meta?.changes === 1;
 }
 
 // ---------------------------------------------------------------- INTEL_QUARANTINE
