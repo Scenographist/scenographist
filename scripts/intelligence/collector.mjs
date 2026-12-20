@@ -93,7 +93,27 @@ const fail = (code, detail, status) => {
 };
 
 /** A failure worth retrying: the request failed outright, was rate-limited, or the server erred. */
-export const isTransient = (e) => e instanceof CollectorError && (e.status === null || e.status === 429 || (e.status >= 500 && e.status <= 599));
+export const isTransient = (e) => e instanceof CollectorError && (e.status === null || e.rateLimited === true || e.status === 429 || (e.status >= 500 && e.status <= 599));
+
+/**
+ * The error for a non-success HTTP answer. GitHub's primary and secondary
+ * rate limits usually answer 403 with x-ratelimit-remaining: 0 or a
+ * retry-after header, not 429; those are marked rateLimited, with the wait
+ * the server asked for in retryAfterMs when it gave one.
+ */
+function httpError(code, res, now) {
+  const e = new CollectorError(code, `status ${res.status}`, res.status);
+  const header = (name) => res.headers?.get?.(name) ?? null;
+  const retryAfter = header('retry-after');
+  const remaining = header('x-ratelimit-remaining');
+  const reset = header('x-ratelimit-reset');
+  if (res.status === 429 || (res.status === 403 && (remaining === '0' || retryAfter !== null))) {
+    e.rateLimited = true;
+    if (retryAfter !== null && /^\d{1,6}$/.test(retryAfter)) e.retryAfterMs = Number(retryAfter) * 1000;
+    else if (reset !== null && /^\d{1,12}$/.test(reset)) e.retryAfterMs = Math.max(0, Number(reset) * 1000 - now());
+  }
+  return e;
+}
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -104,7 +124,7 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
  * the CLI passes globalThis.fetch). The token goes to apiBase only. Error
  * messages never include a URL: a download redirect carries a signed query.
  */
-export function makeTransport({ fetch, token, apiBase = 'https://api.github.com', downloadHosts = DOWNLOAD_HOSTS } = {}) {
+export function makeTransport({ fetch, token, apiBase = 'https://api.github.com', downloadHosts = DOWNLOAD_HOSTS, now = Date.now } = {}) {
   if (typeof fetch !== 'function') fail('bad-request', 'no fetch');
   const base = new URL(apiBase);
   if (base.protocol !== 'https:' || base.username || base.password || base.search) fail('bad-request', 'apiBase');
@@ -126,7 +146,7 @@ export function makeTransport({ fetch, token, apiBase = 'https://api.github.com'
       }
       if (res.status !== 200) {
         await res.body?.cancel?.();
-        fail('metadata-unreadable', `status ${res.status}`, res.status);
+        throw httpError('metadata-unreadable', res, now);
       }
       try {
         const bytes = await readBounded(res.body, LIMITS.metadataBytes);
@@ -148,7 +168,7 @@ export function makeTransport({ fetch, token, apiBase = 'https://api.github.com'
       if (res.status === 410) fail('expired');
       if (res.status !== 302) {
         await res.body?.cancel?.();
-        fail('download-failed', `status ${res.status}`, res.status);
+        throw httpError('download-failed', res, now);
       }
       const target = allowedDownload(res.headers.get('location'), downloadHosts);
       let blob;
@@ -161,7 +181,7 @@ export function makeTransport({ fetch, token, apiBase = 'https://api.github.com'
       }
       if (blob.status !== 200) {
         await blob.body?.cancel?.();
-        fail('download-failed', `status ${blob.status}`, blob.status);
+        throw httpError('download-failed', blob, now);
       }
       try {
         return await readBounded(blob.body, maxBytes);
@@ -363,7 +383,10 @@ async function collectArtifact(transport, req, run, trust, raw) {
   } catch (e) {
     if (!(e instanceof CollectorError)) throw e;
     problems.push(e.code);
-    return result(e.code === 'expired' || e.code === 'download-failed' ? 'missing' : 'refused');
+    // Whether a later try may succeed: backfill (#596) does not store the
+    // attempt while any of its downloads failed this way.
+    const retry = e.code === 'download-failed' ? { downloadTransient: isTransient(e), ...(e.retryAfterMs !== undefined ? { retryAfterMs: e.retryAfterMs } : {}) } : {};
+    return result(e.code === 'expired' || e.code === 'download-failed' ? 'missing' : 'refused', retry);
   }
   if (zip.length !== artifact.sizeBytes) problems.push('size-mismatch');
   if (sha256(zip) !== artifact.zipSha256) problems.push('zip-digest-mismatch');

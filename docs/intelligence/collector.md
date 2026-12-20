@@ -202,7 +202,13 @@ rename would leave an empty claim, and the attempt would read as
   unbound one cannot be told apart. See `docs/intelligence/backfill.md`.
 - **IDs and errors:** each record has an idempotent `id` (`eventId`). Errors
   carry the HTTP `status` (`null` for a failed request), and `isTransient`
-  classifies them for retries (#596).
+  classifies them for retries (#596): a failed request, `429`, `5xx`, and a
+  `403` that is a rate limit (`x-ratelimit-remaining: 0` or `retry-after`).
+  A rate limit sets `rateLimited`, and `retryAfterMs` when the server said how
+  long to wait. A download that failed with a transient error is still a
+  `missing` record, marked `downloadTransient` (with `retryAfterMs` when
+  given), so a caller such as the backfill can try again instead of storing
+  it.
 - **Exit code:** `unbound` is not a failure of the collector. The CLI still
   exits `1` unless everything is `verified`.
 - **Whole zip in memory:** the zip is read into memory (64 MiB at most), as
