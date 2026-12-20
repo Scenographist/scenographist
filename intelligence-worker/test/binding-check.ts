@@ -10,8 +10,9 @@
 // (entryFindings), reach only the listed callers, declared only in
 // index.ts with its parameter written `env: Env` (callerFindings), and
 // index.ts exports nothing workerd could serve as another entrypoint
-// (exportFindings). Name-based by nature, it does not see a local function
-// shadowing readOnlyD1.
+// (exportFindings). The functions that receive a binding (readOnlyD1,
+// readDlqMetrics, dispatchOutbox) are declared only in their home files and
+// imported under their own names, so no local function can shadow them.
 
 import ts from 'typescript';
 
@@ -34,7 +35,22 @@ const ENV_FORMS = [
   /^env\)/, // registryFor(env), depsFor(env), runDaily(controller, env), runQueue(batch, env)
   /^env,/, // alertOwner(env, …)
 ];
-const ENV_CALLERS = /(?:^|[^\w$.])(?:(?:registryFor|depsFor|alertOwner)\(|runDaily\(controller, |runQueue\(batch, )$/;
+/**
+ * The functions `env` may be passed to, and the position of their env parameter. Every declaration
+ * of these names is a function in index.ts whose parameter there is written `env: Env`, so the env
+ * rules above apply inside it (callerFindings). The calls allowed to pass `env` are derived from
+ * this table, so the two cannot drift apart (fourth review of #674, R4-SYNC-1): to pass env to a
+ * new function, add it here, and its declaration is then pinned too.
+ */
+export const ENV_PARAMS: Record<string, number> = { registryFor: 0, depsFor: 0, alertOwner: 0, runDaily: 1, runQueue: 1 };
+const ENV_CALLERS = new RegExp(`(?:^|[^\\w$.])(?:${Object.keys(ENV_PARAMS).map((fn) => `${fn}\\(${'[A-Za-z_$][\\w$]*, '.repeat(ENV_PARAMS[fn])}`).join('|')})$`);
+
+/**
+ * Functions that receive a binding, by their home file: each is declared only there, as a top-level
+ * function, and imported only from there under its own name. A local function of the same name
+ * (shadowing the real one) or an aliased import fails (fourth review of #674, R4-SHADOW-1).
+ */
+export const HOMES: Record<string, string> = { readDlqMetrics: 'queue.ts', dispatchOutbox: 'queue.ts', readOnlyD1: 'stores.ts' };
 
 /**
  * Syntax the name scan cannot see through: an identifier spelled with a
@@ -103,14 +119,10 @@ export function bindingFindings(name: string, text: string): string[] {
 }
 
 /**
- * The functions `env` may be passed to, and the position of their env parameter. Every declaration
- * of these names is a function in index.ts whose parameter there is written `env: Env`, so the env
- * rules above apply inside it. Without this a caller could take the bindings under
- * another name (`runQueue(batch, b: Parameters<typeof runDaily>[1])`) and walk them (third review
- * of #674, R3-BIND-1).
+ * Pins what the names in ENV_PARAMS and HOMES are bound to. Without this a caller could take the
+ * bindings under another name (`runQueue(batch, b: Parameters<typeof runDaily>[1])`, third review
+ * of #674, R3-BIND-1), or a local readDlqMetrics could shadow the reviewed one (R4-SHADOW-1).
  */
-export const ENV_PARAMS: Record<string, number> = { registryFor: 0, depsFor: 0, alertOwner: 0, runDaily: 1, runQueue: 1 };
-
 function callerFindings(name: string, src: string): string[] {
   const file = ts.createSourceFile('check.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const out: string[] = [];
@@ -118,7 +130,14 @@ function callerFindings(name: string, src: string): string[] {
     // Declarations that bind the name in scope (a property or method name binds nothing: `x.f(env` is refused by the env rules).
     const parent = node.parent as (ts.Node & { name?: ts.Node }) | undefined;
     const binds = !!parent && (ts.isFunctionDeclaration(parent) || ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent) || ts.isClassDeclaration(parent) || ts.isImportSpecifier(parent) || ts.isImportClause(parent) || ts.isNamespaceImport(parent) || ts.isImportEqualsDeclaration(parent) || ts.isEnumDeclaration(parent) || ts.isModuleDeclaration(parent));
-    if (ts.isIdentifier(node) && Object.hasOwn(ENV_PARAMS, node.text) && binds && parent!.name === node) {
+    if (ts.isIdentifier(node) && ts.isImportSpecifier(node.parent) && (Object.hasOwn(HOMES, node.text) || Object.hasOwn(ENV_PARAMS, node.text))) {
+      const spec = node.parent;
+      const from = spec.parent.parent.parent.moduleSpecifier;
+      const home = HOMES[node.text];
+      if (!home || spec.propertyName || !ts.isStringLiteral(from) || from.text !== `./${home}`) out.push(`${name}: ${node.text} may only be imported from ./${home ?? 'index.ts (never)'} under its own name`);
+    } else if (ts.isIdentifier(node) && Object.hasOwn(HOMES, node.text) && binds && parent!.name === node) {
+      if (name !== HOMES[node.text] || parent!.parent !== file) out.push(`${name}: ${node.text} may only be declared at the top level of ${HOMES[node.text]}`);
+    } else if (ts.isIdentifier(node) && Object.hasOwn(ENV_PARAMS, node.text) && binds && parent!.name === node) {
       // Only a function has parameters, so any other declaration of the name fails here.
       const pinned = name === 'index.ts' && (parent as ts.SignatureDeclarationBase).parameters?.[ENV_PARAMS[node.text]]?.getText(file) === 'env: Env';
       if (!pinned) out.push(`${name}: ${node.text} may only be declared in index.ts, as a function taking \`env: Env\``);
@@ -139,7 +158,14 @@ function exportFindings(name: string, src: string): string[] {
   const file = ts.createSourceFile('check.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const out: string[] = [];
   const exported = new Set<string>();
-  const literal = (e: ts.Expression | undefined) => !!e && (ts.isStringLiteral(e) || ts.isNumericLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e));
+  const literal = (e: ts.Expression | undefined): boolean =>
+    !!e &&
+    (ts.isStringLiteral(e) ||
+      ts.isNumericLiteral(e) ||
+      ts.isNoSubstitutionTemplateLiteral(e) ||
+      e.kind === ts.SyntaxKind.TrueKeyword ||
+      e.kind === ts.SyntaxKind.FalseKeyword ||
+      (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(e.operand)));
   for (const st of file.statements) {
     const mods = ts.canHaveModifiers(st) ? (ts.getModifiers(st) ?? []) : [];
     if (ts.isExportDeclaration(st)) {
@@ -148,7 +174,7 @@ function exportFindings(name: string, src: string): string[] {
     }
     if (ts.isExportAssignment(st) || !mods.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) || mods.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword)) continue;
     if (ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st)) continue;
-    if (ts.isFunctionDeclaration(st) && st.name && st.body) {
+    if (ts.isFunctionDeclaration(st) && st.name) {
       exported.add(st.name.text);
       continue;
     }
@@ -225,7 +251,7 @@ function queueFindings(name: string, src: string): string[] {
   // Best effort only: a name assembled at run time ('dlq_re' + 'plays') is not seen. The structural
   // fix keeps approvals out of the Worker's reach and is an owner decision (third review of #674).
   const reviewed = name === 'queue.ts' ? Object.values(APPROVAL_SQL) : [];
-  if (decodedStrings(src).some((t) => /replays/i.test(t) && !reviewed.includes(t))) {
+  if (decodedStrings(src).some((t) => /replays/i.test(t) && !reviewed.includes(t)) || namesAndPatterns(src).some((t) => /replays/i.test(t))) {
     out.push(`${name}: names the approvals table (dlq_replays) outside its reviewed statements`);
   }
   out.push(...entryFindings(name, src));
@@ -240,6 +266,19 @@ export const APPROVAL_SQL: Record<string, string> = {
   STUCK_SQL:
     "SELECT l.batch_id, l.kind, l.seq FROM batch_lifecycle l WHERE l.state = 'queued' AND l.updated_at < ?1 AND NOT EXISTS (SELECT 1 FROM dlq_replays r WHERE r.batch_id = l.batch_id AND r.kind = l.kind AND r.seq = l.seq - 1 AND (r.sent_at IS NULL OR r.sent_at >= ?1)) ORDER BY l.updated_at LIMIT ?2",
 };
+
+/** Identifiers and regular expression literals: a name can reach a string through `.name`, `Object.keys` or `.source` (R4-SCAN-1). */
+function namesAndPatterns(src: string): string[] {
+  const file = ts.createSourceFile('check.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const out: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node)) out.push(ts.idText(node as ts.Identifier));
+    if (ts.isRegularExpressionLiteral(node)) out.push(node.text);
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return out;
+}
 
 /** Every string and template text in the source, decoded (escapes resolved), as the program sees it. */
 function decodedStrings(src: string): string[] {

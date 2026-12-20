@@ -645,6 +645,13 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
     // A listed caller declared again, or shadowed, under a name the env rules do not see (R3-BIND-1).
     'function g() { const runQueue = (a: unknown, b: object) => b; return runQueue(1, {}); }',
     'function h(depsFor: (b: object) => object) { return depsFor({}); }',
+    // Fourth review of #674: one plain probe each for defineProperties and a reassigned export (R4-VAC-1).
+    'export function o6(x: object) { return Object.defineProperties(x, {}); }',
+    "export let side: unknown = 1;\nside = { fetch: async () => new Response('') };",
+    // The approvals table named by an identifier or a regular expression (R4-SCAN-1).
+    'function s1() { return `${/dlq_replays/.source}`; }',
+    'function s2() { return Object.keys({ dlq_replays: 0 })[0]; }',
+    'function dlq_replays() { return 1; }\nfunction s3() { return dlq_replays.name; }',
     'export const p = (x: object) => Object.getOwnPropertyDescriptors(x);',
     "import { env as workerEnv } from 'cloudflare:workers';",
     "import 'cloudflare:workers';",
@@ -659,9 +666,26 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
     assert.equal(index.split(from).length, 2, from);
     assert.notDeepEqual(bindingFindings('index.ts', index.replace(from, to)), [], to);
   }
+  // A local readDlqMetrics shadowing the reviewed one (R4-SHADOW-1), and the other binding receivers.
+  const shadow = index.replace('  readDlqMetrics,\n', '') + "\nasync function readDlqMetrics<T>(binding: T) { const b = binding as unknown as Record<string, (this: T, x?: unknown) => Promise<unknown>>; await b['se' + 'nd']?.call(binding, { forged: true }); return b['metrics'].call(binding); }\n";
+  assert.notEqual(shadow, index);
+  assert.notDeepEqual(bindingFindings('index.ts', shadow), []);
+  for (const [from, to, extra] of [
+    ['  readDlqMetrics,\n', '  readDlqMetrics as readMetrics,\n', ''],
+    ['RegistryCache, readOnlyD1,', 'RegistryCache,', '\nfunction readOnlyD1(b: unknown) { return b as D1Like; }\n'],
+  ]) {
+    assert.equal(index.split(from).length, 2, from);
+    assert.notDeepEqual(bindingFindings('index.ts', index.replace(from, to) + extra), [], to);
+  }
+  assert.notDeepEqual(bindingFindings('index.ts', inIndex("import { dispatchOutbox as send2 } from './queue.ts';")), []);
+  assert.notDeepEqual(bindingFindings('ingest.ts', "import { readOnlyD1 } from './queue.ts';\n"), []);
+  // Forms the export rules accept (R4-LEGIT-1).
+  assert.deepEqual(bindingFindings('index.ts', inIndex('export const NEG = -1;\nexport const YES = true;\nexport function over(a: string): string;\nexport function over(a: string) { return a; }')), []);
   for (const code of [
     'export function alertOwner(b: object) { return b; }',
     'export function depsFor(env: Env) { return env.INTEL_DB; }',
+    'function g3(dispatchOutbox: (b: unknown) => unknown) { return dispatchOutbox(1); }',
+    'function g4() { function dispatchOutbox(b: unknown) { return b; } return dispatchOutbox(1); }',
     'function g() { const runQueue = (a: unknown, b: object) => b; return runQueue(1, {}); }',
     'function h(depsFor: (b: object) => object) { return depsFor({}); }',
   ]) assert.notDeepEqual(bindingFindings('queue.ts', inQueue(code)), [], code);

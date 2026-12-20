@@ -229,8 +229,9 @@ in `binding-check.ts`:
 Any other mention fails the check: quoted, bracketed, schema-qualified,
 or inside a changed statement. The check also decodes every string and
 template literal in `src/` and refuses the name in the decoded text, so
-escapes such as `\x72eplays` or `\u0072eplays` do not hide it. This is best
-effort: a name assembled at run time from pieces (`'dlq_re' + 'plays'`,
+escapes such as `\x72eplays` or `\u0072eplays` do not hide it, and refuses it
+as an identifier or in a regular expression (which reach a string through
+`.name`, `Object.keys` or `.source`). This is best effort: a name assembled at run time from pieces (`'dlq_re' + 'plays'`,
 `['dlq_re', 'plays'].join('')`) is not seen.
 
 **This is an interim guard.** The second review of #674 (finding 1) showed
@@ -323,7 +324,13 @@ only protection. Five layers:
    `runQueue`) may be declared only as functions of `index.ts` whose
    parameter is written `env: Env`: never as a variable, parameter or
    import, and never in another file. So the `env` rules apply one call down as well (third
-   review, R3-BIND-1).
+   review, R3-BIND-1). The calls allowed to pass `env` are derived from the
+   same table, so adding a callee pins its declaration too (fourth review,
+   R4-SYNC-1). The functions that receive a binding, `readOnlyD1`
+   (`stores.ts`), `readDlqMetrics` and `dispatchOutbox` (`queue.ts`), are
+   declared only at the top level of their home file and imported only from
+   it under their own name, so a local function cannot shadow them (fourth
+   review, R4-SHADOW-1).
 4. **Where any send appears.** `send` and `sendBatch` may appear only in
    their four listed places:
    - the `sendBatch` in `dispatchOutbox` and its `QueueProducer` declaration;
@@ -332,9 +339,10 @@ only protection. Five layers:
    Anything else matching `send` in any `src/` file fails, strings included.
 5. **No other entrypoint.** workerd also serves the main module's named
    exports, so a plain object with a `fetch` method would receive the
-   bindings under any name. `index.ts` exports only types, functions and
-   constants that are plain literals: no object, class, export list or
-   re-export. An exported function is only ever called, never aliased or
+   bindings under any name. `index.ts` exports only types, functions
+   (overload signatures included) and `const`s that are plain literals
+   (string, number, negative number, `true`, `false`): no object, array,
+   class, `let`, export list or re-export. An exported function is only ever called, never aliased or
    given a property, and no other file imports `index.ts` (third review,
    R3-RT-1).
 
@@ -437,7 +445,7 @@ npm run test:intelligence-worker
 npx tsc -p tsconfig.intelligence-worker.json
 ```
 
-Mutation checks removed or weakened 56 guards one at a time, and at least
+Mutation checks removed or weakened 67 guards one at a time, and at least
 one test failed each time:
 
 - **The consumer:**
@@ -473,6 +481,8 @@ one test failed each time:
   - the export rules: export lists, the literal-constant rule, call-only use
     of exported functions, no import of `index.ts`;
   - each banned `Object` member on its own;
+  - the home-file rules (declaration place, import source, no alias) and the
+    identifier and regular-expression scan for the approvals table;
   - the decoded-literal scan;
   - the stuck sweep's seq guard;
   - the approvals-name rule;
