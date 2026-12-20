@@ -109,8 +109,9 @@ The token needs only `actions: read`.
 `writeCollection(outDir, collection)` writes one run attempt,
 `<outDir>/<run>/<attempt>/`, whole or not at all:
 - `_run.json`: run, trust, and every artifact's name, outcome and problems.
-  This includes refusals with no usable name (`name: null`), which have no
-  directory of their own. The leading `_` cannot clash with an artifact name.
+  Refusals appear only in this summary. A refused artifact has no evidence
+  directory, artifact record or payload. A refusal with no usable name is
+  listed as `name: null`. The leading `_` cannot clash with an artifact name.
 - `<artifact>/record.json`: run, trust, artifact, outcome, problems, and for
   every member:
   - path, size and SHA-256 of the original bytes;
@@ -154,7 +155,7 @@ Of the CI24 tests (#597, [list](https://github.com/Scenographist/scenographist/i
 
 | CI24 | Test |
 |---|---|
-| 1 forged receipt | a manifest naming another commit, run, attempt, workflow, repository, artifact or job |
+| 1 forged receipt | a manifest naming another commit, run, attempt, workflow, repository, artifact or job. A producer mismatch leaves only a run-level refusal. |
 | 2 post-upload change | one flipped bit in the served zip |
 | 3 self-supplied digest | a member changed and the manifest rebuilt to agree with it |
 | 4 PR content execution | a `postinstall` script and `package.json` in the artifact; a sentinel file proves nothing ran, and no script is stored |

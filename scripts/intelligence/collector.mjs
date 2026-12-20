@@ -385,7 +385,11 @@ async function collectArtifact(transport, req, run, trust, raw) {
     problems.push(e.code);
     // Whether a later try may succeed: backfill (#596) does not store the
     // attempt while any of its downloads failed this way.
-    const retry = e.code === 'download-failed' ? { downloadTransient: isTransient(e), ...(e.retryAfterMs !== undefined ? { retryAfterMs: e.retryAfterMs } : {}) } : {};
+    const retry = e.code === 'download-failed' ? {
+      downloadTransient: isTransient(e),
+      ...(e.rateLimited ? { downloadRateLimited: true } : {}),
+      ...(e.retryAfterMs !== undefined ? { retryAfterMs: e.retryAfterMs } : {}),
+    } : {};
     return result(e.code === 'expired' || e.code === 'download-failed' ? 'missing' : 'refused', retry);
   }
   if (zip.length !== artifact.sizeBytes) problems.push('size-mismatch');
@@ -405,6 +409,11 @@ async function collectArtifact(transport, req, run, trust, raw) {
   const manifestDigestHex = bindManifest(entries, run, artifact, req.expect[artifact.name], binding);
   problems.push(...binding, ...trust.reasons);
 
+  const expected = req.expect[artifact.name] !== undefined;
+  const unbound = binding.length === 1 && (binding[0] === 'no-trusted-manifest' || (binding[0] === 'no-manifest' && !expected));
+  const outcome = binding.length && !unbound ? 'refused' : !trust.trusted ? 'untrusted' : unbound ? 'unbound' : 'verified';
+  if (outcome === 'refused') return result(outcome);
+
   const members = [];
   const files = [];
   for (const e of entries) {
@@ -423,9 +432,6 @@ async function collectArtifact(transport, req, run, trust, raw) {
   }
 
   // Unbound: nothing to bind against. A manifest the caller expected but the zip lacks is a refusal.
-  const expected = req.expect[artifact.name] !== undefined;
-  const unbound = binding.length === 1 && (binding[0] === 'no-trusted-manifest' || (binding[0] === 'no-manifest' && !expected));
-  const outcome = binding.length && !unbound ? 'refused' : !trust.trusted ? 'untrusted' : unbound ? 'unbound' : 'verified';
   return result(outcome, { manifestDigest: manifestDigestHex, members, files });
 }
 
@@ -556,7 +562,7 @@ export function writeCollection(outDir, collection) {
     writeFileDurable(join(tmp, '_run.json'), JSON.stringify(runRecordOf(collection), null, 2) + '\n');
     written.push(rel('_run.json'));
     for (const a of collection.artifacts) {
-      if (!a.artifact.name) continue;
+      if (!a.artifact.name || a.outcome === 'refused') continue;
       writeFileDurable(join(tmp, a.artifact.name, 'record.json'), JSON.stringify(recordOf(collection, a), null, 2) + '\n');
       for (const f of a.files) writeFileDurable(join(tmp, a.artifact.name, 'files', f.path), f.text);
       written.push(rel(a.artifact.name));

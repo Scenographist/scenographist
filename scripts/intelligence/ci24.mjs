@@ -63,7 +63,9 @@ const SUPPORTING = [
     'the walk covers the whole history across invocations, past 1,000 runs',
     'a rate limit longer than a minute stops the invocation and keeps the checkpoint'],
   [regression, 'storage rate limit at the retry boundary stops the invocation without advancing the checkpoint',
-    'restart does not checkpoint a collection whose artifact record is missing'],
+    'restart does not checkpoint a collection whose artifact record is missing',
+    'restart checks the digest of a persisted member before marking the attempt collected',
+    'restart still recovers an intact collection written before event IDs were added'],
 ];
 
 function hash(bytes) {

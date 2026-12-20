@@ -29,7 +29,7 @@ The fields:
 - `tooManyAttempts`: runs with more than 20 attempts. Only the first 20 are collected.
 - `pending`: runs seen but not yet completed (queued, waiting for an approval, in progress). They are checked again by ID on every invocation, and never hold the walk back.
 - `complete`: `true` once the walk has reached the oldest run. Until then, each invocation takes up to `--pages` pages, newest runs first, then older history.
-- `stopped`: `null`, or why the invocation stopped early: `rate-limited` (GitHub asked for a wait over a minute, or kept refusing), `checkpoint-full` or `pending-full` (500 runs pending). Run again later; everything done so far is kept.
+- `stopped`: `null`, or why the invocation stopped early: `rate-limited` (GitHub or artifact storage asked for a wait over a minute, or kept refusing), `checkpoint-full` or `pending-full` (500 runs pending). Run again later. Everything done so far is kept.
 
 | Exit | Meaning |
 |---|---|
@@ -69,9 +69,11 @@ more may be read only to find where an anchor is now.
 The attempt directory is written before the checkpoint entry. A crash between
 the two leaves a complete attempt on disk with no entry. The next invocation
 sees the directory before fetching anything and reads that attempt's
-`_run.json`. If its schema, repository, run and attempt match and it lists its
-artifacts, the attempt is marked `collected`, with the artifact count from that
-record, and reported as `recovered`. If not, it is `store-mismatch`. A
+`_run.json`. Recovery checks the run identity, each listed non-refused artifact
+record, and the SHA-256 of every member the record says was stored. Intact
+collection/v1 records from before event IDs remain readable. A complete attempt
+is marked `collected` and reported as `recovered`. An absent, changed or
+mismatched file leaves `store-mismatch`. A
 mismatch is never overwritten, and the owner decides what to do with it. An
 *empty* directory is the claim `writeCollection` makes before renaming the
 finished attempt over it; a crash between the two leaves it. It is removed

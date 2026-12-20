@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -102,15 +102,47 @@ test('storage rate limit at the retry boundary stops the invocation without adva
   assert.equal(requests.includes('/repos/example/fixture/actions/runs/22/attempts/1'), false);
 });
 
-test('restart does not checkpoint a collection whose artifact record is missing', async (t) => {
-  const outDir = store(t);
+async function verifiedCollection(outDir) {
   const item = fixture(21);
   const { transport } = fakeTransport(new Map([[21, item]]));
   const collection = await collectRun(transport, { repository, runId: '21', attempt: 1, expect: item.expect });
   assert.equal(collection.artifacts[0].outcome, 'verified');
   writeCollection(outDir, collection);
-  rmSync(join(outDir, '21', '1', artifactName, 'record.json'));
+  return { transport, attempt: join(outDir, '21', '1') };
+}
+
+test('restart does not checkpoint a collection whose artifact record is missing', async (t) => {
+  const outDir = store(t);
+  const { transport, attempt } = await verifiedCollection(outDir);
+  rmSync(join(attempt, artifactName, 'record.json'));
   const summary = await backfill({ transport, repository, outDir });
   assert.deepEqual(summary.recovered, []);
   assert.deepEqual(summary.failed, [{ key: '21/1', code: 'store-mismatch' }]);
+});
+
+test('restart checks the digest of a persisted member before marking the attempt collected', async (t) => {
+  const outDir = store(t);
+  const { transport, attempt } = await verifiedCollection(outDir);
+  const file = join(attempt, artifactName, 'files', 'report.json');
+  writeFileSync(file, '{"sample":"changed after writing"}\n');
+  const summary = await backfill({ transport, repository, outDir });
+  assert.deepEqual(summary.recovered, []);
+  assert.deepEqual(summary.failed, [{ key: '21/1', code: 'store-mismatch' }]);
+  assert.match(readFileSync(file, 'utf8'), /changed after writing/);
+});
+
+test('restart still recovers an intact collection written before event IDs were added', async (t) => {
+  const outDir = store(t);
+  const { transport, attempt } = await verifiedCollection(outDir);
+  const indexPath = join(attempt, '_run.json');
+  const index = JSON.parse(readFileSync(indexPath, 'utf8'));
+  delete index.artifacts[0].id;
+  writeFileSync(indexPath, JSON.stringify(index));
+  const recordPath = join(attempt, artifactName, 'record.json');
+  const record = JSON.parse(readFileSync(recordPath, 'utf8'));
+  delete record.id;
+  writeFileSync(recordPath, JSON.stringify(record));
+  const summary = await backfill({ transport, repository, outDir });
+  assert.deepEqual(summary.recovered, ['21/1']);
+  assert.deepEqual(summary.failed, []);
 });

@@ -25,12 +25,12 @@
 //
 // Every collected artifact has an idempotent ID (eventId in collector.mjs).
 
-import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, mkdirSync, openSync, writeSync, fsyncSync, closeSync, renameSync, rmSync, rmdirSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, lstatSync, readFileSync, mkdirSync, openSync, writeSync, fsyncSync, closeSync, renameSync, rmSync, rmdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BoundedInputError, decodeUtf8, parseJson } from './bounded-input.mjs';
-import { CollectorError, SCHEMA as COLLECTION_SCHEMA, collectRun, writeCollection, isTransient, makeTransport } from './collector.mjs';
+import { BoundedInputError, LIMITS as INPUT_LIMITS, decodeUtf8, parseJson, safePath } from './bounded-input.mjs';
+import { CollectorError, SCHEMA as COLLECTION_SCHEMA, OUTCOMES, collectRun, eventId, writeCollection, isTransient, makeTransport } from './collector.mjs';
 
 export const SCHEMA = 'sceno.intelligence.backfill-checkpoint/v1';
 export const CHECKPOINT_FILE = 'checkpoint.json';
@@ -248,12 +248,48 @@ async function withRetries(fn, retries, sleep) {
 
 // ---------------------------------------------------------------- backfill
 
-/** The stored attempt's run record, when it is this repository, run and attempt; null otherwise. */
+const ARTIFACT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const STORED_SHA = /^[0-9a-f]{64}$/;
+
+function readStoredFile(directory, segments, maxBytes) {
+  let path = directory;
+  for (const segment of segments.slice(0, -1)) {
+    path = join(path, segment);
+    if (!lstatSync(path).isDirectory()) return null;
+  }
+  path = join(path, segments.at(-1));
+  const stat = lstatSync(path);
+  return stat.isFile() && stat.size <= maxBytes ? readFileSync(path) : null;
+}
+
+/** Recover only a complete attempt. The summary is an index, not evidence that its files survived. */
 function storedRunRecord(outDir, repository, runId, attempt) {
   try {
-    const r = parseJson(decodeUtf8(readFileSync(join(outDir, runId, String(attempt), '_run.json'))));
-    const ok = r?.schema === COLLECTION_SCHEMA && r.repository === repository && r.run?.id === runId && r.run?.attempt === attempt && Array.isArray(r.artifacts);
-    return ok ? r : null;
+    const directory = join(outDir, runId, String(attempt));
+    if (!lstatSync(join(outDir, runId)).isDirectory() || !lstatSync(directory).isDirectory()) return null;
+    const load = (segments) => parseJson(decodeUtf8(readStoredFile(directory, segments, INPUT_LIMITS.streamBytes)));
+    const r = load(['_run.json']);
+    if (r?.schema !== COLLECTION_SCHEMA || r.repository !== repository || r.run?.id !== runId || r.run.attempt !== attempt || !Array.isArray(r.artifacts)) return null;
+    for (const entry of r.artifacts) {
+      if (!OUTCOMES.includes(entry?.outcome)) return null;
+      // Refusals have only the run-level audit entry on current writers.
+      if (entry.outcome === 'refused') continue;
+      if (typeof entry.name !== 'string' || !ARTIFACT_NAME.test(entry.name)) return null;
+      const expectedId = eventId(repository, runId, attempt, entry.name);
+      // Collection/v1 records written before backfill did not have event IDs.
+      if (entry.id !== undefined && entry.id !== expectedId) return null;
+      const record = load([entry.name, 'record.json']);
+      if (record?.schema !== COLLECTION_SCHEMA || record.repository !== repository || record.run?.id !== runId || record.run.attempt !== attempt ||
+          record.id !== entry.id || record.artifact?.name !== entry.name || record.outcome !== entry.outcome || !Array.isArray(record.members)) return null;
+      for (const member of record.members) {
+        if (!safePath(member?.path) || typeof member.stored !== 'boolean') return null;
+        if (!member.stored) continue;
+        if (typeof member.storedSha256 !== 'string' || !STORED_SHA.test(member.storedSha256)) return null;
+        const bytes = readStoredFile(directory, [entry.name, 'files', ...member.path.split('/')], INPUT_LIMITS.zipEntryBytes);
+        if (!bytes || createHash('sha256').update(bytes).digest('hex') !== member.storedSha256) return null;
+      }
+    }
+    return r;
   } catch {
     return null;
   }
@@ -553,7 +589,10 @@ async function collectAttempt({ transport, repository, outDir, runId, attempt, e
     // keeps failing, do not store it, so a later invocation tries again.
     const pending = collection.artifacts.filter((a) => a.downloadTransient);
     if (!pending.length) break;
-    if (i >= retries) return { state: 'failed', code: 'download-transient' };
+    if (i >= retries) {
+      if (pending.some((a) => a.downloadRateLimited)) throw new RateLimitStop();
+      return { state: 'failed', code: 'download-transient' };
+    }
     const asked = pending.map((a) => a.retryAfterMs).filter((ms) => ms !== undefined);
     await sleep(waitFor(asked.length ? Math.max(...asked) : undefined, i));
   }
