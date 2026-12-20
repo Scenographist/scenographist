@@ -4,7 +4,7 @@
 # docs/intelligence/resource-plan.json. It provisions nothing and cannot deploy:
 #   - account_id, both database_id values and the owner alert's destination_address are
 #     REPLACE_WITH_... placeholders, not ids or addresses;
-#   - main names intelligence-worker/src/index.ts, which does not exist yet (#599);
+#   - main names intelligence-worker/src/index.ts (#599), but nothing builds or deploys it;
 #   - workers_dev and preview_urls are false and there are no routes.
 # Wrangler reads only wrangler.toml, wrangler.json or wrangler.jsonc by default,
 # so this file is used only if someone passes it with --config. Do not.

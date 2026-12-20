@@ -116,6 +116,8 @@ jobs:
       - run: node --test scripts/study/score.test.mjs
       # Offline repository graph and invalidation fixtures (SCENO-INT-23, #603).
       - run: npm run test:intelligence
+      # Intelligence ingestion API (SCENO-INT-19, #599): emulated D1 (node:sqlite) and R2, no network.
+      - run: npm run test:intelligence-worker
       - run: npm run check
       - run: npm test
       - run: node --import tsx --test scripts/security-smoke.test.mjs
