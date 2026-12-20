@@ -573,6 +573,25 @@ test('dlq_status: depth, bytes and the oldest message age from metrics(); one ex
   assert.equal(await claimDlqAlert(r.env.INTEL_DB, t + 1), false);
   await releaseDlqAlert(r.env.INTEL_DB, t, claim.previous);
   assert.deepEqual(await claimDlqAlert(r.env.INTEL_DB, t + 2), claim, 'released: the next run claims it again');
+  // Delayed runs (CODEX-01 review of #679): the status and the alert day only move forward.
+  {
+    const m = rig();
+    const jan15 = Date.UTC(2027, 0, 15, 3, 17) / 1000;
+    const jan14 = jan15 - day;
+    const metrics = (n: number) => ({ backlogCount: n, backlogBytes: n, oldestMessageTimestamp: new Date((jan15 - 11 * day) * 1000) });
+    await recordDlqStatus(m.env.INTEL_DB, metrics(5), jan15);
+    await recordDlqStatus(m.env.INTEL_DB, metrics(9), jan14);
+    assert.deepEqual(one(m.env.INTEL_DB, 'SELECT backlog_count, recorded_at FROM dlq_status'), { backlog_count: 5, recorded_at: new Date(jan15 * 1000).toISOString() }, 'January 14 does not replace January 15');
+    assert.equal(await claimDlqAlert(m.env.INTEL_DB, jan14), false, 'older than the stored observation');
+    const mailed: string[] = [];
+    m.dlq.metrics = metrics(1);
+    const go = (at: number) => runDaily({ cron: DLQ_MONITOR_CRON, scheduledTime: at * 1000 }, m.env, { alert: async (code) => void mailed.push(code), log: () => {} });
+    for (const at of [jan15, jan14, jan15]) await go(at);
+    assert.deepEqual(mailed, ['dlq-expiry-warning'], 'January 15, 14, 15: one alert');
+    assert.equal(one(m.env.INTEL_DB, 'SELECT alerted_on FROM dlq_status')!.alerted_on, '2027-01-15');
+    await go(jan15 + day);
+    assert.equal(mailed.length, 2, 'the next day alerts again');
+  }
   // The metrics call failing fails the run. The check does nothing else: no reconcile, no dispatch.
   r.dlq.metrics = null;
   await assert.rejects(run(now + 2 * day), /dlq-status/);

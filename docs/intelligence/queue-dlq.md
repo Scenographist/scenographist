@@ -301,6 +301,10 @@ The expiry alert:
   read, so of two runs on one day only one sends. If the send fails, or the
   alert is not configured, the claim is given back and the step fails, so
   the next run tries again.
+- **Only forward.** A delayed run never moves the status back: the row
+  keeps a later `recorded_at`. A run for a day at or before `alerted_on`,
+  or older than the stored observation, claims nothing. So January 15, 14,
+  15 sends one alert, not three (CODEX-01 review of #679).
 - **Headers.** The raw message carries `Message-ID` (a random UUID at the
   sender's domain) and `Date`. The send_email binding refuses a raw
   message without `Message-ID` (`E_FIELD_MISSING`), so without it every
