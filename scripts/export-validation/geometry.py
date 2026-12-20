@@ -137,6 +137,28 @@ def usd_errors(path):
     return stage
 
 
+USD_INPUTS = ("previs/assets.usda", "previs/cameras.usda", "previs/layout.usda", "previs/lights.usda",
+              "film-cameras.usda", "models/chair.glb", "models/chair-copy.glb")
+
+
+def verify_usd_dependencies(root, stages):
+    resolved = set()
+    for stage in stages:
+        resolved.update(Path(layer.realPath).resolve() for layer in stage.GetUsedLayers() if not layer.anonymous)
+        for prim in stage.Traverse():
+            for attr in prim.GetAttributes():
+                if attr.GetTypeName() not in (Sdf.ValueTypeNames.Asset, Sdf.ValueTypeNames.AssetArray):
+                    continue
+                value = attr.Get()
+                if value is None:
+                    continue
+                for asset in [value] if isinstance(value, Sdf.AssetPath) else value:
+                    require(bool(asset.resolvedPath), "USD receipt dependency did not resolve")
+                    resolved.add(Path(asset.resolvedPath).resolve())
+    expected = {root.resolve() / path for path in (*USD_INPUTS, "previs/scene.usda")}
+    require(resolved == expected, "USD receipt dependency set differs from the fixture")
+
+
 def usd(root, scene, evidence=None):
     stage = usd_errors(root / "previs/scene.usda")
     require(UsdGeom.GetStageMetersPerUnit(stage) == .01 and UsdGeom.GetStageUpAxis(stage) == "Y", "USD cm/Y up")
@@ -182,6 +204,7 @@ def usd(root, scene, evidence=None):
     standalone = usd_errors(root / "film-cameras.usda")
     require(str(standalone.GetDefaultPrim().GetPath()) == "/Cameras" and len([p for p in standalone.Traverse() if p.IsA(UsdGeom.Camera)]) == 1, "Film camera wrapper")
     if evidence is not None:
+        verify_usd_dependencies(root, (stage, standalone))
         header = (root / "previs/scene.usda").read_bytes().splitlines()[0].decode("ascii")
         major, minor = map(int, header.removeprefix("#usda ").split("."))
         evidence.update({

@@ -16,7 +16,7 @@ from pypdf.generic import DecodedStreamObject
 from pxr import Sdf, Usd, UsdGeom
 from core import Suite, load, require
 from documents import snapshot, manifests, csv_checks, all_pdfs, scale_pdf
-from geometry import glb, dxf, usd, usd_errors, usdz
+from geometry import USD_INPUTS, glb, dxf, usd, usd_errors, usdz
 from experience import experience_csv_checks
 
 root = Path(sys.argv[1]) / "contracts"
@@ -47,8 +47,6 @@ for units in ["metric","imperial"]:
 suite.run("GLB decoded triangles, volume, normals, world poses, materials and bounds", lambda: glb(root/"engine/scene.glb",scene))
 suite.run("Collision GLB boxes and wedge decoded volume, world poses and bounds", lambda: glb(root/"engine/collision.glb",scene,True))
 suite.run("DXF audit and compound world-pose bounds in metre Z-up coordinates", lambda: capture("stage/layout.dxf", "ezdxf", lambda path, measured: dxf(path, scene, measured)))
-USD_INPUTS = ("previs/assets.usda", "previs/cameras.usda", "previs/layout.usda", "previs/lights.usda",
-              "film-cameras.usda", "models/chair.glb", "models/chair-copy.glb")
 suite.run("OpenUSD native validation, world poses, bounds, cameras and lights",
           lambda: capture("previs/scene.usda", "usd-core", lambda _path, measured: usd(root, scene, measured), USD_INPUTS))
 for name in ["chair","chair-copy"]:
@@ -161,6 +159,13 @@ with tempfile.TemporaryDirectory() as tmp:
     path=bad_root/"previs/layout.usda"
     stage=Usd.Stage.Open(str(path));stage.GetPrimAtPath("/Scene/Layout/flat").GetAttribute("xformOp:rotateXYZ").Set((0,0,0));stage.GetRootLayer().Save()
     suite.run("Reject USD lost compound orientation",lambda:usd(bad_root,scene),rejects=True)
+    extra_root=directory/"extra-usd";shutil.copytree(root,extra_root)
+    (extra_root/"previs/extra.usda").write_text("#usda 1.0\n", encoding="ascii")
+    extra_stage=Usd.Stage.Open(str(extra_root/"previs/scene.usda"))
+    extra_stage.GetRootLayer().subLayerPaths.append("extra.usda")
+    extra_stage.GetRootLayer().Save()
+    suite.run("Reject USD receipt with an undeclared but resolvable sublayer",
+              lambda:usd(extra_root,scene,{}),rejects=True)
     import ezdxf
     document=ezdxf.readfile(root/"stage/layout.dxf");document.units=4
     path=directory/"millimetres.dxf";document.saveas(path)
