@@ -10,7 +10,7 @@ export interface D1Result<T = Record<string, unknown>> {
   meta?: { changes?: number };
 }
 export interface D1Statement {
-  bind(...values: unknown[]): D1Statement;
+  bind(...params: unknown[]): D1Statement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
   all<T = Record<string, unknown>>(): Promise<D1Result<T>>;
   run(): Promise<D1Result>;

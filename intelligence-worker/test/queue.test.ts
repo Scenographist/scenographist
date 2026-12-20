@@ -650,6 +650,29 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
     "export let side: unknown = 1;\nside = { fetch: async () => new Response('') };",
     // The approvals table named by an identifier or a regular expression (R4-SCAN-1).
     'function s1() { return `${/dlq_replays/.source}`; }',
+    // Sixth review of #674: a caller or readOnlyD1 behind a non-ASCII prefix, and an env parameter so named (R6-UNI-1).
+    'function u1(c: unknown, env: Env) { return érunDaily(c, env); }',
+    'function u2(env: Env) { return éreadOnlyD1(env.INTEL_KEYS); }',
+    'function u3(éenv: Env) { return éenv; }',
+    'function u4(env: Env) { return (env as unknown as Record<string, unknown>).prepare; }',
+    'function u6(env: Env) { return env.toString; }',
+    // Reflection without `Object.<name>` (R6-PROTO-1).
+    'function h1(q: object) { const { getPrototypeOf } = Object; return getPrototypeOf(q); }',
+    'const O = Object;',
+    "function h2(q: object) { return Object['keys'](q); }",
+    "function h3(q: object) { return (q as Record<string, () => unknown>)['getOwnPropertyNames'](); }",
+    "function h4(q: Record<string, unknown>) { return q['__lookupGetter__']; }",
+    // `this` outside a class member (R6-THIS-1).
+    'const o1 = { m() { return this; } };',
+    'const o2 = { get g() { return this; } };',
+    'class Base {}\nfunction c1() { let cap: unknown; class C extends ((cap = this), Base) {} return [C, cap]; }',
+    'function c2() { class C { static [String(this)] = 1; } return C; }',
+    // One prototype member at a time, and approvals-name spellings (R6-COV-1).
+    'function k1(q: object) { return (q as unknown as { constructor: unknown }).constructor; }',
+    "function k2() { const k = 'constructor'; return k; }",
+    'type DlqReplays = 1;',
+    'function k3() { const DLQREPLAYS = 1; return DLQREPLAYS; }',
+    'function k4() { return /DLQ_REPLAYS/; }',
     'class C { #dlq_replays = 1; get n() { return this.#dlq_replays; } }',
     // Fifth review of #674: env passed in another position (R5-COV-1), and prototype reach (R5-PROTO-1).
     'function t1(x: unknown, env: Env) { return registryFor(x, env); }',
@@ -696,10 +719,22 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
     const a = 'a'.repeat(n);
     assert.notDeepEqual(bindingFindings('index.ts', inIndex(`function trigger(${a}: unknown, env: Env) { return evilrunDaily(${a}, env); }`)), [], `length ${n}`);
   }
+  // Reflective names are refused wherever they appear, strings included (R6-PROTO-1).
+  for (const word of ['values', 'entries', 'assign', 'fromEntries', 'getOwnPropertyDescriptor', 'getOwnPropertyDescriptors', 'getOwnPropertyNames', 'getOwnPropertySymbols', 'defineProperty', 'defineProperties', 'getPrototypeOf', 'setPrototypeOf', '__lookupGetter__', '__lookupSetter__', '__defineGetter__', '__defineSetter__']) {
+    assert.notDeepEqual(bindingFindings('queue.ts', inQueue(`function w() { return '${word}'; }`)), [], word);
+  }
+  // The one readOnlyD1 call replaced by a lookalike that takes the raw key binding (R6-UNI-1).
+  const keysCall = 'readOnlyD1(env.INTEL_KEYS)';
+  assert.equal(index.split(keysCall).length, 2);
+  assert.notDeepEqual(bindingFindings('index.ts', index.replace(keysCall, `é${keysCall}`) + '\nfunction éreadOnlyD1(b: unknown) { return b as D1Like; }\n'), []);
+  assert.notDeepEqual(bindingFindings('index.ts', index.replace('return runQueue(batch, env)', 'return érunQueue(batch, env)').replace('queue: (batch: MessageBatchLike, env: Env) => runQueue(batch, env)', 'queue: (batch: MessageBatchLike, env: Env) => érunQueue(batch, env)') + '\nfunction érunQueue(a: unknown, b: object) { return [a, b]; }\n'), []);
   // The producer dispatchOutbox holds is never reassigned or redeclared (R5-PROTO-1).
   const send = '    await producer.sendBatch(';
   assert.equal(queue.split(send).length, 2);
   assert.notDeepEqual(bindingFindings('queue.ts', queue.replace(send, `    producer = producer;\n${send}`)), []);
+  for (const form of ['[producer] = [producer];', '({ q: producer } = { q: producer });', 'for (producer of [producer]);']) {
+    assert.notDeepEqual(bindingFindings('queue.ts', queue.replace(send, `    ${form}\n${send}`)), [], form);
+  }
   assert.notDeepEqual(bindingFindings('queue.ts', queue.replace(send, `    { const producer = { sendBatch: async () => {} };\n${send}`).replace('contentType: \'json\' as const })));', "contentType: 'json' as const }))); }")), []);
   assert.notDeepEqual(bindingFindings('queue.ts', inQueue('function p8(producer: QueueProducer) { return producer; }')), []);
   // Forms the export rules accept (R4-LEGIT-1).

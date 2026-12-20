@@ -27,14 +27,6 @@ export function withoutComments(text: string): string {
   return ts.createPrinter({ removeComments: true }).printFile(file);
 }
 
-/** The only forms in which `env` may appear: a typed parameter, a static member read, or one of the listed calls. */
-const ENV_FORMS = [
-  /^env: Env\b/,
-  /^env\.(?!INTEL_KEYS\b)[A-Z][A-Z_]*\b(?!\s*\()/,
-  /^env\.INTEL_KEYS\)/, // only inside readOnlyD1(, checked below
-  /^env\)/, // registryFor(env), depsFor(env), runDaily(controller, env), runQueue(batch, env)
-  /^env,/, // alertOwner(env, …)
-];
 /**
  * The functions `env` may be passed to, and the position of their env parameter. Every declaration
  * of these names is a function in index.ts whose parameter there is written `env: Env`, so the env
@@ -43,8 +35,6 @@ const ENV_FORMS = [
  * new function, add it here, and its declaration is then pinned too.
  */
 export const ENV_PARAMS: Record<string, number> = { registryFor: 0, depsFor: 0, alertOwner: 0, runDaily: 1, runQueue: 1 };
-const escapeRe = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const ENV_CALLERS = new RegExp(`(?:^|[^\\w$.])(?:${Object.keys(ENV_PARAMS).map((fn) => `${escapeRe(fn)}\\(${'[A-Za-z_$][\\w$]*, '.repeat(ENV_PARAMS[fn])}`).join('|')})$`);
 
 /**
  * Functions that receive a binding, by their home file: each is declared only there, as a top-level
@@ -59,8 +49,17 @@ export const HOMES: Record<string, string> = { readDlqMetrics: 'queue.ts', dispa
  * `any` type, which erases the KeysBinding brand.
  */
 const REACH_AROUND = new Set(['arguments', 'Reflect', 'globalThis', 'eval', 'Function', 'Proxy', 'structuredClone']);
-/** Object's reflection over values: a whole bindings object could be walked through these (#674 review). */
-const OBJECT_REFLECTION = new Set(['values', 'entries', 'assign', 'getOwnPropertyDescriptor', 'getOwnPropertyDescriptors', 'fromEntries', 'defineProperty', 'defineProperties', 'getPrototypeOf', 'setPrototypeOf']);
+/**
+ * Reflection that walks an object's members or prototype: refused as an identifier, a property or
+ * destructuring name, or a string, anywhere in src/ (#674 reviews 2 to 6, R6-PROTO-1). `Object`
+ * itself is used only as `Object.<name>` with a name from OBJECT_ALLOWED: no alias, no element access.
+ */
+const REFLECTIVE = new Set([
+  'values', 'entries', 'assign', 'fromEntries', 'getOwnPropertyDescriptor', 'getOwnPropertyDescriptors', 'getOwnPropertyNames',
+  'getOwnPropertySymbols', 'defineProperty', 'defineProperties', 'getPrototypeOf', 'setPrototypeOf',
+  '__lookupGetter__', '__lookupSetter__', '__defineGetter__', '__defineSetter__',
+]);
+const OBJECT_ALLOWED = new Set(['keys', 'hasOwn', 'freeze']);
 /**
  * Members that reach an object's prototype. The two queue bindings are instances of one runtime
  * class, so code holding INTEL_QUEUE could hook a method the dead-letter binding shares (fifth review
@@ -81,23 +80,29 @@ function syntaxFindings(name: string, text: string): string[] {
     // Ways to reach a binding without naming it where the name scan looks: the handler's own
     // arguments, reflection, the global object, and code built from strings (#601 review).
     if (ts.isIdentifier(node) && REACH_AROUND.has(ts.idText(node))) out.push(`${name}: ${ts.idText(node)} is not allowed in src/`);
-    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'Object' && OBJECT_REFLECTION.has(node.name.text)) {
-      out.push(`${name}: Object.${node.name.text} is not allowed in src/`);
+    const word = ts.isIdentifier(node) || ts.isPrivateIdentifier(node) ? ts.idText(node as ts.Identifier) : ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node) ? node.text : null;
+    if (word !== null && REFLECTIVE.has(word)) out.push(`${name}: ${word} is not allowed in src/`);
+    if (word !== null && PROTOTYPE_MEMBERS.has(word)) out.push(`${name}: prototype access is not allowed in src/`);
+    if (ts.isIdentifier(node) && node.text === 'Object' && !(ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node && OBJECT_ALLOWED.has(node.parent.name.text))) {
+      out.push(`${name}: Object is used only as Object.keys, Object.hasOwn or Object.freeze`);
     }
-    // Element access by a literal name is caught by the string check below.
-    if (ts.isPropertyAccessExpression(node) && PROTOTYPE_MEMBERS.has(node.name.text)) {
-      out.push(`${name}: prototype access is not allowed in src/`);
-    }
-    if (ts.isStringLiteralLike(node) && PROTOTYPE_MEMBERS.has(node.text)) out.push(`${name}: names a prototype member`);
-    // `this` only in class members: a plain function called as a method would capture its receiver (R5-PROTO-1).
+    // `this` only in a class member: the nearest function (an arrow counts) is a method, accessor or
+    // constructor of a class, or the `this` sits in a class field initializer or static block (R5-PROTO-1, R6-THIS-1).
     if (node.kind === ts.SyntaxKind.ThisKeyword) {
-      let fn: ts.Node | undefined = node.parent;
-      while (fn && !ts.isFunctionLike(fn) && !ts.isClassLike(fn)) fn = fn.parent;
-      while (fn && ts.isArrowFunction(fn)) {
-        fn = fn.parent;
-        while (fn && !ts.isFunctionLike(fn) && !ts.isClassLike(fn)) fn = fn.parent;
+      let at: ts.Node = node;
+      let ok = false;
+      for (let up: ts.Node | undefined = node.parent; up; at = up, up = up.parent) {
+        // A class field initializer or static block: its `this` is the class or the instance.
+        if (ts.isClassStaticBlockDeclaration(up) || (ts.isPropertyDeclaration(up) && up.initializer === at)) {
+          ok = true;
+          break;
+        }
+        if (ts.isFunctionLike(up)) {
+          ok = (ts.isMethodDeclaration(up) || ts.isGetAccessorDeclaration(up) || ts.isSetAccessorDeclaration(up) || ts.isConstructorDeclaration(up)) && ts.isClassLike(up.parent);
+          break;
+        }
       }
-      if (!fn || ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn)) out.push(`${name}: this outside a class member`);
+      if (!ok) out.push(`${name}: this outside a class member`);
     }
     // The Worker's env reaches src/ only through the default export's handlers (pinned in index.ts), never as a module.
     if (ts.isStringLiteralLike(node) && /^cloudflare:workers$/.test(node.text)) out.push(`${name}: cloudflare:workers is not allowed in src/`);
@@ -116,23 +121,6 @@ export function bindingFindings(name: string, text: string): string[] {
   if (pinned) text = text.replace(pinned, 'true');
   const src = withoutComments(text);
   findings.push(...syntaxFindings(name, text));
-  for (const m of src.matchAll(/\benv\b/g)) {
-    const at = m.index!;
-    const after = src.slice(at);
-    // The whole prefix, not a window: a window could start inside a longer name (fifth review of #674, R5-WIN-1).
-    const before = src.slice(0, at);
-    const end = src.indexOf('\n', at);
-    const line = src.slice(src.lastIndexOf('\n', at) + 1, end === -1 ? undefined : end).trim();
-    const form = ENV_FORMS.findIndex((re) => re.test(after));
-    if (form === -1 || /[.?]\s*$/.test(before)) findings.push(`${name}: env used as \`${line}\``);
-    else if (form === 2 && !/(?:^|[^\w$.])readOnlyD1\($/.test(before)) findings.push(`${name}: env.INTEL_KEYS outside readOnlyD1: \`${line}\``);
-    else if ((form === 3 || form === 4) && !ENV_CALLERS.test(before)) findings.push(`${name}: env passed to an unlisted function: \`${line}\``);
-  }
-  // Env may only type an `env` parameter (or be declared), so no other name holds the bindings.
-  for (const m of src.matchAll(/\bEnv\b/g)) {
-    const before = src.slice(Math.max(0, m.index! - 20), m.index!);
-    if (!/\benv: $/.test(before) && !/export interface $/.test(before)) findings.push(`${name}: Env used outside an env parameter`);
-  }
   // The name itself, strings included, appears only in the allowed places.
   const allowed = name === 'index.ts' ? ['INTEL_KEYS: KeysBinding;', 'readOnlyD1(env.INTEL_KEYS)'] : name === 'stores.ts' ? ["'INTEL_KEYS is read-only: one SELECT statement only'"] : [];
   let rest = src;
@@ -157,11 +145,30 @@ function callerFindings(name: string, src: string): string[] {
   const visit = (node: ts.Node): void => {
     // Declarations that bind the name in scope (a property or method name binds nothing: `x.f(env` is refused by the env rules).
     const parent = node.parent as (ts.Node & { name?: ts.Node }) | undefined;
-    // The producer dispatchOutbox holds is never reassigned or shadowed, so its one sendBatch line sends to INTEL_QUEUE (R5-PROTO-1).
-    if (ts.isIdentifier(node) && node.text === 'producer' && parent) {
-      const assigned = ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
-      const declared = (parent as { name?: ts.Node }).name === node && !ts.isPropertyAccessExpression(parent) && !ts.isPropertyAssignment(parent) && !ts.isPropertySignature(parent);
-      if (assigned || (declared && !(name === 'queue.ts' && ts.isParameter(parent) && ts.isFunctionDeclaration(parent.parent) && parent.parent.name?.text === 'dispatchOutbox'))) out.push(`${name}: producer is reassigned or declared again`);
+    // The producer dispatchOutbox holds is only declared as its parameter and only read as producer.<member>,
+    // so it is never reassigned or shadowed and its one sendBatch line sends to INTEL_QUEUE (R5-PROTO-1, R6-PROD-1).
+    if (ts.isIdentifier(node) && node.text === 'producer' && parent && !(ts.isPropertyAccessExpression(parent) && parent.name === node)) {
+      const read = ts.isPropertyAccessExpression(parent) && parent.expression === node;
+      const param = name === 'queue.ts' && ts.isParameter(parent) && parent.name === node && ts.isFunctionDeclaration(parent.parent) && parent.parent.name?.text === 'dispatchOutbox';
+      if (!read && !param) out.push(`${name}: producer is used other than as dispatchOutbox's parameter, read as producer.<member>`);
+    }
+    // Env types only a parameter named exactly `env`, or is the interface's own name, so no other name holds the bindings.
+    if (ts.isIdentifier(node) && node.text === 'Env' && parent) {
+      const typesEnv = ts.isTypeReferenceNode(parent) && ts.isParameter(parent.parent) && parent.parent.type === parent && ts.isIdentifier(parent.parent.name) && parent.parent.name.text === 'env';
+      const declares = ts.isInterfaceDeclaration(parent) && parent.name === node && name === 'index.ts';
+      if (!typesEnv && !declares) out.push(`${name}: Env used outside an env parameter`);
+    }
+    // Every `env` is a declared `env: Env` parameter, a static read env.NAME (env.INTEL_KEYS only as readOnlyD1's
+    // argument), or the argument at its listed position of a call to a listed function, by its exact name. Checked
+    // on the syntax tree, so no name that merely ends in a listed one passes (sixth review of #674, R6-UNI-1).
+    if (ts.isIdentifier(node) && node.text === 'env' && parent && !(ts.isPropertyAccessExpression(parent) && parent.name === node)) {
+      const declared = ts.isParameter(parent) && parent.name === node;
+      const member = ts.isPropertyAccessExpression(parent) && parent.expression === node && /^[A-Z][A-Z_]*$/.test(parent.name.text);
+      const keys = member && parent.name.text === 'INTEL_KEYS';
+      const call = (c: ts.Node, fn: string | null, index: number | null) =>
+        ts.isCallExpression(c) && ts.isIdentifier(c.expression) && (fn === null ? Object.hasOwn(ENV_PARAMS, c.expression.text) : c.expression.text === fn) && (index === null ? c.arguments.indexOf(node as ts.Expression) === ENV_PARAMS[c.expression.text] : c.arguments.indexOf(parent as ts.Expression) === index);
+      const ok = declared || (member && !keys) || (keys && call(parent.parent, 'readOnlyD1', 0)) || call(parent, null, null);
+      if (!ok) out.push(`${name}: env used other than as a parameter, a static read or a listed call: \`${parent.getText(file).split('\n')[0]}\``);
     }
     const binds = !!parent && (ts.isFunctionDeclaration(parent) || ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent) || ts.isClassDeclaration(parent) || ts.isImportSpecifier(parent) || ts.isImportClause(parent) || ts.isNamespaceImport(parent) || ts.isImportEqualsDeclaration(parent) || ts.isEnumDeclaration(parent) || ts.isModuleDeclaration(parent));
     if (ts.isIdentifier(node) && ts.isImportSpecifier(node.parent) && Object.hasOwn(HOMES, node.text)) {

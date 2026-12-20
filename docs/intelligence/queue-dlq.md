@@ -311,16 +311,17 @@ only protection. Five layers:
    `return (binding as unknown as DlqMetricsReader).metrics();`.
 3. **No reaching around the names.** The check refuses these identifiers
    anywhere in `src/`: `arguments`, `Reflect`, `globalThis`, `eval`,
-   `Function`, `Proxy` and `structuredClone`; the reflection functions
-   `Object.values`, `Object.entries`, `Object.assign`, `Object.fromEntries`,
-   `Object.getOwnPropertyDescriptor`, `Object.getOwnPropertyDescriptors`,
-   `Object.defineProperty` and `Object.defineProperties`;
-   and the module name `cloudflare:workers`, which exposes `env` without a
-   parameter. It also refuses the `any` type and escaped identifiers (#599),
-   `Object.getPrototypeOf`/`setPrototypeOf`, the members `constructor`,
-   `prototype` and `__proto__` (as a property or as a string), and `this`
-   outside a class member. The `producer` that `dispatchOutbox` holds is
-   never reassigned or declared again (fifth review, R5-PROTO-1).
+   `Function`, `Proxy` and `structuredClone`, and the module name `cloudflare:workers`, which exposes `env` without a
+   parameter. It also refuses the `any` type and escaped identifiers (#599).
+   Reflective names (`getPrototypeOf`, `getOwnPropertyNames`,
+   `defineProperty`, `values`, `__lookupGetter__` and the rest) and the
+   members `constructor`, `prototype` and `__proto__` are refused anywhere:
+   as identifiers, property or destructuring names, or strings. `Object` is
+   used only as `Object.keys`, `Object.hasOwn` or `Object.freeze`. `this`
+   appears only in a class method, accessor, constructor, field initializer
+   or static block. The `producer` that `dispatchOutbox` holds is used only
+   as its parameter and read as `producer.<member>` (fifth and sixth
+   reviews, R5-PROTO-1, R6-PROTO-1, R6-THIS-1, R6-PROD-1).
    The default export of `index.ts` is pinned: exactly `scheduled`, `queue`
    and `fetch`, each with its reviewed parameter list, so a handler cannot
    take the bindings under another name. The functions the bindings are
@@ -330,9 +331,12 @@ only protection. Five layers:
    import, and never in another file. So the `env` rules apply one call down as well (third
    review, R3-BIND-1). The calls allowed to pass `env` are derived from the
    same table, so adding a callee pins its declaration too (fourth review,
-   R4-SYNC-1). The calls are matched against everything before `env`, not
-   a window, so a longer name ending in a listed one fails (fifth review,
-   R5-WIN-1). The functions that receive a binding, `readOnlyD1`
+   R4-SYNC-1). Since the sixth review (R6-UNI-1) the `env` and `Env` rules
+   run on the syntax tree, not on text: every `env` is a parameter, a static
+   read `env.NAME` (`env.INTEL_KEYS` only as `readOnlyD1`'s argument), or
+   the argument at its listed position of a call whose callee is exactly a
+   listed name. A name that merely ends in one (`érunDaily`) fails, and
+   `Env` types only a parameter named exactly `env`. The functions that receive a binding, `readOnlyD1`
    (`stores.ts`), `readDlqMetrics` and `dispatchOutbox` (`queue.ts`), are
    declared only at the top level of their home file and imported only from
    it under their own name, so a local function cannot shadow them (fourth
@@ -414,7 +418,7 @@ steps. The run then throws, so the platform records a failure.
   method the two share through their prototype, and so reach the
   dead-letter binding without naming it (fifth review, R5-PROTO-1, not
   checked in workerd). The prototype bans above are a backstop, not a
-  proof. The structural fix is to give the Worker no send-capable binding
+  proof: six review rounds each found a nearby gap. The structural fix is to give the Worker no send-capable binding
   on the dead-letter queue, and read its backlog another way (the queue
   metrics API, or a separate metrics-only Worker). That changes the plan's
   "no API token, no new secret", so it is an owner decision.
@@ -460,7 +464,7 @@ npm run test:intelligence-worker
 npx tsc -p tsconfig.intelligence-worker.json
 ```
 
-Mutation checks removed or weakened 80 guards one at a time, and at least
+Mutation checks removed or weakened 87 guards one at a time, and at least
 one test failed each time:
 
 - **The consumer:**
@@ -498,8 +502,9 @@ one test failed each time:
   - each banned `Object` member on its own;
   - the home-file rules (declaration place, import source, no alias) and the
     identifier and regular-expression scan for the approvals table;
-  - the caller match over the whole prefix and by position, the prototype
-    bans, the `this` rule and the `producer` rule;
+  - the syntax-tree `env` and `Env` rules (exact callee, position,
+    `readOnlyD1` for keys, upper-case reads), the reflective-name, prototype,
+    `Object`, `this` and `producer` rules;
   - the decoded-literal scan;
   - the stuck sweep's seq guard;
   - the approvals-name rule;
