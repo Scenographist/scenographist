@@ -1,0 +1,102 @@
+import { paletteOf, type Scene } from '../../shared/scene';
+import { NATIVE_COMPOSITION_KEY } from '../../shared/native/composition';
+import { buildFrozenNativeTake, compileFrozenNativeTake, NATIVE_TAKE_CONTRACT, type FrozenNativeManifest } from '../../shared/native/frozen-take';
+import { nativeDigest } from '../../shared/native/recipe';
+import type { Env } from '../env';
+import { ApiError, notFound } from '../lib/errors';
+import { ownedTake } from './takes';
+import { nativeTakeProjectPrefix } from './projectFiles';
+
+const version = 'native-world-take-v1';
+const digestPattern = /^[a-f0-9]{64}$/;
+const fileKey = (prefix: string, digest: string) => `${prefix}/files/${digest}`;
+
+async function takeContext(env: Env, userId: string, takeId: string) {
+  const take = await ownedTake(env, userId, takeId);
+  const snapshot = JSON.parse(take.snapshot) as Scene;
+  const prefix = `${nativeTakeProjectPrefix(userId, snapshot.projectId)}${take.id}/${version}`;
+  const source = { projectId: snapshot.projectId, sceneId: take.scene_id, takeId: take.id, sceneRevision: take.scene_revision };
+  return { snapshot, prefix, source };
+}
+
+async function verifiedFile(env: Env, key: string, digest: string, expectedBytes?: number) {
+  const object = await env.BUCKET.get(key);
+  if (!object || (expectedBytes !== undefined && object.size !== expectedBytes)) {
+    throw new ApiError(409, `Frozen input is missing or has the wrong length: ${digest}`);
+  }
+  const bytes = new Uint8Array(await object.arrayBuffer());
+  if (await nativeDigest(bytes) !== digest) throw new ApiError(409, `Frozen input is corrupt: ${digest}`);
+  return bytes;
+}
+
+async function loadManifest(env: Env, context: Awaited<ReturnType<typeof takeContext>>) {
+  const key = `${context.prefix}/manifest.json`;
+  const object = await env.BUCKET.get(key);
+  if (!object) throw notFound('Native take has not been sealed');
+  const digest = object.customMetadata?.sha256;
+  const bytes = new Uint8Array(await object.arrayBuffer());
+  if (!digest || !digestPattern.test(digest) || await nativeDigest(bytes) !== digest) {
+    throw new ApiError(409, 'Frozen manifest is corrupt');
+  }
+  const manifest = JSON.parse(new TextDecoder().decode(bytes)) as FrozenNativeManifest;
+  if (manifest.contract !== NATIVE_TAKE_CONTRACT || Object.entries(context.source).some(([key, value]) =>
+    manifest.source[key as keyof typeof context.source] !== value)) {
+    throw new ApiError(409, 'Frozen manifest has the wrong take identity');
+  }
+  return { manifest, digest };
+}
+
+export async function sealNativeTake(env: Env, userId: string, takeId: string) {
+  const context = await takeContext(env, userId, takeId);
+  const key = `${context.prefix}/manifest.json`;
+  if (await env.BUCKET.head(key)) return loadManifest(env, context);
+  const raw = context.snapshot.settings[NATIVE_COMPOSITION_KEY];
+  if (raw === undefined) throw new ApiError(422, 'This take has no saved native composition');
+  let result: Awaited<ReturnType<typeof buildFrozenNativeTake>>;
+  try {
+    result = await buildFrozenNativeTake(context.source, raw, paletteOf(context.snapshot)?.materials ?? []);
+  } catch (error) {
+    throw new ApiError(422, error instanceof Error ? error.message : 'Invalid frozen native composition');
+  }
+  // Write each content-addressed file before publishing the immutable manifest.
+  // An interrupted attempt can replay the same writes, and may not replace bytes.
+  for (const [digest, bytes] of result.files) {
+    const assetKey = fileKey(context.prefix, digest);
+    const stored = await env.BUCKET.put(assetKey, Uint8Array.from(bytes), { onlyIf: { etagDoesNotMatch: '*' } });
+    if (!stored) await verifiedFile(env, assetKey, digest, bytes.byteLength);
+  }
+  const stored = await env.BUCKET.put(key, Uint8Array.from(result.bytes), {
+    onlyIf: { etagDoesNotMatch: '*' },
+    customMetadata: { sha256: result.digest },
+    httpMetadata: { contentType: 'application/json' },
+  });
+  const sealed = stored ? { manifest: result.manifest, digest: result.digest } : await loadManifest(env, context);
+  if (sealed.digest !== result.digest) throw new ApiError(409, 'This take already has a different immutable manifest');
+  return sealed;
+}
+
+export async function readNativeTake(env: Env, userId: string, takeId: string) {
+  const context = await takeContext(env, userId, takeId);
+  return loadManifest(env, context);
+}
+
+export async function readCompiledNativeTake(env: Env, userId: string, takeId: string) {
+  const context = await takeContext(env, userId, takeId);
+  const { manifest, digest } = await loadManifest(env, context);
+  try {
+    return await compileFrozenNativeTake(manifest, digest, hash => verifiedFile(env, fileKey(context.prefix, hash), hash));
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(409, error instanceof Error ? error.message : 'Native take could not be compiled');
+  }
+}
+
+export async function readNativeTakeFile(env: Env, userId: string, takeId: string, digest: string) {
+  const context = await takeContext(env, userId, takeId);
+  const { manifest } = await loadManifest(env, context);
+  const file = manifest.definitions.flatMap(definition => [definition.recipe, definition.mesh])
+    .find(asset => asset.sha256 === digest);
+  if (!file) throw notFound('Native take file not found');
+  const bytes = await verifiedFile(env, fileKey(context.prefix, digest), digest, file.byteLength);
+  return { bytes, mediaType: file.mediaType };
+}
