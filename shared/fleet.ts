@@ -31,3 +31,6 @@ export const fleetHeartbeatSchema = z.object({
   }
 });
 export type FleetSlot = z.infer<typeof fleetSlotSchema>;
+
+export const fleetLeaseKey = z.object({ jobId: fleetId, attemptId: fleetId }).strict();
+export const fleetFixtureCompletion = fleetLeaseKey.extend({ resultSha256: fleetDigest }).strict();

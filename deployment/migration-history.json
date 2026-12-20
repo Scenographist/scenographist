@@ -124,6 +124,10 @@
     {
       "name": "0031_fleet_registry.sql",
       "sha256": "31eac7f01f5630c01a8dcb929600433445e143cf613975e82061aad0bd2cab19"
+    },
+    {
+      "name": "0032_fleet_fixture_leases.sql",
+      "sha256": "ad9ec66260ffad2b553951ea89ff31d622bdbc8706ce900ae7d1fae0ade627e1"
     }
   ],
   "durableObjects": [

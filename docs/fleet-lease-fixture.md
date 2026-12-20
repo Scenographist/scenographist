@@ -1,0 +1,11 @@
+# Local fleet lease and recovery fixture
+
+The local Worker accepts authenticated fixture nodes for claim, renew and complete. Assignments contain the admitted manifest digest, runtime and recipe digests, a request ID, slot, attempt number and deadline. The status of the admitted fixture row is authoritative. No input bytes or transfer grants are exposed; completion records a digest receipt only. Fixture completion never creates a released asset, a provider request or a billing event.
+
+Claim checks the current credential and heartbeat, dispatch and drain policy, VRAM, exact runtime/recipe digests and tenant binding. Work requesting several slots remains queued; the first fixture allows one slot and one active attempt per node. The oldest compatible job is picked first. A node becomes bound to one fixture tenant when it receives its first attempt, including after expiry. Fixture quota rows and the global ceiling limit pending work transactionally. They do not set customer quotas.
+
+Repeat a claim after a lost response to retrieve the current assignment. On a later poll, expiry or revocation requeues the job within its attempt budget. Renew and complete independently reject an expired or foreign attempt. A replay of an accepted completion returns the same digest receipt; a replacement digest is refused. Pause and drain prevent new decisions and permit the current lease to renew or finish.
+
+Run `npm run test:worker -- --maxWorkers=2 worker/test/fleet-leases.test.ts worker/test/fleet-registry.test.ts` against disposable local D1. The recovery fixture advances a synthetic clock across the 30-second lease boundary and verifies one accepted result after reassigning from a simulated disconnected node. The outcome is evidence of ordering, not a measured recovery SLA or a staging drill. Tenant and global caps, cancel and recovery are fixtures; there are no new customer job routes.
+
+The owner-controlled staging target, release/admission contract, outbound agent integration with real artifact transfers, orphan cleanup, durable scheduling wakes and spending reconciliation remain separate. D20 log retention has no recorded value, so there are no stored attempt log objects or lifecycle changes in this fixture.
