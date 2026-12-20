@@ -111,13 +111,17 @@ The token needs only `actions: read`.
 - `_run.json`: run, trust, and every artifact's name, outcome and problems.
   This includes refusals with no usable name (`name: null`), which have no
   directory of their own. The leading `_` cannot clash with an artifact name.
-- `<artifact>/record.json`: run, trust, artifact, outcome, problems, and for
+- **A refused artifact is only named in `_run.json`.** It gets no directory,
+  no `record.json` and no files, so nothing it carried is kept as evidence
+  (CI24 test 1: "Refused. No record is stored."). The `_run.json` line keeps
+  the refusal closed and auditable: name, `refused` and its problem codes.
+- `<artifact>/record.json`, for every other outcome: run, trust, artifact, outcome, problems, and for
   every member:
   - path, size and SHA-256 of the original bytes;
   - `stored`;
   - when stored, `storedSha256`, the SHA-256 of the redacted file actually
     written, so ingestion (#599, #602) can check each file it receives;
-  - when refused, the #587 code;
+  - when a member was not stored, the #587 code that refused it;
 - `<artifact>/files/<member>`, redacted:
   - `.jsonl` through `prepareJsonl`;
   - `.json` through `redactValue` and `assertNoSecrets`;

@@ -25,12 +25,12 @@
 //
 // Every collected artifact has an idempotent ID (eventId in collector.mjs).
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, mkdirSync, openSync, writeSync, fsyncSync, closeSync, renameSync, rmSync, rmdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BoundedInputError, decodeUtf8, parseJson } from './bounded-input.mjs';
-import { CollectorError, SCHEMA as COLLECTION_SCHEMA, collectRun, writeCollection, isTransient, makeTransport } from './collector.mjs';
+import { ARTIFACT_NAME, CollectorError, SCHEMA as COLLECTION_SCHEMA, collectRun, writeCollection, isTransient, makeTransport } from './collector.mjs';
 
 export const SCHEMA = 'sceno.intelligence.backfill-checkpoint/v1';
 export const CHECKPOINT_FILE = 'checkpoint.json';
@@ -248,12 +248,37 @@ async function withRetries(fn, retries, sleep) {
 
 // ---------------------------------------------------------------- backfill
 
-/** The stored attempt's run record, when it is this repository, run and attempt; null otherwise. */
+const readStored = (path) => parseJson(decodeUtf8(readFileSync(path)));
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const isRelPath = (p) => typeof p === 'string' && p.split('/').every((part) => part !== '' && part !== '.' && part !== '..');
+
+/**
+ * The stored attempt's run record, when it is this repository, run and
+ * attempt and everything it lists is there: each artifact's record.json
+ * (except a refused one, which has none) naming the same artifact, run and
+ * outcome, and each file that record says was stored, with its digest.
+ * Null otherwise, so a partly restored attempt is never taken as collected.
+ */
 function storedRunRecord(outDir, repository, runId, attempt) {
   try {
-    const r = parseJson(decodeUtf8(readFileSync(join(outDir, runId, String(attempt), '_run.json'))));
+    const dir = join(outDir, runId, String(attempt));
+    const r = readStored(join(dir, '_run.json'));
     const ok = r?.schema === COLLECTION_SCHEMA && r.repository === repository && r.run?.id === runId && r.run?.attempt === attempt && Array.isArray(r.artifacts);
-    return ok ? r : null;
+    if (!ok) return null;
+    for (const a of r.artifacts) {
+      if (a?.outcome === 'refused') continue;
+      if (!ARTIFACT_NAME.test(a?.name ?? '')) return null;
+      const rec = readStored(join(dir, a.name, 'record.json'));
+      const same = rec?.schema === COLLECTION_SCHEMA && rec.repository === repository && rec.run?.id === runId && rec.run?.attempt === attempt;
+      if (!same || rec.id !== a.id || rec.artifact?.name !== a.name || rec.outcome !== a.outcome) return null;
+      // (A members value that is not a list throws below, which is null too.)
+      for (const m of rec.members) {
+        if (typeof m?.stored !== 'boolean') return null;
+        if (!m.stored) continue;
+        if (!isRelPath(m.path) || sha256(readFileSync(join(dir, a.name, 'files', m.path))) !== m.storedSha256) return null;
+      }
+    }
+    return r;
   } catch {
     return null;
   }
@@ -553,6 +578,9 @@ async function collectAttempt({ transport, repository, outDir, runId, attempt, e
     // keeps failing, do not store it, so a later invocation tries again.
     const pending = collection.artifacts.filter((a) => a.downloadTransient);
     if (!pending.length) break;
+    // Out of tries while storage is still rate-limiting: stop the invocation,
+    // as for the API, without marking the attempt failed.
+    if (i >= retries && pending.some((a) => a.downloadRateLimited)) throw new RateLimitStop();
     if (i >= retries) return { state: 'failed', code: 'download-transient' };
     const asked = pending.map((a) => a.retryAfterMs).filter((ms) => ms !== undefined);
     await sleep(waitFor(asked.length ? Math.max(...asked) : undefined, i));

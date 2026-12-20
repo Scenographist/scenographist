@@ -75,7 +75,8 @@ const RUN_ID = /^[1-9]\d{0,19}$/;
 const SHA = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const DIGEST = /^sha256:([0-9a-f]{64})$/;
-const ARTIFACT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+export const ARTIFACT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const ARTIFACT = ARTIFACT_NAME;
 const JOB = /^[A-Za-z0-9_-]{1,100}$/;
 const WORKFLOW = /^\.github\/workflows\/[A-Za-z0-9_.-]{1,100}\.ya?ml$/;
 
@@ -385,7 +386,10 @@ async function collectArtifact(transport, req, run, trust, raw) {
     problems.push(e.code);
     // Whether a later try may succeed: backfill (#596) does not store the
     // attempt while any of its downloads failed this way.
-    const retry = e.code === 'download-failed' ? { downloadTransient: isTransient(e), ...(e.retryAfterMs !== undefined ? { retryAfterMs: e.retryAfterMs } : {}) } : {};
+    const retry =
+      e.code === 'download-failed'
+        ? { downloadTransient: isTransient(e), ...(e.rateLimited ? { downloadRateLimited: true } : {}), ...(e.retryAfterMs !== undefined ? { retryAfterMs: e.retryAfterMs } : {}) }
+        : {};
     return result(e.code === 'expired' || e.code === 'download-failed' ? 'missing' : 'refused', retry);
   }
   if (zip.length !== artifact.sizeBytes) problems.push('size-mismatch');
@@ -537,6 +541,9 @@ export function runRecordOf(collection) {
  *   <outDir>/<runId>/<attempt>/_run.json             runRecordOf(collection)
  *   <outDir>/<runId>/<attempt>/<artifact>/record.json recordOf(collection, a)
  *   <outDir>/<runId>/<attempt>/<artifact>/files/…     redacted members
+ * A refused artifact is named in _run.json with its outcome and problems, for
+ * audit, but gets no record.json and no files: nothing it carried is kept
+ * as evidence (CI24 test 1).
  * ("_run.json" cannot clash with an artifact, whose name starts with a letter
  * or digit.) Everything is built under a temporary name. The attempt directory
  * is then claimed with an exclusive mkdir, so a second collector of the same
@@ -556,7 +563,7 @@ export function writeCollection(outDir, collection) {
     writeFileDurable(join(tmp, '_run.json'), JSON.stringify(runRecordOf(collection), null, 2) + '\n');
     written.push(rel('_run.json'));
     for (const a of collection.artifacts) {
-      if (!a.artifact.name) continue;
+      if (!a.artifact.name || a.outcome === 'refused') continue;
       writeFileDurable(join(tmp, a.artifact.name, 'record.json'), JSON.stringify(recordOf(collection, a), null, 2) + '\n');
       for (const f of a.files) writeFileDurable(join(tmp, a.artifact.name, 'files', f.path), f.text);
       written.push(rel(a.artifact.name));

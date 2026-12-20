@@ -307,6 +307,75 @@ test('a stored attempt that is not this run is a failure, not a recovery', () =>
     assert.deepEqual(recovered.recovered, ['401/1']);
   }));
 
+test('a partly restored attempt is not recovered: each listed record and stored file is checked', () =>
+  withStore(async (out) => {
+    const runs = [makeRun(311)];
+    await backfill({ transport: fakeApi(runs).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    const base = join(out, '311', '1');
+    const stored = JSON.parse(readFileSync(join(base, 'report', 'record.json'), 'utf8')).members.filter((m) => m.stored);
+    assert.ok(stored.length > 0, 'the fixture stores files');
+    const forget = () => {
+      const c = readCheckpoint(out, REPO);
+      delete c.attempts['311/1'];
+      writeCheckpoint(out, c);
+    };
+    const run = () => backfill({ transport: fakeApi(runs).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    const record = readFileSync(join(base, 'report', 'record.json'));
+    const file = join(base, 'report', 'files', stored[0].path);
+    const text = readFileSync(file);
+    // Each way a restore can be incomplete or altered; the store is left as it is.
+    const cases = [
+      ['record.json removed', () => rmSync(join(base, 'report', 'record.json')), () => writeFileSync(join(base, 'report', 'record.json'), record)],
+      ['stored file removed', () => rmSync(file), () => writeFileSync(file, text)],
+      ['stored file changed', () => writeFileSync(file, Buffer.concat([text, Buffer.from('x')])), () => writeFileSync(file, text)],
+      ['record names another outcome', () => writeFileSync(join(base, 'report', 'record.json'), JSON.stringify({ ...JSON.parse(record), outcome: 'verified' })), () => writeFileSync(join(base, 'report', 'record.json'), record)],
+    ];
+    // Every field of the record is checked against the run record and this attempt.
+    const rec = JSON.parse(record);
+    const runText = readFileSync(join(base, '_run.json'));
+    const changed = {
+      'another schema': { schema: 'v0' },
+      'another repository': { repository: 'other/repo' },
+      'another run': { run: { ...rec.run, id: '312' } },
+      'another attempt': { run: { ...rec.run, attempt: 2 } },
+      'another ID': { id: 'x' },
+      'another artifact name': { artifact: { ...rec.artifact, name: 'other' } },
+      'no member list': { members: {} },
+      'a stored flag that is not a boolean': { members: rec.members.map((m) => ({ ...m, stored: 'yes' })) },
+      // A stored path outside the artifact's files, even with the right digest.
+      'a stored path that climbs out': { members: [{ path: '../../_run.json', size: 1, sha256: 'x', stored: true, storedSha256: sha256(runText) }] },
+    };
+    for (const [name, over] of Object.entries(changed))
+      cases.push([`record with ${name}`, () => writeFileSync(join(base, 'report', 'record.json'), JSON.stringify({ ...rec, ...over })), () => writeFileSync(join(base, 'report', 'record.json'), record)]);
+    for (const [name, damage, repair] of cases) {
+      forget();
+      damage();
+      const before = snapshot(base);
+      const s = await run();
+      assert.deepEqual([s.recovered, s.failed], [[], [{ key: '311/1', code: 'store-mismatch' }]], name);
+      assert.deepEqual(snapshot(base), before, `${name}: kept intact`);
+      repair();
+    }
+    // Repaired, it is recovered.
+    forget();
+    const fine = await run();
+    assert.deepEqual([fine.recovered, fine.failed], [['311/1'], []]);
+    // A refused artifact, with or without a name, is listed but has no record: still recovered.
+    const r = JSON.parse(runText);
+    const refused = [{ name: 'other', outcome: 'refused', problems: ['identity-mismatch'] }, { name: null, outcome: 'refused', problems: ['metadata-mismatch'] }];
+    writeFileSync(join(base, '_run.json'), JSON.stringify({ ...r, artifacts: [...r.artifacts, ...refused] }));
+    // So is a member that was not stored: there is no file to check.
+    writeFileSync(join(base, 'report', 'record.json'), JSON.stringify({ ...rec, members: [...rec.members, { path: 'tools/x.mjs', size: 1, sha256: 'x', stored: false, refused: 'not-text' }] }));
+    forget();
+    assert.deepEqual((await run()).recovered, ['311/1']);
+    // A name that is not an artifact name is never joined into a path, even
+    // where the path it makes holds a matching record.
+    writeFileSync(join(base, '_run.json'), JSON.stringify({ ...r, artifacts: [{ ...r.artifacts[0], name: '../1/report' }] }));
+    writeFileSync(join(base, 'report', 'record.json'), JSON.stringify({ ...rec, artifact: { ...rec.artifact, name: '../1/report' } }));
+    forget();
+    assert.deepEqual((await run()).failed, [{ key: '311/1', code: 'store-mismatch' }]);
+  }));
+
 test('an empty claim left by a crash inside the write is removed and the attempt collected', () =>
   withStore(async (out) => {
     // writeCollection claims with mkdir, then renames the finished attempt over the claim.
@@ -389,6 +458,24 @@ test('a rate-limited download waits as long as storage asks', () =>
     const { transport } = fakeApi([makeRun(805)], { failures: [{ match: /blob\//, statuses: [{ status: 429, headers: { 'retry-after': '7' } }] }] });
     const s = await backfill({ transport, repository: REPO, outDir: out, sleep });
     assert.deepEqual([s.collected, waits], [['805/1'], [7000]]);
+  }));
+
+test('storage still rate-limiting after the last retry stops the invocation, without marking the attempt failed', () =>
+  withStore(async (out) => {
+    // With no retries left, a long or a short wait asked by storage both stop cleanly.
+    for (const retryAfter of ['120', '1']) {
+      const dir = join(out, retryAfter);
+      const limited = { status: 429, headers: { 'retry-after': retryAfter } };
+      const s = await backfill({ transport: fakeApi([makeRun(806), makeRun(807)], { failures: [{ match: /blob\//, statuses: [limited] }] }).transport, repository: REPO, outDir: dir, sleep: recorder().sleep, retries: 0 });
+      assert.deepEqual([s.stopped, s.failed, s.collected], ['rate-limited', [], []], retryAfter);
+      const c = readCheckpoint(dir, REPO);
+      assert.deepEqual(c.attempts, {}, 'not marked failed');
+      assert.equal(c.walk.newest, null, 'the walk does not move past it');
+      assert.equal(existsSync(join(dir, '806')), false, 'nothing stored');
+    }
+    // A transient download that is not rate-limited still fails the attempt, to be tried again later.
+    const busy = await backfill({ transport: fakeApi([makeRun(808)], { failures: [{ match: /blob\//, statuses: [503] }] }).transport, repository: REPO, outDir: join(out, 'busy'), sleep: recorder().sleep, retries: 0 });
+    assert.deepEqual([busy.stopped, busy.failed], [null, [{ key: '808/1', code: 'download-transient' }]]);
   }));
 
 test('rate limits answered with 403 are retried after the wait the server asks for', () =>

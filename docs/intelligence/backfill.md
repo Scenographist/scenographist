@@ -69,9 +69,16 @@ more may be read only to find where an anchor is now.
 The attempt directory is written before the checkpoint entry. A crash between
 the two leaves a complete attempt on disk with no entry. The next invocation
 sees the directory before fetching anything and reads that attempt's
-`_run.json`. If its schema, repository, run and attempt match and it lists its
-artifacts, the attempt is marked `collected`, with the artifact count from that
-record, and reported as `recovered`. If not, it is `store-mismatch`. A
+`_run.json`. Recovery needs all of these:
+- its schema, repository, run and attempt match, and it lists its artifacts;
+- each artifact it lists, other than a refused one, has a `record.json` with
+  the same schema, repository, run, attempt, ID, name and outcome;
+- every file that record marks as stored is there, under a plain relative
+  path, with its `storedSha256`.
+
+Then the attempt is marked `collected`, with the artifact count from that
+record, and reported as `recovered`. Otherwise, for example after an
+incomplete restore, it is `store-mismatch`, and the files are left as they are. A
 mismatch is never overwritten, and the owner decides what to do with it. An
 *empty* directory is the claim `writeCollection` makes before renaming the
 finished attempt over it; a crash between the two leaves it. It is removed
@@ -89,12 +96,12 @@ another process writes the attempt while this one downloads it,
   `x-ratelimit-reset`. Without either it is a backoff of 1, 2 and 4 s (capped
   at 30 s, no jitter). A wait over a minute is not slept: the invocation stops
   with `stopped: "rate-limited"`, and so does a rate limit that outlasts its
-  tries. The attempt in hand is not marked failed, because nothing was wrong
+  tries, whether the API or storage answered it. The attempt in hand is not marked failed, because nothing was wrong
   with it, and the anchors do not move past it.
 - **Everything else is not retried:** `401`, a plain `403`, `404`, `410`, a
   metadata mismatch, a store error. The attempt is recorded as `failed`, with
   its code and a running count of `tries`.
-- **A download that keeps failing transiently** leaves the attempt `failed`
+- **A download that keeps failing transiently**, other than a rate limit, leaves the attempt `failed`
   with `download-transient`, and nothing is stored, so the next invocation
   downloads it again. A permanent download failure (`404`, `410`, a refused
   redirect) is stored at once as a `missing` receipt (`download-failed`). It is
@@ -161,9 +168,10 @@ failures. There is no token and no network.
 | CI24-11: expired artifact gets a missing receipt | `CI24-11` |
 | Crash between write and checkpoint recovered with no download, count from `_run.json`; a concurrent writer recovered | recovery and race tests |
 | Foreign store, wrong schema, run or attempt, or no artifact list is `store-mismatch`; an empty claim is removed and collected, a non-empty directory kept | mismatch and claim tests |
+| A partly restored attempt (a `record.json` or stored file missing or changed, a record for another outcome or attempt, an artifact name that is a path) is `store-mismatch` and left intact; repaired, it is recovered | partial-restore test |
 | `503`/`429`/`502` retried with backoff; `404` and malformed lists not retried | retry tests |
 | Retries exhausted are recorded, retried by key on later invocations, and given up after 5 | retry tests |
-| `403` rate limits, `retry-after` and `x-ratelimit-reset` honoured; long waits stop the invocation with the walk unmoved | rate-limit tests |
+| `403` rate limits, `retry-after` and `x-ratelimit-reset` honoured; long waits stop the invocation with the walk unmoved; storage still rate-limiting after the last retry stops too, without a failed entry | rate-limit tests |
 | Transient download not stored until it succeeds; permanent one stored as `missing` at once | download tests |
 | No filter sent; pages checked (fields, size, newest-first order) | run-list test |
 | 250 runs walked over three invocations, then only the newest page read | walk test |
@@ -204,6 +212,14 @@ each turned at least one test red. They include:
 - every checkpoint field check, the list form, strict parsing, key order, the
   entry limit and temporary-file cleanup;
 - oldest-first order and every option check.
+
+After CODEX-02's review, 16 more changes were made in turn to the new
+guards. They cover each check that makes recovery verify the stored records
+and files, and the storage rate-limit stop. 14 turned a test red at once. Two
+were then dealt with: the members-list check was redundant (a value that is
+not a list throws, which also refuses recovery) and was removed, and a test
+now covers a member that was not stored. In the collector, the 3 changes to
+the refused-artifact write and the storage rate-limit flag were all caught.
 
 Two guards were redundant, and were removed rather than tested: a directory
 check before `rmdir`, which refuses anything not empty, and a second
