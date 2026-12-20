@@ -4,10 +4,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { strToU8, zipSync } from 'fflate';
 import { backfill, readCheckpoint } from './backfill.mjs';
 import { collectRun, makeTransport, writeCollection } from './collector.mjs';
 import { manifestDigest } from './manifest.mjs';
+import { storedZip } from './fixtures/stored-zip.mjs';
 
 const repository = 'example/fixture';
 const headSha = 'c'.repeat(40);
@@ -18,7 +18,7 @@ const digest = (data) => createHash('sha256').update(data).digest('hex');
 const job = 'validate';
 
 function fixture(runId, producer = job) {
-  const report = strToU8('{"sample":"offline fixture"}\n');
+  const report = Buffer.from('{"sample":"offline fixture"}\n');
   const manifest = {
     schema: 'sceno.intelligence.manifest/v1',
     repository,
@@ -27,7 +27,10 @@ function fixture(runId, producer = job) {
     artifact: { name: artifactName },
     members: [{ path: 'report.json', size: report.length, sha256: digest(report) }],
   };
-  const zip = zipSync({ 'report.json': report, 'manifest.json': strToU8(JSON.stringify(manifest)) }, { level: 0 });
+  const zip = storedZip([
+    { path: 'report.json', data: report },
+    { path: 'manifest.json', data: Buffer.from(JSON.stringify(manifest)) },
+  ]);
   return { zip, expect: { [artifactName]: { job, manifestDigest: manifestDigest(manifest) } } };
 }
 
