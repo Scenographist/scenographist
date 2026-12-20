@@ -30,7 +30,7 @@ import {
   type ConsumerDeps,
   type ProcessOutcome,
 } from '../src/queue.ts';
-import { APPROVAL_SQL, bindingFindings } from './binding-check.ts';
+import { APPROVAL_SQL, bindingFindings, graphFindings, moduleSpecifiers } from './binding-check.ts';
 import { delivered, emulatedD1, migrationsSql, read, type DeliveredMessage, type EmulatedD1 } from './emulation.ts';
 import { body, count, KILL_SWITCH, OTHER_EVENTS, ORIGIN, rig, TEST_EVENTS, type Rig } from './rig.ts';
 
@@ -603,6 +603,91 @@ function sources(dir: URL, prefix = ''): { name: string; text: string }[] {
   );
 }
 
+test('static: every module the Worker bundles from outside src/ is scanned (R12-UNSCANNED-1)', () => {
+  // Walk the static import graph from src/: each module outside src/ is a .mjs file held to graphFindings,
+  // or the authority matrix (JSON data). bindingFindings pins src/'s own specifiers, graphFindings these.
+  const root = new URL('../../', import.meta.url);
+  const seen = new Map<string, string>();
+  const queue = sources(new URL('../src/', import.meta.url)).flatMap((f) => moduleSpecifiers(f.name, f.text).map((s) => new URL(s, new URL(`../src/${f.name}`, import.meta.url))));
+  for (let url = queue.shift(); url; url = queue.shift()) {
+    if (url.protocol !== 'file:' || url.pathname.includes('/intelligence-worker/src/') || seen.has(url.href)) continue;
+    const text = readFileSync(url, 'utf8');
+    seen.set(url.href, text);
+    if (url.pathname.endsWith('.mjs')) queue.push(...moduleSpecifiers(url.pathname, text).filter((s) => !s.startsWith('node:')).map((s) => new URL(s, url)));
+  }
+  const names = [...seen.keys()].map((h) => h.slice(root.href.length)).sort();
+  assert.deepEqual(names, [
+    'docs/intelligence/authority-matrix.json',
+    'scripts/intelligence/bounded-input.mjs',
+    'scripts/intelligence/json-schema.mjs',
+    'scripts/intelligence/manifest.mjs',
+    'scripts/intelligence/redact.mjs',
+    'scripts/intelligence/schemas.mjs',
+  ]);
+  assert.deepEqual(names.filter((n) => n.endsWith('.mjs')).flatMap((n) => graphFindings(n, seen.get(root.href + n)!)), []);
+  // src/ imports only siblings and the listed modules, statically, and the one pinned dynamic import.
+  const stores = readFileSync(new URL('../src/stores.ts', import.meta.url), 'utf8');
+  for (const code of [
+    "import { a } from '../../scripts/intelligence/authority.mjs';",
+    "import 'node:vm';",
+    "export type { T } from 'some-package';",
+    "import x = require('node:vm');",
+    "const m = await import('./queue.ts');",
+    "const r = require('node:vm');",
+    "import { b } from './sub/queue.ts';",
+    "import { c } from './queue.ts?x';",
+    "import { d } from './queue.mjs';",
+    "import { e } from '../src/queue.ts';",
+    "import { f } from './queue.mts';",
+  ]) assert.notDeepEqual(bindingFindings('stores.ts', `${code}\n${stores}`), [], code);
+  const index = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
+  const lazy = "import('cloudflare:email' as string)";
+  assert.equal(index.split(lazy).length, 2);
+  for (const to of ["import('cloudflare:sockets' as string)", "import(('cloudflare:email') as string)", `${lazy} && ${lazy}`]) assert.notDeepEqual(bindingFindings('index.ts', index.replace(lazy, to)), [], to);
+  assert.notDeepEqual(bindingFindings('stores.ts', `${stores}\nconst e = () => ${lazy};\n`), []);
+  // The rules for the shared modules, each on its own.
+  const g = (code: string) => graphFindings('scripts/intelligence/x.mjs', `${code}\n`);
+  for (const code of [
+    'globalThis.fetch = null;',
+    'self.x = 1;',
+    "eval('1');",
+    "const f = new Function('return 1');",
+    'const p = new Proxy({}, {});',
+    'JSON.parse = (t) => t;',
+    'delete Array.prototype.map;',
+    'const j = JSON;',
+    'const s = crypto.subtle;',
+    'function f(JSON) { return JSON; }',
+    'xs.map(JSON);',
+    'xs.map(String, 1);',
+    'xs.reduce(Number);',
+    "Reflect.set(o, 'k', 1);",
+    "Reflect.defineProperty(o, 'k', {});",
+    'const k = Reflect.ownKeys;',
+    'Object.setPrototypeOf(o, null);',
+    'Object.defineProperties(o, {});',
+    "o.__defineGetter__('k', f);",
+    "Object.defineProperty(JSON, 'k', {});",
+    'Object.assign(Array.prototype, {});',
+    "Object.defineProperty(o.p, 'k', {});",
+    'const d = Object.defineProperty;',
+    '[].constructor.prototype.map = f;',
+    'const p = ({}).__proto__;',
+    "o['prototype'].x = 1;",
+    "import 'node:vm';",
+    "import { a } from '../other/a.mjs';",
+    "import { a } from 'pkg';",
+    "import('./a.mjs');",
+    "const z = require('node:fs');",
+    'const \\u0067lobalThis = 1;',
+    'const \\u0061 = 1;',
+    'delete o.prototype.x;',
+    '++o.prototype.x;',
+  ]) assert.notDeepEqual(g(code), [], code);
+  assert.deepEqual(g("import { a } from './a.mjs';\nimport { gzipSync } from 'node:zlib';\nconst n = xs.map(Number).filter(Boolean);\nconst k = Reflect.ownKeys(o);\nconst d = Reflect.getOwnPropertyDescriptor(o, 'k');\nObject.defineProperty(out, 'k', { value: 1 });\nconst plain = Object.getPrototypeOf(v) === Object.prototype;\nconst keys = new Set(['__proto__', 'constructor', 'prototype']);\nconst y = JSON.parse('1');\nconst e = Object.entries(o);\nconst w = opts.self ?? opts.global;\nif ((Object.prototype).toString === f) w();\nconst q = Object.prototype['toString'] === f;\n"), []);
+  assert.notDeepEqual(graphFindings('scripts/intelligence/x.js', ''), []);
+});
+
 test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only in their listed places; the Worker never writes an approval', () => {
   const files = sources(new URL('../src/', import.meta.url));
   assert.deepEqual(files.flatMap((f) => bindingFindings(f.name, f.text)), []);
@@ -832,6 +917,13 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
     "function q8d(env: Env) { for (env.INTEL_ALERT_TO of ['a']); }",
     'function q8e(env: Env) { for (env.INTEL_ALERT_TO in {}); }',
     'function q8f(env: Env, f: D1Batchable) { ({ ...(env.INTEL_DB as unknown as object) } = { a: f }); }',
+    // Twelfth review of #674: a destructuring pattern inside parentheses or an assertion (R12-ASSERT-DESTRUCT-1).
+    'function q8g(env: Env, f: D1Batchable) { ([env.INTEL_DB] as unknown[]) = [f]; }',
+    'function q8h(env: Env, f: D1Batchable) { (<unknown[]>[env.INTEL_DB]) = [f]; }',
+    'function q8i(env: Env, f: D1Batchable) { ([env.INTEL_DB])! = [f]; }',
+    'function q8j(env: Env, f: D1Batchable) { ({ a: env.INTEL_DB } satisfies object) = { a: f }; }',
+    "function q8k(env: Env) { for (([env.INTEL_ALERT_TO]) of [['a']]); }",
+    'function q8l(env: Env, f: D1Batchable) { [([env.INTEL_DB] as unknown[])] = [[f]]; }',
   ]) assert.notDeepEqual(bindingFindings('index.ts', inIndex(code)), [], code);
   // Reads the rule accepts: in an object, an array, a spread, and a member call on the binding.
   assert.deepEqual(bindingFindings('index.ts', inIndex('function q9(env: Env) { let d: unknown; d = env.INTEL_DB; let a: unknown; ({ a = env.INTEL_DB } = {} as { a?: unknown }); const o = { db: env.INTEL_DB, list: [env.INTEL_DB], ...{ to: env.INTEL_ALERT_TO } }; return [d, a, o, env.INTEL_DB.prepare]; }')), []);
@@ -866,9 +958,35 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
     'const r9 = typeof fetch;',
     'const i9 = JSON instanceof Map;',
     'const m9 = ({} as Record<string, unknown>)[JSON];',
+    '({} as Record<string, () => void>)[JSON as unknown as string]();',
+    '++(JSON as unknown as { n: number }).n;',
   ]) assert.notDeepEqual(bindingFindings('stores.ts', `${stores}\n${code}\n`), [], code);
   // Uses the rule accepts: member reads, calls, construction, instanceof, types and extends.
-  assert.deepEqual(bindingFindings('stores.ts', `${stores}\nconst b1 = JSON.stringify({ a: 1 });\nconst b2 = new Map<string, number>();\nconst b3 = JSON.parse;\nclass B4 extends Error {}\nconst b5 = (e: unknown) => e instanceof Error;\ntype B6 = Map<string, URL>;\nconst b7 = String(1) + (crypto.subtle ? 1 : 0);\nconst b8 = { fetch: 1, JSON: 2 };\nconst b9 = JSON['parse'];\nconst b10 = (JSON as unknown as { parse: unknown }).parse;\n`), []);
+  assert.deepEqual(bindingFindings('stores.ts', `${stores}\nconst b1 = JSON.stringify({ a: 1 });\nconst b2 = new Map<string, number>();\nconst b3 = JSON.parse('1');\nclass B4 extends Error {}\nconst b5 = (e: unknown) => e instanceof Error;\ntype B6 = Map<string, URL>;\nconst b7 = String(1) + (crypto.subtle ? 1 : 0);\nconst b8 = { fetch: 1, JSON: 2 };\nconst b9 = JSON['parse']('1');\nconst b10 = (JSON as unknown as { parse: (t: string) => unknown }).parse('1');\n`), []);
+  // Twelfth review of #674 (R12-ALIAS-1): a built-in member held as a value, so its members can be written under another name.
+  for (const code of [
+    'const subtle = crypto.subtle;\nsubtle.verify = String as never;',
+    'const p1 = JSON.parse;',
+    "const p2 = JSON['parse'];",
+    'const p3 = (JSON as unknown as { parse: unknown }).parse;',
+    'const p4 = [crypto.subtle];',
+    'const p5 = { s: crypto.subtle };',
+    'const p6 = () => crypto.subtle;',
+    'function p7() { return crypto.subtle; }',
+    'function p8(x?: object) { return x || crypto.subtle; }',
+    'let p9: unknown;\np9 = crypto.subtle;',
+    'const p10 = Object.freeze(crypto.subtle);',
+    'const p11 = new Set([Array.prototype]);',
+    'const p12 = (s: unknown) => s;\np12(crypto.subtle);',
+    'const p13 = true ? crypto.subtle : null;',
+    'const p14 = (x: object) => x && crypto.subtle;',
+    'const p15 = (x?: object) => x ?? crypto.subtle;',
+    'const p16 = (0, crypto.subtle);',
+  ]) assert.notDeepEqual(bindingFindings('stores.ts', `${stores}\n${code}\n`), [], code);
+  // Uses the alias rule accepts: a direct call, an operand, a test, a key, and a primitive constant.
+  assert.deepEqual(bindingFindings('stores.ts', `${stores}\nconst a1 = typeof crypto.subtle;\nconst a2 = Math.PI * 2;\nconst a3 = (n: number) => (n > 0 ? n : Number.NaN);\nconst a4 = { [Symbol.iterator]: 1 };\nif (crypto.subtle) a2.toFixed();\nconst a5 = \`\${Math.E}\`;\nconst a6 = Math.max(1, Number.MAX_SAFE_INTEGER);\nconst a7 = !crypto.subtle;\nconst a8 = new Intl.DateTimeFormat('en');\nconst a9 = String.raw\`x\`;\nconst a10 = \`\${crypto.subtle}\`;\n`), []);
+  // Positive probes for the member-name and wrapper branches of builtinUseOk (R12-MUT-1).
+  assert.deepEqual(bindingFindings('stores.ts', `${stores}\ninterface I12 { JSON: 1; fetch(): void }\nclass K12 { JSON = 1; get Map() { return 1; } set Map(v: number) { void v; } }\nenum E12 { JSON = 1 }\ntype T12 = typeof JSON.stringify;\nconst w1 = (<{ parse: (t: string) => unknown }>(<unknown>JSON)).parse('1');\nconst w2 = JSON!.parse('1');\nconst w3 = (JSON satisfies object).parse('1');\n`), []);
   // Forms the export rules accept (R4-LEGIT-1).
   assert.deepEqual(bindingFindings('index.ts', inIndex('export const NEG = -1;\nexport const YES = true;\nexport const NO = false;\nexport function over(a: string): string;\nexport function over(a: string) { return a; }')), []);
   for (const code of [

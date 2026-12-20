@@ -312,8 +312,9 @@ only protection. Five layers:
 3. **No reaching around the names.** The check refuses these identifiers
    anywhere in `src/`: `arguments`, `Reflect`, `globalThis`, `self`,
    `window`, `global`, `eval`,
-   `Function`, `Proxy` and `structuredClone`, and the module name `cloudflare:workers`, which exposes `env` without a
-   parameter. It also refuses the `any` type and escaped identifiers (#599),
+   `Function`, `Proxy` and `structuredClone`. The module `cloudflare:workers`,
+   which exposes `env` without a parameter, is refused by the import pin
+   below, like every module not reviewed. It also refuses the `any` type and escaped identifiers (#599),
    any `@ts-` text in any letter case (tsc honours `@ts-nocheck` however it
    is written, ninth review, R9-TSDIR-1), so the type check stays a second
    layer; the scan also refuses the text in a comment or string, which fails
@@ -362,6 +363,33 @@ only protection. Five layers:
    shadowed. workerd's D1 wrapper runs in the same isolate and builds each
    request with `JSON.stringify`, so a replaced `JSON.stringify` could
    rewrite the SQL `readOnlyD1` checked (eleventh review, R11-JSONHOOK-1).
+   A member chain of a built-in is used only by a direct call, as an
+   operand, a test or a key, or when it is a primitive constant
+   (`Number.NaN`, `Math.PI`): never held in a variable, passed as an
+   argument, returned, or put in an array or object, where its members
+   could be written under another name (twelfth review, R12-ALIAS-1). So
+   `xs.map(String)` and `xs.filter(Boolean)` are refused in `src/`; write
+   `xs.map((x) => String(x))`. A destructuring target inside parentheses or
+   a type assertion counts as a write (R12-ASSERT-DESTRUCT-1).
+   Every module the Worker bundles runs in the same isolate, so `src/`
+   imports only its own `./<name>.ts` files and, exactly as written, the
+   three shared `scripts/intelligence/*.mjs` modules and the authority
+   matrix. No `node:` or package import, no `require`, no import-equals, and
+   no dynamic import but the one pinned `import('cloudflare:email' as
+   string)` in `index.ts`. A test walks the static import graph from
+   `src/` (today `bounded-input`, `redact`, `schemas`, `manifest` and
+   `json-schema`) and holds each module to the isolate rules: no built-in
+   written, deleted, held or shadowed (`.map(Number)` is the one allowed
+   pass), no prototype written or held, no global object, `eval`,
+   `Function` or `Proxy`, no prototype setter or `defineProperties`,
+   `defineProperty` and `assign` only onto a plain name, `Reflect` only as
+   `Reflect.ownKeys(…)` and `Reflect.getOwnPropertyDescriptor(…)`, and
+   imports only of sibling `.mjs` files and seven listed `node:` modules
+   (twelfth review, R12-UNSCANNED-1, R12-IMPORT-1). These modules are
+   shared with the offline scripts and other sessions edit them, so they
+   are not held to the whole `src/` rule set: they walk JSON with
+   `Object.entries`, for example. A change to them that breaks a rule
+   fails this test and needs the same review.
    This is a backstop: the structural fix is to bind `INTEL_KEYS` only to a
    separate Worker that runs the one registry query itself, an owner
    decision. The functions that receive a binding, `readOnlyD1`
@@ -457,7 +485,7 @@ steps. The run then throws, so the platform records a failure.
   method the two share through their prototype, and so reach the
   dead-letter binding without naming it (fifth review, R5-PROTO-1, not
   checked in workerd). The prototype bans above are a backstop, not a
-  proof: eleven review rounds each found a nearby gap. The structural fix is to give the Worker no send-capable binding
+  proof: twelve review rounds each found a nearby gap. The structural fix is to give the Worker no send-capable binding
   on the dead-letter queue, and read its backlog another way (the queue
   metrics API, or a separate metrics-only Worker). That changes the plan's
   "no API token, no new secret", so it is an owner decision.
@@ -503,7 +531,7 @@ npm run test:intelligence-worker
 npx tsc -p tsconfig.intelligence-worker.json
 ```
 
-Mutation checks removed or weakened 159 guards one at a time, and at least
+Mutation checks removed or weakened 209 guards one at a time, and at least
 one test failed each time:
 
 - **The consumer:**
@@ -531,8 +559,8 @@ one test failed each time:
   - the dead letter's event-state match;
   - the approval rule on `dead-lettered -> queued`.
 - **The static check:**
-  - the ban on reaching around names, the `Object` reflection ban and the
-    `cloudflare:workers` ban;
+  - the ban on reaching around names and the `Object` reflection ban (the
+    `cloudflare:workers` ban is now part of the import pin);
   - the default-export pin;
   - the declarations of the listed callers (name, file, `env: Env`, each
     kind of declaration);
@@ -547,8 +575,14 @@ one test failed each time:
     shadowing and the `dispatchOutbox` count, the call-only rule for listed
     names, the `declare`, `@ts-` directive and global-object bans, the
     read-only `env.NAME` rule and the `Env` interface pin, the `this`
-    parameter ban, the read-only statement wrapper of `readOnlyD1`, and the
-    built-in global rule;
+    parameter ban, the read-only statement wrapper of `readOnlyD1`, the
+    built-in global rule and its alias rule, and the destructuring climb
+    through parentheses and assertions;
+  - the import pins of `src/` (sibling pattern, outside list, the pinned
+    dynamic import, `require` and import-equals) and each rule for the
+    bundled modules (imports, escapes, global objects, `Reflect`, prototype
+    setters, `defineProperty` targets, built-ins and the `.map(Number)`
+    pass, prototype writes and holds), and the graph walk itself;
   - the decoded-literal scan;
   - the stuck sweep's seq guard;
   - the approvals-name rule;

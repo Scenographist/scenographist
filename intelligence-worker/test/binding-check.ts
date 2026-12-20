@@ -142,12 +142,125 @@ function syntaxFindings(name: string, text: string): string[] {
     }
     // Decorators run in the scope around the class, with that scope's `this` (R7-THIS-1); src/ uses none.
     if (ts.isDecorator(node)) out.push(`${name}: decorators are not allowed in src/`);
-    // The Worker's env reaches src/ only through the default export's handlers (pinned in index.ts), never as a module.
-    if (ts.isStringLiteralLike(node) && /^cloudflare:workers$/.test(node.text)) out.push(`${name}: cloudflare:workers is not allowed in src/`);
+    // Only reviewed modules: the Worker's env reaches src/ only through the default export's handlers (pinned in
+    // index.ts), never as the cloudflare:workers module, which no longer needs a ban of its own (R12-IMPORT-1).
+    out.push(...importFinding(name, file, node, SRC_IMPORTS));
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  const dynamic = PINNED_DYNAMIC_IMPORT[name];
+  if (dynamic && text.split(dynamic).length !== 2) out.push(`${name}: expected exactly one ${dynamic}`);
+  return out;
+}
+
+/**
+ * Modules outside src/ that src/ imports, exactly as written (twelfth review of #674, R12-IMPORT-1). Each is
+ * bundled into the Worker and runs in its isolate, so it is scanned too: see graphFindings and the module
+ * graph walk in the test. Within src/, an import names a sibling `./<name>.ts`.
+ */
+export const OUTSIDE_IMPORTS = new Set([
+  '../../scripts/intelligence/bounded-input.mjs',
+  '../../scripts/intelligence/redact.mjs',
+  '../../scripts/intelligence/schemas.mjs',
+  '../../docs/intelligence/authority-matrix.json',
+]);
+const SRC_IMPORTS = (spec: string) => /^\.\/[a-z][a-z0-9-]*\.ts$/.test(spec) || OUTSIDE_IMPORTS.has(spec);
+/** The Node modules the scanned scripts use. Anything else (node:vm, node:module, node:worker_threads) is refused. */
+const NODE_IMPORTS = new Set(['node:crypto', 'node:fs', 'node:fs/promises', 'node:path', 'node:url', 'node:util', 'node:zlib']);
+const GRAPH_IMPORTS = (spec: string) => /^\.\/[a-z][a-z0-9-]*\.mjs$/.test(spec) || NODE_IMPORTS.has(spec);
+/** index.ts loads cloudflare:email lazily so the tests run without it: the one dynamic import in src/, written exactly so. */
+const PINNED_DYNAMIC_IMPORT: Record<string, string> = { 'index.ts': "import('cloudflare:email' as string)" };
+
+/**
+ * One node's import finding: every static import or re-export names an allowed module, and there is no
+ * import-equals, require, or dynamic import but the one pinned above. A module that is not scanned could
+ * replace a built-in before src/ runs (R12-UNSCANNED-1).
+ */
+function importFinding(name: string, file: ts.SourceFile, node: ts.Node, allowed: (spec: string) => boolean): string[] {
+  if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
+    const spec = node.moduleSpecifier;
+    if (!ts.isStringLiteral(spec) || !allowed(spec.text)) return [`${name}: imports a module that is not scanned: ${spec.getText(file)}`];
+  }
+  if (ts.isImportEqualsDeclaration(node)) return [`${name}: import = require is not allowed`];
+  if (ts.isIdentifier(node) && node.text === 'require') return [`${name}: require is not allowed`];
+  if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.getText(file) !== PINNED_DYNAMIC_IMPORT[name]) return [`${name}: dynamic import is not allowed: ${node.getText(file).split('\n')[0]}`];
+  return [];
+}
+
+/**
+ * Findings for one module of the graph src/ imports from outside src/ (a .mjs file under scripts/), by
+ * its path from the repository root (twelfth review of #674, R12-UNSCANNED-1). These modules are shared
+ * with the offline scripts and other sessions edit them, so they are held to the rules that guard the
+ * isolate, not to the whole src/ rule set (they walk JSON with Object.entries and check plain objects with
+ * Reflect.ownKeys and getPrototypeOf, which src/ may not): no built-in written, deleted or shadowed, no
+ * prototype written, no global object, eval, Function or Proxy, no prototype setter, defineProperty and
+ * assign only onto a local, Reflect only to read keys and descriptors, and imports only of sibling .mjs
+ * files and the listed Node modules. A built-in may still be held as a value here (`.map(String)`).
+ */
+export function graphFindings(name: string, text: string): string[] {
+  if (!name.endsWith('.mjs')) return [`${name}: not a .mjs module, so not scanned`];
+  const file = ts.createSourceFile('check.mjs', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const out: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) && node.getText(file) !== node.text) out.push(`${name}: identifier written with an escape: ${node.text}`);
+    out.push(...importFinding(name, file, node, GRAPH_IMPORTS));
+    if (ts.isIdentifier(node) && REACH_AROUND.has(node.text) && node.text !== 'Reflect' && !isMemberName(node)) out.push(`${name}: ${node.text} is not allowed in the Worker's modules`);
+    if (ts.isIdentifier(node) && node.text === 'Reflect' && !(ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node && ['ownKeys', 'getOwnPropertyDescriptor'].includes(node.parent.name.text) && ts.isCallExpression(node.parent.parent) && node.parent.parent.expression === node.parent)) {
+      out.push(`${name}: Reflect is used only as Reflect.ownKeys(…) or Reflect.getOwnPropertyDescriptor(…)`);
+    }
+    const word = ts.isIdentifier(node) || ts.isPrivateIdentifier(node) ? ts.idText(node).replace(/^#/, '') : ts.isStringLiteralLike(node) ? node.text : null;
+    if (word !== null && GRAPH_SETTERS.has(word)) out.push(`${name}: ${word} is not allowed in the Worker's modules`);
+    if ((word === 'defineProperty' || word === 'assign') && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node && ts.isCallExpression(node.parent.parent) && node.parent.parent.expression === node.parent && localTarget(node.parent.parent.arguments[0]))) {
+      out.push(`${name}: ${word} is used only as a call onto a local variable`);
+    }
+    // The src/ rule for built-ins, with one exception for code these modules already have: String, Number
+    // or Boolean as the only argument of an array callback (`.map(Number)`), which hands the built-in to
+    // Array.prototype.map and nothing else.
+    if (ts.isIdentifier(node) && BUILTINS.has(node.text) && !builtinUseOk(node) && !arrayCallback(node)) out.push(`${name}: ${node.text} is used other than by a read of its members, a call or a type (R11-JSONHOOK-1)`);
+    // A prototype reached from any value is only compared or read through: never written, deleted or held
+    // (`[].constructor.prototype.map = f`, `const p = x.__proto__; p.y = f`).
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && PROTOTYPE_MEMBERS.has(node.text) && (ts.isPropertyAccessExpression(node.parent) || ts.isElementAccessExpression(node.parent)) && node.parent.expression !== node) {
+      const top = chainTop(node.parent);
+      // aliased refuses every other context (a delete operand among them); ++x and --x are its unary exception.
+      if (assignmentTarget(top) || aliased(top)) out.push(`${name}: a prototype is written, deleted or held: ${top.getText(file).split('\n')[0]}`);
+    }
     ts.forEachChild(node, visit);
   };
   visit(file);
   return out;
+}
+
+/** Members that set a prototype or install an accessor, refused in the Worker's modules under any spelling. */
+const GRAPH_SETTERS = new Set(['setPrototypeOf', 'defineProperties', '__defineGetter__', '__defineSetter__']);
+
+/** `xs.map(Number)`: String, Number or Boolean as the one argument of an array method that only calls it. */
+function arrayCallback(id: ts.Identifier): boolean {
+  const call = id.parent;
+  return ['String', 'Number', 'Boolean'].includes(id.text) && ts.isCallExpression(call) && call.arguments.length === 1 && call.arguments[0] === id && ts.isPropertyAccessExpression(call.expression) && ['map', 'filter', 'every', 'some', 'find', 'findIndex'].includes(call.expression.name.text);
+}
+
+/** A name in member position (`x.JSON`, `{ Map: 1 }`, a method named fetch), not the global. */
+function isMemberName(id: ts.Identifier): boolean {
+  const up = id.parent as ts.Node & { name?: ts.Node };
+  return (ts.isPropertyAccessExpression(up) || ts.isPropertyAssignment(up) || ts.isMethodDeclaration(up) || ts.isGetAccessorDeclaration(up) || ts.isSetAccessorDeclaration(up) || ts.isPropertyDeclaration(up)) && up.name === id;
+}
+
+/**
+ * The first argument of defineProperty or assign: a plain name. A built-in or a global object there is
+ * refused by its own rule (a built-in passed as an argument, globalThis anywhere).
+ */
+function localTarget(e: ts.Expression | undefined): boolean {
+  return !!e && ts.isIdentifier(e);
+}
+
+/** The top of the member chain from this node up, through parentheses and type assertions. */
+function chainTop(n: ts.Node): ts.Node {
+  for (;;) {
+    const p = n.parent;
+    const wraps = ts.isParenthesizedExpression(p) || ts.isAsExpression(p) || ts.isTypeAssertionExpression(p) || ts.isNonNullExpression(p) || ts.isSatisfiesExpression(p);
+    if (!wraps && !((ts.isPropertyAccessExpression(p) || ts.isElementAccessExpression(p)) && p.expression === n)) return n;
+    n = p;
+  }
 }
 
 /** Findings for one file under src/ (its path relative to src/): an empty list means it passes. */
@@ -199,12 +312,41 @@ function builtinUseOk(id: ts.Identifier): boolean {
     else if (!(ts.isParenthesizedExpression(p) || ts.isAsExpression(p) || ts.isTypeAssertionExpression(p) || ts.isNonNullExpression(p) || ts.isSatisfiesExpression(p))) break;
     top = p;
   }
-  return member && !assignmentTarget(top) && !ts.isDeleteExpression(top.parent);
+  // aliased refuses a delete operand along with every other held use; assignmentTarget adds ++x and --x.
+  return member && !assignmentTarget(top) && !aliased(top);
+}
+
+/**
+ * Whether a built-in member chain leaves the expression as a value that can be held: an initializer,
+ * an argument, a returned or yielded value, an element, a branch of `||` or `?:`. Held, its members
+ * can be written under another name (`const s = crypto.subtle; s.verify = f`, twelfth review of
+ * #674, R12-ALIAS-1). It is fine only when called directly or used as an operand, a key or a test.
+ */
+function aliased(top: ts.Node): boolean {
+  const up = top.parent;
+  // A primitive constant (Number.NaN, Math.PI, Number.MAX_SAFE_INTEGER) has no members to write.
+  const last = ts.isPropertyAccessExpression(top) ? top.name.text : '';
+  if (/^(?:[A-Z][A-Z0-9_]*|NaN)$/.test(last)) return false;
+  if ((ts.isCallExpression(up) || ts.isNewExpression(up)) && up.expression === top) return false;
+  if (ts.isTaggedTemplateExpression(up) && up.tag === top) return false;
+  if (ts.isBinaryExpression(up)) {
+    const k = up.operatorToken.kind;
+    const holds = (k >= ts.SyntaxKind.FirstAssignment && k <= ts.SyntaxKind.LastAssignment) || k === ts.SyntaxKind.BarBarToken || k === ts.SyntaxKind.AmpersandAmpersandToken || k === ts.SyntaxKind.QuestionQuestionToken || k === ts.SyntaxKind.CommaToken;
+    return holds;
+  }
+  if (ts.isPrefixUnaryExpression(up) || ts.isTypeOfExpression(up) || ts.isVoidExpression(up) || ts.isTemplateSpan(up) || ts.isComputedPropertyName(up)) return false;
+  if (ts.isElementAccessExpression(up) && up.argumentExpression === top) return false;
+  if ((ts.isIfStatement(up) || ts.isWhileStatement(up) || ts.isDoStatement(up) || ts.isSwitchStatement(up) || ts.isCaseClause(up)) && up.expression === top) return false;
+  if (ts.isConditionalExpression(up) && up.condition === top) return false;
+  if (ts.isForStatement(up) && up.condition === top) return false;
+  return true;
 }
 
 /** Whether this expression is written to: assigned, compound-assigned, incremented, or a destructuring or for-in/of target. */
 function assignmentTarget(e: ts.Node): boolean {
   for (;;) {
+    // Through parentheses and type assertions: `([env.X] as T[]) = …` is a destructuring target all the same (R12-ASSERT-DESTRUCT-1).
+    while (ts.isParenthesizedExpression(e.parent) || ts.isAsExpression(e.parent) || ts.isTypeAssertionExpression(e.parent) || ts.isNonNullExpression(e.parent) || ts.isSatisfiesExpression(e.parent)) e = e.parent;
     const up = e.parent;
     if (ts.isBinaryExpression(up)) return up.left === e && up.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && up.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
     if (ts.isPrefixUnaryExpression(up) || ts.isPostfixUnaryExpression(up)) return up.operator === ts.SyntaxKind.PlusPlusToken || up.operator === ts.SyntaxKind.MinusMinusToken;
@@ -472,4 +614,10 @@ function entryFindings(name: string, src: string): string[] {
   });
   if (seen.join() !== Object.keys(ENTRY_HANDLERS).join()) out.push(`${name}: the default export's handlers are not the pinned ones: ${seen.join(', ')}`);
   return out;
+}
+
+/** The modules a source imports or re-exports from, statically: the edges of the Worker's module graph (R12-UNSCANNED-1). */
+export function moduleSpecifiers(name: string, text: string): string[] {
+  const file = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, name.endsWith('.mjs') ? ts.ScriptKind.JS : ts.ScriptKind.TS);
+  return file.statements.flatMap((st) => ((ts.isImportDeclaration(st) || ts.isExportDeclaration(st)) && st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier) ? [st.moduleSpecifier.text] : []));
 }
