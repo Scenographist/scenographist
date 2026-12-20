@@ -610,6 +610,40 @@ test('the daily run stops while the kill switch is engaged; the exempt dead-lett
   assert.equal(r.dlq.calls, 1, 'still not by the daily run');
 });
 
+test('the exempt dead-letter check touches nothing else, even with stuck, undispatched, expired and orphan work waiting', async () => {
+  // Work the daily run would do, set up while released: a stuck queued batch, an undispatched outbox row,
+  // an expired nonce and an object without a batch row (review of #679, T1).
+  const r = rig();
+  const stuck = await accept(r);
+  await dispatch(r);
+  assert.deepEqual(lifecycle(r, stuck), { state: 'queued', seq: 1 });
+  await accept(r, OTHER_EVENTS);
+  exec(r.env.INTEL_DB, "INSERT INTO ingestion_nonces VALUES ('collector-k1', 'expired-nonce', ?)", r.clock.now - 1);
+  await r.env.INTEL_QUARANTINE.put(`batches/test-events/${'b'.repeat(64)}.jsonl`, new Uint8Array([1]));
+  const sentBefore = r.env.INTEL_QUEUE.sent.length;
+  const later = r.clock.now + STUCK_QUEUED_SECONDS + 1;
+  const tables = rows(r.env.INTEL_DB, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('dlq_status', 'd1_migrations') ORDER BY name").map((t) => t.name as string);
+  assert.ok(tables.includes('batch_lifecycle') && tables.includes('ingestion_nonces') && tables.includes('outbox') && tables.includes('reconciliation_findings'), tables.join());
+  const snapshot = () => Object.fromEntries(tables.map((t) => [t, rows(r.env.INTEL_DB, `SELECT * FROM ${t}`)]));
+  for (const engaged of [true, false]) {
+    if (engaged) engage(r);
+    else r.release();
+    const before = snapshot();
+    const logs: Record<string, unknown>[] = [];
+    await runDaily({ cron: DLQ_MONITOR_CRON, scheduledTime: later * 1000 }, r.env, { log: (e) => void logs.push(e), alert: async () => {} });
+    assert.deepEqual(snapshot(), before, `engaged=${engaged}: only dlq_status changes`);
+    assert.equal(r.env.INTEL_QUEUE.sent.length, sentBefore, `engaged=${engaged}: nothing sent`);
+    assert.deepEqual(logs.map((e) => e.event), ['dlq-status']);
+  }
+  // The control: the daily run at the same time does all four, so the snapshot would have seen them.
+  const before = snapshot();
+  await runDaily({ cron: DAILY_CRON, scheduledTime: later * 1000 }, r.env, { log: () => {} });
+  assert.deepEqual(lifecycle(r, stuck), { state: 'dead-lettered', seq: 2 });
+  assert.ok(r.env.INTEL_QUEUE.sent.length > sentBefore, 'the outbox row is sent');
+  const after = snapshot();
+  for (const t of ['batch_lifecycle', 'ingestion_nonces', 'outbox', 'reconciliation_findings']) assert.notDeepEqual(after[t], before[t], t);
+});
+
 // Compile-time checks (tsc in CI): the dead-letter binding has no methods, so neither a send nor
 // even metrics() type-checks on it outside readDlqMetrics.
 export function dlqBindingTypeChecks(env: Env) {
@@ -865,6 +899,26 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
     assert.equal(index.split(from).length, 2, from);
     assert.notDeepEqual(bindingFindings('index.ts', index.replace(from, to)), [], to);
   }
+  // The run functions are called only from their pinned sites: the exempt dead-letter check, which reads no
+  // kill switch, cannot be reached from fetch, the consumer or a helper (review of #679, B0, B1, B2).
+  const fetchUrl = 'const url = new URL(request.url);';
+  const consumer = '  await consumeBatch(batch, {';
+  const handoff = '  if (controller.cron === DLQ_MONITOR_CRON) return runDlqMonitor(controller, env, opts);';
+  for (const anchorText of [fetchUrl, consumer, handoff]) assert.equal(index.split(anchorText).length, 2, anchorText);
+  for (const [from, to] of [
+    // B1: a request path running the exempt check.
+    [fetchUrl, `${fetchUrl}\n    if (url.pathname === '/dlq-check') { await runDlqMonitor({ cron: DLQ_MONITOR_CRON, scheduledTime: Date.now() }, env); return new Response('ok'); }`],
+    // B0: fetch handing the exempt cron to runDaily.
+    [fetchUrl, `${fetchUrl}\n    if (url.pathname === '/dlq-check') await runDaily({ cron: DLQ_MONITOR_CRON, scheduledTime: Date.now() }, env);`],
+    // B2: the consumer running it first.
+    [consumer, `  await runDlqMonitor({ cron: DLQ_MONITOR_CRON, scheduledTime: Date.now() }, env);\n${consumer}`],
+    // The handoff moved, loosened, doubled or dropped.
+    [handoff, `  const log0 = opts.log;\n${handoff}`],
+    [handoff, '  if (controller.cron.trim() === DLQ_MONITOR_CRON) return runDlqMonitor(controller, env, opts);'],
+    [handoff, `${handoff}\n  if (controller.cron === DAILY_CRON) await runDlqMonitor(controller, env, opts);`],
+    [handoff, ''],
+  ]) assert.notDeepEqual(bindingFindings('index.ts', index.replace(from, to)), [], to);
+  assert.notDeepEqual(bindingFindings('index.ts', inIndex('export async function helper(c: { cron: string; scheduledTime: number }, env: Env) { return runDlqMonitor(c, env); }')), []);
   // The readDlqMetrics import, found by name whatever the line layout (R7-COV-1).
   const metricsImport = /\breadDlqMetrics,\s*/;
   assert.equal(index.match(new RegExp(metricsImport, 'g'))?.length, 1);

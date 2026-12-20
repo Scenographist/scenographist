@@ -663,6 +663,47 @@ export const ENTRY_HANDLERS: Record<string, string> = {
   fetch: 'request: Request, env: Env, ctx?: WaitUntil',
 };
 
+/**
+ * Where the run functions may be called (review of #679, B1). runDaily only from the scheduled
+ * handler and runQueue only from the queue handler (both pinned above); runDlqMonitor, which reads
+ * no kill switch, only as runDaily's first statement, exactly DLQ_HANDOFF. So fetch, the consumer
+ * or any helper cannot reach the exempt check, and no request can run it.
+ */
+export const ENTRY_CALLS: Record<string, string> = { runDaily: 'scheduled', runQueue: 'queue', runDlqMonitor: 'runDaily' };
+export const DLQ_HANDOFF = 'if (controller.cron === DLQ_MONITOR_CRON) return runDlqMonitor(controller, env, opts);';
+
+function entryCallFindings(name: string, file: ts.SourceFile, entry: ts.ObjectLiteralExpression): string[] {
+  const out: string[] = [];
+  const flat = (t: string) => t.replace(/\s+/g, ' ');
+  const calls: Record<string, number> = {};
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && Object.hasOwn(ENTRY_CALLS, node.expression.text)) {
+      const callee = node.expression.text;
+      const site = ENTRY_CALLS[callee];
+      calls[callee] = (calls[callee] ?? 0) + 1;
+      let ok: boolean;
+      if (site === 'runDaily') {
+        const ret = node.parent;
+        const branch = ret?.parent;
+        const body = branch?.parent;
+        const fn = body?.parent;
+        ok =
+          ts.isReturnStatement(ret) && ts.isIfStatement(branch) && branch.thenStatement === ret && ts.isBlock(body) && body.statements[0] === branch &&
+          flat(branch.getText(file)) === DLQ_HANDOFF && !!fn && ts.isFunctionDeclaration(fn) && fn.name?.text === 'runDaily' && fn.parent === file;
+      } else {
+        const arrow = node.parent;
+        const prop = arrow?.parent;
+        ok = ts.isArrowFunction(arrow) && arrow.body === node && !!prop && ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === site && prop.parent === entry;
+      }
+      if (!ok) out.push(`${name}: ${callee} called outside ${site === 'runDaily' ? "runDaily's first statement" : `the ${site} handler`}: \`${node.getText(file).split('\n')[0]}\``);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  for (const callee of Object.keys(ENTRY_CALLS)) if (calls[callee] !== 1) out.push(`${name}: ${callee} must be called exactly once, found ${calls[callee] ?? 0}`);
+  return out;
+}
+
 function entryFindings(name: string, src: string): string[] {
   const file = ts.createSourceFile('check.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const defaults = file.statements.filter((st) => ts.isExportAssignment(st) || (ts.canHaveModifiers(st) && ts.getModifiers(st)?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword)));
@@ -677,6 +718,7 @@ function entryFindings(name: string, src: string): string[] {
     return ts.isPropertyAssignment(p) && flat(p.getText(file)) === ENTRY_HANDLERS[key] ? key : `${key}!`;
   });
   if (seen.join() !== Object.keys(ENTRY_HANDLERS).join()) out.push(`${name}: the default export's handlers are not the pinned ones: ${seen.join(', ')}`);
+  out.push(...entryCallFindings(name, file, entry));
   return out;
 }
 

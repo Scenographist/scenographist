@@ -127,7 +127,7 @@ interface Run {
   /** The kill-switch post's status and ownerAlert, when opts.alert. */
   killSwitch?: { status: number; ownerAlert: unknown };
   /** With the kill switch engaged (opts.alert): the exempt dead-letter check's outcome and its dlq_status row count. */
-  dlqCheck?: { cron: unknown; statusRows: number };
+  dlqCheck?: { cron: unknown; statusRows: number; unchanged: boolean; logs: string[]; control: { cron: unknown; changed: string[] } };
 }
 
 async function run(opts: BundleOpts): Promise<Run> {
@@ -195,10 +195,25 @@ async function run(opts: BundleOpts): Promise<Run> {
       });
       const kr = await mf.dispatchFetch(`https://intel.invalid${k.path}`, { method: 'POST', headers: k.headers, body: k.body });
       killSwitch = { status: kr.status, ownerAlert: ((await kr.json()) as { ownerAlert?: unknown }).ownerAlert };
-      // Engaged now: the exempt dead-letter check still runs (resource plan killSwitch.exemptCrons).
-      const dlqCron = await worker.scheduled({ cron: '17 3 * * *', scheduledTime: new Date() });
+      // Engaged now: the exempt dead-letter check still runs (resource plan killSwitch.exemptCrons), and does
+      // nothing else, though an expired nonce and an object without a batch row wait (review of #679, W1).
+      await db.prepare("INSERT INTO ingestion_nonces VALUES ('collector-k1', 'expired-nonce', ?)").bind(Math.floor(Date.now() / 1000) - 1).run();
+      await (await mf.getR2Bucket('INTEL_QUARANTINE')).put(`batches/test-events/${'b'.repeat(64)}.jsonl`, new Uint8Array([1]));
+      const tables = (await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('dlq_status', 'd1_migrations') ORDER BY name").all<{ name: string }>()).results.map((t) => t.name);
+      const snapshot = async () => Object.fromEntries(await Promise.all(tables.map(async (t) => [t, JSON.stringify((await db.prepare(`SELECT * FROM ${t}`).all()).results)])));
+      const later = new Date(Date.now() + 20 * 86_400_000);
+      const before = await snapshot();
+      const logStart = logs.length;
+      const dlqCron = await worker.scheduled({ cron: '17 3 * * *', scheduledTime: later });
+      const after = await snapshot();
+      const dlqLogs = logs.slice(logStart).filter((l) => l.startsWith('{'));
       const statusRows = (await db.prepare('SELECT COUNT(*) AS n FROM dlq_status').first<{ n: number }>())?.n ?? -1;
-      dlqCheck = { cron: dlqCron, statusRows };
+      // The control: released, the daily run at the same time prunes the nonce and records the orphan.
+      await db.prepare("UPDATE kill_switch SET engaged = 0, changed_by = 'owner' WHERE id = 1").run();
+      const controlCron = await worker.scheduled({ cron: '23 3 * * *', scheduledTime: later });
+      const controlAfter = await snapshot();
+      const changed = tables.filter((t) => t !== 'kill_switch' && controlAfter[t] !== after[t]);
+      dlqCheck = { cron: dlqCron, statusRows, unchanged: JSON.stringify(after) === JSON.stringify(before), logs: dlqLogs, control: { cron: controlCron, changed } };
     }
     const keyRows = (await keys.prepare('SELECT key_id, status FROM ingestion_public_keys ORDER BY key_id').all<Run['keys'][number]>()).results;
     return { attempts, ingest: res.status, keys: keyRows, lifecycle, logs, cron, killSwitch, dlqCheck };
@@ -229,7 +244,14 @@ test('workerd: under the lockdown every built-in hook is refused, no key is writ
   assert.deepEqual(r.killSwitch, { status: 202, ownerAlert: 'sent' });
   assert.deepEqual(r.logs.filter((l) => l.includes('owner-alert-failed')), []);
   // With the switch engaged, the exempt dead-letter check reads metrics() and writes dlq_status.
-  assert.deepEqual(r.dlqCheck, { cron: { outcome: 'ok', noRetry: false }, statusRows: 1 });
+  assert.deepEqual(r.dlqCheck?.cron, { outcome: 'ok', noRetry: false });
+  assert.equal(r.dlqCheck?.statusRows, 1);
+  // It changed no other table, and logged only its status (review of #679, W1).
+  assert.equal(r.dlqCheck?.unchanged, true);
+  assert.deepEqual(r.dlqCheck?.logs.map((l) => JSON.parse(l).event), ['dlq-status']);
+  // The control run would have changed them: the snapshot sees such work.
+  assert.deepEqual(r.dlqCheck?.control.cron, { outcome: 'ok', noRetry: false });
+  for (const t of ['ingestion_nonces', 'reconciliation_findings']) assert.ok(r.dlqCheck?.control.changed.includes(t), `${t} in ${r.dlqCheck?.control.changed}`);
 });
 
 test('workerd control: send_email refuses the owner alert without a Message-ID, so it stays pending', { timeout: 120_000 }, async () => {

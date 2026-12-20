@@ -538,9 +538,20 @@ steps. The run then throws, so the platform records a failure.
   (`owner-alert-dlq-near-expiry`). No dispatch, no sweep, no reconcile.
 - **A failure fails the run**, logged as `daily-step-failed` with step
   `dlq-status`, so the platform records it and the next day tries again.
-- Tests: `queue.test.ts` runs it with the switch engaged (status written,
-  alert sent, nothing dispatched or transitioned). `workerd.test.ts` runs it
-  in workerd under the lockdown, after a reviewer engages the switch.
+- **Only from its pinned site.** The static check allows `runDlqMonitor` to
+  be called only as `runDaily`'s first statement (`DLQ_HANDOFF`), `runDaily`
+  only from the `scheduled` handler and `runQueue` only from the `queue`
+  handler (`ENTRY_CALLS`). So no request and no consumer batch can run the
+  check that skips the kill switch (review of #679, B1).
+- Tests:
+  - `queue.test.ts` runs it with the switch engaged and released, with a
+    stuck queued batch, an undispatched outbox row, an expired nonce and an
+    orphan object waiting. Every table but `dlq_status` is unchanged and
+    nothing is sent. A daily run at the same time changes all four (the
+    control).
+  - `workerd.test.ts` runs it in workerd under the lockdown, after a
+    reviewer engages the switch. Every table but `dlq_status` is unchanged,
+    and the released daily run is the control.
 
 ## Limitations
 
