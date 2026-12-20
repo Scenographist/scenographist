@@ -166,9 +166,12 @@ test('ci.yml: the Vitest step is `npm test` spelled out, with only reporters add
   assert.ok(!/^ {6}- run: npm test$/m.test(ci), 'the plain step was replaced, not duplicated');
 });
 
+/** Every RegExp metacharacter escaped, backslash included. */
+const escapeRe = (text) => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+
 test('ci.yml: the sidecar uploads are separate artifacts; the existing ones keep their names and paths', () => {
   for (const [name, path] of [['khronos-validation', 'test-results/export-validation/*report.json'], ['studio-e2e-results-${{ matrix.shard }}', 'test-results/public-summary.json']])
-    assert.match(ci, new RegExp(`name: ${name.replace(/[$.*{}]/g, '\\$&')}\n(?: +#.*\n)* +path: ${path.replace(/[.*]/g, '\\$&')}\n`), name);
+    assert.match(ci, new RegExp(`name: ${escapeRe(name)}\n(?: +#.*\n)* +path: ${escapeRe(path)}\n`), name);
   assert.ok(ci.includes('name: intelligence-tests\n          path: test-results/intelligence/\n'));
   assert.ok(ci.includes('name: intelligence-e2e-${{ matrix.shard }}\n          path: test-results/intelligence/\n'));
 });
