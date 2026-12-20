@@ -45,7 +45,8 @@ function nextMonth(ms: number) {
 export class FixturePeriodBudget {
   private entries = new Map<string, Entry>();
   readonly alerts: FixtureAlert[] = [];
-  constructor(private readonly caps: FixtureCaps | null) {}
+  private readonly caps: FixtureCaps | null;
+  constructor(caps: FixtureCaps | null) { this.caps = caps ? { ...caps } : null; }
 
   reserve(candidate: FixtureReserve): boolean {
     const refuse = (reason: FixtureAlert['reason']) => {

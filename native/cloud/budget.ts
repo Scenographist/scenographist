@@ -68,7 +68,14 @@ export class CostGuard {
   private readonly transferByJob = new Map<string, Transfer>();
   readonly admitted: string[] = [];
   readonly refused: { jobId: string; reason: string }[] = [];
-  constructor(private readonly cap: Money, private readonly offer: Offer, private readonly window: Window) {}
+  private readonly cap: Money;
+  private readonly offer: Offer;
+  private readonly window: Window;
+  constructor(cap: Money, offer: Offer, window: Window) {
+    this.cap = { ...cap };
+    this.offer = structuredClone(offer);
+    this.window = { ...window };
+  }
 
   /** Commits the node's base bound. False (and nothing committed) if it alone exceeds the cap. */
   start(): { ok: true; committed: Money } | { ok: false; reason: string } {

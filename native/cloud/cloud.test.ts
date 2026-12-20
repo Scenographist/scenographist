@@ -533,6 +533,21 @@ describe('#449 existing single-rental guard retry and transfer bounds', () => {
     assert.equal(guard.remaining().micros, 0);
   });
 
+  it('keeps the dated rate and cap snapshot fixed during admission', () => {
+    const offer = syntheticOffer(), transfer = { inBytes: 0, outBytes: 1_000_000_000 };
+    const bound = estimateBound(offer, window, transfer);
+    assert.equal(bound.state, 'resolved');
+    if (bound.state !== 'resolved') return;
+    const cap = { ...bound.total };
+    const guard = new CostGuard(cap, offer, window);
+    assert.equal(guard.start().ok, true);
+    Object.assign(offer.tariff, { computeMicrosPerHour: 0, diskMicrosPerGbMonth: 0, egressMicrosPerGb: 0 });
+    cap.micros = Number.MAX_SAFE_INTEGER;
+    assert.equal(guard.admit({ jobId: 'one', transfer }), true);
+    assert.equal(guard.remaining().micros, 0);
+    assert.equal(guard.admit({ jobId: 'two', transfer }), false);
+  });
+
   it('distinguishes a started synthetic zero-cost fixture from an unstarted guard', () => {
     const offer = syntheticOffer();
     Object.assign(offer.tariff, { computeMicrosPerHour: 0, diskMicrosPerGbMonth: 0, ingressMicrosPerGb: 0, egressMicrosPerGb: 0 });
