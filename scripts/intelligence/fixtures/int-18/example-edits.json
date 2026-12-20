@@ -71,8 +71,8 @@
       "expect": [
         "example-config-drift"
       ],
-      "find": "crons = [\"23 3 * * *\", \"41 4 * * 0\"]",
-      "with": "crons = [\"23 3 * * *\"]"
+      "find": "crons = [\"17 3 * * *\", \"23 3 * * *\", \"41 4 * * 0\"]",
+      "with": "crons = [\"17 3 * * *\", \"23 3 * * *\"]"
     },
     {
       "id": "E-09",
@@ -117,8 +117,8 @@
       "expect": [
         "example-config-drift"
       ],
-      "find": "routes = []\n\n[triggers]\ncrons = [\"23 3 * * *\", \"41 4 * * 0\"]",
-      "with": "routes = []\ncrons = [\"23 3 * * *\", \"41 4 * * 0\"]"
+      "find": "routes = []\n\n[triggers]\ncrons = [\"17 3 * * *\", \"23 3 * * *\", \"41 4 * * 0\"]",
+      "with": "routes = []\ncrons = [\"17 3 * * *\", \"23 3 * * *\", \"41 4 * * 0\"]"
     },
     {
       "id": "E-14",

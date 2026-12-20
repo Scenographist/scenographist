@@ -66,6 +66,11 @@ export const MAX_DLQ_RETENTION_DAYS = 14;
 /** The only value the owner alert's destination address may have in the repository. */
 export const OWNER_ALERT_PLACEHOLDER = 'REPLACE_WITH_OWNER_ALERT_ADDRESS';
 export const OWNER_ALERT_USES = ['dlq-near-expiry', 'kill-switch-engaged'];
+/** The only cron task that keeps running while the kill switch is engaged (owner decision), and all it may do. */
+export const KILL_SWITCH_EXEMPT_TASK = 'dlq-monitor';
+export const KILL_SWITCH_EXEMPT_ALLOWS = ['dlq-metrics-read', 'dlq-status-write', 'owner-alert-dlq-near-expiry'];
+/** The Worker variables that hold the owner alert's sender and recipient; set at provisioning, never committed. */
+export const OWNER_ALERT_ADDRESS_VARIABLES = { from: 'INTEL_ALERT_FROM', to: 'INTEL_ALERT_TO' };
 
 /** Every finding checkPlan can return. */
 export const FINDING_CODES = [
@@ -670,6 +675,9 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
     const missing = OWNER_ALERT_USES.filter((u) => !list(alert.uses).includes(u));
     if (missing.length) f('owner-alert-invalid', '/ownerAlert/uses', `the owner alert is not used for ${missing.join(', ')}`);
     if (alert.dlqAlertMaxPerDay !== 1) f('owner-alert-invalid', '/ownerAlert/dlqAlertMaxPerDay', `the dead-letter warning is sent at most once a day, found ${JSON.stringify(alert.dlqAlertMaxPerDay)}`);
+    const vars = alert.addressVariables;
+    if (!isObject(vars) || Object.keys(vars).length !== 2 || vars.from !== OWNER_ALERT_ADDRESS_VARIABLES.from || vars.to !== OWNER_ALERT_ADDRESS_VARIABLES.to)
+      f('owner-alert-invalid', '/ownerAlert/addressVariables', `the sender and recipient are the Worker variables ${OWNER_ALERT_ADDRESS_VARIABLES.from} and ${OWNER_ALERT_ADDRESS_VARIABLES.to}, set at provisioning and never committed`);
   }
 
   // --- The public key registry (#599): a D1 table, written by the owner only, cached briefly.
@@ -756,10 +764,43 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
   const crons = list(plan.crons);
   if (crons.length === 0) f('cron-missing', '/crons', 'the plan declares no cron trigger');
   if (crons.length > MAX_CRONS) f('cron-unbounded', '/crons', `at most ${MAX_CRONS} cron triggers, found ${crons.length}`);
+  const expressionCount = new Map();
+  for (const c of crons) expressionCount.set(c?.expression, (expressionCount.get(c?.expression) ?? 0) + 1);
+  const monitorCrons = new Set(list(plan.deadLetterQueues).map((q) => q?.monitoring?.cron));
+  const exemptCrons = [];
   crons.forEach((c, i) => {
     if (!isBoundedCron(c?.expression)) f('cron-unbounded', `/crons/${i}/expression`, `${JSON.stringify(c?.expression)} is not a fixed-minute schedule of at most one run an hour`);
-    if (c?.stopsWhenKillSwitchEngaged !== true) f('cron-ignores-kill-switch', `/crons/${i}/stopsWhenKillSwitchEngaged`, 'every cron run checks the kill switch first');
+    if (c?.stopsWhenKillSwitchEngaged === true) {
+      if (c.killSwitchExemption !== undefined) f('cron-ignores-kill-switch', `/crons/${i}/killSwitchExemption`, 'a cron that stops for the kill switch carries no exemption');
+      return;
+    }
+    // The one exception the owner approved: the read-only dead-letter check keeps running while
+    // the switch is engaged, so dead-letter messages near expiry are still reported. It reads the
+    // queue's metrics, writes the status row and may send the once-a-day expiry alert; nothing else.
+    const at = `/crons/${i}`;
+    const ex = c?.killSwitchExemption;
+    if (c?.stopsWhenKillSwitchEngaged !== false || !isObject(ex)) return f('cron-ignores-kill-switch', `${at}/stopsWhenKillSwitchEngaged`, 'every cron run checks the kill switch first, unless it carries the owner-approved dead-letter check exemption');
+    exemptCrons.push(c.expression);
+    if (ex.task !== KILL_SWITCH_EXEMPT_TASK) f('cron-ignores-kill-switch', `${at}/killSwitchExemption/task`, `only the ${KILL_SWITCH_EXEMPT_TASK} task may run while the kill switch is engaged, found ${JSON.stringify(ex.task)}`);
+    const allows = list(ex.allows);
+    const extra = allows.filter((a) => !KILL_SWITCH_EXEMPT_ALLOWS.includes(a));
+    if (!Array.isArray(ex.allows) || allows.length === 0 || extra.length || new Set(allows).size !== allows.length)
+      f('cron-ignores-kill-switch', `${at}/killSwitchExemption/allows`, `the exempt run may do only ${KILL_SWITCH_EXEMPT_ALLOWS.join(', ')}${extra.length ? `; found ${extra.map((a) => JSON.stringify(a)).join(', ')}` : ''}`);
+    const d = ex.decision;
+    if (!(isObject(d) && d.by === 'owner' && identities.get('owner')?.kind === 'human' && isUtcTime(d.at) && typeof d.reference === 'string' && d.reference.trim().length > 0))
+      f('cron-ignores-kill-switch', `${at}/killSwitchExemption/decision`, 'the exemption records the owner\'s decision: by "owner", a UTC time and a reference');
+    if (!monitorCrons.has(c.expression)) f('cron-ignores-kill-switch', `${at}/expression`, `${JSON.stringify(c.expression)} is not the cron of any dead-letter queue's monitoring, so nothing ties the exempt run to the dead-letter check`);
+    if (!isDailyCron(c.expression)) f('cron-ignores-kill-switch', `${at}/expression`, `the exempt run is once a day, found ${JSON.stringify(c.expression)}`);
+    if (expressionCount.get(c.expression) > 1) f('cron-ignores-kill-switch', `${at}/expression`, `${JSON.stringify(c.expression)} is shared with another cron; the Worker tells runs apart by expression, so the exempt run needs its own`);
   });
+  if (isObject(plan.killSwitch)) {
+  const declared = list(plan.killSwitch.exemptCrons);
+  if (plan.killSwitch.exemptCrons !== undefined && !Array.isArray(plan.killSwitch.exemptCrons)) f('cron-ignores-kill-switch', '/killSwitch/exemptCrons', 'the kill switch lists its exempt crons as an array');
+  const sortedDeclared = [...declared].sort();
+  const sortedExempt = [...exemptCrons].sort();
+  if (JSON.stringify(sortedDeclared) !== JSON.stringify(sortedExempt))
+    f('cron-ignores-kill-switch', '/killSwitch/exemptCrons', `the kill switch lists ${JSON.stringify(sortedDeclared)} as exempt crons, but the crons that keep running are ${JSON.stringify(sortedExempt)}`);
+  }
 
   // --- Approval records, used by the budget and the approvals checks.
   const steps = list(plan.approvals?.steps);
