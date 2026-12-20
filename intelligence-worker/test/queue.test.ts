@@ -1103,7 +1103,7 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
 
 test('rollback: the 0003 down script returns INTEL_DB to the 0002 schema exactly, keeps 0001-0002 rows, and 0003 applies again', async () => {
   const at2 = emulatedD1(migrationsSql(2));
-  const r = rig();
+  const r = rig({ migrationCount: 3 });
   const id = await accept(r);
   await dispatch(r);
   await consume(r, [delivered(r.env.INTEL_QUEUE.sent[0])], { process: async () => ({ ok: false, permanent: true, reason: 'object-missing' }) });
@@ -1114,7 +1114,7 @@ test('rollback: the 0003 down script returns INTEL_DB to the 0002 schema exactly
   assert.deepEqual(schemaOf(db), schemaOf(at2));
   assert.equal(count(db, 'batch_events'), 3, 'the 0002 rows stay');
   db.sqlite.exec(read('intelligence-worker/migrations/0003_queue_dlq.sql'));
-  assert.deepEqual(schemaOf(db), schemaOf(emulatedD1(migrationsSql())));
+  assert.deepEqual(schemaOf(db), schemaOf(emulatedD1(migrationsSql(3))));
   assert.equal(count(db, 'batch_dead_letters'), 0, 'the reasons are gone; the dead-lettered state stays in batch_lifecycle');
   assert.match(read('intelligence-worker/rollback/0003_queue_dlq.down.sql'), /DELETE FROM d1_migrations WHERE name = '0003_queue_dlq\.sql'/);
 });

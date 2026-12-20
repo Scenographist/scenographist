@@ -144,7 +144,7 @@ async function run(opts: BundleOpts): Promise<Run> {
       compatibilityDate: '2026-08-01',
       compatibilityFlags: ['nodejs_compat'],
       d1Databases: ['INTEL_DB', 'INTEL_KEYS'],
-      r2Buckets: ['INTEL_QUARANTINE'],
+      r2Buckets: ['INTEL_QUARANTINE', 'INTEL_OBJECTS'],
       queueProducers: { INTEL_QUEUE: 'intel-q', INTEL_DLQ_METRICS: 'intel-dlq' },
       queueConsumers: { 'intel-q': { maxBatchTimeout: 1, maxRetries: 1 } },
       ...(opts.alert

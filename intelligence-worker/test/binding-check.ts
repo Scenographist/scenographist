@@ -44,7 +44,7 @@ export const ENV_PARAMS: Record<string, number> = { registryFor: 0, depsFor: 0, 
  */
 /** The reviewed Env interface of index.ts, whitespace collapsed. A new member is a new binding to review. */
 const ENV_INTERFACE =
-  'export interface Env { INTEL_DB: D1Batchable; INTEL_KEYS: KeysBinding; INTEL_QUARANTINE: R2Readable; INTEL_QUEUE: QueueProducer; INTEL_DLQ_METRICS: DlqMetricsBinding; INTEL_OWNER_ALERT?: { send(message: unknown): Promise<void> }; INTEL_ALERT_FROM?: string; INTEL_ALERT_TO?: string; }';
+  'export interface Env { INTEL_DB: D1Batchable; INTEL_KEYS: KeysBinding; INTEL_QUARANTINE: R2Readable; INTEL_OBJECTS: VerifiedObjectBucket; INTEL_QUEUE: QueueProducer; INTEL_DLQ_METRICS: DlqMetricsBinding; INTEL_OWNER_ALERT?: { send(message: unknown): Promise<void> }; INTEL_ALERT_FROM?: string; INTEL_ALERT_TO?: string; }';
 
 /**
  * The reviewed src/lockdown.ts, by SHA-256 of its text, and the first statement of index.ts, which runs it
@@ -53,7 +53,7 @@ const ENV_INTERFACE =
 export const LOCKDOWN_SHA256 = '56baba0b4a708fecaaaa1cf81bb9d597b31b2354e8534fcc46a08e72c1b0e472';
 const LOCKDOWN_IMPORT = "import './lockdown.ts';";
 
-export const HOMES: Record<string, string> = { readDlqMetrics: 'queue.ts', dispatchOutbox: 'queue.ts', readOnlyD1: 'stores.ts' };
+export const HOMES: Record<string, string> = { readDlqMetrics: 'queue.ts', dispatchOutbox: 'queue.ts', readOnlyD1: 'stores.ts', promoteVerified: 'objects.ts', reportRetention: 'objects.ts' };
 
 /**
  * Syntax the name scan cannot see through: an identifier spelled with a
@@ -344,6 +344,15 @@ export function bindingFindings(name: string, text: string): string[] {
     rest = rest.replace(ok, '');
   }
   if (/INTEL_KEYS|KEYS['"`]|['"`]INTEL_/.test(rest)) findings.push(`${name}: names INTEL_KEYS (or part of it) outside readOnlyD1`);
+  const objectBinding = name === 'index.ts' ? [
+    'INTEL_OBJECTS: VerifiedObjectBucket;',
+    'promoteVerified(env.INTEL_DB, env.INTEL_QUARANTINE, env.INTEL_OBJECTS, message)',
+    'reportRetention(env.INTEL_QUARANTINE, env.INTEL_OBJECTS, now, null)',
+  ] : [];
+  for (const form of objectBinding) {
+    if (rest.split(form).length !== 2) findings.push(`${name}: expected exactly one ${form}`);
+    rest = rest.replace(form, '');
+  }
   if (rest.includes('INTEL_OBJECTS')) findings.push(`${name}: uses INTEL_OBJECTS`);
   findings.push(...queueFindings(name, src), ...callerFindings(name, src), ...exportFindings(name, src));
   return findings;
