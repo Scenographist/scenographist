@@ -137,19 +137,26 @@ def usd_errors(path):
     return stage
 
 
-def usd(root, scene):
+def usd(root, scene, evidence=None):
     stage = usd_errors(root / "previs/scene.usda")
     require(UsdGeom.GetStageMetersPerUnit(stage) == .01 and UsdGeom.GetStageUpAxis(stage) == "Y", "USD cm/Y up")
     require(str(stage.GetDefaultPrim().GetPath()) == "/Scene", "USD default prim")
     cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default","render"])
+    bound_index = 0
     for obj in scene["objects"]:
         if not obj["visible"] or obj["kind"] in ["fixture","camera"]:
             continue
         prim = stage.GetPrimAtPath("/Scene/Layout/"+obj["id"].replace("-","_"))
         require(bool(prim), "missing USD layout prim")
         box = cache.ComputeWorldBound(prim).ComputeAlignedRange();lo,hi=bounds(obj,100)
-        near(list(box.GetMin()),lo,1e-3);near(list(box.GetMax()),hi,1e-3)
+        got_lo, got_hi = list(box.GetMin()), list(box.GetMax())
+        near(got_lo,lo,1e-3);near(got_hi,hi,1e-3)
         require(prim.GetAttribute("scenographist:provenance").Get() == obj["provenance"], "USD provenance")
+        if evidence is not None:
+            for side, want, got in (("min", lo, got_lo), ("max", hi, got_hi)):
+                for axis, expected, actual in zip("xyz", want, got):
+                    evidence[f"bounds.object-{bound_index}.{side}-{axis}"] = [expected, actual]
+            bound_index += 1
     cubes = [p for p in stage.Traverse() if p.IsA(UsdGeom.Cube)]
     cameras = [p for p in stage.Traverse() if p.IsA(UsdGeom.Camera)]
     lights = [p for p in stage.Traverse() if p.GetTypeName() == "SphereLight"]
@@ -174,10 +181,19 @@ def usd(root, scene):
         near(list(prim.GetAttribute("primvars:displayColor").Get()[0]),linear,1e-6)
     standalone = usd_errors(root / "film-cameras.usda")
     require(str(standalone.GetDefaultPrim().GetPath()) == "/Cameras" and len([p for p in standalone.Traverse() if p.IsA(UsdGeom.Camera)]) == 1, "Film camera wrapper")
+    if evidence is not None:
+        header = (root / "previs/scene.usda").read_bytes().splitlines()[0].decode("ascii")
+        major, minor = map(int, header.removeprefix("#usda ").split("."))
+        evidence.update({
+            "format.major": [1, major], "format.minor": [0, minor],
+            "units.metres-per-unit": [.01, UsdGeom.GetStageMetersPerUnit(stage)],
+            "axes.y-up": [1, int(UsdGeom.GetStageUpAxis(stage) == "Y")],
+            "scene.cubes": [6, len(cubes)], "scene.cameras": [1, len(cameras)], "scene.lights": [2, len(lights)],
+        })
     return {"validators":VALIDATORS,"layoutPrims":len(cubes),"cameras":len(cameras),"lights":len(lights)}
 
 
-def usdz(path, expected_sha=None):
+def usdz(path, expected_sha=None, evidence=None):
     data=Path(path).read_bytes()
     if expected_sha:
         require(hashlib.sha256(data).hexdigest()==expected_sha,"USDZ copy changed source bytes")
@@ -185,6 +201,11 @@ def usdz(path, expected_sha=None):
         names=archive.namelist()
         require(len(names)==len(set(names)) and names[0].endswith((".usda",".usdc",".usd")),"USDZ root member/order")
         require(archive.testzip() is None,"USDZ CRC failure")
+        if evidence is not None:
+            header = archive.read(names[0]).splitlines()[0].decode("ascii")
+            major, minor = map(int, header.removeprefix("#usda ").split("."))
+            evidence.update({"format.root-major": [1, major], "format.root-minor": [0, minor],
+                             "archive.members": [1, len(names)]})
         for entry in archive.infolist():
             p=PurePosixPath(entry.filename)
             require(not p.is_absolute() and ".." not in p.parts and "\\" not in entry.filename,"USDZ unsafe path")
@@ -198,4 +219,10 @@ def usdz(path, expected_sha=None):
     near(list(box.GetMin()),[-1,-.5,-1.5]);near(list(box.GetMax()),[1,.5,1.5])
     material,_=UsdShade.MaterialBindingAPI(cube).ComputeBoundMaterial()
     require(bool(material) and str(material.GetPath())=="/Reference/Material","USDZ material binding lost")
+    if evidence is not None:
+        evidence.update({"units.metres-per-unit": [1, UsdGeom.GetStageMetersPerUnit(stage)],
+                         "axes.y-up": [1, int(UsdGeom.GetStageUpAxis(stage) == "Y")]})
+        for side, want, got in (("min", [-1,-.5,-1.5], list(box.GetMin())), ("max", [1,.5,1.5], list(box.GetMax()))):
+            for axis, expected, actual in zip("xyz", want, got):
+                evidence[f"bounds.model.{side}-{axis}"] = [expected, actual]
     return {"archiveMembers":names,"boundsM":[[-1,-.5,-1.5],[1,.5,1.5]],"sourceSha256":hashlib.sha256(data).hexdigest()}

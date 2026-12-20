@@ -23,7 +23,7 @@ function fixture(t) {
     // This test isolates the adapter. Actual assets run through the independent parser job.
     const bytes = 'synthetic readback adapter input ' + parser + ' ' + file;
     write(asset, bytes);
-    return { asset, sha256: hash(bytes), parser, version, measurements };
+    return { asset, sha256: hash(bytes), parser, version, measurements, dependencies: {} };
   };
   const dxf = {
     'format.revision': [1009, 1009], 'units.insunits': [6, 6], 'geometry.faces': [6, 6],
@@ -35,16 +35,40 @@ function fixture(t) {
     'drawing.long-edge-count': [2, 2], 'drawing.short-edge-count': [2, 2],
     'drawing.long-edge': [40, 40], 'drawing.short-edge': [20, 20], 'drawing.scale-bar': [bar, bar],
   });
+  const usd = { 'format.major': [1, 1], 'format.minor': [0, 0], 'units.metres-per-unit': [0.01, 0.01],
+    'axes.y-up': [1, 1], 'scene.cubes': [6, 6], 'scene.cameras': [1, 1], 'scene.lights': [2, 2] };
+  const usdz = { 'format.root-major': [1, 1], 'format.root-minor': [0, 0], 'units.metres-per-unit': [1, 1],
+    'axes.y-up': [1, 1], 'archive.members': [1, 1] };
+  const ifc = { 'format.schema': [4, 4], 'units.metres': [1, 1], 'geometry.expected-proxies': [6, 6],
+    'hierarchy.sites': [1, 1], 'hierarchy.storeys': [1, 1] };
+  for (const [subject, ids] of [[usd, ['object-0']], [usdz, ['model']], [ifc, ['deck', 'flat', 'chair']]]) {
+    for (const id of ids) for (const side of ['min', 'max']) for (const axis of ['x', 'y', 'z'])
+      subject[`bounds.${id}.${side}-${axis}`] = side === 'min' ? [-1, -1] : [1, 1];
+  }
+  const composed = exportCase('previs/scene.usda', 'usd-core', '26.11', usd);
+  const packages = ['chair', 'chair-copy'].map((name) => exportCase(`models/${name}.usdz`, 'usd-core', '26.11', usdz));
+  for (const path of ['previs/assets.usda', 'previs/cameras.usda', 'previs/layout.usda', 'previs/lights.usda',
+    'film-cameras.usda', 'models/chair.glb', 'models/chair-copy.glb']) {
+    write('contracts/' + path, 'synthetic composed layer');
+    composed.dependencies['contracts/' + path] = hash('synthetic composed layer');
+  }
+  write('contracts/copy-contract.json', '{}');
+  for (const entry of packages) entry.dependencies['contracts/copy-contract.json'] = hash('{}');
+  write('expected.json', '{}');
+  write('scene.ifc', 'synthetic IFC fixture');
+  const ifcReport = { schema: 'scenographist.ifc-readback/v1', sourceSha256: hash('{}'), asset: 'scene.ifc',
+    sha256: hash('synthetic IFC fixture'), parser: 'ifcopenshell', version: '0.9.0.post1', measurements: ifc, dependencies: {} };
   const report = { schema: 'scenographist.export-parser-readbacks/v1', sourceSha256: hash(source), results: [
     exportCase('stage/layout.dxf', 'ezdxf', '1.4.5', dxf),
     exportCase('scale-metric.pdf', 'pypdf', '7.3.0', pdf(100)),
-    exportCase('scale-imperial.pdf', 'pypdf', '7.3.0', pdf(30.48)),
+    exportCase('scale-imperial.pdf', 'pypdf', '7.3.0', pdf(30.48)), composed, ...packages,
   ] };
   const build = () => {
     write('parser-readbacks.json', JSON.stringify(report));
+    write('ifc-readback.json', JSON.stringify(ifcReport));
     return parserExportReceipts({ root, testedSha: SHA, measuredAt: '2026-12-19T00:00:00Z' });
   };
-  return { build, report, write };
+  return { build, report, ifcReport, write };
 }
 
 test('DXF and PDF receipts bind inputs, numeric evidence and parser versions', (t) => {
@@ -78,4 +102,21 @@ test('asset, fixture and measurement evidence must agree before writing any rece
   assert.throws(build, /asset digest mismatch/);
   write('contracts/scene-snapshot.json', '{"objects":[]}');
   assert.throws(build, /source digest mismatch/);
+});
+
+test('OpenUSD composition binds every used fixture member and the IFC proxy receipt identifies its geometry limits', (t) => {
+  const { build, report, ifcReport, write } = fixture(t);
+  const [, , , usd, usdz, copiedUsdz, ifc] = build();
+  assert.deepEqual([usd.outcome, usdz.outcome, copiedUsdz.outcome, ifc.outcome], ['passed', 'passed', 'passed', 'passed']);
+  assert.equal(usd.inputs.filter((input) => input.role === 'dependency').length, 7);
+  assert.equal(usdz.inputs.filter((input) => input.role === 'dependency').length, 1);
+  assert.equal(ifc.check, 'export.ifc-proxy-readback');
+  assert.equal(ifc.oracle.version, '0.9.0.post1');
+  assert.equal(ifc.receiver, null);
+  report.results[3].measurements['units.metres-per-unit'][1] = 1;
+  ifcReport.measurements['bounds.flat.max-z'][1] = 1.01;
+  assert.equal(build()[3].outcome, 'failed');
+  assert.equal(build()[6].outcome, 'failed');
+  write('contracts/previs/layout.usda', 'changed sublayer');
+  assert.throws(build, /dependency digest mismatch/);
 });

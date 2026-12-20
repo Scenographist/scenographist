@@ -25,14 +25,17 @@ scene = load(root / "scene-snapshot.json")
 readbacks = []
 
 
-def capture(asset, parser, check):
+def capture(asset, parser, check, dependencies=()):
     path = root / asset
     asset_digest = sha256(path.read_bytes()).hexdigest()
+    dependency_digests = {"contracts/" + path: sha256((root / path).read_bytes()).hexdigest() for path in dependencies}
     measurements = {}
     summary = check(path, measurements)
     require(sha256(path.read_bytes()).hexdigest() == asset_digest, "export asset changed during readback")
+    for path, digest in dependency_digests.items():
+        require(sha256((root.parent / path).read_bytes()).hexdigest() == digest, "export dependency changed during readback")
     readbacks.append({"asset": "contracts/" + asset, "sha256": asset_digest, "parser": parser,
-                      "version": version(parser), "measurements": measurements})
+                      "version": version(parser), "measurements": measurements, "dependencies": dependency_digests})
     return summary
 suite.run("Scene JSON schema, hierarchy, materials, shots and canonical metres", lambda: snapshot(scene))
 suite.run("Actual contributor manifest sizes, references and material metadata", lambda: manifests(root,scene))
@@ -44,10 +47,14 @@ for units in ["metric","imperial"]:
 suite.run("GLB decoded triangles, volume, normals, world poses, materials and bounds", lambda: glb(root/"engine/scene.glb",scene))
 suite.run("Collision GLB boxes and wedge decoded volume, world poses and bounds", lambda: glb(root/"engine/collision.glb",scene,True))
 suite.run("DXF audit and compound world-pose bounds in metre Z-up coordinates", lambda: capture("stage/layout.dxf", "ezdxf", lambda path, measured: dxf(path, scene, measured)))
-suite.run("OpenUSD native validation, world poses, bounds, cameras and lights", lambda: usd(root,scene))
+USD_INPUTS = ("previs/assets.usda", "previs/cameras.usda", "previs/layout.usda", "previs/lights.usda",
+              "film-cameras.usda", "models/chair.glb", "models/chair-copy.glb")
+suite.run("OpenUSD native validation, world poses, bounds, cameras and lights",
+          lambda: capture("previs/scene.usda", "usd-core", lambda _path, measured: usd(root, scene, measured), USD_INPUTS))
 for name in ["chair","chair-copy"]:
     suite.run(f"USDZ original fixture copied through production contributor: {name}",
-              lambda n=name: usdz(root/f"models/{n}.usdz",load(root/"copy-contract.json")["sourceSha256"]))
+              lambda n=name: capture(f"models/{n}.usdz", "usd-core",
+                lambda path, measured: usdz(path, load(root/"copy-contract.json")["sourceSha256"], measured), ("copy-contract.json",)))
 
 for label, mutate in [
     ("negative dimensions",lambda s:s["objects"][0]["size"].update(width=-8)),
