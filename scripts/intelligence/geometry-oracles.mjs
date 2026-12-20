@@ -15,8 +15,8 @@
 //   and fall back to exact arithmetic only when that bound cannot decide.
 // - Intersections. Segment/segment classification in the plane (proper,
 //   touch, overlap, disjoint) is decided by the exact predicates. The
-//   crossing point of a proper intersection is a float estimate and is
-//   flagged as one. Axis-aligned box overlap is exact (min/max), and its
+//   crossing point of a proper intersection is rounded from an exact ratio
+//   and carries absolute per-coordinate error bounds. Axis-aligned box overlap is exact (min/max), and its
 //   volume carries a bound.
 // - Transforms. The rotation convention of shared/lens/geometry.ts (degrees,
 //   X first, then Y, then Z), the exact integer matrix for quarter turns, a
@@ -40,7 +40,7 @@
 // Refusals throw GeometryOracleError with a stable code: NON_FINITE,
 // MALFORMED_MESH, MALFORMED_INPUT.
 
-export const ORACLE = Object.freeze({ name: 'geometry-oracles', version: '1.0.0' });
+export const ORACLE = Object.freeze({ name: 'geometry-oracles', version: '1.1.0' });
 
 /** Unit roundoff of IEEE 754 binary64 with round to nearest. */
 export const UNIT_ROUNDOFF = 2 ** -53;
@@ -239,13 +239,36 @@ export function onSegment2d(a, b, p) {
   );
 }
 
+// Round (numerator/denominator) * 2^exponent once on the binary64 grid.
+// Scaling integers first avoids any intermediate float overflow or underflow.
+function roundedRatio(numerator, denominator, exponent) {
+  if (numerator === 0n) return { value: 0, bound: 0 };
+  const negative = (numerator < 0n) !== (denominator < 0n);
+  let n = numerator < 0n ? -numerator : numerator;
+  let d = denominator < 0n ? -denominator : denominator;
+  let binade = n.toString(2).length - d.toString(2).length;
+  if (binade >= 0 ? n < (d << BigInt(binade)) : (n << BigInt(-binade)) < d) binade--;
+  const quantum = Math.max(-1074, binade + exponent - 52);
+  const shift = exponent - quantum;
+  if (shift >= 0) n <<= BigInt(shift);
+  else d <<= BigInt(-shift);
+  let mantissa = n / d;
+  const remainder = n % d;
+  if (2n * remainder > d || (2n * remainder === d && mantissa % 2n !== 0n)) mantissa++;
+  return {
+    value: dyadicToNumber(negative ? -mantissa : mantissa, quantum),
+    bound: remainder === 0n ? 0 : Math.max(Number.MIN_VALUE, 2 ** (quantum - 1)),
+  };
+}
+
 /**
  * Classify the intersection of closed segments p1p2 and q1q2 in the plane.
  * kind: 'proper' (cross at one interior point), 'touch' (meet at exactly one
  * point that is an endpoint of at least one segment), 'overlap' (collinear and
  * share a segment of positive length), 'disjoint'. The classification is exact.
  * `points` are exact input points for touch and overlap; for proper the point
- * is a float estimate and `pointExact` is false.
+ * is correctly rounded and includes absolute per-coordinate bounds.
+ * `pointExact` remains false for proper intersections.
  */
 export function segmentIntersection2d(p1, p2, q1, q2) {
   [p1, p2, q1, q2].forEach((p, i) => point(p, 2, ['p1', 'p2', 'q1', 'q2'][i]));
@@ -269,10 +292,14 @@ export function segmentIntersection2d(p1, p2, q1, q2) {
     return { kind: 'overlap', points: [shared[0], shared[shared.length - 1]], pointExact: true };
   }
   if (d1 * d2 < 0 && d3 * d4 < 0) {
-    const rx = p2[0] - p1[0], ry = p2[1] - p1[1];
-    const sx = q2[0] - q1[0], sy = q2[1] - q1[1];
-    const t = ((q1[0] - p1[0]) * sy - (q1[1] - p1[1]) * sx) / (rx * sy - ry * sx);
-    return { kind: 'proper', points: [[p1[0] + t * rx, p1[1] + t * ry]], pointExact: false };
+    const { ints: [px, py, pxx, pyy, qx, qy, qxx, qyy], exponent } = commonScale([...p1, ...p2, ...q1, ...q2]);
+    const rx = pxx - px, ry = pyy - py;
+    const sx = qxx - qx, sy = qyy - qy;
+    const denominator = rx * sy - ry * sx;
+    const numerator = (qx - px) * sy - (qy - py) * sx;
+    const x = roundedRatio(px * denominator + rx * numerator, denominator, exponent);
+    const y = roundedRatio(py * denominator + ry * numerator, denominator, exponent);
+    return { kind: 'proper', points: [[x.value, y.value]], pointExact: false, pointErrorBound: [x.bound, y.bound] };
   }
   for (const [a, b, p] of [
     [q1, q2, p1],

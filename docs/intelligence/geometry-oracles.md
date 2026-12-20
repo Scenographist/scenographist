@@ -11,7 +11,7 @@ it as their source of expected values. None of them does yet; see
 [Not covered yet](#not-covered-yet).
 
 The contract is versioned: `ORACLE` is `{name: 'geometry-oracles', version:
-'1.0.0'}`. A change to a sign convention, a bound or a refusal is a new major
+'1.1.0'}`. Version 1.1 adds absolute coordinate bounds for proper crossings. A change to a sign convention, a bound or a refusal is a new major
 version. A builder that uses the library should record that value as its
 receipt's `oracle` (name and version).
 
@@ -36,7 +36,7 @@ whatever made the inputs (a tessellator, a CAD kernel, a scanner).
 |---|---|---|
 | Exact arithmetic | `dyadic`, `commonScale`, `dyadicToNumber` | Each finite double read as n · 2^e with n a BigInt. `dyadicToNumber` rounds to nearest, ties to even. |
 | Predicates | `orient2d`, `orient3d`, and their `Exact`, `Detail` and `Naive` forms | Exact sign for every finite input. A float evaluation with Shewchuk's stage-A bound decides easy cases. BigInt arithmetic decides the rest. `Detail` says which stage decided. `Naive` is unprotected and is there only for comparison. |
-| Intersections | `segmentIntersection2d`, `onSegment2d`, `aabbIntersection` | Exact classification: proper, touch, overlap or disjoint for segments; overlap, touch or disjoint for boxes. Touch and overlap points and the overlap box are exact. A proper crossing point is a float estimate with `pointExact: false`. The box overlap volume carries `volumeBound` = gamma(5)·volume. |
+| Intersections | `segmentIntersection2d`, `onSegment2d`, `aabbIntersection` | Exact classification: proper, touch, overlap or disjoint for segments; overlap, touch or disjoint for boxes. Touch and overlap points and the overlap box are exact. A proper crossing is rounded to nearest, ties to even, from an exact rational. The compatibility flag remains `pointExact: false`. `pointErrorBound` gives two absolute bounds, zero for an exact coordinate, half a rounding step otherwise, rounded up to the smallest positive subnormal when needed. The box overlap volume carries `volumeBound` = gamma(5)·volume. |
 | Transforms | `rotationMatrix`, `quarterTurnMatrix`, `applyRotation`, `rotationErrorBound`, `placePoint`, `trigErrorBound` | The convention of `shared/lens/geometry.ts`: degrees, X applied first, then Y, then Z (M = Rz·Ry·Rx). Quarter turns give exact integer matrices. `applyRotation` uses the product's operation order, so `rotationErrorBound` (Euclidean) applies to that function's output. |
 | Axis change | `Y_UP_TO_Z_UP`, `Z_UP_TO_Y_UP`, `yUpToZUp`, `zUpToYUp`, `conjugateYUpToZUp`, `sceneMetresToZUpMillimetres` | Scene (right-handed, Y-up, metres) to exchange (right-handed, Z-up): C(x, y, z) = (x, −z, y), as `shared/export/mvr-transform.ts` and `toZUp` do it. C is the exact +90° turn about X, so handedness is kept. Points and orientations (C·R·Cᵀ) convert exactly, because C only moves and negates components. Metres to millimetres rounds once per component, within u·‖1000v‖. A scene turn about +Z becomes a turn about −Y, not +Y. A test shows that renaming Euler axes gets this sign wrong. |
 | Mesh topology | `meshTopology`, `checkMesh`, `exactlyCollinear3` | Exact counts: boundary edges, non-manifold edges and vertices, edges wound the same way by both neighbours, degenerate faces (repeated index or exactly collinear corners), components, Euler characteristic, genus, and `watertight`. |

@@ -11,7 +11,7 @@ const fixture = (name) => JSON.parse(readFileSync(join(FIXTURES, `${name}.json`)
 const u = g.UNIT_ROUNDOFF;
 
 test('the contract is versioned', () => {
-  assert.deepEqual(g.ORACLE, { name: 'geometry-oracles', version: '1.0.0' });
+  assert.deepEqual(g.ORACLE, { name: 'geometry-oracles', version: '1.1.0' });
   assert.equal(fixture('predicates').fixtures, 'sceno.intelligence.geometry-oracles.predicates/v1');
   assert.equal(fixture('segments').fixtures, 'sceno.intelligence.geometry-oracles.segments/v1');
   assert.equal(fixture('meshes').fixtures, 'sceno.intelligence.geometry-oracles.meshes/v1');
@@ -144,11 +144,26 @@ test('segment intersections match every hand-derived fixture', () => {
   }
 });
 
-test('a proper crossing point is a flagged estimate', () => {
+test('a proper crossing point retains its compatibility flag and reports exact rounding', () => {
   const r = g.segmentIntersection2d([0, 0], [3, 1], [0, 1], [3, 0]);
   assert.equal(r.kind, 'proper');
   assert.equal(r.pointExact, false);
   assert.ok(Math.abs(r.points[0][0] - 1.5) <= 4 * u * 3 && Math.abs(r.points[0][1] - 0.5) <= 4 * u * 3);
+});
+
+test('proper crossings carry rounding bounds even when products underflow or overflow', () => {
+  for (const magnitude of [Number.MIN_VALUE, 1, Number.MAX_VALUE]) {
+    const result = g.segmentIntersection2d([-magnitude, 0], [magnitude, 0], [0, -magnitude], [0, magnitude]);
+    assert.equal(result.kind, 'proper');
+    assert.deepEqual(result.points, [[0, 0]]);
+    assert.deepEqual(result.pointErrorBound, [0, 0]);
+  }
+  const result = g.segmentIntersection2d([0, 0], [1, 1], [0, 1], [1, -1]);
+  assert.deepEqual(result.points, [[1 / 3, 1 / 3]]);
+  assert.deepEqual(result.pointErrorBound, [2 ** -55, 2 ** -55]);
+  const tiny = g.segmentIntersection2d([0, 0], [Number.MIN_VALUE, Number.MIN_VALUE], [0, Number.MIN_VALUE], [Number.MIN_VALUE, 0]);
+  assert.deepEqual(tiny.points, [[0, 0]]);
+  assert.deepEqual(tiny.pointErrorBound, [Number.MIN_VALUE, Number.MIN_VALUE]);
 });
 
 test('box overlap is exact and classified', () => {
