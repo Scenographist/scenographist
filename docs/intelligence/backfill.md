@@ -50,6 +50,7 @@ The fields:
      too.
    - From the page that holds the newest anchor now, the walk takes every run newer than it, page by page towards page 1.
    - However many runs arrived since the last invocation, none is skipped. If more arrive while it reads, pages only shift, and the anchor is found again by ID.
+   - Two pages are treated as following on from each other only if the list held the same number of runs when each was read. If runs arrived or were deleted in between, some may have moved onto the page already read, so the walk reads that page again.
    - Page 1 is always taken whole, so a new attempt of a recent run (a re-run) is seen. Attempts already collected are skipped without a request.
 5. **Back into older history**, while the walk is not complete: from the page that holds the oldest anchor, every run older than it, page by page. The walk is `complete` at the end of the list.
 6. **Collect attempts.** A completed run's attempts 1 to `run_attempt` are collected, oldest first. A run not yet completed goes to the pending list. For each attempt the checkpoint does not have as `collected` (each tried at most once per invocation):
@@ -167,6 +168,7 @@ failures. There is no token and no network.
 | 250 runs walked over three invocations, then only the newest page read | walk test |
 | 250 new runs between invocations and 30 more while reading: all taken, no gap | gap test |
 | Runs deleted from the list, newer than or between the anchors: older runs are still found by ID, and an overshooting estimate steps back | deletion tests |
+| Runs arriving between two forward page reads, or deleted between two backward ones: none skipped; page 1 read again rather than reused once the list has changed | Session 04 repro tests |
 | A run waiting forever is pending, the walk completes, and it is taken once it finishes; a vanished or misreported one becomes a failed entry; a transient error keeps it; a long rate limit stops; the list is bounded | pending tests |
 | Ranks put each read on the anchor's page (history and forward); a one-page list takes one request | rank test |
 | A `total_count` 100 too high: every run still taken, the walk completes | count test |
@@ -183,7 +185,7 @@ The collector tests gained cases for the changes it needed:
   and rate-limit `403`s are transient, and `downloadTransient` on a download
   that may still succeed.
 
-**Mutation check, run locally on 20 December 2026.** 98 changes to
+**Mutation check, run locally on 20 December 2026.** 101 changes to
 `backfill.mjs`, each removing or weakening one guard, were made in turn, and
 each turned at least one test red. They include:
 - skip-collected, once per invocation, tries counting, the give-up cap and
@@ -193,7 +195,8 @@ each turned at least one test red. They include:
 - transient-only and bounded retries, the server's wait, the one-minute stop,
   backoff and its cap;
 - every run-list check;
-- the anchors: what each direction takes, the joins between pages, the rank
+- the anchors: what each direction takes, the joins between pages and their
+  equal-count rule, the rank
   estimates and their correction, end-of-list detection, and both read bounds;
 - the pending list: adding, removing, its bound, and each kind of error when
   a pending run is read;

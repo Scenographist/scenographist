@@ -398,7 +398,8 @@ export async function backfill(opts) {
     } else {
       let page = pageOf(total, walk.newest.rank);
       let body = page === 1 ? first : null;
-      let after = null; // the page just read below this one, if its first run was the anchor
+      // The page just read below this one: its number, first run and run count.
+      let after = null;
       for (;;) {
         if (!body) {
           if (!canRead()) break;
@@ -419,8 +420,11 @@ export async function backfill(opts) {
         }
         if (count === -1) {
           // No anchor here: the whole page is newer. That is contiguous only if
-          // the page below began at the anchor, or this is the end of the list.
-          const joined = after?.page === page + 1 && compareIds(after.firstId, walk.newest.id) <= 0;
+          // the page below began at the anchor and the list has not changed
+          // since it was read: runs that arrived in between pushed the runs
+          // just newer than the anchor down onto that page. Otherwise read it
+          // again, or this is the end of the list.
+          const joined = after?.page === page + 1 && after.total === body.total && compareIds(after.firstId, walk.newest.id) <= 0;
           if (!joined && body.runs.length === 100) {
             counted(false);
             after = null;
@@ -437,7 +441,7 @@ export async function backfill(opts) {
           save();
         }
         if (page === 1) break;
-        after = { page, firstId: body.runs[0]?.id ?? walk.newest.id };
+        after = { page, firstId: body.runs[0]?.id ?? walk.newest.id, total: body.total };
         page--;
         body = null;
       }
@@ -450,15 +454,17 @@ export async function backfill(opts) {
     // 4. Back: from the oldest run reached so far into older history,
     // starting at the page that holds that run now.
     let page = walk.done ? 0 : pageOf(total, walk.oldest.rank);
-    let before = null; // the page just read above this one, when it ended at or above the anchor
+    let before = null; // the page just read above this one: its number, last run and run count
+    let reuse = true; // page 1 as read at the start, once; after that, read it again
     while (!walk.done && canRead()) {
-      const body = page === 1 ? first : await readPage(page);
+      const body = page === 1 && reuse ? first : await readPage(page);
+      if (page === 1) reuse = false;
       const from = body.runs.findIndex((r) => compareIds(r.id, walk.oldest.id) < 0);
       if (body.runs.length === 0 || from === -1) {
         counted(false);
         if (body.runs.length === 100) {
           // All at or above the anchor: older runs are further down.
-          before = { page, lastId: body.runs.at(-1).id };
+          before = { page, lastId: body.runs.at(-1).id, total: body.total };
           page++;
         } else if (body.runs.length > 0 || page === 1 || before?.page === page - 1) {
           // The end of the list, with nothing older than the anchor.
@@ -471,8 +477,9 @@ export async function backfill(opts) {
         }
         continue;
       }
-      if (from === 0 && page > 1 && !(before?.page === page - 1 && compareIds(before.lastId, walk.oldest.id) >= 0)) {
-        // The page starts below the anchor: the runs just older than it may be on the page above.
+      if (from === 0 && page > 1 && !(before?.page === page - 1 && before.total === body.total && compareIds(before.lastId, walk.oldest.id) >= 0)) {
+        // The page starts below the anchor: the runs just older than it may be
+        // on the page above, if it was not read, or runs were deleted since.
         counted(false);
         before = null;
         page--;
@@ -483,7 +490,7 @@ export async function backfill(opts) {
       walk.oldest = { id: body.runs.at(-1).id, rank: body.total - ((page - 1) * 100 + body.runs.length - 1) };
       walk.done = (page - 1) * 100 + body.runs.length >= body.total;
       save();
-      before = { page, lastId: body.runs.at(-1).id };
+      before = { page, lastId: body.runs.at(-1).id, total: body.total };
       page++;
     }
   } catch (e) {

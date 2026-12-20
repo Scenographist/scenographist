@@ -641,6 +641,64 @@ test('runs deleted between the anchors: the corrected estimate overshoots, and t
     assert.equal(readCheckpoint(out, REPO).walk.done, true);
   }));
 
+const missing = (out, runs) => runs.map((r) => `${r.id}/1`).filter((k) => readCheckpoint(out, REPO).attempts[k]?.state !== 'collected');
+
+test('runs arriving between two forward page reads are not skipped (Session 04 repro)', () =>
+  withStore(async (out) => {
+    const runs = range(1000, 150);
+    await backfill({ transport: fakeApi(runs).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    runs.push(...range(2000, 350));
+    let added = false;
+    const onFetch = (url) => {
+      if (!added && url.pathname.endsWith('/actions/runs') && url.searchParams.get('page') === '3') {
+        added = true;
+        runs.push(...range(4000, 7));
+      }
+    };
+    await backfill({ transport: fakeApi(runs, { onFetch }).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    await backfill({ transport: fakeApi(runs).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    assert.deepEqual(missing(out, runs), []);
+  }));
+
+test('runs deleted between two backward page reads do not hide older ones (Session 04 repro)', () =>
+  withStore(async (out) => {
+    const runs = range(1000, 450);
+    let removed = false;
+    const onFetch = (url) => {
+      if (!removed && url.pathname.endsWith('/actions/runs') && url.searchParams.get('page') === '3') {
+        removed = true;
+        runs.splice(runs.findIndex((r) => r.id === 1440), 6);
+      }
+    };
+    await backfill({ transport: fakeApi(runs, { onFetch }).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    await backfill({ transport: fakeApi(runs).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    assert.deepEqual(missing(out, runs), []);
+  }));
+
+test('a backward walk that starts on page 1 reads it again once the list has changed', () =>
+  withStore(async (out) => {
+    // The oldest anchor is the last run of page 1; a run is deleted while page 2 is read.
+    const runs = range(1000, 300);
+    await backfill({ transport: fakeApi(runs).transport, repository: REPO, outDir: out, pages: 1, sleep: recorder().sleep });
+    let removed = false;
+    const api = fakeApi(runs, {
+      onFetch: (url) => {
+        if (!removed && url.pathname.endsWith('/actions/runs') && url.searchParams.get('page') === '2') {
+          removed = true;
+          runs.splice(runs.findIndex((r) => r.id === 1250), 1);
+        }
+      },
+    });
+    await backfill({ transport: api.transport, repository: REPO, outDir: out, pages: 1, sleep: recorder().sleep });
+    // Page 2 now starts below the anchor and the count changed: step back and
+    // read page 1 again (not the copy from the start), where run 1199 now is.
+    assert.deepEqual(listCalls(api), [1, 2, 1]);
+    assert.equal(readCheckpoint(out, REPO).attempts['1199/1']?.state, 'collected');
+    for (let n = 0; n < 3; n++) await backfill({ transport: fakeApi(runs).transport, repository: REPO, outDir: out, pages: 1, sleep: recorder().sleep });
+    assert.deepEqual(missing(out, runs), []);
+    assert.equal(readCheckpoint(out, REPO).walk.done, true);
+  }));
+
 test('reads made only to find an anchor are bounded', () =>
   withStore(async (out) => {
     // A listing that never reaches the anchor: every page is full of newer runs.
