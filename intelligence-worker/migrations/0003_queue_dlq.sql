@@ -16,7 +16,7 @@ CREATE TABLE batch_dead_letters (
   kind        TEXT    NOT NULL,
   seq         INTEGER NOT NULL CHECK (seq >= 1),
   reason_code TEXT    NOT NULL CHECK (reason_code IN (
-                'object-missing', 'digest-mismatch', 'retries-exhausted', 'kill-switch-engaged', 'stuck-queued')),
+                'object-missing', 'digest-mismatch', 'retries-exhausted', 'stuck-queued')),
   attempts    INTEGER NOT NULL CHECK (attempts >= 0),
   at          TEXT    NOT NULL,
   PRIMARY KEY (batch_id, kind, seq)
@@ -44,7 +44,7 @@ CREATE TABLE dlq_replays (
   kind         TEXT    NOT NULL,
   seq          INTEGER NOT NULL,
   approved_by  TEXT    NOT NULL CHECK (approved_by = 'owner'),
-  approved_at  TEXT    NOT NULL,
+  approved_at  TEXT    NOT NULL CHECK (approved_at GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]*Z'),
   reason       TEXT    NOT NULL CHECK (length(reason) BETWEEN 1 AND 200),
   sent_at      TEXT,
   PRIMARY KEY (batch_id, kind, seq)
@@ -62,6 +62,15 @@ WHEN NEW.batch_id IS NOT OLD.batch_id OR NEW.kind IS NOT OLD.kind OR NEW.seq IS 
 BEGIN SELECT RAISE(ABORT, 'only sent_at may be set, once'); END;
 CREATE TRIGGER dlq_replays_no_delete BEFORE DELETE ON dlq_replays
 BEGIN SELECT RAISE(ABORT, 'dlq_replays rows are never deleted'); END;
+
+-- Only an owner approval brings a dead-lettered batch back: the step
+-- dead-lettered -> queued (0002's batch_state_transitions) is refused unless
+-- an approval names exactly the dead letter it leaves. This trigger is on a
+-- 0002 table, so the rollback drops it by name.
+CREATE TRIGGER batch_lifecycle_replay_approved BEFORE UPDATE ON batch_lifecycle
+WHEN OLD.state = 'dead-lettered' AND NEW.state = 'queued'
+  AND NOT EXISTS (SELECT 1 FROM dlq_replays r WHERE r.batch_id = OLD.batch_id AND r.kind = OLD.kind AND r.seq = OLD.seq)
+BEGIN SELECT RAISE(ABORT, 'a dead-lettered batch is queued again only with an owner approval'); END;
 
 -- The dead-letter queue status (resource plan deadLetterQueues[0].monitoring):
 -- one row, written by the daily cron from INTEL_DLQ_METRICS.metrics(). The

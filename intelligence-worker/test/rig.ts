@@ -7,7 +7,7 @@ import { encodePublicKey, signIngestionRequest } from '../../scripts/intelligenc
 import { depsFor, type Env } from '../src/index.ts';
 import { handleIngest, type IngestDeps } from '../src/ingest.ts';
 import type { KeysBinding } from '../src/stores.ts';
-import type { DlqMetrics } from '../src/queue.ts';
+import type { DlqMetrics, DlqMetricsBinding } from '../src/queue.ts';
 import { emulatedDatabases, emulatedQueue, emulatedR2, read, type EmulatedD1, type EmulatedQueue, type EmulatedR2 } from './emulation.ts';
 
 export const ORIGIN = 'https://intel.invalid';
@@ -21,6 +21,8 @@ export type Pair = { publicKey: KeyObject; privateKey: KeyObject };
 
 /** The emulated key database, typed as the Worker's raw binding (as Cloudflare passes it in). */
 export const asKeysBinding = (d: EmulatedD1) => d as EmulatedD1 & KeysBinding;
+/** An emulated dead-letter metrics binding, typed as the Worker's branded binding (as Cloudflare passes it in). */
+export const asDlqBinding = (m: { metrics(): Promise<DlqMetrics> }) => m as unknown as DlqMetricsBinding;
 
 export interface Rig {
   env: Env & { INTEL_DB: EmulatedD1; INTEL_KEYS: EmulatedD1 & KeysBinding; INTEL_QUARANTINE: EmulatedR2; INTEL_QUEUE: EmulatedQueue };
@@ -55,7 +57,7 @@ export function rig({ released = true } = {}): Rig {
     if (!dlq.metrics) throw new Error('metrics unavailable');
     return dlq.metrics;
   };
-  const env = { INTEL_DB: db, INTEL_KEYS: asKeysBinding(keys), INTEL_QUARANTINE: emulatedR2(), INTEL_QUEUE: emulatedQueue(), INTEL_DLQ_METRICS: { metrics } };
+  const env = { INTEL_DB: db, INTEL_KEYS: asKeysBinding(keys), INTEL_QUARANTINE: emulatedR2(), INTEL_QUEUE: emulatedQueue(), INTEL_DLQ_METRICS: asDlqBinding({ metrics }) };
   const logs: Record<string, unknown>[] = [];
   const alerts: string[] = [];
   const clock = { now: 1_800_000_000 };

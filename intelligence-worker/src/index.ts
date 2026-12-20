@@ -20,7 +20,8 @@ import {
   consumeBatch,
   dispatchOutbox,
   DISPATCH_LIMIT,
-  markDlqAlerted,
+  claimDlqAlert,
+  releaseDlqAlert,
   readDlqMetrics,
   recordDlqStatus,
   sweepStuckQueued,
@@ -167,8 +168,9 @@ export interface DailyOptions {
 /**
  * The daily run: checks the kill switch first and stops while it is
  * engaged (resource plan crons[0], stopsWhenKillSwitchEngaged). Then:
- * expired nonces are deleted, partial writes reconciled (#600), the outbox
- * and owner-approved replays sent, batches stuck in queued dead-lettered,
+ * expired nonces are deleted, partial writes reconciled (#600), batches
+ * stuck in queued dead-lettered (before the dispatch, so a replay sent in
+ * this run is never swept), the outbox and owner-approved replays sent,
  * and the dead-letter queue's depth and oldest message written to
  * dlq_status, with one owner alert a day for a message older than 10 days
  * (#601). A failed step does not stop the later ones; the run then fails,
@@ -198,6 +200,10 @@ export async function runDaily(controller: { cron: string; scheduledTime: number
     const report = await reconcile(env.INTEL_DB, env.INTEL_QUARANTINE, { now, graceSeconds: RECONCILE_GRACE_SECONDS, maxObjects: RECONCILE_MAX_OBJECTS, maxRows: RECONCILE_MAX_ROWS });
     log({ event: report.complete ? 'reconciled' : 'reconcile-incomplete', noncesDeleted, ...report });
   });
+  await step('stuck-queued', async () => {
+    const deadLettered = await sweepStuckQueued(env.INTEL_DB, { now, limit: STUCK_SWEEP_LIMIT });
+    if (deadLettered) log({ event: 'stuck-queued-dead-lettered', batches: deadLettered });
+  });
   await step('dispatch', async () => {
     for (let round = 0; round < DAILY_DISPATCH_ROUNDS; round++) {
       const r = await dispatchOutbox(env.INTEL_DB, env.INTEL_QUEUE, { now, limit: DISPATCH_LIMIT, log });
@@ -205,16 +211,17 @@ export async function runDaily(controller: { cron: string; scheduledTime: number
       if (r.skipped || r.dispatched + r.replayed < DISPATCH_LIMIT) break;
     }
   });
-  await step('stuck-queued', async () => {
-    const deadLettered = await sweepStuckQueued(env.INTEL_DB, { now, limit: STUCK_SWEEP_LIMIT });
-    if (deadLettered) log({ event: 'stuck-queued-dead-lettered', batches: deadLettered });
-  });
   await step('dlq-status', async () => {
     const status = await recordDlqStatus(env.INTEL_DB, await readDlqMetrics(env.INTEL_DLQ_METRICS), now);
     log({ event: 'dlq-status', ...status });
-    if (status.alertDue) {
-      await alert('dlq-expiry-warning', { backlogCount: status.backlogCount, oldestMessageAgeDays: Math.floor((status.oldestMessageAgeSeconds ?? 0) / 86_400) });
-      await markDlqAlerted(env.INTEL_DB, now);
+    const claim = status.alertDue ? await claimDlqAlert(env.INTEL_DB, now) : false;
+    if (claim) {
+      try {
+        await alert('dlq-expiry-warning', { backlogCount: status.backlogCount, oldestMessageAgeDays: Math.floor((status.oldestMessageAgeSeconds ?? 0) / 86_400) });
+      } catch (e) {
+        await releaseDlqAlert(env.INTEL_DB, now, claim.previous);
+        throw e;
+      }
     }
   });
   if (failed.length) throw new Error(`daily run failed: ${failed.join(', ')}`);

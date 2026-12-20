@@ -38,6 +38,8 @@ const ENV_CALLERS = /(?:^|[^\w$.])(?:(?:registryFor|depsFor|alertOwner)\(|runDai
  * Unicode escape (`INTEL\u005fKEYS` is the identifier INTEL_KEYS), and the
  * `any` type, which erases the KeysBinding brand.
  */
+const REACH_AROUND = new Set(['arguments', 'Reflect', 'globalThis', 'eval', 'Function', 'Proxy']);
+
 function syntaxFindings(name: string, text: string): string[] {
   const file = ts.createSourceFile('check.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const out: string[] = [];
@@ -46,6 +48,9 @@ function syntaxFindings(name: string, text: string): string[] {
       out.push(`${name}: identifier written with an escape: ${ts.idText(node as ts.Identifier)}`);
     }
     if (node.kind === ts.SyntaxKind.AnyKeyword) out.push(`${name}: the any type erases the KeysBinding brand`);
+    // Ways to reach a binding without naming it where the name scan looks: the handler's own
+    // arguments, reflection, the global object, and code built from strings (#601 review).
+    if (ts.isIdentifier(node) && REACH_AROUND.has(ts.idText(node))) out.push(`${name}: ${ts.idText(node)} is not allowed in src/`);
     ts.forEachChild(node, visit);
   };
   visit(file);
@@ -126,16 +131,30 @@ function queueFindings(name: string, src: string): string[] {
   // Any other send or sendBatch, or a string naming one. A name built at run time ('se' + 'nd') is not seen
   // here; it cannot reach the dead-letter binding, which only readDlqMetrics receives (below).
   if (/send/i.test(sends)) out.push(`${name}: send or sendBatch outside its listed places`);
-  // The dead-letter binding's type is named only where listed, so it is not cast to another type, and
-  // readDlqMetrics, the one function that receives it, does nothing but call metrics().
-  const metricsType = ({ 'queue.ts': 2, 'index.ts': 2 } as Record<string, number>)[name] ?? 0;
-  if ((src.match(/\bDlqMetricsBinding\b/g) ?? []).length !== metricsType) out.push(`${name}: DlqMetricsBinding named outside its listed places`);
-  const reader = /export async function readDlqMetrics\(binding: DlqMetricsBinding\): Promise<DlqMetrics> \{\s*return binding\.metrics\(\);\s*\}/g;
-  if ((src.match(reader) ?? []).length !== (name === 'queue.ts' ? 1 : 0)) out.push(`${name}: readDlqMetrics must only return binding.metrics()`);
-  if ((src.match(/\breadDlqMetrics\b/g) ?? []).length !== (({ 'queue.ts': 1, 'index.ts': 2 } as Record<string, number>)[name] ?? 0)) out.push(`${name}: readDlqMetrics used outside its listed places`);
-  // Owner approval of a replay is written by the owner in the D1 console, never by the Worker.
-  // Only sent_at is set, once, by dispatchOutbox (the migration's triggers refuse the rest too).
-  const approvalWrites = [/\bINTO\s+dlq_replays\b/i, /\bUPDATE\s+dlq_replays\s+SET\s+(?!sent_at = \?4 WHERE)/i, /\bDELETE\s+FROM\s+dlq_replays\b/i];
-  if (approvalWrites.some((re) => re.test(src))) out.push(`${name}: writes an owner approval (dlq_replays)`);
+  // The dead-letter binding's type (a brand with no methods) is named only where listed, so nothing
+  // else accepts it, and readDlqMetrics, the one function that does, only calls metrics() through
+  // DlqMetricsReader, which is named nowhere else.
+  const counts = (re: RegExp) => (src.match(re) ?? []).length;
+  const expected = (table: Record<string, number>) => table[name] ?? 0;
+  if (counts(/\bDlqMetricsBinding\b/g) !== expected({ 'queue.ts': 2, 'index.ts': 2 })) out.push(`${name}: DlqMetricsBinding named outside its listed places`);
+  if (counts(/\bDlqMetricsReader\b/g) !== expected({ 'queue.ts': 2 })) out.push(`${name}: DlqMetricsReader named outside readDlqMetrics`);
+  const reader = /export async function readDlqMetrics\(binding: DlqMetricsBinding\): Promise<DlqMetrics> \{\s*return \(binding as unknown as DlqMetricsReader\)\.metrics\(\);\s*\}/g;
+  if (counts(reader) !== expected({ 'queue.ts': 1 })) out.push(`${name}: readDlqMetrics must only return metrics()`);
+  if (counts(/\breadDlqMetrics\b/g) !== expected({ 'queue.ts': 1, 'index.ts': 2 })) out.push(`${name}: readDlqMetrics used outside its listed places`);
+  // Owner approvals are written by the owner in the D1 console, never by the Worker. In src/ the
+  // approvals table is named only inside the three reviewed statements below (in queue.ts); the name
+  // anywhere else (quoted, bracketed, schema-qualified, split, or in a changed statement) fails.
+  let unnamed = src;
+  for (const sql of name === 'queue.ts' ? Object.values(APPROVAL_SQL) : []) unnamed = unnamed.split(`'${sql.replaceAll("'", "\\'")}'`).join("''");
+  if (/replays/i.test(unnamed)) out.push(`${name}: names the approvals table (dlq_replays) outside its reviewed statements`);
   return out;
 }
+
+/** The only statements that name the approvals table: read, mark sent once, and the stuck sweep's guard. */
+export const APPROVAL_SQL: Record<string, string> = {
+  APPROVALS_SQL:
+    "SELECT r.batch_id, r.kind, r.seq, l.state, l.seq AS lseq, o.payload FROM dlq_replays r JOIN batch_lifecycle l ON l.batch_id = r.batch_id AND l.kind = r.kind JOIN outbox o ON o.batch_id = r.batch_id AND o.kind = r.kind WHERE r.sent_at IS NULL AND ((l.state = 'dead-lettered' AND l.seq = r.seq) OR (l.state = 'queued' AND l.seq = r.seq + 1)) ORDER BY r.approved_at, r.batch_id, r.kind LIMIT ?1",
+  APPROVAL_SENT_SQL: 'UPDATE dlq_replays SET sent_at = ?4 WHERE batch_id = ?1 AND kind = ?2 AND seq = ?3 AND sent_at IS NULL',
+  STUCK_SQL:
+    "SELECT l.batch_id, l.kind, l.seq FROM batch_lifecycle l WHERE l.state = 'queued' AND l.updated_at < ?1 AND NOT EXISTS (SELECT 1 FROM dlq_replays r WHERE r.batch_id = l.batch_id AND r.kind = l.kind AND (r.sent_at IS NULL OR r.sent_at >= ?1)) ORDER BY l.updated_at LIMIT ?2",
+};

@@ -11,8 +11,10 @@
 --
 -- Then remove the migration's entry so a later apply runs 0003 again:
 --   DELETE FROM d1_migrations WHERE name = '0003_queue_dlq.sql';
--- Dropping a table drops its indexes and triggers with it.
+-- Dropping a table drops its indexes and triggers with it; the one trigger
+-- 0003 puts on a 0002 table (batch_lifecycle) is dropped by name first.
 
+DROP TRIGGER batch_lifecycle_replay_approved;
 DROP TABLE dlq_status;
 DROP TABLE dlq_replays;
 DROP TABLE batch_dead_letters;

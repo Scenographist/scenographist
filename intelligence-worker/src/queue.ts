@@ -21,16 +21,19 @@ export const MAX_RETRIES = 3;
 export const MAX_DELAY_SECONDS = 43_200;
 /** At most this many messages per sendBatch (the Queues limit is 100). */
 export const DISPATCH_LIMIT = 100;
+/** The longest a queue keeps a message (Cloudflare Queues' maximum retention, 14 days). */
+export const MAX_RETENTION_SECONDS = 14 * 86_400;
 /**
- * A batch queued longer than this has outlived every delivery of its message
- * (1 + MAX_RETRIES deliveries, each delayed at most MAX_DELAY_SECONDS): the
+ * A batch queued (or its replay sent) longer ago than this has no message
+ * left in any queue, whatever the retries, delays, backlog or paused
+ * delivery: no queue keeps a message longer than MAX_RETENTION_SECONDS. The
  * daily sweep dead-letters it as stuck-queued.
  */
-export const STUCK_QUEUED_SECONDS = (1 + MAX_RETRIES) * MAX_DELAY_SECONDS + 3_600;
+export const STUCK_QUEUED_SECONDS = MAX_RETENTION_SECONDS + 86_400;
 /** Resource plan deadLetterQueues[0].monitoring.expiryWarningDays. */
 export const EXPIRY_WARNING_DAYS = 10;
 
-export type DeadLetterReason = 'object-missing' | 'digest-mismatch' | 'retries-exhausted' | 'kill-switch-engaged' | 'stuck-queued';
+export type DeadLetterReason = 'object-missing' | 'digest-mismatch' | 'retries-exhausted' | 'stuck-queued';
 
 // ---------------------------------------------------------------- bindings
 
@@ -46,14 +49,22 @@ export interface DlqMetrics {
   oldestMessageTimestamp?: Date | number | string | null;
 }
 
+declare const dlqMetricsBinding: unique symbol;
 /**
  * INTEL_DLQ_METRICS as the Worker's Env declares it: a producer binding on
- * the dead-letter queue, typed with metrics() only, so tsc refuses send and
- * sendBatch on it (resource plan: metrics-only, sendCalls forbidden). The
- * static check in test/binding-check.ts also limits where it is named and
- * where send and sendBatch are called at all.
+ * the dead-letter queue (resource plan: metrics-only, sendCalls forbidden).
+ * At run time it has send and sendBatch, so the type is all that stands in
+ * the way: like KeysBinding it has no methods, so tsc refuses metrics(),
+ * send and sendBatch on it alike, and only readDlqMetrics accepts it. The
+ * static check in test/binding-check.ts limits where it and send are named,
+ * refuses the any type, `arguments` and Reflect in src/, and pins
+ * readDlqMetrics's body.
  */
 export interface DlqMetricsBinding {
+  readonly [dlqMetricsBinding]: never;
+}
+/** The one call readDlqMetrics makes. Named nowhere else. */
+interface DlqMetricsReader {
   metrics(): Promise<DlqMetrics>;
 }
 
@@ -170,11 +181,13 @@ const readLifecycle = (db: D1Like, batchId: string, kind: string) =>
 
 /**
  * Handles one delivered message; it acks or retries it exactly once.
- *   - The kill switch is read first (by consumeBatch); engaged, or
- *     unreadable, the message waits without any D1 read: retry after
- *     MAX_DELAY_SECONDS. On the last delivery the batch is dead-lettered
- *     (kill-switch-engaged) and the message acked, so it is recorded in D1
- *     rather than left in the dead-letter queue; nothing is processed.
+ *   - The kill switch is read first (by consumeBatch). Engaged, or
+ *     unreadable, the consumer does nothing (resource plan: the switch
+ *     disables the queue consumer): no D1 read or write, the message is
+ *     retried after MAX_DELAY_SECONDS, on every delivery. The owner pauses
+ *     delivery for a long engagement; otherwise the platform moves the
+ *     message to the dead-letter queue after the last retry, and the batch
+ *     stays queued until the stuck-queued sweep records it.
  *   - A body that is not a valid message, or names no batch, or a batch that
  *     can never be queued (rejected) is poison: retried without delay until
  *     the platform moves it to the dead-letter queue. It cannot be recorded
@@ -200,7 +213,7 @@ export async function handleMessage(msg: QueueMessage, deps: ConsumerDeps, engag
     return 'poison';
   }
   const { batchId, kind } = message;
-  if (engaged && !last) {
+  if (engaged) {
     log({ event: 'queue-deferred', reason: 'kill-switch-engaged', batchId, kind, attempts: msg.attempts });
     msg.retry({ delaySeconds: MAX_DELAY_SECONDS });
     return 'retry';
@@ -224,13 +237,6 @@ export async function handleMessage(msg: QueueMessage, deps: ConsumerDeps, engag
         continue;
       }
       // queued
-      if (engaged) {
-        // The last delivery while the switch is engaged: recorded, not processed.
-        if (!(await deadLetter(db, { batchId, kind, seq: row.seq, reason: 'kill-switch-engaged', attempts: msg.attempts, at: at() }))) continue;
-        log({ event: 'queue-dead-lettered', reason: 'kill-switch-engaged', batchId, kind, attempts: msg.attempts });
-        msg.ack();
-        return 'dead-lettered';
-      }
       const outcome = await deps.process(message);
       if (outcome.ok) {
         const moved = await transitionBatch(db, { batchId, kind, from: 'queued', seq: row.seq, to: 'processed', at: at() });
@@ -281,7 +287,7 @@ export interface DispatchReport {
   skipped: 'kill-switch-engaged' | null;
 }
 
-interface ReplayRow {
+interface ApprovalRow {
   batch_id: string;
   kind: string;
   seq: number;
@@ -289,6 +295,15 @@ interface ReplayRow {
   lseq: number;
   payload: string;
 }
+
+// Every statement naming the approvals table: the static check allows these three
+// constants and refuses the table's name anywhere else in src/, so the Worker
+// cannot write an approval (only sent_at, once).
+const APPROVALS_SQL =
+  'SELECT r.batch_id, r.kind, r.seq, l.state, l.seq AS lseq, o.payload FROM dlq_replays r JOIN batch_lifecycle l ON l.batch_id = r.batch_id AND l.kind = r.kind JOIN outbox o ON o.batch_id = r.batch_id AND o.kind = r.kind WHERE r.sent_at IS NULL AND ((l.state = \'dead-lettered\' AND l.seq = r.seq) OR (l.state = \'queued\' AND l.seq = r.seq + 1)) ORDER BY r.approved_at, r.batch_id, r.kind LIMIT ?1';
+const APPROVAL_SENT_SQL = 'UPDATE dlq_replays SET sent_at = ?4 WHERE batch_id = ?1 AND kind = ?2 AND seq = ?3 AND sent_at IS NULL';
+const STUCK_SQL =
+  'SELECT l.batch_id, l.kind, l.seq FROM batch_lifecycle l WHERE l.state = \'queued\' AND l.updated_at < ?1 AND NOT EXISTS (SELECT 1 FROM dlq_replays r WHERE r.batch_id = l.batch_id AND r.kind = l.kind AND (r.sent_at IS NULL OR r.sent_at >= ?1)) ORDER BY l.updated_at LIMIT ?2';
 
 /**
  * Sends undispatched outbox messages and approved replays to INTEL_QUEUE,
@@ -299,10 +314,11 @@ interface ReplayRow {
  * is engaged.
  *   - Outbox: dispatched_at set once, attempts + 1, and the batch moves
  *     validated -> queued (no change if the consumer already moved it).
- *   - Replay: an owner approval (dlq_replays) for the batch's current dead
- *     letter. The batch moves dead-lettered -> queued before the send; the
- *     approval's sent_at is set after it. If the send fails, the next run
- *     finds the batch queued at seq + 1 and sends it again.
+ *   - Replay: an owner approval for the batch's current dead letter. The
+ *     batch moves dead-lettered -> queued before the send (the migration
+ *     refuses that step without an approval); the approval's sent_at is set
+ *     after it. If the send fails, the next run finds the batch queued at
+ *     seq + 1 and sends it again.
  * A failed send adds 1 to attempts of the outbox messages and changes
  * nothing else.
  */
@@ -315,23 +331,17 @@ export async function dispatchOutbox(db: D1Batchable, producer: QueueProducer, p
   const limit = Math.min(DISPATCH_LIMIT, Math.max(1, Math.floor(p.limit)));
   const at = new Date(p.now * 1000).toISOString();
 
-  const replayRows = await db
-    .prepare(
-      'SELECT r.batch_id, r.kind, r.seq, l.state, l.seq AS lseq, o.payload FROM dlq_replays r ' +
-        'JOIN batch_lifecycle l ON l.batch_id = r.batch_id AND l.kind = r.kind JOIN outbox o ON o.batch_id = r.batch_id AND o.kind = r.kind ' +
-        'WHERE r.sent_at IS NULL ORDER BY r.approved_at LIMIT ?1',
-    )
-    .bind(limit)
-    .all<ReplayRow>();
-  const replays: ReplayRow[] = [];
-  for (const r of replayRows.results ?? []) {
-    if (r.state === 'dead-lettered' && r.lseq === r.seq) {
-      if (await transitionBatch(db, { batchId: r.batch_id, kind: r.kind, from: 'dead-lettered', seq: r.seq, to: 'queued', at })) replays.push(r);
-    } else if (r.state === 'queued' && r.lseq === r.seq + 1) replays.push(r);
-    else p.log({ event: 'replay-stale', batchId: r.batch_id, kind: r.kind, state: r.state });
+  // Only approvals that still name the batch's current dead letter, or its replay
+  // in flight: one whose batch moved on is never selected, so it cannot starve newer ones.
+  const { results: approvalRows } = await db.prepare(APPROVALS_SQL).bind(limit).all<ApprovalRow>();
+  const approved: ApprovalRow[] = [];
+  for (const r of approvalRows ?? []) {
+    // dead-lettered at the approved seq: queue it now (refused if another writer moved it first).
+    // queued at seq + 1: queued by an earlier run whose send failed; send it again.
+    if (r.state === 'queued' || (await transitionBatch(db, { batchId: r.batch_id, kind: r.kind, from: 'dead-lettered', seq: r.seq, to: 'queued', at }))) approved.push(r);
   }
-  const pending = replays.length < limit ? await pendingOutbox(db, limit - replays.length) : [];
-  const bodies = [...replays.map((r) => JSON.parse(r.payload) as OutboxMessage), ...pending];
+  const pending = approved.length < limit ? await pendingOutbox(db, limit - approved.length) : [];
+  const bodies = [...approved.map((r) => JSON.parse(r.payload) as OutboxMessage), ...pending];
   if (bodies.length === 0) return report;
 
   try {
@@ -352,26 +362,26 @@ export async function dispatchOutbox(db: D1Batchable, producer: QueueProducer, p
         .bind(m.batchId, m.kind, at),
     );
   }
-  for (const r of replays) {
-    record.push(db.prepare('UPDATE dlq_replays SET sent_at = ?4 WHERE batch_id = ?1 AND kind = ?2 AND seq = ?3 AND sent_at IS NULL').bind(r.batch_id, r.kind, r.seq, at));
-  }
+  for (const r of approved) record.push(db.prepare(APPROVAL_SENT_SQL).bind(r.batch_id, r.kind, r.seq, at));
   await db.batch(record);
   report.dispatched = pending.length;
-  report.replayed = replays.length;
+  report.replayed = approved.length;
   p.log({ event: 'dispatched', ...report });
   return report;
 }
 
 /**
- * Dead-letters batches queued for longer than STUCK_QUEUED_SECONDS: their
- * message is in neither the queue nor D1's record (every delivery failed to
- * reach D1, or delivery was paused). At most `limit` per run, oldest first.
+ * Dead-letters batches whose message can no longer be in any queue: queued
+ * longer ago than STUCK_QUEUED_SECONDS, with no replay sent since then and
+ * none waiting to be sent (every delivery failed to reach D1, the message
+ * went to the dead-letter queue, or it expired). At most `limit` per run,
+ * oldest first.
  */
 export async function sweepStuckQueued(db: D1Batchable, p: { now: number; limit: number }): Promise<number> {
   const cutoff = new Date((p.now - STUCK_QUEUED_SECONDS) * 1000).toISOString();
   const at = new Date(p.now * 1000).toISOString();
   const { results } = await db
-    .prepare("SELECT batch_id, kind, seq FROM batch_lifecycle WHERE state = 'queued' AND updated_at < ?1 ORDER BY updated_at LIMIT ?2")
+    .prepare(STUCK_SQL)
     .bind(cutoff, p.limit)
     .all<{ batch_id: string; kind: string; seq: number }>();
   let n = 0;
@@ -383,7 +393,7 @@ export async function sweepStuckQueued(db: D1Batchable, p: { now: number; limit:
 
 /** The metrics of the dead-letter queue. The only call ever made on INTEL_DLQ_METRICS. */
 export async function readDlqMetrics(binding: DlqMetricsBinding): Promise<DlqMetrics> {
-  return binding.metrics();
+  return (binding as unknown as DlqMetricsReader).metrics();
 }
 
 export interface DlqStatus {
@@ -391,14 +401,14 @@ export interface DlqStatus {
   backlogBytes: number;
   oldestMessageAgeSeconds: number | null;
   deadLetteredBatches: number;
-  /** An owner alert is due: a message older than EXPIRY_WARNING_DAYS, and none was sent today. */
+  /** A message is older than EXPIRY_WARNING_DAYS. Whether today's alert is already sent is claimDlqAlert's answer. */
   alertDue: boolean;
 }
 
 /**
  * Writes the dlq_status row from the metrics and answers whether an expiry
- * alert is due. The caller sends it and then calls markDlqAlerted, so a
- * failed send is retried by the next daily run.
+ * alert is due. The caller claims it (claimDlqAlert), sends it, and gives
+ * the claim back if the send fails, so the next daily run sends it.
  */
 export async function recordDlqStatus(db: D1Like, metrics: DlqMetrics, now: number): Promise<DlqStatus> {
   const count = Number.isSafeInteger(metrics.backlogCount) && metrics.backlogCount >= 0 ? metrics.backlogCount : 0;
@@ -417,13 +427,26 @@ export async function recordDlqStatus(db: D1Like, metrics: DlqMetrics, now: numb
     )
     .bind(count, bytes, oldestAt, age, dead?.n ?? 0, recordedAt)
     .run();
-  const today = recordedAt.slice(0, 10);
-  const row = await db.prepare('SELECT alerted_on FROM dlq_status WHERE id = 1').first<{ alerted_on: string | null }>();
-  const alertDue = age !== null && age > EXPIRY_WARNING_DAYS * 86_400 && row?.alerted_on !== today;
+  const alertDue = age !== null && age > EXPIRY_WARNING_DAYS * 86_400;
   return { backlogCount: count, backlogBytes: bytes, oldestMessageAgeSeconds: age, deadLetteredBatches: dead?.n ?? 0, alertDue };
 }
 
-/** Records that today's expiry alert was sent. */
-export async function markDlqAlerted(db: D1Like, now: number): Promise<void> {
-  await db.prepare('UPDATE dlq_status SET alerted_on = ?1 WHERE id = 1').bind(new Date(now * 1000).toISOString().slice(0, 10)).run();
+/**
+ * Claims today's expiry alert before it is sent: answers the previous
+ * alerted_on (to give back with releaseDlqAlert if the send fails), or
+ * false when today's alert is already claimed. One conditional UPDATE, so
+ * two runs on one day cannot both send.
+ */
+export async function claimDlqAlert(db: D1Like, now: number): Promise<{ previous: string | null } | false> {
+  const today = new Date(now * 1000).toISOString().slice(0, 10);
+  const row = await db.prepare('SELECT alerted_on FROM dlq_status WHERE id = 1').first<{ alerted_on: string | null }>();
+  if (!row || row.alerted_on === today) return false;
+  const res = await db.prepare('UPDATE dlq_status SET alerted_on = ?1 WHERE id = 1 AND alerted_on IS ?2').bind(today, row.alerted_on).run();
+  return res?.meta?.changes === 1 ? { previous: row.alerted_on } : false;
+}
+
+/** Gives back a claim whose send failed, so the next run sends the alert. */
+export async function releaseDlqAlert(db: D1Like, now: number, previous: string | null): Promise<void> {
+  const today = new Date(now * 1000).toISOString().slice(0, 10);
+  await db.prepare('UPDATE dlq_status SET alerted_on = ?1 WHERE id = 1 AND alerted_on = ?2').bind(previous, today).run();
 }

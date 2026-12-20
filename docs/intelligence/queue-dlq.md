@@ -121,8 +121,7 @@ to verified storage after this check, under the same rules.
 | Transient, delivery 4 | Ack | `queued -> dead-lettered`, `retries-exhausted` |
 | D1 error (read or write) | `retry` with backoff; after delivery 4 the platform moves it to the dead-letter queue | nothing (each write is one transaction) |
 | Poison: not a valid message, unknown batch, or a rejected batch | `retry`, no delay; the platform moves it to the dead-letter queue | nothing |
-| Kill switch engaged or unreadable, deliveries 1–3 | `retry`, delay 43,200 s (12 h, the Queues maximum), before any D1 read | nothing |
-| Kill switch engaged, delivery 4 | Ack | `queued -> dead-lettered`, `kill-switch-engaged`; nothing processed |
+| Kill switch engaged or unreadable, every delivery | `retry`, delay 43,200 s (12 h, the Queues maximum); after delivery 4 the platform moves it to the dead-letter queue | nothing: only the switch is read |
 
 **D1 is the record of dead letters.** A dead-lettered batch is a lifecycle
 state with one `batch_dead_letters` row giving the reason. It is acked, so
@@ -131,29 +130,56 @@ it does not sit in the dead-letter queue and expire there after 14 days.
 The platform dead-letter queue holds only what could not be recorded:
 
 - poison messages;
-- messages whose every delivery failed to reach D1.
+- messages whose every delivery failed to reach D1;
+- messages delivered 4 times while the kill switch was engaged.
 
 Its depth is therefore an anomaly signal. The daily status reports it.
 
+### Kill switch
+
 The kill switch disables the queue consumer (plan `killSwitch.disables`).
-While it is engaged, a message waits up to about 48 hours (4 deliveries, 12
-hours apart) and is then recorded as `kill-switch-engaged`. The owner
-replays it after release. To keep messages in the queue longer, the owner
-can pause delivery of the processing queue in the dashboard. That stays a
-manual owner action.
+While it is engaged, or cannot be read, the consumer does nothing: it reads
+no batch, writes nothing to D1 and processes nothing. It retries every
+delivery after 12 hours, the last one included. A message arrives at about
+T, T + 12 h, T + 24 h and T + 36 h. After the fourth delivery the platform
+moves it to the dead-letter queue, and its batch stays `queued`.
+
+A Worker cannot pause its own queue, so for an engagement longer than about
+36 hours **the owner pauses delivery** of `sceno-intel-processing` when
+engaging, and resumes it after release. Wrangler has
+`wrangler queues pause-delivery <queue>` and `resume-delivery`; check the
+exact command in the Wrangler documentation before relying on it. Paused
+messages stay in the queue up to its retention (at most 14 days), and the
+consumer processes them after release.
+
+If delivery is not paused, messages reach the dead-letter queue after
+T + 36 h. They are then recovered like any message there (see Owner-approved
+replay): after release, the stuck-batch sweep records each batch as
+`stuck-queued` once its message can no longer be in any queue, and the owner
+approves its replay.
 
 ### Stuck batches
 
 A batch can stay `queued` with no message left: every delivery failed to
-reach D1, or the message was deleted. The daily run dead-letters, as
-`stuck-queued`, any batch queued for longer than `STUCK_QUEUED_SECONDS`:
+reach D1, the message went to the dead-letter queue, or it expired. The
+daily run dead-letters such a batch as `stuck-queued` once its message
+cannot be in any queue any more:
 
 ```
-4 deliveries × 43,200 s + 3,600 s = 176,400 s (about 49 h)
+STUCK_QUEUED_SECONDS = 14 days (maximum queue retention) + 1 day = 1,296,000 s
 ```
 
-That is longer than any message can live in the processing queue. It
-dead-letters at most 1,000 batches a run, oldest first.
+The bound is retention, not retries. A message whose delivery was paused,
+or that waits in a backlog, is kept at most 14 days, so a live message is
+never swept. A batch is swept only if all of these hold:
+
+- it has been `queued` for longer than the bound;
+- no replay of it was sent within the bound;
+- no approved replay is waiting to be sent (an earlier send failed, and the
+  dispatcher still owes it).
+
+The sweep runs before the dispatch in the daily run. It dead-letters at
+most 1,000 batches a run, oldest first.
 
 ## Owner-approved replay
 
@@ -170,6 +196,7 @@ FROM batch_lifecycle WHERE batch_id = '<batch id>' AND kind = '<kind>' AND state
 The table refuses:
 
 - an approval that is not `approved_by = 'owner'`;
+- an `approved_at` that is not an ISO 8601 UTC time;
 - an empty reason, or one longer than 200 characters;
 - an approval whose batch is not dead-lettered at exactly that `seq`. An
   approval cannot be reused for a later dead letter of the same batch;
@@ -177,9 +204,22 @@ The table refuses:
 - any update but setting `sent_at` once;
 - any delete.
 
-The Worker never writes an approval. The static check fails on
-`INTO dlq_replays`, on `DELETE FROM dlq_replays`, and on any
-`UPDATE dlq_replays SET` other than the `sent_at` one.
+The step `dead-lettered -> queued` itself is refused by a trigger on
+`batch_lifecycle` unless an approval names exactly that dead letter. So
+only an owner approval brings a batch back, whatever the code does.
+
+The database cannot tell the owner from the Worker, since both write to
+`INTEL_DB`. The guard against the Worker approving its own replays is
+therefore the static check. In `src/`, the table's name may appear only
+inside three reviewed statements in `queue.ts`, each pinned word for word
+in `binding-check.ts`:
+
+- read the current approvals;
+- set `sent_at` once;
+- the sweep's guard.
+
+Any other mention fails the check: quoted, bracketed, schema-qualified,
+split across strings, or inside a changed statement.
 
 The next dispatch, after a post or in the daily run, sends the replay:
 
@@ -189,16 +229,22 @@ The next dispatch, after a post or in the daily run, sends the replay:
 3. `sent_at` is set.
 
 If the send fails, the batch stays `queued` at `seq + 1`, and the next run
-sends it. An approval whose batch has moved on is logged as `replay-stale`
-and not sent. That covers a batch processed, or dead-lettered again, since
-the approval.
+sends it.
 
-Messages in the platform dead-letter queue have no consumer. To replay one
-(poison, or D1 unreachable), the owner first fixes the cause. Then, if the
-batch is `queued`, the stuck-batch sweep dead-letters it within about 49 h,
-and it is replayed through an approval as above. If the message is invalid,
-there is nothing to replay; the depth and age in `dlq_status` show it until
-it expires.
+An approval whose batch has moved on is never read: the query selects only
+approvals for a batch dead-lettered at the approved `seq`, or queued at
+`seq + 1`. A batch moves on when it is processed, or dead-lettered again,
+after the approval. Such an approval stays unsent, and older stale rows
+cannot starve newer approvals.
+
+Messages in the platform dead-letter queue have no consumer. To recover one,
+the owner first fixes the cause (poison, D1 unreachable, or a kill-switch
+engagement without paused delivery). Then:
+
+- if its batch is `queued`, the stuck-batch sweep dead-letters it once the
+  bound has passed, and the owner approves its replay as above;
+- if the message is invalid, there is nothing to replay; the depth and age
+  in `dlq_status` show it until it expires.
 
 ## Dead-letter queue status
 
@@ -216,27 +262,36 @@ writes the single `dlq_status` row:
 The expiry alert:
 
 - **When it fires.** The oldest message is older than 10 days
-  (`expiryWarningDays`), and no alert was sent that UTC day.
+  (`expiryWarningDays`), and the day's alert can still be claimed.
 - **What it sends.** One owner alert, `dlq-expiry-warning`, with codes and
   counts only: `backlogCount` and `oldestMessageAgeDays`.
-- **When it is marked.** `alerted_on` is set only after the send succeeds.
-  A failed or unconfigured alert fails that step, and the next run tries
-  again.
+- **Once a day, exactly.** The run claims the UTC day before sending: a
+  conditional UPDATE sets `alerted_on` only if it still holds the value just
+  read, so of two runs on one day only one sends. If the send fails, or the
+  alert is not configured, the claim is given back and the step fails, so
+  the next run tries again.
 
 ### The metrics-only binding
 
-The plan forbids send calls on `INTEL_DLQ_METRICS`. Four layers enforce it:
+The plan forbids send calls on `INTEL_DLQ_METRICS`. At run time the binding
+is a queue producer and has `send`, so types and the static check are the
+only protection. Four layers:
 
-1. **Type.** `DlqMetricsBinding` has `metrics()` only, so tsc refuses `send`
-   and `sendBatch` on it.
+1. **Type.** `DlqMetricsBinding` is a brand with no methods, like
+   `KeysBinding`. tsc refuses `send`, `sendBatch` and even `metrics()` on
+   it; `@ts-expect-error` lines in `queue.test.ts` keep that true. Only
+   `readDlqMetrics` accepts it, and it calls `metrics()` through
+   `DlqMetricsReader`, an interface named nowhere else.
 2. **Where it is named.** The static check allows `INTEL_DLQ_METRICS` only as
    `INTEL_DLQ_METRICS: DlqMetricsBinding;` and
    `readDlqMetrics(env.INTEL_DLQ_METRICS)` in `index.ts`.
-3. **What may touch it.**
-   - `DlqMetricsBinding` is named only in its declaration, the `Env` field
-     and `readDlqMetrics`'s parameter, so no cast to it or from it is
-     possible.
-   - `readDlqMetrics` must be exactly `return binding.metrics();`.
+   `DlqMetricsBinding` and `DlqMetricsReader` appear only in their listed
+   places, and `readDlqMetrics` must be exactly
+   `return (binding as unknown as DlqMetricsReader).metrics();`.
+3. **No reaching around the names.** The check refuses these identifiers
+   anywhere in `src/`: `arguments`, `Reflect`, `globalThis`, `eval`,
+   `Function` and `Proxy`. It also refuses the `any` type and escaped
+   identifiers (#599).
 4. **Where any send appears.** `send` and `sendBatch` may appear only in
    their four listed places:
    - the `sendBatch` in `dispatchOutbox` and its `QueueProducer` declaration;
@@ -248,17 +303,18 @@ The plan forbids send calls on `INTEL_DLQ_METRICS`. Four layers enforce it:
 `dispatchOutbox(env.INTEL_DB, env.INTEL_QUEUE, {` calls.
 
 **What the check cannot see.** It is lexical, like the #599 check for
-`INTEL_KEYS`. It does not see a name built at run time (`'se' + 'nd'`), but
-such a name has no path to the dead-letter binding, because only
-`readDlqMetrics` receives it. The tests run the check on the real sources
-and on these bypasses:
+`INTEL_KEYS`, and name-based. A handler's parameters renamed from `env`, or
+a binding reached through a module not listed here, are for review. The
+tests run the check on the real sources and on these bypasses:
 
 - a send on the binding;
 - an alias of the binding;
 - a cast;
 - a changed `readDlqMetrics`;
+- `Reflect.get(arguments[1], 'INTE' + 'L_DLQ_METRICS')` (from the review);
+- `globalThis`, `new Function`;
 - a string `'send'`;
-- an approval insert, update or delete.
+- approval writes, quoted, bracketed, schema-qualified or split.
 
 ## Daily run
 
@@ -268,8 +324,8 @@ and on these bypasses:
    no sweep, no `metrics()` call. This follows the plan
    (`stopsWhenKillSwitchEngaged: true`).
 2. Deletes expired nonces and reconciles (#600).
-3. Dispatches the outbox and approved replays.
-4. Runs the stuck-batch sweep.
+3. Runs the stuck-batch sweep.
+4. Dispatches the outbox and approved replays.
 5. Writes `dlq_status` and sends the expiry alert if one is due.
 
 A failed step is logged as `daily-step-failed` and does not stop the later
@@ -282,6 +338,10 @@ steps. The run then throws, so the platform records a failure.
   10 days old at engagement time can expire unreported if the engagement
   lasts more than four days. Whether the check should keep running is an
   open owner question. The code follows the plan until it is answered.
+- **A long engagement without paused delivery.** Its messages go to the
+  dead-letter queue after about 36 hours, and each batch then needs the
+  stuck-batch sweep (after 15 days) and an owner approval. Pausing delivery
+  is the owner's step; the Worker cannot do it.
 - **The platform's own retries.** A message settled with `retry()` on its
   last delivery goes to the dead-letter queue. That is the Queues behaviour
   documented for `max_retries`, and it is not checked against a live queue
@@ -289,8 +349,8 @@ steps. The run then throws, so the platform records a failure.
 - **Live behaviour not exercised.**
   - The emulation does not reproduce the batching, the visibility timeouts
     or the delay limits of a real queue.
-  - The 43,200 s maximum delay comes from the Queues documentation and has
-    not been measured.
+  - The 43,200 s maximum delay and the 14-day maximum retention come from
+    the Queues documentation and have not been measured.
   - Nothing has been run against a real queue.
 - **One process step.** Processing here is a read-only check. #602 must keep
   its additions idempotent, because a batch can be processed again after a
@@ -304,6 +364,7 @@ steps. The run then throws, so the platform records a failure.
 2. Export `batch_dead_letters`, `dlq_replays` and `dlq_status` if their rows
    are needed.
 3. Run `intelligence-worker/rollback/0003_queue_dlq.down.sql`. It drops the
+   trigger 0003 puts on `batch_lifecycle` (the approval rule), then the
    three 0003 tables with their indexes and triggers. The 0001 and 0002
    tables and rows are kept: a dead-lettered batch stays dead-lettered, and
    its events stay.
@@ -324,29 +385,36 @@ npm run test:intelligence-worker
 npx tsc -p tsconfig.intelligence-worker.json
 ```
 
-Mutation checks removed or weakened each of these guards in turn, and at
-least one test failed each time:
+Mutation checks removed or weakened 34 guards one at a time, and at least
+one test failed each time:
 
-- the seq guard of `deadLetter`;
-- the kill-switch wait before any D1 read, the fail-closed default when the
-  switch is unreadable, and the dispatcher's kill-switch stop;
-- each `parseMessage` rule: exact keys, kind, `messageId`, `quarantineKey`;
-- the rejected-batch and dead-lettered checks;
-- the last-delivery bound;
-- the retries-exhausted dead letter;
-- the queued-state seq check of a replay;
-- the digest check;
-- the once-a-day alert and the 10-day boundary;
-- the stuck cutoff;
-- the `attempts` bump on a failed send;
-- the `validated -> queued` record;
-- the metric sanitising;
-- the kill-switch dead-letter race;
-- the approval's seq match, `sent_at` once, and the insert-time NULL
-  `sent_at`;
-- the dead letter's event-state match;
-- the owner CHECK.
+- **The consumer:**
+  - the seq guard of `deadLetter`;
+  - the kill-switch wait and its fail-closed default;
+  - each `parseMessage` rule: exact keys, kind, `messageId`, `quarantineKey`;
+  - the rejected-batch and dead-lettered checks;
+  - the last-delivery bound and the retries-exhausted dead letter;
+  - the digest check.
+- **Dispatch and replay:**
+  - the dispatcher's kill-switch stop;
+  - the queued-replay resend;
+  - the `attempts` bump on a failed send;
+  - the `validated -> queued` record;
+  - the stuck bound (retention, not retries).
+- **The expiry alert:**
+  - the 10-day boundary;
+  - the claim's conditional UPDATE, its same-day refusal, and the release;
+  - the metric sanitising.
+- **The migration:**
+  - the approval's seq match, `sent_at` once, and the insert-time NULL
+    `sent_at`;
+  - the owner CHECK and the `approved_at` CHECK;
+  - the dead letter's event-state match;
+  - the approval rule on `dead-lettered -> queued`.
+- **The static check:**
+  - the ban on reaching around names;
+  - the approvals-name rule;
+  - the `DlqMetricsReader` and `readDlqMetrics` rules;
+  - the send rule.
 
-One mutation survived: removing the seq comparison for a dead-lettered
-approval in `dispatchOutbox`. It is equivalent, because `transitionBatch`
-compares the same seq in its UPDATE and moves nothing on a mismatch.
+None survived.
