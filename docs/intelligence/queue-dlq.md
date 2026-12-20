@@ -227,9 +227,11 @@ in `binding-check.ts`:
 - the sweep's guard.
 
 Any other mention fails the check: quoted, bracketed, schema-qualified,
-split across strings, or inside a changed statement. The check also decodes
-every string and template literal in `src/` and refuses the name in the
-decoded text, so escapes such as `\x72eplays` or `\u0072eplays` do not hide it.
+or inside a changed statement. The check also decodes every string and
+template literal in `src/` and refuses the name in the decoded text, so
+escapes such as `\x72eplays` or `\u0072eplays` do not hide it. This is best
+effort: a name assembled at run time from pieces (`'dlq_re' + 'plays'`,
+`['dlq_re', 'plays'].join('')`) is not seen.
 
 **This is an interim guard.** The second review of #674 (finding 1) showed
 that a lexical check can be defeated by code built to defeat it, for example
@@ -293,7 +295,7 @@ The expiry alert:
 
 The plan forbids send calls on `INTEL_DLQ_METRICS`. At run time the binding
 is a queue producer and has `send`, so types and the static check are the
-only protection. Four layers:
+only protection. Five layers:
 
 1. **Type.** `DlqMetricsBinding` is a brand with no methods, like
    `KeysBinding`. tsc refuses `send`, `sendBatch` and even `metrics()` on
@@ -310,18 +312,31 @@ only protection. Four layers:
    anywhere in `src/`: `arguments`, `Reflect`, `globalThis`, `eval`,
    `Function`, `Proxy` and `structuredClone`; the reflection functions
    `Object.values`, `Object.entries`, `Object.assign`, `Object.fromEntries`,
-   `Object.getOwnPropertyDescriptor` and `Object.getOwnPropertyDescriptors`;
+   `Object.getOwnPropertyDescriptor`, `Object.getOwnPropertyDescriptors`,
+   `Object.defineProperty` and `Object.defineProperties`;
    and the module name `cloudflare:workers`, which exposes `env` without a
    parameter. It also refuses the `any` type and escaped identifiers (#599).
    The default export of `index.ts` is pinned: exactly `scheduled`, `queue`
    and `fetch`, each with its reviewed parameter list, so a handler cannot
-   take the bindings under another name.
+   take the bindings under another name. The functions the bindings are
+   passed to (`registryFor`, `depsFor`, `alertOwner`, `runDaily`,
+   `runQueue`) may be declared only as functions of `index.ts` whose
+   parameter is written `env: Env`: never as a variable, parameter or
+   import, and never in another file. So the `env` rules apply one call down as well (third
+   review, R3-BIND-1).
 4. **Where any send appears.** `send` and `sendBatch` may appear only in
    their four listed places:
    - the `sendBatch` in `dispatchOutbox` and its `QueueProducer` declaration;
    - the owner alert's `send` and its declaration.
 
    Anything else matching `send` in any `src/` file fails, strings included.
+5. **No other entrypoint.** workerd also serves the main module's named
+   exports, so a plain object with a `fetch` method would receive the
+   bindings under any name. `index.ts` exports only types, functions and
+   constants that are plain literals: no object, class, export list or
+   re-export. An exported function is only ever called, never aliased or
+   given a property, and no other file imports `index.ts` (third review,
+   R3-RT-1).
 
 `INTEL_QUEUE` is likewise named only in its `Env` field and the two
 `dispatchOutbox(env.INTEL_DB, env.INTEL_QUEUE, {` calls.
@@ -341,6 +356,12 @@ tests run the check on the real sources and on these bypasses:
 - a renamed handler parameter walked with `Object.values` (from the second
   review), `Object.entries`, `structuredClone`, `cloudflare:workers`, and a
   changed default export;
+- from the third review: a listed caller taking the bindings as
+  `b: Parameters<typeof runDaily>[1]` or `b: object`, or redeclared,
+  shadowed or declared in another file; a named `side = { fetch }` export, a
+  class, an export list, a re-export, a property set on an exported
+  function, and an import of `index.ts`; one plain probe per banned
+  `Object` member;
 - approval writes, quoted, bracketed, schema-qualified, split, escaped or
   in a template.
 
@@ -416,7 +437,7 @@ npm run test:intelligence-worker
 npx tsc -p tsconfig.intelligence-worker.json
 ```
 
-Mutation checks removed or weakened 39 guards one at a time, and at least
+Mutation checks removed or weakened 56 guards one at a time, and at least
 one test failed each time:
 
 - **The consumer:**
@@ -439,13 +460,19 @@ one test failed each time:
 - **The migration:**
   - the approval's seq match, `sent_at` once, and the insert-time NULL
     `sent_at`;
-  - the owner CHECK and the `approved_at` CHECK;
+  - the owner CHECK and each clause of the `approved_at` CHECK (pattern,
+    length and digit-only fraction, calendar round trip);
   - the dead letter's event-state match;
   - the approval rule on `dead-lettered -> queued`.
 - **The static check:**
   - the ban on reaching around names, the `Object` reflection ban and the
     `cloudflare:workers` ban;
   - the default-export pin;
+  - the declarations of the listed callers (name, file, `env: Env`, each
+    kind of declaration);
+  - the export rules: export lists, the literal-constant rule, call-only use
+    of exported functions, no import of `index.ts`;
+  - each banned `Object` member on its own;
   - the decoded-literal scan;
   - the stuck sweep's seq guard;
   - the approvals-name rule;

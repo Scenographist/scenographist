@@ -6,9 +6,12 @@
 // (tsc refuses any direct use of the raw binding); readOnlyD1 and review are
 // the others.
 //
-// Name-based by nature, it does not see the bindings reached under another
-// name (a renamed fetch parameter, `arguments`, the cloudflare:workers env),
-// or a local function shadowing readOnlyD1 or the three listed callers.
+// The bindings enter src/ only through the pinned default export of index.ts
+// (entryFindings), reach only the listed callers, declared only in
+// index.ts with its parameter written `env: Env` (callerFindings), and
+// index.ts exports nothing workerd could serve as another entrypoint
+// (exportFindings). Name-based by nature, it does not see a local function
+// shadowing readOnlyD1.
 
 import ts from 'typescript';
 
@@ -40,7 +43,7 @@ const ENV_CALLERS = /(?:^|[^\w$.])(?:(?:registryFor|depsFor|alertOwner)\(|runDai
  */
 const REACH_AROUND = new Set(['arguments', 'Reflect', 'globalThis', 'eval', 'Function', 'Proxy', 'structuredClone']);
 /** Object's reflection over values: a whole bindings object could be walked through these (#674 review). */
-const OBJECT_REFLECTION = new Set(['values', 'entries', 'assign', 'getOwnPropertyDescriptor', 'getOwnPropertyDescriptors', 'fromEntries']);
+const OBJECT_REFLECTION = new Set(['values', 'entries', 'assign', 'getOwnPropertyDescriptor', 'getOwnPropertyDescriptors', 'fromEntries', 'defineProperty', 'defineProperties']);
 
 function syntaxFindings(name: string, text: string): string[] {
   const file = ts.createSourceFile('check.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
@@ -95,8 +98,76 @@ export function bindingFindings(name: string, text: string): string[] {
   }
   if (/INTEL_KEYS|KEYS['"`]|['"`]INTEL_/.test(rest)) findings.push(`${name}: names INTEL_KEYS (or part of it) outside readOnlyD1`);
   if (rest.includes('INTEL_OBJECTS')) findings.push(`${name}: uses INTEL_OBJECTS`);
-  findings.push(...queueFindings(name, src));
+  findings.push(...queueFindings(name, src), ...callerFindings(name, src), ...exportFindings(name, src));
   return findings;
+}
+
+/**
+ * The functions `env` may be passed to, and the position of their env parameter. Every declaration
+ * of these names is a function in index.ts whose parameter there is written `env: Env`, so the env
+ * rules above apply inside it. Without this a caller could take the bindings under
+ * another name (`runQueue(batch, b: Parameters<typeof runDaily>[1])`) and walk them (third review
+ * of #674, R3-BIND-1).
+ */
+export const ENV_PARAMS: Record<string, number> = { registryFor: 0, depsFor: 0, alertOwner: 0, runDaily: 1, runQueue: 1 };
+
+function callerFindings(name: string, src: string): string[] {
+  const file = ts.createSourceFile('check.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const out: string[] = [];
+  const visit = (node: ts.Node): void => {
+    // Declarations that bind the name in scope (a property or method name binds nothing: `x.f(env` is refused by the env rules).
+    const parent = node.parent as (ts.Node & { name?: ts.Node }) | undefined;
+    const binds = !!parent && (ts.isFunctionDeclaration(parent) || ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent) || ts.isClassDeclaration(parent) || ts.isImportSpecifier(parent) || ts.isImportClause(parent) || ts.isNamespaceImport(parent) || ts.isImportEqualsDeclaration(parent) || ts.isEnumDeclaration(parent) || ts.isModuleDeclaration(parent));
+    if (ts.isIdentifier(node) && Object.hasOwn(ENV_PARAMS, node.text) && binds && parent!.name === node) {
+      // Only a function has parameters, so any other declaration of the name fails here.
+      const pinned = name === 'index.ts' && (parent as ts.SignatureDeclarationBase).parameters?.[ENV_PARAMS[node.text]]?.getText(file) === 'env: Env';
+      if (!pinned) out.push(`${name}: ${node.text} may only be declared in index.ts, as a function taking \`env: Env\``);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return out;
+}
+
+/**
+ * workerd serves the main module's named exports too: a plain object with a fetch method would be
+ * an entrypoint that receives the bindings under any name (third review of #674, R3-RT-1). So
+ * index.ts exports only types, functions, and constants that are plain literals; no class, no
+ * object, no re-export, and an exported function is only ever called.
+ */
+function exportFindings(name: string, src: string): string[] {
+  const file = ts.createSourceFile('check.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const out: string[] = [];
+  const exported = new Set<string>();
+  const literal = (e: ts.Expression | undefined) => !!e && (ts.isStringLiteral(e) || ts.isNumericLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e));
+  for (const st of file.statements) {
+    const mods = ts.canHaveModifiers(st) ? (ts.getModifiers(st) ?? []) : [];
+    if (ts.isExportDeclaration(st)) {
+      if (!st.isTypeOnly) out.push(`${name}: export lists and re-exports are not allowed`);
+      continue;
+    }
+    if (ts.isExportAssignment(st) || !mods.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) || mods.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword)) continue;
+    if (ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st)) continue;
+    if (ts.isFunctionDeclaration(st) && st.name && st.body) {
+      exported.add(st.name.text);
+      continue;
+    }
+    if (ts.isVariableStatement(st) && st.declarationList.flags & ts.NodeFlags.Const && st.declarationList.declarations.every((d) => ts.isIdentifier(d.name) && literal(d.initializer))) continue;
+    if (name === 'index.ts') out.push(`${name}: exports only types, functions and literal constants: \`${st.getText(file).split('\n')[0]}\``);
+  }
+  // An exported function is only called, never used as a value: no alias and no property set on it
+  // (runDaily.fetch = …), which could make it another handler. No other file imports index.ts.
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && /(?:^|\/)index(?:\.ts)?$/.test(node.moduleSpecifier.text)) out.push(`${name}: imports index.ts`);
+    if (name === 'index.ts' && ts.isIdentifier(node) && (exported.has(node.text) || Object.hasOwn(ENV_PARAMS, node.text))) {
+      const p = node.parent;
+      const ok = (ts.isFunctionDeclaration(p) && p.name === node) || (ts.isCallExpression(p) && p.expression === node) || ts.isTypeQueryNode(p) || (ts.isPropertyAccessExpression(p) && p.name === node) || (ts.isPropertyAssignment(p) && p.name === node) || (ts.isPropertySignature(p) && p.name === node) || (ts.isMethodDeclaration(p) && p.name === node);
+      if (!ok) out.push(`${name}: ${node.text} used other than by a call: \`${p.getText(file).split('\n')[0]}\``);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return out;
 }
 
 /**
@@ -150,10 +221,11 @@ function queueFindings(name: string, src: string): string[] {
   if (counts(/\breadDlqMetrics\b/g) !== expected({ 'queue.ts': 1, 'index.ts': 2 })) out.push(`${name}: readDlqMetrics used outside its listed places`);
   // Owner approvals are written by the owner in the D1 console, never by the Worker. In src/ the
   // approvals table is named only inside the three reviewed statements below (in queue.ts); the name
-  // anywhere else (quoted, bracketed, schema-qualified, split, or in a changed statement) fails.
-  let unnamed = src;
-  for (const sql of name === 'queue.ts' ? Object.values(APPROVAL_SQL) : []) unnamed = unnamed.split(`'${sql.replaceAll("'", "\\'")}'`).join("''");
-  if (/replays/i.test(unnamed) || decodedStrings(src).some((t) => /replays/i.test(t) && !Object.values(APPROVAL_SQL).includes(t))) {
+  // anywhere else (quoted, bracketed, schema-qualified, escaped, or in a changed statement) fails.
+  // Best effort only: a name assembled at run time ('dlq_re' + 'plays') is not seen. The structural
+  // fix keeps approvals out of the Worker's reach and is an owner decision (third review of #674).
+  const reviewed = name === 'queue.ts' ? Object.values(APPROVAL_SQL) : [];
+  if (decodedStrings(src).some((t) => /replays/i.test(t) && !reviewed.includes(t))) {
     out.push(`${name}: names the approvals table (dlq_replays) outside its reviewed statements`);
   }
   out.push(...entryFindings(name, src));

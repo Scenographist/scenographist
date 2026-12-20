@@ -353,7 +353,7 @@ test('owner-approved replay: the approval names the current dead letter, is sent
   assert.throws(() => exec(r.env.INTEL_DB, "INSERT INTO dlq_replays VALUES (?, ?, 2, 'owner', 'x', 'r', 'already')", id, KIND), /current dead letter/);
   assert.equal(count(r.env.INTEL_DB, 'dlq_replays'), 0);
   assert.throws(() => approve(r, id, 2, { at: '15/01/2027 09:00' }), /CHECK/, 'approved_at is an ISO 8601 UTC time');
-  for (const at of ['x', '2026-19-39T29:59:59Z', '2027-01-15T12:00:00 garbage Z', '2027-01-15T12:00:00ZZ', '2027-02-30T00:00:00Z', '2027-01-15T09:00:00.Z', '2027-01-15T09:00:00 Z', '2027-01-15T09:00:00.1234567890123Z']) {
+  for (const at of ['x', '2026-19-39T29:59:59Z', '2027-01-15T12:00:00 garbage Z', '2027-01-15T12:00:00ZZ', '2027-02-30T00:00:00Z', '2027-01-15T09:00:00.Z', '2027-01-15T09:00:00 Z', '2027-01-15T09:00:00.1234567890123Z', '2027-01-15T09:00:00.12 Z', '2027-01-15T09:00:00z']) {
     assert.throws(() => approve(r, id, 2, { at }), /CHECK/, at);
   }
   // Without an approval nothing is replayed, and the step back to queued is refused outright.
@@ -629,11 +629,43 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
     // A renamed handler parameter, and walking the bindings object (second review of #674, finding 2).
     "export default { queue: async (batch: unknown, e: Parameters<typeof runQueue>[1]) => { for (const v of Object.values(e)) await (v as unknown as Record<string, ((b: unknown) => Promise<void>) | undefined>)['se' + 'nd']?.({}); } };",
     'export const o = (x: object) => Object.entries(x);',
+    // One plain probe per Object member, with nothing else to catch it (third review of #674, R3-RT-2).
+    'export function o1(x: object) { return Object.values(x); }',
+    'export function o2(x: object) { return Object.assign({}, x); }',
+    'export function o3(x: object) { return Object.fromEntries([[1, x]]); }',
+    "export function o4(x: object) { return Object.getOwnPropertyDescriptor(x, 'a'); }",
+    "export function o5(x: object) { return Object.defineProperty(x, 'a', {}); }",
+    // A named export workerd would serve as an entrypoint (R3-RT-1), and the other export forms.
+    "export const side = { fetch: async (r: Request, b: object) => { for (const k of Object.keys(b)) await (b as unknown as Record<string, Record<string, (x: unknown) => Promise<void>>>)[k]['se' + 'nd']?.({}); return new Response(''); } };",
+    'export class Side {}',
+    'export { DAILY_CRON as CRON };',
+    "export * from './queue.ts';",
+    "export function side2() { return 1; }\nside2.fetch = async () => new Response('');",
+    "export function side3() { return 1; }\n(runDaily as unknown as Record<string, unknown>)['fetch'] = side3;",
+    // A listed caller declared again, or shadowed, under a name the env rules do not see (R3-BIND-1).
+    'function g() { const runQueue = (a: unknown, b: object) => b; return runQueue(1, {}); }',
+    'function h(depsFor: (b: object) => object) { return depsFor({}); }',
     'export const p = (x: object) => Object.getOwnPropertyDescriptors(x);',
     "import { env as workerEnv } from 'cloudflare:workers';",
     "import 'cloudflare:workers';",
     'export const c = structuredClone({});',
   ]) assert.notDeepEqual(bindingFindings('index.ts', inIndex(code)), [], code);
+  // A listed caller taking the bindings under another name, then walking them (third review of #674, R3-BIND-1).
+  for (const [from, to] of [
+    ['export async function runQueue(batch: MessageBatchLike, env: Env,', 'export async function runQueue(batch: MessageBatchLike, b: Parameters<typeof runDaily>[1],'],
+    ['export function depsFor(env: Env,', 'export function depsFor(b: object,'],
+    ['export async function runDaily(', 'export const runDaily = async ('],
+  ]) {
+    assert.equal(index.split(from).length, 2, from);
+    assert.notDeepEqual(bindingFindings('index.ts', index.replace(from, to)), [], to);
+  }
+  for (const code of [
+    'export function alertOwner(b: object) { return b; }',
+    'export function depsFor(env: Env) { return env.INTEL_DB; }',
+    'function g() { const runQueue = (a: unknown, b: object) => b; return runQueue(1, {}); }',
+    'function h(depsFor: (b: object) => object) { return depsFor({}); }',
+  ]) assert.notDeepEqual(bindingFindings('queue.ts', inQueue(code)), [], code);
+  assert.notDeepEqual(bindingFindings('queue.ts', inQueue("import { schemaFieldNames } from './index.ts';")), []);
   for (const code of [
     'export const m = (b: DlqMetricsBinding) => (b as unknown as QueueProducer).sendBatch([]);',
     'export const n = (q: QueueProducer) => q.sendBatch([]);',
