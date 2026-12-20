@@ -8,7 +8,8 @@ import json
 import math
 import sys
 from pathlib import Path
-
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
 
 def read(root, name, expected_volume, analytic):
@@ -104,6 +105,24 @@ def rig_readback(root):
     finally:
         FreeCAD.closeDocument(doc.Name)
 
+def frozen_take_readback(archive, expected_volume):
+    with TemporaryDirectory() as directory, ZipFile(archive) as package:
+        root = Path(directory)
+        manifest = json.loads(package.read("manifest.json"))
+        assert manifest["schema"] == "scenographist.frozen-cad-step/v1"
+        assert manifest["source"]["authority"] == "owned-take-snapshot"
+        assert len(manifest["instances"]) == 2 and len(manifest["definitions"]) == 1
+        (root / "frozen.step").write_bytes(package.read("assembly.step"))
+        (root / "frozen-recipe.json").write_bytes(package.read("recipe.json"))
+        (root / "frozen-manifest.json").write_bytes(package.read("manifest.json"))
+        result = read(root, "frozen", expected_volume, True)
+        result["file"] = "assembly.step"
+        result["archiveSha256"] = hashlib.sha256(archive.read_bytes()).hexdigest()
+        result["source"] = {k: manifest["source"][k] for k in ("authority", "sceneRevision", "snapshotSha256")}
+        result["instanceFeatureIds"] = [instance["featureIds"] for instance in manifest["instances"]]
+        return result
+
+
 root = Path(sys.argv[1])
 plate = 200 * 100 * 10
 exact = plate - math.pi * 10 ** 2 * 10
@@ -115,5 +134,7 @@ record = {"reader": "FreeCAD Import.insert and Part", "version": list(FreeCAD.Ve
           "physicalVerification": "pending", "cases": results}
 if len(sys.argv) > 2:
     record["rig"] = rig_readback(Path(sys.argv[2]))
+if len(sys.argv) > 3:
+    record["frozenTake"] = frozen_take_readback(Path(sys.argv[3]), exact)
 (root / "freecad-readback.json").write_text(json.dumps(record, indent=2) + "\n")
 print(json.dumps(record, indent=2))

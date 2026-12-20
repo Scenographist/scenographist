@@ -150,5 +150,67 @@
         ]
       }
     ]
+  },
+  "frozenTake": {
+    "file": "assembly.step",
+    "sha256": "933dee1c72e59701463c20a94151c9e8612d1e00036925946b84f3918f438487",
+    "expectedVolumeMm3": 196858.4073464102,
+    "rootLabel": "Drilled pair scene",
+    "childLabels": [
+      "plate",
+      "plate001"
+    ],
+    "occurrences": [
+      {
+        "volumeMm3": 196858.4073464102,
+        "boundsMm": [
+          200.0,
+          10.0,
+          100.0
+        ],
+        "centroidMm": [
+          0.0,
+          4.999999999999999,
+          50.0
+        ],
+        "analyticDiametersMm": [
+          20.0,
+          20.0
+        ]
+      },
+      {
+        "volumeMm3": 196858.4073464102,
+        "boundsMm": [
+          200.0,
+          10.0,
+          100.0
+        ],
+        "centroidMm": [
+          300.0,
+          4.999999999999999,
+          50.0
+        ],
+        "analyticDiametersMm": [
+          20.0,
+          20.0
+        ]
+      }
+    ],
+    "archiveSha256": "9538505e5e4e9791d84460a3a2a5f6723344d6ddb1576f5fce056c296380d128",
+    "source": {
+      "authority": "owned-take-snapshot",
+      "sceneRevision": 3,
+      "snapshotSha256": "c95b417510ae664edeef35ecc8c2601b8ef60517a1c9d2a5c0d3138a072a0743"
+    },
+    "instanceFeatureIds": [
+      [
+        "plate",
+        "bore"
+      ],
+      [
+        "plate",
+        "bore"
+      ]
+    ]
   }
 }
