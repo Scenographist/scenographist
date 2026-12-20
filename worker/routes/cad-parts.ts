@@ -3,7 +3,8 @@ import {Hono} from 'hono';
 import {bodyLimit} from 'hono/body-limit';
 import {z} from 'zod';
 import type {AppEnv} from '../env';
-import {ownedScene} from '../services/scene';
+import {ownedScene,sceneRequest} from '../services/scene';
+import {cadApplySchema} from '../../shared/native-cad/saved';
 import {badRequest} from '../lib/errors';
 import {parseBody} from './projects';
 import {cadPartSchema,constructCadPart,proposeCadPart} from '../../shared/cad-part';
@@ -11,6 +12,7 @@ import {stepFile} from '../services/buildsheet/step';
 import {evaluatePlanarCad,planarCadSchema} from '../../shared/native-cad/planar';
 import {evaluateAnalyticCad,analyticCadSchema} from '../../shared/native-cad/analytic';
 import {nativeCadGlb} from '../services/export/native-cad-glb';
+import {frozenCadStep} from '../services/export/cad-take-step';
 const routes=new Hono<AppEnv>();
 const base='/api/scenes/:id/cad-parts';
 routes.use(`${base}/*`,bodyLimit({maxSize:128*1024,onError:c=>c.json({error:"Parametric specifications can be at most 128 KiB"},413)}));
@@ -48,5 +50,25 @@ routes.post(`${base}/step`,async c=>{
  const result=await construct(c);
  const body=stepFile({name:result.spec.name,primitives:result.solids,timestamp:new Date().toISOString(),description:`Custom restricted parametric part; source=${result.spec.source.kind}; assumed=${result.spec.source.assumed}; dimensional/fabrication review required`,geometryDescription:'Restricted custom parametric solids; unreviewed dimensional source, millimetres, CAD Z up'});
  return c.body(body,200,{'Content-Type':'model/step','Content-Disposition':'attachment; filename="custom-parametric-part.step"','Cache-Control':'private, no-store'});
+});
+routes.post(`${base}/apply`, async c => {
+  const input = await parseBody(await c.req.json().catch(() => null), cadApplySchema);
+  return sceneRequest(c.env, c.get('userId'), c.req.param('id'), '/cad-apply', 'POST', input);
+});
+routes.get(`${base}/:objectId/history`, async c => {
+  const sceneId = c.req.param('id');
+  await ownedScene(c.env.DB, sceneId, c.get('userId'));
+  const rows = await c.env.DB.prepare(
+    'SELECT receipt FROM cad_operations WHERE scene_id = ? AND object_id = ? ORDER BY scene_revision DESC LIMIT 30',
+  ).bind(sceneId, c.req.param('objectId')).all<{receipt: string}>();
+  return c.json(rows.results.map(row => JSON.parse(row.receipt)));
+});
+routes.get('/api/takes/:id/native-cad/step', async c => {
+  const bytes = await frozenCadStep(c.env, c.get('userId'), c.req.param('id'));
+  return c.body(Uint8Array.from(bytes), 200, {
+    'Content-Type': 'application/zip',
+    'Content-Disposition': 'attachment; filename="frozen-native-assembly.zip"',
+    'Cache-Control': 'private, no-store',
+  });
 });
 export default routes;
