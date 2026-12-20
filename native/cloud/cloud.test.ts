@@ -511,3 +511,35 @@ describe('#449 independent fake account sweep', () => {
     assert.ok(provider.calls.some(call => call.teardownId === deadlinePlan.teardown.teardownId && call.op === 'terminate:scheduled-stop'));
   });
 });
+
+describe('#449 existing single-rental guard retry and transfer bounds', () => {
+  const window = { startAt: '2026-12-12T09:30:00.000Z', shutdownAt: '2026-12-12T11:00:00.000Z' };
+  it('retains spend holds across a repeated startup and treats an unchanged job retry as already reserved', () => {
+    const offer = syntheticOffer(), transfer = { inBytes: 0, outBytes: 1_000_000_000 };
+    const bound = estimateBound(offer, window, transfer);
+    assert.equal(bound.state, 'resolved');
+    if (bound.state !== 'resolved') return;
+    const guard = new CostGuard(bound.total, offer, window);
+    assert.equal(guard.start().ok, true);
+    assert.equal(guard.admit({ jobId: 'first', transfer }), true);
+    assert.equal(guard.remaining().micros, 0);
+    assert.equal(guard.start().ok, true);
+    assert.equal(guard.admit({ jobId: 'first', transfer }), true);
+    assert.equal(guard.remaining().micros, 0);
+    assert.deepEqual(guard.admitted, ['first']);
+    assert.equal(guard.admit({ jobId: 'first', transfer: { ...transfer, outBytes: 1 } }), false);
+    assert.equal(guard.admit({ jobId: 'second', transfer }), false);
+    assert.equal(guard.admit({ jobId: 'negative', transfer: { ...transfer, outBytes: -1 } }), false);
+    assert.equal(guard.remaining().micros, 0);
+  });
+
+  it('distinguishes a started synthetic zero-cost fixture from an unstarted guard', () => {
+    const offer = syntheticOffer();
+    Object.assign(offer.tariff, { computeMicrosPerHour: 0, diskMicrosPerGbMonth: 0, ingressMicrosPerGb: 0, egressMicrosPerGb: 0 });
+    const guard = new CostGuard({ currency: 'XTS', micros: 0 }, offer, window);
+    const job = { jobId: 'zero-job', transfer: { inBytes: 0, outBytes: 0 } };
+    assert.equal(guard.admit(job), false);
+    assert.equal(guard.start().ok, true);
+    assert.equal(guard.admit(job), true);
+  });
+});
