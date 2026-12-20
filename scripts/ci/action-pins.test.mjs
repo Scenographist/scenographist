@@ -35,11 +35,12 @@ test('the repository workflows: every reference pinned, every checkout without c
   assert.equal(receiver.length, 5);
   assert.equal(receiver.filter((x) => x.action === 'actions/checkout').length, 2);
   // #478 adds exactly one checkout and one setup-node for device-software.
-  assert.equal(six.length, 59);
+  // #588 adds two pinned upload-artifact steps (intelligence sidecars) (59 + 2).
+  assert.equal(six.length, 61);
   const ciText = workflows.find((w) => w.file.endsWith('/ci.yml')).text;
   const lint = ciText.slice(ciText.indexOf('\n  workflow-lint:\n'), ciText.indexOf('\n  mvr-interop:\n'));
   assert.deepEqual(lint.match(/uses: actions\/setup-(node|python)@/g), ['uses: actions/setup-node@', 'uses: actions/setup-python@']);
-  assert.equal(six.length - 6, 53);
+  assert.equal(six.length - 8, 53);
   assert.equal(six.filter((x) => x.action === 'actions/checkout').length, 22);
   // Nothing was missed by the reader: every `uses:` line is one recognised reference.
   const raw = workflows.reduce((n, w) => n + w.text.split('\n').filter((l) => /^\s*(-\s+)?uses:/.test(l)).length, 0);

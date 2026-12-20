@@ -119,7 +119,10 @@ jobs:
       # Intelligence ingestion API (SCENO-INT-19, #599): emulated D1 (node:sqlite) and R2, no network.
       - run: npm run test:intelligence-worker
       - run: npm run check
-      - run: npm test
+      # `npm test`, spelled out: the same two suites in the same order. Each also
+      # writes a JSON report beside the default reporter, for the intelligence
+      # sidecar below; the extra reporter does not change the exit code (#588).
+      - run: npm run test:worker -- --reporter=default --reporter=json --outputFile.json=test-results/vitest-worker.json && npm run test:client -- --reporter=default --reporter=json --outputFile.json=test-results/vitest-client.json
       - run: node --import tsx --test scripts/security-smoke.test.mjs
       # #415 offline cloud pilot: fixture-only (fake provider, fake clock), no GPU or network.
       - run: node --import tsx --test native/cloud/*.test.ts
@@ -151,6 +154,23 @@ jobs:
         with:
           name: khronos-validation
           path: test-results/export-validation/*report.json
+          retention-days: 7
+      # Intelligence sidecar (SCENO-INT-07, #588, docs/intelligence/ci-sidecars.md):
+      # test-events/v1 from the Vitest reports above, a manifest/v1 over them and
+      # its digest in the job summary. Advisory: it cannot change this job's result.
+      - if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        run: node scripts/intelligence/sidecar.mjs vitest --out test-results/intelligence --name intelligence-tests --sha "$(git rev-parse HEAD)" --report worker=test-results/vitest-worker.json --report client=test-results/vitest-client.json
+      - id: artifact-intelligence
+        if: always()
+        run: node scripts/ci/artifact-check.mjs intelligence-tests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.artifact-intelligence.outputs.safe == 'true'
+        with:
+          name: intelligence-tests
+          path: test-results/intelligence/
+          if-no-files-found: ignore
           retention-days: 7
   studio-e2e-shard:
     runs-on: ubuntu-latest
@@ -204,6 +224,23 @@ jobs:
           name: studio-e2e-results-${{ matrix.shard }}
           # Raw JSON can embed base64 images; publish the public summary only.
           path: test-results/public-summary.json
+          retention-days: 7
+      # Intelligence sidecar (SCENO-INT-07, #588): this slot's browser-receipt/v1
+      # from the report and plan above, a manifest/v1 and its digest in the job
+      # summary. Advisory: it cannot change this job's result.
+      - if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        run: node scripts/intelligence/sidecar.mjs e2e --out test-results/intelligence --name intelligence-e2e-${{ matrix.shard }} --sha "$(git rev-parse HEAD)" --results test-results/results.json --plan "$RUNNER_TEMP/shard-plan.json" --shard ${{ matrix.shard }}
+      - id: artifact-intelligence
+        if: always()
+        run: node scripts/ci/artifact-check.mjs intelligence-e2e
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.artifact-intelligence.outputs.safe == 'true'
+        with:
+          name: intelligence-e2e-${{ matrix.shard }}
+          path: test-results/intelligence/
+          if-no-files-found: ignore
           retention-days: 7
 
   # #478: packet tests are software/emulation, not physical-device acceptance.

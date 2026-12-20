@@ -49,6 +49,18 @@ export const ARTIFACTS = {
   'export-fixtures': { path: 'export-fixtures/', require: ['export-fixtures/expected.json'] },
   'receiving-blender': { path: 'receiving-evidence/', require: ['receiving-evidence/manifest.json'] },
   'publication-readback': { path: 'publication/', require: ['publication/*.json'] },
+  // Intelligence sidecars (#588). Nothing is required: the sidecar is advisory,
+  // and a missing record must never fail the job. `only` keeps the set exact.
+  'intelligence-tests': {
+    path: 'test-results/intelligence/',
+    require: [],
+    only: ['test-results/intelligence/manifest.json', 'test-results/intelligence/test-events-*.json'],
+  },
+  'intelligence-e2e': {
+    path: 'test-results/intelligence/',
+    require: [],
+    only: ['test-results/intelligence/manifest.json', 'test-results/intelligence/browser-receipt-*.json'],
+  },
 };
 
 /** Sensitive markers. Only the id is ever printed, never the matched text. */
