@@ -11,7 +11,7 @@ queue.
 
 - Schema: `intelligence-worker/migrations/0003_queue_dlq.sql`
 - Code: `intelligence-worker/src/queue.ts`
-- Wiring: `src/index.ts` (`runQueue`, `runDaily`, and the dispatch after an accepted post in `fetch`)
+- Wiring: `src/index.ts` (`runQueue`, `runDaily`, `runDlqMonitor`, and the dispatch after an accepted post in `fetch`)
 - Tests: `intelligence-worker/test/queue.test.ts`
 - Static check: `intelligence-worker/test/binding-check.ts` (`queueFindings`)
 - Rollback: `intelligence-worker/rollback/0003_queue_dlq.down.sql`
@@ -278,8 +278,9 @@ engagement without paused delivery). Then:
 
 ## Dead-letter queue status
 
-The daily run (cron `23 3 * * *`) reads `INTEL_DLQ_METRICS.metrics()` and
-writes the single `dlq_status` row:
+The dead-letter check (`runDlqMonitor`, its own cron `17 3 * * *`) reads
+`INTEL_DLQ_METRICS.metrics()` and writes the single `dlq_status` row. It
+runs while the kill switch is engaged (see "Dead-letter check" below):
 
 | Column | Meaning |
 |---|---|
@@ -303,7 +304,7 @@ The expiry alert:
 - **Headers.** The raw message carries `Message-ID` (a random UUID at the
   sender's domain) and `Date`. The send_email binding refuses a raw
   message without `Message-ID` (`E_FIELD_MISSING`), so without it every
-  alert failed: the daily run failed each day once the warning was due, and
+  alert failed: the daily check failed each day once the warning was due, and
   the kill-switch alert stayed pending (fourteenth review,
   R14-ALERT-MSGID-1). `test/workerd.test.ts` sends the kill-switch alert
   through Miniflare's own send_email binding, and a control without the
@@ -355,7 +356,7 @@ only protection. Five layers:
    and `fetch`, each with its reviewed parameter list, so a handler cannot
    take the bindings under another name. The functions the bindings are
    passed to (`registryFor`, `depsFor`, `alertOwner`, `runDaily`,
-   `runQueue`) may be declared only as functions of `index.ts` whose
+   `runDlqMonitor`, `runQueue`) may be declared only as functions of `index.ts` whose
    parameter is written `env: Env`: never as a variable, parameter or
    import, and never in another file. So the `env` rules apply one call down as well (third
    review, R3-BIND-1). The calls allowed to pass `env` are derived from the
@@ -511,26 +512,38 @@ tests run the check on the real sources and on these bypasses:
 
 ## Daily run
 
-`runDaily`, cron `23 3 * * *`:
+`runDaily` is the scheduled entry. It hands cron `17 3 * * *` to
+`runDlqMonitor` before reading the kill switch. For cron `23 3 * * *`:
 
 1. Reads the kill switch. While it is engaged, the run stops: no dispatch,
-   no sweep, no `metrics()` call. This follows the plan
-   (`stopsWhenKillSwitchEngaged: true`).
+   no sweep. This follows the plan (`stopsWhenKillSwitchEngaged: true`).
 2. Deletes expired nonces and reconciles (#600).
 3. Runs the stuck-batch sweep.
 4. Dispatches the outbox and approved replays.
-5. Writes `dlq_status` and sends the expiry alert if one is due.
 
 A failed step is logged as `daily-step-failed` and does not stop the later
 steps. The run then throws, so the platform records a failure.
 
+## Dead-letter check
+
+`runDlqMonitor`, cron `17 3 * * *` (#676 split it from the daily run):
+
+- **It does not read the kill switch.** The owner exempted it on #598
+  (plan `killSwitch.exemptCrons`, `stopsWhenKillSwitchEngaged: false`),
+  because messages already in the dead-letter queue keep ageing towards the
+  14-day retention whatever the switch says.
+- **It does only what the exemption allows:** `metrics()`
+  (`dlq-metrics-read`), the `dlq_status` row (`dlq-status-write`, which also
+  counts the dead-lettered batches in D1), and the expiry alert
+  (`owner-alert-dlq-near-expiry`). No dispatch, no sweep, no reconcile.
+- **A failure fails the run**, logged as `daily-step-failed` with step
+  `dlq-status`, so the platform records it and the next day tries again.
+- Tests: `queue.test.ts` runs it with the switch engaged (status written,
+  alert sent, nothing dispatched or transitioned). `workerd.test.ts` runs it
+  in workerd under the lockdown, after a reviewer engages the switch.
+
 ## Limitations
 
-- **The daily check stops while the kill switch is engaged.** So the
-  dead-letter queue is not watched during an engagement. A message that is
-  10 days old at engagement time can expire unreported if the engagement
-  lasts more than four days. Whether the check should keep running is an
-  open owner question. The code follows the plan until it is answered.
 - **A long engagement without paused delivery.** Its messages go to the
   dead-letter queue after about 36 hours, and each batch then needs the
   stuck-batch sweep (after 15 days) and an owner approval. Pausing delivery

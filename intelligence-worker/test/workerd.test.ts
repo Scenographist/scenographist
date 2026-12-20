@@ -126,6 +126,8 @@ interface Run {
   cron: unknown;
   /** The kill-switch post's status and ownerAlert, when opts.alert. */
   killSwitch?: { status: number; ownerAlert: unknown };
+  /** With the kill switch engaged (opts.alert): the exempt dead-letter check's outcome and its dlq_status row count. */
+  dlqCheck?: { cron: unknown; statusRows: number };
 }
 
 async function run(opts: BundleOpts): Promise<Run> {
@@ -184,6 +186,7 @@ async function run(opts: BundleOpts): Promise<Run> {
     const worker = (await mf.getWorker()) as unknown as { scheduled(o: object): Promise<unknown> };
     const cron = await worker.scheduled({ cron: '23 3 * * *', scheduledTime: new Date() });
     let killSwitch: Run['killSwitch'];
+    let dlqCheck: Run['dlqCheck'];
     if (opts.alert) {
       // A reviewer engages the kill switch; the Worker emails the owner through the real send_email binding.
       const k = signIngestionRequest({
@@ -192,9 +195,13 @@ async function run(opts: BundleOpts): Promise<Run> {
       });
       const kr = await mf.dispatchFetch(`https://intel.invalid${k.path}`, { method: 'POST', headers: k.headers, body: k.body });
       killSwitch = { status: kr.status, ownerAlert: ((await kr.json()) as { ownerAlert?: unknown }).ownerAlert };
+      // Engaged now: the exempt dead-letter check still runs (resource plan killSwitch.exemptCrons).
+      const dlqCron = await worker.scheduled({ cron: '17 3 * * *', scheduledTime: new Date() });
+      const statusRows = (await db.prepare('SELECT COUNT(*) AS n FROM dlq_status').first<{ n: number }>())?.n ?? -1;
+      dlqCheck = { cron: dlqCron, statusRows };
     }
     const keyRows = (await keys.prepare('SELECT key_id, status FROM ingestion_public_keys ORDER BY key_id').all<Run['keys'][number]>()).results;
-    return { attempts, ingest: res.status, keys: keyRows, lifecycle, logs, cron, killSwitch };
+    return { attempts, ingest: res.status, keys: keyRows, lifecycle, logs, cron, killSwitch, dlqCheck };
   } finally {
     await mf.dispose();
     process.stdout.write = write;
@@ -221,6 +228,8 @@ test('workerd: under the lockdown every built-in hook is refused, no key is writ
   // The owner alert goes through workerd's own send_email binding (review 14, R14-ALERT-MSGID-1).
   assert.deepEqual(r.killSwitch, { status: 202, ownerAlert: 'sent' });
   assert.deepEqual(r.logs.filter((l) => l.includes('owner-alert-failed')), []);
+  // With the switch engaged, the exempt dead-letter check reads metrics() and writes dlq_status.
+  assert.deepEqual(r.dlqCheck, { cron: { outcome: 'ok', noRetry: false }, statusRows: 1 });
 });
 
 test('workerd control: send_email refuses the owner alert without a Message-ID, so it stays pending', { timeout: 120_000 }, async () => {
