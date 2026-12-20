@@ -226,12 +226,12 @@ export class FixtureResearchGate {
   withdraw(rightsId: string) {
     if (!this.rights.has(rightsId)) throw new ResearchRefused("rights-incomplete");
     this.withdrawn.add(rightsId);
-    const affectedLeases = [];
-    for (const [id, lease] of this.leases) {
-      if (lease.disabled || lease.end <= this.clock() || !lease.requiredRights.has(rightsId)) continue;
+    const affectedLeases: string[] = [];
+    this.leases.forEach((lease, id) => {
+      if (lease.disabled || lease.end <= this.clock() || !lease.requiredRights.has(rightsId)) return;
       lease.disabled = true;
       affectedLeases.push(id);
-    }
+    });
     return { rightsId, affectedLeases: affectedLeases.sort() };
   }
 }
