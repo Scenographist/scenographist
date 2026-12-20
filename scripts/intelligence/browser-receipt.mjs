@@ -33,14 +33,16 @@
 // GITHUB_JOB (null when not all valid). Exit: 0 receipt written and verified,
 // or set verified; 1 written but not verified, or set not verified; 2 nothing
 // usable (arguments, identity, unreadable input).
-import { readFile, mkdir, writeFile } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { publicDiagnostics, checkReport, loadApprovedSkips } from '../e2e-diagnostics.mjs';
+import { approvedSkipsFromJson, publicDiagnostics, checkReport } from '../e2e-diagnostics.mjs';
 import { TEST_ID, SHARD_JOB, assignmentDigest, shardMatrix } from '../ci/shards.mjs';
 import { reconcile } from '../ci/e2e-reconcile.mjs';
 import { validate } from './schemas.mjs';
+import { parseJson } from './bounded-input.mjs';
+import { readEvidenceText } from './manifest.mjs';
+import { assertNoSecrets } from './redact.mjs';
 
 export const SCHEMA = 'sceno.intelligence.browser-receipt/v1';
 const SHA = /^[0-9a-f]{40}$/;
@@ -91,7 +93,7 @@ export function browserReceipt(report, { plan, slot, approved, repository, teste
   if (!SHA.test(testedSha ?? '')) throw new Error('tested commit must be 40 lowercase hex characters');
   if (!REPOSITORY.test(repository ?? '')) throw new Error('repository must be owner/name');
   if (run !== null && !validRun(run)) throw new Error('run must be null or { id, attempt, job }');
-  if (!Array.isArray(approved)) throw new Error('approved skips are required (loadApprovedSkips())');
+  if (!Array.isArray(approved)) throw new Error('approved skips are required');
   const shard = validPlan(plan, slot) ? { slot, total: plan.total, planDigest: plan.digest } : null;
 
   if (!report) {
@@ -233,13 +235,13 @@ export function totalFromWorkflow(text) {
 
 // ---- CLI ----
 
-const readJson = async (path) => {
+async function readClosedJson(path) {
   try {
-    return JSON.parse(await readFile(path, 'utf8'));
+    return parseJson(await readEvidenceText(path, 1024 ** 2));
   } catch {
     return null;
   }
-};
+}
 
 async function main(argv, env) {
   const [command, ...rest] = argv;
@@ -257,19 +259,32 @@ async function main(argv, env) {
     if (positional.length !== 2 || Object.keys(flags).some((k) => !known.includes(k)) || !flags.plan || !flags.shard || !flags.sha)
       throw new Error('Usage: browser-receipt.mjs receipt <results.json> <out.json> --plan <plan.json> --shard <slot> --sha <commit> [--repository owner/name] [--approved <skips.json>]');
     const [input, output] = positional;
-    const report = await readJson(input);
+    const approvedPath = flags.approved ?? fileURLToPath(new URL('../e2e-approved-skips.json', import.meta.url));
+    const approved = approvedSkipsFromJson(await readClosedJson(approvedPath));
+    let report = null;
+    let unavailable = 'missing-or-invalid-report';
+    try {
+      report = JSON.parse(await readEvidenceText(input));
+    } catch (error) {
+      if (error?.code === 'too-large') unavailable = 'report-too-large';
+    }
     const usable = report && Array.isArray(report.suites) && report.stats ? report : null;
     const receipt = browserReceipt(usable, {
-      plan: await readJson(flags.plan),
+      plan: await readClosedJson(flags.plan),
       slot: /^\d{1,2}$/.test(flags.shard) ? Number(flags.shard) : NaN,
-      approved: await loadApprovedSkips(...(flags.approved ? [resolve(flags.approved)] : [])),
+      approved,
       repository,
       testedSha: flags.sha,
       run: runFromEnv(env),
-      reason: report ? 'invalid-report' : 'missing-or-invalid-report',
+      reason: report ? 'invalid-report' : unavailable,
     });
     const invalid = validateReceipt(receipt);
     if (invalid.length) throw new Error(`refusing to write an invalid receipt: ${invalid.join('; ')}`);
+    try {
+      assertNoSecrets(receipt);
+    } catch {
+      throw new Error('refusing to write a receipt containing sensitive text');
+    }
     await mkdir(dirname(output), { recursive: true });
     await writeFile(output, JSON.stringify(receipt, null, 2) + '\n');
     console.log(`browser-receipt: slot ${receipt.shard?.slot ?? '?'} of ${receipt.shard?.total ?? '?'}, outcome ${receipt.outcome}, ${receipt.check.ok ? 'verified' : `${receipt.check.problems.length} problem(s)`}`);
@@ -280,9 +295,11 @@ async function main(argv, env) {
     if (!positional.length || Object.keys(flags).some((k) => !known.includes(k)) || !flags.sha || !flags.run || !flags.attempt)
       throw new Error('Usage: browser-receipt.mjs verify <receipt.json>... --sha <commit> --run <id> --attempt <n> [--repository owner/name] [--workflow <ci.yml>]');
     const workflow = flags.workflow ?? fileURLToPath(new URL('../../.github/workflows/ci.yml', import.meta.url));
-    const total = totalFromWorkflow(readFileSync(workflow, 'utf8'));
+    const total = totalFromWorkflow(await readEvidenceText(workflow, 1024 ** 2).catch(() => ''));
     if (total === null) throw new Error('the shard matrix could not be read from the workflow');
-    const receipts = await Promise.all(positional.map(readJson));
+    if (positional.length > 64) throw new Error('at most 64 receipts can be verified');
+    const receipts = [];
+    for (const path of positional) receipts.push(await readClosedJson(path));
     const result = verifyReceipts(receipts, { total, repository, testedSha: flags.sha, runId: flags.run, attempt: /^\d{1,6}$/.test(flags.attempt) ? Number(flags.attempt) : NaN });
     for (const p of result.problems) console.error(`browser-receipt: ${p.code}: ${p.message}`);
     console.log(`browser-receipt: ${result.ok ? 'verified' : 'not verified'}; ${receipts.length} receipt(s), ${total} slot(s), ${result.cases} case(s)`);

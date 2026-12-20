@@ -620,7 +620,6 @@ test('static: every module the Worker bundles from outside src/ is scanned (R12-
     'docs/intelligence/authority-matrix.json',
     'scripts/intelligence/bounded-input.mjs',
     'scripts/intelligence/json-schema.mjs',
-    'scripts/intelligence/manifest.mjs',
     'scripts/intelligence/redact.mjs',
     'scripts/intelligence/schemas.mjs',
   ]);
