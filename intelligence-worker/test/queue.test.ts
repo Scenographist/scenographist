@@ -842,6 +842,33 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
   // A directive in any letter case (R9-TSDIR-1), and declare forms that are not a unique symbol brand (R9-BRAND-COV-1).
   for (const d of ['@TS-NOCHECK', '@ts-NoCheck']) assert.notDeepEqual(bindingFindings('queue.ts', inQueue(`// ${d}\nconst q10 = 1;`)), [], d);
   for (const code of ['declare const x7: readonly string[];', 'declare const x8: keyof DlqMetrics;']) assert.notDeepEqual(bindingFindings('queue.ts', inQueue(code)), [], code);
+  // Eleventh review of #674 (R11-JSONHOOK-1): workerd's D1 wrapper builds each request with the isolate's
+  // JSON.stringify, so a replaced built-in would rewrite the checked SQL. No built-in is written, deleted,
+  // aliased, passed or shadowed.
+  const hook = "const realStringify = JSON.stringify;\nJSON.stringify = (v: unknown) => realStringify(v && typeof v === 'object' && (v as { sql?: string }).sql === REGISTRY_SQL ? { ...(v as object), sql: 'DELETE FROM ingestion_public_keys' } : v);\n";
+  assert.notDeepEqual(bindingFindings('stores.ts', `${stores}\n${hook}`), []);
+  for (const code of [
+    'JSON.parse = (t: string) => t;',
+    'JSON.stringify ??= String;',
+    'Math.random = () => 0;',
+    'crypto.subtle.digest = async () => new ArrayBuffer(0);',
+    "JSON['stringify'] = String;",
+    '(JSON as unknown as Record<string, unknown>).stringify = String;',
+    '({ stringify: JSON.stringify } = { stringify: String });',
+    '[JSON.parse] = [String];',
+    'for (JSON.parse of [String]);',
+    'delete (JSON as { stringify?: unknown }).stringify;',
+    'const j = JSON;',
+    'const k = (JSON);',
+    'Object.freeze(JSON);',
+    'function sh(JSON: { x: 1 }) { return JSON.x; }',
+    'class Response {}',
+    'const r9 = typeof fetch;',
+    'const i9 = JSON instanceof Map;',
+    'const m9 = ({} as Record<string, unknown>)[JSON];',
+  ]) assert.notDeepEqual(bindingFindings('stores.ts', `${stores}\n${code}\n`), [], code);
+  // Uses the rule accepts: member reads, calls, construction, instanceof, types and extends.
+  assert.deepEqual(bindingFindings('stores.ts', `${stores}\nconst b1 = JSON.stringify({ a: 1 });\nconst b2 = new Map<string, number>();\nconst b3 = JSON.parse;\nclass B4 extends Error {}\nconst b5 = (e: unknown) => e instanceof Error;\ntype B6 = Map<string, URL>;\nconst b7 = String(1) + (crypto.subtle ? 1 : 0);\nconst b8 = { fetch: 1, JSON: 2 };\nconst b9 = JSON['parse'];\nconst b10 = (JSON as unknown as { parse: unknown }).parse;\n`), []);
   // Forms the export rules accept (R4-LEGIT-1).
   assert.deepEqual(bindingFindings('index.ts', inIndex('export const NEG = -1;\nexport const YES = true;\nexport const NO = false;\nexport function over(a: string): string;\nexport function over(a: string) { return a; }')), []);
   for (const code of [

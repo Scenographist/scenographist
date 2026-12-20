@@ -354,7 +354,17 @@ only protection. Five layers:
    interface is declared once, with exactly the reviewed members, so a new
    member is a new binding to review (ninth review, R9-ENVTHIS-1). A listed
    caller may not take a `this` parameter, which is erased at run time and
-   would shift the pinned position (tenth review, R10-THISPARAM-1). The functions that receive a binding, `readOnlyD1`
+   would shift the pinned position (tenth review, R10-THISPARAM-1).
+   Built-in globals (`JSON`, `Array`, `Promise`, `fetch`, `crypto`,
+   `console` and the rest of the isolate's globals) are only read through a
+   member, called, constructed, or named as a type, an `instanceof` target
+   or an `extends` base: never written, deleted, aliased, passed or
+   shadowed. workerd's D1 wrapper runs in the same isolate and builds each
+   request with `JSON.stringify`, so a replaced `JSON.stringify` could
+   rewrite the SQL `readOnlyD1` checked (eleventh review, R11-JSONHOOK-1).
+   This is a backstop: the structural fix is to bind `INTEL_KEYS` only to a
+   separate Worker that runs the one registry query itself, an owner
+   decision. The functions that receive a binding, `readOnlyD1`
    (`stores.ts`), `readDlqMetrics` and `dispatchOutbox` (`queue.ts`), are
    declared only at the top level of their home file and imported only from
    it under their own name, so a local function cannot shadow them (fourth
@@ -447,7 +457,7 @@ steps. The run then throws, so the platform records a failure.
   method the two share through their prototype, and so reach the
   dead-letter binding without naming it (fifth review, R5-PROTO-1, not
   checked in workerd). The prototype bans above are a backstop, not a
-  proof: ten review rounds each found a nearby gap. The structural fix is to give the Worker no send-capable binding
+  proof: eleven review rounds each found a nearby gap. The structural fix is to give the Worker no send-capable binding
   on the dead-letter queue, and read its backlog another way (the queue
   metrics API, or a separate metrics-only Worker). That changes the plan's
   "no API token, no new secret", so it is an owner decision.
@@ -493,7 +503,7 @@ npm run test:intelligence-worker
 npx tsc -p tsconfig.intelligence-worker.json
 ```
 
-Mutation checks removed or weakened 140 guards one at a time, and at least
+Mutation checks removed or weakened 159 guards one at a time, and at least
 one test failed each time:
 
 - **The consumer:**
@@ -537,7 +547,8 @@ one test failed each time:
     shadowing and the `dispatchOutbox` count, the call-only rule for listed
     names, the `declare`, `@ts-` directive and global-object bans, the
     read-only `env.NAME` rule and the `Env` interface pin, the `this`
-    parameter ban, and the read-only statement wrapper of `readOnlyD1`;
+    parameter ban, the read-only statement wrapper of `readOnlyD1`, and the
+    built-in global rule;
   - the decoded-literal scan;
   - the stuck sweep's seq guard;
   - the approvals-name rule;

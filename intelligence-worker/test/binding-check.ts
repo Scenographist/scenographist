@@ -65,6 +65,24 @@ const REFLECTIVE = new Set([
 ]);
 const OBJECT_ALLOWED = new Set(['keys', 'hasOwn', 'freeze']);
 /**
+ * Built-in globals of the Worker's isolate. workerd's own binding wrappers run in that isolate and
+ * use them (the D1 wrapper builds each request with JSON.stringify), so replacing one would let
+ * src/ rewrite a binding's traffic after every check (eleventh review of #674, R11-JSONHOOK-1).
+ * Each may only be read through a member (`JSON.parse`), called, constructed, or named as a type,
+ * an instanceof target or an extends base: never written, deleted, aliased, passed or shadowed.
+ */
+const BUILTINS = new Set([
+  'JSON', 'Array', 'Object', 'Promise', 'Response', 'Request', 'Headers', 'fetch', 'URL', 'URLSearchParams', 'TextEncoder', 'TextDecoder',
+  'Symbol', 'Map', 'Set', 'WeakMap', 'WeakSet', 'WeakRef', 'FinalizationRegistry', 'Error', 'TypeError', 'RangeError', 'SyntaxError',
+  'ReferenceError', 'EvalError', 'URIError', 'AggregateError', 'String', 'Number', 'Boolean', 'BigInt', 'Math', 'Date', 'RegExp', 'Intl',
+  'crypto', 'console', 'atob', 'btoa', 'ArrayBuffer', 'SharedArrayBuffer', 'DataView', 'Atomics', 'Uint8Array', 'Int8Array',
+  'Uint8ClampedArray', 'Uint16Array', 'Int16Array', 'Uint32Array', 'Int32Array', 'Float32Array', 'Float64Array', 'BigInt64Array',
+  'BigUint64Array', 'Iterator', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'WebAssembly',
+  'encodeURIComponent', 'decodeURIComponent', 'encodeURI', 'decodeURI', 'parseInt', 'parseFloat', 'isNaN', 'isFinite', 'caches',
+  'navigator', 'scheduler', 'performance', 'Event', 'EventTarget', 'AbortController', 'AbortSignal', 'Blob', 'File', 'FormData',
+  'ReadableStream', 'WritableStream', 'TransformStream', 'CompressionStream', 'DecompressionStream', 'WebSocket', 'HTMLRewriter',
+]);
+/**
  * Members that reach an object's prototype. The two queue bindings are instances of one runtime
  * class, so code holding INTEL_QUEUE could hook a method the dead-letter binding shares (fifth review
  * of #674, R5-PROTO-1). A backstop only: the structural fix is an owner decision.
@@ -112,6 +130,7 @@ function syntaxFindings(name: string, text: string): string[] {
       }
       if (!ok) out.push(`${name}: this outside a class member`);
     }
+    if (ts.isIdentifier(node) && BUILTINS.has(node.text) && !builtinUseOk(node)) out.push(`${name}: ${node.text} is used other than by a read of its members, a call or a type (R11-JSONHOOK-1)`);
     // Ambient declarations: only a brand (`declare const x: unique symbol;`) and the module typings of
     // shared.d.ts. `declare global` or an ambient function could stand in for a pinned declaration
     // while the real one sits elsewhere (eighth review of #674, R8-AMBIENT-1).
@@ -161,6 +180,28 @@ export function bindingFindings(name: string, text: string): string[] {
  * bindings under another name (`runQueue(batch, b: Parameters<typeof runDaily>[1])`, third review
  * of #674, R3-BIND-1), or a local readDlqMetrics could shadow the reviewed one (R4-SHADOW-1).
  */
+/** Whether this use of a built-in global leaves it as it is (R11-JSONHOOK-1). */
+function builtinUseOk(id: ts.Identifier): boolean {
+  const up = id.parent;
+  // A property or member name, not the global: `x.JSON`, `{ Map: 1 }`, a method named fetch.
+  if ((ts.isPropertyAccessExpression(up) || ts.isPropertyAssignment(up) || ts.isPropertySignature(up) || ts.isPropertyDeclaration(up) || ts.isMethodDeclaration(up) || ts.isMethodSignature(up) || ts.isGetAccessorDeclaration(up) || ts.isSetAccessorDeclaration(up) || ts.isEnumMember(up)) && up.name === id) return true;
+  // Types: `Map<string, number>`, `typeof fetch` in a type, `implements`/`extends` clauses.
+  if (ts.isTypeReferenceNode(up) || ts.isTypeQueryNode(up) || ts.isQualifiedName(up) || ts.isExpressionWithTypeArguments(up)) return true;
+  if ((ts.isCallExpression(up) || ts.isNewExpression(up)) && up.expression === id) return true;
+  if (ts.isBinaryExpression(up) && up.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && up.right === id) return true;
+  // A member read: the whole chain `JSON.stringify` or `crypto.subtle.digest` is neither written nor deleted.
+  // Through parentheses and type assertions too: `(JSON as T).stringify = f` writes JSON all the same.
+  let top: ts.Node = id;
+  let member = false;
+  for (;;) {
+    const p = top.parent;
+    if ((ts.isPropertyAccessExpression(p) || ts.isElementAccessExpression(p)) && p.expression === top) member = true;
+    else if (!(ts.isParenthesizedExpression(p) || ts.isAsExpression(p) || ts.isTypeAssertionExpression(p) || ts.isNonNullExpression(p) || ts.isSatisfiesExpression(p))) break;
+    top = p;
+  }
+  return member && !assignmentTarget(top) && !ts.isDeleteExpression(top.parent);
+}
+
 /** Whether this expression is written to: assigned, compound-assigned, incremented, or a destructuring or for-in/of target. */
 function assignmentTarget(e: ts.Node): boolean {
   for (;;) {
