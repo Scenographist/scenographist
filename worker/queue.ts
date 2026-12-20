@@ -261,12 +261,19 @@ export async function startJob(
   env: Env,
 ): Promise<"started" | "capped" | "skipped"> {
   const row = await env.DB.prepare(
-    "SELECT status,cost_credits FROM generation_jobs WHERE id = ? AND user_id = ?",
+    "SELECT status,cost_credits,kind,provider FROM generation_jobs WHERE id = ? AND user_id = ?",
   )
     .bind(job.jobId, job.userId)
-    .first<{ status: string; cost_credits: number | null }>();
+    .first<{ status: string; cost_credits: number | null; kind: string; provider: string | null }>();
   // A duplicate delivery, or a job removed with its owner: nothing to start.
   if (!row || row.status !== "queued") return "skipped";
+
+  if (!row.provider) throw new ApiError(400, "Stored generation request has no provider");
+  // The durable recovery record can redeliver the stored request. A stale or
+  // incomplete message must not choose a destination for that record.
+  const kind = job.kind ?? "prompt";
+  const provider = job.provider;
+  if (!provider || provider !== row.provider || kind !== row.kind) return "skipped";
 
   const running = await env.DB.prepare(
     "SELECT COUNT(*) AS n FROM generation_jobs WHERE user_id = ? AND status = 'running'",
@@ -275,8 +282,6 @@ export async function startJob(
     .first<{ n: number }>();
   if ((running?.n ?? 0) >= RUNNING_CAP) return "capped";
 
-  const kind = job.kind ?? "prompt",
-    provider: ProviderId = job.provider ?? "meshy";
   const adapter = findAdapter(kind, provider);
   if (!adapter) throw new ApiError(503, `No ${kind} adapter for ${provider}`);
   if (adapterProblem(env, adapter))

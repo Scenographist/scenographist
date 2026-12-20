@@ -34,7 +34,8 @@ const quality = (request: GenerationRequest): Quality | null =>
 /** Validate provider and secret, then the price; nothing is written on failure. */
 export function quoteJob(env: Env, request: GenerationRequest) {
   const kind = request.kind ?? "prompt",
-    provider = request.provider ?? "meshy";
+    provider = request.provider;
+  if (!provider) throw new ApiError(400, "Generation requires an explicit provider");
   if (!isProviderId(provider))
     throw new ApiError(400, `Unknown provider ${provider}`);
   assertProvider(provider, undefined, kind);
