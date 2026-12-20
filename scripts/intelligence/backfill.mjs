@@ -398,7 +398,7 @@ export async function backfill(opts) {
     } else {
       let page = pageOf(total, walk.newest.rank);
       let body = page === 1 ? first : null;
-      // The page just read below this one: its number, first run and run count.
+      // The page just read below this one: its number and first run.
       let after = null;
       for (;;) {
         if (!body) {
@@ -418,22 +418,33 @@ export async function backfill(opts) {
             walk.oldest = { id: walk.oldest.id, rank: Math.min(walk.newest.rank, Math.max(1, walk.oldest.rank - error)) };
           }
         }
-        if (count === -1) {
-          // No anchor here: the whole page is newer. That is contiguous only if
-          // the page below began at the anchor and the list has not changed
-          // since it was read: runs that arrived in between pushed the runs
-          // just newer than the anchor down onto that page. Otherwise read it
-          // again, or this is the end of the list.
-          const joined = after?.page === page + 1 && after.total === body.total && compareIds(after.firstId, walk.newest.id) <= 0;
-          if (!joined && body.runs.length === 100) {
+        if (count === -1 && body.runs.length === 100) {
+          // No anchor here: the whole page is newer. It follows on from the
+          // page below only if that page still begins with the run it began
+          // with when it was read, and the list has not changed since this
+          // page was read: runs that arrived in between pushed the runs just
+          // newer than the anchor down onto it. A count alone cannot tell, as
+          // arrivals and deletions of older runs can cancel out. So read the
+          // page below again; if it has moved, carry on from it.
+          if (after?.page !== page + 1) {
             counted(false);
             after = null;
             page++;
             body = null;
             continue;
           }
-          count = body.runs.length;
+          if (!canRead()) break;
+          const below = await readPage(page + 1);
+          if (below.runs[0]?.id !== after.firstId || below.total !== body.total) {
+            counted(false);
+            after = null;
+            page++;
+            body = below;
+            total = below.total;
+            continue;
+          }
         }
+        if (count === -1) count = body.runs.length;
         counted(count > 0);
         if (count > 0) {
           if (!(await take(body.runs.slice(0, count)))) return finish();
@@ -441,7 +452,7 @@ export async function backfill(opts) {
           save();
         }
         if (page === 1) break;
-        after = { page, firstId: body.runs[0]?.id ?? walk.newest.id, total: body.total };
+        after = { page, firstId: body.runs[0]?.id ?? walk.newest.id };
         page--;
         body = null;
       }

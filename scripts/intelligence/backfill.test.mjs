@@ -594,10 +594,11 @@ test('the ranks of the anchors find the right page without a search', () =>
     api = fakeApi(fresh);
     await backfill({ transport: api.transport, repository: REPO, outDir: store, pages: 1, sleep: recorder().sleep });
     assert.deepEqual([listCalls(api), readCheckpoint(store, REPO).walk.newest], [[1, 3], { id: '2049', rank: 200 }]);
-    // The next one goes straight to the anchor's page, then the page above it.
+    // The next one goes straight to the anchor's page, then the page above it,
+    // and reads the anchor's page again to confirm nothing moved in between.
     api = fakeApi(fresh);
     await backfill({ transport: api.transport, repository: REPO, outDir: store, pages: 1, sleep: recorder().sleep });
-    assert.deepEqual(listCalls(api), [1, 3, 2]);
+    assert.deepEqual(listCalls(api), [1, 3, 2, 3]);
     // A list of exactly one page is complete after one request.
     const one = fakeApi(range(9000, 100));
     const s = await backfill({ transport: one.transport, repository: REPO, outDir: tmp(), sleep: recorder().sleep });
@@ -654,6 +655,47 @@ test('runs arriving between two forward page reads are not skipped (Session 04 r
         added = true;
         runs.push(...range(4000, 7));
       }
+    };
+    await backfill({ transport: fakeApi(runs, { onFetch }).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    await backfill({ transport: fakeApi(runs).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    assert.deepEqual(missing(out, runs), []);
+  }));
+
+test('arrivals offset by deletions of the oldest runs between two forward reads are not skipped (Session 04 repro)', () =>
+  withStore(async (out) => {
+    const runs = range(1000, 150);
+    await backfill({ transport: fakeApi(runs).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    runs.push(...range(2000, 350));
+    let changed = false;
+    const onFetch = (url) => {
+      if (!changed && url.pathname.endsWith('/actions/runs') && url.searchParams.get('page') === '3') {
+        changed = true;
+        // Seven new runs, and the seven oldest deleted: total_count does not change.
+        runs.push(...range(4000, 7));
+        runs.splice(0, 7);
+      }
+    };
+    await backfill({ transport: fakeApi(runs, { onFetch }).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    await backfill({ transport: fakeApi(runs).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    assert.deepEqual(missing(out, runs), []);
+  }));
+
+test('a change undone before the second read is still caught by the run count', () =>
+  withStore(async (out) => {
+    const runs = range(1000, 150);
+    await backfill({ transport: fakeApi(runs).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    runs.push(...range(2000, 350));
+    // Seven runs arrive just before page 3 is read, pushing runs 2050–2056
+    // down onto page 4, already read. They are deleted again just before page
+    // 4 is read a second time, so its first run is back at the top; only the
+    // count tells that page 3 was read while the list was different.
+    const fetched = {};
+    const onFetch = (url) => {
+      if (!url.pathname.endsWith('/actions/runs')) return;
+      const page = url.searchParams.get('page');
+      fetched[page] = (fetched[page] ?? 0) + 1;
+      if (page === '3' && fetched[page] === 1) runs.push(...range(4000, 7));
+      if (page === '4' && fetched[page] === 2) runs.splice(runs.findIndex((r) => r.id === 4000), 7);
     };
     await backfill({ transport: fakeApi(runs, { onFetch }).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
     await backfill({ transport: fakeApi(runs).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
