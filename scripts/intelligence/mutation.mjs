@@ -19,7 +19,8 @@
 //   generated = excluded + tested
 //   tested    = killed + survived + timedOut
 // Exclusions carry a reason: "invalid-syntax" (the mutant does not parse) or
-// "budget" (beyond --max, chosen deterministically by position). Survivors
+// "budget" (beyond --max, chosen deterministically by position), "not-loaded",
+// or "runner-error". Survivors
 // are listed with line, column, operator and replacement. A survivor is a
 // change the tests did not notice; it is not proof of a bug, and a high kill
 // rate is not proof of correctness: claim "test-sensitivity-only".
@@ -27,21 +28,22 @@
 // The baseline (no mutant) must pass first; otherwise nothing is mutated.
 //
 // SCENO-INT-03 (#583) owns the closed schemas; validateMutation() is
-// provisional. Symbol IDs from SCENO-INT-23 (#640) are not used yet.
+// local to this runner; the engineering graph derives symbol links.
 //
 // Usage:
 //   node scripts/intelligence/mutation.mjs <out.json> --sha <40-hex> --target <file.mjs> <test-file>... [--max N] [--root <dir>]
 // Exit: 0 written, no survivors; 1 written with survivors or problems; 2 nothing written.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const SCHEMA = 'sceno.intelligence.mutation/v1';
+export const SCHEMA = 'sceno.intelligence.mutation/v2';
+const LEGACY_SCHEMA = 'sceno.intelligence.mutation/v1';
 export const CLAIM = 'test-sensitivity-only';
-export const TOOL = { name: 'scenographist-mutation', version: '1' };
+export const TOOL = { name: 'scenographist-mutation', version: '2' };
 export const REPLACEMENTS = {
   '===': '!==',
   '!==': '===',
@@ -57,7 +59,7 @@ export const REPLACEMENTS = {
   false: 'true',
 };
 export const OUTCOMES = ['killed', 'survived', 'timeout', 'excluded'];
-export const EXCLUSIONS = ['invalid-syntax', 'budget'];
+export const EXCLUSIONS = ['invalid-syntax', 'budget', 'not-loaded', 'runner-error'];
 const LOADER = fileURLToPath(new URL('./mutation-loader.mjs', import.meta.url));
 
 const SHA1 = /^[0-9a-f]{40}$/;
@@ -217,38 +219,47 @@ export function sites(source) {
 export const mutantId = (file, site) => `m_${sha256(`${file}\0${site.offset}\0${site.original}\0${REPLACEMENTS[site.original]}`).slice(0, 32)}`;
 export const apply = (source, site) => source.slice(0, site.offset) + REPLACEMENTS[site.original] + source.slice(site.offset + site.original.length);
 
-export function parses(source, dir) {
+function syntaxResult(source, dir) {
   const file = join(dir, 'check.mjs');
   writeFileSync(file, source);
-  return spawnSync(process.execPath, ['--check', file], { stdio: 'ignore' }).status === 0;
+  const r = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8', env: {}, timeout: 5_000 });
+  if (r.status === 0) return 'valid';
+  return r.status === 1 && r.stderr.includes('SyntaxError:') ? 'invalid-syntax' : 'runner-error';
 }
 
+export const parses = (source, dir) => syntaxResult(source, dir) === 'valid';
+
 function runTests(root, testFiles, env, timeoutMs) {
-  const r = spawnSync(process.execPath, ['--test', ...testFiles], {
+  const r = spawnSync(process.execPath, ['--test', `--test-reporter=${pathToFileURL(LOADER).href}`, ...testFiles], {
     cwd: root,
-    stdio: 'ignore',
+    encoding: 'utf8',
     timeout: timeoutMs,
-    env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('MUTATION_') && k !== 'NODE_V8_COVERAGE' && k !== 'NODE_TEST_CONTEXT')), ...env },
+    env,
+    maxBuffer: 1024 * 1024,
   });
   if (r.error?.code === 'ETIMEDOUT') return 'timeout';
-  return r.status === 0 ? 'passed' : 'failed';
+  if (r.status === 0 && r.stdout === 'passed') return 'passed';
+  if (r.status === 1 && r.stdout === 'failed') return 'failed';
+  return 'error';
 }
 
 /** Runs every mutant of `target` against `testFiles`; returns the mutation document. */
-export function mutate({ root, target, testFiles, repository, sha, max = Infinity, timeoutMs = 60_000 }) {
+export function mutate({ root, target, testFiles, repository, sha, max = Infinity, timeoutMs = 60_000, environment = process.env, verifySnapshot = () => {} }) {
   if (!REPOSITORY.test(repository ?? '')) throw new Error('repository must be owner/name');
   if (!SHA1.test(sha ?? '')) throw new Error('sha must be 40 lowercase hex characters');
   const rel = (p) => relative(root, resolve(root, p)).split(sep).join('/');
   const file = rel(target);
   if (!FILE.test(file)) throw new Error('target must be a repository .mjs or .js file');
-  const tests = testFiles.map(rel).sort();
+  const tests = [...new Set(testFiles.map(rel))].sort();
   if (!tests.length || !tests.every((t) => FILE.test(t)) || tests.includes(file)) throw new Error('test files must be repository .mjs or .js files other than the target');
   const source = readFileSync(resolve(root, file), 'utf8');
-  const targetUrl = pathToFileURL(resolve(root, file)).href;
+  const targetUrl = pathToFileURL(realpathSync(resolve(root, file))).href;
   const dir = mkdtempSync(join(tmpdir(), 'mutation-'));
-  const nodeOptions = `${process.env.NODE_OPTIONS ?? ''} --import=${pathToFileURL(LOADER).href}`.trim();
+  const env = Object.fromEntries(Object.entries(environment).filter(([k]) => !k.startsWith('MUTATION_') && k !== 'NODE_V8_COVERAGE' && k !== 'NODE_TEST_CONTEXT'));
+  env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ''} --import=${pathToFileURL(LOADER).href}`.trim();
   try {
-    const baseline = runTests(root, tests, { NODE_OPTIONS: nodeOptions }, timeoutMs);
+    const baseline = runTests(root, tests, env, timeoutMs);
+    verifySnapshot();
     const found = sites(source);
     const mutants = [];
     const counts = { generated: found.length, excluded: 0, tested: 0, killed: 0, survived: 0, timedOut: 0 };
@@ -256,13 +267,18 @@ export function mutate({ root, target, testFiles, repository, sha, max = Infinit
       found.forEach((site, index) => {
         const mutant = { id: mutantId(file, site), line: site.line, column: site.column, original: site.original, replacement: REPLACEMENTS[site.original], outcome: 'excluded', exclusion: null };
         const text = apply(source, site);
-        if (index >= max) mutant.exclusion = 'budget';
-        else if (!parses(text, dir)) mutant.exclusion = 'invalid-syntax';
+        const syntax = index >= max ? 'budget' : syntaxResult(text, dir);
+        if (syntax !== 'valid') mutant.exclusion = syntax;
         else {
           const mutantFile = join(dir, 'mutant.mjs');
           writeFileSync(mutantFile, text);
-          const result = runTests(root, tests, { NODE_OPTIONS: nodeOptions, MUTATION_TARGET: targetUrl, MUTATION_SOURCE: mutantFile }, timeoutMs);
-          mutant.outcome = result === 'failed' ? 'killed' : result === 'passed' ? 'survived' : 'timeout';
+          const marker = join(dir, 'loaded');
+          rmSync(marker, { force: true });
+          const result = runTests(root, tests, { ...env, MUTATION_TARGET: targetUrl, MUTATION_SOURCE: mutantFile, MUTATION_MARKER: marker }, timeoutMs);
+          verifySnapshot();
+          if (result === 'error') mutant.exclusion = 'runner-error';
+          else if (!existsSync(marker)) mutant.exclusion = 'not-loaded';
+          else mutant.outcome = result === 'failed' ? 'killed' : result === 'passed' ? 'survived' : 'timeout';
         }
         if (mutant.outcome === 'excluded') counts.excluded++;
         else {
@@ -297,17 +313,18 @@ export function validateMutation(doc) {
   if (!plain(doc)) return ['not-an-object'];
   const p = [];
   if (!keysAre(doc, ['schema', 'claim', 'repository', 'sha', 'tool', 'target', 'tests', 'baseline', 'counts', 'mutants', 'digest'])) p.push('fields');
-  if (doc.schema !== SCHEMA) p.push('schema');
+  const legacy = doc.schema === LEGACY_SCHEMA;
+  if (!legacy && doc.schema !== SCHEMA) p.push('schema');
   if (doc.claim !== CLAIM) p.push('claim');
   if (!REPOSITORY.test(doc.repository ?? '')) p.push('repository');
   if (!SHA1.test(doc.sha ?? '')) p.push('sha');
-  if (!keysAre(doc.tool, ['name', 'version', 'operators']) || doc.tool.name !== TOOL.name || canonical(doc.tool.operators) !== canonical(Object.keys(REPLACEMENTS).sort())) p.push('tool');
+  if (!keysAre(doc.tool, ['name', 'version', 'operators']) || doc.tool.name !== TOOL.name || doc.tool.version !== (legacy ? '1' : TOOL.version) || canonical(doc.tool.operators) !== canonical(Object.keys(REPLACEMENTS).sort())) p.push('tool');
   if (!keysAre(doc.target, ['file', 'sourceDigest']) || !FILE.test(doc.target.file ?? '') || !SHA256.test(doc.target.sourceDigest ?? '')) p.push('target');
   if (!Array.isArray(doc.tests) || !doc.tests.length || !doc.tests.every((t) => FILE.test(t)) || canonical(doc.tests) !== canonical([...new Set(doc.tests)].sort())) p.push('tests');
   const mutants = Array.isArray(doc.mutants) ? doc.mutants : null;
   if (!mutants) p.push('mutants');
   else
-    for (const m of mutants)
+    for (const [index, m] of mutants.entries())
       if (
         !keysAre(m, ['id', 'line', 'column', 'original', 'replacement', 'outcome', 'exclusion']) ||
         !MUTANT.test(m.id ?? '') ||
@@ -318,10 +335,15 @@ export function validateMutation(doc) {
         !Object.hasOwn(REPLACEMENTS, m.original) ||
         REPLACEMENTS[m.original] !== m.replacement ||
         !OUTCOMES.includes(m.outcome) ||
-        (m.outcome === 'excluded') !== EXCLUSIONS.includes(m.exclusion) ||
+        (m.outcome === 'excluded') !== (legacy ? EXCLUSIONS.slice(0, 2) : EXCLUSIONS).includes(m.exclusion) ||
         (m.outcome !== 'excluded' && m.exclusion !== null)
       )
         p.push('mutant');
+      else if (index > 0) {
+        const prior = mutants[index - 1];
+        if (prior && (prior.line > m.line || (prior.line === m.line && prior.column >= m.column))) p.push('mutant-order');
+      }
+  if (mutants && new Set(mutants.map((m) => m?.id)).size !== mutants.length) p.push('mutant-id');
   if (doc.baseline === 'failed') {
     // Nothing is mutated on a failing baseline: no counts, no mutants.
     if (doc.counts !== null || (mutants && mutants.length)) p.push('baseline-failed-with-results');
@@ -370,7 +392,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       const c = doc.counts;
       console.log(`mutation ${doc.target.file}: generated ${c.generated}, excluded ${c.excluded}, tested ${c.tested}: killed ${c.killed}, survived ${c.survived}, timed out ${c.timedOut} (test sensitivity only)`);
       for (const m of doc.mutants.filter((x) => x.outcome === 'survived')) console.log(`  survived ${doc.target.file}:${m.line}:${m.column} ${m.original} -> ${m.replacement}`);
-      process.exitCode = c.survived ? 1 : 0;
+      process.exitCode = c.survived || c.timedOut || doc.mutants.some((m) => ['not-loaded', 'runner-error'].includes(m.exclusion)) ? 1 : 0;
     }
   } catch {
     console.error('Usage: mutation.mjs <out.json> --sha <40-hex> --target <file.mjs> <test-file>... [--max N] [--root <dir>] (nothing written)');

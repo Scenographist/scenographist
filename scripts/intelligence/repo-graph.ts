@@ -18,12 +18,15 @@ import ts from "typescript";
 
 export const CONTRACT = "scenographist.repo-graph/v1";
 export const ROOTS = ["client", "worker", "native", "gpu", "shared", "migrations"] as const;
+export const ENGINEERING_ROOTS = [...ROOTS, "scripts", "intelligence-worker", "tests"] as const;
 /** Files outside the roots whose change makes every result stale. */
 export const GLOBAL_INPUTS = [
   /^package(-lock)?\.json$/,
   /^tsconfig[^/]*\.json$/,
   /^vitest[^/]*\.config\.ts$/,
   /^vite\.config\.ts$/,
+  /^playwright\.config\.ts$/,
+  /^deployment\/intelligence\/.*\.toml$/,
   /^wrangler\.toml$/,
   /^\.github\/workflows\/[^/]+\.ya?ml$/,
 ];
@@ -69,12 +72,12 @@ export class GraphError extends Error {
 
 const SHA = /^[0-9a-f]{40}$/;
 
-function git(repo: string, args: string[], input?: Buffer): Buffer {
-  return execFileSync("git", ["-C", repo, "-c", "core.quotepath=off", ...args], {
+export function git(repo: string, args: string[], input?: Buffer): Buffer {
+  return execFileSync("git", ["-C", repo, "-c", "core.quotepath=off", "-c", "protocol.allow=never", ...args], {
     input,
     maxBuffer: 1 << 30,
     stdio: ["pipe", "pipe", "pipe"],
-    env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" },
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1" },
   });
 }
 
@@ -92,7 +95,7 @@ export function resolvePinned(repo: string, commit: string): string {
 }
 
 interface TreeEntry { mode: string; type: string; sha: string; path: string }
-function lsTree(repo: string, rev: string): TreeEntry[] {
+export function lsTree(repo: string, rev: string): TreeEntry[] {
   const out = git(repo, ["ls-tree", "-r", "-z", "--full-tree", rev]).toString("utf8");
   return out.split("\0").filter(Boolean).map((line) => {
     const tab = line.indexOf("\t");
@@ -102,7 +105,7 @@ function lsTree(repo: string, rev: string): TreeEntry[] {
 }
 
 /** Reads blobs through one `git cat-file --batch`; sizes first so large blobs are never loaded. */
-function readBlobs(repo: string, shas: string[]): Map<string, Buffer> {
+export function readBlobs(repo: string, shas: string[]): Map<string, Buffer> {
   const result = new Map<string, Buffer>();
   const unique = [...new Set(shas)];
   if (!unique.length) return result;
@@ -118,7 +121,7 @@ function readBlobs(repo: string, shas: string[]): Map<string, Buffer> {
   return result;
 }
 
-function blobSizes(repo: string, shas: string[]): Map<string, number> {
+export function blobSizes(repo: string, shas: string[]): Map<string, number> {
   const sizes = new Map<string, number>();
   const unique = [...new Set(shas)];
   if (!unique.length) return sizes;
@@ -145,6 +148,10 @@ const isTest = (path: string) =>
  * the indexed commit, so a lane removed from CI reads as not in CI.
  */
 const TEST_LANES: { match: RegExp; command: (f: string) => string; ciNeedle: string | null }[] = [
+  { match: /^scripts\/intelligence\/[^/]+\.test\.ts$/, command: (f) => `node --import tsx --test ${f}`, ciNeedle: "npm run test:intelligence" },
+  { match: /^scripts\/.+\.(test|suite)\.mjs$/, command: (f) => `node --test ${f}`, ciNeedle: null },
+  { match: /^intelligence-worker\/test\/[^/]+\.test\.ts$/, command: (f) => `node --import tsx --test ${f}`, ciNeedle: "npm run test:intelligence-worker" },
+  { match: /^tests\/e2e\/.*\.spec\.ts$/, command: (f) => `npx playwright test ${f}`, ciNeedle: "npm run test:e2e" },
   { match: /^worker\/.*\.test\.ts$/, command: (f) => `npx vitest run ${f}`, ciNeedle: "npm test" },
   { match: /^client\/.*\.test\.tsx?$/, command: (f) => `npx vitest run --config vitest.client.config.ts ${f}`, ciNeedle: "npm test" },
   { match: /^native\/cloud\/[^/]*\.test\.ts$/, command: (f) => `node --import tsx --test ${f}`, ciNeedle: "native/cloud/*.test.ts" },
@@ -154,9 +161,8 @@ const TEST_LANES: { match: RegExp; command: (f: string) => string; ciNeedle: str
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
-function tsExtract(path: string, text: string, unknowns: Unknown[]) {
-  const kind = path.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, kind);
+export function tsExtract(path: string, text: string, unknowns: Unknown[]) {
+  const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
   const diagnostics = (sf as unknown as { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics ?? [];
   if (diagnostics.length) {
     const first = diagnostics[0];
@@ -166,11 +172,16 @@ function tsExtract(path: string, text: string, unknowns: Unknown[]) {
   const exported = (n: ts.Node) =>
     !!(ts.canHaveModifiers(n) && ts.getModifiers(n)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword));
   const symbols: Omit<SymbolEntry, "file">[] = [];
+  const declarations: { name: string; kind: string; line: number; start: number; end: number }[] = [];
   const specifiers: string[] = [];
   const routes: Omit<RouteEntry, "file">[] = [];
   for (const st of sf.statements) {
-    const add = (name: string | undefined, k: string, node: ts.Node) =>
-      name && symbols.push({ name, kind: k, exported: exported(st), line: line(node) });
+    const add = (name: string | undefined, kind: string, node: ts.Node) => {
+      if (!name) return;
+      const location = { name, kind, line: line(node) };
+      symbols.push({ ...location, exported: exported(st) });
+      declarations.push({ ...location, start: node.getStart(sf), end: node.getEnd() });
+    };
     if (ts.isFunctionDeclaration(st)) add(st.name?.text ?? (exported(st) ? "default" : undefined), "function", st);
     else if (ts.isClassDeclaration(st)) add(st.name?.text ?? (exported(st) ? "default" : undefined), "class", st);
     else if (ts.isInterfaceDeclaration(st)) add(st.name.text, "interface", st);
@@ -187,8 +198,13 @@ function tsExtract(path: string, text: string, unknowns: Unknown[]) {
     else if (ts.isCallExpression(n)) {
       const [first] = n.arguments;
       if (n.expression.kind === ts.SyntaxKind.ImportKeyword && first && ts.isStringLiteralLike(first)) specifiers.push(first.text);
-      else if (
-        path.startsWith("worker/") && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression) &&
+      else if (n.expression.kind === ts.SyntaxKind.ImportKeyword)
+        unknowns.push({ path, reason: "dynamic-import", detail: `line ${line(n)}` });
+      else if (ts.isIdentifier(n.expression) && n.expression.text === "require") {
+        if (first && ts.isStringLiteralLike(first)) specifiers.push(first.text);
+        else unknowns.push({ path, reason: "dynamic-import", detail: `line ${line(n)}` });
+      } else if (
+        (path.startsWith("intelligence-worker/") || path.startsWith("worker/")) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression) &&
         /^(get|post|put|patch|delete|all|route|on)$/.test(n.expression.name.text) && first && ts.isStringLiteralLike(first) && first.text.startsWith("/")
       )
         routes.push({ receiver: n.expression.expression.text, method: n.expression.name.text, path: first.text, line: line(n) });
@@ -196,7 +212,7 @@ function tsExtract(path: string, text: string, unknowns: Unknown[]) {
     ts.forEachChild(n, visit);
   };
   visit(sf);
-  return { symbols, specifiers, routes };
+  return { symbols, declarations, specifiers, routes };
 }
 
 const PY_SCRIPT = String.raw`
@@ -237,7 +253,7 @@ function resolveTs(from: string, specifier: string, all: Set<string>): { path: s
   base = posix.normalize(base);
   if (base.startsWith("../") || base === ".." || posix.isAbsolute(base)) return { unresolved: "import-escapes-repo" };
   const stem = base.replace(/\.(js|jsx|mjs)$/, "");
-  const candidates = [base, `${stem}.ts`, `${stem}.tsx`, `${stem}.mts`, `${stem}.d.ts`, `${base}/index.ts`, `${base}/index.tsx`];
+  const candidates = [base, `${stem}.ts`, `${stem}.tsx`, `${stem}.mts`, `${stem}.d.ts`, `${base}/index.ts`, `${base}/index.tsx`, `${base}.js`, `${base}.mjs`, `${base}.cjs`, `${base}/index.js`];
   const hit = candidates.find((c) => all.has(c));
   return hit ? { path: hit } : { unresolved: "unresolved-import" };
 }
@@ -289,20 +305,23 @@ export function canonical(value: unknown): string {
     return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonical((value as Record<string, unknown>)[k])}`).join(",")}}`;
   return JSON.stringify(value);
 }
-export const digestOf = (graph: Omit<RepoGraph, "digest"> | RepoGraph) => {
-  const { digest: _omit, ...rest } = graph as RepoGraph;
+export const digestOf = (graph: object) => {
+  const { digest: _omit, ...rest } = graph as { digest?: string };
   return createHash("sha256").update(canonical(rest)).digest("hex");
 };
 
-export function buildGraph(repo: string, commit: string, limits = DEFAULT_LIMITS): RepoGraph {
+export function buildGraph(repo: string, commit: string, limits = DEFAULT_LIMITS, scope: readonly string[] = ROOTS): RepoGraph {
   const sha = resolvePinned(repo, commit);
   const tree = git(repo, ["rev-parse", `${sha}^{tree}`]).toString().trim();
   const entries = lsTree(repo, sha);
   const all = new Set(entries.map((e) => e.path));
-  const rootOf = (p: string) => ROOTS.find((r) => p === r || p.startsWith(`${r}/`));
+  if (![ROOTS, ENGINEERING_ROOTS].some((known) => canonical(known) === canonical(scope)))
+    throw new GraphError("scope", "unknown graph root set");
+  const expanded = scope.length > ROOTS.length;
+  const rootOf = (p: string) => scope.find((r) => p === r || p.startsWith(`${r}/`));
   const unknowns: Unknown[] = [];
 
-  const roots = ROOTS.map((name) => {
+  const roots = scope.map((name) => {
     try {
       return { name, tree: git(repo, ["rev-parse", `${sha}:${name}`]).toString().trim() };
     } catch {
@@ -314,6 +333,8 @@ export function buildGraph(repo: string, commit: string, limits = DEFAULT_LIMITS
     .map((e) => ({ path: e.path, blob: e.sha }));
   const workflows = readBlobs(repo, inputs.filter((i) => i.path.startsWith(".github/workflows/")).map((i) => i.blob));
   const ciText = [...workflows.values()].map((b) => b.toString("utf8")).join("\n");
+  const ciCommands = ciText.split(/\r?\n/).filter((line) => /^\s*(?:-\s*)?run:/.test(line)).join("\n");
+  const hasLane = (needle: string) => (expanded ? ciCommands : ciText).includes(needle);
 
   const indexed = entries.filter((e) => rootOf(e.path));
   for (const e of indexed) {
@@ -323,7 +344,8 @@ export function buildGraph(repo: string, commit: string, limits = DEFAULT_LIMITS
   const blobs = indexed.filter((e) => e.type === "blob" && e.mode !== "120000");
   const sizes = blobSizes(repo, blobs.map((e) => e.sha));
   const files: FileEntry[] = blobs.map((e) => ({
-    path: e.path, blob: e.sha, bytes: sizes.get(e.sha) ?? 0, language: languageOf(e.path), test: isTest(e.path),
+    path: e.path, blob: e.sha, bytes: sizes.get(e.sha) ?? 0, language: expanded && /\.(mjs|cjs|jsx?)$/.test(e.path) ? "ts" : languageOf(e.path),
+    test: isTest(e.path) || (expanded && /\.(test|spec|suite)\.(mjs|js)$/.test(e.path)),
   }));
   const parseable = files.filter((f) => f.language !== "other");
   for (const f of parseable)
@@ -398,9 +420,19 @@ export function buildGraph(repo: string, commit: string, limits = DEFAULT_LIMITS
       seen.add(p);
       stack.push(...(out.get(p) ?? []));
     }
-    tests.push({ file: f.path, command: lane.command(f.path), inCi: lane.ciNeedle !== null && ciText.includes(lane.ciNeedle), covers: [...seen].sort(cmp) });
+    tests.push({ file: f.path, command: lane.command(f.path), inCi: lane.ciNeedle !== null && (
+      hasLane(lane.ciNeedle) || (expanded && lane.ciNeedle === "npm test" &&
+        hasLane(f.path.startsWith("client/") ? "npm run test:client" : "npm run test:worker"))
+    ), covers: [...seen].sort(cmp) });
   }
 
+  if (expanded) {
+    const externalPaths = new Set(imports.filter((e) => !e.indexed).map((e) => e.to));
+    for (const e of entries) {
+      if (externalPaths.has(e.path) && e.type === "blob" && !inputs.some((input) => input.path === e.path))
+        inputs.push({ path: e.path, blob: e.sha });
+    }
+  }
   const dedupe = <T>(list: T[]) => [...new Map(list.map((x) => [canonical(x), x])).values()];
   const graph: Omit<RepoGraph, "digest"> = {
     contract: CONTRACT,
@@ -496,10 +528,10 @@ export function validateGraph(value: unknown): { ok: boolean; errors: string[] }
   }
   if (errors.length) return { ok: false, errors };
   const names = g.roots.map((r) => r.name);
-  if (canonical(names) !== canonical([...ROOTS])) errors.push("roots: expected exactly " + ROOTS.join(","));
+  if (![ROOTS, ENGINEERING_ROOTS].some((known) => canonical(known) === canonical(names))) errors.push("roots: expected exactly one of the two supported root sets");
   const filePaths = new Set(g.files.map((f) => f.path));
   if (filePaths.size !== g.files.length) errors.push("files: duplicate path");
-  for (const f of g.files) if (!ROOTS.some((r) => f.path.startsWith(`${r}/`))) errors.push(`files: ${f.path} outside the indexed roots`);
+  for (const f of g.files) if (!names.some((r) => f.path.startsWith(`${r}/`))) errors.push(`files: ${f.path} outside the indexed roots`);
   for (const s of g.symbols) if (!filePaths.has(s.file)) errors.push(`symbols: ${s.file} is not an indexed file`);
   for (const e of g.imports) {
     if (!filePaths.has(e.from)) errors.push(`imports: ${e.from} is not an indexed file`);
@@ -538,6 +570,7 @@ export function invalidate(before: RepoGraph, after: RepoGraph): Invalidation {
     if (!v.ok) throw new GraphError("invalid-graph", `${name}: ${v.errors.slice(0, 3).join("; ")}`);
   }
   const reasons: string[] = [];
+  if (canonical(before.roots.map((r) => r.name)) !== canonical(after.roots.map((r) => r.name))) reasons.push("scope changed");
   if (canonical(before.generator) !== canonical(after.generator)) reasons.push("generator changed");
   if (canonical(before.limits) !== canonical(after.limits)) reasons.push("limits changed");
   const inputsA = new Map(before.inputs.map((i) => [i.path, i.blob]));
@@ -598,7 +631,7 @@ function main(argv: string[]) {
       const before = await read(opt("from") ?? "");
       const commit = opt("commit");
       if (!commit) throw new GraphError("usage", "invalidate --from graph.json --commit <sha> [--repo dir]");
-      await write(invalidate(before, buildGraph(repo, commit, before.limits)));
+      await write(invalidate(before, buildGraph(repo, commit, before.limits, before.roots.map((r: { name: string }) => r.name))));
     } else throw new GraphError("usage", "repo-graph.ts index|validate|invalidate");
   })().catch((e) => {
     process.stderr.write(`${e instanceof Error ? e.message : String(e)}\n`);
