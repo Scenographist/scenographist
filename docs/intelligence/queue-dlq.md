@@ -546,6 +546,13 @@ steps. The run then throws, so the platform records a failure.
   lists are pinned exactly (`ENTRY_PARAMS`): a default-parameter
   initializer would run before the handoff and the kill-switch read, and a
   parameter could shadow a name the handoff uses (B1-DEFAULT-PARAM).
+- **Their bodies are pinned too.** `ENTRY_BODY_SHA256` holds the SHA-256 of
+  each of the three functions, as printed without comments with whitespace
+  collapsed, like `lockdown.ts`. The behaviour tests run at fixed times, so a
+  statement that acts only at the real cron hour (before the kill-switch
+  read, or in the exempt check) would pass them; the digest refuses any
+  change (third review of #679, B1-BODY-PRE-KILLSWITCH). A change to these
+  functions needs a new digest, which a reviewer sees in the diff.
 - Tests:
   - `queue.test.ts` runs it with the switch engaged and released, with a
     stuck queued batch, an undispatched outbox row, an expired nonce and an
@@ -557,7 +564,8 @@ steps. The run then throws, so the platform records a failure.
   - `workerd.test.ts` runs it in workerd under the lockdown, after a
     reviewer engages the switch, with a deferred queued batch, an expired
     nonce and an orphan object waiting. Every table but `dlq_status` and
-    every quarantine object are unchanged, no message reaches the consumer
+    every quarantine object (key, etag, size, upload time, metadata) are
+    unchanged, no message reaches the consumer
     and no email is sent. The released daily run is the control.
 
 ## Limitations

@@ -950,6 +950,17 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
     ['export async function runDaily(controller: {', 'export async function runDaily(controller: { cron: string; scheduledTime: number } = { cron: DLQ_MONITOR_CRON, scheduledTime: 0 }, _c?: {'],
     ['export async function runDlqMonitor(controller: { cron: string; scheduledTime: number }, env: Env,', 'export async function runDlqMonitor(controller: { cron: string; scheduledTime: number }, { ...env }: Env,'],
     ['export async function runQueue(batch: MessageBatchLike, env: Env, opts', 'export async function runQueue(batch: MessageBatchLike, env: Env, extra = void dispatchOutbox, opts'],
+    // A statement that acts only at the real cron hour, before the kill-switch read or in the exempt check,
+    // passes every fixed-time behaviour test: the bodies are pinned by digest (third review of #679, B1-BODY-PRE-KILLSWITCH).
+    [
+      '  if (controller.cron !== DAILY_CRON) return;\n  const now = Math.floor(controller.scheduledTime / 1000);\n',
+      '  if (controller.cron !== DAILY_CRON) return;\n  const now = Math.floor(controller.scheduledTime / 1000);\n  if (Math.floor(now / 3600) % 24 === 3) await sweepStuckQueued(env.INTEL_DB, { now, limit: STUCK_SWEEP_LIMIT });\n',
+    ],
+    [
+      '  const now = Math.floor(controller.scheduledTime / 1000);\n  try {',
+      '  const now = Math.floor(controller.scheduledTime / 1000);\n  if (Math.floor(now / 3600) % 24 === 3) await sweepStuckQueued(env.INTEL_DB, { now, limit: STUCK_SWEEP_LIMIT });\n  try {',
+    ],
+    ['    now: opts.now ?? nowSeconds,', '    now: opts.now ?? (() => nowSeconds() + 1),'],
   ]) assert.notDeepEqual(bindingFindings('index.ts', index.replace(from, to)), [], to);
   assert.notDeepEqual(bindingFindings('index.ts', inIndex('export async function helper(c: { cron: string; scheduledTime: number }, env: Env) { return runDlqMonitor(c, env); }')), []);
   // The readDlqMetrics import, found by name whatever the line layout (R7-COV-1).

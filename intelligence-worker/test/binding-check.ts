@@ -682,6 +682,19 @@ export const ENTRY_PARAMS: Record<string, string> = {
   runQueue: 'batch: MessageBatchLike, env: Env, opts: { log?: (entry: Record<string, unknown>) => void; now?: () => number; } = {}',
 };
 
+/**
+ * The run functions themselves, pinned by SHA-256 of their declaration as printed without comments,
+ * whitespace collapsed, like lockdown.ts. The code before the kill-switch read (and the whole exempt
+ * check) is otherwise covered only by behaviour tests at fixed times, so a statement that acts only
+ * at the real cron hour would pass them (third review of #679, B1-BODY-PRE-KILLSWITCH). Any change to
+ * these three functions fails here until the digest is updated, which a reviewer then sees.
+ */
+export const ENTRY_BODY_SHA256: Record<string, string> = {
+  runDaily: 'be6284a84b1e1db80a2081fb49465933cb1b4c8518e1d67e835e05664b467f60',
+  runDlqMonitor: '2da84e1dbf4272d0958d4e57bb95954c000ec6c61a750dab789e1f9b4d5483a9',
+  runQueue: 'f35cdc1328111dff3eb1d73e3d25240f923a9763c9d626629db64307f8444f94',
+};
+
 function entryCallFindings(name: string, file: ts.SourceFile, entry: ts.ObjectLiteralExpression): string[] {
   const out: string[] = [];
   const flat = (t: string) => t.replace(/\s+/g, ' ');
@@ -714,6 +727,8 @@ function entryCallFindings(name: string, file: ts.SourceFile, entry: ts.ObjectLi
   for (const [fn, params] of Object.entries(ENTRY_PARAMS)) {
     const decls = file.statements.filter((st): st is ts.FunctionDeclaration => ts.isFunctionDeclaration(st) && st.name?.text === fn);
     if (decls.length !== 1 || flat(decls[0].parameters.map((x) => x.getText(file)).join(', ')) !== params) out.push(`${name}: ${fn}'s parameters are not the pinned ones`);
+    const digest = decls.length === 1 ? createHash('sha256').update(flat(decls[0].getText(file))).digest('hex') : '';
+    if (digest !== ENTRY_BODY_SHA256[fn]) out.push(`${name}: ${fn} differs from the reviewed one (update ENTRY_BODY_SHA256 only with a review)`);
   }
   return out;
 }

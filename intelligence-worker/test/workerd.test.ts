@@ -212,8 +212,12 @@ async function run(opts: BundleOpts): Promise<Run> {
       const pending = (await db.prepare("SELECT state FROM batch_lifecycle WHERE kind = 'test-events' AND state IN ('validated', 'queued')").all<{ state: string }>()).results.map((x) => x.state);
       const bucket = await mf.getR2Bucket('INTEL_QUARANTINE');
       const tables = (await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('dlq_status', 'd1_migrations') ORDER BY name").all<{ name: string }>()).results.map((t) => t.name);
-      // Every D1 table but dlq_status, and every quarantine object (key, etag, size) (T1-R2).
-      const objects = async () => JSON.stringify((await bucket.list({ limit: 1000 })).objects.map((o) => [o.key, o.etag, o.size]));
+      // Every D1 table but dlq_status, and every quarantine object: key, etag, size, upload time, metadata (T1-R2,
+      // W1-R2-SNAPSHOT-WEAK: a re-put of the same bytes changes the upload time and may change the metadata).
+      const objects = async () =>
+        JSON.stringify(
+          (await bucket.list({ limit: 1000, include: ['customMetadata', 'httpMetadata'] })).objects.map((o) => [o.key, o.etag, o.size, o.uploaded.getTime(), o.customMetadata ?? null, o.httpMetadata ?? null]),
+        );
       const snapshot = async (): Promise<Record<string, string>> => ({
         ...Object.fromEntries(await Promise.all(tables.map(async (t) => [t, JSON.stringify((await db.prepare(`SELECT * FROM ${t}`).all()).results)]))),
         '#quarantine': await objects(),
