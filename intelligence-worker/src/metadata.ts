@@ -263,8 +263,10 @@ export async function transitionBatch(db: D1Like, p: { batchId: string; kind: st
     .prepare('UPDATE batch_lifecycle SET state = ?5, seq = seq + 1, updated_at = ?6 WHERE batch_id = ?1 AND kind = ?2 AND state = ?3 AND seq = ?4')
     .bind(p.batchId, p.kind, p.from, p.seq, p.to, p.at)
     .run();
+  // D1 counts the rows a statement's triggers write: a step also logs its event (batch_lifecycle_next_event),
+  // so a moved batch reports 2, not 1. No row matched is 0 (checked in workerd, #674 review 13).
   const changes = res?.meta?.changes;
-  if (changes === 1) return true;
+  if (typeof changes === 'number' && changes > 0) return true;
   if (changes === 0) return false;
   throw new Error('metadata store gave no change count');
 }

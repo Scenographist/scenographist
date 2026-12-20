@@ -10,6 +10,8 @@
 // queue consumer, and INTEL_DLQ_METRICS is read for metrics() only (#601,
 // queue.ts). INTEL_OBJECTS belongs to #602 and is not touched.
 
+// First: freezes the isolate's built-ins before any other module runs (lockdown.ts, #674 review 13).
+import './lockdown.ts';
 import matrix from '../../docs/intelligence/authority-matrix.json' with { type: 'json' };
 import { parseJsonl } from '../../scripts/intelligence/bounded-input.mjs';
 import { assertNoSecrets } from '../../scripts/intelligence/redact.mjs';

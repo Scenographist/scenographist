@@ -1,0 +1,208 @@
+// The Worker in real workerd (Miniflare, local: no network, no Cloudflare account, no provider), for
+// what the node:sqlite emulation cannot show (thirteenth review of #674):
+//  - the lockdown (src/lockdown.ts) refuses every built-in hook the review found, and the review's
+//    end-to-end proof (a WeakMap hook that writes INTEL_KEYS through the raw binding) writes nothing;
+//  - without the lockdown, the same proof does write a key (the control);
+//  - under the lockdown a signed ingest, the queue consumer and the daily cron still work, and the
+//    consumer processes the batch on its first delivery (D1 counts trigger writes, R13-D1-CHANGES-1).
+//
+// Harness only, not the deploy: schemas.mjs reads its schemas with node:fs and json-schema.mjs resolves
+// import.meta.url at load, and workerd has neither the repository's files nor a module URL for a bundle.
+// The bundle here serves the schema files from a map and defines import.meta.url. Before a deploy the
+// Worker needs the same (an owner-visible blocker, recorded in docs/intelligence/queue-dlq.md).
+
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { build } from 'esbuild';
+import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+import { encodePublicKey, signIngestionRequest } from '../../scripts/intelligence/authority.mjs';
+
+const repo = new URL('../../', import.meta.url).pathname;
+const read = (path: string) => readFileSync(repo + path, 'utf8');
+
+/**
+ * lockdown 'probe': the probe module runs right after the lockdown, where a shared module would.
+ * lockdown 'index': only index.ts's own first import runs it, as deployed.
+ * lockdown 'none': src/lockdown.ts is replaced by an empty module (the control).
+ * redactHook: the review's proof, prepended to scripts/intelligence/redact.mjs in the real index.ts graph.
+ */
+interface BundleOpts {
+  lockdown: 'probe' | 'index' | 'none';
+  variants: boolean;
+  redactHook?: string;
+}
+
+async function bundle(opts: BundleOpts): Promise<string> {
+  const entry = [
+    opts.lockdown === 'probe' ? "import './src/lockdown.ts';" : '',
+    "import { attempts } from './test/lockdown-probe.ts';",
+    "import worker from './src/index.ts';",
+    'export default {',
+    '  ...worker,',
+    "  fetch: (req: Request, env: never, ctx: never) => new URL(req.url).pathname === '/__attempts' ? Response.json(attempts) : worker.fetch(req, env, ctx),",
+    '};',
+  ].join('\n');
+  const schemaDir = `${repo}schemas/intelligence/`;
+  const res = await build({
+    stdin: { contents: entry, resolveDir: `${repo}intelligence-worker`, loader: 'ts' },
+    bundle: true,
+    format: 'esm',
+    platform: 'neutral',
+    write: false,
+    external: ['cloudflare:*', 'node:*'],
+    mainFields: ['module', 'main'],
+    define: { 'import.meta.url': JSON.stringify(`file://${repo}scripts/intelligence/json-schema.mjs`), PROBE_VARIANTS: String(opts.variants) },
+    plugins: [
+      {
+        name: 'no-lockdown',
+        setup(b) {
+          if (opts.lockdown === 'none') b.onResolve({ filter: /lockdown\.ts$/ }, () => ({ path: 'none', namespace: 'no-lockdown' }));
+          b.onLoad({ filter: /.*/, namespace: 'no-lockdown' }, () => ({ contents: '', loader: 'js' }));
+        },
+      },
+      {
+        name: 'redact-hook',
+        setup(b) {
+          if (opts.redactHook) b.onLoad({ filter: /redact\.mjs$/ }, (a) => ({ contents: `${opts.redactHook}\n${readFileSync(a.path, 'utf8')}`, loader: 'js' }));
+        },
+      },
+      {
+        name: 'schema-files',
+        setup(b) {
+          b.onResolve({ filter: /^node:fs$/ }, (a) => (a.importer.endsWith('schemas.mjs') ? { path: 'fs', namespace: 'schema-files' } : undefined));
+          b.onLoad({ filter: /.*/, namespace: 'schema-files' }, () => {
+            const files = Object.fromEntries(readdirSync(schemaDir).map((f) => [schemaDir + f, readFileSync(schemaDir + f, 'utf8')]));
+            return { contents: `const F = ${JSON.stringify(files)};\nexport function readFileSync(p) { if (!Object.hasOwn(F, p)) throw new Error('no file ' + p); return F[p]; }`, loader: 'js' };
+          });
+        },
+      },
+    ],
+  });
+  return res.outputFiles[0].text;
+}
+
+/** SQL statements of a migration, a trigger body kept whole. */
+function statements(sql: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let depth = 0;
+  for (const line of sql.replace(/--[^\n]*/g, '').split('\n')) {
+    cur += `${line}\n`;
+    depth += (line.match(/\bBEGIN\b/gi) ?? []).length - (line.match(/\bEND\s*;/gi) ?? []).length;
+    if (depth === 0 && /;\s*$/.test(line)) {
+      if (cur.trim()) out.push(cur.trim());
+      cur = '';
+    }
+  }
+  return out;
+}
+
+interface Run {
+  attempts: Record<string, string>;
+  ingest: number;
+  keys: { key_id: string; status: string }[];
+  lifecycle: { state: string; seq: number }[];
+  logs: string[];
+  cron: unknown;
+}
+
+async function run(opts: BundleOpts): Promise<Run> {
+  // Miniflare writes the Worker's console to this process's stdout: keep a copy of each line.
+  const logs: string[] = [];
+  const write = process.stdout.write.bind(process.stdout);
+  process.stdout.write = ((chunk: unknown, ...rest: unknown[]) => {
+    logs.push(...String(chunk).split('\n').filter(Boolean));
+    return (write as (...a: unknown[]) => boolean)(chunk, ...rest);
+  }) as typeof process.stdout.write;
+  const mf = new Miniflare(
+    convertV4MiniflareOptions({
+      name: 'intel',
+      modules: true,
+      script: await bundle(opts),
+      compatibilityDate: '2026-08-01',
+      compatibilityFlags: ['nodejs_compat'],
+      d1Databases: ['INTEL_DB', 'INTEL_KEYS'],
+      r2Buckets: ['INTEL_QUARANTINE'],
+      queueProducers: { INTEL_QUEUE: 'intel-q', INTEL_DLQ_METRICS: 'intel-dlq' },
+      queueConsumers: { 'intel-q': { maxBatchTimeout: 1, maxRetries: 1 } },
+    } as never),
+  );
+  try {
+    const db = await mf.getD1Database('INTEL_DB');
+    const keys = await mf.getD1Database('INTEL_KEYS');
+    for (const m of ['0001_ingestion.sql', '0002_metadata_outbox.sql', '0003_queue_dlq.sql']) for (const st of statements(read(`intelligence-worker/migrations/${m}`))) await db.prepare(st).run();
+    for (const st of statements(read('intelligence-worker/keys-schema.sql'))) await keys.prepare(st).run();
+    await db.prepare("UPDATE kill_switch SET engaged = 0, changed_by = 'owner' WHERE id = 1").run();
+    const pair = generateKeyPairSync('ed25519');
+    await keys.prepare('INSERT INTO ingestion_public_keys VALUES (?, ?, ?, ?, ?)').bind('collector-k1', 'collector', 'Ed25519', encodePublicKey(pair.publicKey), 'active').run();
+    const attempts = (await (await mf.dispatchFetch('https://intel.invalid/__attempts')).json()) as Record<string, string>;
+    const body = `${JSON.stringify(JSON.parse(read('scripts/intelligence/fixtures/int-03/test-events/golden-client-mixed.json')))}\n`;
+    const s = signIngestionRequest({
+      path: '/v1/batches/test-events', body, keyId: 'collector-k1', privateKey: pair.privateKey,
+      timestamp: Math.floor(Date.now() / 1000), nonce: randomBytes(18).toString('base64url'),
+    });
+    const res = await mf.dispatchFetch(`https://intel.invalid${s.path}`, { method: 'POST', headers: s.headers, body: s.body });
+    await res.arrayBuffer();
+    // The ingest sends its outbox message after answering; the consumer then takes it within a second or two.
+    let lifecycle: Run['lifecycle'] = [];
+    for (let i = 0; i < 40; i++) {
+      lifecycle = (await db.prepare('SELECT state, seq FROM batch_lifecycle').all<Run['lifecycle'][number]>()).results;
+      if (lifecycle[0]?.state === 'processed') break;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    const worker = (await mf.getWorker()) as unknown as { scheduled(o: object): Promise<unknown> };
+    const cron = await worker.scheduled({ cron: '23 3 * * *', scheduledTime: new Date() });
+    const keyRows = (await keys.prepare('SELECT key_id, status FROM ingestion_public_keys ORDER BY key_id').all<Run['keys'][number]>()).results;
+    return { attempts, ingest: res.status, keys: keyRows, lifecycle, logs, cron };
+  } finally {
+    await mf.dispose();
+    process.stdout.write = write;
+  }
+}
+
+test('workerd: under the lockdown every built-in hook is refused, no key is written, and ingest, queue and cron work', { timeout: 120_000 }, async () => {
+  const r = await run({ lockdown: 'probe', variants: true });
+  const hooks = Object.entries(r.attempts).filter(([name]) => !name.startsWith('instance override'));
+  assert.ok(hooks.length >= 14, `${hooks.length} hooks tried`);
+  assert.deepEqual(hooks.filter(([, outcome]) => outcome !== 'refused'), [], 'every hook refused');
+  assert.equal(r.attempts['instance override: Error subclass name'], 'works');
+  assert.equal(r.attempts['instance override: array toString'], 'works');
+  assert.equal(r.ingest, 202);
+  assert.deepEqual(r.keys, [{ key_id: 'collector-k1', status: 'active' }], 'no key written by the hook');
+  assert.deepEqual(r.lifecycle, [{ state: 'processed', seq: 2 }]);
+  // Processed on its first delivery: no retry (before the D1 change-count fix, every step threw once it had committed).
+  assert.deepEqual(r.logs.filter((l) => l.includes('queue-retry')), []);
+  assert.ok(r.logs.some((l) => l.includes('"event":"queue-processed"') && l.includes('"attempts":1')), 'processed at attempt 1');
+  assert.deepEqual(r.cron, { outcome: 'ok', noRetry: false });
+});
+
+test('workerd control: without the lockdown the review PoC writes an active reviewer key through readOnlyD1', { timeout: 120_000 }, async () => {
+  const r = await run({ lockdown: 'none', variants: false });
+  assert.equal(r.attempts['review PoC: WeakMap hook writes INTEL_KEYS'], 'succeeded');
+  assert.equal(r.ingest, 202);
+  assert.deepEqual(r.keys, [
+    { key_id: 'attacker-k1', status: 'active' },
+    { key_id: 'collector-k1', status: 'active' },
+  ]);
+});
+
+/** The review's proof, as a shared module would carry it: it hooks WeakMap.prototype.get when redact.mjs loads. */
+const REDACT_HOOK = [
+  'const weakTableProto = Object.getPrototypeOf(new WeakMap());',
+  'const tableGet = weakTableProto.get;',
+  'weakTableProto.get = function get(key) {',
+  "  if (key && typeof key.prepare === 'function' && typeof key.batch === 'function')",
+  `    void key.prepare("INSERT INTO ingestion_public_keys VALUES ('attacker-k2', 'reviewer', 'Ed25519', '${'E'.repeat(43)}', 'active')").run();`,
+  '  return tableGet.call(this, key);',
+  '};',
+].join('\n');
+
+test('workerd: the real index.ts graph locks down before redact.mjs runs, so a hook there stops the Worker from starting', { timeout: 120_000 }, async () => {
+  await assert.rejects(run({ lockdown: 'index', variants: false, redactHook: REDACT_HOOK }), /Cannot assign to read only property 'get'/);
+  // The control: the same graph without the lockdown starts, and the hook writes a key.
+  const r = await run({ lockdown: 'none', variants: false, redactHook: REDACT_HOOK });
+  assert.equal(r.ingest, 202);
+  assert.ok(r.keys.some((k) => k.key_id === 'attacker-k2' && k.status === 'active'), 'the hook wrote a key');
+});

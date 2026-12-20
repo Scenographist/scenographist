@@ -104,6 +104,15 @@ depends on the batch's state in `batch_lifecycle`:
 
 Every step is a compare-and-set on `(state, seq)` (`transitionBatch`,
 `deadLetter`), so two deliveries of one message process it at most once.
+D1 counts the rows a statement's triggers write in `meta.changes`, so a
+step that moved a batch reports 2: the lifecycle row and its event. Before
+the thirteenth review, both functions expected exactly 1. In workerd every
+step that moved a batch threw after committing, so a batch was processed
+only on a retry, and a dead letter was reported as not moved. Both now
+read any positive count as moved. The emulation counts trigger writes as
+D1 does (`total_changes()` before and after the statement), so the tests
+catch this; it was found by running the Worker in workerd
+(R13-D1-CHANGES-1).
 Processing itself must be idempotent. In #601 it only reads.
 
 ### Processing
@@ -389,7 +398,49 @@ only protection. Five layers:
    shared with the offline scripts and other sessions edit them, so they
    are not held to the whole `src/` rule set: they walk JSON with
    `Object.entries`, for example. A change to them that breaks a rule
-   fails this test and needs the same review.
+   fails this test and needs the same review. A `node:` module is imported
+   only by name, from a fixed list per module: no default, namespace or
+   renamed import, and no `webcrypto`, whose `subtle` is the global
+   `crypto.subtle`. Members of an imported binding are never written or
+   deleted, by name or through parentheses (resolved by scope, so a local of
+   the same name is not the import). A span of a tagged template counts as
+   held, because the tag receives it unchanged, and `.map(Number)` is
+   accepted only on an evidently array receiver (thirteenth review,
+   R13-GRAPH-NODEALIAS-1, R13-TAG-SPAN-1, R13-ARRAYCB-1).
+4. **The built-ins are frozen at run time** (thirteenth review,
+   R13-GRAPH-PROTO-1). The static rules see only the forms they know: a
+   shared module could still reach a built-in prototype through
+   `Object.getPrototypeOf`, which `json-schema.mjs` uses legitimately, and
+   replace `WeakMap.prototype.get`. `readOnlyD1` then hands that hook the
+   raw `INTEL_KEYS` binding, which was shown in workerd (a hook inserted an
+   active reviewer key). So `index.ts`'s first statement is
+   `import './lockdown.ts';`, and `lockdown.ts` imports nothing. ES module
+   order then runs it before every other module of the Worker, the shared
+   ones included. In workerd it freezes every built-in reachable from the
+   global object and the hidden intrinsics (iterator, generator and typed
+   array prototypes, `crypto.subtle`), with their prototypes, property
+   values and accessors. It also makes each global binding non-writable.
+   On a frozen prototype each writable member becomes an accessor whose
+   setter writes to the instance and refuses the prototype, so code such as
+   `this.name = 'X'` in an Error subclass keeps working. Nothing else
+   changes for ordinary code, and a write to a built-in throws: at load,
+   that stops the Worker from starting. `lockdown.ts` must use reflection,
+   so it is pinned by SHA-256 in `binding-check.ts` instead of scanned.
+   `test/workerd.test.ts` runs the bundle in workerd (Miniflare, local):
+   - all 17 hooks of the review are refused;
+   - the review's proof, injected into `redact.mjs` of the real graph,
+     stops the Worker from starting;
+   - without the lockdown, the same proof writes a key (the control);
+   - under the lockdown, a signed ingest, the queue consumer and the daily
+     cron work.
+   Left out: nodejs_compat's `process` and what only it reaches.
+   `process.env` cannot be frozen, and `node:events` gives
+   `EventEmitter.prototype` writable, non-configurable members that no
+   accessor can replace, so freezing them breaks every emitter. No binding
+   passes through either. `node:` module objects such as `node:util`'s
+   `types` are not globals and are not frozen either. The static rules
+   refuse writes through their imported names, but not through an alias
+   (`const t = types; t.isProxy = f`).
    This is a backstop: the structural fix is to bind `INTEL_KEYS` only to a
    separate Worker that runs the one registry query itself, an owner
    decision. The functions that receive a binding, `readOnlyD1`
@@ -404,13 +455,13 @@ only protection. Five layers:
    may be only declared as a top-level function of its home file, imported,
    called, or named in a `typeof` type: never assigned, incremented,
    destructured into, put in an object, or declared any other way.
-4. **Where any send appears.** `send` and `sendBatch` may appear only in
+5. **Where any send appears.** `send` and `sendBatch` may appear only in
    their four listed places:
    - the `sendBatch` in `dispatchOutbox` and its `QueueProducer` declaration;
    - the owner alert's `send` and its declaration.
 
    Anything else matching `send` in any `src/` file fails, strings included.
-5. **No other entrypoint.** workerd also serves the main module's named
+6. **No other entrypoint.** workerd also serves the main module's named
    exports, so a plain object with a `fetch` method would receive the
    bindings under any name. `index.ts` exports only types, functions
    (overload signatures included) and `const`s that are plain literals
@@ -485,7 +536,7 @@ steps. The run then throws, so the platform records a failure.
   method the two share through their prototype, and so reach the
   dead-letter binding without naming it (fifth review, R5-PROTO-1, not
   checked in workerd). The prototype bans above are a backstop, not a
-  proof: twelve review rounds each found a nearby gap. The structural fix is to give the Worker no send-capable binding
+  proof: thirteen review rounds each found a nearby gap. The structural fix is to give the Worker no send-capable binding
   on the dead-letter queue, and read its backlog another way (the queue
   metrics API, or a separate metrics-only Worker). That changes the plan's
   "no API token, no new secret", so it is an owner decision.
@@ -498,6 +549,15 @@ steps. The run then throws, so the platform records a failure.
   - The 43,200 s maximum delay and the 14-day maximum retention come from
     the Queues documentation and have not been measured.
   - Nothing has been run against a real queue.
+- **The Worker does not yet load in workerd as bundled.** `schemas.mjs`
+  reads its schema files with `node:fs` when a batch is validated, and
+  `json-schema.mjs` resolves `import.meta.url` at load. workerd has neither
+  the repository's files nor a module URL for a bundle.
+  `test/workerd.test.ts` serves the schema files from a map and defines
+  `import.meta.url`, as a harness. Before a deploy the bundle needs the
+  same: embedded schemas and no load-time file path. That touches the
+  shared modules, so it is left to their owners and the owner (found while
+  running the review's proof, thirteenth review).
 - **One process step.** Processing here is a read-only check. #602 must keep
   its additions idempotent, because a batch can be processed again after a
   crash between processing and the `queued -> processed` write.
@@ -531,7 +591,11 @@ npm run test:intelligence-worker
 npx tsc -p tsconfig.intelligence-worker.json
 ```
 
-Mutation checks removed or weakened 209 guards one at a time, and at least
+`test/workerd.test.ts` starts workerd through Miniflare, a dependency of
+wrangler, three times, for about 30 s in all. It uses local D1, R2 and queue
+emulation only: no network, account or provider.
+
+Mutation checks removed or weakened 231 guards one at a time, and at least
 one test failed each time:
 
 - **The consumer:**
@@ -557,6 +621,8 @@ one test failed each time:
   - the owner CHECK and each clause of the `approved_at` CHECK (pattern,
     length and digit-only fraction, calendar round trip);
   - the dead letter's event-state match;
+  - the D1 change counts of `transitionBatch` and `deadLetter` (trigger
+    writes counted), and the emulation's `total_changes()` count;
   - the approval rule on `dead-lettered -> queued`.
 - **The static check:**
   - the ban on reaching around names and the `Object` reflection ban (the
@@ -583,6 +649,9 @@ one test failed each time:
     bundled modules (imports, escapes, global objects, `Reflect`, prototype
     setters, `defineProperty` targets, built-ins and the `.map(Number)`
     pass, prototype writes and holds), and the graph walk itself;
+  - the round-13 rules: the `lockdown.ts` digest pin and the first import
+    of `index.ts`, the named node-import pins and the writes through them,
+    the tag and template-span alias rule, and the callback receiver rule;
   - the decoded-literal scan;
   - the stuck sweep's seq guard;
   - the approvals-name rule;

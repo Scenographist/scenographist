@@ -52,8 +52,14 @@ export function emulatedD1(schemaSql: string): EmulatedD1 {
           return { results: stmt().all(...(params as never[])) as T[] };
         },
         async run(): Promise<D1Result> {
-          const r = stmt().run(...(params as never[]));
-          return { meta: { changes: Number(r.changes) } };
+          // As D1 (checked in workerd through Miniflare): meta.changes counts every row the statement
+          // wrote, its triggers' writes included, so an UPDATE whose trigger logs the step reports 2.
+          // node:sqlite's own count (sqlite3_changes) leaves trigger writes out (#674 review 13).
+          const total = () => Number((sqlite.prepare('SELECT total_changes() AS n').get() as { n: number }).n);
+          const st = stmt(); // runs the test's `before` hook, whose own writes are not this statement's
+          const before = total();
+          st.run(...(params as never[]));
+          return { meta: { changes: total() - before } };
         },
       };
       return s;

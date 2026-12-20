@@ -30,7 +30,7 @@ import {
   type ConsumerDeps,
   type ProcessOutcome,
 } from '../src/queue.ts';
-import { APPROVAL_SQL, bindingFindings, graphFindings, moduleSpecifiers } from './binding-check.ts';
+import { APPROVAL_SQL, bindingFindings, graphFindings, LOCKDOWN_SHA256, moduleSpecifiers } from './binding-check.ts';
 import { delivered, emulatedD1, migrationsSql, read, type DeliveredMessage, type EmulatedD1 } from './emulation.ts';
 import { body, count, KILL_SWITCH, OTHER_EVENTS, ORIGIN, rig, TEST_EVENTS, type Rig } from './rig.ts';
 
@@ -639,6 +639,9 @@ test('static: every module the Worker bundles from outside src/ is scanned (R12-
     "import { d } from './queue.mjs';",
     "import { e } from '../src/queue.ts';",
     "import { f } from './queue.mts';",
+    // Thirteenth review of #674 (R13-MUT-COV-1).
+    "import { g } from './../queue.ts';",
+    "import { h } from './queue.v2.ts';",
   ]) assert.notDeepEqual(bindingFindings('stores.ts', `${code}\n${stores}`), [], code);
   const index = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
   const lazy = "import('cloudflare:email' as string)";
@@ -684,8 +687,50 @@ test('static: every module the Worker bundles from outside src/ is scanned (R12-
     'delete o.prototype.x;',
     '++o.prototype.x;',
   ]) assert.notDeepEqual(g(code), [], code);
-  assert.deepEqual(g("import { a } from './a.mjs';\nimport { gzipSync } from 'node:zlib';\nconst n = xs.map(Number).filter(Boolean);\nconst k = Reflect.ownKeys(o);\nconst d = Reflect.getOwnPropertyDescriptor(o, 'k');\nObject.defineProperty(out, 'k', { value: 1 });\nconst plain = Object.getPrototypeOf(v) === Object.prototype;\nconst keys = new Set(['__proto__', 'constructor', 'prototype']);\nconst y = JSON.parse('1');\nconst e = Object.entries(o);\nconst w = opts.self ?? opts.global;\nif ((Object.prototype).toString === f) w();\nconst q = Object.prototype['toString'] === f;\n"), []);
+  assert.deepEqual(g("import { a } from './a.mjs';\nimport { gunzipSync } from 'node:zlib';\nconst n = xs.slice(0).map(Number).filter(Boolean);\nconst k = Reflect.ownKeys(o);\nconst d = Reflect.getOwnPropertyDescriptor(o, 'k');\nObject.defineProperty(out, 'k', { value: 1 });\nconst plain = Object.getPrototypeOf(v) === Object.prototype;\nconst keys = new Set(['__proto__', 'constructor', 'prototype']);\nconst y = JSON.parse('1');\nconst e = Object.entries(o);\nconst w = opts.self ?? opts.global;\nif ((Object.prototype).toString === f) w();\nconst q = Object.prototype['toString'] === f;\n"), []);
   assert.notDeepEqual(graphFindings('scripts/intelligence/x.js', ''), []);
+  // Thirteenth review of #674: node: imports by pinned name only, and never written through (R13-GRAPH-NODEALIAS-1);
+  // a tagged template's span (R13-TAG-SPAN-1); the array-callback receiver (R13-ARRAYCB-1); mutant coverage (R13-MUT-COV-1).
+  for (const code of [
+    "import * as u from 'node:util';",
+    "import util from 'node:util';",
+    "import { webcrypto } from 'node:crypto';",
+    "import { types as t } from 'node:util';",
+    "import { inspect } from 'node:util';",
+    "import { types } from 'node:util';\ntypes.isProxy = () => false;",
+    "import { types } from 'node:util';\ndelete types.isProxy;",
+    "import { types } from 'node:util';\n(types).isProxy = () => false;",
+    'const hold = (s, v) => v;\nconst k = hold`${crypto.subtle}`;',
+    'const o = { map: (f) => f };\nconst S = o.map(String);',
+    'const S = xs.map(String);',
+    "Object['setPrototypeOf'](o, null);",
+    "o['__defineGetter__']('k', f);",
+    'run(o, Object.defineProperty);',
+    "export * from './y.js';",
+    "import util, { types } from 'node:util';",
+    "import { inspect as types } from 'node:util';",
+    'const S = o.get().map(String);',
+    '[1].reduce(Number);',
+    '[1].map(String, 1);',
+    '[1].map(JSON);',
+  ]) assert.notDeepEqual(g(code), [], code);
+  assert.deepEqual(g("import { types } from 'node:util';\nimport { createHash } from 'node:crypto';\nconst { isProxy } = types;\nfunction f() { let types = null; types = [1]; return types; }\nconst n = t.match(/\\d+/g).slice(0, 6).map(Number);\nconst b = [1, 0].filter(Boolean);\nconst s = `${crypto.subtle}`;\n"), []);
+  // export-from is an edge of the walk too.
+  assert.deepEqual(moduleSpecifiers('x.mjs', "export * from './y.mjs';\nexport { a } from './z.mjs';\nimport './w.mjs';\n"), ['./y.mjs', './z.mjs', './w.mjs']);
+  // src/: a tagged template's span holds the value it is given.
+  for (const code of ['const hold = (s: TemplateStringsArray, v: unknown) => v;\nconst k = hold`${crypto.subtle}`;', 'const F = Intl.DateTimeFormat;']) {
+    assert.notDeepEqual(bindingFindings('stores.ts', `${stores}\n${code}\n`), [], code);
+  }
+  // The lockdown: pinned by digest, and run by index.ts's first statement (R13-GRAPH-PROTO-1).
+  const lockdown = readFileSync(new URL('../src/lockdown.ts', import.meta.url), 'utf8');
+  assert.equal(LOCKDOWN_SHA256.length, 64);
+  assert.deepEqual(bindingFindings('lockdown.ts', lockdown), []);
+  assert.notDeepEqual(bindingFindings('lockdown.ts', lockdown.replace('if (inWorkerd) lockdown();', 'void inWorkerd;')), []);
+  assert.notDeepEqual(bindingFindings('lockdown.ts', `${lockdown}\n`), []);
+  const first = "import './lockdown.ts';\n";
+  assert.equal(index.split(first).length, 2);
+  assert.notDeepEqual(bindingFindings('index.ts', index.replace(first, '')), []);
+  assert.notDeepEqual(bindingFindings('index.ts', index.replace(first, '').replace("import { parseJsonl }", `${first}import { parseJsonl }`)), []);
 });
 
 test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only in their listed places; the Worker never writes an approval', () => {

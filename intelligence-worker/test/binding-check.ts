@@ -14,6 +14,7 @@
 // readDlqMetrics, dispatchOutbox) are declared only in their home files and
 // imported under their own names, so no local function can shadow them.
 
+import { createHash } from 'node:crypto';
 import ts from 'typescript';
 
 /**
@@ -44,6 +45,13 @@ export const ENV_PARAMS: Record<string, number> = { registryFor: 0, depsFor: 0, 
 /** The reviewed Env interface of index.ts, whitespace collapsed. A new member is a new binding to review. */
 const ENV_INTERFACE =
   'export interface Env { INTEL_DB: D1Batchable; INTEL_KEYS: KeysBinding; INTEL_QUARANTINE: R2Readable; INTEL_QUEUE: QueueProducer; INTEL_DLQ_METRICS: DlqMetricsBinding; INTEL_OWNER_ALERT?: { send(message: unknown): Promise<void> }; INTEL_ALERT_FROM?: string; INTEL_ALERT_TO?: string; }';
+
+/**
+ * The reviewed src/lockdown.ts, by SHA-256 of its text, and the first statement of index.ts, which runs it
+ * before every other module (thirteenth review of #674, R13-GRAPH-PROTO-1).
+ */
+export const LOCKDOWN_SHA256 = '56baba0b4a708fecaaaa1cf81bb9d597b31b2354e8534fcc46a08e72c1b0e472';
+const LOCKDOWN_IMPORT = "import './lockdown.ts';";
 
 export const HOMES: Record<string, string> = { readDlqMetrics: 'queue.ts', dispatchOutbox: 'queue.ts', readOnlyD1: 'stores.ts' };
 
@@ -165,9 +173,22 @@ export const OUTSIDE_IMPORTS = new Set([
   '../../docs/intelligence/authority-matrix.json',
 ]);
 const SRC_IMPORTS = (spec: string) => /^\.\/[a-z][a-z0-9-]*\.ts$/.test(spec) || OUTSIDE_IMPORTS.has(spec);
-/** The Node modules the scanned scripts use. Anything else (node:vm, node:module, node:worker_threads) is refused. */
-const NODE_IMPORTS = new Set(['node:crypto', 'node:fs', 'node:fs/promises', 'node:path', 'node:url', 'node:util', 'node:zlib']);
-const GRAPH_IMPORTS = (spec: string) => /^\.\/[a-z][a-z0-9-]*\.mjs$/.test(spec) || NODE_IMPORTS.has(spec);
+/**
+ * The Node modules the scanned scripts use, and the names each may import, by name only (no default,
+ * namespace or renamed import). Anything else is refused: node:vm or node:module, and names that hand
+ * out an isolate global under another name, such as node:crypto's webcrypto, whose subtle is the
+ * global crypto.subtle (thirteenth review of #674, R13-GRAPH-NODEALIAS-1).
+ */
+const NODE_EXPORTS: Record<string, readonly string[]> = {
+  'node:crypto': ['createHash', 'randomBytes'],
+  'node:fs': ['closeSync', 'createReadStream', 'fsyncSync', 'openSync', 'readFileSync', 'renameSync', 'rmSync', 'writeSync'],
+  'node:fs/promises': ['lstat', 'readFile', 'readdir', 'writeFile'],
+  'node:path': ['basename', 'dirname', 'join', 'resolve'],
+  'node:url': ['fileURLToPath', 'pathToFileURL'],
+  'node:util': ['types'],
+  'node:zlib': ['crc32', 'gunzipSync', 'inflateRawSync'],
+};
+const GRAPH_IMPORTS = (spec: string) => /^\.\/[a-z][a-z0-9-]*\.mjs$/.test(spec) || Object.hasOwn(NODE_EXPORTS, spec);
 /** index.ts loads cloudflare:email lazily so the tests run without it: the one dynamic import in src/, written exactly so. */
 const PINNED_DYNAMIC_IMPORT: Record<string, string> = { 'index.ts': "import('cloudflare:email' as string)" };
 
@@ -199,11 +220,36 @@ function importFinding(name: string, file: ts.SourceFile, node: ts.Node, allowed
  */
 export function graphFindings(name: string, text: string): string[] {
   if (!name.endsWith('.mjs')) return [`${name}: not a .mjs module, so not scanned`];
-  const file = ts.createSourceFile('check.mjs', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  // A one-file program, so each identifier resolves to its declaration in scope (a local `types` is not the import).
+  const host = ts.createCompilerHost({ allowJs: true, noLib: true, noResolve: true });
+  const sourceFile = ts.createSourceFile('/check.mjs', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  host.getSourceFile = (f) => (f === '/check.mjs' ? sourceFile : undefined);
+  const checker = ts.createProgram(['/check.mjs'], { allowJs: true, noLib: true, noResolve: true, types: [] }, host).getTypeChecker();
+  const file = sourceFile;
   const out: string[] = [];
+  // The bindings of node: imports: their members are never written or deleted (`types.isProxy = f`).
+  const nodeSymbols = new Set<ts.Symbol>();
+  for (const st of file.statements) {
+    if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || !Object.hasOwn(NODE_EXPORTS, st.moduleSpecifier.text)) continue;
+    const clause = st.importClause;
+    const named = clause?.namedBindings && ts.isNamedImports(clause.namedBindings) ? clause.namedBindings.elements : null;
+    if (!clause || clause.name || !named) {
+      out.push(`${name}: a node: module is imported only by name: ${st.getText(file)}`);
+      continue;
+    }
+    for (const el of named) {
+      if (el.propertyName || !NODE_EXPORTS[st.moduleSpecifier.text].includes(el.name.text)) out.push(`${name}: ${st.moduleSpecifier.text} may not be imported as ${el.getText(file)}`);
+      const symbol = checker.getSymbolAtLocation(el.name);
+      if (symbol) nodeSymbols.add(symbol);
+    }
+  }
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && node.getText(file) !== node.text) out.push(`${name}: identifier written with an escape: ${node.text}`);
     out.push(...importFinding(name, file, node, GRAPH_IMPORTS));
+    if (ts.isIdentifier(node) && !isMemberName(node) && nodeSymbols.has(checker.getSymbolAtLocation(node)!)) {
+      const top = chainTop(node);
+      if (assignmentTarget(top) || ts.isDeleteExpression(top.parent)) out.push(`${name}: ${node.text}, imported from a node: module, is written or deleted`);
+    }
     if (ts.isIdentifier(node) && REACH_AROUND.has(node.text) && node.text !== 'Reflect' && !isMemberName(node)) out.push(`${name}: ${node.text} is not allowed in the Worker's modules`);
     if (ts.isIdentifier(node) && node.text === 'Reflect' && !(ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node && ['ownKeys', 'getOwnPropertyDescriptor'].includes(node.parent.name.text) && ts.isCallExpression(node.parent.parent) && node.parent.parent.expression === node.parent)) {
       out.push(`${name}: Reflect is used only as Reflect.ownKeys(…) or Reflect.getOwnPropertyDescriptor(…)`);
@@ -233,10 +279,19 @@ export function graphFindings(name: string, text: string): string[] {
 /** Members that set a prototype or install an accessor, refused in the Worker's modules under any spelling. */
 const GRAPH_SETTERS = new Set(['setPrototypeOf', 'defineProperties', '__defineGetter__', '__defineSetter__']);
 
-/** `xs.map(Number)`: String, Number or Boolean as the one argument of an array method that only calls it. */
+/**
+ * `xs.slice(0, 6).map(Number)`: String, Number or Boolean as the one argument of an array method that only
+ * calls it, on a receiver that is evidently an array: an array literal or the result of an array method.
+ * An object's own `map` could hand the built-in back (`o.map(String).raw = f`, R13-ARRAYCB-1); the lockdown
+ * refuses that write at run time in any case.
+ */
 function arrayCallback(id: ts.Identifier): boolean {
   const call = id.parent;
-  return ['String', 'Number', 'Boolean'].includes(id.text) && ts.isCallExpression(call) && call.arguments.length === 1 && call.arguments[0] === id && ts.isPropertyAccessExpression(call.expression) && ['map', 'filter', 'every', 'some', 'find', 'findIndex'].includes(call.expression.name.text);
+  if (!['String', 'Number', 'Boolean'].includes(id.text) || !ts.isCallExpression(call) || call.arguments.length !== 1 || call.arguments[0] !== id) return false;
+  if (!ts.isPropertyAccessExpression(call.expression) || !['map', 'filter', 'every', 'some', 'find', 'findIndex'].includes(call.expression.name.text)) return false;
+  const receiver = call.expression.expression;
+  const arrayCall = ts.isCallExpression(receiver) && ts.isPropertyAccessExpression(receiver.expression) && ['slice', 'map', 'filter', 'concat', 'split'].includes(receiver.expression.name.text);
+  return ts.isArrayLiteralExpression(receiver) || arrayCall;
 }
 
 /** A name in member position (`x.JSON`, `{ Map: 1 }`, a method named fetch), not the global. */
@@ -267,11 +322,17 @@ function chainTop(n: ts.Node): ts.Node {
 export function bindingFindings(name: string, text: string): string[] {
   // Only .ts sources may sit under src/: anything else could be bundled without being scanned.
   if (!name.endsWith('.ts') || /\.(?:m|c)ts$/.test(name)) return [`${name}: not a .ts source, so not scanned`];
+  // lockdown.ts must use reflection, so it is pinned by digest instead of scanned: a change to it is a change to review.
+  if (name === 'lockdown.ts') return createHash('sha256').update(text).digest('hex') === LOCKDOWN_SHA256 ? [] : [`${name}: differs from the reviewed lockdown (update LOCKDOWN_SHA256 only with a review)`];
   const findings: string[] = [];
   const pinned = PINNED_PROTOTYPE_USE[name];
   if (pinned) text = text.replace(pinned, 'true');
   const src = withoutComments(text);
   findings.push(...syntaxFindings(name, text));
+  if (name === 'index.ts') {
+    const first = ts.createSourceFile('index.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS).statements[0];
+    if (!first || first.getText() !== LOCKDOWN_IMPORT) findings.push(`${name}: the first statement must be ${LOCKDOWN_IMPORT}`);
+  }
   // tsc is the second layer: no directive may silence it (R8-REASSIGN-1). tsc honours @ts-nocheck in any
   // letter case (R9-TSDIR-1), so any `@ts-` in any case is refused, in comments, strings or code alike.
   if (/@ts-/i.test(text)) findings.push(`${name}: a @ts- directive silences the type check`);
@@ -328,13 +389,16 @@ function aliased(top: ts.Node): boolean {
   const last = ts.isPropertyAccessExpression(top) ? top.name.text : '';
   if (/^(?:[A-Z][A-Z0-9_]*|NaN)$/.test(last)) return false;
   if ((ts.isCallExpression(up) || ts.isNewExpression(up)) && up.expression === top) return false;
-  if (ts.isTaggedTemplateExpression(up) && up.tag === top) return false;
+  // A tag: the chain is called. (The only expression child of a tagged template is its tag.)
+  if (ts.isTaggedTemplateExpression(up)) return false;
   if (ts.isBinaryExpression(up)) {
     const k = up.operatorToken.kind;
     const holds = (k >= ts.SyntaxKind.FirstAssignment && k <= ts.SyntaxKind.LastAssignment) || k === ts.SyntaxKind.BarBarToken || k === ts.SyntaxKind.AmpersandAmpersandToken || k === ts.SyntaxKind.QuestionQuestionToken || k === ts.SyntaxKind.CommaToken;
     return holds;
   }
-  if (ts.isPrefixUnaryExpression(up) || ts.isTypeOfExpression(up) || ts.isVoidExpression(up) || ts.isTemplateSpan(up) || ts.isComputedPropertyName(up)) return false;
+  // A template span is coerced to a string, except in a tagged template, whose tag receives it as it is (R13-TAG-SPAN-1).
+  if (ts.isTemplateSpan(up)) return ts.isTaggedTemplateExpression(up.parent.parent);
+  if (ts.isPrefixUnaryExpression(up) || ts.isTypeOfExpression(up) || ts.isVoidExpression(up) || ts.isComputedPropertyName(up)) return false;
   if (ts.isElementAccessExpression(up) && up.argumentExpression === top) return false;
   if ((ts.isIfStatement(up) || ts.isWhileStatement(up) || ts.isDoStatement(up) || ts.isSwitchStatement(up) || ts.isCaseClause(up)) && up.expression === top) return false;
   if (ts.isConditionalExpression(up) && up.condition === top) return false;

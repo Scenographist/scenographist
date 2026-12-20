@@ -53,6 +53,14 @@ const input = (over: Partial<BatchInput> = {}): BatchInput => ({
 });
 const row1 = (line = 1): RecordRow => [line, 'd'.repeat(64), 'sceno.intelligence.test-events/v1', null, 'Scenographist/scenographist', 'f'.repeat(40), '1', 1, null, null, null, null, null, null];
 
+test('emulation: meta.changes counts trigger writes, as D1 does (checked in workerd, #674 review 13)', async () => {
+  const d1 = emulatedD1('');
+  d1.sqlite.exec('CREATE TABLE t (x); CREATE TABLE u (y); CREATE TRIGGER t_log AFTER INSERT ON t BEGIN INSERT INTO u VALUES (NEW.x); END;');
+  assert.equal((await d1.prepare('INSERT INTO t VALUES (1)').run()).meta?.changes, 2);
+  assert.equal((await d1.prepare('INSERT INTO u VALUES (2)').run()).meta?.changes, 1);
+  assert.equal((await d1.prepare('DELETE FROM u WHERE y = 9').run()).meta?.changes, 0);
+});
+
 test('migrations: the emulation applies every file in migrations/, in name order', () => {
   const files = readdirSync(new URL('../migrations/', import.meta.url)).sort();
   assert.deepEqual(files, MIGRATIONS);

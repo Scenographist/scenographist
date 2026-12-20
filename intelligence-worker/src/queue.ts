@@ -128,7 +128,9 @@ export async function deadLetter(db: D1Batchable, p: { batchId: string; kind: st
       )
       .bind(p.batchId, p.kind, p.seq, p.reason, p.attempts, p.at),
   ]);
-  return moved?.meta?.changes === 1;
+  // The lifecycle step's own trigger logs its event, and D1 counts that write too (see transitionBatch).
+  const changes = moved?.meta?.changes;
+  return typeof changes === 'number' && changes > 0;
 }
 
 // ---------------------------------------------------------------- processing
