@@ -146,7 +146,7 @@ test('the public key registry, the kill switch request, the dead-letter retentio
   const [dlq] = plan.deadLetterQueues;
   assert.deepEqual([dlq.consumer, dlq.replay, dlq.messageRetentionDays, dlq.retentionSetAt], ['none', 'owner-approval', MAX_DLQ_RETENTION_DAYS, 'provisioning']);
   assert.deepEqual([dlq.metricsBinding.binding, dlq.metricsBinding.use, dlq.metricsBinding.sendCalls, dlq.metricsBinding.enforcedBy], ['INTEL_DLQ_METRICS', 'metrics-only', 'forbidden', 601]);
-  assert.deepEqual([dlq.monitoring.cron, dlq.monitoring.statusTable, dlq.monitoring.expiryWarningDays, dlq.monitoring.alert], ['23 3 * * *', 'dlq_status', 10, 'owner-alert']);
+  assert.deepEqual([dlq.monitoring.cron, dlq.monitoring.statusTable, dlq.monitoring.expiryWarningDays, dlq.monitoring.alert], ['17 3 * * *', 'dlq_status', 10, 'owner-alert']);
   // Owner alert: a placeholder address for good, codes and counts only, and its own not-approved provision step.
   assert.equal(plan.ownerAlert.destinationAddress, OWNER_ALERT_PLACEHOLDER);
   assert.equal(plan.ownerAlert.content, 'codes-and-counts');
