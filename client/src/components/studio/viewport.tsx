@@ -21,6 +21,7 @@ import { formatLength, useDisplayUnits } from "@/lib/units";
 import { blockoutSettings } from "@shared/scene";
 import { planEdges, snapCoordinate } from "@shared/blockout-geometry";
 import { objectRenderers } from "./renderers";
+import { nativeCompositionMeshes } from "./native-starters";
 import { layoutFor, mountWorld } from "./world-renderer";
 import type { WorldLayout } from "@shared/world";
 import "./primitives";
@@ -389,6 +390,8 @@ export function Viewport({
     };
     const abort = new AbortController();
     const worldDisposers: (() => void)[] = [];
+    const native = isolatedId ? undefined : nativeCompositionMeshes(scene);
+    if (native) world.add(native);
     const ownedPartMaterials = new Set<THREE.Material>();
     for (const object of scene.objects) {
       const part =
