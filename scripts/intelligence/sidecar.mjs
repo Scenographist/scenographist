@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// CI sidecar for intelligence evidence (SCENO-INT-07, #588).
+// CI sidecar for intelligence evidence (SCENO-INT-08, #588).
 //
 // Runs after a job's own test step, from what that step already wrote, and
 // never instead of it. It runs the existing adapters as child processes, each
@@ -9,9 +9,8 @@
 // Then it builds manifest.json over everything it wrote (manifest.mjs build,
 // #586) and writes the manifest digest to GITHUB_STEP_SUMMARY.
 //
-// The workflow runs every sidecar step with `if: always()`,
-// `continue-on-error: true` and a short timeout, so nothing here can change a
-// job's result, ci-gate or a required check.
+// Generation and upload use short advisory steps. Upload also requires a
+// built manifest and the separate mandatory artifact safety check.
 //
 // Trust: in a pull_request run this script, and so the digest it prints, is the
 // pull request's own code. The digest is a pointer for people, not a trust
@@ -107,7 +106,7 @@ export function summary(name, { status, steps, digest }) {
   return [
     `### Intelligence sidecar: ${name}`,
     '',
-    'Advisory evidence (SCENO-INT-07). It does not affect this job or any required check.',
+    'Advisory evidence (SCENO-INT-08). Generation and upload do not affect this job or any required check.',
     '',
     '| Step | Exit |',
     '|---|---|',
@@ -127,7 +126,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const result = runSidecar(mode, flags);
   const name = NAME.test(flags?.name ?? '') ? flags.name : 'unnamed';
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary(name, result));
-  if (result.digest) console.log(`manifest-digest=${result.digest}`);
+  if (result.digest) {
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'manifest-ready=true\n');
+    console.log(`manifest-digest=${result.digest}`);
+  }
   console.log(`sidecar ${name}: exit ${result.status} (${result.steps.map((s) => `${s.step}=${s.status}`).join(', ') || 'no steps'})`);
   process.exitCode = result.status;
 }
