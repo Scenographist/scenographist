@@ -240,6 +240,8 @@ export function graphFindings(name: string, text: string): string[] {
   const checker = ts.createProgram(['/check.mjs'], { allowJs: true, noLib: true, noResolve: true, types: [] }, host).getTypeChecker();
   const file = sourceFile;
   const out: string[] = [];
+  // The same bundler annotations as under src/ (PIN-PURE-1): these modules are bundled too.
+  if (/[@#]__[A-Z_]+__/.test(text)) out.push(`${name}: a bundler annotation (@__PURE__ and the like) changes the build without changing the reviewed text`);
   // The bindings of node: imports: their members are never written or deleted (`types.isProxy = f`).
   const nodeSymbols = new Set<ts.Symbol>();
   for (const st of file.statements) {
@@ -350,6 +352,9 @@ export function bindingFindings(name: string, text: string, opts: { pinIndex?: b
   // tsc is the second layer: no directive may silence it (R8-REASSIGN-1). tsc honours @ts-nocheck in any
   // letter case (R9-TSDIR-1), so any `@ts-` in any case is refused, in comments, strings or code alike.
   if (/@ts-/i.test(text)) findings.push(`${name}: a @ts- directive silences the type check`);
+  // Bundler annotations live in comments, which the digests drop, yet esbuild acts on them: a @__PURE__
+  // call can be removed from a minified build, freeze and all (sixth review of #679, PIN-PURE-1).
+  if (/[@#]__[A-Z_]+__/.test(text)) findings.push(`${name}: a bundler annotation (@__PURE__ and the like) changes the build without changing the reviewed text`);
   // The name itself, strings included, appears only in the allowed places.
   const allowed = name === 'index.ts' ? ['INTEL_KEYS: KeysBinding;', 'readOnlyD1(env.INTEL_KEYS)'] : name === 'stores.ts' ? ["'INTEL_KEYS is read-only: one SELECT statement only'"] : [];
   let rest = src;

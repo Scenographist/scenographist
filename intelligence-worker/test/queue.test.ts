@@ -10,7 +10,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import plan from '../../docs/intelligence/resource-plan.json' with { type: 'json' };
 import { signIngestionRequest } from '../../scripts/intelligence/authority.mjs';
-import worker, { DAILY_CRON, DLQ_MONITOR_CRON, runDaily, runDlqMonitor, runQueue, type Env } from '../src/index.ts';
+import worker, { DAILY_CRON, depsFor, DLQ_MONITOR_CRON, runDaily, runDlqMonitor, runQueue, type Env } from '../src/index.ts';
 import { OUTBOX_CONTRACT, transitionBatch } from '../src/metadata.ts';
 import {
   backoffSeconds,
@@ -751,6 +751,7 @@ test('static: every module the Worker bundles from outside src/ is scanned (R12-
   assert.notDeepEqual(bindingFindings('stores.ts', `${stores}\nconst e = () => ${lazy};\n`), []);
   // The rules for the shared modules, each on its own.
   const g = (code: string) => graphFindings('scripts/intelligence/x.mjs', `${code}\n`);
+  assert.notDeepEqual(g('export const v = /* @__PURE__ */ String(1);'), [], 'a bundler annotation in a bundled module (PIN-PURE-1)');
   for (const code of [
     'globalThis.fetch = null;',
     'self.x = 1;',
@@ -1012,6 +1013,11 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
   }
   assert.deepEqual(checkBindings('index.ts', `// reviewed\n${index.replace(fetchStart, `  ${fetchStart}`)}\n/* note */\n`), []);
   // At run time the hook cannot land either: config and everything in it is frozen (deepFrozen).
+  // PIN-PURE-1: annotations the digests cannot see, refused in any file under src/.
+  for (const note of ['/* @__PURE__ */', '/* #__PURE__ */', '/* @__NO_SIDE_EFFECTS__ */', '/* @__KEY__ */']) {
+    assert.notDeepEqual(bindingFindings('index.ts', index.replace('    Object.freeze(value);', `    ${note} Object.freeze(value);`)), [], note);
+    assert.notDeepEqual(bindingFindings('queue.ts', inQueue(`const q10 = ${note} String(1);`)), [], note);
+  }
   // Only the pinned entry module may import the matrix config is built from.
   assert.notDeepEqual(bindingFindings('queue.ts', inQueue("import matrix from '../../docs/intelligence/authority-matrix.json' with { type: 'json' };")), []);
   // PIN-SHORTHAND-1: `{ hook }` names the top-level value, which the closure follows like `{ hook: hook }`.
@@ -1298,4 +1304,26 @@ test('rollback: the 0003 down script returns INTEL_DB to the 0002 schema exactly
   assert.deepEqual(schemaOf(db), schemaOf(emulatedD1(migrationsSql())));
   assert.equal(count(db, 'batch_dead_letters'), 0, 'the reasons are gone; the dead-lettered state stays in batch_lifecycle');
   assert.match(read('intelligence-worker/rollback/0003_queue_dlq.down.sql'), /DELETE FROM d1_migrations WHERE name = '0003_queue_dlq\.sql'/);
+});
+
+test('config is frozen all the way down, so nothing can change what the run functions read (sixth review of #679, FREEZE-PROBE-1)', () => {
+  const { config } = depsFor(rig().env);
+  for (const [label, value] of Object.entries({
+    config,
+    endpoint: config.endpoint,
+    kinds: config.kinds,
+    writer: config.writers[0],
+    writerKinds: config.writers[0].kinds,
+    authentication: config.authentication,
+    keyManagement: config.authentication.keyManagement,
+    replay: config.replay,
+    response: config.responses[0],
+  })) assert.ok(Object.isFrozen(value), label);
+  // The reviewer's hook, and a plain change: both refused.
+  assert.throws(() => {
+    (config.kinds as unknown as { includes: unknown }).includes = () => true;
+  }, TypeError);
+  assert.throws(() => {
+    (config.replay as { windowSeconds: number }).windowSeconds = 1;
+  }, TypeError);
 });

@@ -584,8 +584,13 @@ steps. The run then throws, so the platform records a failure.
   - `config` and everything in it is frozen (`deepFrozen`). Under the
     lockdown, a frozen array also refuses an own `includes`: S01's line
     now throws when the module loads, in Node and in workerd.
-  Only `index.ts` may import the authority matrix that `config` is built
-  from. The other rules still run on `index.ts`. The tests run their
+  A test checks at run time that `config` and its nested objects are
+  frozen, and that assigning to them throws (sixth review, FREEZE-PROBE-1).
+  Bundler annotations (`@__PURE__`, `@__NO_SIDE_EFFECTS__` and the like)
+  are refused in `src/` and in the bundled modules. They live in comments,
+  which the digests drop, yet a minified build acts on them: one could
+  remove the freeze (PIN-PURE-1). Only `index.ts` may import the authority
+  matrix that `config` is built from. The other rules still run on `index.ts`. The tests run their
   probes with the digest off, so each rule is shown to catch its mutant
   without it.
 - **Scope.** These pins cover `index.ts` only. The imported functions are
