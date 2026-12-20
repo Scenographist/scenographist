@@ -85,6 +85,7 @@ export function parseCsv(text) {
   let row = [];
   let field = '';
   let quoted = false;
+  let closedQuote = false;
   let i = 0;
   while (i < text.length) {
     const ch = text[i];
@@ -94,16 +95,24 @@ export function parseCsv(text) {
         i += 2;
         continue;
       }
-      if (ch === '"') quoted = false;
-      else field += ch;
+      if (ch === '"') {
+        quoted = false;
+        closedQuote = true;
+      } else field += ch;
       i += 1;
       continue;
     }
-    if (ch === '"') quoted = true;
-    else if (ch === ',') {
+    if (closedQuote && ch !== ',' && ch !== '\n' && ch !== '\r')
+      refuse('MALFORMED_REPORT', 'unexpected character after quoted CSV field');
+    if (ch === '"') {
+      if (field !== '') refuse('MALFORMED_REPORT', 'unexpected quote in unquoted CSV field');
+      quoted = true;
+    } else if (ch === ',') {
+      closedQuote = false;
       row.push(field);
       field = '';
     } else if (ch === '\n' || ch === '\r') {
+      closedQuote = false;
       row.push(field);
       rows.push(row);
       row = [];
@@ -113,7 +122,7 @@ export function parseCsv(text) {
     i += 1;
   }
   if (quoted) refuse('MALFORMED_REPORT', 'unterminated quoted CSV field');
-  if (field !== '' || row.length) {
+  if (closedQuote || field !== '' || row.length) {
     row.push(field);
     rows.push(row);
   }
