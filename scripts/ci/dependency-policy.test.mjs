@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { bundleFindings, lockFindings, quarantineFindings, scanRuntime, validateRegister } from './dependency-policy.mjs';
+import { bundleFindings, lockFindings, quarantineFindings, scanRuntime, validateRegister, workflowToolFindings } from './dependency-policy.mjs';
 
 const source = 'https://example.test/license';
 const entry = (id, license, status = 'verified', extra = {}) => ({
   id, license, status, version: '1', runsIn: 'ci', class: 'SELF-HOST',
   source, checkedOn: '2026-12-15', ...extra,
 });
-const register = entries => ({ schema: 1, entries, pendingLockEntries: [] });
+const register = entries => ({ schema: 1, entries, pendingLockEntries: [], workflowRequirements: [] });
 
 test('register requires evidence and a recorded restricted-use decision', () => {
   assert.throws(() => validateRegister(register([entry('custom', 'custom', 'restricted')])), /custom/);
@@ -63,4 +63,18 @@ test('repository check succeeds with Node network permission absent', () => {
     'scripts/ci/dependency-policy.mjs', 'ci'], { encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /0 new or changed/);
+});
+
+
+test('flags undeclared apt and pip tools and requirement files', () => {
+  const tools = {
+    ...register([entry('blender', 'GPL-3.0-only', 'unverified', { installName: 'blender' })]),
+    workflowRequirements: ['scripts/locked.txt'],
+  };
+  assert.deepEqual(workflowToolFindings('- run: sudo apt-get install -y blender surprise\n'
+    + '- run: python -m pip install --require-hashes -r scripts/locked.txt unknown==1 -r other.txt', tools), [
+    'undeclared workflow tool: surprise',
+    'undeclared workflow tool: unknown==1',
+    'undeclared Python requirements: other.txt',
+  ]);
 });

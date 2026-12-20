@@ -1,5 +1,15 @@
 {
   "schema": 1,
+  "workflowRequirements": [
+    "gpu/sam3d/requirements-cpu.lock",
+    "scripts/cad-validate-requirements.txt",
+    "scripts/ci/lint-requirements.txt",
+    "scripts/export-validate-requirements.txt",
+    "scripts/export-validation/requirements.txt",
+    "scripts/mvr/requirements.txt",
+    "scripts/receiving/publication.lock",
+    "scripts/receiving/requirements.lock"
+  ],
   "entries": [
     {
       "id": "@sparkjsdev/spark",
@@ -37,11 +47,22 @@
     },
     {
       "id": "Blender",
+      "installName": "blender",
       "version": "CI runner apt; receiver wheel lock",
       "class": "SELF-HOST",
       "runsIn": "ci-separate-process",
       "license": "GPL-3.0-or-later",
       "source": "https://www.blender.org/about/license/",
+      "status": "unverified"
+    },
+    {
+      "id": "python3-numpy",
+      "installName": "python3-numpy",
+      "version": "CI runner apt",
+      "class": "SELF-HOST",
+      "runsIn": "ci receiver subprocess",
+      "license": "BSD-3-Clause",
+      "source": "https://github.com/numpy/numpy/blob/main/LICENSE.txt",
       "status": "unverified"
     },
     {

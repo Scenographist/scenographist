@@ -14,7 +14,8 @@ const date = /^\d{4}-\d{2}-\d{2}$/;
 const sha = /^[a-f0-9]{64}$/;
 
 export function validateRegister(register) {
-  if (register.schema !== 1 || !Array.isArray(register.entries) || !Array.isArray(register.pendingLockEntries)) {
+  if (register.schema !== 1 || !Array.isArray(register.entries) || !Array.isArray(register.pendingLockEntries)
+    || !Array.isArray(register.workflowRequirements)) {
     throw new Error('Invalid dependency register schema');
   }
   const ids = new Set();
@@ -64,6 +65,36 @@ export function bundleFindings(bundle, register) {
     if ((!safeLicense.test(license) || entry.reviewIssue) && !entry.ownerDecision) return [`${id}: needs recorded owner decision`];
     return [];
   });
+}
+
+// Handles the repository's literal apt/pip workflow installs. Requirement
+// files carry the Python inventory. Scripted installers need separate evidence.
+export function workflowToolFindings(source, register) {
+  const aptNames = new Set(register.entries.map(entry => entry.installName).filter(Boolean));
+  const pythonNames = new Set(register.entries.map(entry => entry.id.toLowerCase()));
+  const requirements = new Set(register.workflowRequirements);
+  const problems = [];
+  const commands = source.replace(/\\\r?\n\s*/g, ' ').split(/\r?\n/);
+  for (const command of commands) {
+    if (command.trimStart().startsWith('#')) continue;
+    for (const match of command.matchAll(/\b(apt-get|apt|pip3?|pipx) install[ \t]+([^|&;#]+)/g)) {
+      const apt = match[1].startsWith('apt');
+      const tokens = match[2].trim().split(/\s+/);
+      for (let i = 0; i < tokens.length; i++) {
+        const token = tokens[i];
+        if (!apt && (token === '-r' || token === '--requirement')) {
+          const path = tokens[++i];
+          if (!requirements.has(path)) problems.push(`undeclared Python requirements: ${path ?? '(missing path)'}`);
+        } else if (!(apt ? ['-y', '--no-install-recommends'] : ['--require-hashes']).includes(token)) {
+          const name = token.split(/[=<>!~[]/, 1)[0];
+          if (!(apt ? aptNames : pythonNames).has(name.toLowerCase())) {
+            problems.push(`undeclared workflow tool: ${token}`);
+          }
+        }
+      }
+    }
+  }
+  return problems;
 }
 
 const runtimePath = /^(?:(?:worker|server|client\/src|shared|gpu|native|script|intelligence-worker\/src)\/.*\.(?:[cm]?[jt]sx?|py|toml|sh|rs|ya?ml|lock|txt)|(?:.*\/)?wrangler[^/]*\.toml|\.dev\.vars\.example|package\.json|\.replit|gpu\/.*\/Dockerfile)$/;
@@ -131,12 +162,20 @@ function main() {
   if (quarantine.schema !== 1 || !Array.isArray(quarantine.entries)) throw new Error('Invalid quarantine schema');
   const previous = base && git('ls-tree', '--name-only', base, quarantinePath).trim()
     ? JSON.parse(git('show', `${base}:${quarantinePath}`)).entries : quarantine.entries;
-  const observed = scanRuntime(git('ls-files', '-z').split('\0').filter(Boolean), readFileSync);
+  const paths = git('ls-files', '-z').split('\0').filter(Boolean);
+  const workflowDrift = paths.filter(path => /^\.github\/workflows\/.*\.ya?ml$/.test(path))
+    .flatMap(path => workflowToolFindings(readFileSync(path, 'utf8'), register).map(finding => `${path}: ${finding}`));
+  for (const finding of workflowDrift) console.error(finding);
+  const tracked = new Set(paths);
+  for (const path of register.workflowRequirements) {
+    if (!tracked.has(path)) throw new Error(`Declared Python requirements file is missing: ${path}`);
+  }
+  const observed = scanRuntime(paths, readFileSync);
   const drift = quarantineFindings(quarantine.entries, observed, previous);
   console.log(`Quarantine candidate: ${observed.length} matched paths; ${drift.length} differences`);
   for (const finding of drift) console[mode === 'strict' ? 'error' : 'warn'](finding);
   // Retirement remains advisory until the owner approves the cutover gates.
-  return fresh.length || (mode === 'strict' && (pending.length || drift.length || observed.length)) ? 1 : 0;
+  return fresh.length || workflowDrift.length || (mode === 'strict' && (pending.length || drift.length || observed.length)) ? 1 : 0;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
