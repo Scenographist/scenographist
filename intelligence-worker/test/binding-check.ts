@@ -671,6 +671,16 @@ export const ENTRY_HANDLERS: Record<string, string> = {
  */
 export const ENTRY_CALLS: Record<string, string> = { runDaily: 'scheduled', runQueue: 'queue', runDlqMonitor: 'runDaily' };
 export const DLQ_HANDOFF = 'if (controller.cron === DLQ_MONITOR_CRON) return runDlqMonitor(controller, env, opts);';
+/**
+ * Their parameter lists, exactly (as printed, whitespace collapsed). A default-parameter initializer runs before
+ * the first statement, so before the handoff and the kill-switch read, and a parameter could shadow
+ * a name the handoff uses (second review of #679, B1-DEFAULT-PARAM).
+ */
+export const ENTRY_PARAMS: Record<string, string> = {
+  runDaily: 'controller: { cron: string; scheduledTime: number; }, env: Env, opts: DailyOptions = {}',
+  runDlqMonitor: 'controller: { cron: string; scheduledTime: number; }, env: Env, opts: DailyOptions = {}',
+  runQueue: 'batch: MessageBatchLike, env: Env, opts: { log?: (entry: Record<string, unknown>) => void; now?: () => number; } = {}',
+};
 
 function entryCallFindings(name: string, file: ts.SourceFile, entry: ts.ObjectLiteralExpression): string[] {
   const out: string[] = [];
@@ -701,6 +711,10 @@ function entryCallFindings(name: string, file: ts.SourceFile, entry: ts.ObjectLi
   };
   visit(file);
   for (const callee of Object.keys(ENTRY_CALLS)) if (calls[callee] !== 1) out.push(`${name}: ${callee} must be called exactly once, found ${calls[callee] ?? 0}`);
+  for (const [fn, params] of Object.entries(ENTRY_PARAMS)) {
+    const decls = file.statements.filter((st): st is ts.FunctionDeclaration => ts.isFunctionDeclaration(st) && st.name?.text === fn);
+    if (decls.length !== 1 || flat(decls[0].parameters.map((x) => x.getText(file)).join(', ')) !== params) out.push(`${name}: ${fn}'s parameters are not the pinned ones`);
+  }
   return out;
 }
 

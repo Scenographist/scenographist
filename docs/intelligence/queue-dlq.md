@@ -542,16 +542,23 @@ steps. The run then throws, so the platform records a failure.
   be called only as `runDaily`'s first statement (`DLQ_HANDOFF`), `runDaily`
   only from the `scheduled` handler and `runQueue` only from the `queue`
   handler (`ENTRY_CALLS`). So no request and no consumer batch can run the
-  check that skips the kill switch (review of #679, B1).
+  check that skips the kill switch (review of #679, B1). Their parameter
+  lists are pinned exactly (`ENTRY_PARAMS`): a default-parameter
+  initializer would run before the handoff and the kill-switch read, and a
+  parameter could shadow a name the handoff uses (B1-DEFAULT-PARAM).
 - Tests:
   - `queue.test.ts` runs it with the switch engaged and released, with a
     stuck queued batch, an undispatched outbox row, an expired nonce and an
-    orphan object waiting. Every table but `dlq_status` is unchanged and
-    nothing is sent. A daily run at the same time changes all four (the
+    orphan object waiting. Every table but `dlq_status` and every
+    quarantine object are unchanged, and nothing is sent. The scheduled
+    entry, called with no options, with the switch engaged, changes
+    nothing either. A daily run at the same time changes all four (the
     control).
   - `workerd.test.ts` runs it in workerd under the lockdown, after a
-    reviewer engages the switch. Every table but `dlq_status` is unchanged,
-    and the released daily run is the control.
+    reviewer engages the switch, with a deferred queued batch, an expired
+    nonce and an orphan object waiting. Every table but `dlq_status` and
+    every quarantine object are unchanged, no message reaches the consumer
+    and no email is sent. The released daily run is the control.
 
 ## Limitations
 

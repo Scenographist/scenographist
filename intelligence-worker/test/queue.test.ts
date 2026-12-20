@@ -31,7 +31,7 @@ import {
   type ProcessOutcome,
 } from '../src/queue.ts';
 import { APPROVAL_SQL, bindingFindings, graphFindings, LOCKDOWN_SHA256, moduleSpecifiers } from './binding-check.ts';
-import { delivered, emulatedD1, migrationsSql, read, type DeliveredMessage, type EmulatedD1 } from './emulation.ts';
+import { delivered, emulatedD1, migrationsSql, read, type DeliveredMessage, type EmulatedD1, type EmulatedR2 } from './emulation.ts';
 import { body, count, KILL_SWITCH, OTHER_EVENTS, ORIGIN, rig, TEST_EVENTS, type Rig } from './rig.ts';
 
 // node:sqlite rows have a null prototype: copied to plain objects for deepEqual.
@@ -624,7 +624,11 @@ test('the exempt dead-letter check touches nothing else, even with stuck, undisp
   const later = r.clock.now + STUCK_QUEUED_SECONDS + 1;
   const tables = rows(r.env.INTEL_DB, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('dlq_status', 'd1_migrations') ORDER BY name").map((t) => t.name as string);
   assert.ok(tables.includes('batch_lifecycle') && tables.includes('ingestion_nonces') && tables.includes('outbox') && tables.includes('reconciliation_findings'), tables.join());
-  const snapshot = () => Object.fromEntries(tables.map((t) => [t, rows(r.env.INTEL_DB, `SELECT * FROM ${t}`)]));
+  // Every quarantine object too: keys, bytes and metadata (second review of #679, T1-R2).
+  const quarantine = r.env.INTEL_QUARANTINE as unknown as EmulatedR2;
+  const objects = () => [...quarantine.objects].map(([key, o]) => JSON.stringify([key, [...o.bytes], o.customMetadata ?? null, o.contentType ?? null, o.uploaded.getTime()])).sort();
+  const snapshot = (): Record<string, unknown> => ({ ...Object.fromEntries(tables.map((t) => [t, rows(r.env.INTEL_DB, `SELECT * FROM ${t}`)])), '#quarantine': objects() });
+  assert.ok(objects().length >= 3, 'two batches and the orphan');
   for (const engaged of [true, false]) {
     if (engaged) engage(r);
     else r.release();
@@ -635,6 +639,22 @@ test('the exempt dead-letter check touches nothing else, even with stuck, undisp
     assert.equal(r.env.INTEL_QUEUE.sent.length, sentBefore, `engaged=${engaged}: nothing sent`);
     assert.deepEqual(logs.map((e) => e.event), ['dlq-status']);
   }
+  // The scheduled entry as the platform calls it (no options, so every default parameter is evaluated),
+  // with the switch engaged: the daily run reads the kill switch and does nothing else (B1-DEFAULT-PARAM).
+  engage(r);
+  const engagedBefore = snapshot();
+  const realLog = console.log;
+  const printed: string[] = [];
+  console.log = (line: string) => void printed.push(line);
+  try {
+    await worker.scheduled({ cron: DAILY_CRON, scheduledTime: later * 1000 }, r.env);
+  } finally {
+    console.log = realLog;
+  }
+  assert.deepEqual(snapshot(), engagedBefore, 'engaged: the daily run changes nothing');
+  assert.deepEqual(printed.map((l) => JSON.parse(l).event), ['reconcile-skipped']);
+  assert.deepEqual(lifecycle(r, stuck), { state: 'queued', seq: 1 });
+  r.release();
   // The control: the daily run at the same time does all four, so the snapshot would have seen them.
   const before = snapshot();
   await runDaily({ cron: DAILY_CRON, scheduledTime: later * 1000 }, r.env, { log: () => {} });
@@ -917,6 +937,19 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
     [handoff, '  if (controller.cron.trim() === DLQ_MONITOR_CRON) return runDlqMonitor(controller, env, opts);'],
     [handoff, `${handoff}\n  if (controller.cron === DAILY_CRON) await runDlqMonitor(controller, env, opts);`],
     [handoff, ''],
+    // A default-parameter initializer runs before the handoff and the kill-switch read; a parameter can shadow
+    // the handoff's names (second review of #679, B1-DEFAULT-PARAM).
+    [
+      'env: Env, opts: DailyOptions = {}): Promise<void> {\n  if (controller.cron === DLQ_MONITOR_CRON)',
+      'env: Env, opts: DailyOptions = (controller.cron === DAILY_CRON && void sweepStuckQueued(env.INTEL_DB, { now: Math.floor(controller.scheduledTime / 1000), limit: STUCK_SWEEP_LIMIT }), {})): Promise<void> {\n  if (controller.cron === DLQ_MONITOR_CRON)',
+    ],
+    [
+      'env: Env, opts: DailyOptions = {}): Promise<void> {\n  if (controller.cron === DLQ_MONITOR_CRON)',
+      'env: Env, opts: DailyOptions = {}, DLQ_MONITOR_CRON = controller.cron): Promise<void> {\n  if (controller.cron === DLQ_MONITOR_CRON)',
+    ],
+    ['export async function runDaily(controller: {', 'export async function runDaily(controller: { cron: string; scheduledTime: number } = { cron: DLQ_MONITOR_CRON, scheduledTime: 0 }, _c?: {'],
+    ['export async function runDlqMonitor(controller: { cron: string; scheduledTime: number }, env: Env,', 'export async function runDlqMonitor(controller: { cron: string; scheduledTime: number }, { ...env }: Env,'],
+    ['export async function runQueue(batch: MessageBatchLike, env: Env, opts', 'export async function runQueue(batch: MessageBatchLike, env: Env, extra = void dispatchOutbox, opts'],
   ]) assert.notDeepEqual(bindingFindings('index.ts', index.replace(from, to)), [], to);
   assert.notDeepEqual(bindingFindings('index.ts', inIndex('export async function helper(c: { cron: string; scheduledTime: number }, env: Env) { return runDlqMonitor(c, env); }')), []);
   // The readDlqMetrics import, found by name whatever the line layout (R7-COV-1).
