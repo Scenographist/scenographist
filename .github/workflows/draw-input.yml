@@ -40,6 +40,8 @@ on:
       - package-lock.json
       - playwright.config.ts
       - scripts/e2e-server.mjs
+      - tests/e2e/fixture-auth.ts
+      - tests/e2e/registration-pacing.ts
       - .github/workflows/draw-input.yml
   push:
     branches: [main]
@@ -82,6 +84,8 @@ on:
       - package-lock.json
       - playwright.config.ts
       - scripts/e2e-server.mjs
+      - tests/e2e/fixture-auth.ts
+      - tests/e2e/registration-pacing.ts
       - .github/workflows/draw-input.yml
 permissions:
   contents: read

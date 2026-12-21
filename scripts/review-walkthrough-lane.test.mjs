@@ -9,7 +9,14 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const workflow = readFileSync(join(root, ".github/workflows/review-walkthrough.yml"), "utf8");
-const HARNESS = ["playwright.config.ts", "scripts/e2e-server.mjs", "scripts/e2e-diagnostics.mjs"];
+const HARNESS = [
+  "package.json",
+  "package-lock.json",
+  "playwright.config.ts",
+  "scripts/e2e-server.mjs",
+  "scripts/e2e-diagnostics.mjs",
+  "tests/e2e/registration-pacing.ts",
+];
 
 /** The quoted entries of the `paths:` list under one trigger. */
 function paths(trigger) {
