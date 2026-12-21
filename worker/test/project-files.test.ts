@@ -152,3 +152,37 @@ it('refuses a body longer than its declared length before storage', async () => 
   expect(response.status).toBe(400);
   expect(await list(owner, projectId)).toEqual([]);
 });
+
+it("keeps private project data and package storage out of the generic media reader", async () => {
+  const file = await (await upload(owner, projectId, png("fixture"))).json() as ProjectFile;
+  const paths = [`projects/${projectId}/files/${file.id}`, `projects/${projectId}/brief-draft.json`,
+    "exports/fixture/manifest.json", "publications/fixture/model.glb", "quarantine/fixture.glb"];
+  for (const path of paths.slice(1)) await env.BUCKET.put(`users/${owner.id}/${path}`, "internal-fixture");
+  for (const path of paths) {
+    const response = await requestAs(owner, `/api/assets/users/${owner.id}/${path}`, { headers: { Range: "bytes=0-3" } });
+    expect(response.status).toBe(404);
+    expect(response.headers.get("Content-Range")).toBeNull();
+    expect(await response.text()).not.toContain("internal-fixture");
+  }
+  expect((await requestAs(owner, file.url)).status).toBe(200);
+});
+
+it("rechecks ownership and existence before returning range metadata for identical project bytes", async () => {
+  const bytes = png("two scopes");
+  const own = await (await upload(owner, projectId, bytes)).json() as ProjectFile;
+  const otherProject = await createProject(other, "Independent copy");
+  const independent = await (await upload(other, otherProject, bytes)).json() as ProjectFile;
+  expect(independent.id).toBe(own.id);
+  const range = { headers: { Range: "bytes=0-3" } };
+  const result = await requestAs(owner, own.url, range);
+  expect(result.status).toBe(206);
+  expect(result.headers.get("Content-Range")).toBe(`bytes 0-3/${bytes.length}`);
+  expect(result.headers.get("Cache-Control")).toBe("private, no-store");
+  expect(new Uint8Array(await result.arrayBuffer())).toEqual(bytes.subarray(0, 4));
+  const denied = await requestAs(other, own.url, range);
+  expect(denied.status).toBe(404);
+  expect(denied.headers.get("Content-Range")).toBeNull();
+  expect((await requestAs(owner, own.url, { method: "DELETE" })).status).toBe(204);
+  expect((await requestAs(owner, own.url, range)).status).toBe(404);
+  expect((await requestAs(other, independent.url, range)).status).toBe(206);
+});

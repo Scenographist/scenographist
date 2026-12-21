@@ -203,7 +203,10 @@ describe("owner routes", () => {
     await addObjects([object("chair", 2, 0, glb)]);
     const { token } = await link({ access: "view" });
     const body = (await (await request(`/api/review/${token}`)).json()) as any;
-    expect(body.ar).toEqual({ chair: usdz });
+    expect(body.ar.chair).toMatch(/^media-[a-f0-9]{64}\.usdz$/);
+    expect(JSON.stringify(body)).not.toContain(`users/${owner.id}/`);
+    expect((await request(`/api/review/${token}/assets/${body.ar.chair}`)).status).toBe(200);
+    expect((await request(`/api/review/${before}/assets/${body.ar.chair}`)).status).toBe(404);
     expect((await request(`/api/review/${token}/assets/${usdz}`)).status).toBe(200);
     expect((await request(`/api/review/${before}/assets/${usdz}`)).status).toBe(404);
   });
@@ -267,7 +270,11 @@ describe("anonymous access", () => {
     for (const key of [mine, unreferenced, theirs]) await env.BUCKET.put(key, "glb");
     await addObjects([object("a", 0, 0, mine)]);
     const { token } = await link({ access: "view" });
-    const ok = await request(`/api/review/${token}/assets/${mine}`);
+    const snapshot = await (await request(`/api/review/${token}`)).json() as { scene: { objects: { asset: string }[] } };
+    const handle = snapshot.scene.objects[0].asset;
+    expect(handle).toMatch(/^media-[a-f0-9]{64}\.glb$/);
+    expect(JSON.stringify(snapshot)).not.toContain(mine);
+    const ok = await request(`/api/review/${token}/assets/${handle}`);
     expect(ok.status).toBe(200);
     expect(ok.headers.get("Cache-Control")).toContain("private");
     expect(await ok.text()).toBe("glb");

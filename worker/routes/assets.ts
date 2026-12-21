@@ -1,3 +1,4 @@
+import { isOwnerSceneMedia } from "../lib/scene-media-access";
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { notFound, forbidden, badRequest } from "../lib/errors";
@@ -109,16 +110,30 @@ assets.get("/api/assets/*", async (c) => {
   if (!key.startsWith(`users/${userId}/`)) {
     throw forbidden("Not your asset");
   }
+  if (!isOwnerSceneMedia(userId, key)) throw notFound("Asset not found");
 
+  const media = await readMedia(c.env.BUCKET, key, c.req.raw);
+  if (media instanceof Response) return media;
+  const { object, range } = media;
+  const headers = new Headers();
+  object.writeHttpMetadata(headers);
+  headers.set("etag", object.httpEtag);
+  // Require the session check on each read, including browser reuse after sign-out.
+  headers.set("Cache-Control", "private, no-store");
+  headers.set("X-Content-Type-Options", "nosniff");
+  return mediaResponse(object, headers, range);
+});
+
+async function readMedia(bucket: R2Bucket, key: string, request: Request, missing = "Asset not found") {
   // Resolve a single range against stored size; R2 may otherwise return a
   // zero-length 206 for an offset beyond EOF. Invalid/multipart ranges are
   // ignored (full response), as permitted by HTTP Range semantics.
-  const ranged = c.req.header("range");
+  const ranged = request.headers.get("Range");
   let requested: { offset: number; length: number } | undefined;
   if (ranged) {
-    const head = await c.env.BUCKET.head(key);
-    if (!head) throw notFound("Asset not found");
-    const ifRange = c.req.header("if-range");
+    const head = await bucket.head(key);
+    if (!head) throw notFound(missing);
+    const ifRange = request.headers.get("If-Range");
     const match = /^bytes=(\d*)-(\d*)$/.exec(ranged);
     if (match && (!ifRange || ifRange === head.httpEtag)) {
       const suffix = match[1] === "", first = Number(match[1]), last = Number(match[2]);
@@ -129,27 +144,22 @@ assets.get("/api/assets/*", async (c) => {
       requested = { offset, length: end - offset + 1 };
     }
   }
-  const object = await c.env.BUCKET.get(key, requested ? { range: requested } : undefined);
-  if (!object) throw notFound("Asset not found");
+  const object = await bucket.get(key, requested ? { range: requested } : undefined);
+  if (!object) throw notFound(missing);
 
-  const headers = new Headers();
-  object.writeHttpMetadata(headers);
-  headers.set("etag", object.httpEtag);
+  return { object, range: requested };
+}
+
+function mediaResponse(object: R2ObjectBody, headers: Headers, range?: { offset: number; length: number }) {
   headers.set("Accept-Ranges", "bytes");
-  // Assets are per-user; a shared cache must not serve one user's render to
-  // another even though the URL is unguessable.
-  headers.set("Cache-Control", "private, max-age=31536000, immutable");
-  const range = object.range as { offset?: number; length?: number } | undefined;
-  if (requested && range && "offset" in range) {
-    const offset = range.offset ?? 0,
-      length = range.length ?? object.size - offset;
-    headers.set("Content-Range", `bytes ${offset}-${offset + length - 1}/${object.size}`);
-    headers.set("Content-Length", String(length));
+  if (range) {
+    headers.set("Content-Range", `bytes ${range.offset}-${range.offset + range.length - 1}/${object.size}`);
+    headers.set("Content-Length", String(range.length));
     return new Response(object.body, { status: 206, headers });
   }
   headers.set("Content-Length", String(object.size));
   return new Response(object.body, { headers });
-});
+}
 
 /**
  * Project files (#152): the Files screen's uploads, stored in R2 under the
@@ -201,19 +211,19 @@ assets.get("/api/projects/:id/files/:fileId", async (c) => {
   const userId = c.get("userId"), projectId = c.req.param("id"), fileId = c.req.param("fileId");
   await ownedProject(c.env.DB, projectId, userId);
   if (!FILE_ID.test(fileId)) throw notFound("File not found");
-  const object = await c.env.BUCKET.get(filePrefix(userId, projectId) + fileId);
-  if (!object) throw notFound("File not found");
+  const media = await readMedia(c.env.BUCKET, filePrefix(userId, projectId) + fileId, c.req.raw, "File not found");
+  if (media instanceof Response) return media;
+  const { object, range } = media;
   const headers = new Headers();
   object.writeHttpMetadata(headers);
   headers.set("etag", object.httpEtag);
   // Account changes and session revocation must reach the ownership gate even
   // when the same browser previously downloaded these immutable bytes.
   headers.set("Cache-Control", "private, no-store");
-  headers.set("Content-Length", String(object.size));
   headers.set("X-Content-Type-Options", "nosniff");
   const name = (object.customMetadata?.filename ?? fileId).replace(/["\\]/g, "");
   headers.set("Content-Disposition", `${c.req.query("download") ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(name)}`);
-  return new Response(object.body, { headers });
+  return mediaResponse(object, headers, range);
 });
 
 assets.delete("/api/projects/:id/files/:fileId", async (c) => {
