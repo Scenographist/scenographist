@@ -56,6 +56,28 @@ describe('#385 calibrated AR (fixture maths; no device)', () => {
     expect(solve([A, B], { floorNormal: vec(0, 1, 0.5) })).toEqual({ ok: false, error: 'The detected floor is tilted 26.6°; find a level floor area and scan again' });
   });
 
+  it('levels the checkpoints and re-measured baselines in the same coordinate frame', () => {
+    const t = 8 * Math.PI / 180;
+    const raw = (x: number, z: number): [number, number, number] => [x, -z * Math.sin(t), z * Math.cos(t)];
+    const a = raw(2, 3), b = raw(3, 4);
+    const cal = ok(solve([ref("A", [0, 0, 0], a), ref("B", [1, 0, 1], b)], {
+      floorNormal: vec(0, Math.cos(t), Math.sin(t)),
+    }));
+    const measured = checkpoint(cal, { id: "C", take: vec(0, 0, 1), site: vec(...raw(2, 4)), unit: "m" });
+    expect(measured).toMatchObject({ horizontalM: expect.closeTo(0, 10), verticalM: expect.closeTo(0, 10) });
+    expect(baselineOrientationErrorDeg(cal, vec(...a), vec(...b))).toBeCloseTo(0, 10);
+  });
+
+  it('refuses unusable normals, re-labelled controls and invalid observations', () => {
+    for (const floorNormal of [vec(0, 0, 0), vec(NaN, 1, 0), vec(0, Infinity, 0)]) {
+      expect(solve([A, B], { floorNormal })).toEqual({ ok: false, error: expect.stringMatching(/floor normal/) });
+    }
+    const cal = ok(solve([A, B]));
+    expect(checkpoint(cal, { id: "renamed-A", take: A.take, site: A.site, unit: "m" })).toHaveProperty("error");
+    expect(checkpoint(cal, { id: "C", take: vec(0, 0, 1), site: vec(0, NaN, 1), unit: "m" })).toHaveProperty("error");
+    expect(judge(declareTolerance("layout-check", "invalid"), { id: "C", horizontalM: 0, verticalM: 0 }, "also invalid")).toHaveProperty("error");
+  });
+
   it('checks the 1 m fixture: baseline length residual and the independent checkpoint residual', () => {
     const cal = ok(solve([A, ref('B', [1, 0, 0], [3.004, 0, 3])]));
     expect(round(cal.residuals.baselineLengthM, 6)).toBe(0.004);
