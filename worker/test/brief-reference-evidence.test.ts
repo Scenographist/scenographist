@@ -68,7 +68,7 @@ describe("project-scoped source decisions", () => {
     expect((await call({ kind: "review", id: "plan", decision: "confirm", rationale: "Late read" }, priorVersion)).status).toBe(409);
     expect(draft.assertions).toMatchObject([
       { id: "plan", status: "needs-review", digest: corrected, intent: { metresPerUnit: null },
-        previous: [{ digest: first, status: "confirmed", rationale: "Checked by the designer" }] },
+        previous: [{ digest: first, status: "confirmed", rationale: "Checked by the designer", intent: dimension(2) }] },
       { id: "palette", status: "confirmed", digest: photo, rationale: "Checked by the designer" },
       { id: "text", status: "suggested" }, { id: "frame", status: "suggested", digest: model },
     ]);

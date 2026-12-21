@@ -34,7 +34,7 @@ export type BriefReferenceAssertion = z.infer<typeof referenceDecision> & {
   status: "suggested" | "needs-review" | "confirmed" | "dismissed";
   rationale?: string;
   /** Bounded prior source identities and decision rationale, never output bytes. */
-  previous?: Array<{ digest: string; draftRevision: number; status: BriefReferenceAssertion["status"]; rationale?: string; locator: BriefReferenceLocator }>;
+  previous?: Array<{ digest: string; draftRevision: number; status: BriefReferenceAssertion["status"]; rationale?: string; locator: BriefReferenceLocator; intent: z.infer<typeof intent> }>;
 };
 
 export const briefReferenceEdit = z.object({
@@ -65,6 +65,6 @@ export function supersedeReference(assertion: BriefReferenceAssertion, locator: 
     confidence: "unverified", rationale: undefined,
     intent: assertion.intent.role === "dimension" ? { ...assertion.intent, metresPerUnit: null } : assertion.intent,
     previous: [...(assertion.previous ?? []).slice(-3),
-      { digest: oldDigest, draftRevision, status, ...(rationale ? { rationale } : {}), locator: assertion.locator }],
+      { digest: oldDigest, draftRevision, status, ...(rationale ? { rationale } : {}), locator: assertion.locator, intent: assertion.intent }],
   };
 }
