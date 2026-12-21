@@ -83,7 +83,7 @@ interface ProjectFileSink {
 - an attach that loaded the draft before a discard and saves after it is refused on the discarded version, reloads, and creates a fresh draft holding only the reference: the discarded brief text is not revived;
 - after a delayed attach into another project is refused, returning to the first project and re-picking gives the same reference, attached once;
 - an attach of project A's file run against project B (the user navigated away) is refused (400): B's draft is not created and A's file is untouched;
-- an interrupted attach, then the file deleted: the next pick re-stores it and attaches once; a further identical pick is `unchanged` and the attach is `already` (one reference, one file);
+- an interrupted attach followed by file removal leaves the file and reference absent, including when Drive returns a newer version with the same bytes;
 - the user's own uploads (an asset and a project file) stay in the draft, and an unrelated project file (a PDF rider) is untouched and never added;
 - a save whose response was lost is replayed with the same mutation id: one version, one reference;
 - a stale revision: another tab saves between load and save, the attach conflicts, reloads and keeps both edits;
@@ -97,9 +97,9 @@ interface ProjectFileSink {
   - successive revisions: the newer revision is shown though the older refresh finished last; both byte sets are kept; the draft is untouched;
   - the same revision twice, finishing in either order: the first to finish is `applied`, the other `unchanged`; one file; the import time is the applied one's; a later sequential refresh is `unchanged`;
   - the same revision after a failed refresh: the retry and an overlapping refresh apply once (receipts: applied, refused, applied, unchanged), one file;
-  - a grant revoked mid-refresh: the download fails, `source_unavailable`, nothing stored, last success unchanged; the next refresh is `connection_revoked` with no Drive call.
+  - a grant revoked mid-refresh: an otherwise successful download is refused before storage, with `connection_revoked`. The next refresh makes no Drive call. A cancelled selection also discards late bytes.
 
-**Owner decision (replacement semantics), decided 10 December 2026: keep both (append).** When a venue file changes in Drive and is imported again, the draft keeps its reference to the earlier copy and gains the new one; the user removes the old reference by hand. Nothing to build. A later replace or ask-the-user option would first need the Drive file → Files id link stored: today a receipt carries the Drive file id and version but no Files id (the connect contract has no field for it), and `projectFileSink` does not keep the source with the file. Drive token storage (prerequisite 2) is still open, by the owner's choice, until the Google project exists.
+**Owner decision (replacement semantics), decided 10 December 2026: keep both (append).** When a venue file changes in Drive and is imported again, the draft keeps its reference to the earlier copy and gains the new one; the user removes the old reference by hand. New private receipts bind the Drive source version to the imported content digest. The append behavior remains in place. Drive token storage (prerequisite 2) is still open, by the owner's choice, until the Google project exists.
 
 `client/src/lib/drive-draft.test.ts` covers the uncertain retry, a new draft, a full draft, repeated conflicts and refusals.
 
@@ -113,4 +113,4 @@ These cannot run from a session:
 
 Sign-in stays `openid email profile` (`worker/test/google-signin-scope.test.ts`), and `DRIVE_IMPORT_ENABLED` stays `false` until that run passes.
 
-When all four exist, the remaining work is: the token exchange and refresh for the Drive grant, a Picker launch in the brief form, one route calling `importSelectedFile`, and switching the Connect catalogue entry to available.
+When all four exist, the remaining work is: the token exchange and refresh for the Drive grant, a Picker launch in the brief form, one route using the authoritative grant reader and abort signal, staging into trusted quarantine and committing under the current authority and deletion policy. The Connect catalogue can report availability after the owner acceptance run.
