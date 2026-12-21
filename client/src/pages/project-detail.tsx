@@ -792,6 +792,9 @@ export default function ProjectDetail() {
                   <UserMinus className="h-4 w-4" />
                   <span>Manage review links</span>
                 </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link href={`/projects/${project.id}/estimates`}>Project estimates</Link>
+                </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem className="gap-3 cursor-pointer text-destructive" data-testid="menu-delete">
                   <Trash2 className="h-4 w-4" />

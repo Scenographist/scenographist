@@ -1,4 +1,5 @@
 import { briefDraftKey, deleteProjectFiles } from "../services/projectFiles";
+import { deleteProjectEstimates } from "../services/project-estimate-files";
 import { sceneRequest } from "../services/scene";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -220,6 +221,7 @@ projects.delete("/api/projects/:id", async (c) => {
     .run();
 
   if (!result.meta.changes) throw notFound("Project not found");
+  await deleteProjectEstimates(c.env, c.get("userId"), c.req.param("id"));
   return c.body(null, 204);
 });
 

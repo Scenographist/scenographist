@@ -38,6 +38,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { isSuperAdmin } from "@/components/admin/api";
 
 const Studio = lazy(() => import("@/pages/studio"));
+const ProjectEstimates = lazy(() => import("@/pages/project-estimates"));
 // Development-only component gallery (#4); tree-shaken from production builds.
 const GalleryPage = import.meta.env.DEV ? lazy(() => import("@/pages/gallery")) : null;
 // Development-only #156 field-mode prototype; not shipped until #158 is signed off.
@@ -95,6 +96,9 @@ function Router() {
         <Route path="/projects" component={Projects} />
         <Route path="/projects/new" component={NewSceneRoute} />
         <Route path="/queue" component={RenderQueue} />
+        <Route path="/projects/:id/estimates">
+          <Suspense fallback={<p role="status" className="p-8">Opening project estimates…</p>}><ProjectEstimates /></Suspense>
+        </Route>
         <Route path="/projects/:id" component={ProjectDetail} />
         <Route path="/studio/:id">
           <Suspense
