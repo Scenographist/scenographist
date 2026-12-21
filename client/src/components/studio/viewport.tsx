@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import type { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone as cloneModel } from "three/addons/utils/SkeletonUtils.js";
 import { partOwner, objectParts, partVisible } from "@shared/part-tree";
 import { retainPart, hideAssignedParts } from "./part-mesh";
@@ -133,6 +133,8 @@ interface Props {
   /** Guided (#5): no fps/tris or caption lines, and readouts sit clear of the
    * selection bar along the bottom edge. */
   minimalReadouts?: boolean;
+  /** Cap the backing buffer without changing the CSS layout or picking coordinates. */
+  maxPixelRatio?: number;
 }
 export function Viewport({
   scene,
@@ -166,6 +168,7 @@ export function Viewport({
   contextLostHint = "The outliner and inspector still edit the scene. Your scene is safe.",
   restartFocus,
   minimalReadouts = false,
+  maxPixelRatio = 2,
 }: Props) {
   useDisplayUnits();
   const host = useRef<HTMLDivElement>(null),
@@ -220,7 +223,7 @@ export function Viewport({
       setError("WebGL is unavailable. Use the outliner and numeric inspector to edit this scene.");
       return;
     }
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(devicePixelRatio, maxPixelRatio));
     renderer.shadowMap.enabled = true;
     const onContextLost = (event: Event) => {
       // preventDefault lets the browser offer a restore.
@@ -257,7 +260,7 @@ export function Viewport({
       renderer.forceContextLoss();
       renderer.domElement.remove();
     };
-  }, [scene.id, view, !!onReady, rendererGeneration]);
+  }, [scene.id, view, !!onReady, maxPixelRatio, rendererGeneration]);
   useEffect(() => {
     const container = host.current;
     const renderer = rendererRef.current;
@@ -377,7 +380,13 @@ export function Viewport({
     const isolatedParent = isolatedId
       ? scene.objects.find((o) => o.id === isolatedId)
       : undefined;
-    const loader = new GLTFLoader();
+    let colliderLoader: Promise<GLTFLoader> | undefined;
+    const loader: Pick<GLTFLoader, "parseAsync"> = {
+      async parseAsync(data, path) {
+        colliderLoader ??= import("three/addons/loaders/GLTFLoader.js").then(({ GLTFLoader }) => new GLTFLoader());
+        return (await colliderLoader).parseAsync(data, path);
+      },
+    };
     const abort = new AbortController();
     const worldDisposers: (() => void)[] = [];
     const ownedPartMaterials = new Set<THREE.Material>();
@@ -1123,6 +1132,7 @@ export function Viewport({
     };
   }, [
     rendererGeneration,
+    maxPixelRatio,
     scene.id,
     sceneContent,
     !!onReady,
