@@ -59,6 +59,8 @@ it("keeps versions owner-only and serves PDF and CSV derived from the explicit p
   const b = structuredClone(terms);
   b.previousId = first.id;
   b.lines[2].quote!.unitCost = "21.25";
+  b.lines[2].method = "hire";
+  b.lines[2].wastePercent = "5";
   b.lines[2].clientLabel = null;
   b.lines[3].clientLabel = "=1+1";
   const revision = await requestAs(owner, endpoint, json("POST", b));
@@ -69,6 +71,10 @@ it("keeps versions owner-only and serves PDF and CSV derived from the explicit p
   expect((await requestAs(other, endpoint)).status).toBe(404);
   expect((await requestAs(other, `${endpoint}/${second.id}/handoff/csv`)).status).toBe(404);
   expect((await request(`${endpoint}/${second.id}/handoff/pdf`)).status).toBe(401);
+
+  const archived = await (await requestAs(owner, `${endpoint}/${second.id}`)).json() as { estimate: ProjectEstimate };
+  expect(archived.estimate.lines[2]).toMatchObject({ method: "hire", wastePercent: "5" });
+  expect(estimateSummary(archived.estimate, terms)).toMatchObject({ total: "63.71", delta: "11.96" });
 
   const csvResponse = await requestAs(owner, `${endpoint}/${second.id}/handoff/csv`);
   expect(csvResponse.headers.get("Cache-Control")).toBe("private, no-store");

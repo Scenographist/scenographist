@@ -64,8 +64,12 @@ function EstimateEditor({ endpoint, base, saved, cancel }: {
             <label className={fieldClass}>Line name<Input value={line.label} maxLength={100} onChange={e => patchLine(line.id, { label: e.target.value })} /></label>
             <label className={fieldClass}>Quantity<Input inputMode="decimal" value={line.quantity} onChange={e => patchLine(line.id, { quantity: e.target.value })} /></label>
             <label className={fieldClass}>Unit<select className={selectClass} value={line.unit} onChange={e => patchLine(line.id, { unit: e.target.value as EstimateLine["unit"] })}>
-              {["each", "m", "m²", "day", "lot"].map(unit => <option key={unit}>{unit}</option>)}
+              {["each", "m", "m²", "hour", "day", "lot"].map(unit => <option key={unit}>{unit}</option>)}
             </select></label>
+            <label className={fieldClass}>Cost method<select className={selectClass} value={line.method ?? ""} onChange={e => patchLine(line.id, { method: (e.target.value || undefined) as EstimateLine["method"] })}>
+              <option value="">Unspecified</option><option value="purchase">Purchase</option><option value="hire">Hire</option><option value="reuse">Reuse</option><option value="labour">Labour</option>
+            </select></label>
+            <label className={fieldClass}>Waste allowance (%)<Input inputMode="decimal" value={line.wastePercent ?? ""} onChange={e => patchLine(line.id, { wastePercent: e.target.value || undefined })} /><span className="text-muted-foreground">Increases the quantity used to calculate cost.</span></label>
             <label className={fieldClass}>Cost basis<select className={selectClass} value={line.quote?.basis ?? "unknown"} onChange={e => {
               const basis = e.target.value as "unknown" | "supplier-quote" | "allowance";
               patchLine(line.id, { quote: basis === "unknown" ? null : { ...(line.quote ?? { unitCost: "", currency: draft.currency, source: "", validUntil: null }), basis } });
@@ -176,7 +180,7 @@ function ProjectEstimateWorkspace({ projectId }: { projectId: string }) {
       {summary.delta && <p className="text-sm">Revision delta {summary.delta} {selected.estimate.currency}</p>}
       <ul className="divide-y text-sm">
         {selected.estimate.lines.map((line, index) => <li className="flex flex-wrap justify-between gap-2 py-2" key={line.id}>
-          <span>{line.label}{previous.data && ` · ${summary.changes[index].change}`}</span>
+          <span>{line.label}{line.method && ` · ${line.method}`}{previous.data && ` · ${summary.changes[index].change}`}</span>
           <span>{summary.rows[index].amount ?? "Unpriced"} · {rowStatus(summary.rows[index].status)}</span>
         </li>)}
       </ul>

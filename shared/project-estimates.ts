@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ZERO, mul, parseDecimal, sub, sum, toFixed } from "./pricing/exact";
+import { add, div, mul, parseDecimal, sub, sum, toFixed } from "./pricing/exact";
 
 const decimal = z.string().regex(/^\d{1,10}(?:\.\d{1,6})?$/, "Enter a decimal without a currency symbol");
 const currency = z.string().regex(/^[A-Z]{3}$/, "Enter a three-letter currency code");
@@ -20,7 +20,9 @@ export const estimateLineSchema = z.object({
   label,
   clientLabel: label.nullable(),
   quantity: decimal.refine(value => Number(value) > 0, "Quantity must be greater than zero"),
-  unit: z.enum(["each", "m", "m²", "day", "lot"]),
+  unit: z.enum(["each", "m", "m²", "hour", "day", "lot"]),
+  method: z.enum(["purchase", "hire", "reuse", "labour"]).optional(),
+  wastePercent: decimal.refine(value => Number(value) <= 100, "Waste allowance must be between 0 and 100 percent").optional(),
   quote: quote.nullable(),
   leadDays: z.object({ minimum: z.number().int().min(0).max(3650), maximum: z.number().int().min(0).max(3650), basis: z.enum(["supplier", "assumed"]) })
     .strict().refine(range => range.maximum >= range.minimum).nullable(),
@@ -61,8 +63,11 @@ function calculate(estimate: ProjectEstimate, client: boolean) {
     const expired = !!quote?.validUntil && quote.validUntil < estimate.asOf;
     const fx = quote && quote.currency !== estimate.currency ? estimate.exchangeRates.find(rate => rate.from === quote.currency) : null;
     const status = !quote ? "unquoted" : expired ? "quote expired" : quote.currency !== estimate.currency && !fx ? "exchange rate missing" : "priced";
+    const quantity = parseDecimal(line.quantity);
+    const pricedQuantity = line.wastePercent === undefined ? quantity
+      : mul(quantity, add(parseDecimal("1"), div(parseDecimal(line.wastePercent), parseDecimal("100"))));
     const amount = quote && status === "priced"
-      ? mul(mul(parseDecimal(quote.unitCost), parseDecimal(line.quantity)), fx ? parseDecimal(fx.rate) : parseDecimal("1")) : null;
+      ? mul(mul(parseDecimal(quote.unitCost), pricedQuantity), fx ? parseDecimal(fx.rate) : parseDecimal("1")) : null;
     // A supplier lead-time claim expires with its source. Authored assumptions remain explicit.
     const lead = line.leadDays?.basis === "supplier" && (!quote || expired) ? null : line.leadDays;
     return { line, status, amount, lead };
