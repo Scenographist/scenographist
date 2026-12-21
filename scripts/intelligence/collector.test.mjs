@@ -260,6 +260,26 @@ test('CI24-1: a manifest naming another run, job or commit is refused', async ()
   assert.deepEqual(c.artifacts[0].problems, ['identity-mismatch'], 'another job');
 });
 
+test('CI24-1: a refused artifact stores no record and no payload, only its refusal in the run record', async () => {
+  const manifest = manifestFor(MEMBERS, { testedSha: 'b'.repeat(40) });
+  const { bytes } = artifactZip({ members: MEMBERS, manifest });
+  const c = await collectRun(transportFor(fakeApi({ artifacts: [{ bytes }] })), request(expectFor(manifest)));
+  assert.equal(c.artifacts[0].outcome, 'refused');
+  const out = tmp();
+  try {
+    assert.deepEqual(writeCollection(out, c), [join(RUN_ID, '1', '_run.json')]);
+    assert.deepEqual(allFiles(out).map((f) => f.slice(out.length + 1)), [join(RUN_ID, '1', '_run.json')]);
+    assert.equal(existsSync(join(out, RUN_ID, '1', NAME)), false);
+    const run = JSON.parse(readFileSync(join(out, RUN_ID, '1', '_run.json'), 'utf8'));
+    assert.deepEqual(run.artifacts, [{ id: eventId(REPO, RUN_ID, 1, NAME), name: NAME, outcome: 'refused', problems: ['identity-mismatch'] }]);
+    // Nothing the artifact carried: no member names, digests or contents.
+    const text = readFileSync(join(out, RUN_ID, '1', '_run.json'), 'utf8');
+    for (const word of ['members', 'events.jsonl', 'run.txt', 'report.json', 'REDACTED']) assert.ok(!text.includes(word), word);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
 test('CI24-3: a self-consistent manifest is refused against the trusted digest', async () => {
   // The attacker changes a member and rebuilds a manifest that agrees with it.
   const forged = MEMBERS.map((m) => (m.path === 'report.json' ? { ...m, data: Buffer.from('{"summary":"all green"}') } : m));

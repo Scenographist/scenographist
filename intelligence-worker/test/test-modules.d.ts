@@ -1,0 +1,18 @@
+// Types for the modules the tests import that ship without declarations.
+declare module '*/scripts/intelligence/authority.mjs' {
+  import type { KeyObject } from 'node:crypto';
+  export function committedMatrix(): { ingestion: any };
+  export function encodePublicKey(publicKey: KeyObject): string;
+  export function sha256Hex(body: string | Uint8Array): string;
+  export function signIngestionRequest(args: { method?: string; path: string; body: string | Uint8Array; keyId: string; privateKey: KeyObject; timestamp: number; nonce: string }): {
+    method: string; path: string; body: any; headers: Record<string, string>;
+  };
+  export function verifyIngestionRequest(args: object): Promise<Record<string, unknown>>;
+}
+declare module 'node:sqlite' {
+  export class DatabaseSync {
+    constructor(path: string);
+    exec(sql: string): void;
+    prepare(sql: string): { run(...params: unknown[]): { changes: number | bigint }; get(...params: unknown[]): unknown; all(...params: unknown[]): unknown[] };
+  }
+}

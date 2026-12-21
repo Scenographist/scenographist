@@ -75,7 +75,8 @@ const RUN_ID = /^[1-9]\d{0,19}$/;
 const SHA = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const DIGEST = /^sha256:([0-9a-f]{64})$/;
-const ARTIFACT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+export const ARTIFACT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const ARTIFACT = ARTIFACT_NAME;
 const JOB = /^[A-Za-z0-9_-]{1,100}$/;
 const WORKFLOW = /^\.github\/workflows\/[A-Za-z0-9_.-]{1,100}\.ya?ml$/;
 
@@ -543,6 +544,9 @@ export function runRecordOf(collection) {
  *   <outDir>/<runId>/<attempt>/_run.json             runRecordOf(collection)
  *   <outDir>/<runId>/<attempt>/<artifact>/record.json recordOf(collection, a)
  *   <outDir>/<runId>/<attempt>/<artifact>/files/…     redacted members
+ * A refused artifact is named in _run.json with its outcome and problems, for
+ * audit, but gets no record.json and no files: nothing it carried is kept
+ * as evidence (CI24 test 1).
  * ("_run.json" cannot clash with an artifact, whose name starts with a letter
  * or digit.) Everything is built under a temporary name. The attempt directory
  * is then claimed with an exclusive mkdir, so a second collector of the same

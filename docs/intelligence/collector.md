@@ -118,7 +118,7 @@ The token needs only `actions: read`.
   - `stored`;
   - when stored, `storedSha256`, the SHA-256 of the redacted file actually
     written, so ingestion (#599, #602) can check each file it receives;
-  - when refused, the #587 code;
+  - when a member was not stored, the #587 code that refused it;
 - `<artifact>/files/<member>`, redacted:
   - `.jsonl` through `prepareJsonl`;
   - `.json` through `redactValue` and `assertNoSecrets`;

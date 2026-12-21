@@ -146,7 +146,7 @@ test('the public key registry, the kill switch request, the dead-letter retentio
   const [dlq] = plan.deadLetterQueues;
   assert.deepEqual([dlq.consumer, dlq.replay, dlq.messageRetentionDays, dlq.retentionSetAt], ['none', 'owner-approval', MAX_DLQ_RETENTION_DAYS, 'provisioning']);
   assert.deepEqual([dlq.metricsBinding.binding, dlq.metricsBinding.use, dlq.metricsBinding.sendCalls, dlq.metricsBinding.enforcedBy], ['INTEL_DLQ_METRICS', 'metrics-only', 'forbidden', 601]);
-  assert.deepEqual([dlq.monitoring.cron, dlq.monitoring.statusTable, dlq.monitoring.expiryWarningDays, dlq.monitoring.alert], ['23 3 * * *', 'dlq_status', 10, 'owner-alert']);
+  assert.deepEqual([dlq.monitoring.cron, dlq.monitoring.statusTable, dlq.monitoring.expiryWarningDays, dlq.monitoring.alert], ['17 3 * * *', 'dlq_status', 10, 'owner-alert']);
   // Owner alert: a placeholder address for good, codes and counts only, and its own not-approved provision step.
   assert.equal(plan.ownerAlert.destinationAddress, OWNER_ALERT_PLACEHOLDER);
   assert.equal(plan.ownerAlert.content, 'codes-and-counts');
@@ -388,7 +388,10 @@ test('the example file matches the plan exactly and holds only placeholders', ()
   assert.equal(pairs.find((p) => p.key === 'account_id').value, 'REPLACE_WITH_INTELLIGENCE_ACCOUNT_ID');
   assert.equal(pairs.find((p) => p.key === 'database_id').value, 'REPLACE_WITH_INTEL_D1_DATABASE_ID');
   assert.equal(pairs.find((p) => p.key === 'workers_dev').value, false);
-  assert.ok(!existsSync(join(root, plan.worker.main)), 'the example points at an entry file that does not exist yet (#599), so it cannot build');
+  // The entry file exists since #599. The example still cannot deploy: every id above is a placeholder and there is no route.
+  assert.ok(existsSync(join(root, plan.worker.main)), 'the example points at the #599 entry file');
+  assert.deepEqual(pairs.find((p) => p.key === 'routes').value, []);
+  assert.equal(pairs.find((p) => p.key === 'preview_urls').value, false);
   assert.ok(expectedExamplePairs(plan).includes('[queues.consumers] dead_letter_queue="sceno-intel-processing-dlq", max_batch_size=10, max_batch_timeout=5, max_retries=3, queue="sceno-intel-processing"'));
   assert.ok(expectedExamplePairs(plan).includes('[queues.producers] binding="INTEL_DLQ_METRICS", queue="sceno-intel-processing-dlq"'));
   assert.ok(expectedExamplePairs(plan).includes(`[send_email] destination_address=${JSON.stringify(OWNER_ALERT_PLACEHOLDER)}, name="INTEL_OWNER_ALERT"`));
@@ -405,6 +408,13 @@ for (const e of exampleEdits.cases) {
   });
 }
 
+/** The exact lines that may name the #599 Worker directory: its local tests and its type check, nothing that builds or deploys. */
+const MAY_NAME_INTELLIGENCE_WORKER = new Set([
+  '.github/workflows/ci.yml: - run: npm run test:intelligence-worker',
+  'package.json: "check": "tsc && tsc -p tsconfig.worker.json && tsc -p tsconfig.e2e.json && tsc -p tsconfig.deployment.json && tsc -p tsconfig.intelligence-worker.json",',
+  'package.json: "test:intelligence-worker": "node --import tsx --test intelligence-worker/test/*.test.ts",',
+]);
+
 test('nothing deploys or reads the example: wrangler does not find it by name and no workflow, package script or deployment script names it', () => {
   assert.equal(plan.exampleConfig, EXAMPLE_PATH);
   assert.doesNotMatch(EXAMPLE_PATH, /(^|\/)wrangler\.(toml|json|jsonc)$/);
@@ -416,7 +426,12 @@ test('nothing deploys or reads the example: wrangler does not find it by name an
   ];
   for (const file of files) {
     const text = readText(file);
-    assert.doesNotMatch(text, /wrangler\.intelligence|deployment\/intelligence|intelligence-worker/, file);
+    assert.doesNotMatch(text, /wrangler\.intelligence|deployment\/intelligence/, file);
+    // #599's local test and type-check lines are the only ones that may name intelligence-worker, exactly as
+    // listed: a new line naming it (a working-directory, a cd, a deploy step) fails here even if wrangler is on
+    // another line. This is lexical: a directory name assembled from parts is not caught here; deploying stays
+    // gated by the absent account, ids and route, and by review.
+    for (const line of text.split('\n')) if (/intelligence-worker/.test(line)) assert.ok(MAY_NAME_INTELLIGENCE_WORKER.has(`${file}: ${line.trim()}`), `${file}: ${line.trim()}`);
   }
 });
 

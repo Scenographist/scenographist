@@ -18,8 +18,9 @@
 // keys sorted, no whitespace, members sorted by path). It is not stored in
 // the manifest.
 //
-// The schema is provisional: SCENO-INT-03 (#583) owns the closed schemas;
-// validateManifest() is the closed check until that lands.
+// The closed schema is schemas/intelligence/manifest.v1.schema.json (#583);
+// validateManifest() runs its shared validator, then this module's
+// consistency checks. canonical() and manifestDigest() are the shared ones.
 //
 // Usage:
 //   node scripts/intelligence/manifest.mjs build <dir> --name <artifact> --sha <40-hex>
@@ -36,6 +37,9 @@ import { createReadStream } from 'node:fs';
 import { lstat, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { canonicalJson, manifestDigest, validate } from './schemas.mjs';
+
+export { manifestDigest };
 
 export const SCHEMA = 'sceno.intelligence.manifest/v1';
 export const MANIFEST_FILE = 'manifest.json';
@@ -66,21 +70,21 @@ function closedKeys(obj, keys) {
   return k.length === keys.length && keys.every((key) => k.includes(key));
 }
 
-/** JSON with object keys sorted at every level and no whitespace. */
-export function canonical(value) {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
-  if (value && typeof value === 'object')
-    return `{${Object.keys(value)
-      .sort()
-      .map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`)
-      .join(',')}}`;
-  return JSON.stringify(value);
+/** JSON with object keys sorted at every level and no whitespace (the shared canonicalJson). */
+export const canonical = canonicalJson;
+
+/**
+ * Reasons a document is not a valid manifest/v1. Empty when valid.
+ * The shared closed schema and validator (scripts/intelligence/schemas.mjs,
+ * #583) run first, as "CODE at /path"; this module's own consistency checks
+ * (counts, check.ok, identities) run after them.
+ */
+export function validateManifest(m) {
+  const shared = validate('manifest', m).map((e) => `${e.code} at ${e.path || '/'}`);
+  return [...shared, ...validateManifestLocal(m)];
 }
 
-export const manifestDigest = (manifest) => createHash('sha256').update(canonical(manifest)).digest('hex');
-
-/** Reasons a manifest is not a closed, consistent manifest/v1. Empty when valid. */
-export function validateManifest(m) {
+function validateManifestLocal(m) {
   const errors = [];
   const err = (e) => errors.push(e);
   if (!closedKeys(m, ['schema', 'repository', 'testedSha', 'workflow', 'artifact', 'members'])) return ['top-level fields are not exactly the manifest/v1 fields'];

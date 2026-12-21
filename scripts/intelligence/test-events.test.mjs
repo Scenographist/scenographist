@@ -5,7 +5,7 @@
 // under /repo and messages replaced by fake secrets that must not come out.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -182,6 +182,26 @@ test('CLI: exit 0 for a consistent document, 1 with problems, 2 when nothing can
 });
 
 test('the module has no npm dependencies (CI runs it before or without npm ci)', () => {
-  const imports = execFileSync('grep', ['-E', '^import ', new URL('./test-events.mjs', import.meta.url).pathname], { encoding: 'utf8' });
-  for (const line of imports.trim().split('\n')) assert.match(line, /from 'node:/);
+  // Follows relative imports: every module it loads imports only node: built-ins or other local modules.
+  const seen = new Set();
+  const visit = (url) => {
+    if (seen.has(url.href)) return;
+    seen.add(url.href);
+    const imports = readFileSync(url, 'utf8').match(/^(?:import|export) [^;]*? from '[^']+';$/gms) ?? [];
+    for (const line of imports) {
+      const spec = /from '([^']+)'/.exec(line)[1];
+      if (spec.startsWith('.')) visit(new URL(spec, url));
+      else assert.match(spec, /^node:/, `${url.pathname}: ${spec}`);
+    }
+  };
+  visit(new URL('./test-events.mjs', import.meta.url));
+  assert.ok(seen.size >= 2, 'reached the shared validator');
+});
+
+test('validateTestEvents runs the shared closed schema (#583) before its own checks', () => {
+  const doc = read('mixed.events.json');
+  assert.deepEqual(validateTestEvents(doc), []);
+  const errors = validateTestEvents({ ...doc, extra: 1 });
+  assert.ok(errors.includes('UNKNOWN_FIELD at /'), errors.join('; '));
+  assert.ok(validateTestEvents({ ...doc, events: [{ ...doc.events[0], durationMs: Number.NaN }, ...doc.events.slice(1)] }).some((e) => e.startsWith('NON_FINITE_NUMBER at /events/0')));
 });
