@@ -12,8 +12,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { Command as CommandIcon } from "lucide-react";
 
-/** Keys the shell itself owns; listed first in the ? overlay and inert there. */
 const WorkflowSearch = lazy(() => import("./workflow-search"));
+
+/** Keys the shell itself owns; listed first in the ? overlay and inert there. */
 export const GLOBAL_SHORTCUTS = [
   { label: "Command palette", key: "⌘K" },
   { label: "This list", key: "?" },

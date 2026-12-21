@@ -247,8 +247,7 @@ function AppContent() {
   const [headerActions, setHeaderActions] = useState<HeaderActions>({});
   const [location] = useLocation();
 
-  // Review links (#19) open without an account and outside the app shell, so
-  // this route is matched before the session check and the sidebar.
+  // Public guides and review links are matched before the session and sidebar.
   const guide = /^\/guides(?:\/([a-z0-9-]+))?\/?$/.exec(location);
   if (guide) return <ErrorBoundary><Suspense fallback={<p role="status">Opening guide…</p>}><GuidesPage chapter={guide[1]} /></Suspense></ErrorBoundary>;
 

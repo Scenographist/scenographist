@@ -1,13 +1,15 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ApiResponseError } from "@/lib/queryClient";
 import { supportSummary, type SupportStep } from "@shared/support-summary";
 
 export function SupportSummary({ step, error, correlationId }: { step: SupportStep; error?: unknown; correlationId?: string | null }) {
   const trigger = useRef<HTMLButtonElement>(null);
+  const previewContent = useRef<HTMLPreElement>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
   const [status, setStatus] = useState("");
+  useEffect(() => { if (preview !== null) previewContent.current?.focus(); }, [preview]);
   async function prepare() {
     setReading(true);
     setStatus("");
@@ -26,7 +28,7 @@ export function SupportSummary({ step, error, correlationId }: { step: SupportSt
       {reading ? "Preparing summary…" : "Preview support summary"}
     </Button>;
   return <section aria-label="Support summary" className="space-y-2">
-    <pre tabIndex={0} className="max-w-full whitespace-pre-wrap break-all rounded border p-2 text-xs">{preview}</pre>
+    <pre ref={previewContent} tabIndex={0} className="max-w-full whitespace-pre-wrap break-all rounded border p-2 text-xs">{preview}</pre>
     <div className="flex flex-wrap gap-2">
       <Button type="button" size="sm" onClick={() => {
         void (async () => {

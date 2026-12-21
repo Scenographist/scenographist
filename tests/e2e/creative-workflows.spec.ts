@@ -44,7 +44,11 @@ test("keyboard search distinguishes manual work, unsupported terms and unavailab
   await expect(summary).toContainText('"code": "capability-unavailable"');
   await expect(summary).toContainText(/"correlationId": "[a-f0-9-]+"/i);
   await expect(summary).not.toContainText("gallery walkthrough");
+  await expect(summary.locator("pre")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(summary.getByRole("button", { name: "Copy summary" })).toBeFocused();
   await summary.getByRole("button", { name: "Cancel summary" }).press("Enter");
+  await expect(dialog.getByRole("button", { name: "Preview support summary" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(commands).toBeFocused();
 });
