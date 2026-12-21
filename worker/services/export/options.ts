@@ -7,6 +7,7 @@
  * fewer, and a generated mesh is never marked exact (see planPackage).
  */
 import { z } from "zod";
+import { ifcSiteSchema } from "./ifc-site";
 import type { Scene } from "../../../shared/scene";
 import { gamesSettings } from "../../../shared/lens/games/schema";
 import { layout, type Shape } from "../../../shared/export/drawing";
@@ -36,6 +37,7 @@ export const packOptionFields = {
   paper: z.enum(PAPER_SIZES).optional(),
   /** Rig MVR structure: nested groups (default) or flat, for receivers that do not compose nested group transforms. */
   mvrHierarchy: z.enum(MVR_HIERARCHIES).optional(),
+  ifcSite: ifcSiteSchema.optional(),
 };
 
 const packOptionsSchema = z.object(packOptionFields);

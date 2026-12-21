@@ -28,6 +28,7 @@ import {
   writeRootUsda,
 } from "./usda";
 import { writeIfc, writeIfcScheduleMap } from "./ifc";
+import type { IfcSite } from "./ifc-site";
 import { ifcFidelity } from './ifc-geometry';
 import { writeDxf } from "./dxf";
 import { collisionFidelity, colliderNames, exportColliders, writeCollisionGlb } from "./collision";
@@ -48,7 +49,7 @@ const size = (body: Uint8Array | string) =>
 type FileSpec = {
   path: string;
   /** Planned only when this holds for the scene (default: always). */
-  when?: (scene: Scene) => boolean;
+  when?: (scene: Scene, extra: unknown) => boolean;
   write: (scene: Scene, extra: unknown) => Uint8Array | string;
   /** Planned size when write is not deterministic (default: write and measure). */
   size?: (scene: Scene, extra: unknown) => number;
@@ -63,7 +64,7 @@ function pure(id: string, packs: PackKind[], files: FileSpec[], load?: (ctx: Exp
     load,
     plan: (scene, extra) =>
       files
-        .filter((f) => !f.when || f.when(scene))
+        .filter((f) => !f.when || f.when(scene, extra))
         .map((f) => ({
           path: f.path,
           writer: id,
@@ -268,7 +269,12 @@ pure("dxf-stage", ["stage"], [{ path: "stage/layout.dxf", write: writeDxf }]);
 
 // ---- BIM ----
 pure("dxf-bim", ["bim"], [{ path: "bim/scene.dxf", write: writeDxf }]);
-pure("ifc", ["bim"], [{ path: "bim/scene.ifc", write: (s) => writeIfc(s, fixedTime),fidelity:ifcFidelity }]);
+pure("ifc", ["bim"], [
+  { path: "bim/scene.ifc", write: (s, extra) => writeIfc(s, fixedTime, extra as IfcSite | undefined), fidelity: ifcFidelity },
+  { path: "bim/site-datum.json", when: (_, extra) => extra !== undefined, fidelity: () => "exact",
+    write: (s, extra) => JSON.stringify({ format: "scenographist.ifc-site/1", sceneId: s.id, revision: s.revision,
+      localFrame: "metres_z_up_right_handed", site: extra, evidence: "authored_datum" }, null, 2) },
+], async ctx => packOptions(ctx.options).ifcSite);
 
 /** Schedule CSV with the Architecture lens grouping (#18). */
 export const SCHEDULE_HEADER = scheduleCsv([]).split(",");

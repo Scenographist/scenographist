@@ -170,10 +170,12 @@ export function inspectIfc(scene: Scene) {
   }
   return { objects, geometries };
 }
-export function ifcWarnings(scene: Scene) {
+export const IFC_SITE_NOTICE = "IFC includes the explicit projected datum and supported rectangular opening relationships. Other geometry may use proxies. This is coordination evidence and does not certify site survey or regulatory compliance.";
+export function ifcWarnings(scene: Scene, qualifiedOpenings?: ReadonlyMap<string, string>) {
   const { objects, geometries } = inspectIfc(scene);
+  const qualified = new Set(qualifiedOpenings ? [...Array.from(qualifiedOpenings.keys()), ...Array.from(qualifiedOpenings.values())] : []);
   return [
-    IFC_NOTICE,
+    qualifiedOpenings ? IFC_SITE_NOTICE : IFC_NOTICE,
     ...(objects.some(
       (o) => Array.from(surfaceMaterial(scene, o)?.name ?? "").length > 255,
     )
@@ -187,7 +189,7 @@ export function ifcWarnings(scene: Scene) {
         ]
       : []),
     ...objects.flatMap((o) => {
-      const warnings = geometries.get(o.id)!.warning
+      const warnings = !qualified.has(o.id) && geometries.get(o.id)!.warning
         ? [geometries.get(o.id)!.warning!]
         : [];
       if (o.parentId && !objects.some((parent) => parent.id === o.parentId))
