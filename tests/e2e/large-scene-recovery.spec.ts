@@ -263,19 +263,23 @@ for (const flow of ['small-dress', 'dress', 'loss-restart-in-flight', 'loss-rest
       // fromDiskCache flag. Chromium resumes a partial cache entry left by an
       // aborted read with Range requests (wire 206s that CDP reports as a 200
       // with fromDiskCache false), and a request that joins the cache writer
-      // never reaches the wire. So: exactly one full 200 on the wire, and it
-      // comes first; every later response for the GLB is a 206 to the end of
-      // the GLB that starts at or after the bytes the page already received;
-      // and all GLB responses together put at most 5% more than one GLB on the
-      // wire. The browser's record of network responses must say the same.
+      // never reaches the wire. Scene assets revalidate with the session, so a
+      // later read of a complete entry is a 304 with no body. So: exactly one
+      // full 200 on the wire, and it comes first; every later response is a
+      // 304 or a 206 to the end of the GLB that starts at or after the bytes
+      // the page already received; and all GLB responses together put at most
+      // 5% more than one GLB on the wire. The browser's record of network
+      // responses must say the same.
       expect(wire.filter((x) => x.status === 200), evidence).toHaveLength(1);
       expect(wire[0], evidence).toMatchObject({ status: 200, range: undefined });
       const onWire = reads.filter((r) => r.wireStatus !== undefined);
-      expect(onWire.map((r) => r.wireStatus), evidence).toEqual([200, ...onWire.slice(1).map(() => 206)]);
+      expect(onWire[0]?.wireStatus, evidence).toBe(200);
+      expect(onWire.slice(1).every((r) => r.wireStatus === 206 || r.wireStatus === 304), evidence).toBe(true);
       expect(onWire.length, evidence).toBeLessThanOrEqual(wire.length);
       let received = onWire[0].bodyBytes;
       for (const resume of wire.slice(1)) {
-        expect(resume.status, evidence).toBe(206);
+        expect([206, 304], evidence).toContain(resume.status);
+        if (resume.status === 304) continue;
         const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(resume.contentRange ?? '');
         expect(range, evidence).not.toBeNull();
         const [first, last, total] = range!.slice(1).map(Number);
