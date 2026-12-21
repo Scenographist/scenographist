@@ -1,0 +1,88 @@
+import { env } from "cloudflare:test";
+import { afterEach, expect, it, vi } from "vitest";
+import app from "../index";
+import { json, registerUser, requestAs, resetDatabase } from "./helpers";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const prices = ["studio", "production"].map(tier => ({
+  id: `price_${tier}_fixture`, active: true, unit_amount: 1234, currency: "usd", lookup_key: tier,
+  recurring: { interval: "month", interval_count: 1, usage_type: "licensed" },
+  product: { id: `prod_${tier}_fixture`, name: "Synthetic plan", active: true, metadata: { tier } },
+}));
+
+it("refuses checkout before any Stripe request when payment confirmation is unconfigured", async () => {
+  const provider = vi.fn();
+  vi.stubGlobal("fetch", provider);
+  await resetDatabase();
+  const user = await registerUser("no-webhook@example.test");
+  const payload = json("POST", { priceId: "price_studio_fixture" });
+  const headers = new Headers(payload.headers);
+  headers.set("Cookie", user.cookie);
+  const response = await app.fetch(new Request("http://localhost/api/stripe/checkout", {
+    ...payload, headers,
+  }), { ...env, STRIPE_WEBHOOK_SECRET: undefined });
+  expect(response.status).toBe(503);
+  expect(provider).not.toHaveBeenCalled();
+});
+
+it("uses one provider intent for concurrent checkout and retry after the provider reply is lost", async () => {
+  await resetDatabase();
+  const user = await registerUser("checkout-serial@example.test");
+  const keys: string[] = [];
+  const bodies: string[] = [];
+  const sessions = new Map<string, { id: string; url: string }>();
+  let dropFirstReply = true;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.startsWith("https://api.stripe.com/v1/prices")) return Response.json({ data: prices });
+    if (url !== "https://api.stripe.com/v1/checkout/sessions") throw new Error("Unexpected synthetic Stripe request");
+    const key = new Headers(init?.headers).get("Idempotency-Key");
+    if (!key) throw new Error("No idempotency boundary");
+    keys.push(key);
+    bodies.push(String(init?.body));
+    if (!sessions.has(key)) sessions.set(key, { id: "cs_test_synthetic_one", url: "https://checkout.stripe.com/c/pay/synthetic" });
+    if (dropFirstReply) {
+      dropFirstReply = false;
+      throw new Error("Synthetic lost acknowledgement");
+    }
+    return Response.json(sessions.get(key));
+  }));
+  const start = (priceId: string) => requestAs(user, "/api/stripe/checkout", json("POST", { priceId }));
+  expect((await start("price_other")).status).toBe(400);
+  expect(keys).toHaveLength(0);
+  expect((await start("price_studio_fixture")).status).toBeGreaterThanOrEqual(500);
+  expect((await start("price_production_fixture")).status).toBe(409);
+  const rotated = json("POST", { priceId: "price_studio_fixture" });
+  const headers = new Headers(rotated.headers);
+  headers.set("Cookie", user.cookie);
+  const afterRotation = await app.fetch(new Request("http://localhost/api/stripe/checkout", {
+    ...rotated, headers,
+  }), { ...env, STRIPE_SECRET_KEY: "sk_test_rotated_synthetic" });
+  expect(afterRotation.status).toBe(503);
+  expect(keys).toHaveLength(1);
+  const second = await Promise.all([start("price_studio_fixture"), start("price_studio_fixture")]);
+  for (const response of second) {
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(await response.json()).toEqual({ url: "https://checkout.stripe.com/c/pay/synthetic" });
+  }
+  expect(new Set(keys).size).toBe(1);
+  expect(new Set(bodies).size).toBe(1);
+  expect(sessions.size).toBe(1);
+  await start("price_studio_fixture");
+  expect(sessions.size).toBe(1);
+});
+
+it("exposes only the signed-in workspace balance and distinguishes an unfunded wallet", async () => {
+  await resetDatabase();
+  const funded = await registerUser("workspace-funded@example.test");
+  const other = await registerUser("workspace-unfunded@example.test");
+  await env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, ?)").bind(funded.id, 10000000).run();
+  const { reserveWorkspaceCredits } = await import("../services/workspace-credits");
+  expect(await reserveWorkspaceCredits(env.DB, funded.id, "fixture-job", { id: "quote", version: "fixture-v1", capMicrocredits: 2500000 })).toBe("reserved");
+  const balance = await requestAs(funded, "/api/billing/credits");
+  expect(balance.headers.get("Cache-Control")).toBe("private, no-store");
+  expect(await balance.json()).toEqual({ status: "funded", unit: "microcredits", available: 7500000, reserved: 2500000, spent: 0 });
+  expect(await (await requestAs(other, "/api/billing/credits")).json()).toEqual({ status: "unfunded", unit: "microcredits", available: null, reserved: null, spent: null });
+  expect((await app.fetch(new Request("http://localhost/api/billing/credits"), env)).status).toBe(401);
+});

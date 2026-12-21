@@ -8,6 +8,7 @@
  * assigns a subscriber's tier from the price's lookup key; the owner sets
  * both in Stripe (see the deployment handoff).
  */
+import { isSellablePlanPrice } from "@shared/billing-sale";
 import { apiRequest } from "@/lib/queryClient";
 
 export type PlanTier = "concept" | "studio" | "production";
@@ -77,8 +78,9 @@ export function monthlyPrice(product: StripeProduct | undefined): StripePrice | 
  * buyer on the free tier.
  */
 export function priceForTier(products: StripeProduct[], tier: PlanTier): StripePrice | null {
-  const price = monthlyPrice(productForTier(products, tier));
-  return price && price.lookup_key === tier ? price : null;
+  if (!isPaidTier(tier)) return null;
+  const price = productForTier(products, tier)?.prices.find(candidate => isSellablePlanPrice(candidate, tier));
+  return (price as StripePrice | undefined) ?? null;
 }
 
 export type PlanAction =
