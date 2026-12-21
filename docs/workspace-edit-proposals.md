@@ -48,3 +48,9 @@ dialog accessibility with axe, verified Tab order and native select values, and
 used keyboard activation for preview, apply, compensation and dismissal. The
 server readback was 2 m before approval, 2.2 m after approval and 2 m after undo.
 The original frozen snapshot was byte-identical in the Worker replay test.
+
+Rollback reads existing scene snapshots and log entries without the new
+proposal endpoint. A pre-change Worker does not recognize the optional
+`authoring-requirements/v1` setting during writes. Prefer a forward fix for a
+scene that has opted into those rules, since silently stripping saved
+requirements would allow edits that should be refused.
