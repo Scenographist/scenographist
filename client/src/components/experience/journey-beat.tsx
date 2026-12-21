@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { journeyBeatSchema, journeyViews, readJourneyView, type JourneyBeat, type JourneyRoute, type JourneyView } from "@shared/lens/experience/journey-views";
@@ -14,6 +14,7 @@ export function JourneyBeatEditor({ scene, route, stopId, blocked, save }: {
 }) {
   const stored = route.beats?.find(beat => beat.stopId === stopId);
   const [view, setView] = useState<JourneyView>("game");
+  const editorSummary = useRef<HTMLElement>(null);
   const [error, setError] = useState("");
   const projection = readJourneyView(scene, route, view);
   const stop = projection.stops.find(row => row.stopId === stopId)!;
@@ -47,7 +48,7 @@ export function JourneyBeatEditor({ scene, route, stopId, blocked, save }: {
       </div>
       <Button type="button" variant="outline" size="sm" onClick={url}>Download view JSON</Button>
       <details>
-        <summary className="cursor-pointer">Edit selected beat</summary>
+        <summary ref={editorSummary} className="cursor-pointer">Edit selected beat</summary>
         <form key={JSON.stringify(stored)} className="mt-2 space-y-2" onSubmit={event => {
           event.preventDefault();
           const fields = new FormData(event.currentTarget);
@@ -63,6 +64,8 @@ export function JourneyBeatEditor({ scene, route, stopId, blocked, save }: {
             return;
           }
           setError("");
+          // The saved values replace the form. Keep focus on its stable disclosure.
+          editorSummary.current?.focus();
           void save(parsed.data);
         }}>
           <label className="block">Audience action<Input name="intent" required maxLength={200} defaultValue={stored?.intent} /></label>

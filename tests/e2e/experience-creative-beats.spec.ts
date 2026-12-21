@@ -59,6 +59,7 @@ for (const width of [1440, 390]) {
     await rail.getByLabel("Audience action").fill("Recognize the lit display");
     await rail.getByRole("button", { name: "Save beat" }).press("Enter");
     await expect(rail.getByTestId("journey-save-status")).toHaveText("Planning edit saved");
+    await expect(rail.getByText("Edit selected beat", { exact: true })).toBeFocused();
     await page.reload();
     await choose("stop-a2");
     await expect(view).toContainText("Recognize the lit display");
