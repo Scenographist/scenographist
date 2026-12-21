@@ -1,4 +1,4 @@
-import { env } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AUTHORING_REQUIREMENTS } from "../../shared/authoring-constraints";
 import type { Scene, SceneLog } from "../../shared/scene";
@@ -171,6 +171,32 @@ describe("owner-scoped workspace draft", () => {
     expect((await edit(owner, scene.id, [{ type: "move", id: "a", position: { x: 0.5, y: 1, z: 0 } }])).status).toBe(200);
     expect((await send("undo", live)).status).toBe(409);
     expect((await getScene(owner, scene.id)).objects[0].position.x).toBe(0.5);
+  });
+
+  it("refuses expired approval without changing the scene", async () => {
+    const proposal = await preview(position("a", "1 m"));
+    const stub = env.SCENE_GRAPH.get(env.SCENE_GRAPH.idFromName(scene.id));
+    await runInDurableObject(stub, async (_instance, state) => {
+      const records = await state.storage.get<{ id: string; expires: number }[]>("workspace-edit-previews/v1");
+      expect(records).toHaveLength(1);
+      await state.storage.put("workspace-edit-previews/v1", records!.map(record => ({ ...record, expires: Date.now() - 10 })));
+    });
+    expect((await send("apply", proposal)).status).toBe(409);
+    expect((await getScene(owner, scene.id)).revision).toBe(scene.revision);
+  });
+
+  it("preserves newer parent changes and refuses deleting a protected dependency", async () => {
+    expect((await edit(owner, scene.id, [{ type: "remove", id: "b" }])).status).toBe(422);
+    expect((await getScene(owner, scene.id)).revision).toBe(scene.revision);
+    const proposal = await preview(position("a", "1 m"));
+    expect((await edit(owner, scene.id, [
+      { type: "add", object: points("parent", -5) },
+      { type: "reparent", id: "a", parentId: "parent" },
+    ])).status).toBe(200);
+    expect((await send("apply", proposal)).status).toBe(409);
+    expect((await getScene(owner, scene.id)).objects.find(object => object.id === "a")).toMatchObject({
+      parentId: "parent", position: { x: 0 },
+    });
   });
 
   it("never dispatches to the configured legacy model and leaves the inspector usable", async () => {
