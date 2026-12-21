@@ -32,7 +32,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     const opener = page.getByRole("button", { name: "Manual preview" });
     await expect(opener, errors.join("\n")).toBeVisible();
     await opener.press("Enter");
-    const dialog = page.getByRole("dialog", { name: "Preview a measured edit" });
+    const dialog = page.getByRole("dialog", { name: "Preview a spatial edit" });
     await expect(dialog.getByRole("combobox", { name: "Object", exact: true })).toBeFocused();
     await dialog.getByRole("combobox", { name: "Object", exact: true }).selectOption("opening");
     await expect(dialog.getByRole("combobox", { name: "Object", exact: true })).toHaveValue("opening");
@@ -48,6 +48,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(preview).toContainText("2.000 m → 2.200 m");
     await expect(preview).toContainText("0 credits");
     expect(await width()).toBe(2);
+    if (viewport.width === 390) {
+      for (const control of await dialog.locator("button, select, input").all()) {
+        // The dialog animates its initial scale. Check the settled hit area.
+        await expect.poll(async () => (await control.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+      }
+    }
     const axe = await new AxeBuilder({ page }).include('[role="dialog"]').withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
     expect(axe.violations.map(v => v.id)).toEqual([]);
     await info.attach(`manual-preview-${viewport.width}`, { body: await page.screenshot(), contentType: "image/png" });

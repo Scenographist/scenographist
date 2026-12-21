@@ -36,7 +36,7 @@ export function WorkspaceEditDialog({ scene }: { scene: Scene }) {
   const relative = operation === "left" || operation === "right";
 
   const openFromPalette = useCallback(() => trigger.current?.click(), []);
-  useShortcut({ id: "studio-workspace-edit", label: "Preview a measured edit", key: "", run: openFromPalette });
+  useShortcut({ id: "studio-workspace-edit", label: "Preview a spatial edit", key: "", run: openFromPalette });
   const resetPreview = () => { setPreview(null); setError(""); setStatus(""); };
   async function prepare() {
     const quantity: SpatialQuantity = { text, locale, evidence: "designer-supplied" };
@@ -79,14 +79,14 @@ export function WorkspaceEditDialog({ scene }: { scene: Scene }) {
     }
   }
 
-  const selectClass = "h-9 w-full rounded-md border border-input bg-background px-2 text-foreground focus-visible:outline-ring";
+  const selectClass = "h-11 sm:h-9 w-full rounded-md border border-input bg-background px-2 text-foreground focus-visible:outline-ring";
   const objects = scene.objects.map(object => <option key={object.id} value={object.id}>{object.name}</option>);
   return (
     <Dialog open={open} onOpenChange={next => { if (!pending) setOpen(next); }}>
       <DialogTrigger asChild><Button ref={trigger} variant="outline" type="button" size="sm">Manual preview</Button></DialogTrigger>
-      <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto">
+      <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto [&_button]:min-h-11 sm:[&_button]:min-h-0 [&>button:last-child]:min-w-11 sm:[&>button:last-child]:min-w-0 [&>button:last-child]:right-1 [&>button:last-child]:top-1">
         <DialogHeader>
-          <DialogTitle>Preview a measured edit</DialogTitle>
+          <DialogTitle>Preview a spatial edit</DialogTitle>
           <DialogDescription>Enter a dimension you know. Review the change before applying it. No credits are used.</DialogDescription>
         </DialogHeader>
         <form onSubmit={e => { e.preventDefault(); void prepare(); }} className="space-y-3">
@@ -108,7 +108,7 @@ export function WorkspaceEditDialog({ scene }: { scene: Scene }) {
               </select></label>
             </>}
             <label htmlFor={input} className="space-y-1 text-sm">Quantity with units
-              <Input id={input} value={text} dir="auto" placeholder="20 cm" required maxLength={140}
+              <Input id={input} className="h-11 sm:h-9" value={text} dir="auto" placeholder="20 cm" required maxLength={140}
                 onChange={e => { setText(e.target.value); resetPreview(); }} />
             </label>
             <label className="space-y-1 text-sm">Number notation<select className={selectClass} value={locale}
