@@ -21,6 +21,8 @@ export const TEXTURE_SIZES = [512, 1024, 2048, 4096] as const;
 
 /** Option fields of exportRequestSchema besides target and takeId. */
 export const packOptionFields = {
+  /** BIM projected datum and rectangular opening profile. */
+  ifcSite: ifcSiteSchema.optional(),
   /** Blockout objects: grey boxes (default) or left out of every file. */
   blockout: z.enum(["boxes", "omit"]).optional(),
   /** Visual-only (generated) objects: measured proxies (default) or left out. */
@@ -37,7 +39,6 @@ export const packOptionFields = {
   paper: z.enum(PAPER_SIZES).optional(),
   /** Rig MVR structure: nested groups (default) or flat, for receivers that do not compose nested group transforms. */
   mvrHierarchy: z.enum(MVR_HIERARCHIES).optional(),
-  ifcSite: ifcSiteSchema.optional(),
 };
 
 const packOptionsSchema = z.object(packOptionFields);
