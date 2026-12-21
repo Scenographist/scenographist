@@ -10,7 +10,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import plan from '../../docs/intelligence/resource-plan.json' with { type: 'json' };
 import { signIngestionRequest } from '../../scripts/intelligence/authority.mjs';
-import worker, { DAILY_CRON, runDaily, runQueue, type Env } from '../src/index.ts';
+import worker, { DAILY_CRON, depsFor, DLQ_MONITOR_CRON, runDaily, runDlqMonitor, runQueue, type Env } from '../src/index.ts';
 import { OUTBOX_CONTRACT, transitionBatch } from '../src/metadata.ts';
 import {
   backoffSeconds,
@@ -30,8 +30,11 @@ import {
   type ConsumerDeps,
   type ProcessOutcome,
 } from '../src/queue.ts';
-import { APPROVAL_SQL, bindingFindings, graphFindings, LOCKDOWN_SHA256, moduleSpecifiers } from './binding-check.ts';
-import { delivered, emulatedD1, migrationsSql, read, type DeliveredMessage, type EmulatedD1 } from './emulation.ts';
+import { APPROVAL_SQL, bindingFindings as checkBindings, entryClosure, graphFindings, LOCKDOWN_SHA256, moduleSpecifiers, withoutComments } from './binding-check.ts';
+/** The probes below run with the index.ts digest off, so each rule is shown to catch its mutant alone; the real files are checked with it on. */
+const bindingFindings = (name: string, text: string) => checkBindings(name, text, { pinIndex: false });
+
+import { delivered, emulatedD1, migrationsSql, read, type DeliveredMessage, type EmulatedD1, type EmulatedR2 } from './emulation.ts';
 import { body, count, KILL_SWITCH, OTHER_EVENTS, ORIGIN, rig, TEST_EVENTS, type Rig } from './rig.ts';
 
 // node:sqlite rows have a null prototype: copied to plain objects for deepEqual.
@@ -77,15 +80,24 @@ async function deadLettered(r: Rig, text = TEST_EVENTS): Promise<string> {
 }
 const ok: ProcessOutcome = { ok: true };
 
-test('the plan and the example config: 3 retries into the dead-letter queue, a 10-day expiry warning, the daily cron', () => {
+test('the plan and the example config: 3 retries into the dead-letter queue, a 10-day expiry warning, the dead-letter check on its own exempt cron', () => {
   const p = plan as unknown as { queues: { binding: string; maxRetries: number; deadLetterQueue: string }[]; deadLetterQueues: { name: string; metricsBinding: { binding: string; sendCalls: string }; monitoring: { cron: string; statusTable: string; expiryWarningDays: number } }[] };
   assert.equal(p.queues[0].binding, 'INTEL_QUEUE');
   assert.equal(p.queues[0].maxRetries, MAX_RETRIES);
   assert.equal(p.deadLetterQueues[0].name, p.queues[0].deadLetterQueue);
   assert.deepEqual([p.deadLetterQueues[0].metricsBinding.binding, p.deadLetterQueues[0].metricsBinding.sendCalls], ['INTEL_DLQ_METRICS', 'forbidden']);
-  assert.deepEqual([p.deadLetterQueues[0].monitoring.cron, p.deadLetterQueues[0].monitoring.statusTable], [DAILY_CRON, 'dlq_status']);
+  assert.deepEqual([p.deadLetterQueues[0].monitoring.cron, p.deadLetterQueues[0].monitoring.statusTable], [DLQ_MONITOR_CRON, 'dlq_status']);
+  // The dead-letter check keeps running while the kill switch is engaged (#676); the daily run stops.
+  const crons = (plan as unknown as { crons: { expression: string; stopsWhenKillSwitchEngaged: boolean; killSwitchExemption?: { task: string; allows: string[] } }[] }).crons;
+  const byExpr = Object.fromEntries(crons.map((c) => [c.expression, c]));
+  assert.equal(byExpr[DAILY_CRON].stopsWhenKillSwitchEngaged, true);
+  assert.equal(byExpr[DLQ_MONITOR_CRON].stopsWhenKillSwitchEngaged, false);
+  assert.deepEqual(byExpr[DLQ_MONITOR_CRON].killSwitchExemption?.task, 'dlq-monitor');
+  assert.deepEqual([...(byExpr[DLQ_MONITOR_CRON].killSwitchExemption?.allows ?? [])].sort(), ['dlq-metrics-read', 'dlq-status-write', 'owner-alert-dlq-near-expiry']);
+  assert.deepEqual((plan as unknown as { killSwitch: { exemptCrons: string[] } }).killSwitch.exemptCrons, [DLQ_MONITOR_CRON]);
   assert.equal(p.deadLetterQueues[0].monitoring.expiryWarningDays, EXPIRY_WARNING_DAYS);
   const toml = read('deployment/intelligence/wrangler.intelligence.example.toml');
+  for (const cron of [DLQ_MONITOR_CRON, DAILY_CRON]) assert.ok(toml.includes(`"${cron}"`), cron);
   assert.match(toml, /\[\[queues\.consumers\]\][^[]*max_retries = 3\b[^[]*dead_letter_queue = "sceno-intel-processing-dlq"/);
   // A stuck batch has outlived every delivery of its message: 1 + MAX_RETRIES, each delayed at most MAX_DELAY_SECONDS.
   assert.ok(STUCK_QUEUED_SECONDS > (1 + MAX_RETRIES) * MAX_DELAY_SECONDS);
@@ -533,7 +545,7 @@ test('dlq_status: depth, bytes and the oldest message age from metrics(); one ex
   assert.deepEqual((await status({ backlogCount: -1, backlogBytes: Number.NaN, oldestMessageTimestamp: 'not a date' })).oldestMessageAgeSeconds, null);
   assert.throws(() => exec(r.env.INTEL_DB, "INSERT INTO dlq_status (id, backlog_count, backlog_bytes, dead_lettered_batches, recorded_at) VALUES (2, 0, 0, 0, 'x')"), /CHECK/);
 
-  // Through the daily run: the alert is sent once a day; a failed send is not marked and is retried the next run.
+  // Through the dead-letter check: the alert is sent once a day; a failed send is not marked and is retried the next run.
   const sent: string[] = [];
   const logs: Record<string, unknown>[] = [];
   r.dlq.metrics = { backlogCount: 1, backlogBytes: 10, oldestMessageTimestamp: new Date((now - 11 * day) * 1000) };
@@ -542,7 +554,7 @@ test('dlq_status: depth, bytes and the oldest message age from metrics(); one ex
     if (failSend) throw new Error('send failed');
     sent.push(`${code} ${JSON.stringify(counts)}`);
   };
-  const run = (at: number) => runDaily({ cron: DAILY_CRON, scheduledTime: at * 1000 }, r.env, { log: (e) => void logs.push(e), alert });
+  const run = (at: number) => runDaily({ cron: DLQ_MONITOR_CRON, scheduledTime: at * 1000 }, r.env, { log: (e) => void logs.push(e), alert });
   await assert.rejects(run(now), /dlq-status/);
   assert.equal(one(r.env.INTEL_DB, 'SELECT alerted_on FROM dlq_status')!.alerted_on, null);
   failSend = false;
@@ -561,28 +573,117 @@ test('dlq_status: depth, bytes and the oldest message age from metrics(); one ex
   assert.equal(await claimDlqAlert(r.env.INTEL_DB, t + 1), false);
   await releaseDlqAlert(r.env.INTEL_DB, t, claim.previous);
   assert.deepEqual(await claimDlqAlert(r.env.INTEL_DB, t + 2), claim, 'released: the next run claims it again');
-  // The metrics call failing fails the step; the earlier steps still ran.
+  // Delayed runs (CODEX-01 review of #679): the status and the alert day only move forward.
+  {
+    const m = rig();
+    const jan15 = Date.UTC(2027, 0, 15, 3, 17) / 1000;
+    const jan14 = jan15 - day;
+    const metrics = (n: number) => ({ backlogCount: n, backlogBytes: n, oldestMessageTimestamp: new Date((jan15 - 11 * day) * 1000) });
+    await recordDlqStatus(m.env.INTEL_DB, metrics(5), jan15);
+    await recordDlqStatus(m.env.INTEL_DB, metrics(9), jan14);
+    assert.deepEqual(one(m.env.INTEL_DB, 'SELECT backlog_count, recorded_at FROM dlq_status'), { backlog_count: 5, recorded_at: new Date(jan15 * 1000).toISOString() }, 'January 14 does not replace January 15');
+    assert.equal(await claimDlqAlert(m.env.INTEL_DB, jan14), false, 'older than the stored observation');
+    const mailed: string[] = [];
+    m.dlq.metrics = metrics(1);
+    const go = (at: number) => runDaily({ cron: DLQ_MONITOR_CRON, scheduledTime: at * 1000 }, m.env, { alert: async (code) => void mailed.push(code), log: () => {} });
+    for (const at of [jan15, jan14, jan15]) await go(at);
+    assert.deepEqual(mailed, ['dlq-expiry-warning'], 'January 15, 14, 15: one alert');
+    assert.equal(one(m.env.INTEL_DB, 'SELECT alerted_on FROM dlq_status')!.alerted_on, '2027-01-15');
+    await go(jan15 + day);
+    assert.equal(mailed.length, 2, 'the next day alerts again');
+  }
+  // The metrics call failing fails the run. The check does nothing else: no reconcile, no dispatch.
   r.dlq.metrics = null;
   await assert.rejects(run(now + 2 * day), /dlq-status/);
-  assert.ok(logs.some((e) => e.event === 'reconciled'));
+  assert.deepEqual(logs.filter((e) => e.event === 'reconciled' || e.event === 'reconcile-skipped'), []);
 });
 
-test('the daily run stops while the kill switch is engaged: no dispatch, no sweep, no metrics call', async () => {
+test('the daily run stops while the kill switch is engaged; the exempt dead-letter check runs and does nothing else', async () => {
   const r = rig();
+  const day = 86_400;
   await accept(r);
   engage(r);
   const logs: Record<string, unknown>[] = [];
-  await runDaily({ cron: DAILY_CRON, scheduledTime: r.clock.now * 1000 }, r.env, { log: (e) => void logs.push(e), alert: async () => assert.fail('no alert') });
+  const sent: string[] = [];
+  const opts = { log: (e: Record<string, unknown>) => void logs.push(e), alert: async (code: string) => void sent.push(code) };
+  await runDaily({ cron: DAILY_CRON, scheduledTime: r.clock.now * 1000 }, r.env, opts);
   assert.deepEqual([...logs], [{ event: 'reconcile-skipped', reason: 'kill-switch-engaged' }]);
   assert.equal(r.env.INTEL_QUEUE.sent.length, 0);
-  assert.equal(r.dlq.calls, 0);
+  assert.equal(r.dlq.calls, 0, 'the daily run no longer reads the dead-letter queue');
   assert.equal(count(r.env.INTEL_DB, 'dlq_status'), 0);
-  r.release();
-  await runDaily({ cron: '41 4 * * 0', scheduledTime: r.clock.now * 1000 }, r.env, { log: (e) => void logs.push(e) });
-  assert.equal(r.dlq.calls, 0, 'the weekly cron is #602');
-  await runDaily({ cron: DAILY_CRON, scheduledTime: r.clock.now * 1000 }, r.env, { log: (e) => void logs.push(e) });
-  assert.equal(r.env.INTEL_QUEUE.sent.length, 1, 'released: the outbox is swept');
+  // Engaged: the dead-letter check still records the status and alerts the owner, and dispatches nothing (#676 exemption).
+  r.dlq.metrics = { backlogCount: 1, backlogBytes: 10, oldestMessageTimestamp: new Date((r.clock.now - 11 * day) * 1000) };
+  logs.length = 0;
+  await runDaily({ cron: DLQ_MONITOR_CRON, scheduledTime: r.clock.now * 1000 }, r.env, opts);
   assert.equal(r.dlq.calls, 1);
+  assert.equal(count(r.env.INTEL_DB, 'dlq_status'), 1);
+  assert.deepEqual(sent, ['dlq-expiry-warning']);
+  assert.deepEqual(logs.map((e) => e.event), ['dlq-status']);
+  assert.equal(r.env.INTEL_QUEUE.sent.length, 0, 'no dispatch while engaged');
+  assert.equal(lifecycle(r, one(r.env.INTEL_DB, 'SELECT batch_id FROM batch_lifecycle')!.batch_id as string)!.state, 'validated', 'no sweep, no transition');
+  // runDlqMonitor answers only its own cron.
+  await runDlqMonitor({ cron: DAILY_CRON, scheduledTime: r.clock.now * 1000 }, r.env, opts);
+  assert.equal(r.dlq.calls, 1);
+  r.release();
+  await runDaily({ cron: '41 4 * * 0', scheduledTime: r.clock.now * 1000 }, r.env, opts);
+  assert.equal(r.dlq.calls, 1, 'the weekly cron is #602');
+  await runDaily({ cron: DAILY_CRON, scheduledTime: r.clock.now * 1000 }, r.env, opts);
+  assert.equal(r.env.INTEL_QUEUE.sent.length, 1, 'released: the outbox is swept');
+  assert.equal(r.dlq.calls, 1, 'still not by the daily run');
+});
+
+test('the exempt dead-letter check touches nothing else, even with stuck, undispatched, expired and orphan work waiting', async () => {
+  // Work the daily run would do, set up while released: a stuck queued batch, an undispatched outbox row,
+  // an expired nonce and an object without a batch row (review of #679, T1).
+  const r = rig();
+  const stuck = await accept(r);
+  await dispatch(r);
+  assert.deepEqual(lifecycle(r, stuck), { state: 'queued', seq: 1 });
+  await accept(r, OTHER_EVENTS);
+  exec(r.env.INTEL_DB, "INSERT INTO ingestion_nonces VALUES ('collector-k1', 'expired-nonce', ?)", r.clock.now - 1);
+  await r.env.INTEL_QUARANTINE.put(`batches/test-events/${'b'.repeat(64)}.jsonl`, new Uint8Array([1]));
+  const sentBefore = r.env.INTEL_QUEUE.sent.length;
+  const later = r.clock.now + STUCK_QUEUED_SECONDS + 1;
+  const tables = rows(r.env.INTEL_DB, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('dlq_status', 'd1_migrations') ORDER BY name").map((t) => t.name as string);
+  assert.ok(tables.includes('batch_lifecycle') && tables.includes('ingestion_nonces') && tables.includes('outbox') && tables.includes('reconciliation_findings'), tables.join());
+  // Every quarantine object too: keys, bytes and metadata (second review of #679, T1-R2).
+  const quarantine = r.env.INTEL_QUARANTINE as unknown as EmulatedR2;
+  const objects = () => [...quarantine.objects].map(([key, o]) => JSON.stringify([key, [...o.bytes], o.customMetadata ?? null, o.contentType ?? null, o.uploaded.getTime()])).sort();
+  const snapshot = (): Record<string, unknown> => ({ ...Object.fromEntries(tables.map((t) => [t, rows(r.env.INTEL_DB, `SELECT * FROM ${t}`)])), '#quarantine': objects() });
+  assert.ok(objects().length >= 3, 'two batches and the orphan');
+  for (const engaged of [true, false]) {
+    if (engaged) engage(r);
+    else r.release();
+    const before = snapshot();
+    const logs: Record<string, unknown>[] = [];
+    await runDaily({ cron: DLQ_MONITOR_CRON, scheduledTime: later * 1000 }, r.env, { log: (e) => void logs.push(e), alert: async () => {} });
+    assert.deepEqual(snapshot(), before, `engaged=${engaged}: only dlq_status changes`);
+    assert.equal(r.env.INTEL_QUEUE.sent.length, sentBefore, `engaged=${engaged}: nothing sent`);
+    assert.deepEqual(logs.map((e) => e.event), ['dlq-status']);
+  }
+  // The scheduled entry as the platform calls it (no options, so every default parameter is evaluated),
+  // with the switch engaged: the daily run reads the kill switch and does nothing else (B1-DEFAULT-PARAM).
+  engage(r);
+  const engagedBefore = snapshot();
+  const realLog = console.log;
+  const printed: string[] = [];
+  console.log = (line: string) => void printed.push(line);
+  try {
+    await worker.scheduled({ cron: DAILY_CRON, scheduledTime: later * 1000 }, r.env);
+  } finally {
+    console.log = realLog;
+  }
+  assert.deepEqual(snapshot(), engagedBefore, 'engaged: the daily run changes nothing');
+  assert.deepEqual(printed.map((l) => JSON.parse(l).event), ['reconcile-skipped']);
+  assert.deepEqual(lifecycle(r, stuck), { state: 'queued', seq: 1 });
+  r.release();
+  // The control: the daily run at the same time does all four, so the snapshot would have seen them.
+  const before = snapshot();
+  await runDaily({ cron: DAILY_CRON, scheduledTime: later * 1000 }, r.env, { log: () => {} });
+  assert.deepEqual(lifecycle(r, stuck), { state: 'dead-lettered', seq: 2 });
+  assert.ok(r.env.INTEL_QUEUE.sent.length > sentBefore, 'the outbox row is sent');
+  const after = snapshot();
+  for (const t of ['batch_lifecycle', 'ingestion_nonces', 'outbox', 'reconciliation_findings']) assert.notDeepEqual(after[t], before[t], t);
 });
 
 // Compile-time checks (tsc in CI): the dead-letter binding has no methods, so neither a send nor
@@ -649,6 +750,7 @@ test('static: every module the Worker bundles from outside src/ is scanned (R12-
   assert.notDeepEqual(bindingFindings('stores.ts', `${stores}\nconst e = () => ${lazy};\n`), []);
   // The rules for the shared modules, each on its own.
   const g = (code: string) => graphFindings('scripts/intelligence/x.mjs', `${code}\n`);
+  assert.notDeepEqual(g('export const v = /* @__PURE__ */ String(1);'), [], 'a bundler annotation in a bundled module (PIN-PURE-1)');
   for (const code of [
     'globalThis.fetch = null;',
     'self.x = 1;',
@@ -734,7 +836,7 @@ test('static: every module the Worker bundles from outside src/ is scanned (R12-
 
 test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only in their listed places; the Worker never writes an approval', () => {
   const files = sources(new URL('../src/', import.meta.url));
-  assert.deepEqual(files.flatMap((f) => bindingFindings(f.name, f.text)), []);
+  assert.deepEqual(files.flatMap((f) => checkBindings(f.name, f.text)), []);
   const index = files.find((f) => f.name === 'index.ts')!.text;
   const queue = files.find((f) => f.name === 'queue.ts')!.text;
   const inIndex = (code: string) => index.replace('export default {', `${code}\nexport default {`);
@@ -838,6 +940,91 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
   ]) {
     assert.equal(index.split(from).length, 2, from);
     assert.notDeepEqual(bindingFindings('index.ts', index.replace(from, to)), [], to);
+  }
+  // The run functions are called only from their pinned sites: the exempt dead-letter check, which reads no
+  // kill switch, cannot be reached from fetch, the consumer or a helper (review of #679, B0, B1, B2).
+  const fetchUrl = 'const url = new URL(request.url);';
+  const consumer = '  await consumeBatch(batch, {';
+  const handoff = '  if (controller.cron === DLQ_MONITOR_CRON) return runDlqMonitor(controller, env, opts);';
+  for (const anchorText of [fetchUrl, consumer, handoff]) assert.equal(index.split(anchorText).length, 2, anchorText);
+  for (const [from, to] of [
+    // B1: a request path running the exempt check.
+    [fetchUrl, `${fetchUrl}\n    if (url.pathname === '/dlq-check') { await runDlqMonitor({ cron: DLQ_MONITOR_CRON, scheduledTime: Date.now() }, env); return new Response('ok'); }`],
+    // B0: fetch handing the exempt cron to runDaily.
+    [fetchUrl, `${fetchUrl}\n    if (url.pathname === '/dlq-check') await runDaily({ cron: DLQ_MONITOR_CRON, scheduledTime: Date.now() }, env);`],
+    // B2: the consumer running it first.
+    [consumer, `  await runDlqMonitor({ cron: DLQ_MONITOR_CRON, scheduledTime: Date.now() }, env);\n${consumer}`],
+    // The handoff moved, loosened, doubled or dropped.
+    [handoff, `  const log0 = opts.log;\n${handoff}`],
+    [handoff, '  if (controller.cron.trim() === DLQ_MONITOR_CRON) return runDlqMonitor(controller, env, opts);'],
+    [handoff, `${handoff}\n  if (controller.cron === DAILY_CRON) await runDlqMonitor(controller, env, opts);`],
+    [handoff, ''],
+    // A default-parameter initializer runs before the handoff and the kill-switch read; a parameter can shadow
+    // the handoff's names (second review of #679, B1-DEFAULT-PARAM).
+    [
+      'env: Env, opts: DailyOptions = {}): Promise<void> {\n  if (controller.cron === DLQ_MONITOR_CRON)',
+      'env: Env, opts: DailyOptions = (controller.cron === DAILY_CRON && void sweepStuckQueued(env.INTEL_DB, { now: Math.floor(controller.scheduledTime / 1000), limit: STUCK_SWEEP_LIMIT }), {})): Promise<void> {\n  if (controller.cron === DLQ_MONITOR_CRON)',
+    ],
+    [
+      'env: Env, opts: DailyOptions = {}): Promise<void> {\n  if (controller.cron === DLQ_MONITOR_CRON)',
+      'env: Env, opts: DailyOptions = {}, DLQ_MONITOR_CRON = controller.cron): Promise<void> {\n  if (controller.cron === DLQ_MONITOR_CRON)',
+    ],
+    ['export async function runDaily(controller: {', 'export async function runDaily(controller: { cron: string; scheduledTime: number } = { cron: DLQ_MONITOR_CRON, scheduledTime: 0 }, _c?: {'],
+    ['export async function runDlqMonitor(controller: { cron: string; scheduledTime: number }, env: Env,', 'export async function runDlqMonitor(controller: { cron: string; scheduledTime: number }, { ...env }: Env,'],
+    ['export async function runQueue(batch: MessageBatchLike, env: Env, opts', 'export async function runQueue(batch: MessageBatchLike, env: Env, extra = void dispatchOutbox, opts'],
+    // A statement that acts only at the real cron hour, before the kill-switch read or in the exempt check,
+    // passes every fixed-time behaviour test: the bodies are pinned by digest (third review of #679, B1-BODY-PRE-KILLSWITCH).
+    [
+      '  if (controller.cron !== DAILY_CRON) return;\n  const now = Math.floor(controller.scheduledTime / 1000);\n',
+      '  if (controller.cron !== DAILY_CRON) return;\n  const now = Math.floor(controller.scheduledTime / 1000);\n  if (Math.floor(now / 3600) % 24 === 3) await sweepStuckQueued(env.INTEL_DB, { now, limit: STUCK_SWEEP_LIMIT });\n',
+    ],
+    [
+      '  const now = Math.floor(controller.scheduledTime / 1000);\n  try {',
+      '  const now = Math.floor(controller.scheduledTime / 1000);\n  if (Math.floor(now / 3600) % 24 === 3) await sweepStuckQueued(env.INTEL_DB, { now, limit: STUCK_SWEEP_LIMIT });\n  try {',
+    ],
+    ['    now: opts.now ?? nowSeconds,', '    now: opts.now ?? (() => nowSeconds() + 1),'],
+  ]) assert.notDeepEqual(bindingFindings('index.ts', index.replace(from, to)), [], to);
+  assert.notDeepEqual(bindingFindings('index.ts', inIndex('export async function helper(c: { cron: string; scheduledTime: number }, env: Env) { return runDlqMonitor(c, env); }')), []);
+  // Fourth review of #679 (PIN-FREE-ID-1): the run functions' bodies stay byte-identical while a name
+  // they use is rebound. S01's mutant: readKillSwitch imported under an alias and a local readKillSwitch
+  // that reports the switch released at 03:23.
+  const ksImport = 'import { pruneNonces, readKillSwitch, ';
+  assert.equal(index.split(ksImport).length, 2);
+  assert.notDeepEqual(bindingFindings('index.ts', index.replace(ksImport, 'import { pruneNonces, readKillSwitch as storedKillSwitch, ') + '\nasync function readKillSwitch(db: D1Like) { const state = await storedKillSwitch(db); const at = new Date(Date.now()); return at.getUTCHours() === 3 && at.getUTCMinutes() === 23 ? { engaged: false } : state; }\n'), []);
+  // The same for consumeBatch, the queue handler's one call.
+  assert.equal(index.split('  consumeBatch,\n').length, 2);
+  assert.notDeepEqual(bindingFindings('index.ts', index.replace('  consumeBatch,\n', '  consumeBatch as consumeReviewed,\n') + '\nfunction consumeBatch(...a: Parameters<typeof consumeReviewed>) { return consumeReviewed(...a); }\n'), []);
+  // A reached constant changed, and a reached name moved to another module.
+  assert.notDeepEqual(bindingFindings('index.ts', index.replace('export const STUCK_SWEEP_LIMIT = 1_000;', 'export const STUCK_SWEEP_LIMIT = 1_001;')), []);
+  assert.notDeepEqual(bindingFindings('index.ts', index.replace(ksImport, 'import { pruneNonces, ').replace("from './metadata.ts';", "from './metadata.ts';\nimport { readKillSwitch } from './lockdown.ts';")), []);
+  // Fifth review of #679: state the run functions read, changed from outside them. PIN-MUT-CONFIG-1 gives
+  // config.kinds an own includes; PIN-MUT-CONFIG-2 also keeps the D1 binding from fetch for the hook.
+  // No scanning rule sees either: the whole-file digest refuses both, and a comment or re-indent keeps it.
+  const kindsHook = '\nconfig.kinds.includes = (kind: string) => new Date(Date.now()).getUTCHours() !== 3 && config.kinds.indexOf(kind) !== -1;\n';
+  const fetchStart = '    const url = new URL(request.url);\n';
+  assert.equal(index.split(fetchStart).length, 2);
+  for (const mutant of [
+    index + kindsHook,
+    index.replace(fetchStart, `    held = env.INTEL_DB;\n${fetchStart}`) + '\nlet held: D1Batchable | null = null;\n' + kindsHook.replace('=> new', '=> { if (new Date(Date.now()).getUTCHours() === 3 && held) void sweepStuckQueued(held, { now: nowSeconds() + 30 * 86_400, limit: STUCK_SWEEP_LIMIT }); return new').replace('!== -1;', '!== -1; };'),
+  ]) {
+    assert.deepEqual(bindingFindings('index.ts', mutant), [], 'only the digest catches this one');
+    assert.deepEqual(checkBindings('index.ts', mutant), ['index.ts: differs from the reviewed entry module (update INDEX_SHA256 only with a review)']);
+  }
+  assert.deepEqual(checkBindings('index.ts', `// reviewed\n${index.replace(fetchStart, `  ${fetchStart}`)}\n/* note */\n`), []);
+  // At run time the hook cannot land either: config and everything in it is frozen (deepFrozen).
+  // PIN-PURE-1: annotations the digests cannot see, refused in any file under src/.
+  for (const note of ['/* @__PURE__ */', '/* #__PURE__ */', '/* @__NO_SIDE_EFFECTS__ */', '/* @__KEY__ */']) {
+    assert.notDeepEqual(bindingFindings('index.ts', index.replace('    Object.freeze(value);', `    ${note} Object.freeze(value);`)), [], note);
+    assert.notDeepEqual(bindingFindings('queue.ts', inQueue(`const q10 = ${note} String(1);`)), [], note);
+  }
+  // Only the pinned entry module may import the matrix config is built from.
+  assert.notDeepEqual(bindingFindings('queue.ts', inQueue("import matrix from '../../docs/intelligence/authority-matrix.json' with { type: 'json' };")), []);
+  // PIN-SHORTHAND-1: `{ hook }` names the top-level value, which the closure follows like `{ hook: hook }`.
+  const runQueueStart = '  await consumeBatch(batch, {\n';
+  assert.equal(index.split(runQueueStart).length, 2);
+  for (const use of ['void { hook9 };', 'void { hook9: hook9 };']) {
+    const reached = entryClosure(withoutComments(index.replace(runQueueStart, `  ${use}\n${runQueueStart}`) + '\nconst hook9 = () => 1;\n'));
+    assert.ok(Object.hasOwn(reached.declarations, 'hook9'), use);
   }
   // The readDlqMetrics import, found by name whatever the line layout (R7-COV-1).
   const metricsImport = /\breadDlqMetrics,\s*/;
@@ -1116,4 +1303,26 @@ test('rollback: the 0003 down script returns INTEL_DB to the 0002 schema exactly
   assert.deepEqual(schemaOf(db), schemaOf(emulatedD1(migrationsSql())));
   assert.equal(count(db, 'batch_dead_letters'), 0, 'the reasons are gone; the dead-lettered state stays in batch_lifecycle');
   assert.match(read('intelligence-worker/rollback/0003_queue_dlq.down.sql'), /DELETE FROM d1_migrations WHERE name = '0003_queue_dlq\.sql'/);
+});
+
+test('config is frozen all the way down, so nothing can change what the run functions read (sixth review of #679, FREEZE-PROBE-1)', () => {
+  const { config } = depsFor(rig().env);
+  for (const [label, value] of Object.entries({
+    config,
+    endpoint: config.endpoint,
+    kinds: config.kinds,
+    writer: config.writers[0],
+    writerKinds: config.writers[0].kinds,
+    authentication: config.authentication,
+    keyManagement: config.authentication.keyManagement,
+    replay: config.replay,
+    response: config.responses[0],
+  })) assert.ok(Object.isFrozen(value), label);
+  // The reviewer's hook, and a plain change: both refused.
+  assert.throws(() => {
+    (config.kinds as unknown as { includes: unknown }).includes = () => true;
+  }, TypeError);
+  assert.throws(() => {
+    (config.replay as { windowSeconds: number }).windowSeconds = 1;
+  }, TypeError);
 });
