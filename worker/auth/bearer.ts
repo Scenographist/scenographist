@@ -31,7 +31,7 @@ export const bearerAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
     `SELECT u.*, t.id AS token_id, t.client_kind AS token_client_kind,
             t.scene_id AS token_scene_id, t.revoked_at AS token_revoked_at,
             ${PRIVILEGED_COLUMN},
-            t.access AS token_access, t.expires_at AS token_expires_at,
+            t.expires_at AS token_expires_at,
             t.oauth_client_id AS token_oauth_client_id, t.oauth_resource AS token_oauth_resource
        FROM api_tokens t JOIN users u ON u.id = t.user_id
       WHERE t.token_hash = ?`,
@@ -44,7 +44,6 @@ export const bearerAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
         token_scene_id: string | null;
         token_revoked_at: string | null;
         privileged: number;
-        token_access: "read" | "write";
         token_expires_at: string | null;
         token_oauth_client_id: string | null;
         token_oauth_resource: string | null;
@@ -81,8 +80,7 @@ export const bearerAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
     id: row.token_id,
     clientKind: row.token_client_kind,
     sceneId: row.token_scene_id,
-    access: row.token_access === "read" ? "read" : "write",
-    oauth: row.token_oauth_client_id !== null,
+    oauthClientId: row.token_oauth_client_id,
   });
   await next();
 };

@@ -178,6 +178,8 @@ The supported flow is the minimum the profile requires:
 - **Scopes.** `scenes:read` maps to a read grant (the four read tools);
   `scenes:write` to a write grant. An OAuth read token calling an editing tool
   gets HTTP 403 with `error="insufficient_scope", scope="scenes:read scenes:write"`.
+  Unknown tool names and malformed RPC calls receive protocol errors without a
+  scope challenge. Authenticated notifications have no response body or scope challenge.
   `offline_access` is ignored; there is no other scope, and nothing maps to
   admin or account routes.
 - **Tokens.** `POST /api/oauth/token` (`authorization_code`, `refresh_token`).
@@ -195,7 +197,8 @@ The supported flow is the minimum the profile requires:
   wrong-resource token is a 401 `invalid_token`.
 - **Audit.** `oauth_audit` keeps event (`authorize`, `token`, `refresh`,
   `revoke`, `access`), outcome (`granted`/`refused`), a reason code, and the
-  user, client and grant ids. It never stores a token, code, verifier or state.
+  user, client and grant ids. A write-scope refusal records `insufficient_scope`
+  without tool arguments. The audit never stores a token, code, verifier or state.
 
 `worker/test/mcp-oauth.test.ts` covers this with synthetic users and a stubbed
 client metadata document.
