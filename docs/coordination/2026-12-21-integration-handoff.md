@@ -43,4 +43,14 @@ The original closure PRs for those four cases are [#508](https://github.com/Scen
 
 The remote refresh added #728–#730 from CODEX-12. Review the unconfirmed-upload cleanup (#728) against the existing bounded retries and cancellation evidence, and the stored-receipt change (#729) against the conformance receipt lane in #693. #730 adds the runtime release-pair guard and route recovery. Its release identity can feed the deployment-evidence work in #710. Retain the distinction between a simulated check and an observed staging or production result.
 
-The December 15 tracker comments describe #529, #531 and #532 as drafts. Those PRs and #522–#528 are now merged to main. Their cited local and receiving fixtures remain valid at their original commits. Use the current product and hardware gates above for any newer acceptance claim. The claim comment on #588 uses the label SCENO-INT-07; the issue title labels #588 SCENO-INT-08 and #587 SCENO-INT-07. Use issue numbers for ownership.
+The December 15 tracker comments describe #529, #531 and #532 as drafts. Those PRs and #522–#528 are now merged to main. Their cited local and receiving fixtures remain valid at their original commits. Use the current product and hardware gates above for any newer acceptance claim. The claim comment on #588 uses the label SCENO-INT-07. The issue titles label #588 SCENO-INT-08 and #587 SCENO-INT-07. Use issue numbers for ownership.
+
+## Additional CI failures with a distinct signature
+
+| Draft | Failure that still needs attention |
+| --- | --- |
+| #685 and #708 | Both reported an axe incomplete `aria-valid-attr-value` result on the mobile brief and lost-viewport flows. Keep the assertion and diagnose the controlling element and live panel together. The shared symptom does not identify the origin. |
+| #696 | Workflow lint reports the undiscovered native agent posture test. The device-software job also failed to find the Settings Account button and reported an unapproved skip. Treat device acceptance independently from test discovery. |
+| #718 | Three paced-link GLB recovery cases exceeded the single-transfer assertion following interrupted requests. Preserve the authorization checks and measure cancellation and request reuse when reviewing the change. |
+
+[PR #732](https://github.com/Scenographist/scenographist/pull/732) adds only native agent test invocation and the matching discovery update on top of #696. At `de64f7710eff1a1de366f49839b4ad097a3ba65b`, all 37 agent/posture tests and 27 discovery/gate tests passed locally. The wider lint suite passed 122 of 123, with the unchanged build-size synthetic comparator also failing on clean main. #699 and #732 conflict in the discovery exception list. A disposable composition retained both test commands, removed the agent and render entries those commands cover, and passed all 27 discovery/gate tests.
