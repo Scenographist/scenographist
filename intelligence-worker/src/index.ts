@@ -46,7 +46,20 @@ export interface Env {
   INTEL_ALERT_TO?: string;
 }
 
-const config: IngestionConfig = checkIngestionConfig((matrix as unknown as { ingestion: IngestionConfig }).ingestion);
+/**
+ * Freezes a value and everything it holds. The run functions read `config`, so nothing may change it
+ * after review: under the lockdown a frozen array also refuses an own `includes` (fifth review of #679,
+ * PIN-MUT-CONFIG-1).
+ */
+function deepFrozen<T>(value: T): T {
+  if (typeof value === 'object' && value !== null) {
+    for (const key of Object.keys(value)) deepFrozen((value as Record<string, unknown>)[key]);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+const config: IngestionConfig = deepFrozen(checkIngestionConfig((matrix as unknown as { ingestion: IngestionConfig }).ingestion));
 const cacheSeconds = config.authentication.keyManagement.maxRegistryCacheSeconds ?? 60;
 
 /** Keyed on the read-only view, so the raw key binding is never held here. */
@@ -143,8 +156,10 @@ export function depsFor(env: Env, overrides: Partial<IngestDeps> = {}): IngestDe
   };
 }
 
-/** The daily cron of the resource plan (crons[0]): reconciliation (#600), then the outbox sweep and the dead-letter status (#601). */
+/** The daily cron of the resource plan (crons[0]): reconciliation (#600), then the stuck sweep and the outbox dispatch (#601). */
 export const DAILY_CRON = '23 3 * * *';
+/** The dead-letter check's own daily cron (resource plan crons[1], killSwitch.exemptCrons): it runs while the kill switch is engaged. */
+export const DLQ_MONITOR_CRON = '17 3 * * *';
 /** An object younger than this may belong to an ingest still writing its row. */
 export const RECONCILE_GRACE_SECONDS = 900;
 /** The listing held in memory per run; past it the object checks are skipped and logged (#602 keeps quarantine bounded). */
@@ -173,20 +188,20 @@ export interface DailyOptions {
 }
 
 /**
- * The daily run: checks the kill switch first and stops while it is
- * engaged (resource plan crons[0], stopsWhenKillSwitchEngaged). Then:
- * expired nonces are deleted, partial writes reconciled (#600), batches
- * stuck in queued dead-lettered (before the dispatch, so a replay sent in
- * this run is never swept), the outbox and owner-approved replays sent,
- * and the dead-letter queue's depth and oldest message written to
- * dlq_status, with one owner alert a day for a message older than 10 days
- * (#601). A failed step does not stop the later ones; the run then fails,
- * so the platform records it. It never deletes an object or a batch row.
- * Other crons are not #600's or #601's and do nothing here.
+ * The scheduled entry. DLQ_MONITOR_CRON goes to runDlqMonitor, before any
+ * kill-switch read: the owner exempted it (resource plan killSwitch.exemptCrons).
+ * DAILY_CRON is the daily run: it checks the kill switch first and stops
+ * while it is engaged (resource plan crons[0], stopsWhenKillSwitchEngaged).
+ * Then: expired nonces are deleted, partial writes reconciled (#600),
+ * batches stuck in queued dead-lettered (before the dispatch, so a replay
+ * sent in this run is never swept), and the outbox and owner-approved
+ * replays sent (#601). A failed step does not stop the later ones; the run
+ * then fails, so the platform records it. It never deletes an object or a
+ * batch row. Other crons are not #600's or #601's and do nothing here.
  */
 export async function runDaily(controller: { cron: string; scheduledTime: number }, env: Env, opts: DailyOptions = {}): Promise<void> {
+  if (controller.cron === DLQ_MONITOR_CRON) return runDlqMonitor(controller, env, opts);
   const log = opts.log ?? consoleLog;
-  const alert = opts.alert ?? ((code: string, counts: Record<string, number>) => alertOwner(env, code, counts, log));
   if (controller.cron !== DAILY_CRON) return;
   const now = Math.floor(controller.scheduledTime / 1000);
   if ((await readKillSwitch(env.INTEL_DB)).engaged) {
@@ -218,7 +233,26 @@ export async function runDaily(controller: { cron: string; scheduledTime: number
       if (r.skipped || r.dispatched + r.replayed < DISPATCH_LIMIT) break;
     }
   });
-  await step('dlq-status', async () => {
+  if (failed.length) throw new Error(`daily run failed: ${failed.join(', ')}`);
+}
+
+/**
+ * The dead-letter check (#601, resource plan crons[1]): the queue's depth
+ * and oldest message written to dlq_status, with one owner alert a day for
+ * a message older than 10 days. It does not read the kill switch: the owner
+ * exempted it, because messages in the dead-letter queue keep ageing towards
+ * the 14-day retention while the switch is engaged. It does only what the
+ * exemption allows (dlq-metrics-read, dlq-status-write,
+ * owner-alert-dlq-near-expiry): no dispatch, no sweep, no reconcile. A
+ * failure fails the run, so the platform records it and the next run tries
+ * again. Other crons do nothing here.
+ */
+export async function runDlqMonitor(controller: { cron: string; scheduledTime: number }, env: Env, opts: DailyOptions = {}): Promise<void> {
+  if (controller.cron !== DLQ_MONITOR_CRON) return;
+  const log = opts.log ?? consoleLog;
+  const alert = opts.alert ?? ((code: string, counts: Record<string, number>) => alertOwner(env, code, counts, log));
+  const now = Math.floor(controller.scheduledTime / 1000);
+  try {
     const status = await recordDlqStatus(env.INTEL_DB, await readDlqMetrics(env.INTEL_DLQ_METRICS), now);
     log({ event: 'dlq-status', ...status });
     const claim = status.alertDue ? await claimDlqAlert(env.INTEL_DB, now) : false;
@@ -230,8 +264,10 @@ export async function runDaily(controller: { cron: string; scheduledTime: number
         throw e;
       }
     }
-  });
-  if (failed.length) throw new Error(`daily run failed: ${failed.join(', ')}`);
+  } catch {
+    log({ event: 'daily-step-failed', step: 'dlq-status' });
+    throw new Error('dead-letter check failed: dlq-status');
+  }
 }
 
 /** The processing queue's consumer (#601): see consumeBatch. The kill switch is read first. */
