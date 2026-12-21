@@ -496,7 +496,9 @@ export function applyOps(scene: Scene, ops: SceneOp[]): Scene {
             }),
           );
       }
-      settingTransitions.get(op.key)?.(next.settings[op.key], op.value);
+      settingTransitions.forEach((transition, key) => {
+        if (key === op.key) transition(next.settings[key], op.value);
+      });
       next.settings[op.key] = op.value;
       continue;
     }

@@ -410,7 +410,8 @@ export interface DlqStatus {
 /**
  * Writes the dlq_status row from the metrics and answers whether an expiry
  * alert is due. The caller claims it (claimDlqAlert), sends it, and gives
- * the claim back if the send fails, so the next daily run sends it.
+ * the claim back if the send fails, so the next daily run sends it. A row
+ * recorded later is kept: a delayed run never moves the status back.
  */
 export async function recordDlqStatus(db: D1Like, metrics: DlqMetrics, now: number): Promise<DlqStatus> {
   const count = Number.isSafeInteger(metrics.backlogCount) && metrics.backlogCount >= 0 ? metrics.backlogCount : 0;
@@ -425,7 +426,7 @@ export async function recordDlqStatus(db: D1Like, metrics: DlqMetrics, now: numb
     .prepare(
       'INSERT INTO dlq_status (id, backlog_count, backlog_bytes, oldest_message_at, oldest_message_age_seconds, dead_lettered_batches, recorded_at) ' +
         'VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (id) DO UPDATE SET backlog_count = ?1, backlog_bytes = ?2, oldest_message_at = ?3, ' +
-        'oldest_message_age_seconds = ?4, dead_lettered_batches = ?5, recorded_at = ?6',
+        'oldest_message_age_seconds = ?4, dead_lettered_batches = ?5, recorded_at = ?6 WHERE dlq_status.recorded_at <= ?6',
     )
     .bind(count, bytes, oldestAt, age, dead?.n ?? 0, recordedAt)
     .run();
@@ -437,13 +438,19 @@ export async function recordDlqStatus(db: D1Like, metrics: DlqMetrics, now: numb
  * Claims today's expiry alert before it is sent: answers the previous
  * alerted_on (to give back with releaseDlqAlert if the send fails), or
  * false when today's alert is already claimed. One conditional UPDATE, so
- * two runs on one day cannot both send.
+ * two runs on one day cannot both send. Days only move forward: a delayed
+ * run for an earlier day, or one older than the stored observation, claims
+ * nothing (CODEX-01 review of #679).
  */
 export async function claimDlqAlert(db: D1Like, now: number): Promise<{ previous: string | null } | false> {
   const today = new Date(now * 1000).toISOString().slice(0, 10);
-  const row = await db.prepare('SELECT alerted_on FROM dlq_status WHERE id = 1').first<{ alerted_on: string | null }>();
-  if (!row || row.alerted_on === today) return false;
-  const res = await db.prepare('UPDATE dlq_status SET alerted_on = ?1 WHERE id = 1 AND alerted_on IS ?2').bind(today, row.alerted_on).run();
+  const at = new Date(now * 1000).toISOString();
+  const row = await db.prepare('SELECT alerted_on, recorded_at FROM dlq_status WHERE id = 1').first<{ alerted_on: string | null; recorded_at: string }>();
+  if (!row || (row.alerted_on !== null && row.alerted_on >= today) || row.recorded_at > at) return false;
+  const res = await db
+    .prepare('UPDATE dlq_status SET alerted_on = ?1 WHERE id = 1 AND alerted_on IS ?2 AND recorded_at <= ?3')
+    .bind(today, row.alerted_on, at)
+    .run();
   return res?.meta?.changes === 1 ? { previous: row.alerted_on } : false;
 }
 
