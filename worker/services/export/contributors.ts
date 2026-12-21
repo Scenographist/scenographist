@@ -9,11 +9,13 @@ import { powerAvScheduleCsv, relevantDevices } from '../../../shared/lens/experi
 import { avOf, resolveAvInput } from '../../../shared/lens/experience/av-scene';
 import { graphicsScheduleCsv, sourceText, standDrawingPdf, standObjects, visitorRouteCsv, type PackSource } from '../../../shared/lens/experience/packs';
 import { openingScheduleCsv } from '../../../shared/lens/arch/openings';
+import { fixtureIntent, materialIntent, textureTransfers } from "../../../shared/export/appearance-intent";
 import { materialManifest } from "../../../shared/materials";
 import type { Scene, SceneObject } from "../../../shared/scene";
 import { registerFileContributor, type PlannedFile, type ExportContext, type PackKind, type Fidelity } from "./registry";
 import { drawnObjects, fidelityOf } from "./geometry";
 import { writeLayoutGlb } from "./glb";
+import { ENGINE_TARGETS, engineProfile, visualNames, type EngineTarget } from "./engine-profile";
 import { fileStem } from "./paths";
 import {
   assetObjects,
@@ -290,7 +292,9 @@ pure("schedule", ["bim"], [
 ]);
 
 // ---- Engine ----
-pure("glb-engine", ["engine"], [{ path: "engine/scene.glb", write: writeLayoutGlb }]);
+pure("glb-engine", ["engine"], [{
+  path: "engine/scene.glb", write: (scene, extra) => writeLayoutGlb(scene, (extra as { profile?: number } | null)?.profile === 1),
+}], async (ctx) => ({ profile: writerProfile(ctx) }));
 pure("engine-collision", ["engine"], [
   {
     path: "engine/collision.glb",
@@ -298,7 +302,7 @@ pure("engine-collision", ["engine"], [
     write: writeCollisionGlb,
     fidelity: collisionFidelity,
   },
-], async (ctx) => ({ target: engineTarget(ctx) }));
+], async (ctx) => ({ target: engineTarget(ctx), profile: writerProfile(ctx) }));
 /** LOD1..3 keys persisted by the Games lens (#17); LOD0 is the object's own mesh. */
 const lodPath = (id: string, level: number) => `engine/lods/${fileStem(id)}_lod${level}.glb`;
 copies("engine-lods", ["engine"], async (scene) => {
@@ -308,10 +312,14 @@ copies("engine-lods", ["engine"], async (scene) => {
   );
 });
 
-export const ENGINE_TARGETS = ["ue5", "unity6", "godot4"] as const;
-export type EngineTarget = (typeof ENGINE_TARGETS)[number];
+export { ENGINE_TARGETS, type EngineTarget } from "./engine-profile";
 function engineTarget(ctx: ExportContext): EngineTarget {
   return ENGINE_TARGETS.includes(ctx.options?.target as EngineTarget) ? (ctx.options!.target as EngineTarget) : "godot4";
+}
+function writerProfile(ctx: ExportContext) {
+  const profile = ctx.options?.engineWriterProfile;
+  if (profile !== undefined && profile !== 1) throw new Error("Unsupported frozen engine writer profile");
+  return profile;
 }
 const ENGINE_NOTES: Record<EngineTarget, string> = {
   ue5: "Unreal Engine 5: import engine/scene.glb with the Interchange glTF importer; it converts metres to centimetres and Y up to Z up. engine/collision.glb nodes are named UCX_<object id>.",
@@ -325,8 +333,9 @@ pure(
     {
       path: "engine/manifest.json",
       write: (scene, extra) => {
-        const { target, variants, collision, textureSize } = extra as {
+        const { target, variants, collision, textureSize, profile } = extra as {
           target: EngineTarget;
+          profile?: number;
           variants?: Record<string, string[]>;
           collision?: boolean;
           textureSize?: number;
@@ -335,13 +344,19 @@ pure(
         const lods = gamesSettings(scene);
         // collision: false (#160) leaves engine/collision.glb out of the package.
         const solid = new Map(collision === false ? [] : exportColliders(scene).map((c) => [c.objectId, c]));
-        const nodes = colliderNames([...solid.values()], target);
+        const nodes = colliderNames([...solid.values()], target, profile === 1);
+        const renderNames = profile === 1 ? visualNames(scene) : null;
         return JSON.stringify(
           {
             generator: "Scenographist handoff export",
             scene: { id: scene.id, title: scene.title, revision: scene.revision },
             engine: target,
-            note: ENGINE_NOTES[target],
+            note: renderNames && !solid.size ? "Import engine/scene.glb for visual review. This package contains no collision resource. A playable import requires collision evidence." : ENGINE_NOTES[target],
+            ...(renderNames ? {
+              profile: engineProfile(target, solid.size > 0),
+              appearance: { textureTransfers, displayTransform: null, ocioConfigDigest: null,
+                fixtures: fixtureIntent(scene, objects) },
+            } : {}),
             units: "metres",
             upAxis: "Y",
             handedness: "right",
@@ -354,6 +369,7 @@ pure(
               return {
                 id: o.id,
                 name: o.name,
+                ...(renderNames ? { renderNode: renderNames.get(o.id), parentId: o.parentId, materialIntent: materialIntent(scene, o) } : {}),
                 kind: o.kind,
                 group: o.group,
                 status: o.status,
@@ -378,6 +394,7 @@ pure(
   ],
   async (ctx) => ({
     target: engineTarget(ctx),
+    profile: writerProfile(ctx),
     variants: ctx.scene ? await variantFormats(ctx, ctx.scene) : {},
     ...(packOptions(ctx.options).collision === false ? { collision: false } : {}),
     ...(packOptions(ctx.options).textureSize ? { textureSize: packOptions(ctx.options).textureSize } : {}),
