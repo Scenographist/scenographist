@@ -507,9 +507,14 @@ async function callTool(caller: Caller, name: string, args: Record<string, unkno
 }
 
 function toolResult(value: unknown, isError = false) {
+  // Scene scopes authorize scene data, not direct reads from the media store.
+  // Apply the same projection to snapshots, changes and both MCP result formats.
+  const mediaPath = /^(?:\/api\/assets\/)?users\/[^/]+\/|^quarantine\/project-media\//;
+  const text = JSON.stringify(value ?? null, (_key, entry: unknown) =>
+    typeof entry === "string" && mediaPath.test(entry) ? null : entry);
   return {
-    content: [{ type: "text", text: JSON.stringify(value) }],
-    structuredContent: value,
+    content: [{ type: "text", text }],
+    structuredContent: JSON.parse(text) as unknown,
     ...(isError ? { isError: true } : {}),
   };
 }

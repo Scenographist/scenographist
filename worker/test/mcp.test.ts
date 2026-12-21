@@ -78,6 +78,24 @@ afterEach(() => {
   delete (env as { MESHY_API_KEY?: string }).MESHY_API_KEY;
 });
 
+it("keeps storage paths out of MCP snapshots, object reads and revision changes", async () => {
+  const key = `users/${user.id}/models/synthetic.glb`;
+  const before = (await sceneJson(user)).revision;
+  expect((await edit(user, sceneId, [{ type: "set asset", id: "truss", asset: key }])).status).toBe(200);
+  for (const [name, args] of [
+    ["get_scene", { sceneId }],
+    ["get_object", { sceneId, objectId: "truss" }],
+    ["changes_since", { sceneId, since: before }],
+  ] as const) {
+    const response = await rpc(token, "tools/call", { name, arguments: args });
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(body).not.toContain(key);
+    expect(JSON.parse(body).result.isError).toBeUndefined();
+  }
+  expect((await sceneJson(user)).objects.find(object => object.id === "truss")?.asset).toBe(key);
+});
+
 describe("MCP authentication", () => {
   it("returns 401 with no token, an unknown token and a revoked token", async () => {
     expect((await request("/api/mcp", json("POST", { jsonrpc: "2.0", id: 1, method: "ping" }))).status).toBe(401);
