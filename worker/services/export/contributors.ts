@@ -33,7 +33,7 @@ import { writeDxf } from "./dxf";
 import { collisionFidelity, colliderNames, exportColliders, writeCollisionGlb } from "./collision";
 import { provenanceMark } from "../../../shared/export/drawing";
 import { archPlanPdf, filmPlanPdf, shotListPdf, stagePlanPdf, stageSectionPdf } from "../../../shared/export/plans";
-import { rigMvr, type MvrHierarchy } from "../../../shared/export/mvr";
+import { mvrPatchCsv, rigMvr, type MvrHierarchy } from "../../../shared/export/mvr";
 import { filmSettings } from "../../../shared/lens/film/schema";
 import { sectionCut } from "../../../shared/lens/arch/plan";
 import { gamesSettings, verifiedLodKeys } from "../../../shared/lens/games/schema";
@@ -254,6 +254,8 @@ pure(
   "stage-mvr",
   ["stage"],
   [
+    { path: "stage/patch.csv", when: s => s.objects.some(o => o.visible && o.kind === "fixture" && o.params.authoredDmx),
+      write: mvrPatchCsv, fidelity: () => "visual_only" },
     {
       path: "stage/rig.mvr",
       when: (s) => s.objects.some((o) => o.kind === "fixture" && o.visible),
