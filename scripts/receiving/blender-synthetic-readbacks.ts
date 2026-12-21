@@ -3,6 +3,7 @@
  *
  *   npx tsx scripts/receiving/blender-synthetic-readbacks.ts <export-fixtures>/contracts <out dir>
  *   npx tsx scripts/receiving/blender-synthetic-readbacks.ts --check <export-fixtures>/contracts
+ *   npx tsx scripts/receiving/blender-synthetic-readbacks.ts --rotated-ramp-input <out dir>
  *
  * NOT a Blender run. Blender is not available where the checker's tests run,
  * so this emulates what blender_readback.py dumps, in the same JSON shape,
@@ -21,7 +22,8 @@
  *
  * Besides the six reference imports, `rotated-ramp/` holds one collision
  * readback of a ramp turned about all three axes, written by the production
- * writeCollisionGlb, with the scene it came from.
+ * writeCollisionGlb, with the scene it came from. --rotated-ramp-input writes
+ * that same scene and its GLB for a real Blender import.
  *
  * --check regenerates in memory and fails if the committed copies under
  * scripts/receiving/fixtures/blender/ differ (a writer changed; regenerate).
@@ -252,7 +254,14 @@ function generate(contracts: string): Map<string, string> {
 
 const committed = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "blender");
 const args = process.argv.slice(2);
-if (args[0] === "--check") {
+if (args[0] === "--rotated-ramp-input") {
+  const out = args[1];
+  if (!out) throw new Error("usage: blender-synthetic-readbacks.ts --rotated-ramp-input <out dir>");
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, "scene-snapshot.json"), JSON.stringify(rotatedRamp));
+  writeFileSync(join(out, "collision.glb"), writeCollisionGlb(rotatedRamp));
+  console.log(`Rotated-ramp receiver input written to ${out}`);
+} else if (args[0] === "--check") {
   if (!args[1]) throw new Error("usage: blender-synthetic-readbacks.ts --check <contracts dir>");
   const files = generate(args[1]);
   const drift = [...files].filter(([rel, body]) => !existsSync(join(committed, rel)) || readFileSync(join(committed, rel), "utf8") !== body).map(([rel]) => rel);
