@@ -1,5 +1,5 @@
 import { workspaceCreditBalance } from "../services/workspace-credits";
-import { isSellablePlanPrice, paidPlan } from "../../shared/billing-sale";
+import { isMonthlyPlanPrice, paidPlan } from "../../shared/billing-sale";
 import { startBillingCheckout } from "../services/billing-checkout";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -132,7 +132,7 @@ billing.post("/api/stripe/checkout", async (c) => {
       const product = price.product;
       const tier = product?.metadata?.tier;
       return price.id === body.priceId && product?.active === true
-        && paidPlan(tier) && isSellablePlanPrice(price, tier);
+        && paidPlan(tier) && isMonthlyPlanPrice(price, tier);
     });
     if (!allowed) throw badRequest("Choose an available monthly plan price");
   });

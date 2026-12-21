@@ -125,8 +125,8 @@ const plans: Array<{ id: PlanTier; name: string; description: string; icon: type
     description: "For exploring and experimenting",
     icon: Sparkles,
     features: [
-      "Unlimited image renders",
-      "Basic video generation",
+      "Manual scene editing",
+      "Generation subject to workspace availability",
       "Limited CAD exports",
       "Community support",
     ],
@@ -138,7 +138,7 @@ const plans: Array<{ id: PlanTier; name: string; description: string; icon: type
     icon: Box,
     features: [
       "High-fidelity images",
-      "Unlimited SD video",
+      "SD video where available",
       "Full CAD export suite",
       "Priority support",
       "Advanced rendering",
