@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import * as THREE from 'three';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { composeNativeWorld, NATIVE_COMPOSITION_KEY, type NativeComposition } from '@shared/native/composition';
 import { compileNativeRecipe, nativeRecipeSchema, type NativeRecipe } from '@shared/native/recipe';
 import { takesSettings } from '@shared/takes';
@@ -115,7 +115,7 @@ export function NativeStarters({ scene, disabled, onEdit, onPreview }: {
   }
 
   return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger asChild><Button size="sm" variant="ghost" className="justify-start text-xs">Native assets</Button></DialogTrigger>
+    <Button size="sm" variant="ghost" className="justify-start text-xs" onClick={() => setOpen(true)}>Native assets</Button>
     <DialogContent className="max-h-[85dvh] overflow-auto">
       <DialogTitle>Native assets</DialogTitle>
       <DialogDescription>Place an editable starter asset. Dimensions are in metres.</DialogDescription>
