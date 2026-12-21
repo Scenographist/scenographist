@@ -35,7 +35,7 @@ export function withoutComments(text: string): string {
  * this table, so the two cannot drift apart (fourth review of #674, R4-SYNC-1): to pass env to a
  * new function, add it here, and its declaration is then pinned too.
  */
-export const ENV_PARAMS: Record<string, number> = { registryFor: 0, depsFor: 0, alertOwner: 0, runDaily: 1, runQueue: 1 };
+export const ENV_PARAMS: Record<string, number> = { registryFor: 0, depsFor: 0, alertOwner: 0, runDaily: 1, runDlqMonitor: 1, runQueue: 1 };
 
 /**
  * Functions that receive a binding, by their home file: each is declared only there, as a top-level
@@ -50,6 +50,16 @@ const ENV_INTERFACE =
  * The reviewed src/lockdown.ts, by SHA-256 of its text, and the first statement of index.ts, which runs it
  * before every other module (thirteenth review of #674, R13-GRAPH-PROTO-1).
  */
+/**
+ * The whole entry module, by SHA-256 of its text without comments, whitespace collapsed (fifth review
+ * of #679, PIN-MUT-CONFIG-1 and -2). Pinning the run functions and what they reach left the rest of
+ * index.ts free: a top-level statement could change the state they read (an own `includes` on
+ * `config.kinds`), and the unpinned fetch body could keep a binding for later. Every change to index.ts
+ * now needs a new digest, which a reviewer sees. The rules below still run; the test runs its probes
+ * with this pin off so each rule is shown to stand on its own.
+ */
+export const INDEX_SHA256 = '64a327330598990d5005839fc1d5a0ea39c686a304d1717212bb5aeb4db868dc';
+export const indexDigest = (text: string) => createHash('sha256').update(withoutComments(text).replace(/\s+/g, ' ').trim()).digest('hex');
 export const LOCKDOWN_SHA256 = '56baba0b4a708fecaaaa1cf81bb9d597b31b2354e8534fcc46a08e72c1b0e472';
 const LOCKDOWN_IMPORT = "import './lockdown.ts';";
 
@@ -153,6 +163,8 @@ function syntaxFindings(name: string, text: string): string[] {
     // Only reviewed modules: the Worker's env reaches src/ only through the default export's handlers (pinned in
     // index.ts), never as the cloudflare:workers module, which no longer needs a ban of its own (R12-IMPORT-1).
     out.push(...importFinding(name, file, node, SRC_IMPORTS));
+    // The matrix's objects are the ones `config` is built from: only the pinned entry module may hold them (fifth review of #679).
+    if (name !== 'index.ts' && ts.isStringLiteral(node) && node.text === MATRIX_IMPORT) out.push(`${name}: only index.ts imports the authority matrix`);
     ts.forEachChild(node, visit);
   };
   visit(file);
@@ -166,6 +178,7 @@ function syntaxFindings(name: string, text: string): string[] {
  * bundled into the Worker and runs in its isolate, so it is scanned too: see graphFindings and the module
  * graph walk in the test. Within src/, an import names a sibling `./<name>.ts`.
  */
+const MATRIX_IMPORT = '../../docs/intelligence/authority-matrix.json';
 export const OUTSIDE_IMPORTS = new Set([
   '../../scripts/intelligence/bounded-input.mjs',
   '../../scripts/intelligence/redact.mjs',
@@ -227,6 +240,8 @@ export function graphFindings(name: string, text: string): string[] {
   const checker = ts.createProgram(['/check.mjs'], { allowJs: true, noLib: true, noResolve: true, types: [] }, host).getTypeChecker();
   const file = sourceFile;
   const out: string[] = [];
+  // The same bundler annotations as under src/ (PIN-PURE-1): these modules are bundled too.
+  if (/[@#]__[A-Z_]+__/.test(text)) out.push(`${name}: a bundler annotation (@__PURE__ and the like) changes the build without changing the reviewed text`);
   // The bindings of node: imports: their members are never written or deleted (`types.isProxy = f`).
   const nodeSymbols = new Set<ts.Symbol>();
   for (const st of file.statements) {
@@ -319,7 +334,7 @@ function chainTop(n: ts.Node): ts.Node {
 }
 
 /** Findings for one file under src/ (its path relative to src/): an empty list means it passes. */
-export function bindingFindings(name: string, text: string): string[] {
+export function bindingFindings(name: string, text: string, opts: { pinIndex?: boolean } = {}): string[] {
   // Only .ts sources may sit under src/: anything else could be bundled without being scanned.
   if (!name.endsWith('.ts') || /\.(?:m|c)ts$/.test(name)) return [`${name}: not a .ts source, so not scanned`];
   // lockdown.ts must use reflection, so it is pinned by digest instead of scanned: a change to it is a change to review.
@@ -332,10 +347,14 @@ export function bindingFindings(name: string, text: string): string[] {
   if (name === 'index.ts') {
     const first = ts.createSourceFile('index.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS).statements[0];
     if (!first || first.getText() !== LOCKDOWN_IMPORT) findings.push(`${name}: the first statement must be ${LOCKDOWN_IMPORT}`);
+    if (opts.pinIndex !== false && indexDigest(text) !== INDEX_SHA256) findings.push(`${name}: differs from the reviewed entry module (update INDEX_SHA256 only with a review)`);
   }
   // tsc is the second layer: no directive may silence it (R8-REASSIGN-1). tsc honours @ts-nocheck in any
   // letter case (R9-TSDIR-1), so any `@ts-` in any case is refused, in comments, strings or code alike.
   if (/@ts-/i.test(text)) findings.push(`${name}: a @ts- directive silences the type check`);
+  // Bundler annotations live in comments, which the digests drop, yet esbuild acts on them: a @__PURE__
+  // call can be removed from a minified build, freeze and all (sixth review of #679, PIN-PURE-1).
+  if (/[@#]__[A-Z_]+__/.test(text)) findings.push(`${name}: a bundler annotation (@__PURE__ and the like) changes the build without changing the reviewed text`);
   // The name itself, strings included, appears only in the allowed places.
   const allowed = name === 'index.ts' ? ['INTEL_KEYS: KeysBinding;', 'readOnlyD1(env.INTEL_KEYS)'] : name === 'stores.ts' ? ["'INTEL_KEYS is read-only: one SELECT statement only'"] : [];
   let rest = src;
@@ -672,6 +691,205 @@ export const ENTRY_HANDLERS: Record<string, string> = {
   fetch: 'request: Request, env: Env, ctx?: WaitUntil',
 };
 
+/**
+ * Where the run functions may be called (review of #679, B1). runDaily only from the scheduled
+ * handler and runQueue only from the queue handler (both pinned above); runDlqMonitor, which reads
+ * no kill switch, only as runDaily's first statement, exactly DLQ_HANDOFF. So fetch, the consumer
+ * or any helper cannot reach the exempt check, and no request can run it.
+ */
+export const ENTRY_CALLS: Record<string, string> = { runDaily: 'scheduled', runQueue: 'queue', runDlqMonitor: 'runDaily' };
+export const DLQ_HANDOFF = 'if (controller.cron === DLQ_MONITOR_CRON) return runDlqMonitor(controller, env, opts);';
+/**
+ * Their parameter lists, exactly (as printed, whitespace collapsed). A default-parameter initializer runs before
+ * the first statement, so before the handoff and the kill-switch read, and a parameter could shadow
+ * a name the handoff uses (second review of #679, B1-DEFAULT-PARAM).
+ */
+export const ENTRY_PARAMS: Record<string, string> = {
+  runDaily: 'controller: { cron: string; scheduledTime: number; }, env: Env, opts: DailyOptions = {}',
+  runDlqMonitor: 'controller: { cron: string; scheduledTime: number; }, env: Env, opts: DailyOptions = {}',
+  runQueue: 'batch: MessageBatchLike, env: Env, opts: { log?: (entry: Record<string, unknown>) => void; now?: () => number; } = {}',
+};
+
+/**
+ * The run functions themselves, pinned by SHA-256 of their declaration as printed without comments,
+ * whitespace collapsed, like lockdown.ts. The code before the kill-switch read (and the whole exempt
+ * check) is otherwise covered only by behaviour tests at fixed times, so a statement that acts only
+ * at the real cron hour would pass them (third review of #679, B1-BODY-PRE-KILLSWITCH). Any change to
+ * these three functions fails here until the digest is updated, which a reviewer then sees.
+ */
+export const ENTRY_BODY_SHA256: Record<string, string> = {
+  runDaily: '89ec8ab80fa42021dc3f4da6e46fc62b783df03ce13bd0071517cfbb040bb9e3',
+  runDlqMonitor: '2da84e1dbf4272d0958d4e57bb95954c000ec6c61a750dab789e1f9b4d5483a9',
+  runQueue: '1dc463e2bfdfc7e8a3f553e6e0131ba4d7888bf895ea253a2621781df9d793ab',
+};
+
+/**
+ * What the run functions' names resolve to, followed through every top-level declaration they reach
+ * (fourth review of #679, PIN-FREE-ID-1). The digests above pin their text, but `readKillSwitch` in
+ * runDaily could name a local function that wraps the real import, imported under another name. So
+ * each identifier the closure uses must resolve, by the type checker, to one of:
+ *  - a declaration inside the function itself (covered by its digest);
+ *  - a global (no declaration in the file; a top-level `const Math` would be a declaration);
+ *  - a type (an interface, a type alias or a type-only import: no run-time effect);
+ *  - an import of that exact name, not renamed, from the listed module;
+ *  - a top-level declaration of index.ts, pinned by SHA-256 like the bodies, and followed in turn.
+ * A name with more than one declaration (an overload, a merged namespace) is refused.
+ */
+export interface EntryClosure {
+  imports: Record<string, string>;
+  declarations: Record<string, string>;
+  problems: string[];
+}
+
+export function entryClosure(src: string): EntryClosure {
+  const host = ts.createCompilerHost({ noLib: true, noResolve: true });
+  const file = ts.createSourceFile('/index.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  host.getSourceFile = (f) => (f === '/index.ts' ? file : undefined);
+  const checker = ts.createProgram(['/index.ts'], { noLib: true, noResolve: true, types: [] }, host).getTypeChecker();
+  const flat = (t: string) => t.replace(/\s+/g, ' ');
+  const out: EntryClosure = { imports: {}, declarations: {}, problems: [] };
+  const topOf = (node: ts.Node): ts.Statement | null => {
+    let n: ts.Node = node;
+    while (n.parent && n.parent !== file) n = n.parent;
+    return n.parent === file ? (n as ts.Statement) : null;
+  };
+  const declaredName = (st: ts.Statement): string | null => {
+    if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name) return st.name.text;
+    if (ts.isVariableStatement(st) && st.declarationList.declarations.length === 1 && ts.isIdentifier(st.declarationList.declarations[0].name)) return st.declarationList.declarations[0].name.text;
+    return null;
+  };
+  const queue: ts.Statement[] = [];
+  const seen = new Set<ts.Statement>();
+  const follow = (st: ts.Statement) => {
+    if (seen.has(st)) return;
+    seen.add(st);
+    queue.push(st);
+  };
+  for (const fn of Object.keys(ENTRY_BODY_SHA256)) {
+    const decl = file.statements.find((st) => ts.isFunctionDeclaration(st) && st.name?.text === fn);
+    if (decl) follow(decl);
+    else out.problems.push(`${fn} not declared`);
+  }
+  while (queue.length) {
+    const root = queue.shift()!;
+    const rootName = declaredName(root);
+    if (rootName === null) {
+      out.problems.push(`an unnamed or multi-name top-level declaration is reached: \`${flat(root.getText(file)).slice(0, 80)}\``);
+      continue;
+    }
+    if (!Object.hasOwn(ENTRY_BODY_SHA256, rootName)) out.declarations[rootName] = createHash('sha256').update(flat(root.getText(file))).digest('hex');
+    const visit = (node: ts.Node): void => {
+      if (ts.isIdentifier(node) && !isMemberName(node)) {
+        // `{ hook }` names the value `hook`, not the property (fifth review of #679, PIN-SHORTHAND-1).
+        const symbol = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node ? checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node);
+        const decls = symbol?.declarations ?? [];
+        if (decls.length > 1) out.problems.push(`${node.text} has more than one declaration`);
+        const d = decls[0];
+        if (d && !(d.pos >= root.pos && d.end <= root.end)) {
+          if (ts.isInterfaceDeclaration(d) || ts.isTypeAliasDeclaration(d) || ts.isTypeParameterDeclaration(d)) {
+            // A type: no run-time effect.
+          } else if (ts.isImportSpecifier(d)) {
+            const from = d.parent.parent.parent.moduleSpecifier;
+            if (d.isTypeOnly || d.parent.parent.isTypeOnly) {
+              // A type-only import.
+            } else if (d.propertyName) out.problems.push(`${node.text} is imported under another name`);
+            else out.imports[node.text] = ts.isStringLiteral(from) ? from.text : '?';
+          } else if (ts.isImportClause(d) || ts.isNamespaceImport(d)) {
+            const imp = ts.isImportClause(d) ? d.parent : d.parent.parent;
+            out.imports[node.text] = `${ts.isImportClause(d) ? 'default' : '*'} ${ts.isStringLiteral(imp.moduleSpecifier) ? imp.moduleSpecifier.text : '?'}`;
+          } else {
+            const st = topOf(d);
+            if (!st) out.problems.push(`${node.text} resolves outside the file's statements`);
+            else follow(st);
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(root);
+  }
+  return out;
+}
+
+/** The reviewed closure of the run functions (entryClosure). Update only with a review. */
+export const ENTRY_CLOSURE: Omit<EntryClosure, 'problems'> = {
+  imports: {
+    DISPATCH_LIMIT: './queue.ts',
+    checkIngestionConfig: './verify.ts',
+    claimDlqAlert: './queue.ts',
+    consumeBatch: './queue.ts',
+    dispatchOutbox: './queue.ts',
+    matrix: 'default ../../docs/intelligence/authority-matrix.json',
+    pruneNonces: './stores.ts',
+    readDlqMetrics: './queue.ts',
+    promoteVerified: './objects.ts',
+    readKillSwitch: './stores.ts',
+    reconcile: './metadata.ts',
+    recordDlqStatus: './queue.ts',
+    releaseDlqAlert: './queue.ts',
+    reportRetention: './objects.ts',
+    RETENTION_CRON: './objects.ts',
+    sweepStuckQueued: './queue.ts',
+  },
+  declarations: {
+    DAILY_CRON: 'd2307a36700a551ff9b90990ae314f024177abc29bd98f4b5a2b9447dbe4bc06',
+    DAILY_DISPATCH_ROUNDS: '6694c9909bd46277834b0a2ff30639c4750cef892b390427e74ea323b78b3d33',
+    DLQ_MONITOR_CRON: 'bcd55c47660034de168d7ed2f911cd025087dce3fad0fed7dfac62d7e440cfed',
+    RECONCILE_GRACE_SECONDS: 'bd6c01969ccdafc38a5fdb7da65632828d1adf283cb94b629f02ad9c53ae39b0',
+    RECONCILE_MAX_OBJECTS: '09a8f2507a860cef089468d2abf5e381cab1961c878e2614f4248ef65c769dac',
+    RECONCILE_MAX_ROWS: '47a06fc931e12b05f14110036977c9bec568aa71827b6ca9ba7bc17178efdf08',
+    STUCK_SWEEP_LIMIT: '1a1e1ead96a6cdd2d5af5f255e9cd09ce2421c8f5da5a78e5119181459adca6e',
+    alertOwner: '6b284b26445221ba6982180a66ccc563a6493009f82fbc55d205635d3f56df76',
+    config: '5f2626c63e57e18b7ee2c7b601f066bcb9885a2b8b319ad05db89b71da99414d',
+    deepFrozen: '2dd88616c44cb3832fa1a14c6522d4d2bc8c82a2d9493115c3d8c00318bce3cf',
+    consoleLog: '72864194a22a58005141ee49ee72ed851385232be52d675872b07f9b3e0a6d98',
+    nowSeconds: '28c0a064595e27ee19c134b8888bc33d170c0764d05dfc61f13ae9f350b73543',
+  },
+};
+
+function entryCallFindings(name: string, file: ts.SourceFile, entry: ts.ObjectLiteralExpression): string[] {
+  const out: string[] = [];
+  const flat = (t: string) => t.replace(/\s+/g, ' ');
+  const calls: Record<string, number> = {};
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && Object.hasOwn(ENTRY_CALLS, node.expression.text)) {
+      const callee = node.expression.text;
+      const site = ENTRY_CALLS[callee];
+      calls[callee] = (calls[callee] ?? 0) + 1;
+      let ok: boolean;
+      if (site === 'runDaily') {
+        const ret = node.parent;
+        const branch = ret?.parent;
+        const body = branch?.parent;
+        const fn = body?.parent;
+        ok =
+          ts.isReturnStatement(ret) && ts.isIfStatement(branch) && branch.thenStatement === ret && ts.isBlock(body) && body.statements[0] === branch &&
+          flat(branch.getText(file)) === DLQ_HANDOFF && !!fn && ts.isFunctionDeclaration(fn) && fn.name?.text === 'runDaily' && fn.parent === file;
+      } else {
+        const arrow = node.parent;
+        const prop = arrow?.parent;
+        ok = ts.isArrowFunction(arrow) && arrow.body === node && !!prop && ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === site && prop.parent === entry;
+      }
+      if (!ok) out.push(`${name}: ${callee} called outside ${site === 'runDaily' ? "runDaily's first statement" : `the ${site} handler`}: \`${node.getText(file).split('\n')[0]}\``);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  for (const callee of Object.keys(ENTRY_CALLS)) if (calls[callee] !== 1) out.push(`${name}: ${callee} must be called exactly once, found ${calls[callee] ?? 0}`);
+  for (const [fn, params] of Object.entries(ENTRY_PARAMS)) {
+    const decls = file.statements.filter((st): st is ts.FunctionDeclaration => ts.isFunctionDeclaration(st) && st.name?.text === fn);
+    if (decls.length !== 1 || flat(decls[0].parameters.map((x) => x.getText(file)).join(', ')) !== params) out.push(`${name}: ${fn}'s parameters are not the pinned ones`);
+    const digest = decls.length === 1 ? createHash('sha256').update(flat(decls[0].getText(file))).digest('hex') : '';
+    if (digest !== ENTRY_BODY_SHA256[fn]) out.push(`${name}: ${fn} differs from the reviewed one (update ENTRY_BODY_SHA256 only with a review)`);
+  }
+  const closure = entryClosure(file.text);
+  for (const p of closure.problems) out.push(`${name}: the run functions' closure: ${p}`);
+  const sorted = (o: Record<string, string>) => JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]]));
+  if (sorted(closure.imports) !== sorted(ENTRY_CLOSURE.imports) || sorted(closure.declarations) !== sorted(ENTRY_CLOSURE.declarations))
+    out.push(`${name}: what the run functions reach differs from the reviewed closure (update ENTRY_CLOSURE only with a review)`);
+  return out;
+}
+
 function entryFindings(name: string, src: string): string[] {
   const file = ts.createSourceFile('check.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const defaults = file.statements.filter((st) => ts.isExportAssignment(st) || (ts.canHaveModifiers(st) && ts.getModifiers(st)?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword)));
@@ -686,6 +904,7 @@ function entryFindings(name: string, src: string): string[] {
     return ts.isPropertyAssignment(p) && flat(p.getText(file)) === ENTRY_HANDLERS[key] ? key : `${key}!`;
   });
   if (seen.join() !== Object.keys(ENTRY_HANDLERS).join()) out.push(`${name}: the default export's handlers are not the pinned ones: ${seen.join(', ')}`);
+  out.push(...entryCallFindings(name, file, entry));
   return out;
 }
 
