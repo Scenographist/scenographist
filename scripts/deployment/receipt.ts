@@ -150,8 +150,9 @@ export function migrationState(d1: D1Entry[], durableObjects: unknown[]): Migrat
 
 function resolveCommit(root: string, ref: string) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._/~^-]{0,199}$/.test(ref)) throw new Error("invalid ref");
-  const commit = execFileSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`], {
+  const commit = execFileSync("git", ["-C", root, "-c", "protocol.allow=never", "rev-parse", "--verify", "--quiet", `${ref}^{commit}`], {
     stdio: ["ignore", "pipe", "ignore"],
+    env: { ...process.env, GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" },
   })
     .toString("utf8")
     .trim();
@@ -160,10 +161,10 @@ function resolveCommit(root: string, ref: string) {
 }
 
 /** Release history at a commit, from Git objects. */
-export function historyAt(root: string, ref: string) {
+export function historyAt(root: string, ref: string, environment: "local" | "preview" | "production" = "local") {
   const commit = resolveCommit(root, ref);
   const base = readHistoryBase(root, commit);
-  return { commit, d1: base.d1, durableObjects: durableObjectHistory(base.config, "local") };
+  return { commit, d1: base.d1, durableObjects: durableObjectHistory(base.config, environment) };
 }
 
 export function identityReceipt(

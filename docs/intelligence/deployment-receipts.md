@@ -20,6 +20,40 @@ schemas, and SCENO-INT-06 (#642) will bind receipts into an artifact manifest.
 Until those land, `validateReceipt()` is the closed check. The PR stays a draft
 until the receipts are validated against #583.
 
+## Receipt source and environment
+
+`release-evidence.ts` adds `sceno.intelligence.release-evidence/v1` for offline
+qualification. `simulatedReleaseEvidence(receipt)` wraps the existing fixture
+receipt with a `simulated` evidence label and a `fixture-only` qualification.
+A simulation can target production-like configuration and still carries only
+simulation evidence.
+
+`observedReleaseEvidence(root, { manifest, bytes }, trusted)` qualifies an
+already collected observation. The collector supplies the manifest digest and
+the exact GitHub repository, revision, workflow, run, attempt, job, artifact and
+member expected from independently obtained metadata. Trusted release metadata
+additionally names the deployment ID, observation time, environment, operation,
+build and the prior commit for a rollback. The cited member is closed
+`sceno.intelligence.deployment-observation/v1` JSON with those matching
+observation fields and the normalized smoke outcome, check flags and release
+pair. The verifier reads the declared migration history from the pinned Git
+commit and applies preview Durable Object overrides for staging and production
+overrides for production.
+
+For an observed receipt, passing compatible release attribution plus completed
+hydration yields `verified`. Failed health yields `failed`. Static-only
+checks or unknown release attribution yield `inconclusive`. Rollback evidence
+retains the distinct prior and restored revisions. The observed mode requires
+an authorized historical artifact and separate trusted metadata for the same
+operation. An ordinary fixture or dry run cannot supply those facts.
+
+The implementation reads only local Git objects and supplied evidence. It
+does not run deployments, network smoke or migrations. The history describes
+declared migrations from Git. It does not attest the database contents.
+Workflows and release gates do not consume these receipts. Local testing used
+synthetic observations for both target environments. Actual staging and
+production acceptance still requires separately authorized readback.
+
 ## Use
 
 ```bash
