@@ -11,7 +11,7 @@ queue.
 
 - Schema: `intelligence-worker/migrations/0003_queue_dlq.sql`
 - Code: `intelligence-worker/src/queue.ts`
-- Wiring: `src/index.ts` (`runQueue`, `runDaily`, and the dispatch after an accepted post in `fetch`)
+- Wiring: `src/index.ts` (`runQueue`, `runDaily`, `runDlqMonitor`, and the dispatch after an accepted post in `fetch`)
 - Tests: `intelligence-worker/test/queue.test.ts`
 - Static check: `intelligence-worker/test/binding-check.ts` (`queueFindings`)
 - Rollback: `intelligence-worker/rollback/0003_queue_dlq.down.sql`
@@ -278,8 +278,9 @@ engagement without paused delivery). Then:
 
 ## Dead-letter queue status
 
-The daily run (cron `23 3 * * *`) reads `INTEL_DLQ_METRICS.metrics()` and
-writes the single `dlq_status` row:
+The dead-letter check (`runDlqMonitor`, its own cron `17 3 * * *`) reads
+`INTEL_DLQ_METRICS.metrics()` and writes the single `dlq_status` row. It
+runs while the kill switch is engaged (see "Dead-letter check" below):
 
 | Column | Meaning |
 |---|---|
@@ -300,10 +301,14 @@ The expiry alert:
   read, so of two runs on one day only one sends. If the send fails, or the
   alert is not configured, the claim is given back and the step fails, so
   the next run tries again.
+- **Only forward.** A delayed run never moves the status back: the row
+  keeps a later `recorded_at`. A run for a day at or before `alerted_on`,
+  or older than the stored observation, claims nothing. So January 15, 14,
+  15 sends one alert, not three (CODEX-01 review of #679).
 - **Headers.** The raw message carries `Message-ID` (a random UUID at the
   sender's domain) and `Date`. The send_email binding refuses a raw
   message without `Message-ID` (`E_FIELD_MISSING`), so without it every
-  alert failed: the daily run failed each day once the warning was due, and
+  alert failed: the daily check failed each day once the warning was due, and
   the kill-switch alert stayed pending (fourteenth review,
   R14-ALERT-MSGID-1). `test/workerd.test.ts` sends the kill-switch alert
   through Miniflare's own send_email binding, and a control without the
@@ -355,7 +360,7 @@ only protection. Five layers:
    and `fetch`, each with its reviewed parameter list, so a handler cannot
    take the bindings under another name. The functions the bindings are
    passed to (`registryFor`, `depsFor`, `alertOwner`, `runDaily`,
-   `runQueue`) may be declared only as functions of `index.ts` whose
+   `runDlqMonitor`, `runQueue`) may be declared only as functions of `index.ts` whose
    parameter is written `env: Env`: never as a variable, parameter or
    import, and never in another file. So the `env` rules apply one call down as well (third
    review, R3-BIND-1). The calls allowed to pass `env` are derived from the
@@ -511,26 +516,103 @@ tests run the check on the real sources and on these bypasses:
 
 ## Daily run
 
-`runDaily`, cron `23 3 * * *`:
+`runDaily` is the scheduled entry. It hands cron `17 3 * * *` to
+`runDlqMonitor` before reading the kill switch. For cron `23 3 * * *`:
 
 1. Reads the kill switch. While it is engaged, the run stops: no dispatch,
-   no sweep, no `metrics()` call. This follows the plan
-   (`stopsWhenKillSwitchEngaged: true`).
+   no sweep. This follows the plan (`stopsWhenKillSwitchEngaged: true`).
 2. Deletes expired nonces and reconciles (#600).
 3. Runs the stuck-batch sweep.
 4. Dispatches the outbox and approved replays.
-5. Writes `dlq_status` and sends the expiry alert if one is due.
 
 A failed step is logged as `daily-step-failed` and does not stop the later
 steps. The run then throws, so the platform records a failure.
 
+## Dead-letter check
+
+`runDlqMonitor`, cron `17 3 * * *` (#676 split it from the daily run):
+
+- **It does not read the kill switch.** The owner exempted it on #598
+  (plan `killSwitch.exemptCrons`, `stopsWhenKillSwitchEngaged: false`),
+  because messages already in the dead-letter queue keep ageing towards the
+  14-day retention whatever the switch says.
+- **It does only what the exemption allows:** `metrics()`
+  (`dlq-metrics-read`), the `dlq_status` row (`dlq-status-write`, which also
+  counts the dead-lettered batches in D1), and the expiry alert
+  (`owner-alert-dlq-near-expiry`). No dispatch, no sweep, no reconcile.
+- **A failure fails the run**, logged as `daily-step-failed` with step
+  `dlq-status`, so the platform records it and the next day tries again.
+- **Only from its pinned site.** The static check allows `runDlqMonitor` to
+  be called only as `runDaily`'s first statement (`DLQ_HANDOFF`), `runDaily`
+  only from the `scheduled` handler and `runQueue` only from the `queue`
+  handler (`ENTRY_CALLS`). So no request and no consumer batch can run the
+  check that skips the kill switch (review of #679, B1). Their parameter
+  lists are pinned exactly (`ENTRY_PARAMS`): a default-parameter
+  initializer would run before the handoff and the kill-switch read, and a
+  parameter could shadow a name the handoff uses (B1-DEFAULT-PARAM).
+- **Their bodies are pinned too.** `ENTRY_BODY_SHA256` holds the SHA-256 of
+  each of the three functions, as printed without comments with whitespace
+  collapsed, like `lockdown.ts`. The behaviour tests run at fixed times, so a
+  statement that acts only at the real cron hour (before the kill-switch
+  read, or in the exempt check) would pass them; the digest refuses a
+  change to their text (third review of #679, B1-BODY-PRE-KILLSWITCH). A
+  change to these functions needs a new digest, which a reviewer sees in
+  the diff.
+- **And what they reach.** The digest covers only the functions' own text,
+  so a name they use could still be rebound: S01's mutant imported
+  `readKillSwitch` under an alias and declared a local `readKillSwitch`
+  that reports the switch released at 03:23, with every body unchanged.
+  `entryClosure` follows every name the three functions use, through the
+  top-level declarations they reach. Each name must be an inner
+  declaration, a global, a type, an unaliased import or a top-level
+  declaration. `ENTRY_CLOSURE` pins the imports (name and module) and the
+  SHA-256 of each top-level declaration reached, the same way. Aliased
+  imports and merged or multi-name declarations in the closure are
+  refused. A changed constant (`STUCK_SWEEP_LIMIT`), a name moved to
+  another module, or a shadowing local all fail (fourth review of #679,
+  PIN-FREE-ID-1). Shorthand properties (`{ hook }`) are followed like
+  `{ hook: hook }` (PIN-SHORTHAND-1).
+- **And the whole entry module.** Pinning the functions and what they reach
+  still left the rest of `index.ts` free. A top-level statement could give
+  `config.kinds` its own `includes`, which the consumer calls before it
+  checks the kill switch. The unpinned `fetch` body could also keep the D1
+  binding for later (fifth review of #679, PIN-MUT-CONFIG-1 and -2). Two
+  fixes:
+  - `INDEX_SHA256` pins all of `index.ts`, by SHA-256 of its text without
+    comments, whitespace collapsed. Every change to the entry module needs
+    a new digest, which a reviewer sees.
+  - `config` and everything in it is frozen (`deepFrozen`). Under the
+    lockdown, a frozen array also refuses an own `includes`: S01's line
+    now throws when the module loads, in Node and in workerd.
+  A test checks at run time that `config` and its nested objects are
+  frozen, and that assigning to them throws (sixth review, FREEZE-PROBE-1).
+  Bundler annotations (`@__PURE__`, `@__NO_SIDE_EFFECTS__` and the like)
+  are refused in `src/` and in the bundled modules. They live in comments,
+  which the digests drop, yet a minified build acts on them: one could
+  remove the freeze (PIN-PURE-1). Only `index.ts` may import the authority
+  matrix that `config` is built from. The other rules still run on `index.ts`. The tests run their
+  probes with the digest off, so each rule is shown to catch its mutant
+  without it.
+- **Scope.** These pins cover `index.ts` only. The imported functions are
+  pinned by module name, and their behaviour is covered by their own tests
+  and by the binding rules for each module, not by these digests.
+- Tests:
+  - `queue.test.ts` runs it with the switch engaged and released, with a
+    stuck queued batch, an undispatched outbox row, an expired nonce and an
+    orphan object waiting. Every table but `dlq_status` and every
+    quarantine object are unchanged, and nothing is sent. The scheduled
+    entry, called with no options, with the switch engaged, changes
+    nothing either. A daily run at the same time changes all four (the
+    control).
+  - `workerd.test.ts` runs it in workerd under the lockdown, after a
+    reviewer engages the switch, with a deferred queued batch, an expired
+    nonce and an orphan object waiting. Every table but `dlq_status` and
+    every quarantine object (key, etag, size, upload time, metadata) are
+    unchanged, no message reaches the consumer
+    and no email is sent. The released daily run is the control.
+
 ## Limitations
 
-- **The daily check stops while the kill switch is engaged.** So the
-  dead-letter queue is not watched during an engagement. A message that is
-  10 days old at engagement time can expire unreported if the engagement
-  lasts more than four days. Whether the check should keep running is an
-  open owner question. The code follows the plan until it is answered.
 - **A long engagement without paused delivery.** Its messages go to the
   dead-letter queue after about 36 hours, and each batch then needs the
   stuck-batch sweep (after 15 days) and an owner approval. Pausing delivery
