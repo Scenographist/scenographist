@@ -186,7 +186,7 @@ export function progress(state, report, curriculum) {
     } else if (held < cap.levels) {
       const up = row(held + 1);
       const prereqsHeld = cap.requires.every((r) => (state[r.capability] ?? 0) >= r.level);
-      if (up?.status === 'mastered' && prereqsHeld) {
+      if (up?.status === 'mastered' && !up.blockedBy.length && prereqsHeld) {
         level = held + 1;
         changes.push({ capability: cap.id, from: held, to: level, reason: 'mastered' });
       }

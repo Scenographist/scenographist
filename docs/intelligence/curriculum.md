@@ -122,3 +122,8 @@ There are 21 tests: 8 malformed-curriculum fixtures plus the gap, routing, progr
 - Every refusal returns `problems` with a stable `code` and no partial result.
 - Progression returns a new state with its `changes`. To undo it, keep the previous state.
 - To remove the feature, revert the PR. It adds only this document, the module, its test and its fixtures. Nothing imports them.
+
+VerifiedMemory's assess and compare methods source approved generations from
+the active lineage and require a trusted evaluation receipt. Research requests
+list the approved sources configured by the supervisor. They are review
+inputs and perform no research or training themselves.
