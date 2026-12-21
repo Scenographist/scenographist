@@ -3,10 +3,13 @@ import { promisify } from "node:util";
 import { createServer } from "node:net";
 import { once } from "node:events";
 import { join } from "node:path";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { SmokeError, browserHydration, smoke } from "./smoke";
 import { readBuildManifest } from "./build-manifest";
+import { apiReleaseDefine, buildRelease } from "./release-build";
+import { expectedRelease } from "./release-probe";
+import { RELEASE_CONTRACT } from "../../shared/release";
 import { prepareLocal } from "./local";
 const temporary = mkdtempSync(
   join(tmpdir(), "scenographist-deployment-smoke-"),
@@ -15,6 +18,11 @@ let child: ReturnType<typeof spawn> | undefined,
   exited = false;
 let stage = "initialize";
 try {
+  const paired = process.env.SCENOGRAPHIST_SMOKE_PAIRED === "1";
+  const frontendDocument = paired ? JSON.parse(readFileSync("dist/public/release.json", "utf8")) : null;
+  if (paired && frontendDocument?.contract !== RELEASE_CONTRACT) throw new Error("Expected local release document");
+  const frontendRelease = paired ? expectedRelease(frontendDocument.release, "frontend") : undefined;
+  const apiRelease = paired ? expectedRelease(buildRelease("api"), "api") : undefined;
   const prepared = prepareLocal(process.cwd(), temporary),
     state = join(temporary, ".wrangler/state"),
     restored = join(temporary, "restored");
@@ -98,6 +106,7 @@ try {
       prepared.wrangler,
       "dev",
       "--local",
+      ...(apiRelease ? apiReleaseDefine(process.cwd(), apiRelease) : []),
       "--config",
       prepared.configPath,
       "--persist-to",
@@ -136,11 +145,15 @@ try {
   // The build this Worker serves: `npm run build` wrote it next to the shell.
   const build = readBuildManifest(join(process.cwd(), "dist/public/build.json"));
   // A browser is used only when asked for (SCENOGRAPHIST_SMOKE_HYDRATE=1 and Chromium for Playwright installed).
-  const hydrate = process.env.SCENOGRAPHIST_SMOKE_HYDRATE === "1";
+  const hydrate = paired || process.env.SCENOGRAPHIST_SMOKE_HYDRATE === "1";
   const result = await smoke(`http://127.0.0.1:${port}`, "development", fetch, {
-    build,
+    build, frontendRelease, apiRelease,
     hydrate: hydrate ? browserHydration : null,
   });
+  if (paired) {
+    if (result.releasePair?.state !== "compatible" || result.hydration !== "passed") throw new Error("Pair did not qualify");
+    console.log(JSON.stringify({ releasePair: result.releasePair, hydration: result.hydration }));
+  }
   console.log(
     `Local compiled Worker smoke passed against restored local D1: health environment, anonymous API denial, application shell, build id ${build.buildId}, entry script SHA-256 and deep-link shell. ${
       result.hydration === "passed"

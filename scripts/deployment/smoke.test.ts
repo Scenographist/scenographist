@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-import { releaseBuild, RELEASE_CONTRACT } from "../../shared/release";
+import { API_BUILD_HEADER, apiBuildStamp, releaseBuild, RELEASE_CONTRACT } from "../../shared/release";
 import {
   BUILD_CONTRACT,
   describeShell,
@@ -45,6 +45,7 @@ const API_RELEASE = releaseBuild("api","b".repeat(40),"2026-12-15T00:00:00.000Z"
 interface Deployment {
   environment: string;
   projectsStatus: number;
+  stamps?: Record<string, string>;
   /** Served for the root and, like the SPA fallback, for every path with no file. */
   shell: string;
   /** Static files by path: [content type, body]. */
@@ -76,7 +77,8 @@ before(async () => {
     methods.push(req.method ?? "");
     const path = new URL(req.url ?? "/", "http://stub.invalid").pathname;
     const send = (status: number, type: string, body: string) => {
-      res.writeHead(status, { "Content-Type": type });
+      const stamp = deployment.stamps?.[path];
+      res.writeHead(status, { "Content-Type": type, ...(stamp ? { [API_BUILD_HEADER]: stamp } : {}) });
       res.end(body);
     };
     if (path === "/api/health")
@@ -324,7 +326,15 @@ test("command line: prints the failing check's own code, and says when hydration
     deployment = correct();
     const passed = await cli(origin, "production", "--build", buildFile, "--static-only");
     assert.equal(passed.status, 0, passed.stderr);
-    assert.match(passed.stdout, /smoke passed for build build-2026-12-13-b/);
+    assert.match(passed.stdout, /structural checks passed for build build-2026-12-13-b/);
+    assert.doesNotMatch(passed.stdout, /paired smoke passed/);
+    const apiFile = join(dir, "api.json");
+    writeFileSync(apiFile, JSON.stringify({ contract: RELEASE_CONTRACT, release: API_RELEASE }));
+    writeFileSync(join(dir, "release.json"), JSON.stringify({ contract: RELEASE_CONTRACT, release: FRONT_RELEASE }));
+    stampDeployment(API_RELEASE);
+    const staticPair = await cli(origin, "production", "--build", buildFile, "--api-release", apiFile, "--static-only");
+    assert.equal(staticPair.status, 1);
+    assert.doesNotMatch(staticPair.stdout, /paired smoke passed/);
     assert.match(passed.stdout, /Hydration was NOT run \(--static-only\)/);
     deployment = { ...correct(), shell: MAINTENANCE };
     const maintenance = await cli(origin, "production", "--build", buildFile, "--static-only");
@@ -389,4 +399,86 @@ test('an incompatible API refuses with both allowlisted release records, while m
   await assert.rejects(run(mixed),(error:unknown)=>{assert(error instanceof SmokeError);assert.equal(error.code,'SMOKE_RELEASE_PAIR');assert.equal(error.releasePair?.frontend.artifactId,FRONT_RELEASE.artifactId);assert.equal(error.releasePair?.api.artifactId,API_RELEASE.artifactId);return true;});
   const missing=correct();delete missing.files['/api/release'];
   assert.equal((await run(missing)).releasePair?.state,'unknown');
+});
+
+test("strict release smoke holds when the same-contract Worker differs from its build expectation", async () => {
+  deployment = correct();
+  const other = releaseBuild("api", "c".repeat(40), "2026-12-16T00:00:00.000Z");
+  deployment.files["/api/release"][1] = JSON.stringify({ contract: RELEASE_CONTRACT, release: other });
+  await assert.rejects(
+    smoke(origin, "production", fetch, { build: EXPECTED, apiRelease: API_RELEASE, hydrate: null }),
+    (error: unknown) => error instanceof SmokeError && error.code === "SMOKE_RELEASE_PAIR" &&
+      error.releasePair?.reason === "api_expected_release_mismatch",
+  );
+});
+
+
+function stampDeployment(api = API_RELEASE) {
+  const stamp = apiBuildStamp(api)!;
+  deployment.stamps = Object.fromEntries(["/api/release", "/api/health", "/api/capabilities"].map((path) => [path, stamp]));
+}
+
+test("the pinned pair rejects responses from a different build and accepts the pinned rollback", async () => {
+  const newApi = releaseBuild("api", "c".repeat(40), "2026-12-16T00:00:00.000Z");
+  const pins = { build: EXPECTED, frontendRelease: FRONT_RELEASE, apiRelease: API_RELEASE, hydrate: null };
+  deployment = correct();
+  stampDeployment();
+  assert.equal((await smoke(origin, "production", fetch, pins)).releasePair?.apiBinding, "confirmed");
+
+  deployment.stamps!["/api/health"] = apiBuildStamp(newApi)!;
+  await assert.rejects(smoke(origin, "production", fetch, pins),
+    (error: unknown) => error instanceof SmokeError && error.releasePair?.reason === "api_response_build_mismatch");
+  delete deployment.stamps!["/api/health"];
+  await assert.rejects(smoke(origin, "production", fetch, pins),
+    (error: unknown) => error instanceof SmokeError && error.releasePair?.reason === "api_response_build_unknown");
+  stampDeployment();
+  deployment.stamps!["/api/capabilities"] = apiBuildStamp(API_RELEASE, "11111111-1111-4111-8111-111111111111")!;
+  await assert.rejects(smoke(origin, "production", fetch, pins),
+    (error: unknown) => error instanceof SmokeError && error.releasePair?.reason === "api_response_build_mismatch");
+
+  // Once the old compatible build is served again, it can be checked against
+  // its original pins. No data mutation or traffic change is made by smoke.
+  deployment = correct();
+  stampDeployment();
+  const restored = await smoke(origin, "production", fetch, pins);
+  assert.equal(restored.releasePair?.state, "compatible");
+  assert.equal(restored.releasePair?.api.revision, API_RELEASE.revision);
+});
+
+test("old and new frontend and Worker candidates qualify only as their pinned pairs", async () => {
+  const nextBuild = manifestFor("build-2026-12-13-c", "/assets/index-v3.js", OLD_APP);
+  const nextFront = {
+    ...releaseBuild("frontend", "c".repeat(40), "2026-12-16T00:00:00.000Z"),
+    artifactId: nextBuild.buildId,
+  };
+  const nextApi = releaseBuild("api", "d".repeat(40), "2026-12-16T00:00:00.000Z");
+  const hydrate = async () => ({ mounted: true, errors: 0, buildId: nextBuild.buildId });
+  function loadPair(build: BuildManifest, front: typeof FRONT_RELEASE, code: string, api: typeof API_RELEASE) {
+    deployment = correct();
+    deployment.shell = shellFor(build.entry, build.buildId);
+    deployment.files["/build.json"][1] = JSON.stringify(build);
+    deployment.files[build.entry] = ["text/javascript", code];
+    deployment.files["/release.json"][1] = JSON.stringify({ contract: RELEASE_CONTRACT, release: front });
+    deployment.files["/api/release"][1] = JSON.stringify({ contract: RELEASE_CONTRACT, release: api });
+    stampDeployment(api);
+  }
+  loadPair(nextBuild, nextFront, OLD_APP, nextApi);
+  assert.equal((await smoke(origin, "production", fetch, {
+    build: nextBuild, frontendRelease: nextFront, apiRelease: nextApi, hydrate,
+  })).hydration, "passed");
+  loadPair(nextBuild, nextFront, OLD_APP, API_RELEASE);
+  await assert.rejects(smoke(origin, "production", fetch, {
+    build: nextBuild, frontendRelease: nextFront, apiRelease: nextApi, hydrate,
+  }), (error: unknown) => error instanceof SmokeError && error.releasePair?.reason === "api_expected_release_mismatch");
+  loadPair(EXPECTED, FRONT_RELEASE, APP, nextApi);
+  await assert.rejects(smoke(origin, "production", fetch, {
+    build: EXPECTED, frontendRelease: FRONT_RELEASE, apiRelease: API_RELEASE,
+  }), (error: unknown) => error instanceof SmokeError && error.releasePair?.reason === "api_expected_release_mismatch");
+  loadPair(EXPECTED, FRONT_RELEASE, APP, API_RELEASE);
+  const rolledBack = await smoke(origin, "production", fetch, {
+    build: EXPECTED, frontendRelease: FRONT_RELEASE, apiRelease: API_RELEASE,
+    hydrate: async () => ({ mounted: true, errors: 0, buildId: EXPECTED.buildId }),
+  });
+  assert.equal(rolledBack.releasePair?.state, "compatible");
+  assert.equal(rolledBack.hydration, "passed");
 });

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { releaseBuild, publicRelease, releasePair, RELEASE_CONTRACT } from '../../shared/release';
 import { probeReleasePair } from './release-probe';
-import { buildRelease } from './release-build';
+import { apiReleaseDefine, buildRelease, writeApiBuildRecord } from './release-build';
 import { mkdtempSync,rmSync,readFileSync } from 'node:fs';
 import { join } from 'node:path';import { tmpdir } from 'node:os';
 const time='2026-12-15T00:00:00.000Z';
@@ -19,7 +19,8 @@ test('contract mismatch and mutually unsupported contracts cannot appear compati
 test('a non-Git build has unknown attribution; Pages source and fixed build clock are explicit',()=>{
   const root=mkdtempSync(join(tmpdir(),'b1-release-build-'));
   try {assert.equal(buildRelease('api',root,{},()=>time).revision,null);
-    assert.equal(buildRelease('frontend',root,{CF_PAGES_COMMIT_SHA:'c'.repeat(40)},()=>time).revision,'c'.repeat(40));}
+    assert.equal(buildRelease('frontend',root,{CF_PAGES_COMMIT_SHA:'c'.repeat(40)},()=>time).revision,'c'.repeat(40));
+    assert.equal(buildRelease('api',root,{CF_PAGES_COMMIT_SHA:'c'.repeat(40)},()=>time).revision,null);}
   finally{rmSync(root,{recursive:true,force:true});}
 });
 test('independent frontend/API/capability GETs report both sources; mismatch and missing documents fail visibly',async()=>{
@@ -40,4 +41,16 @@ test('the API record is embedded by the deployment define, independently of fron
   const target:{exports:Record<string,(env:unknown)=>unknown>}={exports:{}};
   new Function('module','exports',code)(target,target.exports);
   assert.deepEqual((target.exports.apiRelease({}) as {release:unknown}).release,api);
+});
+
+
+test("the private build record and Worker define carry exactly the same API declaration", () => {
+  const root = mkdtempSync(join(tmpdir(), "release-record-"));
+  try {
+    writeApiBuildRecord(root, api);
+    const saved = JSON.parse(readFileSync(join(root, "dist/api-release.json"), "utf8"));
+    assert.deepEqual(saved, { contract: RELEASE_CONTRACT, release: api });
+    const [, define] = apiReleaseDefine(root, api);
+    assert.deepEqual(JSON.parse(define.slice("SCENOGRAPHIST_API_RELEASE:".length)), saved.release);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
