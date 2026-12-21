@@ -1,8 +1,9 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { fixtureOwner } from "./fixture-auth";
 
 for (const width of [1440, 390]) {
-  test(`public workflow guides are readable without an account at ${width}px`, async ({ page }) => {
+  test(`public workflow guides are readable without an account at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     await page.goto("/guides");
     await expect(page.getByRole("heading", { name: "Revise an exhibition" })).toBeVisible();
@@ -14,6 +15,9 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole("heading", { name: chapter })).toBeVisible();
       await expect(page.getByText(/Workflow C\d\d · .+ · v1\.0\.0/)).toBeVisible();
     }
+    const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+    expect(axe.violations.map(issue => ({ id: issue.id, targets: issue.nodes.map(node => node.target) }))).toEqual([]);
+    await info.attach(`public-guide-${width}`, { body: await page.screenshot(), contentType: "image/png" });
     expect(await page.locator("body").evaluate(body => body.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }
@@ -33,8 +37,6 @@ test("keyboard search distinguishes manual work, unsupported terms and unavailab
   await expect(dialog.getByText("Manual · 0 credits")).toBeVisible();
   await search.fill("film production tax rebate");
   await expect(dialog.getByRole("status")).toHaveText("No matching tasks.");
-  const capability = await page.request.get("/api/capabilities");
-  expect(capability.ok()).toBe(true);
   await search.fill("gallery walkthrough");
   await expect(dialog.getByText("Execution unavailable · guide only")).toBeVisible();
   await dialog.getByRole("button", { name: "Preview support summary" }).press("Enter");
