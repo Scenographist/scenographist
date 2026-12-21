@@ -1,7 +1,7 @@
 import { useCallback, useId, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { apiRequest } from "@/lib/queryClient";
 import { useShortcut } from "@/lib/shortcuts";
@@ -82,8 +82,8 @@ export function WorkspaceEditDialog({ scene }: { scene: Scene }) {
   const selectClass = "h-11 sm:h-9 w-full rounded-md border border-input bg-background px-2 text-foreground focus-visible:outline-ring";
   const objects = scene.objects.map(object => <option key={object.id} value={object.id}>{object.name}</option>);
   return (
-    <Dialog open={open} onOpenChange={next => { if (!pending) setOpen(next); }}>
-      <DialogTrigger asChild><Button ref={trigger} variant="outline" type="button" size="sm">Manual preview</Button></DialogTrigger>
+    <Dialog open={open} onOpenChange={next => { if (!pending) { setOpen(next); if (!next) trigger.current?.focus(); } }}>
+      <Button ref={trigger} variant="outline" type="button" size="sm" onClick={() => setOpen(true)}>Manual preview</Button>
       <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto [&_button]:min-h-11 sm:[&_button]:min-h-0 [&>button:last-child]:min-w-11 sm:[&>button:last-child]:min-w-0 [&>button:last-child]:right-1 [&>button:last-child]:top-1">
         <DialogHeader>
           <DialogTitle>Preview a spatial edit</DialogTitle>
