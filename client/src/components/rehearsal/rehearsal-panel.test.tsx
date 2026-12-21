@@ -147,6 +147,39 @@ describe("#386 precise authoring", () => {
 });
 
 describe("#386 review continuity", () => {
+  it("requires Resume after seven hidden seconds and never drains the missed cues at once", () => {
+    const source = scored();
+    const [base] = source.cues;
+    const score: Score = { ...source, durationTicks: seconds(12), cues: [2, 4, 6].map((at, i) => ({
+      ...base, id: `fixture-${at}`, order: i, trigger: { type: "time", at: seconds(at) },
+      changes: [{ ...base.changes[0], curve: "step", points: [{ at: 0, value: (i + 1) / 3 }] }],
+    })) };
+    const { frames, pending } = panel({ score });
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    openDetails();
+    fireEvent.click(button("Play"));
+    frames(10, 100);
+    expect(screen.getByTestId("rehearsal-playhead").textContent).toBe("Playhead 00:00:01:00");
+    visibility.mockReturnValue("hidden");
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    expect(pending()).toBe(0);
+    frames(1, 7000);
+    visibility.mockReturnValue("visible");
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    press(button("Resume rehearsal"), "g");
+    expect(screen.getByTestId("rehearsal-levels").textContent).toBe("light-b intensity 0.00");
+    expect(screen.getByTestId("rehearsal-status").textContent).toMatch(/Interrupted at 00:00:01:00/);
+
+    fireEvent.click(button("Resume rehearsal"));
+    frames(11, 100);
+    expect(screen.getByTestId("rehearsal-playhead").textContent).toBe("Playhead 00:00:02:02");
+    expect(screen.getByTestId("rehearsal-levels").textContent).toBe("light-b intensity 0.33");
+    frames(1, 3000);
+    expect(screen.getByTestId("rehearsal-status").textContent).toMatch(/Interrupted at 00:00:02:02/);
+    expect(screen.getByTestId("rehearsal-levels").textContent).toBe("light-b intensity 0.33");
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it("drives play and pause from one clock and scrubs without dispatching cues or consuming Go", () => {
     const { frames, pending } = panel({ score: scored() });
     openDetails();

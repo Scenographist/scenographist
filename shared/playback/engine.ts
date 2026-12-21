@@ -89,7 +89,7 @@ export class Playback {
   private readonly manual: Cue[];
   private readonly zoneCues: Cue[];
 
-  constructor(readonly score: Score, private readonly sampleTicks: readonly number[] = []) {
+  constructor(readonly score: Score, private readonly sampleTicks: readonly number[] = [], private readonly cueEnabled: (cue: Cue) => boolean = () => true) {
     const at = (c: Cue) => (c.trigger.type === "zone-entry" ? 0 : c.trigger.at);
     const sorted = [...score.cues].sort((a, b) => compareCues({ tick: at(a), cue: a }, { tick: at(b), cue: b }));
     this.timed = sorted.filter((c) => c.trigger.type !== "zone-entry");
@@ -123,7 +123,7 @@ export class Playback {
       const stepEnd = Math.min(this.tick + remaining, limit);
       for (const cue of this.timed) {
         const at = (cue.trigger as { at: number }).at;
-        if (at < this.tick || at >= stepEnd || this.fired(cue.id)) continue;
+        if (at < this.tick || at >= stepEnd || this.fired(cue.id) || !this.cueEnabled(cue)) continue;
         if (cue.trigger.type === "manual") {
           this.covered(this.tick, at);
           remaining -= at - this.tick;
@@ -155,9 +155,9 @@ export class Playback {
       case "play": this.playing = true; return;
       case "pause": this.playing = false; return;
       case "go": {
-        const held = this.held && this.manual.find((c) => c.id === this.held);
+        const held = this.held && this.manual.find((c) => c.id === this.held && this.cueEnabled(c));
         if (held) { this.held = null; this.fire(held, this.tick); return; }
-        const next = this.manual.find((c) => (c.trigger as { at: number }).at <= this.tick && !this.fired(c.id));
+        const next = this.manual.find((c) => (c.trigger as { at: number }).at <= this.tick && !this.fired(c.id) && this.cueEnabled(c));
         if (next) this.fire(next, this.tick);
         else this.events.push({ type: "ignored", input: "go", tick: this.tick, pass: this.pass, reason: "No manual cue is waiting" });
         return;
@@ -168,7 +168,7 @@ export class Playback {
         this.inside = now;
         for (const cue of this.zoneCues) {
           const t = cue.trigger as Extract<Cue["trigger"], { type: "zone-entry" }>;
-          if (!entered.has(t.zoneId) || this.tick < t.after) continue;
+          if (!entered.has(t.zoneId) || this.tick < t.after || !this.cueEnabled(cue)) continue;
           if (t.rearm === "once" && this.fired(cue.id)) continue;
           this.fire(cue, this.tick);
         }
@@ -180,7 +180,7 @@ export class Playback {
         this.events.push({ type: "seek", from: this.tick, to, pass: this.pass });
         this.fires = this.fires.filter((f) => f.tick < to);
         for (const cue of this.timed)
-          if (cue.trigger.type === "time" && cue.trigger.at < to && !this.fired(cue.id))
+          if (cue.trigger.type === "time" && cue.trigger.at < to && !this.fired(cue.id) && this.cueEnabled(cue))
             this.fires.push({ cueId: cue.id, tick: cue.trigger.at, seq: ++this.seq, pass: this.pass, chased: true });
         this.tick = to;
         this.held = null;
