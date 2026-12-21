@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyOps, type Scene } from "../../shared/scene";
 import { calibrateVenue, measureCalibratedVenue, venueCalibrationOf, venueCalibrationOp, type VenueCalibrationInput } from "../../shared/lens/experience/venue-calibration";
+import { json, registerUser, requestAs, resetDatabase } from "./helpers";
 
 function box(x1: number, z1: number, x2: number, z2: number) {
   return [{ x: x1, z: z1 }, { x: x2, z: z1 }, { x: x2, z: z2 }, { x: x1, z: z2 }];
@@ -78,6 +79,48 @@ describe("manual venue calibration", () => {
     expect(venueCalibrationOf(b)?.registration).toBe("rejected");
     expect(venueCalibrationOf(a)?.registration).toBe("within-tolerance");
     expect(venueCalibrationOf(applyOps(b, [venueCalibrationOp(null)]))).toBeNull();
+  });
+
+  it("reads the original calibration from its authorized frozen take after a capture revision changes", async () => {
+    await resetDatabase();
+    const owner = await registerUser("venue-owner@example.invalid");
+    const stranger = await registerUser("venue-stranger@example.invalid");
+    const projectResponse = await requestAs(owner, "/api/projects", json("POST", {
+      title: "Survey fixture", category: "stage-design", chatType: "concept",
+    }));
+    expect(projectResponse.status).toBe(201);
+    const { id: projectId } = await projectResponse.json() as { id: string };
+    const created = await requestAs(owner, `/api/projects/${projectId}/scenes`, json("POST", { title: "Synthetic venue" }));
+    expect(created.status).toBe(201);
+    let scene = await created.json() as Scene;
+    const path = `/api/scenes/${scene.id}`;
+    const save = async (input: VenueCalibrationInput) => {
+      const response = await requestAs(owner, `${path}/ops`, json("POST", {
+        baseRevision: scene.revision, ops: [venueCalibrationOp(input)],
+      }));
+      expect(response.status).toBe(200);
+      scene = await response.json() as Scene;
+    };
+    const a = fixture();
+    await save(a);
+    const frozen = await requestAs(owner, `${path}/takes`, json("POST", { name: "Original capture A" }));
+    expect(frozen.status).toBe(201);
+    const { id } = await frozen.json() as { id: string };
+    const current = await requestAs(owner, path);
+    expect(current.status).toBe(200);
+    scene = await current.json() as Scene;
+    const b = fixture();
+    b.source = { ...b.source, revision: b.source.revision + 1, sha256: "b".repeat(64) };
+    b.holdout.site.x = -450;
+    await save(b);
+    expect(venueCalibrationOf(scene)?.registration).toBe("rejected");
+    const response = await requestAs(owner, `/api/takes/${id}`);
+    expect(response.status).toBe(200);
+    const { snapshot } = await response.json() as { snapshot: Scene };
+    const prior = venueCalibrationOf(snapshot)!;
+    expect(measureCalibratedVenue(prior, a.source, measurement).metres).toBe(6);
+    expect(measureCalibratedVenue(prior, b.source, measurement).reason).toBe("source-changed");
+    expect((await requestAs(stranger, `/api/takes/${id}`)).status).toBe(404);
   });
 
   it("leaves unobserved and inferred dimensions unknown, including lines crossing a boundary", () => {

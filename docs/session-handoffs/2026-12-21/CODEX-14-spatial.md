@@ -12,7 +12,7 @@ Reference main `b0e4b44840a9d7805c7d242fe53fa99ffddad7dd`. Tests use synthetic a
 
 The #557 sample set is `scn-r4-two-visits-15`. The three changed points are at X = 1.6 m and Y = 0.5, 1.0, 1.5 m with Z = 2 m. At the back face the offset ray reaches X = 1.06375 m, outside the 2.00 m opening and inside the 2.20 m opening. The report identifies the compared take, scene revision, first intersected geometry and uncertainty. A sample does not establish full-audience visibility.
 
-The optional #558 scene setting stores the survey date, exact capture digest and revision, observations and purpose. Fit residuals and measurement eligibility are recomputed from those observations. A measured region must identify an observation in its supplied outline. Inferred, unobserved, overlapping unknown, or stale capture regions produce no eligible dimension. Visual acceptance is independent of geometric eligibility. The optional setting leaves legacy scenes readable, and saved takes retain their original observations under their existing access rules.
+The optional #558 scene setting stores the survey date, exact capture digest and revision, observations and purpose. Fit residuals and measurement eligibility are recomputed from those observations. A measured region must identify an observation in its supplied outline. Inferred, unobserved, overlapping unknown, or stale capture regions produce no eligible dimension. Visual acceptance is independent of geometric eligibility. The optional setting leaves legacy scenes readable. A local Worker test confirms the original observations remain readable in an owner-authorized frozen take after source replacement and are refused to another owner.
 
 Local commands
 
