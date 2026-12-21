@@ -35,7 +35,8 @@ export async function replayWorkflowFixture(input: Artifact, steps: readonly Ste
   const bound = steps.map((step, index) => ({ id: step.id, version: step.version, parameters: bindWorkflowParameters(cards[index], step.parameters) }));
   const fixture = { kind: input.kind, values: values.parse(input.values) };
   const fixtureDigest = await sha256Hex(canonicalJson(fixture));
-  const recipeDigest = await sha256Hex(canonicalJson(bound));
+  const definitions = await Promise.all(cards.map(card => sha256Hex(canonicalJson(card))));
+  const recipeDigest = await sha256Hex(canonicalJson({ steps: bound, definitions }));
   let current = fixture;
   const receipts = [];
   for (let index = 0; index < bound.length; index++) {
@@ -46,7 +47,7 @@ export async function replayWorkflowFixture(input: Artifact, steps: readonly Ste
     const output = { kind: result.kind, values: values.parse(result.values) };
     const presentation = z.enum(["compact", "expanded"]).parse(result.presentation);
     receipts.push({
-      id: step.id, version: step.version,
+      id: step.id, version: step.version, definitionDigest: definitions[index],
       inputDigest: await sha256Hex(canonicalJson(current)), parameterDigest: await sha256Hex(canonicalJson(step.parameters)),
       semanticDigest: await sha256Hex(canonicalJson(output)), artifactDigest: await sha256Hex(canonicalJson({ ...output, presentation })),
     });

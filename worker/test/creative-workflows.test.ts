@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import versionDigests from "../../evals/workflows/v1-digests.json";
+import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import queries from "../../evals/workflows/queries.json";
 import { bindWorkflowParameters, checkWorkflowComposition, creativeWorkflows, searchWorkflows, type WorkflowScope } from "../../shared/creative-workflows";
 import { supportSummary } from "../../shared/support-summary";
@@ -8,6 +10,12 @@ describe("versioned public workflows", () => {
     expect(new Set(creativeWorkflows.map(card => card.id)).size).toBe(13);
     expect(new Set(creativeWorkflows.map(card => card.category)).size).toBe(7);
     expect(creativeWorkflows.every(card => card.version === "1.0.0")).toBe(true);
+  });
+
+  it("retains the definition of every published version", async () => {
+    const actual = Object.fromEntries(await Promise.all(creativeWorkflows.map(async card =>
+      [`${card.id}@${card.version}`, await sha256Hex(canonicalJson(card))])));
+    expect(actual).toEqual(versionDigests);
   });
 
   it.each(queries)("$id $query", ({ query, scope, expected }) => {
