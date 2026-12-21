@@ -256,3 +256,8 @@ chunks. A candidate repeat-run threshold for this exact fixture and profile is
 established memory reduction. Phone GPU memory, physical-device frame times and
 real backgrounding remain unmeasured. The original desktop and heavy-asset
 measurement modes remain available.
+
+Synthetic application captures from the same source show the
+[desktop Guided workspace](studio-field/guided-1440.png) and
+[390 px Field workspace](studio-field/field-390.png). Generated using
+`studio-guided.spec.ts` and `field-studio-design.spec.ts`.
