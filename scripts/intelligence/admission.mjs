@@ -148,7 +148,7 @@ export function verifyAdmission(doc, publicKeys, matrix = committedMatrix()) {
     checkPrincipal(keys, doc.reviewer, 'reviewer');
     const entry = reviewerKey(keys, doc.signature.keyId, doc.reviewer);
     const sig = Buffer.from(doc.signature.value, 'base64url');
-    if (sig.length !== 64 || !edVerify(null, signingBytes(doc), entry.key, sig)) fail('bad-signature');
+    if (sig.length !== 64 || sig.toString('base64url') !== doc.signature.value || !edVerify(null, signingBytes(doc), entry.key, sig)) fail('bad-signature');
     return { ok: true };
   } catch (e) {
     return e instanceof AdmissionError ? { ok: false, code: e.code, detail: e.detail } : { ok: false, code: 'invalid-record', detail: String(e?.message ?? e) };
