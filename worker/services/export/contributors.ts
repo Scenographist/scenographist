@@ -35,6 +35,7 @@ import { provenanceMark } from "../../../shared/export/drawing";
 import { archPlanPdf, filmPlanPdf, shotListPdf, stagePlanPdf, stageSectionPdf } from "../../../shared/export/plans";
 import { rigMvr, type MvrHierarchy } from "../../../shared/export/mvr";
 import { filmSettings } from "../../../shared/lens/film/schema";
+import { shotBoard } from "../../../shared/lens/film/shot-board";
 import { sectionCut } from "../../../shared/lens/arch/plan";
 import { gamesSettings, verifiedLodKeys } from "../../../shared/lens/games/schema";
 import { scheduleCsv, scheduleRows } from "../../../shared/lens/arch/schedule";
@@ -193,6 +194,8 @@ pure("usd-cameras-lights", ["previs"], [
 // The film writers state the mark of every visible object.
 const visibleMark = (s: Scene) => fidelityOfMark(provenanceMark(s.objects.filter((o) => o.visible)));
 pureAsync("film-shotlist", ["previs"], [
+  { path: "previs/shot-board.json", when: s => filmSettings(s).shots.some(shot => shot.continuity !== undefined),
+    write: async s => new TextEncoder().encode(JSON.stringify(await shotBoard(s), null, 2)), fidelity: () => "visual_only" },
   {
     path: "previs/shot-list.pdf",
     when: (s) => filmSettings(s).shots.length > 0,
