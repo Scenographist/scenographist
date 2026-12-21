@@ -18,7 +18,7 @@ const cases = [
     expected: { visit: "gallery-return", eyeHeightM: 1.6, guideMark: 1, concealFirstVisit: true } },
 ] satisfies { name: string; input: Parameters<typeof replayWorkflowFixture>[0]; steps: Parameters<typeof replayWorkflowFixture>[1]; expected: Record<string, unknown> }[];
 
-const fixture: OfflineFixtureAdapter["evaluate"] = ({ step, input, expectedOutput }) => {
+const fixture: OfflineFixtureAdapter["evaluate"] = ({ step, input, expectedOutput }): ReturnType<OfflineFixtureAdapter["evaluate"]> => {
   const p = step.parameters;
   const metres = (key: string) => (p[key] as { value: number }).value;
   const original = input.values;

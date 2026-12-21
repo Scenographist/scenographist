@@ -38,7 +38,8 @@ export async function replayWorkflowFixture(input: Artifact, steps: readonly Ste
   const recipeDigest = await sha256Hex(canonicalJson(bound));
   let current = fixture;
   const receipts = [];
-  for (const [index, step] of bound.entries()) {
+  for (let index = 0; index < bound.length; index++) {
+    const step = bound[index];
     const expectedOutput = cards[index].output;
     const result = adapter.evaluate({ step: structuredClone(step), input: structuredClone(current), expectedOutput });
     if (result.kind !== expectedOutput) throw new Error(`${step.id} returned an incompatible artifact`);
