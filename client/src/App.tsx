@@ -42,6 +42,7 @@ const Studio = lazy(() => import("@/pages/studio"));
 const GalleryPage = import.meta.env.DEV ? lazy(() => import("@/pages/gallery")) : null;
 // Development-only #156 field-mode prototype; not shipped until #158 is signed off.
 const FieldModePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/field-mode-prototype")) : null;
+const GuidesPage = lazy(() => import("@/pages/guides"));
 const ReviewPage = lazy(() => import("@/pages/review"));
 // Operations console (#129): loaded only when /admin is opened.
 const AdminPage = lazy(() => import("@/pages/admin"));
@@ -248,6 +249,9 @@ function AppContent() {
 
   // Review links (#19) open without an account and outside the app shell, so
   // this route is matched before the session check and the sidebar.
+  const guide = /^\/guides(?:\/([a-z0-9-]+))?\/?$/.exec(location);
+  if (guide) return <ErrorBoundary><Suspense fallback={<p role="status">Opening guide…</p>}><GuidesPage chapter={guide[1]} /></Suspense></ErrorBoundary>;
+
   const review = /^\/review\/([^/]+)\/?$/.exec(location);
   if (review) {
     return (
