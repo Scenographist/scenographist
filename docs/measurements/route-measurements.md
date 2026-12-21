@@ -215,3 +215,44 @@ Orbit: venue p50 33 ms and p95 33 ms; large asset p50 50 ms and p95 83 ms. Resum
 - Both behaviours are unchanged. Their follow-ups stay with their owners (#281 for the GLB read).
 
 The packet's own desktop validation (3 cold + 5 warm through the same kind of wire counter, plus emulated phone and tablet layouts) is in [operator-packet.md §13](../devices/operator-packet.md#13-desktop-validation-of-this-packet).
+
+## 2026-12-21 · Field viewport before/after
+
+Measured the same 208-object venue against a local production build at
+390 × 844, emulated touch and DPR 3, unthrottled loopback. Browser was headless
+Chromium 159.0.8154.6 with ANGLE SwiftShader. Canonical main `b0e4b448` supplied
+the baseline application. The measurement harness was the only changed file for
+that baseline. Optimized application source was `48f5bd96`.
+
+```sh
+ROUTE_MEASUREMENTS=1 ROUTE_FIELD=1 ROUTE_SAMPLES=3 ROUTE_PROFILE=unthrottled \
+  npx playwright test tests/e2e/route-measurements.spec.ts --trace off
+```
+
+Each cold/warm row is the median of three paired loads. First editable
+includes Playwright interaction overhead and records the first observed frame
+after Select, choosing Stage and observing its enabled Dimensions action.
+The wire counter includes HTTP and WebSocket bytes. Memory is sampled CDP JS
+heap. The orbit and background rows are single observations per build.
+
+| Field venue metric | Canonical main | Optimized |
+| --- | ---: | ---: |
+| Cold wire bytes, both at first editable and settled | 1,072,515 | 1,026,049 |
+| Warm wire bytes, both at first editable and settled | 10,989 | 11,207 |
+| Cold JavaScript transfer (Resource Timing) | 951,064 B | 904,676 B |
+| Cold first editable | 4,445 ms | 3,763 ms |
+| Warm first editable | 4,750 ms | 3,517 ms |
+| Cold peak JS heap | 30,686,352 B | 31,137,220 B |
+| Warm peak JS heap | 56,682,468 B | 55,201,424 B |
+| Orbit p50 / p95 | 50.0 / 66.6 ms | 33.3 / 33.4 ms |
+| Frozen-tab update visible after resume | 1,005 ms | 657 ms |
+
+In Field, the DPR cap drops from 2 to 1.5, so a high-DPR canvas draws about
+56% as many backing pixels at the same CSS size. Assets and world colliders
+load their decoder code on demand. The 46,466-byte cold reduction applies to
+this primitive-only fixture. Scenes that request GLBs still fetch the decoder
+chunks. A candidate repeat-run threshold for this exact fixture and profile is
+1.05 MB on the cold wire. Time and heap samples are exploratory and show no
+established memory reduction. Phone GPU memory, physical-device frame times and
+real backgrounding remain unmeasured. The original desktop and heavy-asset
+measurement modes remain available.
