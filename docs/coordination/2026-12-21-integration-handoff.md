@@ -38,3 +38,9 @@ The original closure PRs for those four cases are [#508](https://github.com/Scen
 - #613 reports 162 original staged IDs, 65 unresolved historical rows and 20 resource references without an original catalogue entry. Its [evidence comment](https://github.com/Scenographist/scenographist/issues/613#issuecomment-7897261920) reports zero independently rights-verified or admitted items. Staging and admission remain separate.
 - Keep #147 physical device and assistive technology acceptance, #31/#479 real CUDA and checkpoint validation, #132 isolated Stripe validation, #131 verified staging restoration and #150's professional receiving and new-user observations explicitly gated. Offline and synthetic receipts are available where their issue cites them.
 - #457 remains owner-controlled. #723 records a proposed rules rehearsal and capacity evidence. This handoff does not make a protection setting change.
+
+## Handoff changes during the audit
+
+The remote refresh added #728–#730 from CODEX-12. Review the unconfirmed-upload cleanup (#728) against the existing bounded retries and cancellation evidence, and the stored-receipt change (#729) against the conformance receipt lane in #693. #730 adds the runtime release-pair guard and route recovery. Its release identity can feed the deployment-evidence work in #710. Retain the distinction between a simulated check and an observed staging or production result.
+
+The December 15 tracker comments describe #529, #531 and #532 as drafts. Those PRs and #522–#528 are now merged to main. Their cited local and receiving fixtures remain valid at their original commits. Use the current product and hardware gates above for any newer acceptance claim. The claim comment on #588 uses the label SCENO-INT-07; the issue title labels #588 SCENO-INT-08 and #587 SCENO-INT-07. Use issue numbers for ownership.
