@@ -186,3 +186,22 @@ it("rechecks ownership and existence before returning range metadata for identic
   expect((await requestAs(owner, own.url, range)).status).toBe(404);
   expect((await requestAs(other, independent.url, range)).status).toBe(206);
 });
+
+it("revalidates a scene asset without sending the body again", async () => {
+  const uploaded = await requestAs(owner, "/api/assets", { method: "POST", body: png("scene"), headers: { "Content-Type": "image/png" } });
+  expect(uploaded.status).toBe(201);
+  const { key } = (await uploaded.json()) as { key: string };
+  const first = await requestAs(owner, `/api/assets/${key}`);
+  expect(first.status).toBe(200);
+  expect(first.headers.get("Cache-Control")).toBe("private, no-cache");
+  const etag = first.headers.get("etag");
+  expect(etag).toBeTruthy();
+  expect(new Uint8Array(await first.arrayBuffer())).toEqual(png("scene"));
+  const again = await requestAs(owner, `/api/assets/${key}`, { headers: { "If-None-Match": etag! } });
+  expect(again.status).toBe(304);
+  expect(again.headers.get("Cache-Control")).toBe("private, no-cache");
+  expect(await again.arrayBuffer()).toEqual(new ArrayBuffer(0));
+  const ranged = await requestAs(owner, `/api/assets/${key}`, { headers: { Range: "bytes=0-3", "If-None-Match": etag! } });
+  expect(ranged.status).toBe(206);
+  expect((await requestAs(other, `/api/assets/${key}`, { headers: { "If-None-Match": etag! } })).status).toBe(403);
+});

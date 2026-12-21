@@ -112,17 +112,35 @@ assets.get("/api/assets/*", async (c) => {
   }
   if (!isOwnerSceneMedia(userId, key)) throw notFound("Asset not found");
 
+  // The session check above runs on every read. no-cache lets the browser keep
+  // the bytes and ask again; a matching ETag answers 304 with no body, so a
+  // large scene asset crosses the wire once. A Range request is a resume of an
+  // interrupted read and is served as bytes, not as a 304.
+  const cached = c.req.header("If-None-Match");
+  if (cached && !c.req.header("Range")) {
+    const head = await c.env.BUCKET.head(key);
+    if (!head) throw notFound("Asset not found");
+    if (etagMatches(cached, head.httpEtag))
+      return new Response(null, { status: 304, headers: { etag: head.httpEtag, "Cache-Control": SCENE_ASSET_CACHE } });
+  }
+
   const media = await readMedia(c.env.BUCKET, key, c.req.raw);
   if (media instanceof Response) return media;
   const { object, range } = media;
   const headers = new Headers();
   object.writeHttpMetadata(headers);
   headers.set("etag", object.httpEtag);
-  // Require the session check on each read, including browser reuse after sign-out.
-  headers.set("Cache-Control", "private, no-store");
+  headers.set("Cache-Control", SCENE_ASSET_CACHE);
   headers.set("X-Content-Type-Options", "nosniff");
   return mediaResponse(object, headers, range);
 });
+
+const SCENE_ASSET_CACHE = "private, no-cache";
+
+function etagMatches(header: string, etag: string) {
+  const bare = (t: string) => t.trim().replace(/^W\//, "");
+  return header.split(",").some((t) => t.trim() === "*" || bare(t) === bare(etag));
+}
 
 async function readMedia(bucket: R2Bucket, key: string, request: Request, missing = "Asset not found") {
   // Resolve a single range against stored size; R2 may otherwise return a
