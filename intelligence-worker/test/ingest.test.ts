@@ -10,7 +10,10 @@ import { encodePublicKey, signIngestionRequest } from '../../scripts/intelligenc
 import worker, { alertOwner, type Env } from '../src/index.ts';
 import { handleIngest, safePointer } from '../src/ingest.ts';
 import { readOnlyD1, ReadOnlyViolation, REGISTRY_SQL, type D1Like } from '../src/stores.ts';
-import { bindingFindings, withoutComments } from './binding-check.ts';
+import { bindingFindings as checkBindings, withoutComments } from './binding-check.ts';
+/** The probes below run with the index.ts digest off, so each rule is shown to catch its mutant alone; the real files are checked with it on. */
+const bindingFindings = (name: string, text: string) => checkBindings(name, text, { pinIndex: false });
+
 import { emulatedDatabases, emulatedQueue, emulatedR2, read } from './emulation.ts';
 import { asDlqBinding, asKeysBinding, body, count, golden, KILL_SWITCH, ORIGIN, OTHER_EVENTS, rig, TEST_EVENTS, type Rig } from './rig.ts';
 
@@ -558,7 +561,7 @@ function sources(dir: URL, prefix = ''): { name: string; text: string }[] {
 test('static: INTEL_KEYS is named in exactly one place, inside readOnlyD1(...), and env is never aliased or reached by a computed name', () => {
   const files = sources(new URL('../src/', import.meta.url));
   assert.ok(files.length >= 4);
-  assert.deepEqual(files.flatMap((f) => bindingFindings(f.name, f.text)), []);
+  assert.deepEqual(files.flatMap((f) => checkBindings(f.name, f.text)), []);
   assert.match(withoutComments(files.find((f) => f.name === 'index.ts')!.text), /const keys = readOnlyD1\(env\.INTEL_KEYS\);/, 'the cache keeps only the read-only view');
 });
 
