@@ -25,6 +25,7 @@ import {
   writeCamerasUsda,
   writeLayoutUsda,
   writeLightsUsda,
+  writeLooksUsda,
   writeRootUsda,
 } from "./usda";
 import { writeIfc, writeIfcScheduleMap } from "./ifc";
@@ -48,7 +49,7 @@ const size = (body: Uint8Array | string) =>
 type FileSpec = {
   path: string;
   /** Planned only when this holds for the scene (default: always). */
-  when?: (scene: Scene) => boolean;
+  when?: (scene: Scene, extra: unknown) => boolean;
   write: (scene: Scene, extra: unknown) => Uint8Array | string;
   /** Planned size when write is not deterministic (default: write and measure). */
   size?: (scene: Scene, extra: unknown) => number;
@@ -63,7 +64,7 @@ function pure(id: string, packs: PackKind[], files: FileSpec[], load?: (ctx: Exp
     load,
     plan: (scene, extra) =>
       files
-        .filter((f) => !f.when || f.when(scene))
+        .filter((f) => !f.when || f.when(scene, extra))
         .map((f) => ({
           path: f.path,
           writer: id,
@@ -166,16 +167,19 @@ function copies(
 const fixedTime = "2000-01-01T00:00:00.000Z";
 
 // ---- Previs: USD layers on the shared writer (#15), PDFs, world plate ----
+const usdLook = (extra: unknown) => extra === "look-v1";
+const loadUsdProfile = async (ctx: ExportContext) => packOptions(ctx.options).usdProfile;
 pure("usd-previs", ["previs"], [
-  { path: "previs/scene.usda", write: writeRootUsda, fidelity: (s) => fidelityOfMark(layerMarks.root(s)) },
-  { path: "previs/layout.usda", write: writeLayoutUsda, fidelity: (s) => fidelityOfMark(layerMarks.layout(s)) },
+  { path: "previs/scene.usda", write: (scene, extra) => writeRootUsda(scene, usdLook(extra)), fidelity: (s) => fidelityOfMark(layerMarks.root(s)) },
+  { path: "previs/layout.usda", write: (scene, extra) => writeLayoutUsda(scene, usdLook(extra)), fidelity: (s) => fidelityOfMark(layerMarks.layout(s)) },
+  { path: "previs/looks.usda", when: (_, extra) => usdLook(extra), write: writeLooksUsda, fidelity: () => "visual_only" },
   {
     path: "previs/assets.usda",
     when: (s) => assetObjects(s).length > 0,
     write: writeAssetsUsda,
     fidelity: () => "visual_only",
   },
-]);
+], loadUsdProfile);
 pure("usd-cameras-lights", ["previs"], [
   {
     path: "previs/cameras.usda",
@@ -186,10 +190,10 @@ pure("usd-cameras-lights", ["previs"], [
   {
     path: "previs/lights.usda",
     when: (s) => lightObjects(s).length > 0,
-    write: writeLightsUsda,
+    write: (scene, extra) => writeLightsUsda(scene, usdLook(extra)),
     fidelity: (s) => fidelityOfMark(layerMarks.lights(s)),
   },
-]);
+], loadUsdProfile);
 // The film writers state the mark of every visible object.
 const visibleMark = (s: Scene) => fidelityOfMark(provenanceMark(s.objects.filter((o) => o.visible)));
 pureAsync("film-shotlist", ["previs"], [

@@ -16,7 +16,7 @@ type Value = string | number | boolean | number[] | { raw: string };
 export interface UsdPrim {
   type: string;
   name: string;
-  attributes?: { decl: string; value: Value }[];
+  attributes?: { decl: string; value?: Value }[];
   children?: UsdPrim[];
   metadata?: Record<string, string>;
 }
@@ -36,7 +36,7 @@ function prim(p: UsdPrim, depth: number): string {
   const meta = p.metadata
     ? ` (\n${Object.entries(p.metadata).map(([k, v]) => `${pad}    ${k} = ${v}`).join("\n")}\n${pad})`
     : "";
-  const attrs = (p.attributes ?? []).map((a) => `${pad}    ${a.decl} = ${format(a.value)}`);
+  const attrs = (p.attributes ?? []).map((a) => `${pad}    ${a.decl}${a.value === undefined ? "" : ` = ${format(a.value)}`}`);
   const kids = (p.children ?? []).map((c) => prim(c, depth + 1));
   return `${pad}def ${p.type} "${p.name}"${meta}\n${pad}{\n${[...attrs, ...kids].join("\n")}\n${pad}}`;
 }

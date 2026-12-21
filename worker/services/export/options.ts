@@ -36,6 +36,8 @@ export const packOptionFields = {
   paper: z.enum(PAPER_SIZES).optional(),
   /** Rig MVR structure: nested groups (default) or flat, for receivers that do not compose nested group transforms. */
   mvrHierarchy: z.enum(MVR_HIERARCHIES).optional(),
+  /** Opt-in USD preview surface and logical hierarchy writer. */
+  usdProfile: z.literal("look-v1").optional(),
 };
 
 const packOptionsSchema = z.object(packOptionFields);

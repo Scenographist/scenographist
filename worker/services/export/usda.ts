@@ -60,12 +60,13 @@ export const layerMarks = {
 };
 
 /** Sublayers present for this scene, strongest first. */
-export function previsLayers(scene: Scene): string[] {
+export function previsLayers(scene: Scene, look = false): string[] {
   return [
     ...(cameraObjects(scene).length ? ["cameras.usda"] : []),
     ...(lightObjects(scene).length ? ["lights.usda"] : []),
     ...(assetObjects(scene).length ? ["assets.usda"] : []),
     "layout.usda",
+    ...(look ? ["looks.usda"] : []),
   ];
 }
 
@@ -78,33 +79,82 @@ function stage(scene: Scene, doc: string, mark: Mark, children: UsdPrim[], scope
   });
 }
 
-export function writeRootUsda(scene: Scene): string {
+export function writeRootUsda(scene: Scene, look = false): string {
   const text = usdaStage({
     defaultPrim: "Scene",
     doc: `${scene.title} — Scenographist previs export, revision ${scene.revision}`,
     customLayerData: {
       scenographistScene: scene.id,
       scenographistProvenance: layerMarks.root(scene),
+      ...(look ? { scenographistUsdProfile: "look-v1", scenographistDisplayTransform: "unverified" } : {}),
     },
     prims: [{ type: "Xform", name: "Scene" }],
   });
   // The shared writer has no subLayers option; add them to its layer metadata.
-  const subLayers = previsLayers(scene).map((l) => `        @./${l}@`).join(",\n");
+  const subLayers = previsLayers(scene, look).map((l) => `        @./${l}@`).join(",\n");
   return text.replace('    upAxis = "Y"', `    upAxis = "Y"\n    subLayers = [\n${subLayers}\n    ]`);
 }
 
-export function writeLayoutUsda(scene: Scene): string {
-  return stage(
-    scene,
-    "Layout layer: every object as a box at its measured size",
-    layerMarks.layout(scene),
-    layoutObjects(scene).map((o) => ({
+function stablePrimNames(stems: string[], prefix: string) {
+  const names = new Map<string, string>(), used = new Set<string>();
+  for (const id of [...stems].sort()) {
+    const stem = prefix + id.replace(/[^A-Za-z0-9_]/g, "_");
+    let name = stem, n = 1;
+    while (used.has(name)) name = `${stem}_${++n}`;
+    used.add(name);
+    names.set(id, name);
+  }
+  return names;
+}
+
+function layoutLooks(scene: Scene) {
+  const entries = new Map(layoutObjects(scene).flatMap(o => {
+    const material = surfaceMaterial(scene, o);
+    return material ? [[material.id, material] as const] : [];
+  }));
+  return { entries, names: stablePrimNames(Array.from(entries.keys()), "material_") };
+}
+
+export function writeLooksUsda(scene: Scene): string {
+  const { entries, names } = layoutLooks(scene);
+  const prims = Array.from(names, ([id, name]): UsdPrim => {
+    const material = entries.get(id)!;
+    return {
+      type: "Material", name, attributes: [
+        { decl: "custom string scenographist:materialId", value: id },
+        { decl: "custom string scenographist:materialName", value: material.name },
+        { decl: "token outputs:surface.connect", value: { raw: `</Scene/Looks/${name}/Surface.outputs:surface>` } },
+      ], children: [{
+        type: "Shader", name: "Surface", attributes: [
+          { decl: "uniform token info:id", value: "UsdPreviewSurface" },
+          { decl: "color3f inputs:diffuseColor", value: linearColor(material.color) },
+          { decl: "float inputs:roughness", value: material.roughness },
+          { decl: "float inputs:metallic", value: material.metalness },
+          { decl: "token outputs:surface" },
+        ],
+      }],
+    };
+  });
+  return stage(scene, "Preview surface palette, linear RGB and authored PBR factors", layerMarks.layout(scene), prims, "Looks");
+}
+
+export function writeLayoutUsda(scene: Scene, look = false): string {
+  const objects = layoutObjects(scene);
+  const names = look ? stablePrimNames(objects.map(o => o.id), "object_") : null;
+  const materialNames = look ? layoutLooks(scene).names : null;
+  const prims = new Map(objects.map((o): [string, UsdPrim] => {
+    const material = surfaceMaterial(scene, o);
+    const binding = material && materialNames?.get(material.id);
+    return [o.id, {
       type: "Cube",
-      name: primName(o),
+      name: names?.get(o.id) ?? primName(o),
+      ...(binding ? { metadata: { "prepend apiSchemas": '["MaterialBindingAPI"]' } } : {}),
       attributes: [
         ...ids(o),
-        { decl: "string scenographist:materialId", value: surfaceMaterial(scene,o)?.id ?? "" },
-        { decl: "string scenographist:materialName", value: surfaceMaterial(scene,o)?.name ?? "" },
+        ...(look ? [{ decl: "custom string scenographist:parentId", value: o.parentId ?? "" }] : []),
+        { decl: "string scenographist:materialId", value: material?.id ?? "" },
+        { decl: "string scenographist:materialName", value: material?.name ?? "" },
+        ...(binding ? [{ decl: "rel material:binding", value: { raw: `</Scene/Looks/${binding}>` } }] : []),
         { decl: "double size", value: 1 },
         translate(o),
         rotate(o),
@@ -112,12 +162,30 @@ export function writeLayoutUsda(scene: Scene): string {
         { decl: "uniform token[] xformOpOrder", value: { raw: '["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]' } },
         {
           decl: "color3f[] primvars:displayColor",
-          value: { raw: surfaceMaterial(scene,o) ? `[(${linearColor(surfaceMaterial(scene,o)!.color).join(", ")})]` : o.provenance === "exact" ? "[(0.44, 0.47, 0.46)]" : "[(0.6, 0.6, 0.6)]" },
+          value: { raw: material ? `[(${linearColor(material.color).join(", ")})]` : o.provenance === "exact" ? "[(0.44, 0.47, 0.46)]" : "[(0.6, 0.6, 0.6)]" },
         },
       ],
-    })),
-    "Layout",
-  );
+    }];
+  }));
+
+  if (!names) return stage(scene, "Layout layer: every object as a box at its measured size", layerMarks.layout(scene), Array.from(prims.values()), "Layout");
+  const roots: string[] = [], children = new Map<string, string[]>();
+  for (const o of objects) {
+    if (o.parentId === null || !prims.has(o.parentId)) { roots.push(o.id); continue; }
+    const list = children.get(o.parentId) ?? [];
+    list.push(o.id);
+    children.set(o.parentId, list);
+  }
+  function grouped(id: string): UsdPrim {
+    const own = prims.get(id)!;
+    const members = children.get(id);
+    if (!members?.length) return own;
+    // SceneObject translations are world-space. The identity parent does not apply the box scale to descendants.
+    return { type: "Xform", name: `group_${own.name}`,
+      attributes: [{ decl: "custom string scenographist:groupFor", value: id }],
+      children: [own, ...members.map(grouped)] };
+  }
+  return stage(scene, "Layout boxes with authored hierarchy and palette preview", layerMarks.layout(scene), roots.map(grouped), "Layout");
 }
 
 export function writeAssetsUsda(scene: Scene): string {
@@ -154,8 +222,9 @@ function aim(at: SceneObject["position"], focus: FixtureParams["focus"]) {
   return [Number(pitch.toFixed(4)), Number(yaw.toFixed(4)), 0];
 }
 
-export function writeLightsUsda(scene: Scene): string {
+export function writeLightsUsda(scene: Scene, look = false): string {
   const bars = new Map(scene.objects.filter((o) => o.kind === "lighting_position").map((o) => [o.id, o]));
+  const names = look ? stablePrimNames(lightObjects(scene).map(o => o.id), "fixture_") : null;
   return stage(
     scene,
     "Lights layer: stage fixtures as spot lights aimed at their focus points",
@@ -167,13 +236,14 @@ export function writeLightsUsda(scene: Scene): string {
       const at = bar ? fixtureOnBar(bar, p.offset) : o.position;
       return {
         type: "SphereLight",
-        name: primName(o),
+        name: names?.get(o.id) ?? primName(o),
         metadata: { "prepend apiSchemas": '["ShapingAPI"]' },
         attributes: [
           ...ids(o),
           { decl: "string scenographist:fixtureType", value: p.type },
           { decl: "int scenographist:channel", value: p.channel },
-          { decl: "color3f inputs:color", value: linear(p.colour) },
+          { decl: "color3f inputs:color", value: look ? linearColor(p.colour) : linear(p.colour) },
+          ...(look ? [{ decl: "custom string scenographist:photometry", value: "preview_approximation" }] : []),
           { decl: "float inputs:intensity", value: 1000 },
           { decl: "float inputs:radius", value: 5 },
           { decl: "float inputs:shaping:cone:angle", value: p.beamAngle / 2 },
