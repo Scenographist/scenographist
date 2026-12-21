@@ -74,7 +74,7 @@ test('an on-disk manifest with a duplicate field cannot verify against an otherw
   assert.equal(verify().status, 0);
   const path = join(dir, 'manifest.json');
   const manifest = readFileSync(path, 'utf8');
-  writeFileSync(path, manifest.replace('{', `{ "repository": "${repo}",`));
+  writeFileSync(path, manifest.replace(/^\{/, `{ "repository": "${repo}",`));
   assert.equal(verify().status, 1);
 });
 
@@ -98,7 +98,7 @@ test('a shard plan with duplicate identity fields cannot yield a verified receip
   const plan = join(dir, 'plan.json');
   const output = join(dir, 'receipt.json');
   const original = readFileSync(pathFor('./fixtures/browser-receipt/plan.json'), 'utf8');
-  writeFileSync(plan, original.replace('{', `{ "total": ${JSON.parse(original).total},`));
+  writeFileSync(plan, original.replace(/^\{/, `{ "total": ${JSON.parse(original).total},`));
   const result = run('browser-receipt', 'receipt', pathFor('./fixtures/browser-receipt/shard-1.results.json'), output, '--plan', plan, '--approved', pathFor('./fixtures/browser-receipt/approved-skips.json'), '--shard', '1', '--sha', sha);
   assert.equal(result.status, 1, result.stderr);
   const receipt = JSON.parse(readFileSync(output, 'utf8'));
