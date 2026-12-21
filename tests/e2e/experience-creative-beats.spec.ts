@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { fixtureOwner } from "./fixture-auth";
 import { creativeBeats } from "../fixtures/experience/creative-beats";
@@ -6,7 +7,7 @@ import { PLAYBACK_SETTINGS_KEY } from "../../shared/playback/score";
 import type { Scene } from "../../shared/scene";
 
 for (const width of [1440, 390]) {
-  test(`the same visit survives interpretation, save and reopen at ${width}px`, async ({ context, page }) => {
+  test(`the same visit survives interpretation, save and reopen at ${width}px`, async ({ context, page }, info) => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     await fixtureOwner(context, "creative-beats");
@@ -45,9 +46,16 @@ for (const width of [1440, 390]) {
     expect((await download).suggestedFilename()).toBe(`journey-film-r${saved.revision}.json`);
     const unchanged = await (await api.get(endpoint)).json() as Scene;
     expect(unchanged.revision).toBe(saved.revision);
+    const frozen = await api.post(`${endpoint}/takes`, { data: { name: "Before creative edit" } });
+    expect(frozen.ok()).toBe(true);
+    const takeId = (await frozen.json()).id;
     await interpretation.selectOption("architecture");
     await expect(view).toContainText("West level entrance");
     await rail.getByText("Edit selected beat", { exact: true }).press("Enter");
+    const axe = await new AxeBuilder({ page }).include('[data-testid="journey-rail"]')
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+    expect(axe.violations.map(issue => ({ id: issue.id, targets: issue.nodes.map(node => node.target) }))).toEqual([]);
+    await info.attach(`creative-beat-${width}`, { body: await rail.screenshot(), contentType: "image/png" });
     await rail.getByLabel("Audience action").fill("Recognize the lit display");
     await rail.getByRole("button", { name: "Save beat" }).press("Enter");
     await expect(rail.getByTestId("journey-save-status")).toHaveText("Planning edit saved");
@@ -56,6 +64,10 @@ for (const width of [1440, 390]) {
     await expect(view).toContainText("Recognize the lit display");
     const read = await (await api.get(endpoint)).json() as Scene;
     expect(read.objects).toEqual(saved.objects);
+    const archived = await api.get(`/api/takes/${takeId}`);
+    expect(archived.ok()).toBe(true);
+    const archivedScene = (await archived.json()).snapshot as Scene;
+    expect(experienceOf(archivedScene)?.routes[0].beats?.find(beat => beat.stopId === "stop-a2")?.intent).toBe("Recognize the display");
     expect(experienceOf(read)?.routes[0].beats?.find(beat => beat.stopId === "stop-a")?.reveal).toBe("conceal");
   });
 }
