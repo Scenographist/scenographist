@@ -283,9 +283,11 @@ batch ever ingested:
 - **No records for pre-0002 batches.** Batches recorded before 0002 get no
   `ingestion_records` rows: reconciliation does not re-read quarantine
   objects. Nothing has been deployed, so no such batch exists.
-- **Daily DLQ check while the kill switch is engaged.** Whether it should run
-  is an open owner question (see [queue-dlq.md](queue-dlq.md)). The whole
-  daily run follows the plan and stops.
+- **The kill switch and the daily crons.** The daily run (`23 3 * * *`:
+  reconcile, the stuck sweep, dispatch) stops while the switch is engaged.
+  The dead-letter check runs on its own cron, `17 3 * * *` (`runDlqMonitor`),
+  which the owner exempted, so it keeps running (see
+  [queue-dlq.md](queue-dlq.md), "Dead-letter check").
 
 ## Rollback
 
