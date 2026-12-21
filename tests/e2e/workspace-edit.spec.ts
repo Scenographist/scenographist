@@ -33,9 +33,14 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(opener, errors.join("\n")).toBeVisible();
     await opener.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Preview a measured edit" });
-    await dialog.getByRole("combobox", { name: "Object", exact: true }).press("ArrowDown");
+    await expect(dialog.getByRole("combobox", { name: "Object", exact: true })).toBeFocused();
+    await dialog.getByRole("combobox", { name: "Object", exact: true }).selectOption("opening");
     await expect(dialog.getByRole("combobox", { name: "Object", exact: true })).toHaveValue("opening");
-    await dialog.getByRole("combobox", { name: "Number notation" }).press("ArrowDown");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(dialog.getByRole("combobox", { name: "Number notation" })).toBeFocused();
+    await dialog.getByRole("combobox", { name: "Number notation" }).selectOption("fr");
     await expect(dialog.getByRole("combobox", { name: "Number notation" })).toHaveValue("fr");
     await dialog.getByLabel("Quantity with units").fill("0,20 m");
     await dialog.getByRole("button", { name: "Preview change" }).press("Enter");
@@ -51,6 +56,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect.poll(width).toBe(2.2);
     await dialog.getByRole("button", { name: "Undo last applied edit" }).press("Enter");
     await expect.poll(width).toBe(2);
+    await expect(dialog.getByRole("status").filter({ hasText: "Edit undone." })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(opener).toBeFocused();
   });

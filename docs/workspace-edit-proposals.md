@@ -42,3 +42,9 @@ includes 48 combinations of eight intents, three response qualities and two
 revision contexts, plus route tests for stale approvals, replay, cancellation,
 ownership, frozen-take bytes, policy refusal and guarded undo. These are
 deterministic product checks, not a blind or held-out model-quality study.
+
+Verification on local Chromium: the 1440 × 900 and 390 × 844 cases inspected
+dialog accessibility with axe, verified Tab order and native select values, and
+used keyboard activation for preview, apply, compensation and dismissal. The
+server readback was 2 m before approval, 2.2 m after approval and 2 m after undo.
+The original frozen snapshot was byte-identical in the Worker replay test.
