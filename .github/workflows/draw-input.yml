@@ -110,7 +110,7 @@ jobs:
           list=$(scripts/ci/draw-specs.sh)
           echo "list=$(echo "$list" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      - run: bash scripts/ci/drop-microsoft-apt.sh && npx playwright install --with-deps chromium
       # The full Studio job still executes these cases for integration coverage.
       # This isolated job distinguishes input-driver failures from Draw itself.
       # Chromium emulation only (CDP touch, isMobile): not physical-device evidence.
