@@ -19,8 +19,9 @@
 // functions; e2e-diagnostics.mjs, e2e-reconcile.mjs and the workflow are not
 // modified.
 //
-// The schema is provisional: SCENO-INT-03 (#583) owns the closed schemas;
-// validateReceipt() is the closed check until that lands.
+// The closed schema is schemas/intelligence/browser-receipt.v1.schema.json
+// (#583); validateReceipt() runs its shared validator, then this module's
+// consistency checks.
 //
 // Usage:
 //   node scripts/intelligence/browser-receipt.mjs receipt <results.json> <out.json>
@@ -39,6 +40,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { publicDiagnostics, checkReport, loadApprovedSkips } from '../e2e-diagnostics.mjs';
 import { TEST_ID, SHARD_JOB, assignmentDigest, shardMatrix } from '../ci/shards.mjs';
 import { reconcile } from '../ci/e2e-reconcile.mjs';
+import { validate } from './schemas.mjs';
 
 export const SCHEMA = 'sceno.intelligence.browser-receipt/v1';
 const SHA = /^[0-9a-f]{40}$/;
@@ -138,8 +140,18 @@ const validProblem = (p) =>
   (p.reason === undefined || CODE.test(p.reason));
 const sortedUniqueIds = (list) => Array.isArray(list) && list.every((id, i) => TEST_ID.test(id) && (i === 0 || list[i - 1] < id));
 
-/** Reasons a receipt is not a closed, internally consistent browser-receipt/v1. Empty when valid. */
-export function validateReceipt(r) {
+/**
+ * Reasons a document is not a valid browser-receipt/v1. Empty when valid.
+ * The shared closed schema and validator (scripts/intelligence/schemas.mjs,
+ * #583) run first, as "CODE at /path"; this module's own consistency checks
+ * (counts, check.ok, identities) run after them.
+ */
+export function validateReceipt(doc) {
+  const shared = validate('browser-receipt', doc).map((e) => `${e.code} at ${e.path || '/'}`);
+  return [...shared, ...validateReceiptLocal(doc)];
+}
+
+function validateReceiptLocal(r) {
   const errors = [];
   const err = (m) => errors.push(m);
   if (!closedKeys(r, ['schema', 'repository', 'testedSha', 'run', 'shard', 'outcome', 'counts', 'flaky', 'check', 'planned', 'completed']))

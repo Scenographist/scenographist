@@ -22,7 +22,7 @@
     "routes": [],
     "authorityResource": "ingestion-endpoint",
     "owningIssue": 599,
-    "purpose": "The authenticated ingestion API. Accepts signed batches from the collector and the reviewer only. The entry file is proposed by #599 and does not exist yet."
+    "purpose": "The authenticated ingestion API. Accepts signed batches from the collector and the reviewer only. The entry file is intelligence-worker/src/index.ts (#599); it is tested locally and never deployed from the repository."
   },
   "databases": [
     {
@@ -112,7 +112,7 @@
         "enforcement": "A producer binding on this queue used only for metrics() (backlogCount, backlogBytes, oldestMessageTimestamp). Code never calls send or sendBatch on INTEL_DLQ_METRICS; messages arrive only through the processing consumer's dead_letter_queue. #601 adds a static test that fails if any source file calls send or sendBatch on it."
       },
       "monitoring": {
-        "cron": "23 3 * * *",
+        "cron": "17 3 * * *",
         "database": "d1-metadata",
         "statusTable": "dlq_status",
         "records": ["backlog-count", "backlog-bytes", "oldest-message-age-seconds", "recorded-at"],
@@ -134,8 +134,9 @@
     "content": "codes-and-counts",
     "uses": ["dlq-near-expiry", "kill-switch-engaged"],
     "dlqAlertMaxPerDay": 1,
+    "addressVariables": { "from": "INTEL_ALERT_FROM", "to": "INTEL_ALERT_TO" },
     "owningIssue": 601,
-    "purpose": "A send_email binding restricted to one destination address, which the owner adds and verifies at provisioning; the address never enters the repository. Cloudflare refuses any other recipient (E_RECIPIENT_NOT_ALLOWED). Messages carry codes and counts only: no payloads, no ids beyond the resource name, no free text from records. Used for dead-letter messages older than 10 days (the daily cron, at most once a day) and for the reviewer engaging the kill switch."
+    "purpose": "A send_email binding restricted to one destination address, which the owner adds and verifies at provisioning; the address never enters the repository. Cloudflare refuses any other recipient (E_RECIPIENT_NOT_ALLOWED). Messages carry codes and counts only: no payloads, no ids beyond the resource name, no free text from records. Used for dead-letter messages older than 10 days (the daily dead-letter check, at most once a day) and for the reviewer engaging the kill switch. Sender and recipient: the Worker variables in addressVariables, set at provisioning, never committed."
   },
   "access": {
     "id": "access",
@@ -206,8 +207,18 @@
   "crons": [
     {
       "expression": "23 3 * * *",
-      "purpose": "Outbox and partial-write reconciliation, and the dead-letter status: INTEL_DLQ_METRICS.metrics() gives the depth and the oldest message's age, written to the dlq_status row the owner reads; messages older than 10 days raise one owner alert a day (#600, #601).",
+      "purpose": "Outbox and partial-write reconciliation, dispatch and the stuck-queued sweep (#600, #601). The dead-letter check has its own cron below.",
       "stopsWhenKillSwitchEngaged": true
+    },
+    {
+      "expression": "17 3 * * *",
+      "purpose": "The dead-letter check (#601): INTEL_DLQ_METRICS.metrics() gives the depth and the oldest message's age, written to the dlq_status row the owner reads; messages older than 10 days raise one owner alert a day. It keeps running while the kill switch is engaged, because messages already in the dead-letter queue keep ageing towards the 14-day retention whatever the switch says. It does nothing else.",
+      "stopsWhenKillSwitchEngaged": false,
+      "killSwitchExemption": {
+        "task": "dlq-monitor",
+        "allows": ["dlq-metrics-read", "dlq-status-write", "owner-alert-dlq-near-expiry"],
+        "decision": { "by": "owner", "at": "2026-12-20T12:37:34Z", "reference": "Owner answer to Session 01 on #598 (keep the daily dead-letter check running while the kill switch is engaged), recorded by the PR that adds this exemption" }
+      }
     },
     {
       "expression": "41 4 * * 0",
@@ -316,10 +327,11 @@
     "authorityResource": "kill-switch",
     "initialState": "engaged",
     "disables": ["ingestion-endpoint", "queue-consumer", "cron-triggers", "gpu-consumption", "local-install"],
+    "exemptCrons": ["17 3 * * *"],
     "engage": ["reviewer", "owner"],
     "release": ["owner"],
     "engageRequestKind": "kill-switch",
-    "mechanism": "One D1 row; it starts engaged. The reviewer engages it with a signed kill-switch request (POST /v1/batches/kill-switch), accepted while the switch is engaged (engaging is idempotent and always safe); the owner is alerted. Every other ingestion request reads the switch after verifyIngestionRequest allows it and before any write, never before the signature check, so unauthenticated traffic causes no D1 read. Queue batches and cron runs read it first; the local agent before GPU use, the collector before a local install. Only the owner releases it, signed in."
+    "mechanism": "One D1 row; it starts engaged. The reviewer engages it with a signed kill-switch request (POST /v1/batches/kill-switch), accepted while the switch is engaged (engaging is idempotent and always safe); the owner is alerted. Every other ingestion request reads the switch after verifyIngestionRequest allows it and before any write, never before the signature check, so unauthenticated traffic causes no D1 read. Queue batches and cron runs (bar exemptCrons) read it first; the local agent before GPU use, the collector before a local install. Only the owner releases it, signed in."
   },
   "approvals": {
     "approver": "owner",

@@ -116,11 +116,15 @@ jobs:
       - run: node --test scripts/study/score.test.mjs
       # Offline repository graph and invalidation fixtures (SCENO-INT-23, #603).
       - run: npm run test:intelligence
+      # Intelligence ingestion API (SCENO-INT-19, #599): emulated D1 (node:sqlite) and R2, no network.
+      - run: npm run test:intelligence-worker
       - run: npm run check
       - run: npm test
       - run: node --import tsx --test scripts/security-smoke.test.mjs
       # #415 offline cloud pilot: fixture-only (fake provider, fake clock), no GPU or network.
       - run: node --import tsx --test native/cloud/*.test.ts
+      # SCENO-INT-14 (#594): GPU device and visual receipt; fixtures only, no GPU. Uses the ffmpeg decode in native/render/compare.ts when present.
+      - run: node --import tsx --test scripts/intelligence/domain/gpu/*.test.ts
       # SCENO-INT-12 (#592): audio timing and gain receipt against an independent reference; offline, software only.
       - run: node --import tsx --test scripts/intelligence/domain/audio/*.test.ts
       # #619 render and simulation oracles: CPU reference and closed-form answers only, no GPU.

@@ -23,8 +23,11 @@ jobs are not modified. The only workflow change is the step that runs this
 module's tests in `workflow-lint`. Producing receipts in CI is SCENO-INT-08
 (#588).
 
-The schema is provisional until SCENO-INT-03 (#583) publishes the closed
-schemas. Until then, `validateReceipt()` is the closed check.
+The closed schema is `schemas/intelligence/browser-receipt.v1.schema.json` (SCENO-INT-03,
+#583). `validateReceipt()` runs the shared validator (`validate('browser-receipt', doc)` in
+`scripts/intelligence/schemas.mjs`) first, reporting its errors as
+`CODE at /json/pointer`, then this module's own consistency checks. A writer
+refuses to write a document either one rejects.
 
 ## Use
 
@@ -130,7 +133,6 @@ Negative cases:
 
 ## Limitations
 
-- The schema is provisional until #583.
 - The receipt proves what the shard's own report says. It cannot prove the
   report came from Playwright rather than from a process that wrote the file;
   binding the file to the run is SCENO-INT-06 (#586).

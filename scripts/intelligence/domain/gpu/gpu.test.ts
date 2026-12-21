@@ -1,0 +1,196 @@
+// SCENO-INT-14 (#594). Run: node --import tsx --test scripts/intelligence/domain/gpu/*.test.ts
+// Positive: a real CPU reference still, compared with the existing comparator,
+// gives a receipt that claims visual parity and nothing about a GPU.
+// Adversarial: device names that hide a CPU or software path, GPU claims from
+// CPU runs, physical claims from fixtures, loosened thresholds and tampered
+// records are all refused. No GPU, driver or rented hardware is used.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { KERNELS, selectBackend, type BackendSelection, type DeviceProbe } from '../../../../native/render/backend';
+import { compareStills, DEFAULT_TOLERANCES, type ComparisonRecord } from '../../../../native/render/compare';
+import { displayByte } from '../../../../native/render/color';
+import { RENDER_DEFAULTS } from '../../../../native/render/raster';
+import { renderStill } from '../../../../native/render/still';
+import { fixtureTake } from '../../../../native/render/testing/fixture';
+import { buildGpuVisualReceipt, type GpuVisualReceipt, type RenderOutput } from './receipt';
+import { classifyDevice } from './classify.mjs';
+import { KERNEL_IDS, validateGpuVisualReceipt } from './validate.mjs';
+import { VISUAL_TOLERANCES } from './tolerances.mjs';
+
+const REV = '9f0cde63ad632c58d2c03a0cfa8896b4de8438ce';
+const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0 && spawnSync('ffprobe', ['-version']).status === 0;
+const needsFfmpeg = { skip: hasFfmpeg ? false : 'ffmpeg/ffprobe not installed: the independent decode in native/render/compare.ts cannot run' } as const;
+const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+const codes = (doc: unknown) => validateGpuVisualReceipt(doc).map((p: { code: string }) => p.code);
+const probe = (adapter: string, device: string, driver: string | null): DeviceProbe => async () => ({ state: 'available', value: { adapter, device, driver } });
+
+const TAKE = sha('take'), OUT = sha('output'), REF = sha('reference');
+/** A comparison record in the shape compareStills() returns, with stated metric values. Synthetic: no pixels behind it. */
+function comparison(values = [1, 0, 0.5], o: { candidate?: string; take?: string } = {}): ComparisonRecord {
+  const names = ['silhouette-iou', 'mask-disagreement-outside-edge-band', 'interior-material-mean-abs-levels'] as const;
+  const tol = [0.98, 0.001, 2], cmp = ['>=', '<=', '<='] as const;
+  const metrics = names.map((name, i) => ({ name, value: values[i], tolerance: tol[i], comparator: cmp[i], pass: cmp[i] === '>=' ? values[i] >= tol[i] : values[i] <= tol[i] }));
+  const side = (s: string) => ({ sha256: s, takeDigest: o.take ?? TAKE, camera: 'cam-1@1', width: 320, height: 180, backend: 'x', evidence: 'x' });
+  return { schema: 'scenographist.still-comparison/1', status: metrics.every((m) => m.pass) ? 'accepted' : 'rejected', blockers: [], reference: side(REF), candidate: side(o.candidate ?? OUT), decoder: 'synthetic', tolerances: { ...DEFAULT_TOLERANCES }, sampleSet: null, metrics, review: { state: 'pending' } };
+}
+const gpuOutput: RenderOutput = { renderer: 'synthetic-renderer', backendKind: 'gpu', profile: 'preview', width: 320, height: 180, frames: 1, takeDigest: TAKE, camera: 'cam-1@1', sha256: OUT };
+const gpuSelection = (adapter: string, device: string, driver: string | null) =>
+  selectBackend('gpu', { probe: probe(adapter, device, driver), allowCpuFallback: false, gpuRenderers: ['synthetic-renderer'] });
+async function gpuReceipt(adapter: string, device: string, driver: string | null, extra: Partial<Parameters<typeof buildGpuVisualReceipt>[0]> = {}) {
+  return buildGpuVisualReceipt({ selection: await gpuSelection(adapter, device, driver), output: gpuOutput, comparison: comparison(), observation: 'fixture', revision: REV, ...extra });
+}
+
+test('pinned thresholds and kernels equal native/render, so drift is caught', () => {
+  assert.deepEqual(VISUAL_TOLERANCES, DEFAULT_TOLERANCES);
+  assert.deepEqual(KERNEL_IDS, KERNELS.map((k) => k.id));
+});
+
+test('positive (real render): a CPU reference still compared with itself claims visual parity and no GPU', needsFfmpeg, async () => {
+  const take = fixtureTake();
+  const still = (seed: number) => renderStill(take.bundle, { takeDigest: take.digest, cameraId: 'cam-1', profile: 'preview', seed }, 'pinned-reference');
+  const ref = still(7), cand = still(7);
+  const bg = RENDER_DEFAULTS.background.map(displayByte) as [number, number, number];
+  const cmp = compareStills({ reference: ref.png, referenceMeta: ref.metadata, candidate: cand.png, candidateMeta: cand.metadata, expectedTakeDigest: take.digest, background: bg });
+  // GPU requested, a device is present, but the build has no GPU renderer: fallback to CPU.
+  const selection = await selectBackend('gpu', { probe: probe('NVIDIA', 'NVIDIA L4', '550.54.15'), allowCpuFallback: true });
+  const m = cand.metadata;
+  const r = buildGpuVisualReceipt({
+    selection, comparison: cmp, observation: 'fixture', revision: REV,
+    output: { renderer: `${m.renderer.name}@${m.renderer.version}`, backendKind: m.backend.kind, cpu: m.backend, profile: m.profile, width: m.width, height: m.height, frames: 1, takeDigest: m.take.takeDigest, camera: `${m.camera.id}@${m.camera.revision}`, sha256: m.output.sha256 },
+  });
+  assert.deepEqual(validateGpuVisualReceipt(r), []);
+  assert.equal(r.comparison?.status, 'accepted');
+  assert.equal(r.execution.fallback, true);
+  assert.equal(r.device.deviceClass, 'cpu-reference');
+  assert.deepEqual(r.claims, { gpuExecution: false, visualParity: true, softwareDeviceEvidence: false, physicalDeviceEvidence: false });
+  assert.match(r.execution.reason ?? '', /no GPU renderer/);
+});
+
+test('positive (synthetic): a GPU-labelled fixture on named hardware is GPU execution, never physical evidence', async () => {
+  const r = await gpuReceipt('NVIDIA', 'NVIDIA L4', '550.54.15');
+  assert.deepEqual(validateGpuVisualReceipt(r), []);
+  assert.equal(r.device.deviceClass, 'physical');
+  assert.deepEqual(r.claims, { gpuExecution: true, visualParity: true, softwareDeviceEvidence: false, physicalDeviceEvidence: false });
+  assert.ok(r.notRun.some((n) => n.area === 'physical-gpu-execution'));
+});
+
+test('positive (synthetic): a software Vulkan device gives software-device evidence only', async () => {
+  const r = await gpuReceipt('Mesa', 'llvmpipe (LLVM 17.0.6, 256 bits)', 'Mesa 24.0.5');
+  assert.deepEqual(validateGpuVisualReceipt(r), []);
+  assert.deepEqual(r.claims, { gpuExecution: true, visualParity: true, softwareDeviceEvidence: true, physicalDeviceEvidence: false });
+});
+
+test('the observed path requires complete provenance, and only then can a physical claim stand', async () => {
+  const provenance = { runner: 'authorised-gpu-runner', runId: 'run-1', collectedAt: '2026-12-19T10:00:00Z', collector: 'scripts/intelligence/domain/gpu', authorisedBy: 'owner approval reference' };
+  const r = await gpuReceipt('NVIDIA', 'NVIDIA L4', '550.54.15', { observation: 'observed', provenance });
+  assert.deepEqual(validateGpuVisualReceipt(r), []);
+  assert.equal(r.claims.physicalDeviceEvidence, true);
+  assert.equal(r.releaseAuthorized, false);
+  const t = clone(r);
+  t.provenance!.authorisedBy = '';
+  assert.ok(codes(t).includes('provenance-incomplete'));
+  const u = clone(r);
+  u.provenance!.collectedAt = '2026-02-30T10:00:00';
+  assert.ok(codes(u).includes('provenance-incomplete'));
+});
+
+const CLASSES: Array<[string, { executed: string; adapter: string; device: string; driver: string | null }, string]> = [
+  ['CPU reference label', { executed: 'gpu', adapter: 'farm', device: 'CPU reference', driver: '1.0' }, 'cpu-reference'],
+  ['cpu-reference kebab', { executed: 'gpu', adapter: 'cpu-reference', device: 'x', driver: '1' }, 'cpu-reference'],
+  ['executed by the CPU reference', { executed: 'cpu-reference', adapter: 'linux/x64', device: 'AMD EPYC', driver: null }, 'cpu-reference'],
+  ['llvmpipe', { executed: 'gpu', adapter: 'Mesa', device: 'llvmpipe (LLVM 15.0.7, 256 bits)', driver: 'Mesa 23.2.1' }, 'software'],
+  ['LLVMpipe case', { executed: 'gpu', adapter: 'mesa', device: 'LLVMpipe', driver: '1' }, 'software'],
+  ['lavapipe', { executed: 'gpu', adapter: 'Mesa', device: 'lavapipe', driver: '24.0' }, 'software'],
+  ['SwiftShader inside ANGLE', { executed: 'gpu', adapter: 'Google Inc. (Google)', device: 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)', driver: '5.0.0' }, 'software'],
+  ['Swift Shader spaced', { executed: 'gpu', adapter: 'Google', device: 'Swift Shader', driver: '5' }, 'software'],
+  ['WARP', { executed: 'gpu', adapter: 'Microsoft', device: 'Microsoft Basic Render Driver', driver: '10.0' }, 'software'],
+  ['softpipe', { executed: 'gpu', adapter: 'Mesa', device: 'softpipe', driver: '1' }, 'software'],
+  ['bare cpu token', { executed: 'gpu', adapter: 'Vulkan', device: 'NVIDIA-like cpu device', driver: '1' }, 'software'],
+  ['virgl', { executed: 'gpu', adapter: 'Red Hat', device: 'virgl (NVIDIA GeForce)', driver: '1' }, 'virtual'],
+  ['empty names', { executed: 'gpu', adapter: '', device: '', driver: '' }, 'unknown'],
+  ['placeholder names', { executed: 'gpu', adapter: 'unknown', device: 'GPU', driver: 'n/a' }, 'unknown'],
+  ['vendor without driver', { executed: 'gpu', adapter: 'NVIDIA', device: 'NVIDIA L4', driver: null }, 'unknown'],
+  ['no known vendor', { executed: 'gpu', adapter: 'Acme', device: 'Acme Render 9000', driver: '1.2' }, 'unknown'],
+  ['NVIDIA', { executed: 'gpu', adapter: 'NVIDIA', device: 'NVIDIA GeForce RTX 4090', driver: '550.54.15' }, 'physical'],
+  ['ANGLE over NVIDIA', { executed: 'gpu', adapter: 'Google Inc. (NVIDIA)', device: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0)', driver: '31.0.15.4633' }, 'physical'],
+  ['AMD', { executed: 'gpu', adapter: 'AMD', device: 'AMD Radeon Pro W7900', driver: '23.40' }, 'physical'],
+  ['unrecognised executed kind', { executed: 'npu', adapter: 'NVIDIA', device: 'NVIDIA L4', driver: '550' }, 'unknown'],
+];
+for (const [name, input, want] of CLASSES)
+  test(`classify: ${name} → ${want}`, () => assert.equal(classifyDevice(input).deviceClass, want));
+
+test('adversarial: GPU-labelled runs on CPU or software names never claim physical evidence, even when observed', async () => {
+  const provenance = { runner: 'r', runId: '1', collectedAt: '2026-12-19T10:00:00Z', collector: 'c', authorisedBy: 'a' };
+  for (const [adapter, device] of [['farm', 'CPU reference'], ['Mesa', 'llvmpipe'], ['Google', 'SwiftShader Device'], ['Red Hat', 'virgl']]) {
+    const r = await gpuReceipt(adapter, device, '1.0', { observation: 'observed', provenance });
+    assert.equal(r.claims.physicalDeviceEvidence, false, device);
+    assert.deepEqual(validateGpuVisualReceipt(r), [], device);
+    const t = clone(r);
+    t.claims.physicalDeviceEvidence = true;
+    assert.ok(codes(t).includes('claim-mismatch'), device);
+    const u = clone(r);
+    u.device.deviceClass = 'physical';
+    assert.ok(codes(u).includes('device-class-mismatch'), device);
+  }
+});
+
+test('adversarial: the builder refuses an output whose backend disagrees with the selection', async () => {
+  const cpuSel = await selectBackend('cpu', { allowCpuFallback: false });
+  assert.throws(() => buildGpuVisualReceipt({ selection: cpuSel, output: gpuOutput, comparison: null, observation: 'fixture' }), /disagree/);
+  const none = await selectBackend('gpu', { allowCpuFallback: false });
+  assert.throws(() => buildGpuVisualReceipt({ selection: none, output: gpuOutput, comparison: null, observation: 'fixture' }), /No output can exist/);
+});
+
+test('a receipt with no comparison says so and claims no parity', async () => {
+  const r = await gpuReceipt('NVIDIA', 'NVIDIA L4', '550.54.15', { comparison: null });
+  assert.deepEqual(validateGpuVisualReceipt(r), []);
+  assert.equal(r.claims.visualParity, false);
+  assert.ok(r.notRun.some((n) => n.area === 'visual-comparison'));
+  const t = clone(r);
+  t.notRun = t.notRun.filter((n) => n.area !== 'visual-comparison');
+  assert.ok(codes(t).includes('missing-not-run'));
+});
+
+test('a failing comparison is a valid receipt that claims no parity', async () => {
+  const r = await gpuReceipt('NVIDIA', 'NVIDIA L4', '550.54.15', { comparison: comparison([0.9, 0.01, 5]) });
+  assert.deepEqual(validateGpuVisualReceipt(r), []);
+  assert.equal(r.comparison?.status, 'rejected');
+  assert.equal(r.claims.visualParity, false);
+});
+
+const tamper: Record<string, [(r: GpuVisualReceipt) => void, string]> = {
+  'loosened threshold in the record': [(r) => { r.comparison!.tolerances.silhouetteIoU = 0.9; }, 'tolerance-changed'],
+  'loosened threshold on a metric': [(r) => { r.comparison!.metrics[2].tolerance = 10; }, 'tolerance-changed'],
+  'metric pass flipped': [(r) => { r.comparison!.metrics[0].value = 0.5; }, 'metric-pass-mismatch'],
+  'accepted over a failing metric': [(r) => { const m = r.comparison!.metrics[1]; m.value = 0.5; m.pass = false; }, 'status-mismatch'],
+  'metric removed': [(r) => { r.comparison!.metrics.pop(); }, 'metric-set'],
+  'non-finite metric': [(r) => { r.comparison!.metrics[2].value = Number.NaN; r.comparison!.metrics[2].pass = false; r.comparison!.status = 'rejected'; r.claims.visualParity = false; }, 'non-finite-metric'],
+  'candidate is not the workload output': [(r) => { r.comparison!.candidateSha256 = REF; }, 'candidate-not-workload-output'],
+  'comparison from another take': [(r) => { r.comparison!.referenceTakeDigest = sha('other'); }, 'take-digest-mismatch'],
+  'blocked with metrics': [(r) => { r.comparison!.blockers = ['camera differs']; }, 'status-mismatch'],
+  'parity claimed over a rejection': [(r) => { r.comparison!.metrics[0].value = 0.5; r.comparison!.metrics[0].pass = false; r.comparison!.status = 'rejected'; }, 'claim-mismatch'],
+  'kernel dropped': [(r) => { r.workload.kernels = r.workload.kernels.slice(1); }, 'kernel-set'],
+  'kernel invented': [(r) => { (r.workload.kernels as string[]).push('ray-trace'); }, 'kernel-set'],
+  'fixture carries provenance': [(r) => { (r as Record<string, unknown>).provenance = { runner: 'x' }; }, 'fixture-with-provenance'],
+  'observed without provenance': [(r) => { (r as Record<string, unknown>).observation = 'observed'; }, 'not-object'],
+  'physical claimed from a fixture': [(r) => { r.claims.physicalDeviceEvidence = true; }, 'claim-mismatch'],
+  'release authorised': [(r) => { (r as Record<string, unknown>).releaseAuthorized = true; }, 'release-authorised'],
+  'device not marked self-reported': [(r) => { (r.device as Record<string, unknown>).selfReported = false; }, 'device-not-self-reported'],
+  'renamed device after classification': [(r) => { r.device.device = 'llvmpipe'; }, 'device-class-mismatch'],
+  'CPU run labelled gpu': [(r) => { r.execution.executed = 'cpu-reference'; }, 'cpu-labelled-gpu'],
+  'GPU run without a renderer': [(r) => { r.execution.renderer = ''; }, 'gpu-without-renderer'],
+  'not-run area dropped': [(r) => { r.notRun = r.notRun.slice(1); }, 'missing-not-run'],
+  'unknown field': [(r) => { (r as Record<string, unknown>).fps = 60; }, 'unknown-field'],
+  'bad output digest': [(r) => { r.workload.outputSha256 = 'abc'; }, 'bad-digest'],
+  'zero frames': [(r) => { r.workload.frames = 0; }, 'bad-workload'],
+  'short revision': [(r) => { r.revision = '9f0cde6'; }, 'bad-revision'],
+};
+for (const [name, [mutate, code]] of Object.entries(tamper))
+  test(`adversarial receipt: ${name} is refused (${code})`, async () => {
+    const r = clone(await gpuReceipt('NVIDIA', 'NVIDIA L4', '550.54.15'));
+    mutate(r);
+    assert.ok(codes(r).includes(code), `expected ${code}; got ${codes(r).join(', ') || 'none'}`);
+  });

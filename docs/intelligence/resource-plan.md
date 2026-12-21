@@ -65,13 +65,14 @@ older than the queue's retention is deleted, so:
   `dead_letter_queue`. #601 enforces this with a static test that fails if
   any source file calls `send` or `sendBatch` on `INTEL_DLQ_METRICS`. No API
   token, no new secret and no new egress are needed.
-- **Daily status.** The daily cron (`23 3 * * *`) writes the depth, bytes and
+- **Daily status.** Its own daily cron (`17 3 * * *`) writes the depth, bytes and
   oldest message's age, with the time it recorded them, to the `dlq_status`
   row in `sceno-intel-metadata`, which the owner reads. Messages older than
   10 days (`expiryWarningDays`), 4 days before they would be deleted, raise an
   owner alert, at most once a day. The checker requires the cron to be daily
   and the warning plus that one-day interval to be below the retention, so a
-  message is flagged at least once before it expires.
+  message is flagged at least once before it expires. This cron keeps running
+  while the kill switch is engaged (see the kill switch below).
 
 **Owner alert.** A Cloudflare `send_email` binding, `INTEL_OWNER_ALERT`,
 restricted with `destination_address` to one verified address that the
@@ -85,8 +86,10 @@ The address never enters the repository: the plan and the example file hold
 `REPLACE_WITH_OWNER_ALERT_ADDRESS`, and the checker refuses anything else.
 Messages carry codes and counts only: no payloads, no ids beyond the resource
 name, no free text from records. Two uses: dead-letter messages older than 10
-days (the daily cron, at most once a day) and the reviewer engaging the kill
-switch.
+days (the daily dead-letter check, at most once a day) and the reviewer
+engaging the kill switch. The sender and recipient are Worker variables,
+`INTEL_ALERT_FROM` and `INTEL_ALERT_TO` (`addressVariables`), set at
+provisioning and never committed; the checker requires exactly those names.
 
 **Access.** Default deny. Two policies:
 
@@ -139,13 +142,17 @@ On compromise the owner revokes the key id (refused within 60 seconds) or
 token and the holder makes a new one. The producer, the local agent and the owner hold no intelligence secret,
 as the authority matrix says.
 
-**Cron triggers.** Two, each a fixed minute:
+**Cron triggers.** Three, each a fixed minute:
 
-- `23 3 * * *`: outbox and partial-write reconciliation, and the dead-letter
-  status row and expiry alert, daily (#600, #601).
+- `17 3 * * *`: the dead-letter check, daily (#601). It reads
+  `INTEL_DLQ_METRICS.metrics()`, writes the `dlq_status` row and raises the
+  expiry alert. It does nothing else.
+- `23 3 * * *`: outbox and partial-write reconciliation, dispatch and the
+  stuck-queued sweep, daily (#600, #601).
 - `41 4 * * 0`: retention report, weekly (#602). It reports only.
 
-Each run checks the kill switch first.
+Each run checks the kill switch first, except the dead-letter check, which
+the owner exempted (below).
 
 **Kill switch.** One row in the intelligence D1 database. It starts
 **engaged**. While engaged it stops the ingestion endpoint, the queue consumer,
@@ -165,7 +172,19 @@ the cron triggers, GPU use by the local agent and local installs.
   machine key can release it. This matches rules R-11 and R-15 of the
   authority matrix.
 
-#599, #601 and #616 implement the reads. This plan only declares them.
+- Exemption: the dead-letter check (`17 3 * * *`) keeps running while the
+  switch is engaged, by the owner's decision on #598, because messages already
+  in the dead-letter queue keep ageing towards the 14-day retention whatever
+  the switch says. The cron carries `stopsWhenKillSwitchEngaged: false` and a
+  `killSwitchExemption` (task `dlq-monitor`; it allows only
+  `dlq-metrics-read`, `dlq-status-write` and `owner-alert-dlq-near-expiry`;
+  the owner's decision with time and reference), and `killSwitch.exemptCrons`
+  lists it. The checker accepts no other exempt task, requires the exempt
+  cron to be the dead-letter monitoring cron, daily, and not shared with
+  another cron, and requires `exemptCrons` to list exactly the exempt crons.
+
+#599, #601 and #616 implement the reads and the exemption's limits. This plan
+only declares them.
 
 ## Cost review
 
@@ -318,7 +337,7 @@ added to the list, with a test, before the check passes again.
 | `dlq-retention-invalid` | A dead-letter queue's `messageRetentionDays` is not a whole number from 1 to 14. |
 | `dlq-metrics-binding-invalid` | A dead-letter queue has no metrics binding, the binding is not `metrics-only` with `send` and `sendBatch` forbidden, it reuses a queue's producer binding, or the dead-letter queue is also declared as a queue a writer sends to. |
 | `dlq-unmonitored` | No daily status: `monitoring` is missing; its cron is not in the plan or is not daily (read conservatively: a fixed minute and hour, then `* * *`); its D1 database is not in the plan; it does not record the depth, the oldest message's age and `recorded-at`; `expiryWarningDays` is below 1, or the warning plus the 1-day cron interval is not below the retention; or it does not alert the owner alert. |
-| `owner-alert-invalid` | No owner alert; it may send to other recipients or carry payloads; it is not used for the dead-letter warning and the kill switch; or the dead-letter warning may be sent more than once a day. In the example file: a `[[send_email]]` entry without `destination_address`, or with `allowed_destination_addresses` or `allowed_sender_addresses`. |
+| `owner-alert-invalid` | No owner alert; `addressVariables` is not exactly `INTEL_ALERT_FROM` and `INTEL_ALERT_TO`; it may send to other recipients or carry payloads; it is not used for the dead-letter warning and the kill switch; or the dead-letter warning may be sent more than once a day. In the example file: a `[[send_email]]` entry without `destination_address`, or with `allowed_destination_addresses` or `allowed_sender_addresses`. |
 | `secret-value-present` | A field or string looks like a secret value. |
 | `unknown-identity` | A holder, Access include or kill-switch entry is not an identity of the matrix. |
 | `secret-holder-not-permitted` | A human or an untrusted identity holds a secret. |
@@ -327,7 +346,7 @@ added to the list, with a test, before the check passes again.
 | `access-owner-path-missing` | No allow policy lets the owner sign in, so nobody could release the kill switch. |
 | `worker-public-url` | `workers.dev`, preview URLs or routes are on. |
 | `bucket-public` | A bucket is public. |
-| `cron-missing`, `cron-unbounded`, `cron-ignores-kill-switch` | No cron; more than 4, or not a fixed minute at most hourly, or a field out of range (day 1-31, month 1-12, weekday 0-6), or a day that exists in no listed month (`5 3 31 2 *`); a cron that does not stop for the kill switch. |
+| `cron-missing`, `cron-unbounded`, `cron-ignores-kill-switch` | No cron; more than 4, or not a fixed minute at most hourly, or a field out of range (day 1-31, month 1-12, weekday 0-6), or a day that exists in no listed month (`5 3 31 2 *`); a cron that does not stop for the kill switch without a valid exemption (task `dlq-monitor`, allows a non-empty subset of `dlq-metrics-read`, `dlq-status-write`, `owner-alert-dlq-near-expiry`, an owner decision with UTC time and reference, the dead-letter monitoring cron, daily, its own expression), a stopping cron that carries an exemption, or `killSwitch.exemptCrons` not listing exactly the exempt crons. |
 | `budget-ceiling-missing`, `budget-currency-mismatch`, `budget-exceeded` | No ceiling amount; currencies differ; estimates above the ceiling. |
 | `budget-line-mismatch`, `budget-unknowns-unlisted`, `estimate-basis-missing` | Not exactly one line per resource; unknown lines not listed; an estimate that does not cite a price record under `docs/intelligence/prices/`. |
 | `owner-value-without-approval` | A placeholder ceiling that is not 0, or an owner-set ceiling without the owner's recorded spend approval. |
@@ -392,13 +411,14 @@ intents and secrets files there are ignored by Git.
 - The kill switch, Access verification and DLQ handling are declared here and
   implemented by later issues (#599, #601, #616). This plan does not prove they
   work.
-- The daily cron stops while the kill switch is engaged, and the stack starts
-  engaged. While it is engaged no queue consumer runs, so nothing new reaches
-  the dead-letter queue, but the `dlq_status` row is not refreshed and no
-  expiry alert is sent: messages already there keep ageing. The row carries
-  the time it was recorded, so a stale row is visible. If the switch stays
-  engaged for more than 10 days with messages in the dead-letter queue, the
-  owner checks the queue before they expire.
+- The stack starts engaged. While it is engaged no queue consumer runs, so
+  nothing new reaches the dead-letter queue, but the exempt dead-letter check
+  still refreshes the `dlq_status` row and sends the expiry alert, so messages
+  already there are flagged before they expire. The plan declares the
+  exemption's limits; whether the Worker keeps to them (it reads metrics,
+  writes one row and sends one alert, nothing else) is for #601 to implement
+  and test. The row carries the time it was recorded, so a stale row (the
+  check failing) is visible.
 - The metrics-only use of `INTEL_DLQ_METRICS`, the 60-second registry cache,
   the switch read order and the alert content are declared here; #599 and
   #601 implement and test them.

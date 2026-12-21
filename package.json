@@ -10,7 +10,7 @@
     "build:client": "vite build",
     "build:legacy": "tsx script/build.ts",
     "start": "NODE_ENV=production node dist/index.cjs",
-    "check": "tsc && tsc -p tsconfig.worker.json && tsc -p tsconfig.e2e.json && tsc -p tsconfig.deployment.json",
+    "check": "tsc && tsc -p tsconfig.worker.json && tsc -p tsconfig.e2e.json && tsc -p tsconfig.deployment.json && tsc -p tsconfig.intelligence-worker.json",
     "check:worker": "tsc -p tsconfig.worker.json",
     "deploy": "node --import tsx scripts/deployment/operate.ts deploy",
     "test": "npm run test:worker && npm run test:client",
@@ -32,6 +32,7 @@
     "check:deployment": "tsc -p tsconfig.deployment.json",
     "check:intelligence": "tsc -p tsconfig.intelligence.json",
     "test:intelligence": "node --import tsx --test scripts/intelligence/*.test.ts",
+    "test:intelligence-worker": "node --import tsx --test intelligence-worker/test/*.test.ts",
     "smoke:deployment": "node --import tsx scripts/deployment/smoke.ts"
   },
   "dependencies": {

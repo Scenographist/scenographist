@@ -193,7 +193,7 @@
       "description": "The owner alert channel: a Cloudflare send_email binding restricted to one verified destination address. The address is a placeholder here, for good; checkPlan refuses anything else.",
       "type": ["object", "null"],
       "additionalProperties": false,
-      "required": ["id", "kind", "binding", "destinationAddress", "destinationStatus", "recipients", "content", "uses", "dlqAlertMaxPerDay", "owningIssue", "purpose"],
+      "required": ["id", "kind", "binding", "destinationAddress", "destinationStatus", "recipients", "content", "uses", "dlqAlertMaxPerDay", "addressVariables", "owningIssue", "purpose"],
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "kind": { "const": "send-email" },
@@ -204,6 +204,13 @@
         "content": { "enum": ["codes-and-counts", "payloads"] },
         "uses": { "type": "array", "maxItems": 4, "uniqueItems": true, "items": { "enum": ["dlq-near-expiry", "kill-switch-engaged"] } },
         "dlqAlertMaxPerDay": { "type": "integer", "minimum": 0, "maximum": 24 },
+        "addressVariables": {
+          "description": "The Worker variables holding the sender (on a domain with Email Routing) and the recipient (equal to the destination address). Set at provisioning; the addresses never enter the repository.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from", "to"],
+          "properties": { "from": { "const": "INTEL_ALERT_FROM" }, "to": { "const": "INTEL_ALERT_TO" } }
+        },
         "owningIssue": { "$ref": "#/$defs/issue" },
         "purpose": { "$ref": "#/$defs/text" }
       }
@@ -290,7 +297,23 @@
         "properties": {
           "expression": { "type": "string", "minLength": 9, "maxLength": 64 },
           "purpose": { "$ref": "#/$defs/text" },
-          "stopsWhenKillSwitchEngaged": { "type": "boolean" }
+          "stopsWhenKillSwitchEngaged": { "type": "boolean" },
+          "killSwitchExemption": {
+            "description": "Only on a cron that keeps running while the kill switch is engaged. The owner approved one: the read-only dead-letter check.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["task", "allows", "decision"],
+            "properties": {
+              "task": { "const": "dlq-monitor" },
+              "allows": { "type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true, "items": { "enum": ["dlq-metrics-read", "dlq-status-write", "owner-alert-dlq-near-expiry"] } },
+              "decision": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["by", "at", "reference"],
+                "properties": { "by": { "type": "string", "maxLength": 64 }, "at": { "type": "string", "maxLength": 32 }, "reference": { "$ref": "#/$defs/text" } }
+              }
+            }
+          }
         }
       }
     },
@@ -332,6 +355,13 @@
           "maxItems": 8,
           "uniqueItems": true,
           "items": { "enum": ["ingestion-endpoint", "queue-consumer", "cron-triggers", "gpu-consumption", "local-install"] }
+        },
+        "exemptCrons": {
+          "description": "The cron expressions that keep running while the switch is engaged; checkPlan requires them to match the crons that carry killSwitchExemption.",
+          "type": "array",
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 9, "maxLength": 64 }
         },
         "engage": { "type": "array", "maxItems": 8, "uniqueItems": true, "items": { "type": "string", "maxLength": 64 } },
         "release": { "type": "array", "maxItems": 8, "uniqueItems": true, "items": { "type": "string", "maxLength": 64 } },
