@@ -12,6 +12,9 @@ Select a journey stop, then open **Headset review** with Enter, Space or a tap. 
 
 The check asks the browser about support for `immersive-vr`. The browser fixture simulates an unavailable headset, a failed capability check and support for an immersive session. These cases exercise the flat-screen fallback. Live stereo rendering and physical headset checks remain part of the immersive player work.
 
+- The unavailable status keeps the frozen Room B selection in the readiness panel, with keyboard focus on **Continue on screen**. [Desktop, 1440 × 900](evidence/frozen-review-headset/desktop.png)
+- The failed capability check keeps the same take and visit visible and offers the same recovery by touch. [Phone, 390 × 844](evidence/frozen-review-headset/phone.png)
+
 ## Outstanding qualification
 
-The XR entries are isolated adapters. A normal review route still needs to mount the frozen stereo renderer, and AR still needs binding to the real review scene and site placement flow. No headset, AR phone, field survey, physical drift or world-camera registration was exercised. Keep #384 and #385 open for those acceptance checks.
+The immersive VR and AR entry adapters remain isolated from the review route. A normal review route still needs to mount the frozen stereo renderer, and AR still needs binding to the real review scene and site placement flow. Physical headset and phone runs, field survey, physical drift and world-camera registration remain open in #384 and #385.

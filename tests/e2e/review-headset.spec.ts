@@ -24,7 +24,7 @@ test('a frozen review keeps its take and selected visit when the headset check f
     const viewport = phone ? { width: 390, height: 844 } : { width: 1440, height: 900 };
     const reviewer = await browser.newContext({ baseURL, viewport, hasTouch: phone, reducedMotion: 'reduce' });
     try {
-      await reviewer.addInitScript((mode: Probe['mode']) => {
+      await reviewer.addInitScript<Probe['mode']>(mode => {
         const probe: Probe = { mode, checks: [], sessions: 0 };
         Object.assign(window, { headsetProbe: probe });
         Object.defineProperty(navigator, 'xr', { value: {
