@@ -81,7 +81,7 @@ export function RehearsalDock({ scene, take = null, io, storage = typeof session
   };
 
   return (
-    <section aria-label="Rehearsal" className="space-y-2 p-2" data-testid="rehearsal-dock">
+    <section aria-label="Rehearsal score" className="space-y-2 p-2" data-testid="rehearsal-dock">
       {read.status === "legacy" && <p className="text-xs text-muted-foreground">This {take ? "take" : "scene"} has no score yet. Nothing is stored until you save.</p>}
       {split.disabled.length > 0 && (
         <div role="note" aria-label="Cues that cannot play in this take">

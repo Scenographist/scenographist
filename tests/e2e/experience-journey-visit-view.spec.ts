@@ -8,7 +8,7 @@ import type { Scene, SceneObjectInput } from '../../shared/scene';
 
 function camera(id: string, name: string, x: number): SceneObjectInput {
   return {
-    id, name, kind: 'camera', group: 'Cameras', role: '', parentId: null,
+    id, name, kind: 'camera', group: 'cameras', role: '', parentId: null,
     position: { x, y: 1.6, z: 3 }, rotation: { x: 0, y: x * 5, z: 0 },
     size: { width: 0.3, height: 0.3, depth: 0.3 },
     params: { sensorFormat: 'Full frame', sensorWidth: 36, sensorHeight: 24, focalLength: 35, focusDistance: 4, aperture: 2.8, aspect: '16:9' },
@@ -97,7 +97,7 @@ for (const width of [1440, 390]) {
     await rail.getByRole('button', { name: 'Open cue in Rehearsal' }).press('Enter');
     const rehearsal = page.getByRole('region', { name: 'Rehearsal dock contents' });
     await expect(rehearsal).toBeFocused();
-    await expect(rehearsal.getByLabel('Stop', { exact: true })).toHaveValue('stop-a2');
+    await expect(rehearsal.getByRole('combobox', { name: 'Stop', exact: true })).toHaveValue('stop-a2');
     await expect(rehearsal.getByTestId('rehearsal-playhead')).toHaveText('Playhead 00:00:02:00');
     await expect(rehearsal.getByRole('button', { name: 'return-cut · 00:00:02:00' })).toHaveAttribute('aria-pressed', 'true');
     await expect(rehearsal.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
