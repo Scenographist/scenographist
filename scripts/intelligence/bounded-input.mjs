@@ -27,7 +27,6 @@
 // above the default.
 
 import { crc32, gunzipSync, inflateRawSync } from 'node:zlib';
-import { safePath as manifestSafePath } from './manifest.mjs';
 
 export const SCHEMA = 'sceno.intelligence.bounded-input/v1';
 
@@ -395,15 +394,19 @@ export function parseJsonl(input, opts = {}) {
 
 // ---------------------------------------------------------------- paths
 
-/**
- * The path rule of #642: safePath in scripts/intelligence/manifest.mjs decides
- * the segments ("/"-separated plain segments, no "." or "..", no leading "-",
- * no Windows device names). Limits here may only tighten its length and depth.
- */
+// No "." or "..", no leading "-" (a CLI would read it as an option), no
+// Windows reserved device name before the first "." (CON, PRN, AUX, NUL,
+// COM1-9, LPT1-9, any case). Shared by ZIP and manifest readers.
+const SEGMENT = /^(?!\.{1,2}$)(?!-)(?!(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$))[A-Za-z0-9._@+-]{1,128}$/i;
+
+export const safePathSegment = (segment) => SEGMENT.test(segment);
+
+/** Checks a repository-relative path using the shared manifest and ZIP rules. */
 export function safePath(path, opts = {}) {
   const lim = opts.lim ?? limits(opts.limits);
-  if (!manifestSafePath(path) || path.length > lim.path) return false;
-  return path.split('/').length <= lim.segments;
+  if (typeof path !== 'string' || !path || path.length > lim.path) return false;
+  const segments = path.split('/');
+  return segments.length <= lim.segments && segments.every(safePathSegment);
 }
 
 // ---------------------------------------------------------------- executables
