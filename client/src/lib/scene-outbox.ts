@@ -1,0 +1,394 @@
+import type { QueryClient } from "@tanstack/react-query";
+import { applyOps, operationSchema, type Scene, type SceneLog, type SceneOp } from "@shared/scene";
+import { apiRequest } from "./queryClient";
+import { errorStatus, serverReason } from "./request-reason";
+import { boundHistory, historyOps, objectSnapshot, type SceneHistory } from "./scene-history";
+
+/**
+ * Studio edits on their way to the server. An edit shows at once and is sent
+ * in order, one at a time. If the reply is lost it stays on screen, held:
+ *
+ * - The server accepts a batch only at its exact base revision, so sending the
+ *   same batch at the same base again can never apply it twice. If the scene
+ *   has moved on, the operation log says whether that revision was this edit.
+ * - A held edit is sent again only after checking that the browser is signed
+ *   in to the account that made it.
+ * - If somebody else's revision came first, theirs is shown and the edit
+ *   waits as a conflict until the person chooses.
+ *
+ * It lives beside the query cache, not in a component, so leaving Studio for
+ * another page keeps held edits. A reload would lose them: beforeunload warns.
+ */
+export type HoldReason = "offline" | "signin" | "account" | "server";
+export interface RefusedEdit {
+  ops: SceneOp[];
+  /** The server's reason, without the status prefix. */
+  message: string;
+  time: string;
+}
+export interface EditConflict {
+  /** One entry per edit, in the order they were made. */
+  batches: SceneOp[][];
+  /** Why the last "Save my changes" could not be done. */
+  problem?: string;
+}
+export interface OutboxState {
+  history: SceneHistory | null;
+  refused: RefusedEdit | null;
+  conflict: EditConflict | null;
+  /** Edits not confirmed by the server. */
+  count: number;
+  /** Why they are not being saved right now; null while saving normally. */
+  held: HoldReason | null;
+  saving: boolean;
+}
+interface Item {
+  ops: SceneOp[];
+  owner: string | null;
+  /** History before this edit, put back if it is refused. */
+  history: SceneHistory | null;
+}
+type Report = (message: string, failed?: boolean) => void;
+
+const AUTH = ["/api/auth/user"];
+const RETRY_MS = [2000, 4000, 8000, 15000, 30000];
+const canonical = (ops: SceneOp[]) => JSON.stringify(ops.map((op) => operationSchema.parse(op)));
+/** Whether the log's entry for this revision is this very batch. */
+function logged(log: unknown, revision: number, ops: SceneOp[]) {
+  const entry = Array.isArray(log) ? (log as SceneLog[]).find((row) => row.revision === revision) : undefined;
+  try { return !!entry && canonical(entry.ops) === canonical(ops); } catch { return false; }
+}
+
+/** Null for a real refusal; otherwise why the edit has to wait. */
+export function holdReason(error: unknown): HoldReason | null {
+  const status = errorStatus(error);
+  if (status === undefined) return "offline";
+  if (status === 401) return "signin";
+  return status >= 500 || status === 408 || status === 429 ? "server" : null;
+}
+
+export class SceneOutbox {
+  private items: Item[] = [];
+  /** The last scene the server confirmed; set while items wait. */
+  private confirmed: Scene | null = null;
+  private held: HoldReason | null = null;
+  /** Check account and revision before sending, as after any interruption. */
+  private verify = false;
+  private conflict: (EditConflict & { owner: string | null }) | null = null;
+  private refused: RefusedEdit | null = null;
+  private history: SceneHistory | null = null;
+  private running: Promise<void> | null = null;
+  private admitting: Promise<void> = Promise.resolve();
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private attempts = 0;
+  private abandoned = false;
+  private listening = false;
+  private listeners = new Set<() => void>();
+  readonly reporters = new Set<Report>();
+  private state: OutboxState = { history: null, refused: null, conflict: null, count: 0, held: null, saving: false };
+
+  constructor(private client: QueryClient, readonly id: string, private changed: () => void) {}
+
+  subscribe = (listener: () => void) => { this.listeners.add(listener); return () => void this.listeners.delete(listener); };
+  snapshot = () => this.state;
+  private emit() {
+    this.state = { history: this.history, refused: this.refused, conflict: this.conflict, count: this.items.length, held: this.held, saving: this.items.length > 0 && !this.held };
+    this.listen(!!this.held || !!this.conflict);
+    for (const listener of Array.from(this.listeners)) listener();
+    this.changed();
+  }
+  private get key() { return ["/api/scenes", this.id]; }
+  private get shown() { return this.client.getQueryData<Scene>(this.key); }
+  private get account() { return this.client.getQueryData<{ id?: string } | null>(AUTH)?.id ?? null; }
+  private report(message: string, failed = false) { for (const reporter of Array.from(this.reporters)) reporter(message, failed); }
+
+  /** What a snapshot read should put in the cache: unsaved edits stay on screen. */
+  read(incoming: Scene): Scene {
+    const current = this.shown;
+    if (this.items.length && this.confirmed) {
+      if (this.held && incoming.revision > this.confirmed.revision) void this.retry();
+      return current ?? this.withPending(this.confirmed);
+    }
+    return current && current.revision > incoming.revision ? current : incoming;
+  }
+  get busy() { return this.items.length > 0; }
+
+  /** History belongs to one revision; anyone else's newer revision ends it. */
+  prune() {
+    if (this.items.length || !this.history || this.shown?.revision === this.history.revision) return;
+    this.history = null;
+    this.emit();
+  }
+  leave() {
+    if (this.items.length || (!this.history && !this.refused)) return;
+    this.history = null;
+    this.refused = null;
+    this.emit();
+  }
+  dismissRefused = () => { this.refused = null; this.emit(); };
+
+  edit(ops: SceneOp[]) { return this.admit(() => ops, "edit"); }
+  travel(direction: "undo" | "redo") {
+    return this.admit((scene) => {
+      const target = (direction === "undo" ? this.history?.past : this.history?.future)?.at(-1);
+      return target && this.history?.revision === scene.revision ? historyOps(scene.objects, target) : [];
+    }, direction);
+  }
+
+  private async admit(make: (scene: Scene) => SceneOp[], direction: "edit" | "undo" | "redo") {
+    // Strictly in the order asked for: a redo is worked out from the scene its
+    // undo leaves, whether or not that undo has been saved yet.
+    const admitted = this.admitting.then(async () => {
+      if (!this.shown || this.held === "account") return;
+      await this.client.cancelQueries({ queryKey: this.key });
+      const scene = this.shown;
+      if (!scene) return;
+      let ops: SceneOp[] = [];
+      try {
+        ops = make(scene);
+        if (!ops.length) return;
+        const next = applyOps(scene, ops);
+        const unchanged = JSON.stringify(next.objects) === JSON.stringify(scene.objects);
+        // Enter then blur commits one field twice; the edit already waiting has it.
+        if (this.items.length && unchanged && JSON.stringify(next.settings) === JSON.stringify(scene.settings)) return;
+        if (!this.items.length) this.confirmed = scene;
+        this.items.push({ ops, owner: this.account, history: this.history });
+        this.record(scene, ops, direction, unchanged);
+        this.client.setQueryData(this.key, next);
+      } catch (error) {
+        const message = serverReason(error instanceof Error ? error.message : "Edit refused");
+        this.refused = { ops, message, time: new Date().toISOString() };
+        this.report(message, true);
+      }
+      this.emit();
+    });
+    this.admitting = admitted.catch(() => {});
+    await admitted;
+    if (this.items.length && !this.held) await this.drain();
+  }
+  private record(scene: Scene, ops: SceneOp[], direction: "edit" | "undo" | "redo", unchanged: boolean) {
+    if (ops.some((op) => op.type === "set scene setting")) { this.history = null; return; }
+    const valid = this.history?.revision === scene.revision ? this.history : null;
+    const past = [...(valid?.past ?? [])], future = [...(valid?.future ?? [])];
+    if (direction === "undo") { past.pop(); future.push(objectSnapshot(scene.objects)); }
+    else if (direction === "redo") { future.pop(); past.push(objectSnapshot(scene.objects)); }
+    else if (!unchanged) { past.push(objectSnapshot(scene.objects)); future.length = 0; }
+    this.history = boundHistory({ sceneId: this.id, revision: scene.revision, past, future });
+  }
+
+  /** Try held edits again now. */
+  retry = async () => {
+    if (!this.held || !this.items.length) return;
+    await this.drain();
+  };
+  /** Give up on edits that are not saved, and show the server's scene. */
+  discard = async () => {
+    // A try already under way finishes first: it may just have been saved.
+    this.abandoned = true;
+    if (this.running) return this.running;
+    this.drop();
+    await this.client.invalidateQueries({ queryKey: this.key });
+  };
+  private drop() {
+    this.abandoned = false;
+    if (!this.items.length) return;
+    this.history = this.items[0].history;
+    if (this.confirmed) this.show(this.confirmed);
+    this.items = [];
+    this.confirmed = null;
+    this.release();
+  }
+  /** Put the edits that met a newer revision on top of the scene now shown. */
+  resolveConflict = async () => {
+    const conflict = this.conflict, scene = this.shown;
+    if (!conflict || !scene || this.items.length) return;
+    try {
+      const next = conflict.batches.reduce(applyOps, scene);
+      await this.client.cancelQueries({ queryKey: this.key });
+      this.confirmed = scene;
+      this.items = conflict.batches.map((ops) => ({ ops, owner: conflict.owner, history: null }));
+      this.conflict = null;
+      this.history = null;
+      this.verify = true;
+      this.client.setQueryData(this.key, next);
+      this.emit();
+    } catch (error) {
+      this.conflict = { ...conflict, problem: serverReason(error instanceof Error ? error.message : "") };
+      this.emit();
+      return;
+    }
+    await this.drain();
+  };
+  dismissConflict = () => { this.conflict = null; this.emit(); };
+
+  private drain(): Promise<void> {
+    if (this.running) return this.running;
+    const run = (async () => {
+      // Let `running` be set before the first send, which may be immediate.
+      await Promise.resolve();
+      while (this.items.length && !this.abandoned && (await this.step()));
+      this.running = null;
+      if (this.abandoned) this.drop();
+      this.emit();
+      if (!this.items.length) await this.client.invalidateQueries({ queryKey: this.key });
+    })();
+    this.running = run;
+    this.emit();
+    return run;
+  }
+  /** Handle the oldest edit. False when it has to wait. */
+  private async step(): Promise<boolean> {
+    const item = this.items[0], checking = this.verify;
+    if (checking) {
+      const blocked = await this.checkAccount(item);
+      if (blocked) return this.hold(blocked);
+      const outcome = await this.reconcile(item);
+      if (outcome !== "send") return outcome === "settled";
+    }
+    try {
+      const response = await apiRequest("POST", `/api/scenes/${this.id}/ops`, { baseRevision: this.confirmed!.revision, ops: item.ops });
+      this.accept(await response.json() as Scene);
+      return true;
+    } catch (error) {
+      const reason = holdReason(error);
+      const message = serverReason(error instanceof Error ? error.message : "Edit refused");
+      if (reason) {
+        if (!checking) this.report(message, true);
+        this.hold(reason);
+        // The server may have saved it before the reply was lost: look at once.
+        return reason !== "signin" && !checking && (await this.reconcile(item)) === "settled";
+      }
+      // The revision moved between the check and the send: that may be this
+      // very edit, sent earlier and slow to arrive.
+      if (checking && errorStatus(error) === 409) {
+        const outcome = await this.reconcile(item);
+        if (outcome !== "send") return outcome === "settled";
+      }
+      this.refuse(message);
+      return true;
+    }
+  }
+  private async checkAccount(item: Item): Promise<HoldReason | null> {
+    try {
+      const user = await (await apiRequest("GET", AUTH[0])).json() as { id?: string };
+      // The status bar's own account check may still hold the expiry.
+      if (this.client.getQueryState(AUTH)?.error) void this.client.invalidateQueries({ queryKey: AUTH });
+      return item.owner && user.id === item.owner ? null : "account";
+    } catch (error) {
+      return holdReason(error) ?? "server";
+    }
+  }
+  /** Compare the server's revision with the one this edit was made on. */
+  private async reconcile(item: Item): Promise<"send" | "settled" | "wait"> {
+    const base = this.confirmed!.revision;
+    try {
+      const latest = await (await apiRequest("GET", `/api/scenes/${this.id}`)).json() as Scene;
+      if (latest.revision <= base) return "send";
+      const log: unknown = await (await apiRequest("GET", `/api/scenes/${this.id}/ops?since=${base}`)).json();
+      const ours = logged(log, base + 1, item.ops);
+      if (ours && (latest.revision === base + 1 || this.items.length === 1)) this.accept(latest);
+      else {
+        if (ours) this.items.shift();
+        this.meet(latest);
+      }
+      return "settled";
+    } catch (error) {
+      const reason = holdReason(error);
+      if (reason) { this.hold(reason); return "wait"; }
+      this.refuse(serverReason(error instanceof Error ? error.message : ""));
+      return "settled";
+    }
+  }
+
+  private withPending(scene: Scene) { return this.items.reduce((next, item) => applyOps(next, item.ops), scene); }
+  /** Never replace a newer scene that arrived meanwhile. */
+  private show(scene: Scene) {
+    const current = this.shown;
+    this.client.setQueryData(this.key, current && current.revision > scene.revision ? current : scene);
+  }
+  private accept(scene: Scene) {
+    const item = this.items.shift()!;
+    this.confirmed = this.items.length ? scene : null;
+    try { this.show(this.withPending(scene)); } catch { this.show(scene); }
+    if (this.history) this.history = { ...this.history, revision: scene.revision };
+    for (const waiting of this.items) if (waiting.history) waiting.history = { ...waiting.history, revision: scene.revision };
+    this.refused = null;
+    this.release(this.items.length > 0 && this.verify);
+    this.report(item.ops.map((op) => op.type).join(", "));
+  }
+  /** Later edits were made on top of the refused one, so they go with it. */
+  private refuse(message: string) {
+    const ops = this.items.flatMap((item) => item.ops), history = this.items[0].history, scene = this.confirmed!;
+    this.items = [];
+    this.confirmed = null;
+    this.history = history;
+    this.show(scene);
+    this.refused = { ops, message, time: new Date().toISOString() };
+    this.release();
+    this.report(message, true);
+  }
+  private meet(latest: Scene) {
+    this.conflict = { batches: [...(this.conflict?.batches ?? []), ...this.items.map((item) => item.ops)], owner: this.items[0].owner };
+    this.items = [];
+    this.confirmed = null;
+    this.history = null;
+    this.show(latest);
+    this.release();
+    this.report("Not saved: the scene changed while the edit was waiting", true);
+  }
+  private release(verify = false) {
+    this.held = null;
+    this.verify = verify;
+    this.attempts = 0;
+    clearTimeout(this.timer);
+    this.emit();
+  }
+  private hold(reason: HoldReason): false {
+    this.held = reason;
+    this.verify = true;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.retry(), RETRY_MS[Math.min(this.attempts++, RETRY_MS.length - 1)]);
+    // The status bar asks the person to sign in once its own check says so.
+    if (reason === "signin" && !this.client.getQueryState(AUTH)?.error) void this.client.invalidateQueries({ queryKey: AUTH });
+    this.emit();
+    return false;
+  }
+
+  private onReturn = () => { if (document.visibilityState !== "hidden") { this.attempts = 0; void this.retry(); } };
+  private onUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+  private listen(on: boolean) {
+    if (on === this.listening) return;
+    this.listening = on;
+    const change = on ? "addEventListener" : "removeEventListener";
+    window[change]("online", this.onReturn);
+    window[change]("focus", this.onReturn);
+    document[change]("visibilitychange", this.onReturn);
+    window[change]("beforeunload", this.onUnload as EventListener);
+  }
+}
+
+class Outboxes {
+  private scenes = new Map<string, SceneOutbox>();
+  private listeners = new Set<() => void>();
+  private waiting: SceneOutbox | null = null;
+  constructor(private client: QueryClient) {}
+  for(id: string) {
+    let box = this.scenes.get(id);
+    if (!box) this.scenes.set(id, box = new SceneOutbox(this.client, id, this.changed));
+    return box;
+  }
+  private changed = () => {
+    this.waiting = Array.from(this.scenes.values()).find((box) => box.snapshot().held) ?? null;
+    for (const listener of Array.from(this.listeners)) listener();
+  };
+  subscribe = (listener: () => void) => { this.listeners.add(listener); return () => void this.listeners.delete(listener); };
+  /** The first scene with held edits, for the status bar on every page. */
+  held = () => this.waiting;
+  heldState = () => this.waiting?.snapshot() ?? null;
+}
+const outboxes = new WeakMap<QueryClient, Outboxes>();
+export function sceneOutboxes(client: QueryClient) {
+  let boxes = outboxes.get(client);
+  if (!boxes) outboxes.set(client, boxes = new Outboxes(client));
+  return boxes;
+}

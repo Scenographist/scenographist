@@ -1,6 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, CircleCheck, Clock, WifiOff } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
+import { sceneOutboxes } from "@/lib/scene-outbox";
 
 /** Browser-local clock; since #149 it is shown in More › Account. */
 export function AppClock() {
@@ -34,6 +36,8 @@ const statusButton =
 export function WorkspaceStatus() {
   const { online, recovered } = useConnection();
   const { expired, stale, checking, recheck } = useAuth();
+  const boxes = sceneOutboxes(useQueryClient());
+  const unsaved = useSyncExternalStore(boxes.subscribe, boxes.heldState);
   // Coming back online is when a session that ended meanwhile shows up.
   useEffect(() => {
     if (recovered) recheck();
@@ -41,7 +45,38 @@ export function WorkspaceStatus() {
   let mark = <CircleCheck className="h-3 w-3 shrink-0" aria-hidden />;
   let text = recovered ? "Signed in · back online" : "Signed in";
   let action: ReactNode = null;
-  if (!online) {
+  if (unsaved?.held) {
+    // Edits the server has not confirmed: still on screen, and said in words.
+    const changes = unsaved.count === 1 ? "1 change" : `${unsaved.count} changes`;
+    const them = unsaved.count === 1 ? "it" : "them";
+    const box = boxes.held();
+    const again = () => { recheck(); void box?.retry(); };
+    const held = online ? unsaved.held : "offline";
+    mark = held === "offline" ? <WifiOff className="h-3 w-3 shrink-0" aria-hidden /> : <CircleAlert className="h-3 w-3 shrink-0" aria-hidden />;
+    text = {
+      offline: `${online ? "No reply from the server" : "Offline"} · ${changes} not saved yet; kept here and sent when you reconnect`,
+      signin: `Session expired · ${changes} not saved yet; sign in again to save ${them}`,
+      account: `Signed in to another account · ${changes} not saved; sign back in to the account that made ${them}`,
+      server: `The server could not save ${changes} yet · kept here; trying again`,
+    }[held];
+    action = (
+      <>
+        {(held === "signin" || held === "account") && (
+          <a href="/login" target="_blank" rel="noopener" className={statusButton} data-testid="link-session-sign-in">
+            Sign in in a new tab
+          </a>
+        )}
+        {online && (
+          <button type="button" className={statusButton} onClick={again} disabled={checking} data-testid="button-session-check">
+            {checking ? "Checking…" : held === "offline" || held === "server" ? "Try now" : "Check again"}
+          </button>
+        )}
+        {(held === "server" || held === "account") && (
+          <button type="button" className={statusButton} onClick={() => void box?.discard()}>Discard {changes}</button>
+        )}
+      </>
+    );
+  } else if (!online) {
     mark = <WifiOff className="h-3 w-3 shrink-0" aria-hidden />;
     text = "Offline · this page stays open; reconnect to save";
   } else if (expired) {

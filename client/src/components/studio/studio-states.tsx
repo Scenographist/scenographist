@@ -7,9 +7,15 @@ import { useEffect, useRef } from "react";
 import { Link } from "wouter";
 import type { Scene, SceneOp } from "@shared/scene";
 import { dressableObjects, objectsToDress } from "@shared/dress";
-import type { RefusedEdit } from "@/hooks/use-scene";
+import { serverReason, type RefusedEdit } from "@/hooks/use-scene";
+import { errorStatus } from "@/lib/request-reason";
+import type { EditConflict } from "@/lib/scene-outbox";
 import { Button } from "@/components/ui/button";
 import { formatLength } from "@/lib/units";
+
+/** The open scene is gone or no longer this account's. Any other failed
+ * refresh leaves the loaded scene, and edits not saved yet, on screen. */
+export const sceneGone = (error: Error | null) => [403, 404].includes(errorStatus(error) ?? 0);
 
 export function SceneLoadFailed({
   error,
@@ -36,7 +42,10 @@ export function SceneLoadFailed({
         </p>
       ) : (
         <>
-          <p>{error.message}</p>
+          <p>{serverReason(error.message)}</p>
+          {errorStatus(error) === 401 && (
+            <a href="/login" target="_blank" rel="noopener" className="underline">Sign in in a new tab</a>
+          )}
           <p className="text-muted-foreground">
             Nothing was changed. Retrying usually works.
           </p>
@@ -129,6 +138,28 @@ export function RefusedEditBanner({
         <Button size="sm" variant="ghost" onClick={onDismiss}>
           Dismiss
         </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Edits that waited while the scene moved on: both versions stay until the person chooses. */
+export function EditConflictBanner({ scene, conflict, busy, onSave, onKeep }: {
+  scene: Scene; conflict: EditConflict | null; busy: boolean; onSave: () => void; onKeep: () => void;
+}) {
+  if (!conflict) return null;
+  const ops = conflict.batches.flat();
+  return (
+    <div role="alert" data-testid="edit-conflict"
+      className="fixed inset-x-3 top-28 z-40 max-h-[60dvh] space-y-1 overflow-y-auto rounded-[4px] border border-destructive/60 bg-background p-3 font-mono text-xs shadow-lg sm:left-auto sm:right-6 sm:w-[28rem]">
+      <p className="text-destructive">Not saved · the scene changed while your edit was waiting</p>
+      <p>The newer version (revision {scene.revision}) is shown. Your {ops.length === 1 ? "change" : "changes"}:</p>
+      <ul className="text-muted-foreground">{ops.slice(0, 8).map((op, i) => <li key={i}>{describeOp(scene, op)}</li>)}
+        {ops.length > 8 && <li>and {ops.length - 8} more</li>}</ul>
+      {conflict.problem && <p>Could not be put on the newer version: {conflict.problem}</p>}
+      <div className="flex flex-wrap gap-2 pt-1">
+        <Button size="sm" className="min-h-11 md:min-h-8" disabled={busy} onClick={onSave}>{ops.length === 1 ? "Save my change" : "Save my changes"}</Button>
+        <Button size="sm" className="min-h-11 md:min-h-8" variant="outline" onClick={onKeep}>Keep the newer version</Button>
       </div>
     </div>
   );

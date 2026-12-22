@@ -43,7 +43,8 @@ it("explains a failed scene load with Retry, All scenes and New empty scene", ()
   render(<SceneLoadFailed error={new Error("502: Storage unavailable")} onRetry={onRetry} onNewScene={onNewScene} />);
   const heading = screen.getByRole("heading", { name: "Scene could not be opened" });
   expect(document.activeElement).toBe(heading);
-  expect(screen.getByText("502: Storage unavailable")).toBeTruthy();
+  expect(screen.getByText("Storage unavailable")).toBeTruthy();
+  expect(screen.queryByText(/502/)).toBeNull();
   expect(screen.getByText("Nothing was changed. Retrying usually works.")).toBeTruthy();
   expect(screen.getByRole("link", { name: "All scenes" }).getAttribute("href")).toBe("/studio");
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));

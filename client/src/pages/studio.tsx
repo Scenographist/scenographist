@@ -64,7 +64,9 @@ import {
 import { apiRequest } from "@/lib/queryClient";
 import {
   DressEmptyNote,
+  EditConflictBanner,
   RefusedEditBanner,
+  sceneGone,
   SceneLoadFailed,
 } from "@/components/studio/studio-states";
 import { rejectedPrimitive } from "@/components/studio/blockout";
@@ -537,7 +539,7 @@ export default function Studio() {
         Loading scene…
       </div>
     );
-  if (query.error || !scene)
+  if (!scene || sceneGone(query.error))
     return (
       <SceneLoadFailed
         error={query.error}
@@ -858,12 +860,12 @@ export default function Studio() {
           </Button>
         ))}
         <SceneHistoryControls history={query} />
-        {id && query.connection !== "live" && (
+        {id && (query.unsaved || query.connection !== "live") && (
           <span role="status" className="ml-auto text-xs text-muted-foreground">
-            {query.connection === "connecting" ? "Connecting…" : "Reconnecting · checking for saved changes…"}
+            {query.unsaved ? "Not saved yet" : query.connection === "connecting" ? "Connecting…" : "Reconnecting · checking for saved changes…"}
           </span>
         )}
-        {query.pending && (
+        {query.pending && !query.unsaved && (
           <span role="status" className="ml-auto text-xs">
             Saving…
           </span>
@@ -1032,6 +1034,8 @@ export default function Studio() {
         )}
       </div>
       </>}</>}
+      <EditConflictBanner scene={scene} conflict={query.conflict} busy={query.pending || !!query.unsaved}
+        onSave={() => void query.resolveConflict()} onKeep={query.dismissConflict} />
       <PendingWalk sceneId={scene.id} requested={walkRequested} onDone={walkDone} />
       <TakesPanel
         scene={scene}
