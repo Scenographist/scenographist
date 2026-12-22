@@ -172,7 +172,7 @@ export function settle(catalog: Catalog, auth: Authorization, attempts: Attempt[
       // Historical authorizations did not record a unit scope. Keep their
       // historical pricing rules, while requiring some actual usage evidence.
       const prefix = `${attempt.model} `;
-      for (const pair of scope ?? []) {
+      for (const pair of Array.from(scope ?? [])) {
         if (!pair.startsWith(prefix)) continue;
         const unit = pair.slice(prefix.length);
         if (seenUnits.has(unit)) continue;
