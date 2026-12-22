@@ -127,7 +127,9 @@ jobs:
       - run: node --import tsx --test scripts/security-smoke.test.mjs
       # #415 offline cloud pilot: fixture-only (fake provider, fake clock), no GPU or network.
       - run: node --import tsx --test native/cloud/*.test.ts
-      # SCENO-INT-14 (#594): GPU device and visual receipt; fixtures only, no GPU. Uses the ffmpeg decode in native/render/compare.ts when present.
+      # #391/#392: CPU image and recovery parity. No device setup or external decoder.
+      - run: node --import tsx --test native/render/backend-compare.test.ts native/render/image-fixtures.test.ts native/render/kernel-corpus.test.ts
+      # SCENO-INT-14 (#594): GPU device and visual receipt; fixtures only, no GPU.
       - run: node --import tsx --test scripts/intelligence/domain/gpu/*.test.ts
       # SCENO-INT-12 (#592): audio timing and gain receipt against an independent reference; offline, software only.
       - run: node --import tsx --test scripts/intelligence/domain/audio/*.test.ts

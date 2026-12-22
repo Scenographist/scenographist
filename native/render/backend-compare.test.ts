@@ -6,14 +6,14 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { cp, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { appendFile, cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { backendInput, KERNELS, materialBindings, outputBackendRecord, profileFor, projectWithMatrix, selectBackend, viewProjection, type DeviceProbe } from './backend';
 import { displayByte } from './color';
-import { compareStills, decodeIndependent, DEFAULT_TOLERANCES, readSwatches, swatchChart, withReview } from './compare';
+import { compareStills, decodeComparisonPng, DEFAULT_TOLERANCES, readSwatches, swatchChart, withReview } from './compare';
 import { encodePng } from './png';
 import { PROFILES } from './profiles';
 import { projectPoint, RENDER_DEFAULTS } from './raster';
@@ -24,11 +24,9 @@ import { renderStill, type StillResult } from './still';
 import { readTake } from './take-manifest';
 import { fixtureTake, PATCHES } from './testing/fixture';
 import { h2Plan } from './testing/shot-plan';
-import { toolVersion } from './review';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
-const needsFfmpeg = { skip: toolVersion('ffmpeg') && toolVersion('ffprobe') ? false : 'ffmpeg/ffprobe not installed: independent decode not run' } as const;
 const PIN = JSON.parse(await readFile(path.join(here, 'fixtures', 'reference-still.json'), 'utf8'));
 const takeA = fixtureTake();
 const still = (profile: 'preview' | 'final', engine = 'pinned-reference', take = takeA) => renderStill(take.bundle, { takeDigest: take.digest, cameraId: 'cam-1', profile, seed: 7 }, engine);
@@ -38,7 +36,7 @@ const absent: DeviceProbe = async () => ({ state: 'unavailable', reason: 'no /de
 
 /** A perturbed copy of a still: content shifted right by `dx` (the left column is repeated, so nothing new enters at the frame border) and/or foreground tinted by `tint` levels. */
 function perturb(r: StillResult, o: { dx?: number; tint?: number }): { png: Uint8Array; meta: StillResult['metadata'] } {
-  const { width: W, height: H } = r.metadata, src = decodeIndependent(r.png).rgb, out = new Uint8Array(src.length);
+  const { width: W, height: H } = r.metadata, src = decodeComparisonPng(r.png).rgb, out = new Uint8Array(src.length);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const sx = Math.max(0, x - (o.dx ?? 0)), i = (y * W + x) * 3;
     const j = (y * W + sx) * 3, fg = Math.max(...[0, 1, 2].map(c => Math.abs(src[j + c] - BG[c]))) > 3;
@@ -116,29 +114,36 @@ describe('#391 GPU recipe adapter seam (tasks 51–60)', () => {
   });
 });
 
-describe('#391 image comparison (tasks 61–70)', needsFfmpeg, () => {
+describe('#391 image comparison (tasks 61–70)', () => {
   let preview: StillResult, final: StillResult;
   before(() => { preview = still('preview'); final = still('final'); });
   const compare = (ref: StillResult, png: Uint8Array, meta: StillResult['metadata'], expected = takeA.digest) =>
     compareStills({ reference: ref.png, referenceMeta: ref.metadata, candidate: png, candidateMeta: meta, expectedTakeDigest: expected, background: BG });
 
-  it('61: the reference stills and take digest are pinned and reproduce byte for byte', () => {
+  it('61: pins the source and decoded RGB everywhere and compressed bytes on recorded runtimes', () => {
     assert.equal(takeA.digest, PIN.takeDigest);
-    assert.equal(sha(preview.png), PIN.preview.sha256);
-    assert.equal(sha(final.png), PIN.final.sha256);
+    const recorded = (runtime: Record<string, string>) => Object.entries(runtime).every(([key, value]) =>
+      ({ node: process.versions.node, platform: process.platform, arch: process.arch, zlib: process.versions.zlib } as Record<string, string>)[key] === value);
+    for (const [profile, image] of [['preview', preview], ['final', final]] as const) {
+      const pin = PIN[profile];
+      assert.equal(sha(decodeComparisonPng(image.png).rgb), pin.rgbSha256);
+      assert.equal(sha(still(profile).png), sha(image.png), 'A repeated render on this runtime keeps identical bytes');
+      if (recorded(PIN.historicalRuntime)) assert.deepEqual([sha(image.png), image.png.length], [pin.sha256, pin.bytes]);
+      if (recorded(PIN.darwinRuntime)) assert.deepEqual([sha(image.png), image.png.length], [pin.observedDarwin.sha256, pin.observedDarwin.bytes]);
+    }
     assert.deepEqual(preview.metadata.camera, PIN.preview.camera);
   });
-  it('62: preview and final dimensions by independent decode (ffprobe/ffmpeg, not png.ts)', () => {
-    const p = decodeIndependent(preview.png), f = decodeIndependent(final.png);
+  it('62: preview and final dimensions by the RGB8 comparison reader', () => {
+    const p = decodeComparisonPng(preview.png), f = decodeComparisonPng(final.png);
     assert.deepEqual([p.width, p.height, f.width, f.height], [PIN.preview.width, PIN.preview.height, PIN.final.width, PIN.final.height]);
-    assert.match(p.decoder, /^ffmpeg version /);
+    assert.equal(p.decoder, 'scenographist.rgb8-png/1');
   });
-  it('63: synthetic swatches survive encode and independent decode numerically', () => {
+  it('63: synthetic swatches survive encode and decode numerically', () => {
     const colors = PATCHES.map(p => p.srgb), chart = swatchChart(colors, 24);
-    const read = readSwatches(decodeIndependent(encodePng(chart.rgb, chart.width, chart.height)), colors.length, 24);
+    const read = readSwatches(decodeComparisonPng(encodePng(chart.rgb, chart.width, chart.height)), colors.length, 24);
     read.forEach((c, k) => assert.deepEqual(c, colors[k], PATCHES[k].name));
     const tinted = swatchChart(colors.map(([r, g, b]) => [Math.min(255, r + 3), g, b] as [number, number, number]), 24);
-    const off = readSwatches(decodeIndependent(encodePng(tinted.rgb, tinted.width, tinted.height)), colors.length, 24);
+    const off = readSwatches(decodeComparisonPng(encodePng(tinted.rgb, tinted.width, tinted.height)), colors.length, 24);
     assert.ok(off.some((c, k) => c[0] !== colors[k][0]));
   });
   it('64–67: an identical candidate is accepted on silhouette, edge band and interior material, with metric, tolerance and sample set recorded', () => {
@@ -224,10 +229,26 @@ describe('#392 frame recovery gaps (tasks 71–80)', () => {
     const again = await renderSequence(d, take, other, 'engine-b');
     assert.equal(again.kept.length, 24);
   });
+  it('repairs only the frame with corrupted metadata, even after a torn journal append', async () => {
+    const d = await fresh(), victim = first.frames.find(frame => frame.index === 12)!;
+    await appendFile(path.join(d, 'journal.jsonl'), '{"index":');
+    await writeFile(path.join(d, 'frames', victim.file.replace(/\.exr$/, '.json')), '{bad');
+    const run = await renderSequence(d, take, plan, ENGINE);
+    assert.deepEqual([run.repaired, run.rendered, run.kept.length], [[12], [], 23]);
+    const manifest = sequenceManifest(plan, run.frames);
+    assert.deepEqual(manifest.sequence.map(frame => frame.sha256), first.frames.map(frame => frame.output.sha256));
+    assert.equal((await renderSequence(d, take, plan, ENGINE)).kept.length, 24);
+  });
+
   it('78: sequence release waits for every frame: an interrupted run cannot produce a manifest', async () => {
     const d = await mkdtemp(path.join(os.tmpdir(), 'shot-rec-'));
-    const run = await renderSequence(d, take, plan, ENGINE, { interrupt: i => (i === 20 ? 'truncate' : undefined) });
-    assert.deepEqual(run.interrupted, [20]);
+    const run = await renderSequence(d, take, plan, ENGINE, { interrupt: i => (i === 12 ? 'truncate' : undefined) });
+    assert.deepEqual(run.interrupted, [12]);
+    const recovered = await renderSequence(d, take, plan, ENGINE);
+    assert.deepEqual([recovered.repaired, recovered.rendered], [[12], []]);
+    const accepted = new Map(run.frames.map(frame => [frame.index, frame.output.sha256]));
+    for (const frame of recovered.frames) if (frame.index !== 12) assert.equal(frame.output.sha256, accepted.get(frame.index));
+    assert.equal(sequenceManifest(plan, recovered.frames).durationSeconds, '24/24');
     assert.throws(() => sequenceManifest(plan, run.frames), /needs frames 0–23 exactly once/);
   });
 });
