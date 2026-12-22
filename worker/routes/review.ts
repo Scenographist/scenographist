@@ -31,6 +31,9 @@
  * Nothing here creates a generation job or calls a model.
  */
 import { carryStop, reviewStops, type TakeRef } from "../../shared/review-stops";
+import type { ReviewCueAnchor } from "../../shared/playback/review-pin";
+import { scoreOf } from "../../shared/playback/score";
+import { isTick } from "../../shared/playback/ticks";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv, Env, ReviewContext } from "../env";
@@ -100,10 +103,15 @@ const commentSchema = z
     anchor: vector.optional(),
     /** #138: a stable journey stop id from the take's experience plan. */
     stopId: z.string().min(1).max(100).optional(),
+    playback: z.object({ cueId: z.string().min(1).max(200), tick: z.number().refine(isTick) }).strict().optional(),
   })
   .strict()
-  .refine((v) => v.parentId || (v.objectId && v.anchor) || v.stopId, {
-    message: "A new comment needs objectId and anchor, or stopId; a reply needs parentId",
+  .refine((v) => v.parentId || (v.objectId && v.anchor) || v.stopId || v.playback, {
+    message: "A new comment needs objectId and anchor, stopId or playback. A reply needs parentId",
+  })
+  .refine((v) => !v.playback || (!v.parentId && !v.stopId && !v.objectId && !v.anchor), {
+    message: "A playback comment has its own anchor",
+    path: ["playback"],
   })
   .refine((v) => !v.objectId === !v.anchor, { message: "objectId and anchor go together" });
 const decisionSchema = z
@@ -146,6 +154,11 @@ export interface CommentRow {
   stop_id?: string | null;
   /** #138: the submission's Idempotency-Key; null when the page sent none. */
   operation_id?: string | null;
+  cue_id?: string | null;
+  cue_tick?: number | null;
+  cue_scene_revision?: number | null;
+  cue_rate_num?: number | null;
+  cue_rate_den?: number | null;
   author_name: string;
   body: string;
   resolved_at: string | null;
@@ -190,6 +203,18 @@ export function objectChanged(a: SceneObject | undefined, b: SceneObject | undef
 const takeRef = (t: { id: string; number: number; scene_revision: number } | null): TakeRef | null =>
   t ? { id: t.id, number: t.number, revision: t.scene_revision } : null;
 
+function cueAnchor(row: CommentRow): ReviewCueAnchor | null {
+  if (!row.take_id || !row.cue_id || row.cue_tick == null || row.cue_scene_revision == null ||
+      row.cue_rate_num == null || row.cue_rate_den == null) return null;
+  return {
+    takeId: row.take_id,
+    sceneRevision: row.cue_scene_revision,
+    cueId: row.cue_id,
+    tick: row.cue_tick,
+    frameRate: { num: row.cue_rate_num, den: row.cue_rate_den },
+  };
+}
+
 export function threadsFor(
   rows: CommentRow[],
   snapshot: Scene | null,
@@ -209,6 +234,7 @@ export function threadsFor(
     /** #138: the take the comment was made on. */
     takeId: r.take_id ?? null,
     stop: r.stop_id ? carryStop(r.stop_id, snapshot, latest, takes) : null,
+    playback: cueAnchor(r),
     authorName: r.author_name,
     body: r.body,
     resolvedAt: r.resolved_at,
@@ -691,7 +717,10 @@ function sameSubmission(row: CommentRow, body: CommentBody) {
     (row.anchor_x ?? null) === (reply ? null : (body.anchor?.x ?? null)) &&
     (row.anchor_y ?? null) === (reply ? null : (body.anchor?.y ?? null)) &&
     (row.anchor_z ?? null) === (reply ? null : (body.anchor?.z ?? null)) &&
-    (row.stop_id ?? null) === (reply ? null : (body.stopId ?? null))
+    (row.cue_id ?? null) === (body.playback?.cueId ?? null) &&
+    (row.cue_tick ?? null) === (body.playback?.tick ?? null) &&
+    // A playback comment's stop is derived from its cue on the frozen take.
+    (body.playback !== undefined || (row.stop_id ?? null) === (reply ? null : (body.stopId ?? null)))
   );
 }
 async function replay(c: Context<AppEnv>, ctx: ReviewContext, link: ReviewLinkRow, row: CommentRow, body: CommentBody) {
@@ -721,7 +750,20 @@ review.post("/api/review/:token/comments", async (c) => {
     const stored = await byOperation(c.env, link.id, key);
     if (stored) return replay(c, ctx, link, stored, body);
   }
-  const snapshot = (await linkTake(c.env, link)).scene;
+  const take = await linkTake(c.env, link);
+  const snapshot = take.scene;
+  let stopId = body.parentId ? null : body.stopId ?? null;
+  let playback: ReviewCueAnchor | null = null;
+  if (body.playback) {
+    const { cueId, tick } = body.playback;
+    const stored = scoreOf(snapshot);
+    if (stored.status !== "ok") throw badRequest("playback: no supported score in this take");
+    const cue = stored.score.cues.find((entry) => entry.id === cueId);
+    if (!cue) throw badRequest("playback: no such cue in this take");
+    if (tick > stored.score.durationTicks) throw badRequest("playback: tick is outside this take's score");
+    if (cue.stopId && reviewStops(snapshot).some((stop) => stop.id === cue.stopId)) stopId = cue.stopId;
+    playback = { takeId: take.id, sceneRevision: take.scene_revision, cueId, tick, frameRate: stored.score.frameRate };
+  }
   let pin: number | null = null;
   if (body.parentId) {
     const parent = await c.env.DB.prepare(
@@ -743,17 +785,14 @@ review.post("/api/review/:token/comments", async (c) => {
     pin = (max?.n ?? 0) + 1;
   }
   const commentId = newId("cmt");
-  // Without a key the insert is unchanged. With one, a concurrent repeat that
-  // lost the race inserts nothing and answers as a replay of the winner.
+  // With a key, a concurrent repeat that lost the insert race replays the winner.
+  const onDuplicate = key ? "ON CONFLICT (link_id, operation_id) WHERE operation_id IS NOT NULL DO NOTHING" : "";
   const inserted = await c.env.DB.prepare(
-    key
-      ? `INSERT INTO review_comments (id, link_id, user_id, scene_id, take_id, object_id, anchor_x, anchor_y, anchor_z,
-           pin_number, parent_id, stop_id, author_name, body, created_at, operation_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (link_id, operation_id) WHERE operation_id IS NOT NULL DO NOTHING`
-      : `INSERT INTO review_comments (id, link_id, user_id, scene_id, take_id, object_id, anchor_x, anchor_y, anchor_z,
-           pin_number, parent_id, stop_id, author_name, body, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO review_comments (id, link_id, user_id, scene_id, take_id, object_id, anchor_x, anchor_y, anchor_z,
+       pin_number, parent_id, stop_id, author_name, body, created_at, operation_id,
+       cue_id, cue_tick, cue_scene_revision, cue_rate_num, cue_rate_den)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ${onDuplicate}`,
   )
     .bind(
       commentId,
@@ -767,11 +806,16 @@ review.post("/api/review/:token/comments", async (c) => {
       body.parentId ? null : (body.anchor?.z ?? null),
       pin,
       body.parentId ?? null,
-      body.parentId ? null : (body.stopId ?? null),
+      stopId,
       body.authorName,
       body.body,
       new Date().toISOString(),
-      ...(key ? [key] : []),
+      key,
+      playback?.cueId ?? null,
+      playback?.tick ?? null,
+      playback?.sceneRevision ?? null,
+      playback?.frameRate.num ?? null,
+      playback?.frameRate.den ?? null,
     )
     .run();
   if (key && !inserted.meta.changes) {

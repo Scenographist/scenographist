@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Scene } from "@shared/scene";
 import { reviewStops, type ReviewStopCarry } from "@shared/review-stops";
+import { scoreOf } from "@shared/playback/score";
+import type { ReviewCueAnchor } from "@shared/playback/review-pin";
 import { ComparisonControls, useReviewComparison, type ReviewData } from "@/components/review/comparison";
+import { CueComment, CueCommentPosition } from "@/components/review/cue-comment";
 import { JourneyWalkthrough, journeyOverview, journeyOverlay } from "@/components/review/journey";
 import { StopComment, StopLabel } from "@/components/review/stop-comment";
 import { Button } from "@/components/ui/button";
@@ -34,6 +37,7 @@ interface Thread {
   anchor: Vec3 | null;
   /** #138: the journey stop the thread is about, carried to the latest take. */
   stop?: ReviewStopCarry | null;
+  playback?: ReviewCueAnchor | null;
   authorName: string;
   body: string;
   resolvedAt: string | null;
@@ -53,6 +57,11 @@ interface Peer {
   camera: CameraPose | null;
 }
 type Failure = { status: number; message: string; passwordRequired?: boolean };
+
+function frozenScore(scene: Scene) {
+  const stored = scoreOf(scene);
+  return stored.status === "ok" ? stored.score : null;
+}
 
 const grantKey = (token: string) => `review-grant:${token}`;
 
@@ -195,6 +204,8 @@ function ReviewView({
   }, [mobile]);
   const comparison = useReviewComparison(data, token);
   const displayed = comparison.value?.data ?? data;
+  const sourceScore = useMemo(() => frozenScore(data.scene), [data.scene]);
+  const comparedScore = useMemo(() => comparison.value ? frozenScore(displayed.scene) : null, [comparison.value, displayed.scene]);
   const [journeyId, setJourneyId] = useState<string | null>(() => reviewStops(data.scene)[0]?.id ?? null);
   const [focusVersion, setFocusVersion] = useState(0);
   // #138: the last stop chosen that exists in the source take. A comparison can
@@ -480,7 +491,7 @@ function ReviewView({
   const panelTitle = `Comments · ${openCount} open`;
   const threadList = (
     <div className="space-y-3 p-3">
-      {comparison.value && <p className="text-xs font-mono">Source-take comments · return to source to write or decide. Comparing by stable stop ID, not its number.</p>}
+      {comparison.value && <p className="text-xs font-mono">Source-take comments · return to source to write or decide. Stops match by their saved IDs.</p>}
       <fieldset disabled={!!comparison.value} className="min-w-0 space-y-3 border-0 p-0">
       {!mobile && (
         <div className="flex items-center gap-2">
@@ -526,9 +537,19 @@ function ReviewView({
           }
         />
       )}
+      {canComment && sourceScore && (
+        <CueComment
+          score={sourceScore}
+          disabled={needName || comparing}
+          author={name.trim()}
+          onPost={async (playback, body, key) =>
+            setThreads((await post("/comments", { authorName: name.trim(), body, playback }, { threadId: "draft", kind: "pin" }, key)).threads)
+          }
+        />
+      )}
       {threads.length === 0 && !draft && (
         <p className="text-sm text-muted-foreground">
-          {canComment ? "No comments yet. Click a surface or choose an object to drop a pin." : "No comments on this take."}
+          {canComment && pinnable.length ? "No comments yet. Click a surface or choose an object to drop a pin." : "No comments on this take."}
         </p>
       )}
       {threads.length > 0 && shown.length === 0 && !draft && (
@@ -546,7 +567,8 @@ function ReviewView({
                   {t.pinNumber}
                 </span>
                 {t.stop && <><StopLabel stop={comparison.value ? {...t.stop, moved: false, removed: false} : t.stop} />{comparison.value && <p data-testid="compared-stop-thread" className="w-full text-xs font-mono">{displayedStops.some(s => s.id === t.stop!.id) ? `Compared take: stop ${displayedStops.find(s => s.id === t.stop!.id)!.number} · ${displayedStops.find(s => s.id === t.stop!.id)!.zoneName}` : 'Stop absent from compared take; source comment preserved.'}</p>}</>}
-                {(t.objectId || !t.stop) && <span className="font-medium">{object?.name ?? t.objectId}</span>}
+                {(t.objectId || (!t.stop && !t.playback)) && <span className="font-medium">{object?.name ?? t.objectId}</span>}
+                {t.playback && <CueCommentPosition anchor={t.playback} source={sourceScore} comparison={comparing ? comparedScore : undefined} />}
                 {object && <ProvenanceTag value={object.provenance} />}
                 {t.outOfDate && <span className="text-[11px] font-mono text-amber-600">out of date</span>}
                 {t.resolvedAt && <span className="text-[11px] text-muted-foreground">resolved</span>}

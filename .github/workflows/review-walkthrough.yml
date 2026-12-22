@@ -15,6 +15,8 @@ on:
       - 'client/src/components/review/**'
       - 'client/src/pages/review.tsx'
       - 'shared/review-stops.ts'
+      - 'shared/playback/**'
+      - 'migrations/0030_review_comment_playback.sql'
       - 'worker/review/**'
       - 'worker/routes/review.ts'
       - 'worker/durable/SceneGraph.ts'
@@ -38,6 +40,8 @@ on:
       - 'client/src/components/review/**'
       - 'client/src/pages/review.tsx'
       - 'shared/review-stops.ts'
+      - 'shared/playback/**'
+      - 'migrations/0030_review_comment_playback.sql'
       - 'worker/review/**'
       - 'worker/routes/review.ts'
       - 'worker/durable/SceneGraph.ts'
@@ -61,7 +65,7 @@ concurrency:
 jobs:
   review-walkthrough-e2e:
     runs-on: ubuntu-latest
-    # 29 cases in 6 files: about 4.5 minutes locally including the build,
+    # 30 cases in 6 files: about 4.5 minutes locally including the build,
     # about 1 minute of checkout, install and browser setup on top in CI.
     timeout-minutes: 10
     steps:

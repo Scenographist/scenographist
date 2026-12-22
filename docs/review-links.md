@@ -116,8 +116,8 @@ existing viewpoint navigation.
 **Compare a revised take** accepts an existing owner-issued review URL for a
 different saved take of the same scene. It uses that link's ordinary anonymous
 snapshot/asset endpoints, password grant and authenticated WebSocket lease.
-An old pinned link does not publish future takes automatically. No new take-ID
-lookup endpoint, sharing permission, migration or token persistence is added.
+An old pinned link does not publish future takes automatically. Comparison
+uses the revised link's existing permissions and retains its grant in memory.
 The owner must give the reviewer the revised link; a revoked/expired/incorrect
 link cannot authorize comparison.
 
@@ -152,6 +152,30 @@ to stop three at phone width, both moving its zone. Tests preserve the original 
 viewport movement/inputs and both already-open phone capabilities, and run
 whole-page default axe at 1440×900 and 390×844. Screens/traces stay private;
 software rendering and emulated widths are not real-phone evidence.
+
+### Cue comments (#138)
+
+On a comment-enabled link with a saved score, **Comment on a cue** pins a
+thread at the cue's authored time, or the earliest eligible time for a
+zone-entry trigger. A cue can carry a journey stop or stand on its own.
+The request sends `playback: { cueId, tick }`. The Worker verifies both
+against the link's saved score and records that take's ID, scene revision,
+and frame rate, along with the cue's journey stop when it exists in that
+take. Replies use the parent thread's context.
+
+On an unconfirmed submission, the form keeps the text and retries the
+same draft with the same `Idempotency-Key`. The server returns the stored
+thread for an identical retry. Changing the cue or tick under an already
+used key returns 409.
+
+The source comment always displays its recorded time and rate. An authorized
+comparison shows the same tick at the revised score's rate when that score
+covers the instant. It labels a missing cue or unavailable instant and
+keeps both takes' decisions separate.
+
+Apply migration `0030_review_comment_playback.sql` before deploying the
+Worker. Existing comments have a null playback anchor. The previous Worker
+can still read the thread text and any journey stop after the migration.
 
 ## Stops
 
