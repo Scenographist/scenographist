@@ -1,5 +1,6 @@
 import { ParameterChoices } from "@/components/studio/generate-controls";
 import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
+import { ConnectDirectory } from "@/components/connect/directory";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useRoute, Link } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -31,8 +32,7 @@ import {
   Pencil,
   FileUp,
   PenTool,
-  HardDrive,
-  Cloud,
+  Plug,
   FolderKanban,
   Pin,
   FolderInput,
@@ -61,6 +61,7 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   Sheet,
   SheetContent,
+  SheetDescription,
   SheetHeader,
   SheetTitle,
   SheetTrigger,
@@ -157,6 +158,9 @@ export default function ProjectDetail() {
   const { setHeaderActions } = useAppContext();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const attachButton = useRef<HTMLButtonElement>(null);
+  const connectHeading = useRef<HTMLHeadingElement>(null);
+  const [connectOpen, setConnectOpen] = useState(false);
   
   const [resourcesSidebarOpen, setResourcesSidebarOpen] = useState(false);
   const [resourcesTab, setResourcesTab] = useState<"conversations" | "sources">("conversations");
@@ -1256,15 +1260,21 @@ export default function ProjectDetail() {
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button
+                        ref={attachButton}
                         variant="ghost"
                         size="icon"
                         className="shrink-0 rounded-md h-8 w-8 hover:bg-muted"
+                        aria-label="Add attachment"
                         data-testid="button-attach"
                       >
                         <Paperclip className="h-4 w-5" />
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" className="w-64 p-2">
+                    <DropdownMenuContent
+                      align="start"
+                      className="w-64 p-2"
+                      onCloseAutoFocus={(event) => { if (connectOpen) event.preventDefault(); }}
+                    >
                       <DropdownMenuItem 
                         className="gap-3 cursor-pointer" 
                         data-testid="menu-upload-file"
@@ -1278,13 +1288,9 @@ export default function ProjectDetail() {
                         <span>Draw a sketch</span>
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
-                      <DropdownMenuItem className="gap-3 cursor-pointer" data-testid="menu-google-drive">
-                        <HardDrive className="h-4 w-4" />
-                        <span>Connect Google Drive</span>
-                      </DropdownMenuItem>
-                      <DropdownMenuItem className="gap-3 cursor-pointer" data-testid="menu-onedrive">
-                        <Cloud className="h-4 w-4" />
-                        <span>Connect Microsoft OneDrive</span>
+                      <DropdownMenuItem className="gap-3 cursor-pointer" onSelect={() => setConnectOpen(true)}>
+                        <Plug className="h-4 w-4" />
+                        <span>Connectors</span>
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <DropdownMenuSub>
@@ -1938,6 +1944,26 @@ export default function ProjectDetail() {
       
       {/* Share sheet: review links to one take (#19) */}
       <ShareSheet open={shareDialogOpen} onOpenChange={setShareDialogOpen} projectId={projectId} />
+      <Sheet open={connectOpen} onOpenChange={setConnectOpen}>
+        <SheetContent
+          className="w-full overflow-y-auto sm:max-w-2xl"
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            connectHeading.current?.focus();
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            attachButton.current?.focus({ preventScroll: true });
+          }}
+        >
+          <SheetHeader className="mb-5 pr-6 text-left">
+            <SheetTitle ref={connectHeading} tabIndex={-1}>Connectors</SheetTitle>
+            <SheetDescription className="break-words">Connections scoped to {project.title}.</SheetDescription>
+            <Link href="/apps" className="text-sm underline">Manage all connections in Apps</Link>
+          </SheetHeader>
+          <ConnectDirectory project={project} />
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }
