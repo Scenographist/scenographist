@@ -82,6 +82,22 @@ it("part inspector sets one part's material and disables regenerate", () => {
   expect(onEdit).toHaveBeenCalledWith([{ type: "set material", id: "counter", partId: "top", material: "oak" }]);
 });
 
+it("labels an unmapped part and shows its retained material", () => {
+  const parent = scene.objects[0];
+  const original = scene.objects[2];
+  const part = { ...original, params: { ...original.params, meshRef: null } };
+  const unmapped = { ...scene, objects: [parent, scene.objects[1], part] };
+  const onEdit = vi.fn();
+  render(<>
+    <PartList scene={unmapped} object={parent} selected={[part.id]} onSelect={vi.fn()} onEdit={onEdit} disabled={false} />
+    <PartInspector scene={unmapped} part={part} parent={parent} onEdit={onEdit} disabled={false} />
+  </>);
+  expect(screen.getByRole("button", { name: "Top", description: "Unmapped" })).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toMatch(/Unmapped part/);
+  expect((screen.getByLabelText("Part material") as HTMLSelectElement).value).toBe("steel");
+  expect(onEdit).not.toHaveBeenCalled();
+});
+
 it("explodes parts away from the object centre", () => {
   expect(explodedOffset({ position: { x: 0, y: 1, z: 0 } }, { x: 2, y: 1, z: -1 }, 0.5)).toEqual({ x: 1, y: 0, z: -0.5 });
 });

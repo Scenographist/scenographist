@@ -5,7 +5,7 @@
  * - The segmented GLB becomes the object's asset; each part's meshRef is its
  *   mesh index in that GLB.
  * - Unique source identities, then same-file node indices, then unambiguous
- *   names match existing parts, retaining owner labels, overrides and hierarchy.
+ *   legacy names match existing parts, retaining owner labels and overrides.
  *   Existing parts that match nothing are kept (their meshRef stays null).
  * - Part boxes are placed the way the viewport fits a GLB into its object box:
  *   uniform scale, centred, resting on the base, then the object's rotation.
@@ -92,9 +92,13 @@ export function splitOps(
   const used = new Set<string>(), allocated = new Set(objects.map(o=>o.id));
   const placed=placeParts(object,parts).map((placement,index)=>{
     const p=placement.part;
+    const sameName = names.has(p.name.toLowerCase()) ? byName.get(p.name.toLowerCase()) : undefined;
+    // A missing explicit ID leaves an unmapped part with its overrides intact.
+    // Import names can migrate legacy records, but cannot replace an explicit ID.
+    const previousPath = sameName?.params.sourcePath;
     const match=(p.sourcePath && paths.has(p.sourcePath) ? byPath.get(p.sourcePath) : undefined)
       ?? (object.asset===assetKey && p.nodeIndex!==undefined ? byNode.get(String(p.nodeIndex)) : undefined)
-      ?? (names.has(p.name.toLowerCase()) ? byName.get(p.name.toLowerCase()) : undefined);
+      ?? (typeof previousPath === "string" && previousPath.startsWith("id:") ? undefined : sameName);
     if(match && !used.has(match.id)) { used.add(match.id); return {...placement,id:match.id,match}; }
     const id=newId(index);
     if(allocated.has(id)) throw new Error(`Part identifier already exists: ${id}`);
