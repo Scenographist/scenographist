@@ -450,8 +450,15 @@ to exercise four shared cases per engine against the disposable local Worker.
 The portable project allowlist covers Brief draft recovery, the first saved
 Experience zone, live review expiry, and keyboard comment reopen. Playwright's
 WebKit is a desktop test engine. Physical Safari and device input are tracked
-in #147. Scheduled and PR smoke runs remain dependent on the runner budget
-under #468.
+in #147.
+
+`.github/workflows/portable-browsers.yml` runs the same four cases in Firefox
+and WebKit every night at 03:17 UTC, and on pull requests that change the
+workflow, the portable config or one of the four specs. It is advisory: it is
+not a required check and not part of `ci-gate`. A red run lists every failing
+journey, and each failure needs an issue. It is limited to those pull requests
+because runner waiting time already dominates CI (#468). To remove it, delete
+the workflow and `scripts/ci/portable-browsers.test.mjs`.
 
 `npx playwright test -c playwright.advisory.config.ts` runs the four macOS
 arm64 Chromium snapshots and samples the 500-object scene. To exercise the
