@@ -1,0 +1,611 @@
+{
+  "cases": [
+    {
+      "venue": "architectural",
+      "hierarchy": "flat",
+      "reader": "BlenderDMX",
+      "version": "2.3.2",
+      "blender": "5.3.1",
+      "packet_sha256": "8404c87a3ea60400dbf9cab219e85e7fc76dea9b065ad81c55672e4c65732ad4",
+      "fixtures": [
+        {
+          "id": "fixture-0",
+          "mode": "Generic 1ch",
+          "position_error_mm": 0.0001985094457822226,
+          "mount_matrix_max_error": 1.495340765,
+          "aim_error_deg": 8.537736462515939e-07,
+          "focus_position_within_1mm": true,
+          "breaks": {
+            "1": [
+              1,
+              1
+            ]
+          },
+          "definition_sha256": "667a158344d98c43c9e57c6bbb847b0d3dbe45afe91a214efccef385bf49d383",
+          "source_provenance": "exact"
+        },
+        {
+          "id": "fixture-1",
+          "mode": "Generic 1ch",
+          "position_error_mm": 0.00019561697281955133,
+          "mount_matrix_max_error": 1.2862741704770964,
+          "aim_error_deg": 8.537736462515939e-07,
+          "focus_position_within_1mm": true,
+          "breaks": {
+            "1": [
+              1,
+              510
+            ]
+          },
+          "definition_sha256": "ad33e0ccd5ecc85c08b65f972b55fc735c32dc4b7baaa492d7b1a4934ccdd18d",
+          "source_provenance": "exact"
+        },
+        {
+          "id": "fixture-2",
+          "mode": "Generic 1ch",
+          "position_error_mm": 0.00019794191076500696,
+          "mount_matrix_max_error": 0.9380973071267311,
+          "aim_error_deg": 8.537736462515939e-07,
+          "focus_position_within_1mm": true,
+          "breaks": {
+            "1": [
+              2,
+              1
+            ]
+          },
+          "definition_sha256": "b41022193255deb0a1c5db601336c5bea32fcb62548e17eeb99475067456e844",
+          "source_provenance": "visual only"
+        }
+      ]
+    },
+    {
+      "venue": "architectural",
+      "hierarchy": "nested",
+      "reader": "BlenderDMX",
+      "version": "2.3.2",
+      "blender": "5.3.1",
+      "packet_sha256": "61ca430a06c5d42d8e62742e71a2da5f5c092b2c45754f31f69f9a63fc297b26",
+      "fixtures": [
+        {
+          "id": "fixture-2",
+          "mode": "Generic 1ch",
+          "position_error_mm": 3974.5846041367786,
+          "mount_matrix_max_error": 1.5178482471267312,
+          "aim_error_deg": 46.30898614771468,
+          "focus_position_within_1mm": false,
+          "breaks": {
+            "1": [
+              2,
+              1
+            ]
+          },
+          "definition_sha256": "b41022193255deb0a1c5db601336c5bea32fcb62548e17eeb99475067456e844",
+          "source_provenance": "visual only"
+        },
+        {
+          "id": "fixture-0",
+          "mode": "Generic 1ch",
+          "position_error_mm": 5873.76712840002,
+          "mount_matrix_max_error": 1.2493884581025207,
+          "aim_error_deg": 70.4818892942312,
+          "focus_position_within_1mm": false,
+          "breaks": {
+            "1": [
+              1,
+              1
+            ]
+          },
+          "definition_sha256": "667a158344d98c43c9e57c6bbb847b0d3dbe45afe91a214efccef385bf49d383",
+          "source_provenance": "exact"
+        },
+        {
+          "id": "fixture-1",
+          "mode": "Generic 1ch",
+          "position_error_mm": 6175.232492496259,
+          "mount_matrix_max_error": 1.9122351854524404,
+          "aim_error_deg": 117.40508083383656,
+          "focus_position_within_1mm": true,
+          "breaks": {
+            "1": [
+              1,
+              510
+            ]
+          },
+          "definition_sha256": "ad33e0ccd5ecc85c08b65f972b55fc735c32dc4b7baaa492d7b1a4934ccdd18d",
+          "source_provenance": "exact"
+        }
+      ]
+    },
+    {
+      "venue": "concert",
+      "hierarchy": "flat",
+      "reader": "BlenderDMX",
+      "version": "2.3.2",
+      "blender": "5.3.1",
+      "packet_sha256": "7a17804054c8d2014693792743bc486154892d85e403b5e3db743dfd18a50a77",
+      "fixtures": [
+        {
+          "id": "fixture-0",
+          "mode": "Sparse Pan/Tilt 16bit",
+          "position_error_mm": 0.0,
+          "mount_matrix_max_error": 4.9969787085935025e-08,
+          "aim_error_deg": 1.4787793334710982e-06,
+          "focus_position_within_1mm": true,
+          "breaks": {
+            "1": [
+              7,
+              501
+            ],
+            "2": [
+              8,
+              24
+            ]
+          },
+          "definition_sha256": "f21f09469a64124266bc24f188a8ae45b343f6c1cbf6bf6b0f48a661805eb041",
+          "source_provenance": "exact"
+        },
+        {
+          "id": "fixture-1",
+          "mode": "Generic 3ch",
+          "position_error_mm": 0.0,
+          "mount_matrix_max_error": 8.838631238017314e-08,
+          "aim_error_deg": 2.561320938754782e-06,
+          "focus_position_within_1mm": true,
+          "breaks": {
+            "1": [
+              1,
+              510
+            ]
+          },
+          "definition_sha256": "bb89c21bcaeac43a9ff31c2775467f2742cabd4b8fe93c8f231abd5bf9e714c2",
+          "source_provenance": "exact"
+        },
+        {
+          "id": "fixture-2",
+          "mode": "Generic 1ch",
+          "position_error_mm": 0.0,
+          "mount_matrix_max_error": 1.3864957288488013,
+          "aim_error_deg": 8.537736462515939e-07,
+          "focus_position_within_1mm": true,
+          "breaks": {
+            "1": [
+              2,
+              1
+            ]
+          },
+          "definition_sha256": "e6e8651a2fd472e6464181daa41aae6dd805f09bc43e267cedb15409a1ef0215",
+          "source_provenance": "visual only"
+        }
+      ]
+    },
+    {
+      "venue": "concert",
+      "hierarchy": "nested",
+      "reader": "BlenderDMX",
+      "version": "2.3.2",
+      "blender": "5.3.1",
+      "packet_sha256": "29c0229a9288f3a16977f5a88c13bc7e2205c7c28bf7fee7827e3cf08fa6b6a5",
+      "fixtures": [
+        {
+          "id": "fixture-2",
+          "mode": "Generic 1ch",
+          "position_error_mm": 8223.592805779774,
+          "mount_matrix_max_error": 1.8845288358488015,
+          "aim_error_deg": 47.391040488073564,
+          "focus_position_within_1mm": false,
+          "breaks": {
+            "1": [
+              2,
+              1
+            ]
+          },
+          "definition_sha256": "e6e8651a2fd472e6464181daa41aae6dd805f09bc43e267cedb15409a1ef0215",
+          "source_provenance": "visual only"
+        },
+        {
+          "id": "fixture-0",
+          "mode": "Sparse Pan/Tilt 16bit",
+          "position_error_mm": 10159.963642114046,
+          "mount_matrix_max_error": 0.7071067811865475,
+          "aim_error_deg": 88.52784638835561,
+          "focus_position_within_1mm": false,
+          "breaks": {
+            "1": [
+              7,
+              501
+            ],
+            "2": [
+              8,
+              24
+            ]
+          },
+          "definition_sha256": "f21f09469a64124266bc24f188a8ae45b343f6c1cbf6bf6b0f48a661805eb041",
+          "source_provenance": "exact"
+        },
+        {
+          "id": "fixture-1",
+          "mode": "Generic 3ch",
+          "position_error_mm": 11236.724293008454,
+          "mount_matrix_max_error": 0.817104055415912,
+          "aim_error_deg": 135.51246353701532,
+          "focus_position_within_1mm": true,
+          "breaks": {
+            "1": [
+              1,
+              510
+            ]
+          },
+          "definition_sha256": "bb89c21bcaeac43a9ff31c2775467f2742cabd4b8fe93c8f231abd5bf9e714c2",
+          "source_provenance": "exact"
+        }
+      ]
+    },
+    {
+      "venue": "immersive",
+      "hierarchy": "flat",
+      "reader": "BlenderDMX",
+      "version": "2.3.2",
+      "blender": "5.3.1",
+      "packet_sha256": "58284b898fb7b1d236b5bd4169138c10a5df5f771accb48190339765fd0ba90d",
+      "fixtures": [
+        {
+          "id": "fixture-0",
+          "mode": "Generic 1ch",
+          "position_error_mm": 0.0,
+          "mount_matrix_max_error": 0.4307077598244769,
+          "aim_error_deg": 8.537736462515939e-07,
+          "focus_position_within_1mm": true,
+          "breaks": {
+            "1": [
+              1,
+              1
+            ]
+          },
+          "definition_sha256": "667a158344d98c43c9e57c6bbb847b0d3dbe45afe91a214efccef385bf49d383",
+          "source_provenance": "exact"
+        },
+        {
+          "id": "fixture-1",
+          "mode": "Generic 1ch",
+          "position_error_mm": 0.0,
+          "mount_matrix_max_error": 0.8012006711512857,
+          "aim_error_deg": 0.0,
+          "focus_position_within_1mm": true,
+          "breaks": {
+            "1": [
+              1,
+              510
+            ]
+          },
+          "definition_sha256": "32fcf1644bcce8729ee07ec31738f02920734355fbf5a60728783e49cf74bfc0",
+          "source_provenance": "exact"
+        },
+        {
+          "id": "fixture-2",
+          "mode": "Generic 1ch",
+          "position_error_mm": 0.0,
+          "mount_matrix_max_error": 1.2375559931435185,
+          "aim_error_deg": 1.4787793334710982e-06,
+          "focus_position_within_1mm": true,
+          "breaks": {
+            "1": [
+              2,
+              1
+            ]
+          },
+          "definition_sha256": "1dc1574dcfb1aad156694b4d5575a03d14145a8631f10a7fac272b20c56c130c",
+          "source_provenance": "visual only"
+        }
+      ]
+    },
+    {
+      "venue": "immersive",
+      "hierarchy": "nested",
+      "reader": "BlenderDMX",
+      "version": "2.3.2",
+      "blender": "5.3.1",
+      "packet_sha256": "83b1a8856700d73bf16a3aa0fba836545ceade970c7c8dfb54c3efbfc7deeee6",
+      "fixtures": [
+        {
+          "id": "fixture-2",
+          "mode": "Generic 1ch",
+          "position_error_mm": 2958.5285486044454,
+          "mount_matrix_max_error": 1.3137071851435185,
+          "aim_error_deg": 31.95977642725834,
+          "focus_position_within_1mm": false,
+          "breaks": {
+            "1": [
+              2,
+              1
+            ]
+          },
+          "definition_sha256": "1dc1574dcfb1aad156694b4d5575a03d14145a8631f10a7fac272b20c56c130c",
+          "source_provenance": "visual only"
+        },
+        {
+          "id": "fixture-0",
+          "mode": "Generic 1ch",
+          "position_error_mm": 5748.562384069859,
+          "mount_matrix_max_error": 0.28661685960704564,
+          "aim_error_deg": 18.665326081954223,
+          "focus_position_within_1mm": false,
+          "breaks": {
+            "1": [
+              1,
+              1
+            ]
+          },
+          "definition_sha256": "667a158344d98c43c9e57c6bbb847b0d3dbe45afe91a214efccef385bf49d383",
+          "source_provenance": "exact"
+        },
+        {
+          "id": "fixture-1",
+          "mode": "Generic 1ch",
+          "position_error_mm": 6715.697047746425,
+          "mount_matrix_max_error": 1.6907132376413219,
+          "aim_error_deg": 74.65415933572523,
+          "focus_position_within_1mm": true,
+          "breaks": {
+            "1": [
+              1,
+              510
+            ]
+          },
+          "definition_sha256": "32fcf1644bcce8729ee07ec31738f02920734355fbf5a60728783e49cf74bfc0",
+          "source_provenance": "exact"
+        }
+      ]
+    },
+    {
+      "venue": "theatre",
+      "hierarchy": "flat",
+      "reader": "BlenderDMX",
+      "version": "2.3.2",
+      "blender": "5.3.1",
+      "packet_sha256": "c2c9654fe5f4a4dad491fe20489edf222a59e004df3c7b3f2c4baea8c8c4e72f",
+      "fixtures": [
+        {
+          "id": "fixture-0",
+          "mode": "Generic 1ch",
+          "position_error_mm": 0.0,
+          "mount_matrix_max_error": 1.419144988,
+          "aim_error_deg": 8.537736462515939e-07,
+          "focus_position_within_1mm": true,
+          "breaks": {
+            "1": [
+              1,
+              1
+            ]
+          },
+          "definition_sha256": "ad33e0ccd5ecc85c08b65f972b55fc735c32dc4b7baaa492d7b1a4934ccdd18d",
+          "source_provenance": "exact"
+        },
+        {
+          "id": "fixture-1",
+          "mode": "Sparse Pan/Tilt 16bit",
+          "position_error_mm": 0.0,
+          "mount_matrix_max_error": 7.877237040432306e-08,
+          "aim_error_deg": 6.557959812547711e-06,
+          "focus_position_within_1mm": true,
+          "breaks": {
+            "1": [
+              7,
+              501
+            ],
+            "2": [
+              8,
+              23
+            ]
+          },
+          "definition_sha256": "4bd1a3f1e5d800255ee16baca88db1bda411b773429121baeb52c4e9d6d69df0",
+          "source_provenance": "exact"
+        },
+        {
+          "id": "fixture-2",
+          "mode": "Generic 1ch",
+          "position_error_mm": 0.0,
+          "mount_matrix_max_error": 1.237074537434414,
+          "aim_error_deg": 1.2074182697257333e-06,
+          "focus_position_within_1mm": true,
+          "breaks": {
+            "1": [
+              2,
+              1
+            ]
+          },
+          "definition_sha256": "1dc1574dcfb1aad156694b4d5575a03d14145a8631f10a7fac272b20c56c130c",
+          "source_provenance": "visual only"
+        }
+      ]
+    },
+    {
+      "venue": "theatre",
+      "hierarchy": "nested",
+      "reader": "BlenderDMX",
+      "version": "2.3.2",
+      "blender": "5.3.1",
+      "packet_sha256": "dc15d89874f2c28058b43c3afedf192b8c2fe02a125c2b95ebbefb33223b44fc",
+      "fixtures": [
+        {
+          "id": "fixture-2",
+          "mode": "Generic 1ch",
+          "position_error_mm": 2956.7752445280844,
+          "mount_matrix_max_error": 1.5405728364294635,
+          "aim_error_deg": 23.845024209560407,
+          "focus_position_within_1mm": false,
+          "breaks": {
+            "1": [
+              2,
+              1
+            ]
+          },
+          "definition_sha256": "1dc1574dcfb1aad156694b4d5575a03d14145a8631f10a7fac272b20c56c130c",
+          "source_provenance": "visual only"
+        },
+        {
+          "id": "fixture-0",
+          "mode": "Generic 1ch",
+          "position_error_mm": 10656.12653407866,
+          "mount_matrix_max_error": 1.3852152819999999,
+          "aim_error_deg": 62.597581426269926,
+          "focus_position_within_1mm": false,
+          "breaks": {
+            "1": [
+              1,
+              1
+            ]
+          },
+          "definition_sha256": "ad33e0ccd5ecc85c08b65f972b55fc735c32dc4b7baaa492d7b1a4934ccdd18d",
+          "source_provenance": "exact"
+        },
+        {
+          "id": "fixture-1",
+          "mode": "Sparse Pan/Tilt 16bit",
+          "position_error_mm": 10240.131509487042,
+          "mount_matrix_max_error": 0.45569279892054815,
+          "aim_error_deg": 101.40005697261425,
+          "focus_position_within_1mm": true,
+          "breaks": {
+            "1": [
+              7,
+              501
+            ],
+            "2": [
+              8,
+              23
+            ]
+          },
+          "definition_sha256": "4bd1a3f1e5d800255ee16baca88db1bda411b773429121baeb52c4e9d6d69df0",
+          "source_provenance": "exact"
+        }
+      ]
+    },
+    {
+      "venue": "virtual-production",
+      "hierarchy": "flat",
+      "reader": "BlenderDMX",
+      "version": "2.3.2",
+      "blender": "5.3.1",
+      "packet_sha256": "160fa1ee790ca7d3955f324511c43d6143ac65ebc1b33cb847d53b26d2b28e17",
+      "fixtures": [
+        {
+          "id": "fixture-0",
+          "mode": "Generic 1ch",
+          "position_error_mm": 0.0,
+          "mount_matrix_max_error": 1.3562227342756303,
+          "aim_error_deg": 8.537736462515939e-07,
+          "focus_position_within_1mm": true,
+          "breaks": {
+            "1": [
+              1,
+              1
+            ]
+          },
+          "definition_sha256": "32fcf1644bcce8729ee07ec31738f02920734355fbf5a60728783e49cf74bfc0",
+          "source_provenance": "exact"
+        },
+        {
+          "id": "fixture-1",
+          "mode": "Generic 1ch",
+          "position_error_mm": 0.0,
+          "mount_matrix_max_error": 1.6212762053632224,
+          "aim_error_deg": 2.561320938754782e-06,
+          "focus_position_within_1mm": true,
+          "breaks": {
+            "1": [
+              1,
+              510
+            ]
+          },
+          "definition_sha256": "667a158344d98c43c9e57c6bbb847b0d3dbe45afe91a214efccef385bf49d383",
+          "source_provenance": "exact"
+        },
+        {
+          "id": "fixture-2",
+          "mode": "Sparse Pan/Tilt 16bit",
+          "position_error_mm": 0.0,
+          "mount_matrix_max_error": 9.768717440516994e-08,
+          "aim_error_deg": 1.2074182697257333e-06,
+          "focus_position_within_1mm": true,
+          "breaks": {
+            "1": [
+              7,
+              501
+            ],
+            "2": [
+              8,
+              27
+            ]
+          },
+          "definition_sha256": "f201f880cd88cff8634858ce389afe80d2b94eef568605eccd05193c8a485538",
+          "source_provenance": "visual only"
+        }
+      ]
+    },
+    {
+      "venue": "virtual-production",
+      "hierarchy": "nested",
+      "reader": "BlenderDMX",
+      "version": "2.3.2",
+      "blender": "5.3.1",
+      "packet_sha256": "077d3a22d16bb038403291b59ac47b6c4a2c6533d841ca9e34581a820e1681b1",
+      "fixtures": [
+        {
+          "id": "fixture-2",
+          "mode": "Sparse Pan/Tilt 16bit",
+          "position_error_mm": 7425.221553128097,
+          "mount_matrix_max_error": 0.7125513763128256,
+          "aim_error_deg": 56.29488059295042,
+          "focus_position_within_1mm": false,
+          "breaks": {
+            "1": [
+              7,
+              501
+            ],
+            "2": [
+              8,
+              27
+            ]
+          },
+          "definition_sha256": "f201f880cd88cff8634858ce389afe80d2b94eef568605eccd05193c8a485538",
+          "source_provenance": "visual only"
+        },
+        {
+          "id": "fixture-0",
+          "mode": "Generic 1ch",
+          "position_error_mm": 6942.981893792587,
+          "mount_matrix_max_error": 1.1701363931025206,
+          "aim_error_deg": 87.94087401181513,
+          "focus_position_within_1mm": false,
+          "breaks": {
+            "1": [
+              1,
+              1
+            ]
+          },
+          "definition_sha256": "32fcf1644bcce8729ee07ec31738f02920734355fbf5a60728783e49cf74bfc0",
+          "source_provenance": "exact"
+        },
+        {
+          "id": "fixture-1",
+          "mode": "Generic 1ch",
+          "position_error_mm": 8289.589854855933,
+          "mount_matrix_max_error": 1.3516461882944737,
+          "aim_error_deg": 173.56894230980146,
+          "focus_position_within_1mm": true,
+          "breaks": {
+            "1": [
+              1,
+              510
+            ]
+          },
+          "definition_sha256": "667a158344d98c43c9e57c6bbb847b0d3dbe45afe91a214efccef385bf49d383",
+          "source_provenance": "exact"
+        }
+      ]
+    }
+  ],
+  "positionToleranceMm": 1,
+  "positionNegativeControlMm": 10,
+  "liveOutput": "disabled"
+}

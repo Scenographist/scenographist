@@ -220,7 +220,7 @@ describe("patch problems", () => {
     const problems = patchProblems(scene.objects);
     expect(problems).toContainEqual({ id: "f1", field: "channel", message: "Channel 1 is also used by Mover 4" });
     expect(problems).toContainEqual({ id: "f4", field: "channel", message: "Channel 1 is also used by Profile 1" });
-    expect(problems).toContainEqual({ id: "f4", field: "address", message: "Its 3 channels run past address 512" });
+    expect(problems).toContainEqual({ id: "f4", field: "address", message: "The fixture footprint runs past address 512" });
     expect(throwsForPatch(scene)).toBe(true);
   });
   it("hidden fixtures are left out, as rigMvr leaves them out", () => {
