@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Scene } from "@shared/scene";
 import { reviewStops, type ReviewStopCarry } from "@shared/review-stops";
 import { ComparisonControls, useReviewComparison, type ReviewData } from "@/components/review/comparison";
+import { HeadsetReadiness } from "@/components/review/headset-readiness";
 import { JourneyWalkthrough, journeyOverview, journeyOverlay } from "@/components/review/journey";
 import { StopComment, StopLabel } from "@/components/review/stop-comment";
 import { Button } from "@/components/ui/button";
@@ -185,6 +186,7 @@ function ReviewView({
   onRefused: (failure: Failure) => void;
 }) {
   const mobile = useIsMobile();
+  const reviewRoot = useRef<HTMLElement>(null);
   const viewportHost = useRef<HTMLDivElement>(null);
   const [viewportAspect, setViewportAspect] = useState(1);
   useEffect(() => {
@@ -336,6 +338,11 @@ function ReviewView({
   }, []);
 
   const stops = displayed.viewpoints;
+  const headsetPosition = selectedJourney ? `Stop ${selectedJourney.number} · ${selectedJourney.zoneName}` : stops[stop]?.name ?? null;
+  const continueOnScreen = () => {
+    const selected = reviewRoot.current?.querySelector<HTMLElement>("[data-review-stop][aria-current='step'], [data-review-viewpoint][aria-current='step']");
+    (selected ?? viewportHost.current)?.focus();
+  };
   const go = useCallback(
     (delta: number) => {
       if (displayedStops.length) { const i = displayedStops.findIndex(s => s.id === journeyId);selectJourney(displayedStops[i < 0 ? 0 : (i + delta + displayedStops.length) % displayedStops.length].id); }
@@ -463,6 +470,7 @@ function ReviewView({
           size="sm"
           variant={i === stop ? "default" : "outline"}
           aria-current={i === stop ? "step" : undefined}
+          data-review-viewpoint={s.id}
           className={mobile ? "snap-start shrink-0" : ""}
           onClick={() => setStop(i)}
         >
@@ -476,6 +484,8 @@ function ReviewView({
       )}
     </nav>
   );
+
+  const headset = displayed.link.takeId && <HeadsetReadiness takeName={displayed.link.takeName} position={headsetPosition} onContinue={continueOnScreen} />;
 
   const filterToggle = threads.some((t) => t.resolvedAt) && (
     <Button size="sm" variant="ghost" className="h-7 text-xs" aria-pressed={showResolved} onClick={() => setShowResolved((v) => !v)}>
@@ -640,9 +650,9 @@ function ReviewView({
 
   if (mobile)
     return (
-      <main className="fixed inset-0 flex flex-col bg-background" data-testid="review-phone">
+      <main ref={reviewRoot} className="fixed inset-0 flex flex-col bg-background" data-testid="review-phone">
         {header}
-        <div ref={viewportHost} className="relative flex-1 min-h-0">
+        <div ref={viewportHost} tabIndex={-1} className="relative flex-1 min-h-0">
           {viewport}
           <div className="absolute right-2 top-2 flex flex-col gap-2">
             <Button ref={commentsButton} size="sm" variant="secondary" aria-keyshortcuts="C" onClick={() => setSheet(true)}>
@@ -659,6 +669,7 @@ function ReviewView({
         </div>
         {journeyRow}
         {stopsRow}
+        {headset}
         {decisionBar}
         <Drawer open={sheet} onOpenChange={setSheet}>
           <DrawerContent className="max-h-[75vh]" onOpenAutoFocus={event => {event.preventDefault();commentPane.current?.focus();}} onCloseAutoFocus={event => {event.preventDefault();commentsButton.current?.focus();}}>
@@ -674,16 +685,17 @@ function ReviewView({
       </main>
     );
   return (
-    <main className="fixed inset-0 flex flex-col bg-background" data-testid="review-desktop">
+    <main ref={reviewRoot} className="fixed inset-0 flex flex-col bg-background" data-testid="review-desktop">
       {header}
       <div className="flex flex-1 min-h-0">
-        <div ref={viewportHost} className="relative flex-1 min-w-0">{viewport}</div>
+        <div ref={viewportHost} tabIndex={-1} className="relative flex-1 min-w-0">{viewport}</div>
         <aside tabIndex={0} className="w-80 border-l overflow-y-auto focus-visible:outline focus-visible:outline-2" aria-label="Comment threads">
           {threadList}
         </aside>
       </div>
       {journeyRow}
       {stopsRow}
+      {headset}
       {decisionBar}
     </main>
   );
