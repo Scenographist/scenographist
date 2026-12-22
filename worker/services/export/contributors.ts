@@ -1,3 +1,4 @@
+import { isOwnerSceneMedia } from "../../lib/scene-media-access";
 /**
  * Built-in file contributors (#20) plus contributors registered by other
  * issues. Import this module once wherever packages are planned or written.
@@ -118,9 +119,8 @@ function pureAsync(id: string, packs: PackKind[], files: AsyncSpec[], estimate =
   });
 }
 
-/** Keys under the user's own prefix only. */
 const owned = (ctx: ExportContext, key: string | null | undefined): key is string =>
-  !!key && key.startsWith(`users/${ctx.userId}/`);
+  isOwnerSceneMedia(ctx.userId, key);
 
 /**
  * A contributor that copies stored R2 objects. sources lists, per scene,

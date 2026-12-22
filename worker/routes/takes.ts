@@ -1,3 +1,4 @@
+import { isOwnerSceneMedia } from "../lib/scene-media-access";
 /** Takes routes (#10). Every query is scoped by user id; another user's ids return 404. */
 import { Hono } from "hono";
 import { z } from "zod";
@@ -91,7 +92,7 @@ takes.patch("/api/takes/:id", async (c) => {
   const take = await ownedTake(c.env, userId, c.req.param("id"));
   if (
     input.thumbnailKey !== undefined &&
-    (!input.thumbnailKey.startsWith(`users/${userId}/`) || input.thumbnailKey.includes(".."))
+    !isOwnerSceneMedia(userId, input.thumbnailKey)
   )
     throw badRequest("Thumbnail must be one of your assets");
   await c.env.DB.prepare(
