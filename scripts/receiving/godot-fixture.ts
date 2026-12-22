@@ -50,7 +50,7 @@ export const walkScene: Scene = {
     box("floor", { name: "Floor", kind: "platform", params: { deckThickness: 0.2 }, size: { width: 12, depth: 12, height: 0.2 }, position: { x: 0, y: -0.1, z: 0 } }),
     box("ramp", { name: "Ramp", kind: "ramp", size: { width: 2, depth: 3, height: 0.6 }, position: { x: 0, y: 0.3, z: 2.5 } }),
     box("landing", { name: "Landing", kind: "platform", params: { deckThickness: 0.1 }, size: { width: 2, depth: 2, height: 0.6 }, position: { x: 0, y: 0.3, z: 5 } }),
-    box("wall-solid", { name: "Solid wall", size: { width: 0.2, depth: 4, height: 3 }, position: { x: 3, y: 1.5, z: 0 } }),
+    box("wall-solid", { name: "Wall-noimp", size: { width: 0.2, depth: 4, height: 3 }, position: { x: 3, y: 1.5, z: 0 } }),
     box("gap-left", { name: "Gap wall left", size: { width: 0.2, depth: 3.5, height: 3 }, position: { x: -3, y: 1.5, z: -2.25 } }),
     box("gap-right", { name: "Gap wall right", size: { width: 0.2, depth: 3.5, height: 3 }, position: { x: -3, y: 1.5, z: 2.25 } }),
     box("gap-head", { name: "Gap header", size: { width: 0.2, depth: 1, height: 0.9 }, position: { x: -3, y: 2.55, z: 0 } }),
@@ -61,10 +61,10 @@ export const walkScene: Scene = {
     // another rotation); a beam with three different sizes, turned 20° (non-uniform
     // node scale under rotation); a 1 m-high slab the drop walk lands beside.
     box("post-turned", { name: "Post", kind: "column", size: { width: 0.3, depth: 0.3, height: 2 }, position: { x: 5, y: 1, z: 0 }, rotation: { x: 0, y: 45, z: 0 } }),
-    box("beam", { name: "Beam", kind: "column", size: { width: 2.5, depth: 0.4, height: 0.25 }, position: { x: -4.5, y: 0.125, z: 4 }, rotation: { x: 0, y: 20, z: 0 } }),
+    box("beam", { name: "Plinth-colonly", kind: "column", size: { width: 2.5, depth: 0.4, height: 0.25 }, position: { x: -4.5, y: 0.125, z: 4 }, rotation: { x: 0, y: 20, z: 0 } }),
     // Two IDs that sanitize alike; both sit outside the walk paths.
-    box("post-a", { name: "Post", kind: "column", size: { width: 0.3, depth: 0.3, height: 2 }, position: { x: 5, y: 1, z: 5 } }),
-    box("post_a", { name: "Post", kind: "column", size: { width: 0.3, depth: 0.3, height: 2 }, position: { x: 5, y: 1, z: -5 } }),
+    box("post-a", { name: "Frame", kind: "column", size: { width: 0.3, depth: 0.3, height: 2 }, position: { x: 5, y: 1, z: 5 } }),
+    box("post_a", { name: "Frame", kind: "column", size: { width: 0.3, depth: 0.3, height: 2 }, position: { x: 5, y: 1, z: -5 } }),
   ],
 };
 
@@ -100,7 +100,7 @@ const cases: Record<string, Scene> = { contract: JSON.parse(snapshot.toString("u
 const plan: Record<string, unknown> = { sceneSha256: { contract: sha(snapshot), walk: sha(JSON.stringify(walkScene)), lod: sha(JSON.stringify(lodScene)) }, files: [] };
 for (const [name, scene] of Object.entries(cases)) {
   writeFileSync(join(mkdir(join(out, name)), "scene.json"), JSON.stringify(scene, null, 2));
-  for (const target of ["godot4", "ue5"]) {
+  for (const target of ["godot4", "ue5", "unity6"]) {
     // The manifest looks up dress variants (FBX) for an object with an asset; this
     // read-only stub answers "no dress row". The R2 stand-in serves only the synthetic LOD bytes.
     const env = {
@@ -110,7 +110,7 @@ for (const [name, scene] of Object.entries(cases)) {
         get: async (key: string) => key === lodKey ? { arrayBuffer: async () => lodBytes.buffer } : null,
       },
     };
-    const ctx = { userId: "u", sceneId: scene.id, scene, options: { target }, env } as unknown as ExportContext;
+    const ctx = { userId: "u", sceneId: scene.id, scene, options: { target, engineWriterProfile: 1 }, env } as unknown as ExportContext;
     for (const id of ["glb-engine", "engine-collision", "engine-manifest", "engine-lods"]) {
       const writer = contributor(id);
       if (!writer) throw new Error(`Missing production contributor ${id}`);

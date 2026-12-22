@@ -93,6 +93,7 @@ export function planPackage(
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const warnings: string[] = [];
   if(kind==='engine') {
+    if (!files.some(f => f.writer === "engine-collision")) warnings.push("No collision resource is included. Visual import cannot qualify this package as playable.");
     const settings=gamesSettings(scene);
     for(const object of drawnObjects(scene)) if(settings.lods[object.id]?.length && !verifiedLodKeys(settings,object).length)
       warnings.push(`${object.name}: LODs omitted because their source model is unverified or has changed; remake LODs.`);

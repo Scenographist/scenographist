@@ -77,16 +77,23 @@ async function plan(env: Env, userId: string, sceneId: string, body: z.infer<typ
   if(body.kind==='bim') {
     try {inspectIfc(exported); if (body.options.ifcSite) inspectSiteOpenings(exported);}catch(error){if(error instanceof IfcValidationError)throw badRequest(error.message);throw error;}
   }
-  const extras = await loadExtras({ env, userId, sceneId, options: body.options, scene: exported, take }, body.kind);
+  // Capture the writer profile with the request so a queued legacy package cannot mix revisions after a rollout.
+  const options = body.kind === "engine" && body.options.target ? { ...body.options, engineWriterProfile: 1 } : body.options;
+  const extras = await loadExtras({ env, userId, sceneId, options, scene: exported, take }, body.kind);
   const result = planPackage(exported, body.kind, extras, body.options);
   const extra = optionWarnings(body.kind, body.options, scene, exported);
   if (extra.length) result.warnings.push(...extra);
-  return { scene, take, plan: result };
+  return { scene, take, options, plan: result };
 }
 
 /** The status the API reports: a cancelled package reads 'cancelled' (#160). */
 const packageStatus = (pkg: { status: string; cancelled_at?: string | null }) =>
   pkg.cancelled_at ? "cancelled" : pkg.status;
+
+function requestedOptions(stored: string) {
+  const { engineWriterProfile: _profile, ...rest } = JSON.parse(stored);
+  return rest;
+}
 
 const exportsApp = new Hono<AppEnv>();
 
@@ -100,7 +107,7 @@ exportsApp.post("/api/scenes/:id/exports", rateLimit("RL_GENERATION"), async (c)
   const userId = c.get("userId"),
     sceneId = c.req.param("id");
   const body = await parseBody(await c.req.json().catch(() => null), exportRequestSchema);
-  const { scene, take, plan: result } = await plan(c.env, userId, sceneId, body);
+  const { scene, take, options, plan: result } = await plan(c.env, userId, sceneId, body);
   // The caller's Idempotency-Key, when sent, names this request (#469): a
   // repeat answers with the package the first attempt created. The key belongs
   // to that request: used again for another scene, kind or options it is
@@ -109,7 +116,7 @@ exportsApp.post("/api/scenes/:id/exports", rateLimit("RL_GENERATION"), async (c)
   if (key !== undefined && (!key || key.length > 200)) throw badRequest("Idempotency-Key must be 1 to 200 characters");
   const replay = async () => {
     const existing = key ? await packageForRequest(c.env.DB, userId, key) : null;
-    if (existing && (existing.scene_id !== sceneId || existing.kind !== body.kind || existing.options !== JSON.stringify(body.options)))
+    if (existing && (existing.scene_id !== sceneId || existing.kind !== body.kind || JSON.stringify(requestedOptions(existing.options)) !== JSON.stringify(body.options)))
       throw new ApiError(409, "This Idempotency-Key was already used for a different export request");
     return existing ? c.json({ id: existing.id, status: packageStatus(existing) }, 202) : null;
   };
@@ -132,7 +139,7 @@ exportsApp.post("/api/scenes/:id/exports", rateLimit("RL_GENERATION"), async (c)
         userId,
         sceneId,
         body.kind,
-        JSON.stringify(body.options),
+        JSON.stringify(options),
         JSON.stringify(scene),
         // Captured once, with the snapshot; the writers never read the take row again.
         take ? JSON.stringify(take) : null,
@@ -273,7 +280,7 @@ exportsApp.get("/api/exports/:id", async (c) => {
     id: pkg.id,
     sceneId: pkg.scene_id,
     kind: pkg.kind,
-    options: JSON.parse(pkg.options),
+    options: requestedOptions(pkg.options),
     status: packageStatus(pkg),
     error: pkg.error,
     createdAt: pkg.created_at,
