@@ -121,8 +121,11 @@ export function rasterize(scene: ResolvedScene, cam: CameraParams, o: RasterOpti
           const b2 = 1 - b0 - b1;
           if (b0 < 0 || b1 < 0 || b2 < 0) continue;
           const iw = b0 * st.w[0] + b1 * st.w[1] + b2 * st.w[2], p = y * W + x;
-          if (iw <= depth[p]) continue;
-          depth[p] = iw;
+          // Compare in the buffer's precision. Otherwise identical fragments
+          // can replace each other when the stored inverse depth rounded down.
+          const storedDepth = Math.fround(iw);
+          if (storedDepth <= depth[p]) continue;
+          depth[p] = storedDepth;
           if (idPass) ids[p] = scene.triangles[st.tri].instance;
           else shade(st, b0, b1, b2, sx, sy, color, p * 3);
         }

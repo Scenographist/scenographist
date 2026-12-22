@@ -26,6 +26,7 @@ export function Inspector({
   onIsolate,
   disabled,
   generate,
+  active = true,
 }: {
   scene: Scene;
   object?: SceneObject;
@@ -40,6 +41,8 @@ export function Inspector({
   disabled: boolean;
   /** Mode-specific section, e.g. Dress mode's Generate controls (#9). */
   generate?: ReactNode;
+  /** The phone keeps a CAD draft mounted while viewing its canvas. */
+  active?: boolean;
 }) {
   const units = useDisplayUnits();
   const history = useQuery<SceneLog[]>({
@@ -120,8 +123,8 @@ export function Inspector({
         <span className="text-xs uppercase tracking-wider">Inspector</span>
         <ProvenanceTag value={object.provenance} />
       </div>
-      {savedCad && <CadRecipeEditor key={object.id} sceneId={scene.id} revision={scene.revision} objectId={object.id} saved={savedCad}
-        disabled={disabled || object.locked || blockoutSettings(scene).structureLocked} />}
+      {savedCad && <CadRecipeEditor key={object.id} sceneId={scene.id} revision={scene.revision} objectId={object.id} object={object} saved={savedCad}
+        active={active} disabled={disabled || object.locked || blockoutSettings(scene).structureLocked} />}
       {onIsolate && (
         <Button size="sm" variant="outline" onClick={() => onIsolate(object.id)}>
           Isolate parts <kbd className="ml-2 text-[10px]">⏎</kbd>
