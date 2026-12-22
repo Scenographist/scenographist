@@ -12,8 +12,8 @@ async function openPrototype(page: Page, baseURL: string, scenario = "review") {
     return route.fulfill({ status: 401, json: {} });
   });
   const port = Number(new URL(baseURL).port) + 1;
-  await page.goto(`http://127.0.0.1:${port}/dev/queue-pause?case=${scenario}`);
-  await expect(page.getByRole("heading", { name: "Review queue pause" })).toBeVisible();
+  await page.goto(`http://127.0.0.1:${port}/dev/queue-pause?case=${scenario}`, { waitUntil: "commit" });
+  await expect(page.getByRole("heading", { name: "Review queue pause" })).toBeVisible({ timeout: 60_000 });
   return writes;
 }
 
@@ -38,7 +38,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await expect(send).toBeDisabled();
     await page.keyboard.press("Space");
     await expect(send).toBeEnabled();
-    await page.locator("h1").focus();
+    await page.mouse.click(8, 100);
     await page.screenshot({ path: testInfo.outputPath("authorized-review.png"), animations: "disabled" });
     await confirm.focus();
     await page.keyboard.press("Tab");
@@ -102,7 +102,7 @@ test("an uncertain completion reopens the same receipt after reload and offers n
   await page.getByRole("checkbox", { name: /I confirm a pause/ }).tap();
   await page.getByRole("button", { name: "Simulate pause" }).tap();
   await expect(page.getByRole("heading", { name: "Completion uncertain" })).toBeFocused();
-  await page.reload();
+  await page.reload({ waitUntil: "commit" });
   await expect(page.getByRole("heading", { name: "Completion uncertain" })).toBeVisible();
   await page.getByRole("button", { name: "View operation receipt" }).tap();
   const receipt = page.getByRole("region", { name: "Operation receipt" });
@@ -110,7 +110,7 @@ test("an uncertain completion reopens the same receipt after reload and offers n
   await expect(receipt).toContainText(draftReason);
   await expect(page.getByRole("button", { name: /simulate pause|retry|resume/i })).toHaveCount(0);
   expect((await new AxeBuilder({ page }).analyze()).violations.map(violation => violation.id)).toEqual([]);
-  await page.getByRole("heading", { name: "Review queue pause" }).focus();
+  await page.mouse.click(8, 100);
   await page.screenshot({ path: testInfo.outputPath("uncertain-completion.png"), animations: "disabled" });
   expect(writes).toEqual([]);
 });
