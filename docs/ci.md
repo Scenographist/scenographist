@@ -295,9 +295,10 @@ Retries stay at zero and no rate limit changed.
 
 ## Owner decisions
 
-1. **Require `ci-gate`.** First let it report on a pull request. Then the owner
-   can add a branch rule or ruleset on `main` requiring the `ci-gate` check. As
-   of `dbc3604`, `main` is unprotected, with no required checks or rulesets.
+1. **Require the three merge checks.** The owner can require `ci-gate`,
+   `design-coverage` and `experience-geometry` from GitHub Actions after
+   rehearsing the rule. The [21 December qualification](ci-qualification-2026-12-21.md#main-branch-rules--457)
+   records the exact setup, preview checks and rollback.
 2. **Main push supersession.** The concurrency group `ci-${{ github.ref }}`
    with `cancel-in-progress: true` cancelled 10 of the latest 12 main pushes
    (2026-12-10). Every merge still reached a tested tip.
