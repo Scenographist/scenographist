@@ -44,6 +44,9 @@ only through another package, it is `via:<package>`. The source is not part of
 the ID, so npm audit and dependency review give the same advisory on the same
 package the same ID.
 
+npm lists an advisory once per affected version range. Those entries become one
+finding: its ranges are joined with ` || ` and it takes the highest severity.
+
 Advisory titles, summaries, messages and dependency paths are not stored. A
 finding keeps a package name, a version or range, a severity, a GHSA ID and an
 `https` advisory URL.
@@ -81,6 +84,19 @@ from qualified evidence. The record must match the repository and both
 revisions. A remediation can only name a resolved finding in a comparable
 delta. The caller supplies the finding-to-repair association.
 
+## SARIF export
+
+`dependency-sarif.mjs` writes a findings document as SARIF 2.1.0. It accepts
+only a document that passes `validateFindings()`, so no registry text can reach
+the output.
+
+- Each finding is one result. The rule is its GHSA ID, or `transitive-dependency` for a package affected only through another one. `partialFingerprints` holds the finding ID.
+- `critical` and `high` are `error`, `moderate` is `warning`, `low` and `info` are `note`. The npm severity is kept in `properties`.
+- The location is `package-lock.json` without a line, because neither source reports one.
+- A `not-evaluated` document has `executionSuccessful: false`, the reason as a notification and no `results`. An empty `results` appears only for a completed check that found nothing.
+
+Nothing uploads the file, and no gate reads it.
+
 ## Use
 
 ```bash
@@ -88,6 +104,7 @@ node scripts/intelligence/dependency-findings.mjs audit findings.json --sha "$(g
 node scripts/intelligence/dependency-findings.mjs review vulnerable-changes.json review.json --sha <head>
 node scripts/intelligence/dependency-findings.mjs review - review.json --sha <head> --unavailable review-unavailable
 node scripts/intelligence/dependency-findings.mjs delta base.json head.json delta.json
+node scripts/intelligence/dependency-sarif.mjs findings.json findings.sarif
 ```
 
 Arguments after `--` go to `npm audit`. For example,
@@ -123,6 +140,11 @@ Base `9f0cde63ad632c58d2c03a0cfa8896b4de8438ce`, Node v22.23.5, npm against the 
 - A real outage, `audit -- --registry http://127.0.0.1:9/`: `not-evaluated`, `registry-unavailable`, `counts: null`, exit 1. The delta `86bc7d8 → outage` is `comparable: false` (`head-not-evaluated`), with nothing resolved.
 
 Counts are per finding, so one package with two advisories counts twice. npm's own `metadata.vulnerabilities` counts packages. The two are checked against each other at the package level, and any disagreement gives `report-incomplete`.
+
+Update, 22 December 2026: the two oldest lockfiles (`32c191e`, `64cfdc6`) are now
+`report-incomplete`. `npm-audit.mjs` keeps at most 20 entries per package, and a
+package there reaches that limit, so its list may be cut short. `86bc7d8` gives
+the same 48 findings as above, and its SARIF has 48 results.
 
 ## Limitations
 
