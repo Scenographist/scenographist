@@ -144,7 +144,10 @@ test("Fleet separates unavailable and observed fixture data and stays keyboard a
       environment: "test", asOf: new Date().toISOString(), partial: false,
       pools: [{ id: "studio", site_class: "studio", dispatch_enabled: 0 }],
       nodes: [{ id: "fixture-node", pool: "studio", slots: [{ vramBytes: 16 * 1024 ** 3 }], status: "draining", lastSeen: null }],
-      queue: { scope: "local-fixture", queued: 2, oldestWaitMs: null, multipleSlotsRequired: 1 },
+      queue: {
+        scope: "local-fixture", queued: 2, oldestWaitMs: null, multipleSlotsRequired: 1,
+        ...(calls > 1 ? { waitingReasons: { poolPaused: 1, noReadyNode: 0, noCompatibleGpu: 0, compatibleNodesBusy: 0 } } : {}),
+      },
     } });
   });
   await page.reload();
@@ -154,7 +157,10 @@ test("Fleet separates unavailable and observed fixture data and stays keyboard a
   await expect(page.getByText("16 GiB", { exact: true })).toBeVisible();
   await expect(page.getByText("Not reported", { exact: true })).toHaveCount(2);
   const before = calls;
+  await expect(page.getByText("Pool dispatch paused", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Refresh fleet" }).press("Enter");
   await expect.poll(() => calls).toBeGreaterThan(before);
+  await expect(page.getByText("Pool dispatch paused", { exact: true })).toBeVisible();
+  await expect(page.getByText("Compatible nodes busy", { exact: true })).toHaveCount(0);
   await audit(page, "fleet");
 });

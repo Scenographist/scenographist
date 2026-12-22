@@ -10,6 +10,18 @@ import { currentAdminError, useVerifiedAdminData } from "./verified-read";
 
 const count = z.number().int().nonnegative();
 const timestamp = z.string().datetime();
+const waitingReasons = z.object({
+  poolPaused: count,
+  noReadyNode: count,
+  noCompatibleGpu: count,
+  compatibleNodesBusy: count,
+});
+const reasonLabels = {
+  poolPaused: "Pool dispatch paused",
+  noReadyNode: "No eligible node online",
+  noCompatibleGpu: "No GPU matches memory, runtime and recipe",
+  compatibleNodesBusy: "Compatible nodes busy",
+};
 const observation = z.object({
   environment: fleetId,
   asOf: timestamp,
@@ -22,7 +34,10 @@ const observation = z.object({
     id: fleetId, pool: fleetId, status: z.enum(["online", "offline", "draining", "revoked"]),
     lastSeen: timestamp.nullable(), slots: z.array(z.object({ vramBytes: count })).max(16),
   })).max(100),
-  queue: z.object({ scope: z.literal("local-fixture"), queued: count, oldestWaitMs: count.nullable(), multipleSlotsRequired: count }),
+  queue: z.object({
+    scope: z.literal("local-fixture"), queued: count, oldestWaitMs: count.nullable(), multipleSlotsRequired: count,
+    waitingReasons: waitingReasons.optional(),
+  }),
 });
 
 const endpoint = "/api/admin/fleet";
@@ -47,6 +62,7 @@ export function FleetView({ onDenied }: { onDenied: () => void }) {
   const unavailable = error instanceof AdminRequestError && error.kind === "not-found";
   useEffect(() => { if (denied) onDenied(); }, [denied, onDenied]);
   if (denied) return null;
+  const reasons = data?.queue.waitingReasons;
 
   return (
     <section aria-labelledby="fleet-title" className="space-y-3">
@@ -72,6 +88,9 @@ export function FleetView({ onDenied }: { onDenied: () => void }) {
             <div><dt>Queued fixtures</dt><dd>{data.queue.queued}</dd></div>
             <div><dt>Oldest wait</dt><dd>{data.queue.oldestWaitMs === null ? "Not reported" : `${Math.round(data.queue.oldestWaitMs / 1000)} s`}</dd></div>
             <div><dt>Waiting for multiple slots</dt><dd>{data.queue.multipleSlotsRequired}</dd></div>
+            {reasons && (Object.keys(reasonLabels) as (keyof typeof reasonLabels)[]).map(reason =>
+              reasons[reason] > 0 && <div key={reason}><dt>{reasonLabels[reason]}</dt><dd>{reasons[reason]}</dd></div>
+            )}
           </dl>
           {data.pools.length > 0 && (
             <ul aria-label="Fleet pools" className="flex flex-wrap gap-2 text-xs">
