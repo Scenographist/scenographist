@@ -14,7 +14,7 @@ It exits 0 when every format conforms and 1 otherwise. `--tested-sha <sha> --out
 |---|---|
 | Scene, expected corners, comparison, receipt | `format-conformance.ts` |
 | Readers for the five formats | `format-readers.ts` |
-| The exporters under test | `format-writers.mjs` (re-exports only) |
+| The exporters under test and receipt helpers | `format-writers.mjs` (re-exports only) |
 
 - **Scene.** No object is centred on an axis and no box has two equal sides. Two boxes turn about all three axes, two have parents, one object is hidden, and two fixtures hang on a turned bar.
 - **Expected corners** come from the scene with quaternions, written separately from the exporters' matrices. One case is worked out by hand in the test.
