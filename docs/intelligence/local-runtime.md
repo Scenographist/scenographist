@@ -21,15 +21,15 @@ The contract is `sceno.intelligence.local-runtime/v1`, provisional until #583. R
   - a declared overhead (512 MiB by default).
 
   It fits when that is at most capacity × (1 − reserve), with a default reserve of 20%. Total memory is used rather than free memory, so the answer is reproducible.
-- **Quantization:** only whole block formats with exact bits per weight: `f32` 32, `f16` and `bf16` 16, `q8_0` 8.5, `q6_k` 6.5625, `q5_k` 5.5, `q4_k` and `q4_0` 4.5. Mixed GGUF variants (`_K_M`, `_K_S`) vary per file and are refused rather than guessed.
+- **Quantization:** only whole block formats with exact bits per weight and safe integer accounting: `f32` 32, `f16` and `bf16` 16, `q8_0` 8.5, `q6_k` 6.5625, `q5_k` 5.5, `q4_k` and `q4_0` 4.5. Mixed GGUF variants (`_K_M`, `_K_S`) vary per file and are refused rather than guessed.
 - **Model registry (`validateRegistry`, `checkInstalled`):**
   - The schema is closed: id, family, parameters, quantization, format, weights (relative path, bytes, SHA-256), license (SPDX, reviewer), architecture, admission.
   - There is **no URL, source or download field**, so a registry cannot request acquisition.
-  - Absent weights are `not-installed` and are never fetched. A wrong size or digest, or a symlink, is reported.
+  - Absent weights are `not-installed` and are never fetched. A wrong size or digest is reported. Parent and leaf symlinks are refused, and the hash is read from a bounded open file.
   - Admission must be `{generation: null, status: "pending"}` until SCENO-INT-24 provides approved generations.
 - **Metered runner (`runPlan`):**
   - Refuses: a non-local endpoint; a plan whose model id and digest are not a registry entry; a runtime that is not the adapter's; and any non-fixture model.
-  - Wall time is measured by the runner, not reported by the adapter. A slow adapter therefore exceeds the #609 budget whatever it claims.
+  - The runner measures wall time and cancels a stalled cooperative fixture adapter. The [fixture comparison](sealed-eval.md#executed-fixture-comparison) also checks installed bytes and the memory estimate before loading. The adapter supplies token counts.
 - **Benchmark protocol (`runBenchmark`):**
   - The plan pins model and digest, runtime, hardware fingerprint, prompts (the #609 suite digest), seed, temperature 0, max tokens, warmup and at least 2 repetitions.
   - Warmup passes are discarded.

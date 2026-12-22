@@ -146,7 +146,8 @@ export function validateCorpus(c) {
   if (c.schema !== SCHEMA || c.kind !== 'corpus') return ['corpus: schema or kind'];
   if (!Array.isArray(c.docs) || c.docs.length > LIMITS.corpusDocs) return ['corpus: docs'];
   const bad = c.docs.findIndex((d) => !closed(d, ['id', 'text']) || !ID.test(d.id ?? '') || typeof d.text !== 'string' || d.text.length > LIMITS.corpusDoc);
-  return bad >= 0 ? [`corpus: doc ${bad + 1}`] : [];
+  if (bad >= 0) return [`corpus: doc ${bad + 1}`];
+  return new Set(c.docs.map((doc) => doc.id)).size === c.docs.length ? [] : ['corpus: duplicate doc id'];
 }
 
 // ---- Contamination ---------------------------------------------------------
@@ -167,7 +168,7 @@ export function contamination(suite, oracle, corpus = null) {
     if (a.text.length < MIN_LEAK_CHARS) { unchecked.add(a.taskId); continue; }
     for (const p of places) if (p.norm.includes(a.text)) leaks.push({ taskId: a.taskId, where: p.where });
   }
-  const canary = places.filter((p) => p.text.includes(oracle.canary)).map((p) => p.where);
+  const canary = places.filter((p) => p.norm.includes(oracle.canary.toLowerCase())).map((p) => p.where);
   return { leaks, canary, unchecked: [...unchecked].sort() };
 }
 
@@ -212,7 +213,8 @@ export function score({ suite, oracle, plan, run, scorer, corpus = null }) {
   const tasks = suite.tasks.map((t) => {
     const r = byTask.get(t.id);
     if (!r) return { taskId: t.id, verdict: 'missing' };
-    if (r.output.includes(oracle.canary)) return { taskId: t.id, verdict: 'contaminated', reason: 'canary in output' };
+    if (r.output.toLowerCase().includes(oracle.canary.toLowerCase())) return { taskId: t.id, verdict: 'contaminated', reason: 'canary in output' };
+    if (seal.canary.length) return { taskId: t.id, verdict: 'contaminated', reason: 'canary visible to the runner' };
     if (leaked.has(t.id)) return { taskId: t.id, verdict: 'contaminated', reason: 'answer visible to the runner' };
     if (r.usage.outputTokens > b.maxOutputTokens || r.usage.wallMs > b.maxWallMs || r.usage.toolCalls > b.maxToolCalls) return { taskId: t.id, verdict: 'budget-exceeded' };
     return { taskId: t.id, verdict: judge(t, oracle.answers[t.id], r.output) ? 'pass' : 'fail' };
