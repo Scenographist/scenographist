@@ -4,7 +4,7 @@
 // experience-geometry workflow runs the builder on fresh output.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -169,6 +169,30 @@ describe('refusals', () => {
     const other = copy();
     editJson(join(other, 'route-report.json'), (r) => r.routes.push(r.routes[0]));
     assert.throws(build(other), refusal('DUPLICATE_FIXTURE'));
+  });
+
+  test('a report that leaves out every route of an authored fixture', () => {
+    // Without the refusal the fixture would get no receipt and the rest would pass.
+    for (const fixture of [MUSEUM, IMMERSIVE]) {
+      const root = copy();
+      editJson(join(root, 'route-report.json'), (r) => (r.routes = r.routes.filter((e) => e.fixture !== fixture)));
+      assert.throws(build(root), refusal('MISSING_INPUT'));
+    }
+  });
+
+  test('the same when the layout lost its routes too', () => {
+    const root = copy();
+    editJson(join(root, MUSEUM, 'exhibition-layout.json'), (l) => (l.routes = []));
+    editJson(join(root, 'route-report.json'), (r) => (r.routes = r.routes.filter((e) => e.fixture !== MUSEUM)));
+    assert.throws(build(root), refusal('MISSING_INPUT'));
+  });
+
+  test('a built fixture without routes, or a source that was not built, needs no report entry', () => {
+    const root = copy();
+    mkdirSync(join(root, 'authored-material-assembly'));
+    writeFileSync(join(root, 'authored-material-assembly', 'exhibition-layout.json'), '{"routes":[]}\n');
+    cpSync(join(root, 'source', 'museum.json'), join(root, 'source', 'exhibition-event.json'));
+    assert.equal(routeReceipts(options(root)).length, 2);
   });
 
   test('unsafe fixture, source and route names', () => {
