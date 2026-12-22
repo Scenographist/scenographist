@@ -22,4 +22,8 @@ Select a saved take with a native composition and open **Preview frozen cells**.
 
 Tab through the disclosure to **Frozen object**. Use the arrow keys or touch to select an object by its stable ID. The camera can move to its summary while the mesh is unavailable. **Bounds only** means measurements are pending verified mesh data. The preview never offers measuring or editing controls. **Retry cell detail** retries failed meshes and returns focus to the object selector. After a graphics reset, use **Restart 3D view** to return to the same frozen revision, selection and camera. Both actions stay inside Takes. Close the disclosure to return to the take list.
 
+- The selected Gallery panel stays available as a bounds-only proxy while its detail request has failed. [Phone, 390 × 844](evidence/frozen-cell-recovery/phone.png)
+- The same selection remains after retry restores both meshes in the cell. [Desktop, 1440 × 900](evidence/frozen-cell-recovery/desktop.png)
+- The Chromium fixture took 3,623 ms from opening the disclosure to an enabled object selector. It recorded three mesh requests and 10,568 delivered payload bytes before the injected graphics reset. This is one local run of a read-only preview. [Measurement receipt](evidence/frozen-cell-recovery/measurements.json)
+
 The preview covers authored native composition. Full mixed-scene assets, released textures, cameras, lights, scores, eager-load comparisons and nominated-device measurements remain open. The analytical starter geometry is authored and unreviewed.
