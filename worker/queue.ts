@@ -451,15 +451,17 @@ export async function startJob(
 
   if (!started.meta.changes) {
     // Keep a late task ID for reconciliation. Only an explicit cancellation
-    // can trigger provider cancellation after the job has stopped.
+    // can trigger provider cancellation after the job has stopped. Layout and
+    // split cancels still record that stop as failed with error "Cancelled".
     const stopped = await env.DB.prepare(
       `UPDATE generation_jobs SET provider_job_id = ?, started_at = COALESCE(started_at, ?), updated_at = ?
        WHERE id = ? AND user_id = ? AND provider = ? AND provider_job_id IS NULL
-       AND (status = 'cancelled' OR (status = 'failed' AND status_reason = ?)) RETURNING status`,
+       AND (status = 'cancelled' OR (status = 'failed' AND (error = 'Cancelled' OR status_reason = ?)))
+       RETURNING status, error`,
     )
       .bind(task.taskId, time, time, job.jobId, job.userId, provider, PROVIDER_OUTCOME_UNKNOWN)
-      .first<{ status: string }>();
-    if (stopped?.status === "cancelled")
+      .first<{ status: string; error: string | null }>();
+    if (stopped && (stopped.status === "cancelled" || stopped.error === "Cancelled"))
       await adapter.cancel?.(key, task, adapterConfig(env, adapter)).catch(() => undefined);
     return "skipped";
   }
