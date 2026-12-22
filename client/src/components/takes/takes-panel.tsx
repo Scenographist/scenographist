@@ -26,6 +26,7 @@ import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Viewport, type ViewportExtras } from "@/components/studio/viewport";
 import { PublishTake } from "./publish-take";
+import { StillRequest } from "./still-request";
 
 const THUMB = { width: 320, height: 200 };
 const assetUrl = (key: string) =>
@@ -784,6 +785,7 @@ export function TakesPanel({
                 );
               })}
             </ol>
+            {open && focused && <StillRequest key={focused.id} take={focused} />}
           </>
         ) : (
           <div className="space-y-4">

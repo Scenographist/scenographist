@@ -6,10 +6,12 @@ import type { Take } from "@shared/takes";
 import { getQueryFn } from "@/lib/queryClient";
 import { handleShortcut, useShortcuts } from "@/lib/shortcuts";
 import { TakesPanel, differenceColours, serverReason, takeTree } from "./takes-panel";
+import type { Viewport as StudioViewport } from "@/components/studio/viewport";
 
 // The panel's viewports need WebGL; the panel's behaviour does not.
 vi.mock("@/components/studio/viewport", () => ({
-  Viewport: () => <div data-testid="viewport" />,
+  Viewport: ({ scene, cameraPose }: React.ComponentProps<typeof StudioViewport>) =>
+    <div data-testid="viewport" data-revision={scene.revision} data-pose={JSON.stringify(cameraPose)} />,
 }));
 
 const scene: Scene = {
@@ -91,6 +93,30 @@ function setup(initialTakeId: string | null = null, onOpenChange: (open: boolean
 }
 const row = (n: number) => screen.getByRole("button", { name: new RegExp(`^Take ${n} · `) }).closest("li")!;
 const actionsOf = (n: number) => within(row(n)).getAllByRole("button").filter((b) => !b.hasAttribute("data-take-row"));
+
+it("shows a manual render preview from the selected frozen camera without submitting a job", async () => {
+  const camera: Scene["objects"][number] = {
+    id: "frozen-camera", name: "Frozen Camera A", kind: "camera", group: "cameras", role: "camera", parentId: null,
+    params: { sensorFormat: "Full frame", sensorWidth: 36, sensorHeight: 24, focalLength: 35, focusDistance: 4, aperture: 2.8, aspect: "16:9" },
+    position: { x: 2, y: 3, z: 8 }, size: { width: .2, depth: .3, height: .2 }, rotation: { x: 0, y: 0, z: 0 },
+    asset: null, material: null, notes: null, visible: true, locked: false, status: "draft", provenance: "exact",
+  };
+  replies["GET /api/takes/t1"] = { body: { ...takes[0], snapshot: { ...scene, revision: 1, objects: [camera] } } };
+  await setup("t1");
+  fireEvent.click(screen.getByText("Render still"));
+  const select = await screen.findByLabelText("Frozen camera");
+  expect(screen.getByText("Take 1 · Take 1 · Revision 1")).toBeTruthy();
+  expect(screen.getByText("1280 × 720 px")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Render", exact: true }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(select, { target: { value: camera.id } });
+  fireEvent.click(screen.getByRole("button", { name: "Show manual preview" }));
+  const viewport = screen.getByTestId("viewport");
+  expect(viewport.getAttribute("data-revision")).toBe("1");
+  expect(JSON.parse(viewport.getAttribute("data-pose")!)).toMatchObject({ position: [2, 3, 8], target: [2, 3, 7] });
+  fireEvent.click(within(row(2)).getByRole("button", { name: /^Take 2 ·/ }));
+  expect(screen.queryByTestId("viewport")).toBeNull();
+  expect(calls.every(call => call.method === "GET")).toBe(true);
+});
 
 it("builds branch columns and names the take a branch starts from", () => {
   const tree = takeTree(takes);
