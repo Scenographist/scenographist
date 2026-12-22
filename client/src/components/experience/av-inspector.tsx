@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { Scene, SceneOp } from '@shared/scene';
 import { surfaceGeometry } from '@shared/lens/experience/audiovisual';
 import { AV_INPUT_LABELS, INPUT_SOURCES, type AvInputId } from '@shared/lens/experience/av-inspector';
-import { AV_KEY, avEvidenceHandoff, avOf, avOp, bindAvObject, emptyAv, resolveAvInput, savedAvSchema, type AvRole, type SavedAv } from '@shared/lens/experience/av-scene';
+import { AV_COMPARISON_KEY, AV_KEY, bindAvObject, resolveAvInput, type AvRole, type SavedAv } from '@shared/lens/experience/av-scene';
 import { experienceOf } from '@shared/lens/experience/saved';
 import { Button } from '@/components/ui/button';
 import { formatLength, useDisplayUnits } from '@/lib/units';
@@ -10,6 +10,7 @@ import { registerShortcut } from '@/lib/shortcuts';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { journeyLabels, type JourneySelection } from './journey-selection';
 import type { RefusedEdit } from '@/hooks/use-scene';
+import { useAvSetup } from './use-av-setup';
 
 const field = 'rounded border bg-background px-2 py-1 text-xs min-w-0 max-w-full';
 const roles = ['screen', 'lens', 'viewer'] as const;
@@ -55,48 +56,54 @@ function AvDiagram({ scene, setup, selected, onSelect, elevation }: { scene: Sce
   </svg>;
 }
 
+function ThrowSummary({ label, scene, setup, units, active, onEdit }: {
+  label: string;
+  scene: Scene;
+  setup: Pick<ReturnType<typeof useAvSetup>, 'draft' | 'report' | 'saving'>;
+  units: ReturnType<typeof useDisplayUnits>;
+  active: boolean;
+  onEdit: () => void;
+}) {
+  const screen = scene.objects.find(object => object.id === setup.draft.screenObjectId)?.name;
+  const lens = scene.objects.find(object => object.id === setup.draft.lensObjectId)?.name;
+  const min = setup.report?.results.find(row => row.id === 'throwDistanceMinM');
+  const max = setup.report?.results.find(row => row.id === 'throwDistanceMaxM');
+  return <section aria-label={label} className="min-w-0 space-y-2 rounded border p-3">
+    <h3 className="font-medium">{label}</h3>
+    <p className="break-words">{screen ?? 'Screen missing'} · {lens ?? 'Lens missing'}</p>
+    <p className="text-muted-foreground">{setup.saving ? 'Saving' : setup.report?.source === 'saved' ? 'Saved setup' : 'Preview'}</p>
+    <p role="status">
+      {min?.evidence === 'blocked' ? `Blocked: missing ${min.missing.map(id => AV_INPUT_LABELS[id].label).join(', ')}`
+        : typeof min?.value === 'number' && typeof max?.value === 'number'
+          ? `${formatLength(min.value, units, 3)} – ${formatLength(max.value, units, 3)} · ${min.evidence}`
+          : 'Check the setup inputs to compute the throw range.'}
+    </p>
+    <Button type="button" size="sm" variant={active ? 'secondary' : 'outline'} aria-pressed={active} onClick={onEdit}>Edit {label.toLowerCase()}</Button>
+  </section>;
+}
+
 export function AvInspector({ scene, selected, onSelect, onEdit, disabled, refused, journey, onJourneyZone, requestOpen }: { scene: Scene; selected: string[]; onSelect: (id: string) => void; onEdit: (ops: SceneOp[]) => void; disabled: boolean; refused?: RefusedEdit | null; journey?: JourneySelection; onJourneyZone?: (zoneId: string | null, routeId?: string | null) => void; requestOpen?: { key: number; returnFocus: HTMLElement | null } }) {
-  const stored = avOf(scene), signature = JSON.stringify(stored), plan = experienceOf(scene);
+  const plan = experienceOf(scene);
   const units = useDisplayUnits(), [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState<SavedAv>(() => stored ?? emptyAv()), [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const loaded = useRef({ sceneId: scene.id, signature });
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [editComparison, setEditComparison] = useState(false);
+  const primary = useAvSetup(scene, AV_KEY, disabled, refused);
+  const comparison = useAvSetup(scene, AV_COMPARISON_KEY, disabled, refused);
+  const comparisonActive = compareOpen && editComparison;
+  const active = comparisonActive ? comparison : primary;
+  const blocked = disabled || primary.saving || comparison.saving;
   const returnFocus = useRef<HTMLElement | null>(null);
   useEffect(() => { if (requestOpen) { returnFocus.current = requestOpen.returnFocus; setOpen(true); } }, [requestOpen]);
-  const submission = useRef<{ value: SavedAv; startedAt: number; waited: boolean } | null>(null);
   useEffect(() => {
-    if (loaded.current.sceneId !== scene.id) {
-      submission.current = null; setSaving(false); setDraft(stored ?? emptyAv()); setError('');
-      loaded.current = { sceneId: scene.id, signature }; return;
-    }
-    const attempt = submission.current;
-    // useScene publishes an optimistic snapshot while disabled/pending. It is
-    // not a storage acknowledgement and must not replace a staged draft.
-    if (disabled) { if (attempt) attempt.waited = true; return; }
-    if (attempt) {
-      const acknowledged = signature === JSON.stringify(savedAvSchema.parse(attempt.value));
-      const rejection = refused && Date.parse(refused.time) >= attempt.startedAt && refused.ops.some(op => op.type === 'set scene setting' && op.key === AV_KEY);
-      if (acknowledged) { setDraft(stored ?? emptyAv()); setError(''); }
-      else if (attempt.waited || rejection) { setDraft(attempt.value); setError(rejection ? refused!.message : 'AV setup was not saved. Review the scene and retry.'); }
-      else return;
-      submission.current = null; setSaving(false);
-      loaded.current = { sceneId: scene.id, signature }; return;
-    }
-    if (loaded.current.signature !== signature) {
-      setDraft(stored ?? emptyAv()); setError(''); loaded.current = { sceneId: scene.id, signature };
-    }
-  }, [scene.id, signature, disabled, refused?.time]);
-  useEffect(() => setOpen(false), [scene.id]);
+    setOpen(false);
+    setCompareOpen(false);
+    setEditComparison(false);
+  }, [scene.id]);
   useEffect(() => plan ? registerShortcut({ id: 'studio-av-inspector', key: '', label: 'AV: open evidence inspector', run: () => {
     setOpen(true);
   } }) : undefined, [scene.id, !!plan]);
   if (!plan) return null;
-  const parsed = savedAvSchema.safeParse(draft), report = parsed.success ? avEvidenceHandoff(scene, parsed.data) : null;
-  const resolved = parsed.success ? resolveAvInput(parsed.data, scene) : null;
-  // Compare validated values, not the property order of partially edited fields.
-  // A successful identical server write need not change the setting signature.
-  const canonical = parsed.success ? { ...parsed.data, input: resolved! } : null;
-  const dirty = JSON.stringify(canonical ?? draft) !== signature;
+  const { draft, setDraft, error, setError, saving, dirty, parsed, report, resolved } = active;
   const evidence = (id: AvInputId, patch: Record<string, unknown>) => setDraft(previous => {
     const next = structuredClone(previous), current = next.input[id];
     if (current.state !== 'missing') Reflect.set(next.input, id, { ...current, ...patch });
@@ -120,13 +127,21 @@ export function AvInspector({ scene, selected, onSelect, onEdit, disabled, refus
     <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto text-xs font-mono" data-testid="av-inspector" onCloseAutoFocus={e => { if (returnFocus.current?.isConnected) { e.preventDefault(); returnFocus.current.focus(); } returnFocus.current = null; }}>
     <DialogHeader><DialogTitle>AV inspector</DialogTitle><DialogDescription>Screen, lens and viewer · evidence and geometry</DialogDescription></DialogHeader>
     <div className="space-y-3 pt-2">
+      <details open={compareOpen} onToggle={event => setCompareOpen(event.currentTarget.open)}>
+        <summary className="cursor-pointer py-2">Compare projection setups</summary>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <ThrowSummary label="Primary setup" scene={scene} setup={primary} units={units} active={!comparisonActive} onEdit={() => setEditComparison(false)} />
+          <ThrowSummary label="Comparison setup" scene={scene} setup={comparison} units={units} active={comparisonActive} onEdit={() => setEditComparison(true)} />
+        </div>
+      </details>
+      {compareOpen && <h3 className="font-medium">{comparisonActive ? 'Editing comparison setup' : 'Editing primary setup'}</h3>}
       {journey?.zoneId && <section aria-label="Journey AV context" className="border-b pb-2 space-y-2">
         <p>Selected journey zone: <strong>{names.zones.get(journey.zoneId)}</strong>{journey.stopId && ` · Stop ${plan.routes.find(r => r.id === journey.routeId)!.stopIds.indexOf(journey.stopId) + 1}`}.</p>
         <p>{draft.zoneId === journey.zoneId ? 'AV inputs below are associated with this zone.' : `AV inputs below belong to ${avZone ? names.zones.get(avZone.id) : draft.zoneId ? `a missing zone (${draft.zoneId}); its evidence is not moved to another zone` : 'no zone'}. Selecting a stop does not reassign or save AV evidence.`}</p>
-        <Button size="sm" variant="outline" disabled={disabled || saving || (draft.zoneId === journey.zoneId && draft.routeId === journey.routeId)} onClick={() => setDraft({ ...draft, zoneId: journey.zoneId, routeId: journey.routeId })}>Use selected journey zone for AV</Button>
+        <Button size="sm" variant="outline" disabled={blocked || (draft.zoneId === journey.zoneId && draft.routeId === journey.routeId)} onClick={() => setDraft({ ...draft, zoneId: journey.zoneId, routeId: journey.routeId })}>Use selected journey zone for AV</Button>
       </section>}
       <p className="text-muted-foreground">Inputs/projections: canonical metres, Y up, degrees. Result lengths follow scene display units. Assigned dimensions and centres are assumptions until supported by measurement. Viewer eye uses the selected position; no eye-height offset is added. No installation fit is certified.</p>
-      <fieldset disabled={disabled || saving} className="space-y-2"><legend>AV source objects</legend>
+      <fieldset disabled={blocked} className="space-y-2"><legend>AV source objects</legend>
         {roles.map(role => <div key={role} className="flex flex-wrap items-center gap-2">
           <label className="flex flex-wrap gap-2">{labels[role]} object <select aria-label={`${labels[role]} object`} className={field} value={draft[bindings[role]] ?? ''} onChange={e => select(role, e.target.value)}>
             <option value="">Missing</option>{scene.objects.map(o => <option key={o.id} value={o.id}>{o.name} · {o.provenance}</option>)}
@@ -153,11 +168,8 @@ export function AvInspector({ scene, selected, onSelect, onEdit, disabled, refus
             {actual.state !== 'missing' && <p className="text-muted-foreground break-words">Resolved source: {actual.source} · {actual.reference}</p>}
           </fieldset>;
         })}
-        <Button disabled={!dirty || !canonical || saving} onClick={() => { if (canonical && !disabled && !saving) {
-          submission.current = { value: canonical, startedAt: Date.now(), waited: false };
-          setSaving(true); setDraft(canonical); setError(''); onEdit([avOp(canonical)]);
-        } }}>Save AV setup</Button>
-        <Button variant="ghost" onClick={() => { setDraft(stored ?? emptyAv()); setError(''); }}>Discard AV changes</Button>
+        <Button disabled={!dirty || !parsed.success || blocked} onClick={() => active.save(onEdit)}>Save AV setup</Button>
+        <Button variant="ghost" onClick={active.discard}>Discard AV changes</Button>
       </fieldset>
       <p role="status">{saving ? 'Saving AV setup…' : dirty ? 'AV changes are not saved' : 'AV setup saved'}</p>
       {(error || !parsed.success) && <p role="alert">{error || 'Enter finite positive dimensions and a valid ratio range with evidence references before saving or computing.'}</p>}

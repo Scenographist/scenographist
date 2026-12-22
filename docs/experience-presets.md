@@ -127,8 +127,10 @@ lens or viewer geometry whose bound object has moved, is generated, or no longer
 exists. A lens that is no longer in the scene loses its throw-ratio evidence.
 Every missing or downgraded value adds a question to "Unresolved questions".
 
-**Saved AV set-up.** The package writer reads `avOf(scene)` (#135, `lens-av`) and
-passes `{...saved, input: resolveAvInput(saved, scene)}`. The resolver
+**Saved AV set-ups.** The package writer reads `lens-av` and the optional
+`lens-av-comparison` (#135) from the captured scene. It matches each projector
+or LED screen to its saved binding. If both set-ups bind the same device, the
+schedule leaves its range blank and asks which one applies. The resolver
 re-derives screen, lens and viewer geometry from the bound objects:
 
 - an unbound or deleted object is `missing`;
