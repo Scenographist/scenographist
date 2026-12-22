@@ -260,8 +260,8 @@ it("shows collision from the plan and the completed package, outside Options", a
   await waitFor(() => expect(screen.getByTestId("export-collision-plan").textContent).toContain("Collision meshes planned"));
   fireEvent.click(screen.getByLabelText("Collision meshes"));
   expect(screen.getByTestId("export-collision-plan").textContent).toContain("No collision meshes");
-  await waitFor(() => expect((screen.getByRole("button", { name: "Export", exact: true }) as HTMLButtonElement).disabled).toBe(false));
-  fireEvent.click(screen.getByRole("button", { name: "Export", exact: true }));
+  await waitFor(() => expect((screen.getByRole("button", { name: /^Export$/ }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: /^Export$/ }));
   expect((await screen.findByTestId("export-collision-delivery")).textContent).toContain("No collision meshes");
   expect(screen.getByTestId("delivery-opened").textContent).toContain("Not opened in a named receiver");
 });
