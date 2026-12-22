@@ -2,8 +2,9 @@ import { beforeEach, expect, it } from 'vitest';
 import { env } from 'cloudflare:test';
 import { proposeCadPart } from '../../shared/cad-part';
 import type { CadApplyReceipt } from '../../shared/native-cad/saved';
+import { isOwnerSceneMedia } from '../lib/scene-media-access';
 import { createScene, edit, getScene } from './scene-fixtures';
-import { json, registerUser, requestAs, resetDatabase } from './helpers';
+import { json, registerUser, request, requestAs, resetDatabase } from './helpers';
 
 beforeEach(resetDatabase);
 
@@ -177,4 +178,49 @@ it('saves the notched planar panel and keeps its durable feature IDs through a p
   expect(second.params.volumeM3).toBeCloseTo(0.181, 12);
   expect(second.params.featureIds).toEqual(first.params.featureIds);
   expect(second.params.meshSha256).not.toBe(first.params.meshSha256);
+});
+
+it('delivers a saved CAD mesh to its owner and through a review link, and to nobody else', async () => {
+  const owner = await registerUser('cad-media@example.test');
+  const other = await registerUser('other-cad-media@example.test');
+  const scene = await createScene(owner);
+  const applied = await requestAs(owner, `/api/scenes/${scene.id}/cad-parts/apply`, json('POST', {
+    operationId: 'create-panel', baseRevision: scene.revision,
+    spec: proposeCadPart('panel width 2000mm depth 10cm height 1m'),
+  }));
+  expect(applied.status).toBe(200);
+  const { objectId } = await applied.json() as CadApplyReceipt;
+  const asset = (await getScene(owner, scene.id)).objects.find(object => object.id === objectId)!.asset!;
+  expect(asset).toMatch(/\/cad\/[a-f0-9]{64}\.glb$/);
+
+  const own = await requestAs(owner, `/api/assets/${asset}`);
+  expect(own.status).toBe(200);
+  expect((await own.arrayBuffer()).byteLength).toBeGreaterThan(0);
+  expect((await requestAs(other, `/api/assets/${asset}`)).status).toBe(403);
+
+  const frozen = await requestAs(owner, `/api/scenes/${scene.id}/takes`, json('POST', { name: 'For review' }));
+  expect(frozen.status).toBe(201);
+  const { id: takeId } = await frozen.json() as { id: string };
+  const created = await requestAs(owner, `/api/scenes/${scene.id}/review-links`, json('POST', { access: 'view', takeId }));
+  expect(created.status).toBe(201);
+  const { token } = await created.json() as { token: string };
+  const review = await (await request(`/api/review/${token}`)).json() as { scene: { objects: { id: string; asset: string }[] } };
+  const handle = review.scene.objects.find(object => object.id === objectId)!.asset;
+  expect(handle).toMatch(/^media-[a-f0-9]{64}\.glb$/);
+  const shared = await request(`/api/review/${token}/assets/${handle}`);
+  expect(shared.status).toBe(200);
+  await shared.arrayBuffer();
+});
+
+it('opens only the CAD mesh file shape inside the private projects namespace', () => {
+  const sha = 'a'.repeat(64);
+  const allowed = (path: string) => isOwnerSceneMedia('u1', `users/u1/${path}`);
+  expect(allowed(`projects/p1/cad/${sha}.glb`)).toBe(true);
+  expect(isOwnerSceneMedia('u2', `users/u1/projects/p1/cad/${sha}.glb`)).toBe(false);
+  for (const path of [
+    `projects/p1/files/${sha}`, `projects/p1/files/${sha}.glb`, 'projects/p1/brief-draft.json',
+    `projects/p1/takes/t1/cad/${sha}.glb`, `projects/p1/cad/x/${sha}.glb`, `projects/p1/cad/${sha}.json`,
+    `projects/p1/cad/${sha}.glb.json`, `projects/p1/cad/${sha}.glb\n`, 'projects/p1/cad/mesh.glb',
+    `projects/../cad/${sha}.glb`, `projects//cad/${sha}.glb`, `exports/p1/cad/${sha}.glb`,
+  ]) expect(allowed(path), path).toBe(false);
 });
