@@ -59,7 +59,7 @@ export interface WorldContext {
   world: THREE.Scene;
   renderer: THREE.WebGLRenderer;
   assetUrl: (key: string) => string;
-  loader: GLTFLoader;
+  loader: Pick<GLTFLoader, "parseAsync">;
   layout: WorldLayout;
   signal: AbortSignal;
   /** A line for the viewport's notes: not loaded, reduced detail, errors. */

@@ -44,6 +44,7 @@ node --test scripts/intelligence/cad-receipts.test.mjs
 |---|---|---|---|
 | `cad.step-readback` | STEP file in a validation contract (`custom/`, `templates/`) | `step`, `contract`, `readback` | The authored contract `validation-contract.json` |
 | `cad.assembly-readback` | The native assembly (`native/`, #389) | `step`, `archive`, `manifest`, `recipe`, `readback` | The analytic values in `verify-assembly.py` (`expected_solids()`), now written to its report as `expectedSolids`; counts from the manifest |
+| `cad.supplemental-readback` | Planar features and oblique cylinder | `step`, `manifest`, `recipe`, `readback` | The existing analytic expected values from `supplemental()` in the independent readback |
 
 `oracle` is `{ name: "cadquery-ocp", version: <installed version>, independent: true }`:
 OpenCascade, not the TypeScript writer under test, measured the files.
@@ -66,6 +67,7 @@ fabrication check or a structural certification.** `environment` is
 | `solid.<id>.volume` | volume, mm3 | 0.001 | Per occurrence |
 | `solid.<id>.area` | area, mm2 | 0.001 | |
 | `solid.<id>.centroid-x`, `-y`, `-z` | length, mm | 1e-5 | World position after nested placement |
+| `analytic.diameter-1`, `-2` | length, mm | 1e-6 | The two cylindrical faces of the oblique feature fixture |
 
 The tolerances are the checkers' own, held as constants in the builder
 (`TOLERANCES`). A tolerance written in a report is ignored, so a report cannot
@@ -124,12 +126,15 @@ The tests mutate copies and expect the matching measurement to fail:
 They also cover each refusal above, missing readbacks (incomplete), inch
 units, and determinism: the same inputs give the same record digest.
 
+The supplemental receipts bind each STEP and recipe against both the manifest
+and the OpenCascade report. They record B-rep validity, one solid, file length
+units, volume, area, centroid, the count of cylindrical faces, and diameters
+where expected. An absent measurement cannot pass. Historical assembly-only
+artifacts with no supplemental files remain readable.
+
 ## Not covered
 
 These are reported as unknowns, not as passes:
-- The supplemental STEP cases in `verify-assembly.py` (`planar-features`,
-  `oblique-cylinder`) and its analytic bore diameters. They are still checked
-  by `verify-assembly.py`; they have no receipt.
 - Any CAD application (FreeCAD, Rhino, SolidWorks and so on). No receiver is
   recorded until a dated application record exists.
 - Angle and solid-angle units. Only the length unit is measured.

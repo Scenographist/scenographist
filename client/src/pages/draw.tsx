@@ -597,7 +597,7 @@ export default function DrawPage() {
                 {colors.map((c) => (
                   <button
                     key={c}
-                    className={`h-6 w-6 rounded-md border-2 ${
+                    className={`h-7 w-7 rounded-md border-2 ${
                       color === c ? "border-primary" : "border-transparent"
                     }`}
                     style={{ backgroundColor: c }}

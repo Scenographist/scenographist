@@ -33,16 +33,16 @@ import DrawPage from "@/pages/draw";
 import LoginPage from "@/pages/login";
 import LandingPage from "@/pages/landing";
 import { PlanCheckoutRunner } from "@/components/billing/plan-checkout-runner";
-import { ErrorBoundary } from "@/components/error-boundary";
+import { ErrorBoundary, lazyRoute } from "@/components/error-boundary";
 import { useAuth } from "@/hooks/use-auth";
 import { isSuperAdmin } from "@/components/admin/api";
 
-const Studio = lazy(() => import("@/pages/studio"));
+const Studio = lazyRoute(() => import("@/pages/studio"));
 // Development-only component gallery (#4); tree-shaken from production builds.
 const GalleryPage = import.meta.env.DEV ? lazy(() => import("@/pages/gallery")) : null;
 // Development-only #156 field-mode prototype; not shipped until #158 is signed off.
 const FieldModePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/field-mode-prototype")) : null;
-const ReviewPage = lazy(() => import("@/pages/review"));
+const ReviewPage = lazyRoute(() => import("@/pages/review"));
 // Operations console (#129): loaded only when /admin is opened.
 const AdminPage = lazy(() => import("@/pages/admin"));
 

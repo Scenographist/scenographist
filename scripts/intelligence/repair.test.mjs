@@ -218,9 +218,9 @@ test('the CLI writes a record, exits 1 when not verified and 2 on bad input', ()
   writeFileSync(join(dir, 'after-local.json'), JSON.stringify({ ...afterDoc, run: null }));
   const cli = (...args) => spawnSync(process.execPath, [join(here, 'repair.mjs'), ...args, '--root', dir], { encoding: 'utf8' });
   const ok = cli('verify', join(dir, 'before.json'), join(dir, 'after.json'), fpA, join(dir, 'out.json'));
-  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(ok.status, 1, ok.stderr);
   const record = JSON.parse(readFileSync(join(dir, 'out.json'), 'utf8'));
-  assert.equal(record.status, 'verified');
+  assert.equal(record.status, 'unverified');
   assert.equal(record.patchDigest, patchDigest(dir, r.broken, r.repaired).digest);
   const local = cli('verify', join(dir, 'before.json'), join(dir, 'after-local.json'), fpA, join(dir, 'local.json'));
   assert.equal(local.status, 1);

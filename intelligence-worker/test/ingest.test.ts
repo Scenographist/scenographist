@@ -604,7 +604,7 @@ test('the owner alert sends codes and counts only, and is refused (left pending)
     constructor(readonly from: string, readonly to: string, readonly raw: string) {}
   }
   const loadEmail = async () => ({ EmailMessage });
-  const base = { INTEL_DB: emulatedDatabases().db, INTEL_KEYS: asKeysBinding(emulatedDatabases().keys), INTEL_QUARANTINE: emulatedR2(), INTEL_QUEUE: emulatedQueue(), INTEL_DLQ_METRICS: asDlqBinding({ metrics: async () => ({ backlogCount: 0, backlogBytes: 0 }) }) };
+  const base = { INTEL_DB: emulatedDatabases().db, INTEL_KEYS: asKeysBinding(emulatedDatabases().keys), INTEL_QUARANTINE: emulatedR2(), INTEL_OBJECTS: emulatedR2(), INTEL_QUEUE: emulatedQueue(), INTEL_DLQ_METRICS: asDlqBinding({ metrics: async () => ({ backlogCount: 0, backlogBytes: 0 }) }) };
   await assert.rejects(alertOwner({ ...base, INTEL_OWNER_ALERT: binding }, 'kill-switch-engaged', { batches: 1 }, (e) => logs.push(e), loadEmail), /owner-alert-not-configured/);
   assert.deepEqual([...logs], [{ event: 'owner-alert-not-configured', code: 'kill-switch-engaged' }], 'not sent, so the caller leaves it pending');
   assert.equal(sent.length, 0);

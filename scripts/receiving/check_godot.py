@@ -94,7 +94,11 @@ def check_render(case, packages, readback, manifest):
     want = [o["id"] for o in manifest["objects"]]
     need(sorted(map(str, ids)) == sorted(want), f"{case}: render ids {ids}, manifest {want}")
     by_id = {n["extras"]["id"]: n for n in inst}
-    source = {x["extras"]["id"]: x for x in src["nodes"]}
+    source = {x["extras"]["id"]: x for x in src["nodes"] if "mesh" in x and "id" in x.get("extras", {})}
+    need(sorted(source) == sorted(want), f"{case}: GLB occurrence coverage differs from manifest")
+    groups = {n["extras"]["occurrenceGroupFor"]: n["path"] for n in got["nodes"] if "occurrenceGroupFor" in n.get("extras", {})}
+    def close_vec(actual, expected):
+        return len(actual) == len(expected) and all(abs(a - b) <= 1e-5 for a, b in zip(actual, expected))
     # Instances of one glTF mesh share one Godot mesh, and distinct ones stay distinct.
     pairs = {(source[i]["mesh"], by_id[i]["mesh"]) for i in want}
     need(len({a for a, _ in pairs}) == len(pairs) == len({b for _, b in pairs}), f"{case}: mesh sharing changed {sorted(pairs)}")
@@ -105,6 +109,14 @@ def check_render(case, packages, readback, manifest):
         if mid is not None:
             need(by_id[i].get("materialExtras", {}).get("materialId") == mid, f"{case}: {i} material lost materialId {mid}")
         need(by_id[i].get("visible") is True, f"{case}: {i} render node is hidden after import")
+        entry = next(o for o in manifest["objects"] if o["id"] == i)
+        if "renderNode" in entry:
+            need(by_id[i]["name"] == entry["renderNode"], f"{case}: starter import renamed profiled render node {i}")
+            need(by_id[i]["extras"].get("displayName") == entry["name"], f"{case}: display label lost on {i}")
+            need(close_vec(by_id[i]["position"], source[i]["translation"]), f"{case}: world position changed on {i}")
+            parent = entry.get("parentId")
+            if parent in source:
+                need(parent in groups and by_id[i]["path"].startswith(groups[parent] + "/"), f"{case}: logical parent lost on {i}")
         if by_id[i]["name"] != source[i]["name"]:
             renamed.append({"id": i, "file": source[i]["name"], "godot": by_id[i]["name"]})
     lods = sorted({n.get("lods", -1) for n in inst})
@@ -117,7 +129,7 @@ def check_package(case, packages, project, readback, plan):
     manifest = json.loads((Path(packages) / base / "manifest.json").read_text())
     need(manifest["engine"] == "godot4", f"{case}: manifest engine {manifest['engine']}")
     digests = {(f["case"], f["target"], f["path"]): f["sha256"] for f in plan["files"]}
-    for name in ("collision.glb", "scene.glb"):
+    for name in ("collision.glb", "scene.glb", "manifest.json"):
         want = digests[(case, "godot4", f"engine/{name}")]
         need(sha(Path(project) / base / name) == want, f"{case}: imported {name} does not match plan.json's digest")
     settings = import_params(Path(project) / base / "collision.glb")
@@ -253,6 +265,11 @@ def self_test(packages, project, readback, walk):
     old = copy.deepcopy(readback)
     old["godot"] = "4.3-stable (official)"
     bad.append(("another Godot version", old, walk))
+    flattened = copy.deepcopy(readback)
+    for n in flattened["files"]["res://walk/godot4/engine/scene.glb"]["nodes"]:
+        if n.get("extras", {}).get("parentId") == "door-wall":
+            n["path"] = n["name"]
+    bad.append(("a render occurrence flattened out of its logical parent", flattened, walk))
     lost = copy.deepcopy(readback)
     for n in lost["files"]["res://contract/godot4/engine/scene.glb"]["nodes"]:
         n.pop("materialExtras", None)

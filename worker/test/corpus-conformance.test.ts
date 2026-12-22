@@ -232,3 +232,28 @@ describe("reproducibility and reporting (items 29–30)", () => {
     expect(excluded).toBe(0);
   });
 });
+
+describe("variant rights at manifest admission", () => {
+  it("refuses duplicate IDs, orphan variants and cross-family variants", async () => {
+    const parent = parse(venueMissingClearance);
+    const [variant] = generateVariants(parent, 1, 42);
+    await expect(buildManifest([parent, parent], SEED)).rejects.toThrow("Duplicate corpus example id");
+    expect((await buildManifest([variant], SEED)).excluded).toEqual([
+      { id: variant.id, reason: `parent ${parent.id} is not in the manifest` },
+    ]);
+    expect((await buildManifest([parent, { ...variant, familyId: "unrelated-family" }], SEED)).excluded).toEqual([
+      { id: variant.id, reason: "variant family differs from its parent" },
+    ]);
+  });
+
+  it("keeps a variant with widened rights out of training when its parent excludes training", async () => {
+    const parent = parse(venueMissingClearance);
+    const [variant] = generateVariants(parent, 1, 42);
+    expect(trainingEligible(variant)).toBe(true);
+    const revised = clone(parent);
+    revised.references[0].permission.scope = ["evaluation", "variants"];
+    const result = await buildManifest([variant, revised], SEED);
+    expect(result.excluded).toEqual([]);
+    expect(result.entries.find((entry) => entry.id === variant.id)?.trainingEligible).toBe(false);
+  });
+});

@@ -1,3 +1,4 @@
+import { ownedProject } from "../routes/projects";
 /**
  * Google Drive selected-file import boundary (#146). Not wired to any route:
  * the connector stays "Not available yet" until the owner's Google project
@@ -92,9 +93,9 @@ export interface DriveFileMeta {
  * no list, search or folder call: a folder's other files cannot be reached.
  */
 export interface DriveClient {
-  getFile(fileId: string): Promise<DriveFileMeta>;
-  download(fileId: string): Promise<Uint8Array>;
-  exportFile(fileId: string, mimeType: string): Promise<Uint8Array>;
+  getFile(fileId: string, signal?: AbortSignal): Promise<DriveFileMeta>;
+  download(fileId: string, signal?: AbortSignal): Promise<Uint8Array>;
+  exportFile(fileId: string, mimeType: string, signal?: AbortSignal): Promise<Uint8Array>;
 }
 
 /**
@@ -199,6 +200,9 @@ export interface ImportInput {
    * then `unchanged` instead of a second `applied`.
    */
   previous: ExchangeReceipt[];
+  /** A route must read its authoritative grant again before committing an import. */
+  readConnection?: () => Promise<ImportInput["connection"] | null>;
+  signal?: AbortSignal;
   now?: Date;
 }
 
@@ -222,13 +226,19 @@ export async function importSelectedFile(
   const { selection, fileId } = input;
   const now = input.now ?? new Date();
   if (selection.ownerId !== input.ownerId || selection.projectId !== input.projectId) return refuse("not_owner", 404);
-  // Before any Drive call; earlier receipts, and so the last successful exchange, stay as they were.
-  if (!canExchange(input.connection, now)) return refuse("connection_revoked", 401);
-  if (Date.parse(selection.expiresAt) <= now.getTime()) return refuse("selection_expired", 410);
+  const checkAccess = async () => {
+    if (input.signal?.aborted) return refuse("cancelled", 409);
+    if (Date.parse(selection.expiresAt) <= (input.now ?? new Date()).getTime())
+      return refuse("selection_expired", 410);
+    const grant = input.readConnection ? await input.readConnection().catch(() => null) : input.connection;
+    return grant && canExchange(grant, input.now ?? new Date()) ? null : refuse("connection_revoked", 401);
+  };
+  const denied = await checkAccess();
+  if (denied) return denied;
   if (!selection.fileIds.includes(fileId)) return refuse("not_selected", 404);
 
-  const file = await input.client.getFile(fileId);
-  if (file.id !== fileId) return refuse("source_unavailable", 502);
+  const file = await input.client.getFile(fileId, input.signal).catch(() => null);
+  if (!file || file.id !== fileId) return refuse("source_unavailable", 502);
   const source = sourceFor(file);
   const receipt = (over: Partial<ExchangeReceipt>): ExchangeReceipt => ({
     contract: CONNECT_CONTRACT,
@@ -247,6 +257,12 @@ export async function importSelectedFile(
     ...over,
   });
 
+  const refusals = (denied: Refusal) => ({
+    ok: true as const, reference: null, name: null,
+    receipt: receipt({ status: "refused", error: denied.error }),
+  });
+  const afterMetadata = await checkAccess();
+  if (afterMetadata) return refusals(afterMetadata);
   const type = ACCEPTED_TYPES[file.mimeType];
   if (!type)
     return {
@@ -258,22 +274,18 @@ export async function importSelectedFile(
   if (file.size && Number(file.size) > MAX_IMPORT_BYTES)
     return { ok: true, reference: null, name: null, receipt: receipt({ status: "refused", error: "too_large" }) };
 
-  // This version is already imported: unchanged. The copy may have been
-  // deleted from project Files since; then import it again. Only downloaded
-  // files carry a checksum; an exported Doc or Sheet stays unchanged until it
-  // is edited.
-  // Returns null when this version must be imported, otherwise the stored
-  // project file id when it is known (a checksum confirmed by `has`).
-  const alreadyImported = async (): Promise<{ stored: string | null } | null> => {
-    const last = lastImport(input.previous, fileId);
-    if (!last || last.versionId !== source.versionId || last.exchangeId === input.exchangeId) return null;
-    const expected = !type.exportAs && /^[0-9a-f]{64}$/i.test(file.sha256Checksum ?? "") ? file.sha256Checksum!.toLowerCase() : null;
-    if (!expected) return { stored: null };
-    return (await input.sink.has({ ownerId: input.ownerId, projectId: input.projectId, fileId: expected })) ? { stored: expected } : null;
+  const previous = () => input.previous.filter(old => old.ownerId === input.ownerId
+    && old.scope.projectId === input.projectId && old.connector === "google-drive" && old.status === "applied");
+  const hasFile = (fileId: string) => input.sink.has({ ownerId: input.ownerId, projectId: input.projectId, fileId });
+  const checksum = !type.exportAs && /^[0-9a-f]{64}$/i.test(file.sha256Checksum ?? "") ? file.sha256Checksum!.toLowerCase() : null;
+  const alreadyImported = async () => {
+    const matching = previous().find(old => old.source.modelId === fileId
+      && old.source.versionId === source.versionId && old.exchangeId !== input.exchangeId);
+    if (!matching) return null;
+    const expected = matching.importedFileId ?? checksum;
+    if (!expected) return { stored: null, removed: false }; // Historical receipt without a content identity.
+    return await hasFile(expected) ? { stored: type.exportAs ? null : expected, removed: false } : { stored: null, removed: true };
   };
-  // An unchanged import still gives back the stored file's reference when it is
-  // known, so a draft attach that was interrupted after the file was stored
-  // completes on the next pick (attaching an existing reference is a no-op).
   const unchanged = ({ stored }: { stored: string | null }) => ({
     ok: true as const,
     reference: stored ? { kind: "file" as const, fileId: stored } : null,
@@ -281,16 +293,18 @@ export async function importSelectedFile(
     receipt: receipt({ status: "unchanged" }),
   });
   const before = await alreadyImported();
-  if (before) return unchanged(before);
+  const beforeDownload = await checkAccess();
+  if (beforeDownload) return refusals(beforeDownload);
+  if (before) return before.removed ? refusals(refuse("target_deleted", 410)) : unchanged(before);
 
   // A download or export that fails after metadata is still an exchange: a
   // refused source_unavailable receipt, nothing written, so the last import
   // and the last successful exchange stay where they were and a retry is safe.
   let bytes: Uint8Array;
   try {
-    bytes = type.exportAs ? await input.client.exportFile(fileId, type.exportAs) : await input.client.download(fileId);
+    bytes = type.exportAs ? await input.client.exportFile(fileId, type.exportAs, input.signal) : await input.client.download(fileId, input.signal);
   } catch {
-    return { ok: true, reference: null, name: null, receipt: receipt({ status: "refused", error: "source_unavailable" }) };
+    return refusals(await checkAccess() ?? refuse("source_unavailable", 502));
   }
   if (bytes.byteLength > MAX_IMPORT_BYTES)
     return { ok: true, reference: null, name: null, receipt: receipt({ status: "refused", error: "too_large" }) };
@@ -298,6 +312,14 @@ export async function importSelectedFile(
   // version may have been applied meanwhile (`previous` is read live). Then
   // this one is unchanged and writes nothing, whichever started first.
   const after = await alreadyImported();
+  if (after?.removed) return refusals(refuse("target_deleted", 410));
+  const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
+    .map(byte => byte.toString(16).padStart(2, "0")).join("");
+  if (checksum && checksum !== digest) return refusals(refuse("source_unavailable", 502));
+  if (previous().some(old => old.importedFileId === digest) && !await hasFile(digest))
+    return refusals(refuse("target_deleted", 410));
+  const beforeCommit = await checkAccess();
+  if (beforeCommit) return refusals(beforeCommit);
   if (after) return unchanged(after);
   const name = file.name.slice(0, 200);
   const { fileId: stored } = await input.sink.put({
@@ -308,7 +330,7 @@ export async function importSelectedFile(
     bytes,
     source,
   });
-  return { ok: true, reference: { kind: "file", fileId: stored }, name, receipt: receipt({}) };
+  return { ok: true, reference: { kind: "file", fileId: stored }, name, receipt: receipt({ importedFileId: digest }) };
 }
 
 /**
@@ -320,6 +342,7 @@ export function projectFileSink(env: Env, userId: string): ProjectFileSink {
   return {
     async put(input) {
       if (input.ownerId !== userId) throw new Error("Project file sink used for another user");
+      await ownedProject(env.DB, input.projectId, userId);
       const { file } = await putProjectFile(env, {
         userId,
         projectId: input.projectId,
@@ -331,6 +354,7 @@ export function projectFileSink(env: Env, userId: string): ProjectFileSink {
     },
     async has(input) {
       if (input.ownerId !== userId) throw new Error("Project file sink used for another user");
+      await ownedProject(env.DB, input.projectId, userId);
       return (await env.BUCKET.head(`${projectFilePrefix(userId, input.projectId)}${input.fileId}`)) !== null;
     },
   };

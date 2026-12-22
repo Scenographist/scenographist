@@ -1,0 +1,405 @@
+{
+  "scope": "synthetic software receiver and format evidence",
+  "purpose": "game blockout review and scripted traversal",
+  "recipient": "Godot 4.7.2-stable (official)",
+  "godotProfile": {
+    "id": "godot4",
+    "version": 1
+  },
+  "godot": {
+    "godot": "4.7.2-stable (official)",
+    "godotBinarySha256": "c7cccbf8fb143e34e02fd6521e09be2c2b974f0d5db080b19071c9c570718ccf",
+    "packages": {
+      "contract": {
+        "importSettings": {
+          "sha256": "2d509cd8b0a4256994e86c9e22a4160f21b3b8403ab1998dc1a1934e66076803",
+          "use_name_suffixes": "true",
+          "use_node_type_suffixes": "true"
+        },
+        "sha256": {
+          "contract/godot4/engine/collision.glb": "d5cd2106a519b85aafe181513f1e604a1034a199c094eb78421390236a3e133d",
+          "contract/godot4/engine/scene.glb": "165aa9b46b78395f39980cf001f03bd03bf7f6f8b69e40878b017ecd9401a58d",
+          "contract/godot4/engine/manifest.json": "a10dd8bb697c1916d359fcb345802b0844c709704b143d2e5a99ce1340e4d8d0"
+        },
+        "colliders": [
+          {
+            "objectId": "deck",
+            "node": "deck-convcolonly",
+            "body": "deck",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "flat",
+            "node": "flat-convcolonly",
+            "body": "flat",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "chair",
+            "node": "chair-convcolonly",
+            "body": "chair",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "chair-copy",
+            "node": "chair_copy-convcolonly",
+            "body": "chair_copy",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "wedge",
+            "node": "wedge-convcolonly",
+            "body": "wedge",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 6
+          }
+        ],
+        "render": {
+          "instances": 9,
+          "visible": 9,
+          "meshes": {
+            "file": 4,
+            "godot": 3
+          },
+          "lodCounts": [
+            -1
+          ],
+          "renamedNodes": []
+        }
+      },
+      "walk": {
+        "importSettings": {
+          "sha256": "2d509cd8b0a4256994e86c9e22a4160f21b3b8403ab1998dc1a1934e66076803",
+          "use_name_suffixes": "true",
+          "use_node_type_suffixes": "true"
+        },
+        "sha256": {
+          "walk/godot4/engine/collision.glb": "736f0b803902a55bb3ce34f28f27ff0407f813f3a46a7982b18e5dd6314101d9",
+          "walk/godot4/engine/scene.glb": "141be6a86dbdeb05974c434ed11b05861120316d78688f5bec7b69cfab7126cf",
+          "walk/godot4/engine/manifest.json": "474b4274f98d62edc6f620e4806dfd51c0a589cdaed54b2578b568b9a255384a"
+        },
+        "colliders": [
+          {
+            "objectId": "floor",
+            "node": "floor-convcolonly",
+            "body": "floor",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "ramp",
+            "node": "ramp-convcolonly",
+            "body": "ramp",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 6
+          },
+          {
+            "objectId": "landing",
+            "node": "landing-convcolonly",
+            "body": "landing",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "wall-solid",
+            "node": "wall_solid-convcolonly",
+            "body": "wall_solid",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "gap-left",
+            "node": "gap_left-convcolonly",
+            "body": "gap_left",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "gap-right",
+            "node": "gap_right-convcolonly",
+            "body": "gap_right",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "gap-head",
+            "node": "gap_head-convcolonly",
+            "body": "gap_head",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "door-wall",
+            "node": "door_wall-convcolonly",
+            "body": "door_wall",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "post-turned",
+            "node": "post_turned-convcolonly",
+            "body": "post_turned",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "beam",
+            "node": "beam-convcolonly",
+            "body": "beam",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "post-a",
+            "node": "post_a-convcolonly",
+            "body": "post_a",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "post_a",
+            "node": "post_a_2-convcolonly",
+            "body": "post_a_2",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          }
+        ],
+        "render": {
+          "instances": 13,
+          "visible": 13,
+          "meshes": {
+            "file": 2,
+            "godot": 1
+          },
+          "lodCounts": [
+            -1
+          ],
+          "renamedNodes": []
+        }
+      },
+      "lod": {
+        "importSettings": {
+          "sha256": "2d509cd8b0a4256994e86c9e22a4160f21b3b8403ab1998dc1a1934e66076803",
+          "use_name_suffixes": "true",
+          "use_node_type_suffixes": "true"
+        },
+        "sha256": {
+          "lod/godot4/engine/collision.glb": "293e7d7fb58d71d7f5fd6d4e6e1f26e9cf67363ea5f27e793b1143e7987d562b",
+          "lod/godot4/engine/scene.glb": "53f191efeb9b5920998a4b7661248a9cd43abd5dafafa91269783076d54260e9",
+          "lod/godot4/engine/manifest.json": "18f94e21f50fadd8c39775310af77c38aa17acc01b96a9cc17b2405d5c422169"
+        },
+        "colliders": [
+          {
+            "objectId": "instance-a",
+            "node": "instance_a-convcolonly",
+            "body": "instance_a",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          },
+          {
+            "objectId": "instance-b",
+            "node": "instance_b-convcolonly",
+            "body": "instance_b",
+            "shape": "ConvexPolygonShape3D",
+            "hullPoints": 8
+          }
+        ],
+        "render": {
+          "instances": 2,
+          "visible": 2,
+          "meshes": {
+            "file": 3,
+            "godot": 1
+          },
+          "lodCounts": [
+            -1
+          ],
+          "renamedNodes": []
+        }
+      }
+    },
+    "lod": {
+      "revision": 11,
+      "files": [
+        {
+          "instanceId": "instance-a",
+          "lod": "engine/lods/instance-a_lod1.glb",
+          "sha256": "e4367e4bd1319c6edc410c0ec5d122123f0ac93cdc2b739a8d55364bdacfd627",
+          "position": [
+            -3.0,
+            1.0,
+            2.0
+          ],
+          "basisX": [
+            0.866025388240814,
+            0.0,
+            -0.500000059604645
+          ]
+        },
+        {
+          "instanceId": "instance-b",
+          "lod": "engine/lods/instance-b_lod1.glb",
+          "sha256": "e4367e4bd1319c6edc410c0ec5d122123f0ac93cdc2b739a8d55364bdacfd627",
+          "position": [
+            4.0,
+            0.5,
+            -1.0
+          ],
+          "basisX": [
+            1.41421341896057,
+            0.0,
+            1.41421365737915
+          ]
+        }
+      ],
+      "binding": "separate files; no automatic Godot LOD hookup tested"
+    },
+    "walk": {
+      "ramp": "climbed onto the 0.6 m landing",
+      "solid-wall": "stopped at the wall face less the capsule radius",
+      "gap": "passed the 1 m gap",
+      "hosted-door": "blocked at the wall",
+      "hosted-door-back": "blocked at the wall",
+      "jamb": "stopped at the jamb it overlaps by 0.1 m",
+      "jamb-clear": "passed 0.05 m clear of the jamb",
+      "drop": "settled on the floor from 1 m"
+    },
+    "rejected": [
+      "zero shapes (pre-fix import)",
+      "a renamed body",
+      "a shape moved 5 cm",
+      "another Godot version",
+      "a render occurrence flattened out of its logical parent",
+      "a render material without its materialId",
+      "shared meshes imported as copies",
+      "a walk that falls",
+      "a walk through the solid wall",
+      "a walk through the jamb it overlaps",
+      "a drop that sinks through the floor",
+      "a hidden render node",
+      "a missing separate LOD import",
+      "a transformed LOD instance moved 10 mm",
+      "a file with another digest"
+    ],
+    "status": "pass"
+  },
+  "gltfFormatValidation": {
+    "validator": "Khronos glTF Validator 2.0.0-dev.3.10",
+    "checks": [
+      {
+        "target": "godot4",
+        "file": "scene.glb",
+        "numErrors": 0,
+        "numWarnings": 0,
+        "scope": "format_check"
+      },
+      {
+        "target": "godot4",
+        "file": "collision.glb",
+        "numErrors": 0,
+        "numWarnings": 0,
+        "scope": "format_check"
+      },
+      {
+        "target": "unity6",
+        "file": "scene.glb",
+        "numErrors": 0,
+        "numWarnings": 0,
+        "scope": "format_check"
+      },
+      {
+        "target": "unity6",
+        "file": "collision.glb",
+        "numErrors": 0,
+        "numWarnings": 0,
+        "scope": "format_check"
+      },
+      {
+        "target": "ue5",
+        "file": "scene.glb",
+        "numErrors": 0,
+        "numWarnings": 0,
+        "scope": "format_check"
+      },
+      {
+        "target": "ue5",
+        "file": "collision.glb",
+        "numErrors": 0,
+        "numWarnings": 0,
+        "scope": "format_check"
+      }
+    ]
+  },
+  "offline": {
+    "format": "scenographist.portable-handoff/1",
+    "inventoryDigest": "4c1c7e99f33cc2c98595f139340d98f01a211a6a85119119887caaf2aa8c01e8",
+    "qualification": {
+      "recipient": "Synthetic studio",
+      "purpose": "Game blockout review",
+      "receiverBuild": null,
+      "profile": "godot4-v1",
+      "takeDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "revision": 7,
+      "publicationSequence": 3,
+      "settingsDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "rightsDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "result": "offline_dependencies_verified",
+    "files": [
+      "edit/grade.cube",
+      "edit/sources.json",
+      "engine/main.glb",
+      "resources/a/albedo.png",
+      "resources/b/albedo.png",
+      "usd/layers/layout.usda",
+      "usd/layers/look.usda",
+      "usd/scene.usda"
+    ],
+    "edges": [
+      {
+        "from": "engine/main.glb",
+        "to": "resources/a/albedo.png"
+      },
+      {
+        "from": "engine/main.glb",
+        "to": "resources/b/albedo.png"
+      },
+      {
+        "from": "usd/scene.usda",
+        "to": "usd/layers/layout.usda"
+      },
+      {
+        "from": "usd/layers/layout.usda",
+        "to": "usd/layers/look.usda"
+      },
+      {
+        "from": "usd/layers/look.usda",
+        "to": "resources/a/albedo.png"
+      },
+      {
+        "from": "usd/layers/look.usda",
+        "to": "resources/b/albedo.png"
+      },
+      {
+        "from": "edit/sources.json",
+        "to": "edit/grade.cube"
+      }
+    ],
+    "receiver": "unexecuted",
+    "productionApproval": "unverified"
+  },
+  "usdReader": {
+    "tool": "Apple USD Tools 0.25.2",
+    "result": "success",
+    "afterRelocation": true
+  },
+  "unexecutedReceivers": [
+    "Unity 6",
+    "Unreal Engine 5"
+  ],
+  "productionApproval": "unverified"
+}

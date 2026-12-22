@@ -23,6 +23,7 @@ import type { Scene, SceneObject } from "../scene";
 import { fixtureParamsSchema, lightingPositionParamsSchema, type FixtureParams, type LightingPositionParams } from "../lens/stage/schema";
 import { absoluteAddress } from "../lens/stage/sightlines";
 import { provenanceMark } from "./drawing";
+import { csv } from "../lens/experience/packs";
 import { v5 as uuidV5 } from "uuid";
 import { mvrMatrix, mvrTransform } from "./mvr-transform";
 
@@ -100,11 +101,11 @@ const typeInfo: Record<FixtureParams["type"], { name: string; beamType: string; 
 };
 export const gdtfFileName = (type: FixtureParams["type"], beamAngle?: number) =>
   `Scenographist@${typeInfo[type].name.replace(/ /g, "_")}${beamAngle === undefined ? "" : `_${beamAngle}deg`}.gdtf`;
-function channel(attribute: string, offset: number, geometry: string) {
+function channel(attribute: string, offsets: readonly number[], geometry: string, dmxBreak = 1) {
   const range = attribute === "Pan" ? [-270, 270] : attribute === "Tilt" ? [-135, 135] : [0, 100];
-  return `        <DMXChannel DMXBreak="1" Offset="${offset}" Highlight="None" Geometry="${geometry}" InitialFunction="${geometry}_${attribute}.${attribute}.${attribute}">
+  return `        <DMXChannel DMXBreak="${dmxBreak}" Offset="${offsets.join(",")}" Highlight="None" Geometry="${geometry}" InitialFunction="${geometry}_${attribute}.${attribute}.${attribute}">
           <LogicalChannel Attribute="${attribute}" Snap="No" Master="None" MibFade="0" DMXChangeTimeLimit="0">
-            <ChannelFunction Name="${attribute}" Attribute="${attribute}" OriginalAttribute="" DMXFrom="0/1" Default="0/1" PhysicalFrom="${range[0]}" PhysicalTo="${range[1]}" RealFade="0" RealAcceleration="0"/>
+            <ChannelFunction Name="${attribute}" Attribute="${attribute}" OriginalAttribute="" DMXFrom="0/${offsets.length}" Default="0/${offsets.length}" PhysicalFrom="${range[0]}" PhysicalTo="${range[1]}" RealFade="0" RealAcceleration="0"/>
           </LogicalChannel>
         </DMXChannel>`;
 }
@@ -112,9 +113,9 @@ function channel(attribute: string, offset: number, geometry: string) {
 export function modeChannels(type: FixtureParams["type"]) {
   return typeInfo[type].moving ? ["Dimmer", "Pan", "Tilt"] : ["Dimmer"];
 }
-export function gdtfDescription(type: FixtureParams["type"], modes: string[], beamAngle: number, id: string) {
+export function gdtfDescription(type: FixtureParams["type"], modes: string[], beamAngle: number, id: string, custom?: FixtureParams["authoredDmx"]) {
   const info = typeInfo[type];
-  const attrs = modeChannels(type);
+  const attrs = custom?.channels ?? modeChannels(type).map((attribute, i) => ({ attribute, offsets: [i + 1], break: 1 }));
   const geometry = info.moving
     ? `<Geometry Name="Body" Model="Body"><Axis Name="Yoke" Model="Body"><Axis Name="Head" Model="Body"><Beam Name="Beam" Model="Body" BeamType="${info.beamType}" BeamAngle="${beamAngle}" FieldAngle="${beamAngle}" LampType="LED"/></Axis></Axis></Geometry>`
     : `<Geometry Name="Body" Model="Body"><Beam Name="Beam" Model="Body" BeamType="${info.beamType}" BeamAngle="${beamAngle}" FieldAngle="${beamAngle}" LampType="Discharge"/></Geometry>`;
@@ -135,7 +136,7 @@ export function gdtfDescription(type: FixtureParams["type"], modes: string[], be
     .map(
       (mode) => `    <DMXMode Name="${esc(mode)}" Geometry="Body">
       <DMXChannels>
-${attrs.map((a, i) => channel(a, i + 1, geometryFor(a))).join("\n")}
+${attrs.map(a => channel(a.attribute, a.offsets, geometryFor(a.attribute), a.break)).join("\n")}
       </DMXChannels>
       <Relations/>
       <FTMacros/>
@@ -158,9 +159,25 @@ ${dmxModes}
 </GDTF>
 `;
 }
-export function gdtfFile(type: FixtureParams["type"], modes: string[], beamAngle: number, id: string) {
-  return zipSync({ "description.xml": strToU8(gdtfDescription(type, modes, beamAngle, id)) });
+export function gdtfFile(type: FixtureParams["type"], modes: string[], beamAngle: number, id: string, custom?: FixtureParams["authoredDmx"]) {
+  return zipSync({ "description.xml": strToU8(gdtfDescription(type, modes, beamAngle, id, custom)) }, custom ? { mtime: new Date(2000, 0, 1) } : {});
 }
+function addressesFor(p: FixtureParams) {
+  return [{ break: 1, universe: p.universe, address: p.address }, ...(p.authoredDmx?.additionalBreaks ?? [])]
+    .sort((a, b) => a.break - b.break);
+}
+export function occupiedPatch(p: FixtureParams) {
+  const breaks = new Map(addressesFor(p).map(b => [b.break, b]));
+  const channels = p.authoredDmx?.channels ?? modeChannels(p.type).map((attribute, i) => ({ attribute, offsets: [i + 1], break: 1 }));
+  return channels.flatMap(c => {
+    const start = breaks.get(c.break)!;
+    return c.offsets.map(o => ({ ...start, attribute: c.attribute, slot: start.address + o - 1 }));
+  });
+}
+const fixtureProfileName = (p: FixtureParams) => p.authoredDmx
+  ? `Scenographist_custom_${stableId(JSON.stringify([p.type, p.mode, p.beamAngle, p.authoredDmx.channels]))}.gdtf`
+  : gdtfFileName(p.type, p.beamAngle);
+const slotKey = (s: { universe: number; slot: number }) => (s.universe - 1) * 512 + s.slot;
 export interface MvrOptions {
   uuid?: () => string;
   /**
@@ -205,8 +222,8 @@ export function patchProblems(objects: SceneObject[]): PatchProblem[] {
       const parsed = fixtureParamsSchema.safeParse(o.params);
       if (!parsed.success) return [];
       const p = parsed.data;
-      const start = absoluteAddress(p);
-      return [{ o, p, start, end: start + modeChannels(p.type).length - 1 }];
+      const slots = occupiedPatch(p);
+      return [{ o, p, slots, keys: new Set(slots.map(slotKey)) }];
     });
   const out: PatchProblem[] = [];
   for (const a of rig) {
@@ -215,12 +232,15 @@ export function patchProblems(objects: SceneObject[]): PatchProblem[] {
       if (a.p.channel === b.p.channel)
         out.push({ id: a.o.id, field: "channel", message: `Channel ${a.p.channel} is also used by ${b.o.name}` });
     }
-    if (a.p.address + modeChannels(a.p.type).length - 1 > 512)
-      out.push({ id: a.o.id, field: "address", message: `Its ${modeChannels(a.p.type).length} channels run past address 512` });
+    if (a.slots.some(s => s.slot > 512))
+      out.push({ id: a.o.id, field: "address", message: "The fixture footprint runs past address 512" });
+    if (a.slots.length !== a.keys.size)
+      out.push({ id: a.o.id, field: "address", message: "The fixture breaks overlap each other" });
     for (const b of rig) {
       if (a === b) continue;
-      if (a.start <= b.end && b.start <= a.end)
-        out.push({ id: a.o.id, field: "address", message: `Overlaps ${b.o.name} at DMX ${b.p.universe}.${String(b.p.address).padStart(3, "0")}` });
+      const overlap = b.slots.find(s => s.slot <= 512 && a.keys.has(slotKey(s)));
+      if (overlap)
+        out.push({ id: a.o.id, field: "address", message: `Overlaps ${b.o.name} at DMX ${overlap.universe}.${String(overlap.slot).padStart(3, "0")}` });
     }
   }
   return out;
@@ -276,10 +296,10 @@ export function inspectRig(scene: Scene) {
     }
     if (channels.has(p.channel)) throw new MvrValidationError(`MVR duplicate fixture channel: ${p.channel}`);
     channels.add(p.channel);
-    const count = modeChannels(p.type).length;
-    if (p.address + count - 1 > 512) throw new MvrValidationError(`MVR fixture crosses a DMX universe: ${f.id}`);
-    for (let i = 0; i < count; i++) {
-      const address = absoluteAddress(p) + i;
+    const slots = occupiedPatch(p);
+    if (slots.some(s => s.slot > 512)) throw new MvrValidationError(`MVR fixture crosses a DMX universe: ${f.id}`);
+    for (const slot of slots) {
+      const address = slotKey(slot);
       if (addresses.has(address)) throw new MvrValidationError(`MVR overlapping DMX patch: ${f.id}`);
       addresses.add(address);
     }
@@ -322,10 +342,10 @@ export function generalSceneDescription(scene: Scene, uuid?: () => string) {
     const p = o.params as FixtureParams;
     const alignment = beamAlignment(o, p.positionId ? objects.get(p.positionId) : undefined);
     return `<Fixture name="${esc(o.name)}" uuid="${id(`object/${o.id}`)}">
-      ${transform}<GDTFSpec>${gdtfFileName(p.type, p.beamAngle)}</GDTFSpec><GDTFMode>${esc(p.mode)}</GDTFMode>
+      ${transform}<GDTFSpec>${fixtureProfileName(p)}</GDTFSpec><GDTFMode>${esc(p.mode)}</GDTFMode>
       <Focus>${id(`focus/${o.id}`)}</Focus>${p.positionId ? `<Position>${id(`position/${p.positionId}`)}</Position>` : ""}
       <Function>${esc(p.purpose)}</Function><FixtureID>${p.channel}</FixtureID><FixtureIDNumeric>${p.channel}</FixtureIDNumeric><UnitNumber>${p.channel}</UnitNumber>
-      <Addresses><Address break="0">${absoluteAddress(p)}</Address></Addresses><Alignments><Alignment geometry="Beam" direction="${alignment.direction.join(",")}" up="${alignment.up.join(",")}"/></Alignments><Color>${hexToCie(p.colour)}</Color><CustomId>0</CustomId>${childList}
+      <Addresses>${addressesFor(p).map(b => `<Address break="${b.break - 1}">${absoluteAddress(b)}</Address>`).join("")}</Addresses><Alignments><Alignment geometry="Beam" direction="${alignment.direction.join(",")}" up="${alignment.up.join(",")}"/></Alignments><Color>${hexToCie(p.colour)}</Color><CustomId>0</CustomId>${childList}
     </Fixture>`;
   };
   const roots = Array.from(needed).map((key) => objects.get(key)!).filter((o) => !parents.get(o.id));
@@ -357,10 +377,10 @@ export function rigMvr(scene: Scene, options: MvrOptions = {}) {
   const { fixtures } = inspectRig(scene);
   const files: Record<string, Uint8Array> = { "GeneralSceneDescription.xml": strToU8(generalSceneDescription(scene, options.uuid)) };
   for (const f of fixtures) {
-    const p = f.params as FixtureParams, name = gdtfFileName(p.type, p.beamAngle);
+    const p = f.params as FixtureParams, name = fixtureProfileName(p);
     if (files[name]) continue;
-    const modes = Array.from(new Set(fixtures.filter((o) => gdtfFileName((o.params as FixtureParams).type, (o.params as FixtureParams).beamAngle) === name).map((o) => (o.params as FixtureParams).mode))).sort();
-    files[name] = gdtfFile(p.type, modes, p.beamAngle, stableId(`${name}/${JSON.stringify(modes)}`));
+    const modes = Array.from(new Set(fixtures.filter((o) => fixtureProfileName(o.params as FixtureParams) === name).map((o) => (o.params as FixtureParams).mode))).sort();
+    files[name] = gdtfFile(p.type, modes, p.beamAngle, stableId(`${name}/${JSON.stringify(modes)}`), p.authoredDmx);
   }
   return zipSync(files, { level: 6 });
 }
@@ -368,6 +388,16 @@ export function rigMvr(scene: Scene, options: MvrOptions = {}) {
 export function parseMatrix(text: string) {
   const groups = Array.from(text.matchAll(/\{([^}]*)\}/g)).map((g) => g[1].split(",").map(Number));
   return groups.length === 4 && groups.every((g) => g.length === 3 && g.every(Number.isFinite)) ? (groups as V3[]) : null;
+}
+/** Per-address schedule for matching the fixture drawing with the in-archive definition. */
+export function mvrPatchCsv(scene: Scene) {
+  const { fixtures } = inspectRig(scene);
+  return csv(["Fixture ID", "Label", "Mode", "GDTF", "Channel", "Break", "Attribute", "Universe", "Occupied address", "Provenance"],
+    fixtures.flatMap(f => {
+      const p = f.params as FixtureParams;
+      return occupiedPatch(p).map(slot => [f.id, f.name, p.mode, fixtureProfileName(p), p.channel, slot.break, slot.attribute,
+        slot.universe, slot.slot, f.provenance]);
+    }));
 }
 /** Read an MVR back: fixture count, channels and addresses, and GDTF files. */
 export function readMvr(data: Uint8Array) {

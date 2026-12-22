@@ -1,3 +1,4 @@
+import { isOwnerSceneMedia } from "../lib/scene-media-access";
 /**
  * Review links (#19).
  *
@@ -298,7 +299,7 @@ export function cameraStops(scene: Scene) {
 
 /** USDZ variants dress (#9) stored for the take's generated objects. */
 async function arFiles(env: Env, ownerId: string, scene: Scene) {
-  const assets = [...new Set(scene.objects.map((o) => o.asset).filter((a): a is string => !!a))];
+  const assets = [...new Set(scene.objects.map((o) => o.asset).filter((a): a is string => isOwnerSceneMedia(ownerId, a)))];
   if (!assets.length) return {} as Record<string, string>;
   // D1 binds at most 100 parameters per statement.
   const results: { r2_key: string; output_keys: string | null }[] = [];
@@ -314,13 +315,32 @@ async function arFiles(env: Env, ownerId: string, scene: Scene) {
   const byAsset = new Map<string, string>();
   for (const r of results) {
     const keys = JSON.parse(r.output_keys ?? "[]") as string[];
-    const usdz = keys.find((k) => k.toLowerCase().endsWith(".usdz"));
+    const usdz = keys.find((k) => isOwnerSceneMedia(ownerId, k) && k.toLowerCase().endsWith(".usdz"));
     if (usdz) byAsset.set(r.r2_key, usdz);
   }
   const out: Record<string, string> = {};
   for (const o of scene.objects)
     if (o.asset && byAsset.has(o.asset)) out[o.id] = byAsset.get(o.asset)!;
   return out;
+}
+
+/** A public media reference is scoped by the pinned take, never a storage path. */
+async function reviewMedia(env: Env, ownerId: string, take: { id: string; scene: Scene }) {
+  const ar = await arFiles(env, ownerId, take.scene);
+  const keys = new Set([...take.scene.objects.map(object => object.asset), ...Object.values(ar)]
+    .filter((key): key is string => isOwnerSceneMedia(ownerId, key)));
+  const byKey = new Map(await Promise.all([...keys].map(async key => {
+    const suffix = /[.][a-z0-9]{1,8}$/i.exec(key)?.[0] ?? "";
+    return [key, `media-${await hashToken(JSON.stringify([take.id, key]))}${suffix}`] as const;
+  })));
+  return { ar, byKey };
+}
+
+function reviewSnapshot(scene: Scene, byKey: Map<string, string>): Scene {
+  // Stored and earlier take snapshots keep their original data. The review
+  // response uses only references admitted for this take, including nested data.
+  return JSON.parse(JSON.stringify(scene, (_field, value: unknown) =>
+    typeof value === "string" && /^users\/[^/]+\//.test(value) ? byKey.get(value) ?? null : value)) as Scene;
 }
 
 function sceneStub(env: Env, sceneId: string) {
@@ -591,6 +611,8 @@ review.get("/api/review/:token", async (c) => {
   )
     .bind(openedAt, link.id)
     .run();
+  const media = await reviewMedia(c.env, link.user_id, take);
+  c.header("Cache-Control", "private, no-store");
   return c.json({
     link: {
       access: link.access,
@@ -600,13 +622,13 @@ review.get("/api/review/:token", async (c) => {
       sceneName: scene.title,
       expiresAt: link.expires_at,
     },
-    scene: take.scene,
+    scene: reviewSnapshot(take.scene, media.byKey),
     viewpoints: [
       ...(await viewpoints(c.env.DB, link.scene_id, take.id)),
       ...cameraStops(take.scene),
     ],
-    // objectId -> USDZ key stored by dress (#9); empty hides "View in your space".
-    ar: await arFiles(c.env, link.user_id, take.scene),
+    // Object ID to a take-scoped AR reference; empty hides "View in your space".
+    ar: Object.fromEntries(Object.entries(media.ar).map(([objectId, key]) => [objectId, media.byKey.get(key)])),
   });
 });
 
@@ -642,16 +664,18 @@ export function etagMatches(header: string, etag: string) {
 review.get("/api/review/:token/assets/*", async (c) => {
   const { link } = await loadLink(c);
   const prefix = `/api/review/${c.req.param("token")}/assets/`;
-  const key = decodeURIComponent(c.req.path.slice(prefix.length));
-  const take = await linkTake(c.env, link);
-  // Only keys this take references (and their stored USDZ variants), and only
-  // the owner's namespace.
-  const allowed = new Set([
-    ...take.scene.objects.map((o) => o.asset).filter((a): a is string => !!a),
-    ...Object.values(await arFiles(c.env, link.user_id, take.scene)),
-  ]);
-  if (!key || !allowed.has(key) || !key.startsWith(`users/${link.user_id}/`) || key.includes(".."))
+  let ref: string;
+  try {
+    ref = decodeURIComponent(c.req.path.slice(prefix.length));
+  } catch {
     throw notFound("Asset not found");
+  }
+  const take = await linkTake(c.env, link);
+  const { byKey } = await reviewMedia(c.env, link.user_id, take);
+  // A cached older client may still use a key, subject to the same live link
+  // and allowlist. Newly served snapshots contain only the opaque reference.
+  const key = byKey.has(ref) ? ref : [...byKey].find(([, handle]) => handle === ref)?.[0];
+  if (!key) throw notFound("Asset not found");
   // #480: a revoked link must stop a reopened review from showing its assets,
   // even from a browser that cached them. Assets may be stored, but every reuse
   // asks the Worker first (no-cache), which checks the link above before

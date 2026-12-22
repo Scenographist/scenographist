@@ -2,8 +2,10 @@
 
 A project's brief draft is saved on the server, so a designer who closes the
 browser reopens it with every field and reference intact. This is the backend
-contract and a typed client. **The First project screens that use it are not
-built yet:** they wait on design sign-off for the #149 First project frames.
+contract and a typed client. Dashboard's From brief offers explicit Save draft
+and Resume saved draft for a chosen existing project. Audience, units, dwell,
+access and deliverables are optional and folded into the saved-draft options.
+The complete private #149 First project design still needs review.
 
 ## Storage
 
@@ -182,3 +184,45 @@ Physical keyboards and spoken AT belong to #147.
     neither erase the acknowledged edit nor reach the second project's draft.
   A "restart" is a new browser context restored from the persisted session
   cookie only. It is not an OS-level browser kill.
+
+## Regional evidence (#551)
+
+`POST /api/projects/:id/brief-draft/assertions` edits evidence within an
+existing draft using the same R2 compare-and-set as draft saves. Send
+`baseVersion`, a UUID `mutationId`, and one `change`. Requests and draft
+responses are owner scoped. A lost acknowledgement can replay the same request.
+The normal draft GET exposes its assertions and conflicting dimension pairs.
+Existing draft saves preserve assertion data.
+
+- **Bind** adds an unverified suggestion. PDF page and crop, image crop, brief
+  text range and GLB frame are supported. A file locator binds to the existing
+  content digest under the current project's Files prefix. A text range uses
+  UTF-16 offsets and pins the exact excerpt. Range text is inert.
+- **Review** requires a designer rationale. Palette and contextual assertions
+  can use photos. A photo or missing scale cannot establish a dimension.
+  Competing dimensions name the output and their canonical metre values. A
+  conflicting value cannot replace a confirmed one without an explicit review.
+- **Replace file** reopens each non-dismissed assertion bound to the replaced
+  digest, keeping up to four previous source locators, reviews and rationales.
+  Existing dimension scale is cleared. **Rebind** supplies a corrected region
+  and scale only for an assertion awaiting review. The replacement does not
+  alter other sources, scene geometry or frozen takes.
+
+Locators and scale are manually authored. The endpoint checks file ownership,
+content type and the text range, while PDF page existence and GLB node existence
+are not extracted or certified here. Nothing automatically applies to geometry,
+runs inference or spends credits. Private artboards and source overlays remain
+separate. Older readers ignore the extra draft response fields. An older writer
+may drop the optional evidence data, so use a forward fix after storing it.
+
+Local synthetic evidence:
+`npm run test:worker -- worker/test/brief-reference-evidence.test.ts worker/test/brief-drafts.test.ts worker/test/brief-draft-lifecycle.test.ts`
+passed 26 tests. The fixture covers replacement and rebind, conflicts,
+cross-project and cross-owner refusal, all four source locators, and a
+legacy-shaped save preserving optional experiential fields and evidence.
+
+The 390 px dashboard browser test interrupts a second photo upload, saves the
+first photo and experiential fields, restarts the browser and explicitly resumes.
+It then retries the missing photo and confirms two ready references on the server.
+The saved-draft disclosure shows source roles, confirmations, scale gaps and any
+conflicting values. Visual region selection and review controls remain separate.

@@ -24,3 +24,12 @@ export function releasePair(frontend:ReleaseRecord,api:ReleaseRecord){
 export function releaseBuild(component:ReleaseRecord['component'],source:unknown,builtAt:string):ReleaseRecord {
   return {component,artifactId:revision(source),revision:revision(source),builtAt:date(builtAt),apiContract:API_CONTRACT,capabilityContract:CAPABILITY_VERSION};
 }
+
+// A response stamp relates independent API checks to the build that answered.
+export const API_BUILD_HEADER = "X-Scenographist-Api-Build";
+export function apiBuildStamp(release: ReleaseRecord, servingVersion?: unknown) {
+  if (!release.artifactId || !release.revision || !release.builtAt) return null;
+  const version = typeof servingVersion === "string" && /^[0-9a-f-]{36}$/i.test(servingVersion)
+    ? servingVersion : "unknown";
+  return [release.artifactId, release.revision, release.builtAt, version].join("@");
+}

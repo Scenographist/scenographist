@@ -11,8 +11,9 @@ import {
   toZUp,
   type Vec3,
 } from "./geometry";
-import { inspectIfc, IfcValidationError, IFC_NOTICE } from "./ifc-geometry";
+import { inspectIfc, IfcValidationError, IFC_NOTICE, IFC_SITE_NOTICE } from "./ifc-geometry";
 import { scheduleRows } from "../../../shared/lens/arch/schedule";
+import { ifcSiteSchema, inspectSiteOpenings, type IfcSite } from "./ifc-site";
 
 const GUID_CHARS =
   "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
@@ -89,10 +90,15 @@ export function writeIfcScheduleMap(scene: Scene) {
 export function writeIfc(
   scene: Scene,
   timestamp = new Date().toISOString(),
+  rawSite?: IfcSite,
 ): string {
   if (!Number.isFinite(Date.parse(timestamp)))
     throw new IfcValidationError("IFC timestamp must be valid");
   const { objects, geometries } = inspectIfc(scene);
+  const siteDatum = rawSite === undefined ? null : ifcSiteSchema.parse(rawSite);
+  const openings = siteDatum ? inspectSiteOpenings(scene) : new Map<string, string>();
+  const walls = new Set(openings.values());
+  openings.forEach((wall, child) => { geometries.set(wall, { kind: "box" }); geometries.set(child, { kind: "box" }); });
   const schedules = new Map(
     scheduleRows(objects).flatMap((row) =>
       row.objectIds.map((id) => [id, row.key] as const),
@@ -125,6 +131,11 @@ export function writeIfc(
     `IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,${context},$,.MODEL_VIEW.,$)`,
   );
   const length = add("IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)");
+  if (siteDatum) {
+    const crs = add(`IFCPROJECTEDCRS(${str(siteDatum.crs)},$,$,$,$,$,${length})`);
+    const angleRadians = siteDatum.rotation_deg * Math.PI / 180;
+    add(`IFCMAPCONVERSION(${context},${crs},${real(siteDatum.east_m)},${real(siteDatum.north_m)},${real(siteDatum.elevation_m)},${real(Math.cos(angleRadians))},${real(Math.sin(angleRadians))},${real(siteDatum.scale)})`);
+  }
   const area = add("IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)");
   const volume = add("IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)");
   const angle = add("IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)");
@@ -214,8 +225,10 @@ export function writeIfc(
     );
     const definition = add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${shape}))`);
     const visual = !!o.asset || o.provenance !== "exact";
+    const type = openings.has(o.id) ? "IFCOPENINGELEMENT" : walls.has(o.id) ? "IFCWALL" : "IFCBUILDINGELEMENTPROXY";
+    const predefined = type === "IFCOPENINGELEMENT" ? ".OPENING." : ".NOTDEFINED.";
     const element = add(
-      `IFCBUILDINGELEMENTPROXY(${guid(`object:${o.id}`)},${owner},${str(visual ? `${o.name} (visual only)` : o.name)},${str(o.role || o.kind)},${str(o.kind)},${placement},${definition},${str(o.id)},.NOTDEFINED.)`,
+      `${type}(${guid(`object:${o.id}`)},${owner},${str(visual ? `${o.name} (visual only)` : o.name)},${str(o.role || o.kind)},${str(o.kind)},${placement},${definition},${str(o.id)},${predefined})`,
     );
     byId.set(o.id, element);
     const material = surfaceMaterial(scene, o);
@@ -262,9 +275,9 @@ export function writeIfc(
       ),
       textProperty(
         "BimSemantics",
-        "generic building-element proxy; no complete BIM classification",
+        type === "IFCBUILDINGELEMENTPROXY" ? "generic building-element proxy; no complete BIM classification" : "authored rectangular wall/opening exchange",
       ),
-      textProperty("ExportNotice", geometry.warning ?? IFC_NOTICE),
+      textProperty("ExportNotice", geometry.warning ?? (siteDatum ? IFC_SITE_NOTICE : IFC_NOTICE)),
       ...(o.parentId ? [textProperty("SourceParentId", o.parentId)] : []),
       ...(o.asset ? [textProperty("SourceAsset", o.asset)] : []),
       ...(schedules.has(o.id)
@@ -277,7 +290,10 @@ export function writeIfc(
     add(
       `IFCRELDEFINESBYPROPERTIES(${guid(`rel-pset:${o.id}`)},${owner},$,$,(${element}),${pset})`,
     );
-    elements.push(element);
+    if (!openings.has(o.id)) elements.push(element);
+  }
+  for (const [opening, host] of Array.from(openings)) {
+    add(`IFCRELVOIDSELEMENT(${guid(`void:${opening}`)},${owner},$,$,${byId.get(host)!},${byId.get(opening)!})`);
   }
   if (elements.length)
     add(

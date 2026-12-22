@@ -1,11 +1,16 @@
 /** Pure parent-relative native composition; never writes the scene or a take. */
 import { z } from 'zod';
 import { canonicalNativeJson, compileNativeRecipe, nativeRecipeSchema } from './recipe';
+export const NATIVE_COMPOSITION_KEY = 'native-composition';
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const vector = z.tuple([z.number().finite().min(-1e6).max(1e6),z.number().finite().min(-1e6).max(1e6),z.number().finite().min(-1e6).max(1e6)]);
 const instance = z.object({id, definitionId: id.nullable(), parentId: id.nullable(),
   position: vector, rotation: vector, locked: z.boolean(),
   materialOverrides: z.record(z.string().min(1).max(256), id.nullable()),
+  partEdits: z.record(z.string().min(1).max(256), z.object({
+    name: z.string().trim().min(1).max(120),
+    locked: z.boolean(),
+  }).strict()).optional(),
 }).strict();
 export const nativeCompositionSchema = z.object({
   version: z.literal(1), units: z.literal('m'), id,
@@ -32,21 +37,27 @@ export function composeNativeWorld(raw: unknown) {
   const definitions = new Map(world.definitions.map(d => [d.id,d]));
   const instances = new Map(world.instances.map(i => [i.id,i]));
   if (definitions.size !== world.definitions.length || instances.size !== world.instances.length) throw new Error('Duplicate native identity');
-  const resolved = new Map<string, Matrix>();
-  function resolve(id: string, ancestors = new Set<string>()): Matrix {
+  const features = new Map(world.definitions.map(recipe =>
+    [recipe.id, new Set(compileNativeRecipe(recipe).features.map(feature => feature.id))]));
+  const resolved = new Map<string, { matrix: Matrix; depth: number }>();
+  function resolve(id: string, ancestors = new Set<string>()): { matrix: Matrix; depth: number } {
     const cached = resolved.get(id); if (cached) return cached;
     const i = instances.get(id);
     if (!i) throw new Error(`Missing native parent: ${id}`);
     if (ancestors.has(id) || ancestors.size >= 64) throw new Error(`Cyclic or too-deep native ancestry: ${id}`);
     if (i.definitionId !== null && !definitions.has(i.definitionId)) throw new Error(`Missing native definition: ${i.definitionId}`);
-    const featureIds = new Set(i.definitionId === null ? [] : compileNativeRecipe(definitions.get(i.definitionId)).features.map(f => f.id));
-    if (Object.keys(i.materialOverrides).some(key => !featureIds.has(key))) throw new Error(`Unknown native override feature: ${i.id}`);
+    const featureIds = i.definitionId === null ? undefined : features.get(i.definitionId);
+    if ([...Object.keys(i.materialOverrides), ...Object.keys(i.partEdits ?? {})].some(key => !featureIds?.has(key))) throw new Error(`Unknown native override feature: ${i.id}`);
     ancestors.add(id);
-    const matrix = multiply(i.parentId === null ? identity() : resolve(i.parentId, ancestors), localMatrix(i));
+    const parent = i.parentId === null ? { matrix: identity(), depth: 0 } : resolve(i.parentId, ancestors);
+    if (parent.depth >= 64) throw new Error(`Cyclic or too-deep native ancestry: ${id}`);
+    const matrix = multiply(parent.matrix, localMatrix(i));
     if (matrix.some(n => !Number.isFinite(n) || Math.abs(n) > 1e8)) throw new Error('Native transform exceeds supported world bounds');
-    resolved.set(id,matrix); return matrix;
+    const result = { matrix, depth: parent.depth + 1 };
+    resolved.set(id, result);
+    return result;
   }
-  const projected = world.instances.map(i => ({...i, worldMatrix: resolve(i.id)}));
+  const projected = world.instances.map(i => ({...i, worldMatrix: resolve(i.id).matrix}));
   return {world, instances: projected};
 }
 
@@ -62,16 +73,41 @@ export function nativeRegenerationDiff(previous: unknown, proposed: unknown, exp
   const changed = before.instances.filter(i => canonicalNativeJson(i) !== canonicalNativeJson(next.get(i.id) ?? null) ||
     (i.definitionId !== null && canonicalNativeJson(before.world.definitions.find(d => d.id === i.definitionId)) !== canonicalNativeJson(after.world.definitions.find(d => d.id === i.definitionId) ?? null)));
   for (const row of changed) {
-    let at: typeof row | undefined = row;
+    const target = next.get(row.id);
+    const unlocking = row.locked && target && !target.locked
+      && canonicalNativeJson({ ...row, locked: false }) === canonicalNativeJson(target)
+      && (row.definitionId === null || canonicalNativeJson(before.world.definitions.find(d => d.id === row.definitionId))
+        === canonicalNativeJson(after.world.definitions.find(d => d.id === row.definitionId) ?? null));
+    let at: typeof row | undefined = unlocking && row.parentId !== null ? old.get(row.parentId) : unlocking ? undefined : row;
     while (at) {if (at.locked) throw new Error(`Locked native instance or parent: ${at.id}`); at = at.parentId === null ? undefined : old.get(at.parentId);}
     at = next.get(row.id);
-    while (at) {if (old.get(at.id)?.locked) throw new Error(`Locked native destination parent: ${at.id}`); at = at.parentId === null ? undefined : next.get(at.parentId);}
+    while (at) {if (old.get(at.id)?.locked && !(unlocking && at.id === row.id)) throw new Error(`Locked native destination parent: ${at.id}`); at = at.parentId === null ? undefined : next.get(at.parentId);}
   }
   // New members under a locked ancestor are edits too, even if no old row moved.
   const added = after.instances.filter(i => !old.has(i.id));
   for (const row of added) {
     let at: typeof row | undefined = row;
     while (at) {if (old.get(at.id)?.locked) throw new Error(`Locked native instance or parent: ${at.id}`); at = at.parentId === null ? undefined : next.get(at.parentId);}
+  }
+  const beforeRecipes = new Map(before.world.definitions.map(definition => [definition.id, compileNativeRecipe(definition)]));
+  const nextRecipes = new Map(after.world.definitions.map(definition => [definition.id, compileNativeRecipe(definition)]));
+  const removedPartEdits: { instanceId: string; featureId: string }[] = [];
+  for (const row of before.instances) {
+    const target = next.get(row.id);
+    const oldFeatures = row.definitionId === null ? [] : beforeRecipes.get(row.definitionId)!.features;
+    const newFeatures = target?.definitionId == null ? [] : nextRecipes.get(target.definitionId)!.features;
+    for (const [featureId, edit] of Object.entries(row.partEdits ?? {})) {
+      const previous = oldFeatures.find(feature => feature.id === featureId);
+      const proposed = newFeatures.find(feature => feature.id === featureId);
+      if (!proposed) removedPartEdits.push({ instanceId: row.id, featureId });
+      if (!edit.locked) continue;
+      const nextEdit = target?.partEdits?.[featureId];
+      const sameGeometry = proposed && canonicalNativeJson(previous) === canonicalNativeJson(proposed);
+      if (!sameGeometry || !nextEdit || nextEdit.name !== edit.name ||
+        target?.materialOverrides[featureId] !== row.materialOverrides[featureId]) {
+        throw new Error(`Locked native part: ${row.id}/${featureId}`);
+      }
+    }
   }
   const removedOverrides = before.instances.flatMap(i => {
     const target = next.get(i.id);
@@ -80,5 +116,5 @@ export function nativeRegenerationDiff(previous: unknown, proposed: unknown, exp
   });
   return { changedIds: changed.filter(i => next.has(i.id)).map(i => i.id),
     addedIds: added.map(i => i.id), removedIds: before.instances.filter(i => !next.has(i.id)).map(i => i.id),
-    removedOverrides, definitionsChanged, applicable: removedOverrides.length === 0, previewOnly: true as const };
+    removedOverrides, removedPartEdits, definitionsChanged, applicable: removedOverrides.length === 0 && removedPartEdits.length === 0, previewOnly: true as const };
 }

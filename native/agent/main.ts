@@ -17,6 +17,7 @@ import { AGENT_VERSION, validateConfig } from './config';
 import { HttpControlPlane } from './http-client';
 import { createLogger } from './log';
 import { PROTOCOL_SOURCE } from './protocol';
+import { inspectCloudBoot } from './posture';
 
 export async function main(argv: string[], env: Record<string, string | undefined>, out: (line: string) => void): Promise<number> {
   const flag = (name: string) => argv.includes(name);
@@ -32,6 +33,14 @@ export async function main(argv: string[], env: Record<string, string | undefine
   if (flag('--check')) { out(JSON.stringify({ ok: true, mode: config.mode, slots: config.slots, environment: config.environment, pool: config.pool })); return 0; }
   if (flag('--probe')) { out(JSON.stringify(await probeCapabilities(config, defaultProbes))); return 0; }
   if (flag('--run')) {
+    if (config.host?.class === 'cloud-ephemeral') {
+      const posture = await inspectCloudBoot();
+      if (posture.state !== 'ready') {
+        out(JSON.stringify({ error: 'Cloud node boot posture refused', posture }));
+        return 1;
+      }
+    }
+
     let agent: Agent | null = null;
     const log = createLogger(out, () => agent?.secrets() ?? []);
     agent = new Agent({ config, control: new HttpControlPlane(config.serviceUrl), log });

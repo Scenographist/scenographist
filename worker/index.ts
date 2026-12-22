@@ -1,3 +1,4 @@
+import { API_BUILD_HEADER } from "../shared/release";
 import "../shared/registrations";
 import { createBreakdownRoutes } from "./routes/breakdown";
 import type { BreakdownModel } from "./services/breakdown";
@@ -25,6 +26,7 @@ import imageLayoutRoutes from "./routes/imageLayout";
 import materialRoutes from "./routes/materials";
 import authRoutes from "./routes/auth";
 import adminRoutes from "./routes/admin";
+import fleetRoutes from "./routes/fleet";
 import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
@@ -45,7 +47,7 @@ import hostFileRoutes from "./routes/hostFiles";
 import type { CommandModel } from "./services/sceneCommands";
 import { handleQueueBatch, type QueueBody } from "./queue";
 import type { Env } from "./env";
-import { apiRelease } from "./lib/release";
+import { apiRelease, servingApiBuild } from "./lib/release";
 
 /**
  * jobServices: retry and estimate for the render queue.
@@ -113,14 +115,22 @@ export function createApp(
     exemptFromDefaultLimit(c.req.path) ? next() : defaultLimit(c, next),
   );
 
+  app.use("/api/*", (c, next) => {
+    if (["/api/release", "/api/health", "/api/capabilities"].includes(c.req.path)) {
+      const stamp = servingApiBuild(c.env);
+      if (stamp) c.header(API_BUILD_HEADER, stamp);
+    }
+    return next();
+  });
   app.get("/api/release", c => { c.header("Cache-Control","no-store"); return c.json(apiRelease(c.env)); });
-  app.get("/api/health", (c) =>
-    c.json({
+  app.get("/api/health", (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json({
       status: "ok",
       environment: c.env.ENVIRONMENT,
       timestamp: new Date().toISOString(),
-    }),
-  );
+    });
+  });
 
   // #132: what this environment can do, for anyone (no setting names or values).
   app.get("/api/capabilities", async (c) => {
@@ -135,6 +145,7 @@ export function createApp(
   app.route("/", createJobRoutes(jobServices));
   app.route("/", authRoutes);
   app.route("/", adminRoutes);
+  app.route("/", fleetRoutes);
   app.route("/", projectRoutes);
   app.route("/", messageRoutes);
   app.route("/", taskRoutes);

@@ -19,6 +19,7 @@ import { copyJob, enrolledAgent, tempConfig, waitFor } from '../agent/testing/ha
 import { billedSeconds, CostGuard, estimateBound, InfraLedger, LocalCustomerSettlement, type CostEntry } from './budget';
 import { manifestDigest, manifestProblems, parseManifest, provenanceOf, readinessFor, timingProblems, type BuildManifest } from './image';
 import { FakeClock, FakeProvider, teardown } from './lifecycle';
+import { ScheduledSweep, type SweepEvent } from './sweep';
 import { decisionRecord, OWNER_GATES, pendingApprovals, provisioningPlan, unresolvedOffer, type Approvals, type Offer } from './offer';
 import { billTransition, observationProblems, OPERATOR_ONLY, runTemplate, teardownReceiptTemplate } from './operator';
 import { syntheticOffer } from './fixtures/offer';
@@ -440,5 +441,120 @@ describe('#415 operator evidence templates (tasks 81–90)', () => {
     assert.equal(billTransition('invoice-pending', 'disputed'), 'disputed');
     assert.throws(() => billTransition('not-yet-invoiced', 'reconciled'), /cannot move/);
     assert.equal(OPERATOR_ONLY.length, 8);
+  });
+});
+
+describe('#449 independent fake account sweep', () => {
+  const farmTag = 'fixture-farm';
+  const start = Date.parse('2026-12-12T09:30:00.000Z');
+
+  it('reclaims an orphan after stale restore while protecting a live lease, untargeted and standing resources', () => {
+    const clock = new FakeClock(start);
+    const provider = new FakeProvider(clock);
+    const orphanPlan = planFor();
+    const livePlan = planFor(syntheticOffer(), undefined, '2026-12-12T11:55:00.000Z');
+    const untaggedPlan = planFor(syntheticOffer(), undefined, '2026-12-12T11:50:00.000Z');
+    const orphan = provider.createFrom(orphanPlan, { farmTag, staticAddress: true, snapshot: true });
+    const live = provider.createFrom(livePlan, { farmTag, snapshot: true });
+    const untagged = provider.createFrom(untaggedPlan, { staticAddress: true });
+    const standing = provider.listFarmResources(farmTag).find(r => r.kind === 'disk' && r.teardownId === orphanPlan.teardown.teardownId)!;
+    const reports: SweepEvent[] = [];
+    const tick = new ScheduledSweep({
+      clock, provider, farmTag, standing: new Set([standing.id]), intervalMs: 500,
+      // This is the restored lease read view. The orphan's controller row is absent.
+      leases: () => ({ state: 'complete', activeTeardowns: new Set([livePlan.teardown.teardownId]) }),
+      report: event => reports.push(event),
+    });
+    assert.equal(tick.tick(), false);
+    clock.advance(500);
+    assert.equal(tick.tick(), true);
+    assert.equal(tick.tick(), false);
+    assert.equal(provider.resources.get(orphan)?.state, 'terminated');
+    assert.equal(provider.resources.get(live)?.state, 'running');
+    assert.equal(provider.resources.get(untagged)?.state, 'running');
+    assert.equal(provider.resources.get(standing.id)?.state, 'present');
+    assert.deepEqual(reports.filter(r => r.action === 'destroyed').map(r => r.kind).sort(), ['address', 'disk', 'instance', 'snapshot']);
+    assert.ok(reports.some(r => r.action === 'protected' && r.reason === 'standing resource'));
+    assert.ok(reports.some(r => r.resourceId === live && r.reason === 'active lease or boot hold'));
+  });
+
+  it('fails closed on incomplete lease evidence, retries transient failure, and has a provider-side stop even with no sweep', () => {
+    const clock = new FakeClock(start);
+    const provider = new FakeProvider(clock);
+    const plan = planFor();
+    const id = provider.createFrom(plan, { farmTag });
+    const reports: SweepEvent[] = [];
+    const activeTeardowns = new Set<string>();
+    let state: 'unavailable' | 'complete' = 'unavailable';
+    const sweeper = new ScheduledSweep({ clock, provider, farmTag, standing: new Set(), intervalMs: 500,
+      leases: () => ({ state, activeTeardowns }), report: event => reports.push(event) });
+    clock.advance(500);
+    sweeper.tick();
+    assert.equal(reports[0].action, 'blocked');
+    assert.equal(provider.resources.get(id)?.state, 'running');
+    state = 'complete';
+    provider.failDeletes = 1;
+    clock.advance(500);
+    sweeper.tick();
+    assert.equal(reports.find(r => r.resourceId === id)?.action, 'failed');
+    assert.equal(provider.resources.get(id)?.state, 'running');
+    clock.advance(500);
+    sweeper.tick();
+    assert.equal(provider.resources.get(id)?.state, 'terminated');
+
+    const deadlinePlan = planFor(syntheticOffer(), undefined, '2026-12-12T09:35:00.000Z');
+    assert.throws(() => provider.createFrom({ ...deadlinePlan, node: { ...deadlinePlan.node, providerSideStop: null } }), /provider-side stop/);
+    const disconnected = provider.createFrom(deadlinePlan, { farmTag });
+    clock.advance(300_000);
+    provider.tick();
+    assert.equal(provider.resources.get(disconnected)?.state, 'terminated');
+    assert.ok(provider.calls.some(call => call.teardownId === deadlinePlan.teardown.teardownId && call.op === 'terminate:scheduled-stop'));
+  });
+});
+
+describe('#449 existing single-rental guard retry and transfer bounds', () => {
+  const window = { startAt: '2026-12-12T09:30:00.000Z', shutdownAt: '2026-12-12T11:00:00.000Z' };
+  it('retains spend holds across a repeated startup and treats an unchanged job retry as already reserved', () => {
+    const offer = syntheticOffer(), transfer = { inBytes: 0, outBytes: 1_000_000_000 };
+    const bound = estimateBound(offer, window, transfer);
+    assert.equal(bound.state, 'resolved');
+    if (bound.state !== 'resolved') return;
+    const guard = new CostGuard(bound.total, offer, window);
+    assert.equal(guard.start().ok, true);
+    assert.equal(guard.admit({ jobId: 'first', transfer }), true);
+    assert.equal(guard.remaining().micros, 0);
+    assert.equal(guard.start().ok, true);
+    assert.equal(guard.admit({ jobId: 'first', transfer }), true);
+    assert.equal(guard.remaining().micros, 0);
+    assert.deepEqual(guard.admitted, ['first']);
+    assert.equal(guard.admit({ jobId: 'first', transfer: { ...transfer, outBytes: 1 } }), false);
+    assert.equal(guard.admit({ jobId: 'second', transfer }), false);
+    assert.equal(guard.admit({ jobId: 'negative', transfer: { ...transfer, outBytes: -1 } }), false);
+    assert.equal(guard.remaining().micros, 0);
+  });
+
+  it('keeps the dated rate and cap snapshot fixed during admission', () => {
+    const offer = syntheticOffer(), transfer = { inBytes: 0, outBytes: 1_000_000_000 };
+    const bound = estimateBound(offer, window, transfer);
+    assert.equal(bound.state, 'resolved');
+    if (bound.state !== 'resolved') return;
+    const cap = { ...bound.total };
+    const guard = new CostGuard(cap, offer, window);
+    assert.equal(guard.start().ok, true);
+    Object.assign(offer.tariff, { computeMicrosPerHour: 0, diskMicrosPerGbMonth: 0, egressMicrosPerGb: 0 });
+    cap.micros = Number.MAX_SAFE_INTEGER;
+    assert.equal(guard.admit({ jobId: 'one', transfer }), true);
+    assert.equal(guard.remaining().micros, 0);
+    assert.equal(guard.admit({ jobId: 'two', transfer }), false);
+  });
+
+  it('distinguishes a started synthetic zero-cost fixture from an unstarted guard', () => {
+    const offer = syntheticOffer();
+    Object.assign(offer.tariff, { computeMicrosPerHour: 0, diskMicrosPerGbMonth: 0, ingressMicrosPerGb: 0, egressMicrosPerGb: 0 });
+    const guard = new CostGuard({ currency: 'XTS', micros: 0 }, offer, window);
+    const job = { jobId: 'zero-job', transfer: { inBytes: 0, outBytes: 0 } };
+    assert.equal(guard.admit(job), false);
+    assert.equal(guard.start().ok, true);
+    assert.equal(guard.admit(job), true);
   });
 });

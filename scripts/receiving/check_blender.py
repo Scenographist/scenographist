@@ -29,7 +29,9 @@ What must arrive is decided here, never by what arrived:
   for scene.glb, every collider (shared/lens/games/collision.ts) for
   collision.glb; nine and five for the reference scene. Ids are counted
   before any lookup is built, so a repeated id cannot hide behind the last
-  mesh that carries it (#482).
+  mesh that carries it (#482). The properties are specific to each file:
+  id for visible meshes and objectId for colliders. The imported boxes must
+  retain twelve faces and the collider wedges eight faces.
 - A DXF row must hold exactly one mesh per provenance layer and a USD row no
   layout mesh beyond the drawn objects; a repeated or extra one fails.
 - A ramp's collider must be the six corners of the writer's wedge
@@ -157,10 +159,6 @@ def solid(scene: dict) -> list[dict]:
     return [o for o in scene["objects"] if o.get("visible", True) and o["kind"] not in NON_SOLID]
 
 
-def mesh_id(m: dict):
-    return m["properties"].get("id") or m["properties"].get("objectId")
-
-
 def identity(scene: dict, src: str, expected: list[dict], meshes: list[dict], problems: list[str]) -> dict[str, list[dict]]:
     """Count the ids a GLB readback carries against the expected ones, then group the meshes by id."""
     collision = src.startswith("collision")
@@ -170,20 +168,28 @@ def identity(scene: dict, src: str, expected: list[dict], meshes: list[dict], pr
         problems.append(f"expectation drift: the reference scene gives {len(expected)} {many} for {src}, pinned at {pinned}")
     if len(meshes) != len(expected):
         problems.append(f"mesh count: {src} has {len(meshes)} {many}, expected {len(expected)}")
-    counts = collections.Counter(mesh_id(m) for m in meshes)
-    if counts.get(None):
-        problems.append(f"no id: {counts[None]} of the {many} in {src} carry neither id nor objectId")
-    want = [o["id"] for o in expected]
-    for i in want:
-        if counts.get(i, 0) == 0:
-            problems.append(f"missing {one}: {i} has no mesh in {src}")
-        elif counts[i] > 1:
-            problems.append(f"duplicate {'collision' if collision else 'visible'} id: {i} is on {counts[i]} meshes in {src}")
-    for i in sorted(k for k in counts if k is not None and k not in want):
-        problems.append(f"unexpected {one}: {i} is not expected in {src}")
+    key, other = ("objectId", "id") if collision else ("id", "objectId")
     groups: dict[str, list[dict]] = {}
     for m in meshes:
-        groups.setdefault(mesh_id(m), []).append(m)
+        properties = m["properties"]
+        value = properties.get(key)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        if other in properties and properties[other] != value:
+            problems.append(f"conflicting ids: {m['name']} in {src} has {key}={value!r} and {other}={properties[other]!r}")
+        groups.setdefault(value, []).append(m)
+    missing = len(meshes) - sum(map(len, groups.values()))
+    if missing:
+        problems.append(f"no id: {missing} of the {many} in {src} lack a valid {key} property")
+    want = [o["id"] for o in expected]
+    for i in want:
+        count = len(groups.get(i, []))
+        if count == 0:
+            problems.append(f"missing {one}: {i} has no mesh in {src}")
+        elif count > 1:
+            problems.append(f"duplicate {'collision' if collision else 'visible'} id: {i} is on {count} meshes in {src}")
+    for i in sorted(set(groups) - set(want)):
+        problems.append(f"unexpected {one}: {i} is not expected in {src}")
     return groups
 
 
@@ -211,6 +217,7 @@ def check(scene: dict, rb: dict) -> dict:
     if fmt == "gltf":
         objs = solid(scene) if collision else objs
         by_id = identity(scene, src, objs, meshes, problems)
+        identity_ok = not problems
 
     def note(item: str, ok: bool | None, detail: str):
         findings.append({"item": item, "result": "kept" if ok else ("lost" if ok is False else "n/a"), "detail": detail})
@@ -280,20 +287,27 @@ def check(scene: dict, rb: dict) -> dict:
                     problems.append(f"missing layout object: {o['id']} has no mesh, light or camera in {src}")
                 continue
             got = [tuple(v) for v in m["vertices"]]
-            if collision and o["kind"] == "ramp":
+            wedge = collision and o["kind"] == "ramp"
+            if wedge:
                 # The scene decides that this collider is a wedge, and which six corners it has.
                 err, wrong = wedge_error(o, got)
                 ok = wrong is None and err <= TOL
             else:
                 err, wrong = matches(corners(o), got), None
                 ok = err <= TOL
-            geometry.append({"object": o["id"], "maxError_m": finite(err), "ok": ok})
             if not ok:
                 problems.append(wrong or f"geometry mismatch: {o['id']} in {src} is {err:.6f} m from the scene (tolerance {TOL} m)")
+            if fmt == "gltf":
+                expected_faces = 8 if wedge else 12
+                faces = m.get("faces")
+                if type(faces) is not int or faces != expected_faces:
+                    ok = False
+                    problems.append(f"face count: {o['id']} in {src} has {faces!r} faces, expected {expected_faces}")
+            geometry.append({"object": o["id"], "maxError_m": finite(err), "ok": ok})
         if fmt == "gltf":
             ids = {k for k in by_id if k}
-            want = {g["object"] for g in geometry}
-            note("object ids", want <= ids, f"{len(ids)} ids arrive as custom properties from node extras (id/objectId)")
+            key = "objectId" if collision else "id"
+            note("object ids", identity_ok, f"{len(ids)} ids arrive as custom properties from node extras ({key})")
             source_names = {o["name"] for o in objs}
             renamed = sorted(m["name"] for m in meshes if m["name"] not in source_names and not collision)
             note("object names", not renamed, f"duplicate source names renamed by Blender: {renamed}; the id property still tells them apart" if renamed else "names kept")
