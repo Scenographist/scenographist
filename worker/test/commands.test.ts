@@ -310,6 +310,121 @@ describe("apply and undo", () => {
   });
 });
 
+describe("one command per operation id, and no undo over later edits (#552)", () => {
+  const guard = (baseRevision = scene.revision, operationId: string = crypto.randomUUID()) => ({ operationId, baseRevision });
+  const guarded = (calls: unknown[], g: unknown) =>
+    call(`/api/scenes/${scene.id}/commands/apply`, json("POST", { instruction: "guarded", calls, guard: g }));
+  const undo = (id: string) => call(`/api/commands/${id}/undo`, json("POST", {}));
+  const commandOf = async (res: Response) => ((await res.json()) as { command: { id: string } }).command.id;
+  const object = async (id: string) => (await getScene(user, scene.id)).objects.find((o) => o.id === id);
+  const railBatches = async () => (await log(scene.revision)).filter((e) => e.source === "rail").length;
+  const column = { tool: "add", input: { id: "col", kind: "column", name: "Column", position: { x: 9, y: 1.5, z: -6 }, size: { width: 0.4, depth: 0.4, height: 3 } } };
+
+  it("answers a retry after a lost response with the first result and writes nothing", async () => {
+    const g = guard();
+    const first = await guarded([lower], g);
+    expect(first.status).toBe(201);
+    const a = (await first.json()) as Record<string, unknown>;
+    const before = await getScene(user, scene.id);
+    // Someone else's edit in between must not make the retry fail or reapply.
+    await edit(user, scene.id, [{ type: "rename", id: "truss", name: "Halo" }]);
+    const again = await guarded([lower], g);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toMatchObject({ command: a.command, takeId: a.takeId, takeName: a.takeName, summary: a.summary, replayed: true });
+    expect((await getScene(user, scene.id)).revision).toBe(before.revision + 1);
+    expect(await commandRows()).toHaveLength(1);
+  });
+
+  it("applies once when the same request arrives four times at once", async () => {
+    const g = guard();
+    const all = await Promise.all([0, 1, 2, 3].map(() => guarded([lower], g)));
+    expect(all.map((r) => r.status).sort()).toEqual([200, 200, 200, 201]);
+    expect(await railBatches()).toBe(1);
+    expect(await commandRows()).toHaveLength(1);
+    expect((await guarded([lower], g)).status).toBe(200);
+  });
+
+  it("finishes a delivery that committed the batch and then stopped, without applying it again", async () => {
+    const g = guard();
+    const id = await commandOf(await guarded([column], g));
+    await env.DB.prepare("DELETE FROM scene_commands").run();
+    const again = await guarded([column], g);
+    expect(again.status).toBe(201);
+    expect(await commandOf(again)).toBe(id);
+    expect(await railBatches()).toBe(1);
+    expect((await undo(id)).status).toBe(200);
+    expect(await object("col")).toBeUndefined();
+  });
+
+  it("starts and charges a paid job once across duplicates and a retry", async () => {
+    (env as { MESHY_API_KEY?: string }).MESHY_API_KEY = "fake";
+    vi.spyOn(env.GENERATION_QUEUE, "send").mockResolvedValue(undefined as never);
+    const calls = [{ tool: "regenerate", input: { id: "proscenium", quality: "draft" } }], g = guard();
+    await Promise.all([guarded(calls, g), guarded(calls, g)]);
+    expect((await guarded(calls, g)).status).toBe(200);
+    expect((await env.DB.prepare("SELECT id FROM generation_jobs").all()).results).toHaveLength(1);
+    expect(await commandRows()).toMatchObject([{ credits_charged: 20 }]);
+  });
+
+  it("refuses a stale preview, a reused id with another selection, and a malformed guard", async () => {
+    const g = guard();
+    await edit(user, scene.id, [{ type: "move", id: "platform-a", position: { x: -7, y: 0.5, z: 4 } }]);
+    const stale = await guarded([lower], g);
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ details: { revision: scene.revision + 1 } });
+    expect(await commandRows()).toHaveLength(0);
+    const fresh = guard(scene.revision + 1);
+    expect((await guarded([lower], fresh)).status).toBe(201);
+    expect((await guarded([column], fresh)).status).toBe(409);
+    expect((await guarded([lower], { operationId: "x", baseRevision: 1 })).status).toBe(400);
+    expect((await guarded([lower], { operationId: crypto.randomUUID() })).status).toBe(400);
+  });
+
+  it.each([
+    ["moved again", [{ type: "move", id: "truss", position: { x: 1, y: 8, z: 0 } }]],
+    ["removed", [{ type: "remove", id: "truss" }]],
+  ])("refuses undo when the object was %s, names it and keeps the later edit", async (_name, ops) => {
+    const id = await commandOf(await apply([lower, { tool: "set material", input: { id: "proscenium", material: "oak" } }]));
+    await edit(user, scene.id, ops as never);
+    const later = await getScene(user, scene.id);
+    const res = await undo(id);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: expect.stringContaining("Ring truss"), details: { objectIds: ["truss"] } });
+    expect(await getScene(user, scene.id)).toEqual(later);
+    expect((await commandRows())[0].undone_at).toBeNull();
+  });
+
+  it("undoes only the fields the command changed, and leaves frozen takes byte-identical", async () => {
+    const snapshots = async () =>
+      (await env.DB.prepare("SELECT id, snapshot FROM takes WHERE scene_id = ? ORDER BY number").bind(scene.id).all()).results;
+    const id = await commandOf(await apply([lower]));
+    const frozen = await snapshots();
+    await edit(user, scene.id, [{ type: "set material", id: "truss", material: "oak" }]);
+    expect((await undo(id)).status).toBe(200);
+    expect(await object("truss")).toMatchObject({ position: { x: 0, y: 9, z: 0 }, material: "oak" });
+    expect(await snapshots()).toEqual(frozen);
+  });
+
+  it("refuses to undo an added object that was edited or given a child", async () => {
+    const first = await commandOf(await apply([column]));
+    await edit(user, scene.id, [{ type: "set notes", id: "col", notes: "holds the sign" }]);
+    expect((await undo(first)).status).toBe(409);
+    const second = await commandOf(await apply([{ ...column, input: { ...column.input, id: "col-2", position: { x: 9, y: 1.5, z: 0 } } }]));
+    await edit(user, scene.id, [{ type: "reparent", id: "platform-a", parentId: "col-2" }]);
+    expect((await undo(second)).status).toBe(409);
+    expect(await object("col")).toBeTruthy();
+    expect(await object("col-2")).toBeTruthy();
+  });
+
+  it("has nothing to undo when an added object is already gone", async () => {
+    const id = await commandOf(await apply([column]));
+    await edit(user, scene.id, [{ type: "remove", id: "col" }]);
+    const before = await getScene(user, scene.id);
+    expect((await undo(id)).status).toBe(200);
+    expect((await getScene(user, scene.id)).revision).toBe(before.revision);
+  });
+});
+
 /** Minimal JSON Schema check for the subset the registry uses. */
 function conforms(schema: Record<string, unknown>, value: unknown): boolean {
   const type = schema.type as string | string[] | undefined;

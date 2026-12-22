@@ -134,6 +134,7 @@ it("proposes rows with costs, disables locked rows, ghosts checked rows and appl
   expect(calls.at(-1)!.body).toEqual({
     instruction: "lower the ring truss by 1.5 m",
     calls: [proposal.rows[0].kind === "operation" ? proposal.rows[0].call : null],
+    guard: { operationId: expect.any(String), baseRevision: 3 },
   });
   // Applying or discarding clears the ghosts.
   expect(ghosts.at(-1)).toBeUndefined();
@@ -312,7 +313,43 @@ it("proposal: counts the selection, labels Apply, applies with Ctrl+Enter, and s
   expect(calls[1].body).toEqual({
     instruction: "lower the truss",
     calls: [proposal.rows[0].kind === "operation" ? proposal.rows[0].call : null],
+    guard: { operationId: expect.any(String), baseRevision: 3 },
   });
+});
+
+it("apply: a retry after a lost response reuses its operation id; a different selection gets a new one", async () => {
+  const { calls, answer, submit } = controlled();
+  await submit("lower the truss");
+  await answer(proposal);
+  await screen.findByLabelText("Proposed operations");
+  const operation = (n: number) => (calls[n].body as { guard: { operationId: string } }).guard.operationId;
+  const apply = async (n: number) => {
+    fireEvent.click(screen.getByText("Apply selected"));
+    await waitFor(() => expect(calls).toHaveLength(n + 1));
+    await answer({ error: "Bad gateway" }, 502);
+  };
+  await apply(1);
+  await apply(2);
+  expect(operation(2)).toBe(operation(1));
+  fireEvent.click(screen.getByLabelText("regenerate Stepped platform A"));
+  await apply(3);
+  expect(operation(3)).not.toBe(operation(1));
+});
+
+it("apply: a stale preview says nothing was applied and Retry asks for a fresh one", async () => {
+  const { calls, answer, submit } = controlled();
+  await submit("lower the truss");
+  await answer(proposal);
+  await screen.findByLabelText("Proposed operations");
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(2));
+  await answer({ error: "The scene changed since this preview.", details: { revision: 4 } }, 409);
+  const alert = screen.getByRole("alert");
+  expect(alert.textContent).toContain("The scene changed since this preview. Nothing was applied");
+  expect((screen.getByLabelText("Command") as HTMLInputElement).value).toBe("lower the truss");
+  fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(calls).toHaveLength(3));
+  expect(calls[2].body).toEqual(calls[0].body);
 });
 
 it("ambiguous: choosing a candidate re-proposes with that object's id", async () => {

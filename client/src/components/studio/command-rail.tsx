@@ -49,8 +49,15 @@ interface ProposeBody {
 export interface Applied {
   command: { id: string };
   summary: string;
-  takeId: string;
-  takeName: string;
+  /** Null when the server is answering a retry whose take was never saved. */
+  takeId: string | null;
+  takeName: string | null;
+}
+/** Sent with Apply: a retry of the same selection reuses the id, so it applies once (#552). */
+interface ApplyBody {
+  instruction: string;
+  calls: RailCall[];
+  guard: { operationId: string; baseRevision: number };
 }
 
 const value = (c: RailChange, v: RailChange["before"]) =>
@@ -130,6 +137,7 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
   // Each propose gets a number; a response for an older number (cancelled with
   // Esc, or overtaken) is ignored.
   const latest = useRef(0);
+  const attempt = useRef<{ key: string; operationId: string }>();
 
   const ghosts = (p: Proposal | null, set: Set<number>) =>
     onGhosts(p ? railExtras(scene, p.rows.filter((r) => r.kind === "operation" && set.has(r.index))) : undefined);
@@ -162,11 +170,10 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
   });
   const planning = propose.isPending && propose.variables?.seq === latest.current;
   const apply = useMutation({
-    mutationFn: async ({ instruction, calls }: { instruction: string; calls: RailCall[] }) =>
-      (await (
-        await apiRequest("POST", `/api/scenes/${scene.id}/commands/apply`, { instruction, calls })
-      ).json()) as Applied,
+    mutationFn: async (body: ApplyBody) =>
+      (await (await apiRequest("POST", `/api/scenes/${scene.id}/commands/apply`, body)).json()) as Applied,
     onSuccess: (applied) => {
+      attempt.current = undefined;
       onApplied(applied);
       reset();
       setText("");
@@ -175,7 +182,12 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
         predicate: (q) => typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith(`/api/scenes`),
       });
     },
-    onError: (e: Error) => setError(e.message),
+    onError: (e: Error) => {
+      if (!e.message.startsWith("409:")) return setError(e.message);
+      // The scene moved on. Retry sends the request again for a fresh preview.
+      setError("The scene changed since this preview. Nothing was applied");
+      setFailed(proposal?.request ?? null);
+    },
   });
 
   const send = (body: ProposeBody) => {
@@ -227,7 +239,10 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
   const canApply = !!proposal && !!selected.length && !apply.isPending && !(!!choice && !operations.length);
   const applySelected = () => {
     if (!proposal || !canApply) return;
-    apply.mutate({ instruction: proposal.request.instruction, calls: selected.map((r) => r.call) });
+    const body = { instruction: proposal.request.instruction, calls: selected.map((r) => r.call) };
+    const key = JSON.stringify([proposal.revision, body]);
+    if (attempt.current?.key !== key) attempt.current = { key, operationId: crypto.randomUUID() };
+    apply.mutate({ ...body, guard: { operationId: attempt.current.operationId, baseRevision: proposal.revision } });
   };
   const applyRef = useRef(applySelected);
   applyRef.current = applySelected;

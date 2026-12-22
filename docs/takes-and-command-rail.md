@@ -24,6 +24,19 @@ the card. The card counts the selection, labels free local edits against
 credit-priced regeneration and explains the dashed ghosts. A rail console row
 opens the take it saved, and its undo says it reverts only that command.
 
+Apply and undo guards (#552):
+
+- Apply sends an operation id and the revision the preview was checked against.
+  A retry of the same selection returns the first result; it never edits or
+  charges twice. If the scene has moved on, nothing is applied and Retry asks
+  for a fresh preview. Requests without a guard (tabs opened before this
+  release, and MCP edits) apply against the current scene as before.
+- If a paid job could not be confirmed as started, a retry does not start it
+  again. Check the render queue first.
+- Undo reverts only the fields the command changed. If any of them changed
+  since, or an added object was edited or given children, the whole undo is
+  refused with the objects named, and the later edit is kept.
+
 Deliberate differences from the prototype, kept because of existing bindings:
 
 - Restore take stays palette-only: the prototype's ⇧R is Blockout's ramp tool.

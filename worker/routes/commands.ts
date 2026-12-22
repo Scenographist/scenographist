@@ -24,7 +24,15 @@ const proposeSchema = z
   .object({ instruction, mentions: z.array(z.string().min(1).max(100)).max(50).optional() })
   .strict();
 const applySchema = z
-  .object({ instruction, calls: z.array(toolCallSchema).min(1).max(50) })
+  .object({
+    instruction,
+    calls: z.array(toolCallSchema).min(1).max(50),
+    // Optional so a tab opened before this release can still apply.
+    guard: z
+      .object({ operationId: z.string().uuid(), baseRevision: z.number().int().nonnegative() })
+      .strict()
+      .optional(),
+  })
   .strict();
 const empty = z.object({}).strict();
 const body = async (c: { req: { json: () => Promise<unknown> } }) =>
@@ -43,7 +51,8 @@ export function createCommandRoutes(model: CommandModel = defaultCommandModel) {
   commands.post("/api/scenes/:id/commands/apply", async (c) => {
     const input = await parseBody(await c.req.json().catch(() => null), applySchema);
     await ownedScene(c.env.DB, c.req.param("id"), c.get("userId"));
-    return c.json(await applyCommand(c.env, c.get("userId"), c.req.param("id"), input), 201);
+    const applied = await applyCommand(c.env, c.get("userId"), c.req.param("id"), input);
+    return c.json(applied, applied.replayed ? 200 : 201);
   });
 
   commands.get("/api/scenes/:id/commands", async (c) => {
