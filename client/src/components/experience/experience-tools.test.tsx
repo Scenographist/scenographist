@@ -55,6 +55,9 @@ it('creates an opt-in preset and a route with stable point/segment IDs and edita
     const { read, calls } = mount(base);
     expect(screen.queryByRole('button', { name: 'Draw zone' })).toBeNull();
     fireEvent.change(screen.getByLabelText('Planning preset'), { target: { value: 'exhibition-event' } });
+    expect(calls).toHaveLength(0);
+    expect(screen.getByRole('img', { name: 'Starting view preview: Plan and Journey' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply preset' }));
     await waitFor(() => expect((screen.getByRole('button', { name: 'Draw route' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Draw zone' }));
     for (const [x, z] of [[-2, -2], [2, -2], [2, 2], [-2, 2]])
@@ -78,6 +81,23 @@ it('creates an opt-in preset and a route with stable point/segment IDs and edita
     expect(read().routes[0].stopIds[0]).toBe(route.stopIds[0]);
     expect(new Set(read().routes[0].stopIds).size).toBe(2);
     expect(calls).toHaveLength(4);
+});
+it('keeps the preview after a refused save and leaves discipline examples read-only', async () => {
+    const h = mount(undefined, true), original = structuredClone(h.read());
+    const picker = screen.getByLabelText<HTMLSelectElement>('Planning preset');
+    fireEvent.change(picker, { target: { value: 'film' } });
+    expect(screen.queryByRole('button', { name: 'Apply preset' })).toBeNull();
+    expect(h.calls).toHaveLength(0);
+    fireEvent.change(picker, { target: { value: 'event' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply preset' }));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Scene changed'));
+    expect(picker.value).toBe('event');
+    expect((screen.getByRole('button', { name: 'Apply preset' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(h.read()).toEqual(original);
+    expect(h.calls).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel preview' }));
+    expect(picker.value).toBe('keep');
+    expect(document.activeElement).toBe(picker);
 });
 it('refuses stale undo after another scene revision and retains a failed draft for retry', async () => {
     const h = mount(undefined, true), original = structuredClone(h.read());
