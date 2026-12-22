@@ -19,10 +19,10 @@
  * Every receipt carries mode "fixture". validateReceipt() is the closed check:
  * unknown fields, a "live" mode, a non-loopback origin, a digest that does
  * not match its content and inconsistent verdicts are all refused.
- * SCENO-INT-03 (#583) owns the closed schemas; this one is provisional until
- * it lands, and SCENO-INT-06 (#642) will bind receipts into an artifact
- * manifest. Nothing here reads a token, calls a provider or writes anywhere
- * but the output file the CLI is given.
+ * #583 has no deployment kind, so the check lives here. release-evidence.ts
+ * qualifies collected observations against an artifact manifest (#642).
+ * Nothing here reads a token, calls a provider or writes anywhere but the
+ * output file the CLI is given.
  *
  * CLI (all reads are local Git objects; no network):
  *   node --import tsx scripts/deployment/receipt.ts identity <commit> <build.json> [out.json] [--root <repo>]

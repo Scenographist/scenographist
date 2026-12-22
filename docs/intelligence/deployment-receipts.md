@@ -15,10 +15,9 @@ refuses `live`, and `healthReceipt()` refuses any origin that is not
 `http://127.0.0.1`, `http://localhost` or `http://[::1]` before it makes a
 request.
 
-The schema is provisional. SCENO-INT-03 (#583, Session 01) owns the closed
-schemas, and SCENO-INT-06 (#642) will bind receipts into an artifact manifest.
-Until those land, `validateReceipt()` is the closed check. The PR stays a draft
-until the receipts are validated against #583.
+The shared schemas of #583 have no deployment kind, so `validateReceipt()` is
+the closed check of these receipts. Digests use the same canonical JSON as
+#583's `recordDigest()`.
 
 ## Receipt source and environment
 
