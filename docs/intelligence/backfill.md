@@ -70,11 +70,17 @@ The attempt directory is written before the checkpoint entry. A crash between
 the two leaves a complete attempt on disk with no entry. The next invocation
 sees the directory before fetching anything and reads that attempt's
 `_run.json`. Recovery needs all of these:
-- its schema, repository, run and attempt match, and it lists its artifacts;
+- its schema, repository, run and attempt match, and it lists its artifacts,
+  each with a known outcome;
 - each artifact it lists, other than a refused one, has a `record.json` with
-  the same schema, repository, run, attempt, ID, name and outcome;
-- every file that record marks as stored is there, under a plain relative
-  path, with its `storedSha256`.
+  the same schema, repository, run, attempt, ID, name and outcome. The ID must
+  be the one `eventId` gives. A record from before #596 has no ID in either
+  file, and is still accepted;
+- every member path in that record passes `safePath` (#587), and every file it
+  marks as stored is there with its `storedSha256`;
+- nothing on the way is a symbolic link, from the run directory down to each
+  file, and no file is over the #587 limits (64 MiB for a record, 256 MiB for a
+  stored member). A larger file is not read.
 
 Then the attempt is marked `collected`, with the artifact count from that
 record, and reported as `recovered`. Otherwise, for example after an
@@ -169,6 +175,7 @@ failures. There is no token and no network.
 | Crash between write and checkpoint recovered with no download, count from `_run.json`; a concurrent writer recovered | recovery and race tests |
 | Foreign store, wrong schema, run or attempt, or no artifact list is `store-mismatch`; an empty claim is removed and collected, a non-empty directory kept | mismatch and claim tests |
 | A partly restored attempt (a `record.json` or stored file missing or changed, a record for another outcome or attempt, an artifact name that is a path) is `store-mismatch` and left intact; repaired, it is recovered | partial-restore test |
+| A symbolic link anywhere in the attempt, even to matching content, an unknown outcome, a wrong event ID, a member list that is not a list, an unsafe member path or an oversized file is `store-mismatch`; a record from before event IDs is recovered | recovery tests |
 | `503`/`429`/`502` retried with backoff; `404` and malformed lists not retried | retry tests |
 | Retries exhausted are recorded, retried by key on later invocations, and given up after 5 | retry tests |
 | `403` rate limits, `retry-after` and `x-ratelimit-reset` honoured; long waits stop the invocation with the walk unmoved; storage still rate-limiting after the last retry stops too, without a failed entry | rate-limit tests |
