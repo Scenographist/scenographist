@@ -102,6 +102,18 @@ The static checks read the HTML with patterns, not a browser. A page that keeps 
 
 `scripts/deployment/smoke.test.ts` (in `npm run test:deployment`) runs the smoke against a local stub server: a correct deployment passes, and a maintenance page at the root, a stale bundle, a broken script, the wrong build id and the wrong environment each fail with their own code. The five real-browser cases (hydrates; throws; mounts nothing; renders then throws; hidden `#root`) run when `SCENOGRAPHIST_SMOKE_HYDRATE=1` or `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` names a Chromium, and are skipped otherwise. `scripts/deployment/ci-smoke.ts` runs the same smoke against the compiled local Worker; it is static-only unless `SCENOGRAPHIST_SMOKE_HYDRATE=1`, and says which. The `deployment-preflight` CI job installs Chromium and sets `SCENOGRAPHIST_SMOKE_HYDRATE=1`, so there the browser cases cannot be skipped and the compiled Worker's deep link must hydrate.
 
+### Draw and Voice accessibility readback
+
+Run the same Chromium check against a served `main` build and the deployed preview to compare their public build IDs and accessibility states. Pass the expected public build ID when it is known.
+
+```bash
+node --import tsx scripts/deployment/draw-voice-accessibility.mjs https://OWNER_APPROVED_PREVIEW_ORIGIN EXPECTED_BUILD_ID
+```
+
+The check verifies the Draw and Voice shells and entry bytes against the public manifest. It reads Chrome's computed accessibility tree at 1440 × 900 and 390 × 844 for the Draw rail and Voice controls, including tool selection and recording state. A synthetic stroke exercises keyboard Undo and Redo. A typed Voice brief is submitted once to a local refusal fixture, which checks that the draft stays editable. Use `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to select an installed Chromium binary.
+
+The browser uses a fresh context with synthetic account and microphone fixtures. Application API access is intercepted, including the simulated project request. The JSON report records only release identity and control names and states. It describes the served client with synthetic state. Real account, microphone and assistive-technology acceptance require their own observations.
+
 ## Reviewer connections during rollout
 
 SceneGraph stores each review connection's authenticated link/grant deadline in
