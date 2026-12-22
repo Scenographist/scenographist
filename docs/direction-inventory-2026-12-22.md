@@ -1,8 +1,11 @@
 # Direction inventory for #440 (22 December 2026)
 
 This is the search and classification that #440 asks for, and its check of seven
-pull requests. It proposes no replacement text: decision D1, which ratifies the
-direction, is blank in the register of #439. No issue text was edited.
+pull requests. The owner ratified the direction (decision D1) in the working
+session on 22 December 2026, after the search was made. The replacement text is
+posted as one comment on each issue for the owner to apply. No issue title or
+body was edited. The register row in #439 is for the owner to fill in, and this
+page should not merge before that.
 
 "The direction" below means the one #440 describes: rent raw GPU compute, and
 call no hosted model, CAD or generation service.
@@ -35,13 +38,35 @@ meshy|tripo|world ?labs|\bzoo\b|openai|gemini|hugging ?face|runpod|workers ai|ho
 
 ## Result
 
-- **Issues with a hit that needs replacement text (10):** #2, #6, #31, #41, #150, #375, #391, #392, #393 and #394.
+- **Issues with a hit that needs replacement text (10):** #2, #6, #31, #41, #150, #375, #391, #392, #393 and #394. The second search below adds #360, #361, #363 and #388.
 - **Docs that state the earlier direction (16):** listed in the tables. Of the five that #440 names, `providers.md`, `custom-cad.md` and `provider-decisions-2026-12-09.md` qualify, `s01-provider-validation.md` holds only compatibility evidence and `s08-provider-security.md` has no hit.
-- **Mixed documents:** `deployment.md`, `image-layout.md`, `parts-materials.md` and `world-layer.md` also describe current behaviour. A notice on the whole page would be wrong there; it belongs on the lines listed below.
-- **Named in #440 without a hit, "no change":** #5, #132, #360, #363, #376, #387, #389 and #390. #132 still needs the new body that #440 asks for separately.
-- **Named in #440, but no hit states the earlier direction:** #32, #361, #372, #373, #379 and #388.
-- **Titles were not searched.** #31, #388 and #393 also say "owned" in the title.
+- **Mixed documents:** `deployment.md`, `image-layout.md`, `parts-materials.md` and `world-layer.md` also describe current behaviour. The notice sits at the section concerned, or names the lines it covers.
+- **Named in #440, "no change":** #5, #376, #387, #389 and #390 have no hit. #132 has none either, but gets the new body that #440 asks for separately.
+- **Named in #440, but no hit states the earlier direction:** #32, #373 and #379.
 - **Outside the search terms:** #372 still names an "allowed Cloudflare capability" as a destination, which #440 wants removed. No search term matches that line, so it is not in the tables, and #372 needs replacement text too.
+
+### Second search
+
+The terms in #440 miss "owned-GPU", "owned node", "owned agent" and
+"Cloudflare model", and titles were not searched. A second search of the same
+182 open issues for those words, read by hand, found these further passages. All
+state the earlier direction, and each has replacement text.
+
+| Source | Lines | Reason |
+| --- | --- | --- |
+| #6 | 2 | Heading: AI assistance "on Cloudflare" |
+| #31 | title, 2, 11, 13, 21, 35 | "Owned" GPU, node or machine; an open task to choose a GPU host |
+| #41 | 38, 46, 48 | Headings and a task of the open Zoo request |
+| #150 | 23, 32, 103, 106, 110, 118, 121, 122, 141, 154 | "Owned" or dedicated GPU, Cloudflare AI assistance and model pricing |
+| #360 | 11, 15, 27 | Cloudflare model rates and "owned-GPU" tariffs |
+| #361 | 2, 4, 11, 13, 23, 27, 36, 37 | Built around the price of Cloudflare model usage |
+| #363 | 9 | "Owned-node" uploads |
+| #372 | 6 | "Allowed Cloudflare capability" as a destination |
+| #388 | title, 1, 6, 18 | "Owned" hardware, agent or host |
+| #391 | 1 | "Owned executor" |
+| #392 | title, 1 | "Owned" sequence and executor |
+| #393 | title, 6, 10, 20 | "Owned" farm or node |
+| #394 | 8 | "Approved M1 baseline", which was Workers AI |
 
 ## Pull requests
 
@@ -67,13 +92,14 @@ present in each. That is the work of #372, #442 and #453.
 
 ## Still to do
 
-- After D1: replacement text for the ten issues and #372, the #132 body, the historical notices and the list of superseded 9 December requests.
-- After D23: the user notice.
-- After the owner applies or rejects each proposal: run this search again.
+- The owner fills in the D1 row in #439, then applies or rejects each proposal.
+- The owner decides D23. A draft user notice, with the date and credit treatment left blank, is posted on #440.
+- After that: run both searches again and record the output here.
 
 ## Every hit
 
-Line numbers are lines of the issue body or file as read. Issue bodies can change
+This is the output of the first search. Line numbers are lines of the issue body,
+or of the file at `b948c28b` before the notices were added. Issue bodies can change
 after this date.
 
 ### Issues

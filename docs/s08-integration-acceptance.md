@@ -1,5 +1,10 @@
 # S08 final integration acceptance — 8 December 2026
 
+> **Historical notice (22 December 2026, #440).** Open gates below for Workers AI, Tripo,
+> World Labs, Zoo or a serverless GPU host are superseded. Decision D1 in the register of
+> #439 rules out hosted model, CAD and generation services. The recorded evidence is
+> unchanged.
+
 This is an evidence snapshot for #2, #4 and #34, not a declaration that the
 roadmap or every provider is complete. Main was refreshed through `3e2328e`;
 #4/#34 remain closed and #2 remains open. Reviewed #80/#82/#84/#92/#96 and

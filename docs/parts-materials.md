@@ -24,6 +24,12 @@ The designer's own prompt is kept as written in `generation_jobs.prompt`. The co
 A new candidate does not touch the scene. When a candidate is accepted (`set asset` with a different asset), the object's parts stay, with their names, hidden state and materials, but `params.meshRef` is cleared to null. Their mesh indices referred to the old GLB. A part with no `meshRef` is unmatched until the object is split again (see "Split into parts"). The palette is never changed.
 
 ## Split into parts (#32)
+
+> **Historical notice (22 December 2026, #440).** Tripo is described below as the
+> segmentation provider, with its price waiting for the owner. Decision D1 in the register
+> of #439 rules out hosted model, CAD and generation services. The price request is
+> closed, and #32 builds segmentation in-house. The description of current code stays
+> until #453 removes it.
 Hunyuan3D-Part stays **blocked** (territory). The segmentation provider is Tripo `/v3/mesh/segment`, on Tripo's confirmed register row. See docs/providers.md, "Segmentation alternatives".
 
 - **Job.** Kind `segmentation`, provider `tripo`, one `generation_jobs` row per run inserted through `insertJob`. It is started by the queue and polled by the GenerationJob object, like every other kind. The adapter is `tripoSegmentation` in `worker/services/adapters.ts`.

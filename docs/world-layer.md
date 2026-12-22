@@ -1,5 +1,10 @@
 # World layer (#12)
 
+> **Historical notice (22 December 2026, #440).** The open checks on this page that need a
+> live World Labs world are retired, not met. Decision D1 in the register of #439 rules
+> out hosted model, CAD and generation services. Uploaded scans and saved worlds are not
+> affected.
+
 The server half (world kind, World API adapter, routes, streamed upload) and the
 Spark renderer shipped in #28. This page records what was added afterwards and
 how it was checked.
