@@ -55,17 +55,11 @@ export function useScene(id: string | undefined) {
   const edits = useSyncExternalStore(outbox.subscribe, outbox.snapshot);
   useEffect(() => {
     setEntries([]);
-    const report = (message: string, failed = false) =>
+    return outbox.watch((message, failed = false) =>
       setEntries((rows) => [
         ...rows.slice(-99),
         { time: new Date().toISOString(), message, failed },
-      ]);
-    outbox.reporters.add(report);
-    return () => {
-      outbox.reporters.delete(report);
-      // Undo steps and a dismissed refusal end with the visit; unsaved edits stay.
-      outbox.leave();
-    };
+      ]));
   }, [outbox]);
   useEffect(() => outbox.prune(), [outbox, edits, query.data?.revision]);
   useEffect(() => {

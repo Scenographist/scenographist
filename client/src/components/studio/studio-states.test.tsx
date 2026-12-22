@@ -59,6 +59,12 @@ it("keeps 'Scene not found' for a 404 and disables Retry while retrying", () => 
   expect((screen.getByRole("button", { name: "Retrying…" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
+it("says that held edits are kept when the scene is not open to this account", () => {
+  render(<SceneLoadFailed error={new Error("404: Not found")} onRetry={vi.fn()} onNewScene={vi.fn()} unsaved />);
+  expect(screen.getByRole("heading", { name: "Scene not open to this account" })).toBeTruthy();
+  expect(screen.getByText(/not saved yet are kept on this page\. Sign back in/)).toBeTruthy();
+});
+
 it("shows a rolled-back edit over the viewport with the server reason", () => {
   const onConsole = vi.fn(), onDismiss = vi.fn();
   const s = scene([object("box", { name: "Platform" })]);

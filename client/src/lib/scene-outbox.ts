@@ -17,7 +17,8 @@ import { boundHistory, historyOps, objectSnapshot, type SceneHistory } from "./s
  *   waits as a conflict until the person chooses.
  *
  * It lives beside the query cache, not in a component, so leaving Studio for
- * another page keeps held edits. A reload would lose them: beforeunload warns.
+ * another page keeps held edits, and the status bar on every page says how they
+ * ended. A reload would lose them: beforeunload warns.
  */
 export type HoldReason = "offline" | "signin" | "account" | "server";
 export interface RefusedEdit {
@@ -25,6 +26,8 @@ export interface RefusedEdit {
   /** The server's reason, without the status prefix. */
   message: string;
   time: string;
+  /** How many edits went with it, when more than one was waiting. */
+  edits?: number;
 }
 export interface EditConflict {
   /** One entry per edit, in the order they were made. */
@@ -47,6 +50,16 @@ interface Item {
   owner: string | null;
   /** History before this edit, put back if it is refused. */
   history: SceneHistory | null;
+}
+/** An edit that was not saved, for the status bar on another page. */
+export interface Unseen {
+  id: string;
+  title: string;
+  kind: "conflict" | "refused";
+  count: number;
+  /** The server's reason for a refusal. */
+  reason: string;
+  dismiss: () => void;
 }
 type Report = (message: string, failed?: boolean) => void;
 
@@ -84,7 +97,8 @@ export class SceneOutbox {
   private abandoned = false;
   private listening = false;
   private listeners = new Set<() => void>();
-  readonly reporters = new Set<Report>();
+  private reporters = new Set<Report>();
+  private title = "";
   private state: OutboxState = { history: null, refused: null, conflict: null, count: 0, held: null, saving: false };
 
   constructor(private client: QueryClient, readonly id: string, private changed: () => void) {}
@@ -93,9 +107,31 @@ export class SceneOutbox {
   snapshot = () => this.state;
   private emit() {
     this.state = { history: this.history, refused: this.refused, conflict: this.conflict, count: this.items.length, held: this.held, saving: this.items.length > 0 && !this.held };
-    this.listen(!!this.held || !!this.conflict);
     for (const listener of Array.from(this.listeners)) listener();
+    this.surface();
+  }
+  /** What a reload would lose, and what the status bar has to say. */
+  private surface() {
+    this.listen(this.items.length > 0 || !!this.conflict || (!!this.refused && !this.reporters.size));
     this.changed();
+  }
+  /** Edits that ended unsaved while their scene was not open to show it. */
+  unseen(): Unseen | null {
+    if (this.reporters.size) return null;
+    const about = { id: this.id, title: this.title };
+    if (this.conflict) return { ...about, kind: "conflict", count: this.conflict.batches.length, reason: "", dismiss: this.dismissConflict };
+    if (this.refused) return { ...about, kind: "refused", count: this.refused.edits ?? 1, reason: this.refused.message, dismiss: this.dismissRefused };
+    return null;
+  }
+  /** Studio shows this scene: its own banners carry conflicts and refusals. */
+  watch(reporter: Report) {
+    this.reporters.add(reporter);
+    this.surface();
+    return () => {
+      this.reporters.delete(reporter);
+      this.leave();
+      this.surface();
+    };
   }
   private get key() { return ["/api/scenes", this.id]; }
   private get shown() { return this.client.getQueryData<Scene>(this.key); }
@@ -119,9 +155,11 @@ export class SceneOutbox {
     this.history = null;
     this.emit();
   }
-  leave() {
-    if (this.items.length || (!this.history && !this.refused)) return;
-    this.history = null;
+  /** Undo steps and a refusal already shown end with the visit; unsaved edits stay. */
+  private leave() {
+    const history = this.items.length ? this.history : null;
+    if (history === this.history && !this.refused) return;
+    this.history = history;
     this.refused = null;
     this.emit();
   }
@@ -136,9 +174,9 @@ export class SceneOutbox {
   }
 
   private async admit(make: (scene: Scene) => SceneOp[], direction: "edit" | "undo" | "redo") {
-    // Strictly in the order asked for: a redo is worked out from the scene its
-    // undo leaves, whether or not that undo has been saved yet.
-    const admitted = this.admitting.then(async () => {
+    // A redo is worked out from the scene its undo leaves, whether or not that
+    // undo has been saved yet.
+    await this.inOrder(async () => {
       if (!this.shown || this.held === "account") return;
       await this.client.cancelQueries({ queryKey: this.key });
       const scene = this.shown;
@@ -152,6 +190,7 @@ export class SceneOutbox {
         // Enter then blur commits one field twice; the edit already waiting has it.
         if (this.items.length && unchanged && JSON.stringify(next.settings) === JSON.stringify(scene.settings)) return;
         if (!this.items.length) this.confirmed = scene;
+        this.title = scene.title;
         this.items.push({ ops, owner: this.account, history: this.history });
         this.record(scene, ops, direction, unchanged);
         this.client.setQueryData(this.key, next);
@@ -162,9 +201,13 @@ export class SceneOutbox {
       }
       this.emit();
     });
-    this.admitting = admitted.catch(() => {});
-    await admitted;
     if (this.items.length && !this.held) await this.drain();
+  }
+  /** Changes to the queue happen strictly in the order asked for. */
+  private inOrder(change: () => Promise<void>) {
+    const done = this.admitting.then(change);
+    this.admitting = done.catch(() => {});
+    return done;
   }
   private record(scene: Scene, ops: SceneOp[], direction: "edit" | "undo" | "redo", unchanged: boolean) {
     if (ops.some((op) => op.type === "set scene setting")) { this.history = null; return; }
@@ -200,24 +243,24 @@ export class SceneOutbox {
   }
   /** Put the edits that met a newer revision on top of the scene now shown. */
   resolveConflict = async () => {
-    const conflict = this.conflict, scene = this.shown;
-    if (!conflict || !scene || this.items.length) return;
-    try {
-      const next = conflict.batches.reduce(applyOps, scene);
+    await this.inOrder(async () => {
       await this.client.cancelQueries({ queryKey: this.key });
-      this.confirmed = scene;
-      this.items = conflict.batches.map((ops) => ({ ops, owner: conflict.owner, history: null }));
-      this.conflict = null;
-      this.history = null;
-      this.verify = true;
-      this.client.setQueryData(this.key, next);
+      const conflict = this.conflict, scene = this.shown;
+      if (!conflict || !scene || this.items.length) return;
+      try {
+        const next = conflict.batches.reduce(applyOps, scene);
+        this.confirmed = scene;
+        this.items = conflict.batches.map((ops) => ({ ops, owner: conflict.owner, history: null }));
+        this.conflict = null;
+        this.history = null;
+        this.verify = true;
+        this.client.setQueryData(this.key, next);
+      } catch (error) {
+        this.conflict = { ...conflict, problem: serverReason(error instanceof Error ? error.message : "") };
+      }
       this.emit();
-    } catch (error) {
-      this.conflict = { ...conflict, problem: serverReason(error instanceof Error ? error.message : "") };
-      this.emit();
-      return;
-    }
-    await this.drain();
+    });
+    if (this.items.length && !this.held) await this.drain();
   };
   dismissConflict = () => { this.conflict = null; this.emit(); };
 
@@ -308,6 +351,12 @@ export class SceneOutbox {
   }
   private accept(scene: Scene) {
     const item = this.items.shift()!;
+    // Undo steps are whole objects from before this edit. If somebody else's
+    // revision is in here too, stepping back would undo theirs as well.
+    if (scene.revision !== this.confirmed!.revision + 1) {
+      this.history = null;
+      for (const waiting of this.items) waiting.history = null;
+    }
     this.confirmed = this.items.length ? scene : null;
     try { this.show(this.withPending(scene)); } catch { this.show(scene); }
     if (this.history) this.history = { ...this.history, revision: scene.revision };
@@ -318,12 +367,12 @@ export class SceneOutbox {
   }
   /** Later edits were made on top of the refused one, so they go with it. */
   private refuse(message: string) {
-    const ops = this.items.flatMap((item) => item.ops), history = this.items[0].history, scene = this.confirmed!;
+    const edits = this.items.length, ops = this.items.flatMap((item) => item.ops), history = this.items[0].history, scene = this.confirmed!;
     this.items = [];
     this.confirmed = null;
     this.history = history;
     this.show(scene);
-    this.refused = { ops, message, time: new Date().toISOString() };
+    this.refused = { ops, message, time: new Date().toISOString(), edits };
     this.release();
     this.report(message, true);
   }
@@ -371,6 +420,7 @@ class Outboxes {
   private scenes = new Map<string, SceneOutbox>();
   private listeners = new Set<() => void>();
   private waiting: SceneOutbox | null = null;
+  private ended: Unseen | null = null;
   constructor(private client: QueryClient) {}
   for(id: string) {
     let box = this.scenes.get(id);
@@ -379,12 +429,16 @@ class Outboxes {
   }
   private changed = () => {
     this.waiting = Array.from(this.scenes.values()).find((box) => box.snapshot().held) ?? null;
+    this.ended = null;
+    for (const box of Array.from(this.scenes.values())) this.ended ??= box.unseen();
     for (const listener of Array.from(this.listeners)) listener();
   };
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => void this.listeners.delete(listener); };
   /** The first scene with held edits, for the status bar on every page. */
   held = () => this.waiting;
   heldState = () => this.waiting?.snapshot() ?? null;
+  /** Edits of a scene that is not open, which met a conflict or a refusal. */
+  unseen = () => this.ended;
 }
 const outboxes = new WeakMap<QueryClient, Outboxes>();
 export function sceneOutboxes(client: QueryClient) {

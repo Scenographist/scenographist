@@ -22,11 +22,14 @@ export function SceneLoadFailed({
   onRetry,
   onNewScene,
   retrying = false,
+  unsaved = false,
 }: {
   error: Error | null;
   onRetry: () => void;
   onNewScene: () => void;
   retrying?: boolean;
+  /** Edits to this scene are still held, usually for the account that made them. */
+  unsaved?: boolean;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
@@ -34,11 +37,13 @@ export function SceneLoadFailed({
   return (
     <div className="p-8 space-y-4 font-mono text-sm" role="alert">
       <h2 ref={heading} tabIndex={-1} className="font-serif text-2xl focus:outline-none">
-        {notFound ? "Scene not found" : "Scene could not be opened"}
+        {notFound ? (unsaved ? "Scene not open to this account" : "Scene not found") : "Scene could not be opened"}
       </h2>
       {notFound ? (
         <p className="text-muted-foreground">
-          It may have been deleted, or the link belongs to another account.
+          {unsaved
+            ? "Your changes that are not saved yet are kept on this page. Sign back in to the account that made them to see and save them."
+            : "It may have been deleted, or the link belongs to another account."}
         </p>
       ) : (
         <>

@@ -5,6 +5,8 @@ import type { Scene, SceneObjectInput, SceneOp } from '../../shared/scene';
 // #543 (F2–F5): an edit is never lost to a dropped connection, a lost reply,
 // an ended session or somebody else's edit, and undo then redo is kept in
 // order. The server is the judge: each case reads what it holds afterwards.
+// Cases share an account only in small groups: Studio's own requests and these
+// reads together would pass the 100 a minute one account is allowed.
 
 const bench: SceneObjectInput = {
   id: 'bench', parentId: null, name: 'Bench', group: 'set', role: 'platform', kind: 'box', params: {},
@@ -42,10 +44,12 @@ async function commit(page: Page, value: string, field = 'size width') {
   await input.fill(value);
   await input.press('Enter');
 }
+/** Whether a reload now would ask first. */
+const warns = (page: Page) => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
 const status = (page: Page) => page.getByTestId('connection-status');
 
 test('edits made offline stay on screen, say they are not saved, and are saved in order after reconnecting', async ({ page, context, baseURL }, info) => {
-  await fixtureOwner(context, 'unsaved');
+  await fixtureOwner(context, 'unsaved-offline');
   const scene = await create(context), peer = await peerOf(context, baseURL!);
   await select(page, scene);
   await context.setOffline(true);
@@ -59,17 +63,17 @@ test('edits made offline stay on screen, say they are not saved, and are saved i
   await info.attach('offline', { body: await page.screenshot(), contentType: 'image/png' });
   expect((await read(peer, scene)).revision).toBe(scene.revision);
   // Leaving Studio keeps them too; only a reload would not, and it warns.
-  expect(await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(true);
+  expect(await warns(page)).toBe(true);
   await context.setOffline(false);
   await expect(status(page)).toHaveText(/^Signed in/);
   await expect.poll(async () => (await read(peer, scene)).objects[0].size).toMatchObject({ width: 2, depth: 3 });
   expect((await read(peer, scene)).revision).toBe(scene.revision + 2);
-  expect(await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(false);
+  await expect.poll(() => warns(page)).toBe(false);
   await peer.close();
 });
 
 test('an edit that was saved but whose reply was lost is not applied twice', async ({ page, context }) => {
-  await fixtureOwner(context, 'unsaved');
+  await fixtureOwner(context, 'unsaved-replies');
   const scene = await create(context);
   await select(page, scene);
   let posts = 0;
@@ -89,6 +93,54 @@ test('an edit that was saved but whose reply was lost is not applied twice', asy
   await expect.poll(() => width(context, scene)).toBe(4);
   expect([(await read(context, scene)).revision, posts]).toEqual([scene.revision + 2, 2]);
 });
+
+test('undo does not overwrite an edit somebody else made before a lost reply was noticed', async ({ page, context }) => {
+  await fixtureOwner(context, 'unsaved-peers');
+  const scene = await create(context);
+  await select(page, scene);
+  let posts = 0;
+  await page.route(`**/api/scenes/${scene.id}/ops`, async (route) => {
+    if (++posts > 1) return route.continue();
+    const saved = await (await route.fetch()).json() as Scene;
+    const peer = await post(context, saved, [{ type: 'rename', id: 'bench', name: 'Peer name' }]);
+    expect(peer.ok(), await peer.text()).toBe(true);
+    await route.abort('failed');
+  });
+  await commit(page, '2');
+  await expect(page.getByRole('button', { name: 'Peer name', exact: true })).toBeVisible();
+  await expect(status(page)).toHaveText('Signed in');
+  await expect(page.getByLabel('size width', { exact: true })).toHaveValue('2');
+  await expect(page.getByRole('button', { name: 'Undo scene edit' })).toBeDisabled();
+  await commit(page, '3', 'size depth');
+  await expect.poll(async () => (await read(context, scene)).revision).toBe(scene.revision + 3);
+  expect((await read(context, scene)).objects[0]).toMatchObject({ name: 'Peer name', size: { width: 2, depth: 3 } });
+});
+
+for (const end of ['conflict', 'refusal'] as const)
+  test(`a held edit that ends in a ${end} on another page is said there, with a way back to the scene`, async ({ page, context, baseURL }, info) => {
+    await fixtureOwner(context, 'unsaved-peers');
+    const scene = await create(context), peer = await peerOf(context, baseURL!);
+    await select(page, scene);
+    await context.setOffline(true);
+    await commit(page, '2');
+    await expect(status(page)).toContainText('1 change not saved yet');
+    await page.getByRole('link', { name: 'Scenes', exact: true }).first().click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    if (end === 'conflict') expect((await post(peer, scene, [{ type: 'rename', id: 'bench', name: 'Peer name' }])).ok()).toBe(true);
+    else await page.route(`**/api/scenes/${scene.id}/ops`, (route) => route.fulfill({ status: 422, json: { error: 'Object lies outside the footprint' } }));
+    await context.setOffline(false);
+    const note = page.getByTestId('unsaved-elsewhere');
+    await expect(note).toHaveText(end === 'conflict'
+      ? '1 change to Unsaved edits not saved · the scene changed meanwhile'
+      : '1 change to Unsaved edits not saved · Object lies outside the footprint');
+    expect(await warns(page)).toBe(true);
+    await info.attach(end, { body: await page.screenshot(), contentType: 'image/png' });
+    await page.getByRole('link', { name: end === 'conflict' ? 'Open the scene to choose' : 'Open the scene to see it' }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Resize' })).toContainText(end === 'conflict' ? 'Not saved · the scene changed' : 'Edit rolled back');
+    await expect(note).toHaveText('');
+    expect((await read(peer, scene)).objects[0].size.width).toBe(1);
+    await peer.close();
+  });
 
 test('an expired session keeps the scene and the edit, and saves it after signing in from a new tab', async ({ page, context }, info) => {
   const account = { email: `unsaved-expired-${crypto.randomUUID()}@example.test`, password: 'test-password-123' };
@@ -118,7 +170,7 @@ test('an expired session keeps the scene and the edit, and saves it after signin
 });
 
 test('an edit made offline that meets a newer revision waits for a choice and overwrites nothing', async ({ page, context, baseURL }, info) => {
-  await fixtureOwner(context, 'unsaved');
+  await fixtureOwner(context, 'unsaved-offline');
   const scene = await create(context), peer = await peerOf(context, baseURL!);
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, scene);
@@ -144,7 +196,7 @@ test('an edit made offline that meets a newer revision waits for a choice and ov
 });
 
 test('Field undoes and redoes with the keyboard while every sheet is closed', async ({ page, context }, info) => {
-  await fixtureOwner(context, 'unsaved');
+  await fixtureOwner(context, 'unsaved-field');
   const scene = await create(context);
   await select(page, scene);
   await commit(page, '2');
@@ -178,7 +230,7 @@ test('Field undoes and redoes with the keyboard while every sheet is closed', as
 });
 
 test('redo pressed while the undo is still saving is kept and saved once, after it', async ({ page, context }) => {
-  await fixtureOwner(context, 'unsaved');
+  await fixtureOwner(context, 'unsaved-replies');
   const scene = await create(context);
   await select(page, scene);
   await commit(page, '2');
@@ -197,6 +249,9 @@ test('redo pressed while the undo is still saving is kept and saved once, after 
   await page.keyboard.press('ControlOrMeta+z');
   await expect.poll(() => sent).toEqual([1]);
   await page.keyboard.press('ControlOrMeta+Shift+z');
+  // The redo has not been sent at all yet: a reload would lose it.
+  await expect(page.getByLabel('size width', { exact: true })).toHaveValue('2');
+  expect(await warns(page)).toBe(true);
   release();
   await expect.poll(async () => (await read(context, scene)).revision).toBe(scene.revision + 3);
   expect(sent).toEqual([1, 2]);
@@ -205,7 +260,7 @@ test('redo pressed while the undo is still saving is kept and saved once, after 
 });
 
 test('a scene that cannot be loaded says why in plain words', async ({ page, context }) => {
-  await fixtureOwner(context, 'unsaved');
+  await fixtureOwner(context, 'unsaved-replies');
   const scene = await create(context);
   await page.route(`**/api/scenes/${scene.id}`, (route) => route.fulfill({ status: 503, json: { detail: 'synthetic' } }));
   await page.goto(`/studio/${scene.id}`);

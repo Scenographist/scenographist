@@ -126,6 +126,26 @@ it("recognises its own edit after reconnecting, when the reply and the check wer
   expect(result.current).toMatchObject({ conflict: null, canUndo: true });
 });
 
+it("never undoes somebody else's edit that came in with a lost reply", async () => {
+  const { result } = open();
+  await act(() => result.current.edit(rename("Bench")));
+  server.fetch.mockImplementationOnce(async (_url, init) => {
+    server.commit((JSON.parse(String(init?.body)) as { ops: SceneOp[] }).ops, "user-a");
+    server.commit(rename("Peer name"), "user-c");
+    throw new TypeError("Failed to fetch");
+  });
+  await act(() => result.current.edit(widen(2)));
+  expect(result.current.data?.objects[0]).toMatchObject({ name: "Peer name", size: { width: 2 } });
+  expect(result.current).toMatchObject({ unsaved: null, conflict: null, canUndo: false, canRedo: false });
+  await act(() => result.current.undo());
+  expect(server.scene.revision).toBe(4);
+  expect(server.scene.objects[0]).toMatchObject({ name: "Peer name", size: { width: 2 } });
+  // A new edit starts a new history that undoes only itself.
+  await act(() => result.current.edit(widen(3)));
+  await act(() => result.current.undo());
+  expect(server.scene.objects[0]).toMatchObject({ name: "Peer name", size: { width: 2 } });
+});
+
 it("recognises its own edit when it reaches the server after the check, just before the resend", async () => {
   const { result } = open();
   server.mode = "offline";
@@ -209,6 +229,27 @@ it("keeps the conflict when the object is gone, and drops it on request", async 
   expect(result.current.data?.objects).toEqual([]);
 });
 
+it("keeps an edit made in the same moment as saving a conflict", async () => {
+  const { result } = open();
+  server.mode = "offline";
+  await act(() => result.current.edit(widen(2)));
+  server.commit(widen(7), "user-c");
+  server.mode = "ok";
+  await back();
+  await waitFor(() => expect(result.current.conflict).toBeTruthy());
+  let release!: () => void;
+  const slow = new Promise<void>((resolve) => { release = resolve; });
+  vi.spyOn(client, "cancelQueries").mockImplementationOnce(() => slow);
+  await act(async () => {
+    const saving = result.current.resolveConflict(), editing = result.current.edit(rename("Bench"));
+    await new Promise((resolve) => setTimeout(resolve));
+    release();
+    await Promise.all([saving, editing]);
+  });
+  expect(server.scene.objects[0]).toMatchObject({ name: "Bench", size: { width: 2 } });
+  expect(result.current).toMatchObject({ conflict: null, pending: false });
+});
+
 it("saves a redo pressed while its undo is still saving, once and in order", async () => {
   const { result } = open();
   await act(() => result.current.edit(widen(2)));
@@ -279,6 +320,21 @@ it("warns before a reload only while edits are unsaved, and keeps them when Stud
   window.dispatchEvent(new Event("online"));
   await waitFor(() => expect(width(server.scene)).toBe(2));
   await waitFor(() => expect(leaving()).toBe(false));
+});
+
+it("warns before a reload while edits are being saved or wait their turn", async () => {
+  const leaving = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  const { result } = open();
+  await act(() => result.current.edit(widen(2)));
+  expect(leaving()).toBe(false);
+  let release!: () => void;
+  server.gate = new Promise((resolve) => { release = resolve; });
+  let both!: Promise<unknown>;
+  await act(async () => { both = Promise.all([result.current.undo(), result.current.redo()]); });
+  expect(result.current).toMatchObject({ unsaved: null, pending: true });
+  expect(leaving()).toBe(true);
+  await act(async () => { release(); await both; });
+  expect(leaving()).toBe(false);
 });
 
 it("never words a failure as raw JSON or the browser's own text", () => {

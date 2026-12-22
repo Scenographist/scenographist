@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "wouter";
 import { CircleAlert, CircleCheck, Clock, WifiOff } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { sceneOutboxes } from "@/lib/scene-outbox";
@@ -38,6 +39,7 @@ export function WorkspaceStatus() {
   const { expired, stale, checking, recheck } = useAuth();
   const boxes = sceneOutboxes(useQueryClient());
   const unsaved = useSyncExternalStore(boxes.subscribe, boxes.heldState);
+  const ended = useSyncExternalStore(boxes.subscribe, boxes.unseen);
   // Coming back online is when a session that ended meanwhile shows up.
   useEffect(() => {
     if (recovered) recheck();
@@ -57,7 +59,7 @@ export function WorkspaceStatus() {
       offline: `${online ? "No reply from the server" : "Offline"} · ${changes} not saved yet; kept here and sent when you reconnect`,
       signin: `Session expired · ${changes} not saved yet; sign in again to save ${them}`,
       account: `Signed in to another account · ${changes} not saved; sign back in to the account that made ${them}`,
-      server: `The server could not save ${changes} yet · kept here; trying again`,
+      server: `Server error · ${changes} not saved yet; trying again`,
     }[held];
     action = (
       <>
@@ -111,6 +113,16 @@ export function WorkspaceStatus() {
           {text}
         </span>
         {action}
+        {/* Edits that waited while their scene was closed and then could not be
+            saved: said here until the person opens that scene or lets go. */}
+        <span aria-live="polite" aria-atomic="true" className="flex min-w-0 items-center gap-1.5 empty:hidden" data-testid="unsaved-elsewhere">
+          {ended && <><CircleAlert className="h-3 w-3 shrink-0" aria-hidden />
+            {`${ended.count === 1 ? "1 change" : `${ended.count} changes`} to ${ended.title} not saved · ${ended.kind === "conflict" ? "the scene changed meanwhile" : ended.reason}`}</>}
+        </span>
+        {ended && <>
+          <Link href={`/studio/${ended.id}`} className={`${statusButton} inline-flex items-center`}>{ended.kind === "conflict" ? "Open the scene to choose" : "Open the scene to see it"}</Link>
+          <button type="button" className={statusButton} onClick={ended.dismiss}>{ended.kind === "conflict" ? `Discard ${ended.count === 1 ? "1 change" : `${ended.count} changes`}` : "Dismiss"}</button>
+        </>}
       </span>
       {/* One line beside "Signed in" at 320 px wherever fonts render with
           whole-pixel advances: the full label was 1 px too wide there and its

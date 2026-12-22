@@ -544,6 +544,7 @@ export default function Studio() {
       <SceneLoadFailed
         error={query.error}
         retrying={query.isFetching}
+        unsaved={!!query.unsaved}
         onRetry={() => void query.refetch()}
         onNewScene={() => openNewScene({ projectId })}
       />
