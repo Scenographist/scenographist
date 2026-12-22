@@ -442,6 +442,56 @@ The prose route is shown on a draft pull request stacked on this branch, whose
 only change is a docs Markdown file.
 
 
+## Where CI time goes (#468)
+
+`node scripts/ci/job-timing.mjs collect Scenographist/scenographist 30 > sample.json`
+reads green first-attempt pull request runs through `gh`, and
+`node scripts/ci/job-timing.mjs report sample.json` prints the figures. It is
+read-only. Sample: 30 distinct heads created on 22 December 2026 between 15:36
+and 21:18 UTC, each with a green `ci-gate` and both browser shards run.
+Percentiles are nearest-rank, median / p95.
+
+| Quantity | Time |
+| --- | ---: |
+| Run created to `ci-gate` finished | 116 / 153 min |
+| The same jobs if a runner were always free | 29 / 31 min |
+| Wait for a runner, shard 1 | 29 / 69 min |
+| Wait for a runner, shard 2 | 39 / 69 min |
+| Wait for a runner, `changes` (the first job) | 20 / 45 min |
+| Browser step, shard 1 | 20 / 22 min |
+| Browser step, shard 2 | 27 / 29 min |
+| Gap between the two shard starts | 3 / 31 min |
+| Summed job time per run | 91 / 100 min |
+
+A shard finished last in 29 of 30 runs. Even so, most of the time is
+waiting: the work takes about half an hour and the median run takes about two.
+Waits varied with load, not with the change. Heads created between 15:00 and
+18:00 UTC mostly waited more than 20 minutes for their first job; those created
+after 18:00 waited under two.
+
+**Decision: keep two shards and the 35-minute limit.** With the browser work
+split evenly and no extra wait, a third shard would save at most 10 / 12 min.
+It also adds a job to the same queue, so on a busy day it could make the gate
+slower. Starting shards earlier does not help while the first job waits too.
+Test a third shard only when waits are short, against the rule in #468: median
+and p95 gate time both improve, with no new skips. What would help now is fewer
+runs competing for runners, or a higher runner limit, which is an owner and
+cost decision.
+
+Limits: one busy afternoon, no failed, cancelled or re-run heads, and no hosted
+trial of a shared build or a third shard. The job API does not say why a job
+waited.
+
+Run IDs:
+
+```text
+51172438330 51155180502 51155151341 51151054637 51151049122 51151036004
+51150988071 51143794928 51138358188 51124409803 51121122239 51120612065
+51118452770 51115214835 51111075995 51108437750 51108434219 51108429030
+51108423999 51105395632 51104305277 51104245193 51104238813 51104235018
+51103083517 51099941413 51099392704 51098647285 51098266407 51097798042
+```
+
 ## Local browser compatibility and visual checks (#476, #477)
 
 `npx playwright install chromium firefox webkit` installs the three engines
