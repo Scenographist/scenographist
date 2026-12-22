@@ -48,6 +48,7 @@ const selectFrame = (page: Page) => page.getByRole("button", { name: frameName, 
 const perspectiveMode = (page: Page) => page.getByRole("button", { name: "Light 3", exact: true });
 
 test("previews, recovers from a stale edit, saves, reopens and restores the frame by keyboard", async ({ page, context }, info) => {
+  test.slow(); // Software WebGL, an accessibility scan, and several revision round trips.
   await page.setViewportSize({ width: 1440, height: 900 });
   const { studio, scenePath, applyPath, receipt, read } = await setup(context, "cad-opening-desktop");
   const before = (await read()).objects[0];
@@ -142,6 +143,7 @@ test.describe("phone", () => {
     const { studio, read } = await setup(context, "cad-opening-phone");
     await page.goto(studio);
     await perspectiveMode(page).tap();
+    await page.getByRole("button", { name: /^Collapse dock/ }).tap();
     const tab = (name: string) => page.getByRole("button", { name, exact: true });
     await tab("Outliner").tap();
     await selectFrame(page).tap();
@@ -149,22 +151,31 @@ test.describe("phone", () => {
     const panel = openingPanel(page);
     const edit = panel.getByRole("button", { name: "Edit opening" });
     const width = panel.getByRole("textbox", { name: "Opening width" });
+    const apply = panel.getByRole("button", { name: "Apply opening" });
     await edit.tap();
     await width.fill("220 cm");
     await panel.getByRole("button", { name: "Preview opening" }).tap();
     await expect(panel).toContainText("2.00 m → 2.20 m");
-    await expect(panel.getByRole("button", { name: "Apply opening" })).toBeEnabled();
+    await expect(apply).toBeEnabled();
     for (const button of await panel.getByRole("button").all()) {
       expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44);
     }
+    await panel.getByText("Opening width", { exact: true }).evaluate(label => {
+      const inspector = label.closest("aside")!;
+      inspector.scrollTop += label.getBoundingClientRect().top - inspector.getBoundingClientRect().top - 12;
+    });
+    await expect(width).toBeInViewport({ ratio: 1 });
+    await expect(apply).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: info.outputPath("phone-inspector.png"), animations: "disabled" });
     await tab("Viewport").tap();
-    await expect(page.getByRole("group", { name: "Scene viewport", exact: true }).locator("canvas")).toBeVisible();
+    const viewport = page.getByRole("group", { name: "Scene viewport", exact: true });
+    await expect(viewport.getByText(/fps · .* tris · orbit/)).toBeVisible();
+    await page.getByRole("region", { name: "Viewport and mode controls" }).evaluate(control => control.scrollBy(0, 65));
     await expect(panel).toHaveCount(0);
     await page.screenshot({ path: info.outputPath("phone-viewport.png"), animations: "disabled" });
     await tab("Inspector").tap();
     await expect(width).toHaveValue("220 cm");
-    await expect(panel.getByRole("button", { name: "Apply opening" })).toBeEnabled();
+    await expect(apply).toBeEnabled();
     await panel.getByRole("button", { name: "Cancel" }).tap();
     await expect(edit).toBeFocused();
     expect(((await read()).objects[0].params as SavedCadParams).volumeM3).toBeCloseTo(Number(fixture.volume.A), 12);
