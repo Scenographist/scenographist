@@ -4,6 +4,7 @@
 // Blockout (#7) and other lenses add one import line each.
 import "./lens/film/schema";
 import "./lens/stage/schema";
+import "./native-cad/registration";
 import "./lens/games/schema";
 import "./lens/arch/schema";
 import "./lens/experience/registration";

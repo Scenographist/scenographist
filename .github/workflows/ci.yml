@@ -208,7 +208,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node --test scripts/e2e-shards.test.mjs && node scripts/e2e-shards.mjs ${{ strategy.job-total }} --plan "$RUNNER_TEMP/shard-plan.json"
-      - run: npx playwright install --with-deps chromium
+      - run: bash scripts/ci/drop-microsoft-apt.sh && npx playwright install --with-deps chromium
       - run: npm run test:e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       # Fails on a missing, empty or all-skipped report, a duplicate id, an
       # unapproved skip, or executed ids that differ from this slot's plan.
@@ -261,7 +261,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node scripts/device/lanes.mjs --plan "$RUNNER_TEMP/device-plan.json"
-      - run: npx playwright install --with-deps chromium
+      - run: bash scripts/ci/drop-microsoft-apt.sh && npx playwright install --with-deps chromium
       - run: npm run test:device:software -- --trace off
       # Same strict report reconciliation as a normal shard; no all-skipped pass.
       # Raw packet/fixture files may contain local credentials; never upload them.
@@ -390,7 +390,7 @@ jobs:
       # that those readbacks still match what the writers produce.
       - run: npx tsx scripts/receiving/blender-synthetic-readbacks.ts --check export-fixtures/contracts
       - run: python3 -I scripts/receiving/test_check_blender.py
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends blender python3-numpy
+      - run: bash scripts/ci/drop-microsoft-apt.sh && sudo apt-get update && sudo apt-get install -y --no-install-recommends blender python3-numpy
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
@@ -519,7 +519,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      - run: bash scripts/ci/drop-microsoft-apt.sh && npx playwright install --with-deps chromium
       - run: npm run check:deployment
       - run: npm run test:deployment
       - run: node --import tsx --test scripts/drills/*.test.ts
