@@ -42,8 +42,18 @@ in the same operation batch when removing a referenced object/zone.
 
 ## Authoring and history
 
-In Studio Blockout, expand **Experience / Exhibition planning**, opt into a
-preset, then Draw zone, route or venue. Click the existing Plan viewport or use
+In Studio Blockout, expand **Experience / Exhibition planning** to preview a
+starting intent. **Experience** prepares a visitor plan. **Exhibition** and
+**Event** share the exhibition plan for venue set-out. The Stage, Game, Film
+and Architecture examples illustrate those disciplines’ tools. Choose
+**Apply preset** to confirm a planning change, or **Cancel preview** to return to
+the current view. A change to an existing preset updates its profile through
+an ordinary scene operation, keeping saved geometry, routes, stops, display
+units, cues and prior takes. The picker and the remove action both live inside
+the existing disclosure. Start blank is available from New Scene with the
+default settings.
+
+After applying, choose Draw zone, route or venue. Click the existing Plan viewport or use
 labelled X/Z inputs, then Finish. Drafts are local until Finish; Cancel/Escape
 discards them. Primitive shortcuts cancel a planning draft rather than activating
 two tools. Saved zone/route redraws preserve their entity keys; route redraws retain

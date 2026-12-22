@@ -38,6 +38,7 @@ test('help stays a closed summary without a plan, explains a missing preset, and
 
   await page.locator('summary', { hasText: 'Experience / Exhibition planning' }).click();
   await page.getByLabel('Planning preset').selectOption('experiential');
+  await page.getByRole('button', { name: 'Apply preset', exact: true }).click();
   await expect(help(page)).toHaveAttribute('open', '');
   await expect(help(page).getByRole('group', { name: 'Next step' }).getByRole('heading', { name: 'Place your first zone' })).toBeVisible();
   await help(page).getByRole('group', { name: 'Next step' }).getByRole('button', { name: 'Show control for Place your first zone' }).press('Enter');
@@ -71,6 +72,7 @@ test('help waits for the preset write to settle before focusing Draw zone, inste
   await page.goto(`/studio/${scene.id}`);
   await page.locator('summary', { hasText: 'Experience / Exhibition planning' }).click();
   await page.getByLabel('Planning preset').selectOption('experiential');
+  await page.getByRole('button', { name: 'Apply preset', exact: true }).click();
   await expect(help(page)).toHaveAttribute('open', '');
   const draw = page.getByRole('button', { name: 'Draw zone', exact: true });
   await expect(draw).toBeDisabled();
@@ -96,6 +98,7 @@ test(`open help fits ${label} without covering Plan controls`, async ({ page }) 
   // by the dock below it with or without help. The hit-tests below scroll each control in.
   await page.locator('summary', { hasText: 'Experience / Exhibition planning' }).press('Enter');
   await page.getByLabel('Planning preset').selectOption('experiential');
+  await page.getByRole('button', { name: 'Apply preset', exact: true }).press('Enter');
   await expect(help(page)).toHaveAttribute('open', '');
   await help(page).locator('details').evaluateAll(all => all.forEach(d => { (d as HTMLDetailsElement).open = true; }));
   // Inline, never an overlay: no horizontal overflow, Plan controls still hit-testable.
