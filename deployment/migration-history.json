@@ -132,6 +132,10 @@
     {
       "name": "0032_fleet_fixture_leases.sql",
       "sha256": "ad9ec66260ffad2b553951ea89ff31d622bdbc8706ce900ae7d1fae0ade627e1"
+    },
+    {
+      "name": "0033_project_media_versions.sql",
+      "sha256": "c831dfcdf932b5a4f0ae4f65edd240a778fd0ff84fe086871bd280e9158d5baf"
     }
   ],
   "durableObjects": [
