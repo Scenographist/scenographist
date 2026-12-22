@@ -135,7 +135,7 @@ describe('#138 structured cue comments', () => {
       playback: { takeId: take, sceneRevision, ...body.playback, frameRate: { num: 25, den: 1 } },
     });
     expect((await writeScene(env, owner.id, scene.id, {
-      baseRevision: sceneRevision,
+      baseRevision: await revision(),
       ops: [{ type: 'set scene setting', key: PLAYBACK_SETTINGS_KEY, value: { ...stored, frameRate: { num: 30, den: 1 } } }],
     }, 'test', 'drawn')).status).toBe(200);
     await takeA();
