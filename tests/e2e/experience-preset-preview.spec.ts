@@ -69,7 +69,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
 
     if (width === 390) await apply.tap();
     else await apply.press("Enter");
-    const changed = { ...plan, profile: "exhibition-event" };
+    const changed: typeof plan = { ...plan, profile: "exhibition-event" };
     await expect.poll(read).toEqual({ ...before, revision: before.revision + 1, settings: { ...before.settings, [EXPERIENCE_KEY]: changed } });
     await expect(group).toContainText("Current · Exhibition / Event");
     expect(new URL(page.url()).pathname).toBe(`/studio/${scene.id}`);
