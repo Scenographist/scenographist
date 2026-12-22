@@ -90,7 +90,7 @@ def glb(path, scene, collision=False):
     return {"nodes": len(doc.nodes),"submittedTriangles":triangles,"axes":"right-handed Y-up metres"}
 
 
-def dxf(path, scene):
+def dxf(path, scene, evidence=None):
     document=ezdxf.readfile(path)
     audit=document.audit()
     require(not audit.errors and not audit.fixes,"DXF needs parser repairs")
@@ -98,6 +98,9 @@ def dxf(path, scene):
     faces=list(document.modelspace().query("3DFACE"))
     objects=[o for o in scene["objects"] if o["visible"] and o["kind"] not in ["part","world"]]
     require(len(faces)==6*len(objects),"DXF face/object count")
+    measured = {"format.revision": [1009, int(document.dxfversion.removeprefix("AC"))],
+                "units.insunits": [6, document.units], "geometry.faces": [6*len(objects), len(faces)],
+                "audit.errors": [0, len(audit.errors)], "audit.repairs": [0, len(audit.fixes)]}
     # This writer emits six faces per object in scene order, with no block/assembly semantics.
     for index,obj in enumerate(objects):
         pts=[]
@@ -105,8 +108,14 @@ def dxf(path, scene):
             require(face.dxf.layer==("EXACT" if obj["provenance"]=="exact" else "VISUAL_ONLY"),"DXF source provenance layer")
             pts.extend([list(face.dxf.get("vtx"+str(i))) for i in range(4)])
         lo,hi=bounds(obj)
-        near([min(p[i] for p in pts) for i in range(3)],[lo[0],-hi[2],lo[1]],2e-6)
-        near([max(p[i] for p in pts) for i in range(3)],[hi[0],-lo[2],hi[1]],2e-6)
+        for side, operation, expected in (("min", min, [lo[0],-hi[2],lo[1]]), ("max", max, [hi[0],-lo[2],hi[1]])):
+            actual = [operation(p[i] for p in pts) for i in range(3)]
+            near(actual, expected, 2e-6)
+            if evidence is not None:
+                for axis, want, got in zip("xyz", expected, actual):
+                    measured[f"bounds.object-{index}.{side}-{axis}"] = [want, got]
+    if evidence is not None:
+        evidence.update(measured)
     return {"faces":len(faces),"axes":"X=scene X,Y=-scene Z,Z=scene Y","units":"metres"}
 
 
@@ -128,19 +137,48 @@ def usd_errors(path):
     return stage
 
 
-def usd(root, scene):
+USD_INPUTS = ("previs/assets.usda", "previs/cameras.usda", "previs/layout.usda", "previs/lights.usda",
+              "film-cameras.usda", "models/chair.glb", "models/chair-copy.glb")
+
+
+def verify_usd_dependencies(root, stages):
+    resolved = set()
+    for stage in stages:
+        resolved.update(Path(layer.realPath).resolve() for layer in stage.GetUsedLayers() if not layer.anonymous)
+        for prim in stage.Traverse():
+            for attr in prim.GetAttributes():
+                if attr.GetTypeName() not in (Sdf.ValueTypeNames.Asset, Sdf.ValueTypeNames.AssetArray):
+                    continue
+                value = attr.Get()
+                if value is None:
+                    continue
+                for asset in [value] if isinstance(value, Sdf.AssetPath) else value:
+                    require(bool(asset.resolvedPath), "USD receipt dependency did not resolve")
+                    resolved.add(Path(asset.resolvedPath).resolve())
+    expected = {root.resolve() / path for path in (*USD_INPUTS, "previs/scene.usda")}
+    require(resolved == expected, "USD receipt dependency set differs from the fixture")
+
+
+def usd(root, scene, evidence=None):
     stage = usd_errors(root / "previs/scene.usda")
     require(UsdGeom.GetStageMetersPerUnit(stage) == .01 and UsdGeom.GetStageUpAxis(stage) == "Y", "USD cm/Y up")
     require(str(stage.GetDefaultPrim().GetPath()) == "/Scene", "USD default prim")
     cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default","render"])
+    bound_index = 0
     for obj in scene["objects"]:
         if not obj["visible"] or obj["kind"] in ["fixture","camera"]:
             continue
         prim = stage.GetPrimAtPath("/Scene/Layout/"+obj["id"].replace("-","_"))
         require(bool(prim), "missing USD layout prim")
         box = cache.ComputeWorldBound(prim).ComputeAlignedRange();lo,hi=bounds(obj,100)
-        near(list(box.GetMin()),lo,1e-3);near(list(box.GetMax()),hi,1e-3)
+        got_lo, got_hi = list(box.GetMin()), list(box.GetMax())
+        near(got_lo,lo,1e-3);near(got_hi,hi,1e-3)
         require(prim.GetAttribute("scenographist:provenance").Get() == obj["provenance"], "USD provenance")
+        if evidence is not None:
+            for side, want, got in (("min", lo, got_lo), ("max", hi, got_hi)):
+                for axis, expected, actual in zip("xyz", want, got):
+                    evidence[f"bounds.object-{bound_index}.{side}-{axis}"] = [expected, actual]
+            bound_index += 1
     cubes = [p for p in stage.Traverse() if p.IsA(UsdGeom.Cube)]
     cameras = [p for p in stage.Traverse() if p.IsA(UsdGeom.Camera)]
     lights = [p for p in stage.Traverse() if p.GetTypeName() == "SphereLight"]
@@ -165,10 +203,20 @@ def usd(root, scene):
         near(list(prim.GetAttribute("primvars:displayColor").Get()[0]),linear,1e-6)
     standalone = usd_errors(root / "film-cameras.usda")
     require(str(standalone.GetDefaultPrim().GetPath()) == "/Cameras" and len([p for p in standalone.Traverse() if p.IsA(UsdGeom.Camera)]) == 1, "Film camera wrapper")
+    if evidence is not None:
+        verify_usd_dependencies(root, (stage, standalone))
+        header = (root / "previs/scene.usda").read_bytes().splitlines()[0].decode("ascii")
+        major, minor = map(int, header.removeprefix("#usda ").split("."))
+        evidence.update({
+            "format.major": [1, major], "format.minor": [0, minor],
+            "units.metres-per-unit": [.01, UsdGeom.GetStageMetersPerUnit(stage)],
+            "axes.y-up": [1, int(UsdGeom.GetStageUpAxis(stage) == "Y")],
+            "scene.cubes": [6, len(cubes)], "scene.cameras": [1, len(cameras)], "scene.lights": [2, len(lights)],
+        })
     return {"validators":VALIDATORS,"layoutPrims":len(cubes),"cameras":len(cameras),"lights":len(lights)}
 
 
-def usdz(path, expected_sha=None):
+def usdz(path, expected_sha=None, evidence=None):
     data=Path(path).read_bytes()
     if expected_sha:
         require(hashlib.sha256(data).hexdigest()==expected_sha,"USDZ copy changed source bytes")
@@ -176,6 +224,11 @@ def usdz(path, expected_sha=None):
         names=archive.namelist()
         require(len(names)==len(set(names)) and names[0].endswith((".usda",".usdc",".usd")),"USDZ root member/order")
         require(archive.testzip() is None,"USDZ CRC failure")
+        if evidence is not None:
+            header = archive.read(names[0]).splitlines()[0].decode("ascii")
+            major, minor = map(int, header.removeprefix("#usda ").split("."))
+            evidence.update({"format.root-major": [1, major], "format.root-minor": [0, minor],
+                             "archive.members": [1, len(names)]})
         for entry in archive.infolist():
             p=PurePosixPath(entry.filename)
             require(not p.is_absolute() and ".." not in p.parts and "\\" not in entry.filename,"USDZ unsafe path")
@@ -189,4 +242,10 @@ def usdz(path, expected_sha=None):
     near(list(box.GetMin()),[-1,-.5,-1.5]);near(list(box.GetMax()),[1,.5,1.5])
     material,_=UsdShade.MaterialBindingAPI(cube).ComputeBoundMaterial()
     require(bool(material) and str(material.GetPath())=="/Reference/Material","USDZ material binding lost")
+    if evidence is not None:
+        evidence.update({"units.metres-per-unit": [1, UsdGeom.GetStageMetersPerUnit(stage)],
+                         "axes.y-up": [1, int(UsdGeom.GetStageUpAxis(stage) == "Y")]})
+        for side, want, got in (("min", [-1,-.5,-1.5], list(box.GetMin())), ("max", [1,.5,1.5], list(box.GetMax()))):
+            for axis, expected, actual in zip("xyz", want, got):
+                evidence[f"bounds.model.{side}-{axis}"] = [expected, actual]
     return {"archiveMembers":names,"boundsM":[[-1,-.5,-1.5],[1,.5,1.5]],"sourceSha256":hashlib.sha256(data).hexdigest()}

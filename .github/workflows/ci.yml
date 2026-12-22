@@ -356,6 +356,7 @@ jobs:
       - run: python -m pip install -r scripts/export-validate-requirements.txt -r scripts/export-validation/requirements.txt
       - run: python scripts/validate_exports.py export-fixtures
       - run: python scripts/export-validation/validate.py export-fixtures
+      - run: node scripts/intelligence/parser-export-receipts.mjs export-fixtures export-fixtures/receipts "$(git rev-parse HEAD)"
       - id: artifact
         if: always()
         run: node scripts/ci/artifact-check.mjs export-fixtures
