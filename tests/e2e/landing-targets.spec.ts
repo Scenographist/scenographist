@@ -1,7 +1,8 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
 import { fixtureCheckoutCatalog } from './billing-fixture';
-test.use({ channel: 'chromium', isMobile: true, hasTouch: true, deviceScaleFactor: 2, screenshot: 'off', trace: 'off' });
+// Keep the rotating hero still while sampling several touch points per control.
+test.use({ channel: 'chromium', isMobile: true, hasTouch: true, deviceScaleFactor: 2, reducedMotion: 'reduce', screenshot: 'off', trace: 'off' });
 async function nativeHits(page: Page, cdp: CDPSession, selector: string) {
   const ids = await page.locator(selector).evaluateAll(els => els.filter(el => {
     const r = el.getBoundingClientRect();
