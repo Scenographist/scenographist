@@ -184,3 +184,17 @@ it("film: the LED wall check lists every camera, and the wall's radius, height a
   expect(after.y).toBeCloseTo(before.y);
   expect(after.z).toBeCloseTo(before.z);
 });
+
+it("writes a stable continuity mark through the existing shot editing operation", async () => {
+  const mark = obj({ id: "mark-a", name: "Performer A", kind: "figure" });
+  const scene: Scene = { ...base("film", [camera("a", "Cam"), mark, wall()]),
+    settings: { "lens-film": { shots: [shot("shot-a", 1)] } } };
+  const view = mount(scene, "Shoot");
+  fireEvent.click(screen.getByText("Continuity"));
+  const field = await screen.findByLabelText("performer mark");
+  fireEvent.change(field, { target: { value: "mark-a" } });
+  const stored = accept(scene, view.edits.at(-1)!);
+  expect(stored.settings["lens-film"]).toMatchObject({ shots: [
+    { id: "shot-a", continuity: { marks: [{ objectId: "mark-a", role: "performer" }] } },
+  ] });
+});

@@ -75,6 +75,7 @@ export function cameraPrim(o: SceneObject): UsdPrim {
       { decl: "float fStop", value: p.aperture },
       { decl: "float2 clippingRange", value: [1, 1000000] },
       { decl: "string scenographist:id", value: o.id },
+      { decl: "string scenographist:name", value: o.name },
       { decl: "string scenographist:sensorFormat", value: p.sensorFormat },
       { decl: "float scenographist:sensorWidth", value: p.sensorWidth },
       { decl: "float scenographist:sensorHeight", value: p.sensorHeight },
@@ -101,10 +102,13 @@ export function camerasUsda(scene: Scene) {
   });
 }
 export function uniqueNames(prims: UsdPrim[]) {
-  const seen = new Map<string, number>();
-  return prims.map((p) => {
-    const n = seen.get(p.name) ?? 0;
-    seen.set(p.name, n + 1);
-    return n ? { ...p, name: `${p.name}_${n + 1}` } : p;
+  const reserved = new Set(prims.map(p => p.name));
+  const seen = new Set<string>();
+  return prims.map(p => {
+    if (!seen.has(p.name)) { seen.add(p.name); return p; }
+    let i = 2, name = `${p.name}_${i}`;
+    while (seen.has(name) || reserved.has(name)) name = `${p.name}_${++i}`;
+    seen.add(name);
+    return { ...p, name };
   });
 }

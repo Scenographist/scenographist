@@ -49,7 +49,7 @@ export function filmPlanShapes(scene: Scene, selectedCamera?: string): Shape[] {
   const shapes: Shape[] = [boundsShape(scene), ...objectShapes(scene.objects)];
   for (const cam of scene.objects.filter((o) => o.kind === "camera")) {
     const p = cam.params as CameraParams;
-    const reach = Math.max(2, Math.min(p.focusDistance, 30));
+    const reach = Math.min(p.focusDistance, 30);
     const corners = frustumCorners(cam, p, reach);
     // Plan frustum: the horizontal edges at camera height.
     const left = { x: (corners[0].x + corners[3].x) / 2, z: (corners[0].z + corners[3].z) / 2 },
@@ -57,6 +57,8 @@ export function filmPlanShapes(scene: Scene, selectedCamera?: string): Shape[] {
     const colour = cam.id === selectedCamera ? ACCENT : GREY;
     shapes.push(
       { type: "poly", points: [toPlan(cam.position), toPlan(left), toPlan(right)], closed: true, colour, width: 0.5 },
+      { type: "poly", points: [toPlan(cam.position), toPlan({ x: (left.x + right.x) / 2, z: (left.z + right.z) / 2 })],
+        dash: [1.5, 1], colour, width: 0.35 },
       {
         type: "text",
         at: toPlan(cam.position),
