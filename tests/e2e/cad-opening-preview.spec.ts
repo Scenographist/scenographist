@@ -45,12 +45,15 @@ async function setup(context: BrowserContext, label: string) {
 
 const openingPanel = (page: Page) => page.getByRole("region", { name: "Opening edit" });
 const selectFrame = (page: Page) => page.getByRole("button", { name: frameName, exact: true });
+const perspectiveMode = (page: Page) => page.getByRole("button", { name: "Light 3", exact: true });
 
 test("previews, recovers from a stale edit, saves, reopens and restores the frame by keyboard", async ({ page, context }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const { studio, scenePath, applyPath, receipt, read } = await setup(context, "cad-opening-desktop");
   const before = (await read()).objects[0];
   await page.goto(studio);
+  await perspectiveMode(page).press("Enter");
+  await page.getByRole("button", { name: /^Collapse dock/ }).press("Enter");
   await selectFrame(page).press("Enter");
 
   const panel = openingPanel(page);
@@ -73,6 +76,7 @@ test("previews, recovers from a stale edit, saves, reopens and restores the fram
   expect((await read()).objects[0]).toEqual(before);
   const audit = await new AxeBuilder({ page }).include('section[aria-label="Opening edit"]').withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
   expect(audit.violations.map(violation => violation.id)).toEqual([]);
+  await expect(page.getByRole("group", { name: "Scene viewport", exact: true }).locator("canvas")).toBeVisible();
   await page.screenshot({ path: info.outputPath("desktop.png"), animations: "disabled" });
 
   await width.fill("4.50 m");
@@ -137,6 +141,7 @@ test.describe("phone", () => {
   test("keeps the draft while switching between the comparison canvas and Inspector by touch", async ({ page, context }, info) => {
     const { studio, read } = await setup(context, "cad-opening-phone");
     await page.goto(studio);
+    await perspectiveMode(page).tap();
     const tab = (name: string) => page.getByRole("button", { name, exact: true });
     await tab("Outliner").tap();
     await selectFrame(page).tap();
@@ -154,7 +159,7 @@ test.describe("phone", () => {
     }
     await page.screenshot({ path: info.outputPath("phone-inspector.png"), animations: "disabled" });
     await tab("Viewport").tap();
-    await expect(page.getByRole("group", { name: "Scene viewport" }).last()).toBeVisible();
+    await expect(page.getByRole("group", { name: "Scene viewport", exact: true }).locator("canvas")).toBeVisible();
     await expect(panel).toHaveCount(0);
     await page.screenshot({ path: info.outputPath("phone-viewport.png"), animations: "disabled" });
     await tab("Inspector").tap();
