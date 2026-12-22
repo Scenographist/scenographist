@@ -13,7 +13,7 @@ import type { StudioMode } from "./mode-panels";
 /** Focus in a field or on a control: plain keys belong to it, not to Studio. */
 export function focusOwnsKeys(element: Element | null) {
   return !!element?.closest?.(
-    "input,textarea,select,button,a[href],[contenteditable]:not([contenteditable=false]),[role=combobox],[role=button],[role=slider],[role=treeitem],[role=menuitem],[role=option],[role=tab]",
+    "input,textarea,select,button,summary,a[href],[contenteditable]:not([contenteditable=false]),[role=combobox],[role=button],[role=slider],[role=treeitem],[role=menuitem],[role=option],[role=tab]",
   );
 }
 export function typingIn(element: Element | null) {

@@ -3,8 +3,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { apiRequest } from "@/lib/queryClient";
 import type { CadApplyInput, CadApplyReceipt, SavedCadParams } from "@shared/native-cad/saved";
+import { PlanarSketchFields, planarSketch, planarSketchRecipe, sketchProblem } from "./cad-planar-sketch";
 
 interface CadPreview {
   spec: SavedCadParams["recipe"];
@@ -20,13 +20,16 @@ export function CadRecipeEditor({ sceneId, revision, objectId, saved, disabled, 
   onSelect?: (ids: string[]) => void;
 }) {
   const [expanded, setExpanded] = useState(!!saved);
-  const [format, setFormat] = useState(saved ? "recipe" : "dimensions");
+  const savedProfile = saved?.recipe.version === 2 ? saved.recipe : undefined;
+  const [format, setFormat] = useState(savedProfile ? "planar" : saved ? "recipe" : "dimensions");
   const [description, setDescription] = useState("panel width 2m depth 10cm height 1m");
   const [recipe, setRecipe] = useState(saved ? JSON.stringify(saved.recipe, null, 2) : "");
+  const [sketch, setSketch] = useState(() => planarSketch(savedProfile));
   const [preview, setPreview] = useState<(CadPreview & { revision: number }) | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const retry = useRef<CadApplyInput | null>(null);
+  const previewButton = useRef<HTMLButtonElement>(null);
   const client = useQueryClient();
   const base = `/api/scenes/${sceneId}/cad-parts`;
   const historyKey = [`${base}/${objectId}/history`];
@@ -52,10 +55,17 @@ export function CadRecipeEditor({ sceneId, revision, objectId, saved, disabled, 
   function evaluate() {
     setPreview(null);
     void run(async () => {
-      const spec = format === "recipe" ? JSON.parse(recipe) : undefined;
+      const spec = format === "planar" ? planarSketchRecipe(sketch) : format === "recipe" ? JSON.parse(recipe) : undefined;
       const route = spec?.version === 2 || spec?.version === 3 ? "native-preview" : "preview";
-      const input = format === "recipe" ? { spec } : { description };
-      const result: CadPreview = await (await apiRequest("POST", `${base}/${route}`, input)).json();
+      const input = format === "dimensions" ? { description } : { spec };
+      const response = await fetch(`${base}/${route}`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.error ?? `Preview failed (${response.status})`);
+      }
+      const result: CadPreview = await response.json();
       setPreview({ ...result, revision });
     });
   }
@@ -78,6 +88,8 @@ export function CadRecipeEditor({ sceneId, revision, objectId, saved, disabled, 
       const receipt: CadApplyReceipt = await response.json();
       retry.current = null;
       setRecipe(JSON.stringify(receipt.params.recipe, null, 2));
+      if (receipt.params.recipe.version === 2) setSketch(planarSketch(receipt.params.recipe));
+      else if (format === "planar") setFormat("recipe");
       setPreview(null);
       await Promise.all([
         client.invalidateQueries({ queryKey: ["/api/scenes", sceneId] }),
@@ -98,6 +110,7 @@ export function CadRecipeEditor({ sceneId, revision, objectId, saved, disabled, 
           <select value={format} onChange={event => { setFormat(event.target.value); invalidatePreview(); }}
             className="block w-full rounded border bg-background p-2">
             <option value="dimensions">Explicit dimensions</option>
+            {(!saved || savedProfile) && <option value="planar">Planar profile</option>}
             <option value="recipe">Recipe JSON</option>
           </select>
         </label>
@@ -106,6 +119,8 @@ export function CadRecipeEditor({ sceneId, revision, objectId, saved, disabled, 
             Part dimensions
             <Input value={description} onChange={event => { setDescription(event.target.value); invalidatePreview(); }} />
           </label>
+        ) : format === "planar" ? (
+          <PlanarSketchFields sketch={sketch} onChange={next => { setSketch(next); invalidatePreview(); }} />
         ) : (
           <label className="block">
             CAD recipe JSON
@@ -113,10 +128,16 @@ export function CadRecipeEditor({ sceneId, revision, objectId, saved, disabled, 
           </label>
         )}
         <div className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant="outline" onClick={evaluate}>Preview CAD</Button>
+          <Button ref={previewButton} type="button" size="sm" variant="outline" disabled={format === "planar" && !!sketchProblem(sketch)}
+            onClick={evaluate}>Preview CAD</Button>
           <Button type="button" size="sm" disabled={!preview || preview.revision !== revision} onClick={() => {
             if (preview) apply({ baseRevision: revision, operationId: crypto.randomUUID(), objectId, spec: preview.spec });
           }}>Apply CAD</Button>
+          {format === "planar" && <Button type="button" size="sm" variant="ghost" onClick={() => {
+            setSketch(planarSketch(savedProfile));
+            invalidatePreview();
+            requestAnimationFrame(() => previewButton.current?.focus());
+          }}>Reset sketch draft</Button>}
         </div>
       </fieldset>
       {preview && (preview.revision === revision

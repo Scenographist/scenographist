@@ -2,6 +2,12 @@
 
 In Studio, open Parametric CAD in the scene Inspector to enter an explicitly dimensioned part. Preview before applying it. Select a CAD part to edit its recipe or restore an earlier revision. Restoring a later recipe redoes the geometry change.
 
+## Sketch a planar profile
+
+Choose **Planar profile** in **Parametric CAD** to start from the notched panel, or select a saved v2 part to open its sketch. Edit the outer vertices with U and V coordinates in millimetres. The drawing follows the selected row and marks crossing edges with a dashed line. The numbered edge message is available without the drawing. **Add vertex** and **Remove vertex** open the loop, and **Close profile** adds the final edge back to the first vertex.
+
+Use **Extrusion and pockets** to edit the thickness and existing pocket depths. The workplane and inner outlines carry forward from the recipe. Preview evaluates the draft, and Apply saves an accepted preview. If a preview fails, the saved solid remains available and the draft stays editable. **Reset sketch draft** returns to the saved dimensions, and **Recipe history** can restore a prior solid.
+
 The owner-scoped `/api/scenes/:id/cad-parts/preview` and `/native-preview` routes evaluate explicit dimensions without editing the scene or running a provider. Use their returned recipe for `POST /api/scenes/:id/cad-parts/apply`. The request carries an operation ID and current scene revision, with an object ID for an edit. Repeat the same request after an interrupted response to retrieve its receipt. If the scene revision changed before an operation committed, reload and preview the edit against the new revision.
 
 The scene stores the recipe, evaluated cubic metres, stable feature identities and independent recipe and display-mesh SHA-256 digests. V1 saved cuts require explicit IDs. Edit the recipe to change geometry. Scene pose remains separately editable. The authored dimensions and evaluated solids require review, and the Studio mesh serves as a visual representation.
