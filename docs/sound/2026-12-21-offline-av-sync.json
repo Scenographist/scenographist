@@ -1,0 +1,63 @@
+{
+  "fixture": "20s-24fps-stereo-ten-markers",
+  "tool": "ffmpeg version 7.1 Copyright (c) 2000-2024 the FFmpeg developers",
+  "frames": [
+    24,
+    72,
+    120,
+    168,
+    216,
+    264,
+    312,
+    360,
+    408,
+    456
+  ],
+  "sampleRate": 48000,
+  "sampleTolerance": 0,
+  "channelOrder": [
+    "left-positive",
+    "right-negative"
+  ],
+  "loopSeamSamples": 96000,
+  "passes": [
+    {
+      "file": "aligned.wav",
+      "offsetSamples": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "offsetMs": 0.0
+    },
+    {
+      "file": "delayed-4000.wav",
+      "offsetSamples": [
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000
+      ],
+      "offsetMs": 83.33333333333333
+    }
+  ],
+  "scope": "synthetic software decode",
+  "sha256": {
+    "reference.mp4": "f936890463804c30b3e7013a4a4a93979c0f151d55d14ab9bc00142d0f0c36cc",
+    "aligned.wav": "cee967fdafe5a4acdca7398a852848d2d228dd1b481522e220e92252c289c3f0",
+    "delayed-4000.wav": "074de7e3afacbd74a69e1b724c09cc60f52e914e9876dca2559d26049677df20"
+  }
+}

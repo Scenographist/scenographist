@@ -213,11 +213,16 @@ const grants = new WeakMap<Caller, Promise<TokenGrant>>();
 function tokenGrant(caller: Caller): Promise<TokenGrant> {
   let grant = grants.get(caller);
   if (!grant) {
-    grant = caller.env.DB.prepare("SELECT access, project_id FROM api_tokens WHERE id = ?")
-      .bind(caller.token.id)
+    grant = caller.env.DB.prepare(
+      `SELECT access, project_id FROM api_tokens
+       WHERE id = ? AND user_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`,
+    )
+      .bind(caller.token.id, caller.userId, new Date().toISOString())
       .first<{ access: string; project_id: string | null }>()
-      // A missing row grants nothing that the bearer check did not already refuse.
-      .then((r) => ({ access: r?.access === "write" ? "write" : "read", projectId: r?.project_id ?? null }));
+      .then((row) => {
+        if (!row) throw new ToolError("Connector access ended", { status: 401 });
+        return { access: row.access === "write" ? "write" : "read", projectId: row.project_id };
+      });
     grants.set(caller, grant);
   }
   return grant;
@@ -502,9 +507,14 @@ async function callTool(caller: Caller, name: string, args: Record<string, unkno
 }
 
 function toolResult(value: unknown, isError = false) {
+  // Scene scopes authorize scene data, not direct reads from the media store.
+  // Apply the same projection to snapshots, changes and both MCP result formats.
+  const mediaPath = /^(?:\/api\/assets\/)?users\/[^/]+\/|^quarantine\/project-media\//;
+  const text = JSON.stringify(value ?? null, (_key, entry: unknown) =>
+    typeof entry === "string" && mediaPath.test(entry) ? null : entry);
   return {
-    content: [{ type: "text", text: JSON.stringify(value) }],
-    structuredContent: value,
+    content: [{ type: "text", text }],
+    structuredContent: JSON.parse(text) as unknown,
     ...(isError ? { isError: true } : {}),
   };
 }

@@ -1,0 +1,70 @@
+import { expect, test, type Page } from "@playwright/test";
+import { fixtureOwner } from "./fixture-auth";
+
+test.use({ screenshot: "off", trace: "off" });
+
+async function recoverRoute(page: Page, path: string, module: "studio" | "review") {
+  const chunk = new RegExp(`/assets/${module}-[^/]+\\.js$`, "i");
+  let refused = 0;
+  let navigations = 0;
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) navigations++;
+  });
+  await page.route(chunk, async (route) => {
+    refused++;
+    await route.abort("failed");
+  });
+  await page.goto(path);
+  await expect(page.getByRole("heading", { name: "This view could not load" })).toBeVisible();
+  expect(refused).toBeGreaterThan(0);
+  expect(navigations).toBe(1);
+  await page.unroute(chunk);
+  await expect(page.getByRole("button", { name: "Reload page" })).toBeVisible();
+  await Promise.all([
+    page.waitForEvent("framenavigated", { predicate: (frame) => frame === page.mainFrame() }),
+    page.getByRole("button", { name: "Reload page" }).click(),
+  ]);
+  await expect(page.getByRole("heading", { name: "This view could not load" })).toHaveCount(0);
+  expect(navigations).toBe(2);
+}
+
+test("missing Studio and Review chunks hold the tab until an explicit reload", async ({ context, page, browser, baseURL }) => {
+  await fixtureOwner(context, "release-chunk");
+  const projectResponse = await context.request.post("/api/projects", {
+    data: { title: "Release fixture", category: "stage-design", chatType: "concept" },
+  });
+  expect(projectResponse.status()).toBe(201);
+  const project = await projectResponse.json();
+  const sceneResponse = await context.request.post(`/api/projects/${project.id}/scenes`, {
+    data: { title: "Release fixture scene" },
+  });
+  expect(sceneResponse.ok()).toBe(true);
+  const scene = await sceneResponse.json();
+  const draftUrl = `/api/projects/${project.id}/brief-draft`;
+  const draft = {
+    baseVersion: 0, mutationId: "mut-release-fixture",
+    brief: "Synthetic release fixture saved before changing the client build.",
+    discipline: "stage", fields: {}, references: [],
+  };
+  const saved = await context.request.put(draftUrl, { data: draft });
+  expect(saved.ok()).toBe(true);
+
+  await recoverRoute(page, `/studio/${scene.id}`, "studio");
+  await expect(page.getByLabel("Scene viewport").first()).toBeVisible();
+  const replay = await context.request.put(draftUrl, { data: draft });
+  expect(replay.ok()).toBe(true);
+  expect(await replay.json()).toMatchObject({ replayed: true, draft: { version: 1, brief: draft.brief } });
+  expect(await (await context.request.get(draftUrl)).json()).toMatchObject({ version: 1, brief: draft.brief });
+
+  const created = await context.request.post(`/api/scenes/${scene.id}/review-links`, { data: { access: "view" } });
+  expect(created.status()).toBe(201);
+  const { token } = await created.json();
+  const anonymous = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 } });
+  try {
+    const review = await anonymous.newPage();
+    await recoverRoute(review, `/review/${token}`, "review");
+    await expect(review.getByRole("heading", { name: scene.title, exact: true })).toBeVisible();
+  } finally {
+    await anonymous.close();
+  }
+});

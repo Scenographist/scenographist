@@ -29,6 +29,11 @@ async function openSheet(page: Page) {
   await page.getByRole('button', { name: 'Export', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Export', exact: true });
   await expect(dialog).toBeVisible();
+  // The dialog opens with a 200 ms zoom. A bounding box taken during that
+  // zoom is scaled below the settled 44 px phone target.
+  await dialog.evaluate(async (root) => {
+    await Promise.all(root.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined)));
+  });
   return dialog;
 }
 

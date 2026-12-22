@@ -22,6 +22,8 @@ test('unconfigured landing and Settings explain payment refusal without checkout
   await expect(page.getByText(unavailable, { exact: true })).toBeVisible();
   await page.goto('/settings');
   await expect(page.getByTestId('billing-unavailable')).toContainText('Payment is unavailable');
+  await expect(page.getByText('No credit balance is funded for this workspace. Manual scene editing is available.')).toBeVisible();
+  await expect(page.getByText(/unlimited (image renders|SD video)/i)).toHaveCount(0);
   for (const tier of ['studio', 'production']) {
     const button = page.getByTestId(`button-plan-${tier}`);
     await expect(button).toBeDisabled();

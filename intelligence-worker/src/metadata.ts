@@ -146,6 +146,30 @@ const OUTBOX_INSERT =
   `json_object('contract', '${OUTBOX_CONTRACT}', 'messageId', '${OUTBOX_TOPIC}:' || b.batch_id || ':' || b.kind, 'topic', '${OUTBOX_TOPIC}', ` +
   `'batchId', b.batch_id, 'kind', b.kind, 'quarantineKey', b.quarantine_key, 'recordCount', b.record_count), b.received_at `;
 
+export interface RevokedSubject {
+  line: number;
+  repository: string;
+  kind: string;
+  digest: string;
+}
+
+/** The existing signed admission revocation also blocks reads of its subject. */
+export function revokedSubjects(kind: string, records: readonly unknown[]): RevokedSubject[] {
+  if (kind !== 'admission') return [];
+  const subjects: RevokedSubject[] = [];
+  for (let index = 0; index < records.length; index++) {
+    const admission = obj(records[index]);
+    if (admission?.state !== 'revoked') continue;
+    const subject = obj(admission.subject);
+    const repository = str(admission.repository);
+    const subjectKind = str(subject?.kind);
+    const digest = str(subject?.digest);
+    if (!repository || !subjectKind || !digest) throw new TypeError('invalid revoked admission subject');
+    subjects.push({ line: index + 1, repository: repository.toLowerCase(), kind: subjectKind, digest });
+  }
+  return subjects;
+}
+
 export interface BatchInput {
   batchId: string;
   kind: string;
@@ -157,6 +181,7 @@ export interface BatchInput {
   nonce: string;
   receivedAt: string;
   quarantineKey: string;
+  revokedSubjects?: readonly RevokedSubject[];
 }
 
 /**
@@ -208,6 +233,17 @@ export function batchStatements(db: D1Like, b: BatchInput, rows: readonly Record
         ),
       );
     }
+  }
+  if (b.state === 'validated' && b.kind === 'admission' && b.revokedSubjects?.length) {
+    statements.push(own(
+      'INSERT INTO evidence_revocations (batch_id, line, admission_id, repository, subject_kind, subject_digest, observed_at) ' +
+      "SELECT b.batch_id, r.line, r.record_key, json_extract(j.value, '$.repository'), json_extract(j.value, '$.kind'), json_extract(j.value, '$.digest'), b.received_at " +
+      "FROM ingestion_batches b JOIN ingestion_records r ON r.batch_id = b.batch_id AND r.kind = b.kind, json_each(?5) j " +
+      `WHERE ${OWN_ROW} AND b.state = 'validated' AND b.identity = 'reviewer' AND r.record_state = 'revoked' ` +
+      "AND r.line = json_extract(j.value, '$.line') " +
+      'AND NOT EXISTS (SELECT 1 FROM evidence_revocations v WHERE v.batch_id = r.batch_id AND v.line = r.line)',
+      JSON.stringify(b.revokedSubjects),
+    ));
   }
   statements.push(own(`INSERT INTO batch_lifecycle (batch_id, kind, state, seq, updated_at) SELECT b.batch_id, b.kind, b.state, 0, b.received_at FROM ingestion_batches b WHERE ${OWN_ROW} ` +
     'AND NOT EXISTS (SELECT 1 FROM batch_lifecycle l WHERE l.batch_id = b.batch_id AND l.kind = b.kind)'));

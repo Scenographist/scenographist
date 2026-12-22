@@ -36,6 +36,7 @@ import {useExperienceTools} from '@/components/experience/experience-tools';
 import { AvInspector } from '@/components/experience/av-inspector';
 import { experienceOf, reorderExperienceStops } from '@shared/lens/experience/saved';
 import { avOf } from '@shared/lens/experience/av-scene';
+import type { JourneyBeat } from '@shared/lens/experience/journey-views';
 import { JourneyRail } from '@/components/experience/journey-rail';
 import { ExperienceHelp } from '@/components/experience/experience-help';
 import { journeyLabels, journeyZoneAt, noJourneySelection, reconcileJourneySelection, selectJourneyStop, selectJourneyZone, type JourneySelection } from '@/components/experience/journey-selection';
@@ -177,6 +178,14 @@ export function BlockoutWorkspace({
     setJourney(selectJourneyStop(plan, stopId));
     void experience.save(reorderExperienceStops(plan, route.id, order));
   };
+  const saveBeat = async (beat: JourneyBeat) => {
+    if (!plan || experience.blocked) return;
+    const next = structuredClone(plan);
+    const route = next.routes.find(candidate => candidate.stopIds.includes(beat.stopId));
+    if (!route) return;
+    route.beats = [...(route.beats ?? []).filter(existing => existing.stopId !== beat.stopId), beat];
+    await experience.save(next);
+  };
   useEffect(() => { if (drawKind && objectToolsDetails.current) objectToolsDetails.current.open = true; }, [drawKind, !!plan]);
   const cancelPlanning=useRef(experience.cancelDrawing);cancelPlanning.current=experience.cancelDrawing;
   useEffect(()=>{if(experience.drawing)setDrawKind(null);},[experience.drawing]);
@@ -301,7 +310,7 @@ export function BlockoutWorkspace({
                 onDraw={draw => { onDismissRefused?.(); onEdit([drawToOp(scene, draw)]); }} />
             </div>
           </div>
-          <JourneyRail plan={plan} selection={selectedJourney} onStop={id => setJourney(selectJourneyStop(plan, id))} onZone={chooseZone}
+          <JourneyRail plan={plan} scene={scene} onBeat={saveBeat} selection={selectedJourney} onStop={id => setJourney(selectJourneyStop(plan, id))} onZone={chooseZone}
             onRoute={id => setJourney({ ...noJourneySelection, routeId: id })}
             onSegment={(routeId, segmentId) => setJourney({ ...noJourneySelection, routeId, segmentId })}
             onMove={moveStop} onInspect={returnFocus => setAvRequest(r => ({ key: (r?.key ?? 0) + 1, returnFocus }))}

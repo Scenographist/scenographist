@@ -24,7 +24,7 @@ export interface D1Batchable extends D1Like {
 }
 export interface R2Like {
   head(key: string): Promise<unknown | null>;
-  put(key: string, value: Uint8Array, options?: { httpMetadata?: { contentType?: string }; customMetadata?: Record<string, string> }): Promise<unknown>;
+  put(key: string, value: Uint8Array, options?: { httpMetadata?: { contentType?: string }; customMetadata?: Record<string, string>; onlyIf?: { etagDoesNotMatch: "*" } }): Promise<unknown>;
 }
 /** The listing reconciliation reads (#600). */
 export interface R2Listable extends R2Like {
@@ -33,7 +33,7 @@ export interface R2Listable extends R2Like {
 
 /** The read the queue consumer makes on quarantine (#601): an object's bytes, or null when it is missing. */
 export interface R2Readable extends R2Listable {
-  get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
+  get(key: string): Promise<{ size?: number; arrayBuffer(): Promise<ArrayBuffer> } | null>;
 }
 
 // ---------------------------------------------------------------- INTEL_KEYS
@@ -223,6 +223,5 @@ export const quarantineKey = (kind: string, batchId: string) => `batches/${kind}
  * as it is, since the key is the hash of its bytes.
  */
 export async function putQuarantine(bucket: R2Like, key: string, bytes: Uint8Array, meta: Record<string, string>): Promise<void> {
-  if (await bucket.head(key)) return;
-  await bucket.put(key, bytes, { httpMetadata: { contentType: 'application/octet-stream' }, customMetadata: meta });
+  await bucket.put(key, bytes, { onlyIf: { etagDoesNotMatch: '*' }, httpMetadata: { contentType: 'application/octet-stream' }, customMetadata: meta });
 }

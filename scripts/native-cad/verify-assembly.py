@@ -101,7 +101,12 @@ def supplemental(root):
                 diameters.append(2*s.Cylinder().Radius())
             faces.Next()
         near(diameters, bore, 1e-6, identity+" analytic diameter")
-        results.append({"id": identity, "stepSha256": manifest["stepSha256"], "valid": True, "volumeMm3": mass.Mass(), "areaMm2": surface.Mass(), "centroidMm": measured, "analyticDiametersMm": diameters})
+        results.append({
+            "id": identity, "stepSha256": manifest["stepSha256"], "recipeSha256": manifest["recipeSha256"],
+            "valid": True, "solids": 1, "volumeMm3": mass.Mass(), "areaMm2": surface.Mass(),
+            "centroidMm": measured, "analyticDiametersMm": diameters,
+            "expected": {"volumeMm3": volume, "areaMm2": area, "centroidMm": center, "analyticDiametersMm": bore},
+        })
     return results
 
 

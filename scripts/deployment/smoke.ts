@@ -17,8 +17,10 @@
  * response body or exception detail is printed.
  */
 import { pathToFileURL } from "node:url";
-import { resolve } from "node:path";
-import { probeReleasePair } from "./release-probe";
+import { dirname, join, resolve } from "node:path";
+import { expectedRelease, probeReleasePair } from "./release-probe";
+import { API_BUILD_HEADER, RELEASE_CONTRACT, type ReleaseRecord } from "../../shared/release";
+import { readFileSync } from "node:fs";
 import {
   BUILD_CONTRACT,
   describeShell,
@@ -29,7 +31,8 @@ import {
 } from "./build-manifest";
 
 export const SMOKE_MESSAGES = {
-  SMOKE_RELEASE_PAIR: "Frontend/API contracts are incompatible. Inspect the allowlisted release-pair evidence.",
+  SMOKE_EXPECTED_PAIR: "Pass the local frontend release and the exact prepared API release declaration.",
+  SMOKE_RELEASE_PAIR: "The frontend/API pair could not be verified against its contracts or build identity.",
   SMOKE_HEALTH: "The health endpoint did not answer ok.",
   SMOKE_ENVIRONMENT: "The health endpoint reports a different environment than expected.",
   SMOKE_ANONYMOUS_API: "The anonymous API request was not denied with 401.",
@@ -70,6 +73,9 @@ export type HydrationProbe = (url: URL) => Promise<Hydration>;
 export interface ReleaseExpectation {
   /** The build that was deployed: the local dist/public/build.json. */
   build?: Pick<BuildManifest, "buildId" | "entry" | "entrySha256">;
+  /** Optional strict pin to the actual prepared pair, including the API build time. */
+  frontendRelease?: ReleaseRecord;
+  apiRelease?: ReleaseRecord;
   /**
    * Opens the deep link in a browser. Omitted: headless Chromium (browserHydration).
    * Only an explicit null leaves hydration out, and the result then says "not-run".
@@ -140,6 +146,11 @@ export async function smoke(
   } catch {
     throw new SmokeError("SMOKE_EXPECTED_BUILD");
   }
+  let expectedApi: ReleaseRecord | undefined, expectedFrontend: ReleaseRecord | undefined;
+  try {
+    if (release.apiRelease) expectedApi = expectedRelease(release.apiRelease, "api");
+    if (release.frontendRelease) expectedFrontend = expectedRelease(release.frontendRelease, "frontend");
+  } catch { throw new SmokeError("SMOKE_EXPECTED_PAIR"); }
   const deepLink = release.deepLink ?? DEFAULT_DEEP_LINK;
   if (!/^\/[A-Za-z0-9/_-]+$/.test(deepLink) || deepLink.startsWith("/api/"))
     throw new Error("Invalid smoke deep link");
@@ -158,11 +169,12 @@ export async function smoke(
     request(new URL(path, base), {
       method: "GET",
       redirect: "error",
+      cache: "no-store",
       signal: AbortSignal.timeout(10_000),
     });
 
   const health = await get("/api/health");
-  if (health.status !== 200) {
+  if (health.status !== 200 || !health.headers.get("Content-Type")?.includes("application/json")) {
     await health.body?.cancel();
     throw new SmokeError("SMOKE_HEALTH");
   }
@@ -177,7 +189,8 @@ export async function smoke(
 
   const projects = await get("/api/projects");
   await projects.body?.cancel();
-  if (projects.status !== 401) throw new SmokeError("SMOKE_ANONYMOUS_API");
+  if (projects.status !== 401 || !projects.headers.get("Content-Type")?.includes("application/json"))
+    throw new SmokeError("SMOKE_ANONYMOUS_API");
   result.unauthorized = true;
 
   // The root must be the application shell: a 200 HTML maintenance page is not one.
@@ -207,7 +220,22 @@ export async function smoke(
   result.releasePair = await probeReleasePair(base,request);
   if (result.releasePair.frontend.artifactId && result.releasePair.frontend.artifactId !== build.buildId)
     result.releasePair = {...result.releasePair,state:"incompatible",reason:"frontend_artifact_mismatch"};
-  if (result.releasePair.state === "incompatible") throw new SmokeError("SMOKE_RELEASE_PAIR",result.releasePair);
+  const pair = result.releasePair;
+  const sameRelease = (pin: ReleaseRecord, actual: ReleaseRecord) =>
+    Object.entries(pin).every(([key, value]) => value === actual[key as keyof ReleaseRecord]);
+  const healthStamp = health.headers.get(API_BUILD_HEADER);
+  const mismatch =
+    pair.state === "incompatible" ? pair.reason :
+    expectedApi && pair.state === "unknown" ? pair.reason :
+    expectedApi && !sameRelease(expectedApi, pair.api) ? "api_expected_release_mismatch" :
+    expectedFrontend && !sameRelease(expectedFrontend, pair.frontend) ? "frontend_expected_release_mismatch" :
+    healthStamp && healthStamp !== pair.apiBuild ? "api_response_build_mismatch" :
+    expectedApi && (pair.apiBinding !== "confirmed" || !healthStamp) ? "api_response_build_unknown" : null;
+  if (mismatch) throw new SmokeError("SMOKE_RELEASE_PAIR", {
+    ...pair,
+    state: pair.state === "unknown" || mismatch === "api_response_build_unknown" ? "unknown" : "incompatible",
+    reason: mismatch,
+  });
 
   // The entry script: the one this build produced, served as JavaScript, byte-identical.
   // The shell must name it exactly as the build did: the same path with a query
@@ -278,7 +306,8 @@ export const browserHydrationFor = (mountTimeoutMs = 20_000): HydrationProbe => 
       // Rendered, not only present: a hidden or detached #root has no client rects.
       const rendered = () => {
         const root = document.getElementById("root");
-        return !!root && root.childElementCount > 0 && root.getClientRects().length > 0;
+        return !!root && root.childElementCount > 0 && root.getClientRects().length > 0
+          && !root.querySelector("[data-app-load-error]");
       };
       await page.waitForFunction(rendered, undefined, { timeout: mountTimeoutMs });
       // Let the document finish loading, so an error thrown after the first
@@ -301,15 +330,17 @@ export const browserHydration = browserHydrationFor();
 export function parseSmokeArgs(args: string[]) {
   const positional: string[] = [];
   let buildFile = "dist/public/build.json",
-    staticOnly = false;
+    staticOnly = false, apiReleaseFile: string | undefined;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--build" && args[i + 1] && !args[i + 1].startsWith("--")) buildFile = args[++i];
+    else if (args[i] === "--api-release" && args[i + 1] && !args[i + 1].startsWith("--")) apiReleaseFile = args[++i];
     else if (args[i] === "--static-only") staticOnly = true;
     else if (args[i].startsWith("--")) throw new Error("Unsupported smoke argument");
     else positional.push(args[i]);
   }
   if (positional.length < 1 || positional.length > 2) throw new Error("Usage: smoke <origin> [environment]");
-  return { origin: positional[0], environment: positional[1] ?? "production", buildFile, staticOnly };
+  return { origin: positional[0], environment: positional[1] ?? "production", buildFile, staticOnly,
+    ...(apiReleaseFile ? { apiReleaseFile } : {}) };
 }
 
 if (
@@ -324,8 +355,21 @@ if (
     } catch {
       throw new SmokeError("SMOKE_EXPECTED_BUILD");
     }
+    let pins: Pick<ReleaseExpectation, "frontendRelease" | "apiRelease"> = {};
+    if (args.apiReleaseFile) {
+      try {
+        const front = JSON.parse(readFileSync(join(dirname(resolve(args.buildFile)), "release.json"), "utf8"));
+        const api = JSON.parse(readFileSync(resolve(args.apiReleaseFile), "utf8"));
+        if (front.contract !== RELEASE_CONTRACT || api.contract !== RELEASE_CONTRACT)
+          throw new Error("Unexpected release contract");
+        pins = {
+          frontendRelease: expectedRelease(front.release, "frontend"),
+          apiRelease: expectedRelease(api.release, "api"),
+        };
+      } catch { throw new SmokeError("SMOKE_EXPECTED_PAIR"); }
+    }
     const result = await smoke(args.origin, args.environment, fetch, {
-      build,
+      build, ...pins,
       hydrate: args.staticOnly ? null : browserHydration,
     });
     console.log(JSON.stringify({releasePair:result.releasePair}));
@@ -333,8 +377,13 @@ if (
       console.error("ERROR RELEASE_ATTRIBUTION_UNKNOWN: source attribution is incomplete; deployment acceptance is not established.");
       process.exitCode = 1;
     }
+    const qualified = !!args.apiReleaseFile && result.releasePair?.state === "compatible" && result.hydration === "passed";
+    if (args.apiReleaseFile && !qualified) {
+      console.error("ERROR RELEASE_HYDRATION_REQUIRED: a paired release requires a hydrated deep link.");
+      process.exitCode = 1;
+    }
     console.log(
-      `GET-only ${result.releasePair?.state === "compatible" ? "smoke passed" : "structural checks passed"} for build ${build.buildId}; release attribution ${result.releasePair?.state ?? "unknown"}: health environment, unauthenticated API denial, application shell, build id, entry script SHA-256 and deep-link shell. ${
+      `GET-only ${qualified ? "paired smoke passed" : "structural checks passed"} for build ${build.buildId}; release attribution ${result.releasePair?.state ?? "unknown"}: health environment, unauthenticated API denial, application shell, build id, entry script SHA-256 and deep-link shell. ${
         result.hydration === "passed"
           ? "A browser opened the deep link and the application mounted."
           : "Hydration was NOT run (--static-only): no browser executed the entry script."

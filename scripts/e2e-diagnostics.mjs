@@ -234,7 +234,10 @@ const validMax = (max) => Number.isSafeInteger(max) && max >= 1 && max <= 1000;
 export async function loadApprovedSkips(
   path = fileURLToPath(new URL("./e2e-approved-skips.json", import.meta.url)),
 ) {
-  const parsed = JSON.parse(await readFile(path, "utf8"));
+  return approvedSkipsFromJson(JSON.parse(await readFile(path, "utf8")));
+}
+
+export function approvedSkipsFromJson(parsed) {
   if (!Array.isArray(parsed?.approved))
     throw new Error("approved skips: expected { approved: [...] }");
   return parsed.approved.map((entry) => {

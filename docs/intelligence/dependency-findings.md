@@ -7,7 +7,7 @@ compares two of them.
 | Source | Input | Read through |
 |---|---|---|
 | `npm-audit` | `npm audit --json` | `classify()` in `scripts/ci/npm-audit.mjs`, the gate's own outage-versus-finding decision |
-| `dependency-review` | the `vulnerable-changes` output of `actions/dependency-review-action` | this module. Only `added` npm changes are findings. A `removed` package shows up as a resolved finding in a delta. |
+| `dependency-review` | the `vulnerable-changes` output of `actions/dependency-review-action` | this module. Only `added` npm changes are findings in this comparison report. |
 
 Nothing here changes the `npm-audit` job, its `--audit-level=low` threshold,
 `dependency-review.yml` or `ci-gate`. #467 stays the authority for the gate.
@@ -48,19 +48,38 @@ Advisory titles, summaries, messages and dependency paths are not stored. A
 finding keeps a package name, a version or range, a severity, a GHSA ID and an
 `https` advisory URL.
 
+## Commit-pinned package changes
+
+`dependencyRevisions(root, beforeSha, afterSha)` reads both npm lockfiles
+directly from local Git objects. The `sceno.intelligence.dependency-revisions/v1`
+receipt records exact lockfile digests, package installs added or removed,
+version and direct-dependency changes, and changes to the resolved artifact.
+Nested installs retain their lockfile paths. Linked or unsupported entries
+stay unknown and cannot be interpreted as removals. Raw registry URLs are kept
+out of the receipt.
+
+A dependency-review report describes additions in one PR comparison. It is
+ineligible for snapshot deltas, and disappearance across those reports cannot
+establish remediation. Two evaluated npm audit snapshots at distinct commits
+can produce an advisory delta. Scope, policy and advisory database dates still
+need independent evidence to attribute a resolved finding to a particular
+patch.
+
 ## Delta and remediation
 
 `delta(base, head)` returns `dependency-delta/v1` with sorted `new`,
 `persisting` and `resolved` finding IDs. Two documents are comparable only when
-they come from the same source and repository and **both were evaluated**.
+both are evaluated npm audit snapshots for the same repository at distinct revisions.
 Otherwise `comparable: false` with `source-mismatch`, `repository-mismatch`,
-`base-not-evaluated` or `head-not-evaluated`, and every list is empty. A finding
+`base-not-evaluated` `head-not-evaluated`, `change-report-only`, or `same-revision`, and every list is empty. A finding
 that disappeared because the lookup failed is not resolved.
 
 `withRemediations(delta, repairs)` records `{findingId, resolvedAt, repair}`
 for each resolved finding. `resolvedAt` is the head commit, and `repair` is
-optionally the digest of a SCENO-INT-25 repair record (#605). A remediation can
-only name a resolved finding, and only in a comparable delta.
+optionally the digest of a verified #583 repair record supplied by the caller
+from qualified evidence. The record must match the repository and both
+revisions. A remediation can only name a resolved finding in a comparable
+delta. The caller supplies the finding-to-repair association.
 
 ## Use
 

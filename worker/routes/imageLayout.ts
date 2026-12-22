@@ -9,6 +9,11 @@
  * layout result as JSON in R2 and lists the key in output_keys.
  */
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { z } from "zod";
+import { calibratedFootprints, calibratedLayoutSchema } from "../../shared/calibrated-layout";
+import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
+import { projectFilePrefix } from "../services/projectFiles";
 import type { AppEnv, Env } from "../env";
 import { parseBody } from "./projects";
 import { ownedScene, sceneRequest, writeScene } from "../services/scene";
@@ -105,8 +110,60 @@ async function snapshot(env: Env, userId: string, id: string) {
   return (await res.json()) as Scene;
 }
 
+const calibratedApplySchema = applyImageLayoutSchema.extend({
+  calibration: calibratedLayoutSchema,
+  previewDigest: z.string().regex(/^[a-f0-9]{64}$/),
+}).strict();
+
+async function calibratedPreview(env: Env, userId: string, scene: Scene, input: z.infer<typeof calibratedLayoutSchema>) {
+  const source = await env.BUCKET.head(projectFilePrefix(userId, scene.projectId) + input.source.fileId);
+  if (!source) throw new ApiError(404, "Project photo not found");
+  if (!/^image\/(png|jpeg|webp)$/.test(source.httpMetadata?.contentType ?? "") || source.size > MAX_LAYOUT_IMAGE_BYTES)
+    throw new ApiError(400, "Project photo must be a supported image within the layout size limit");
+  const fit = calibratedFootprints(input);
+  if (fit.state !== "estimated" || !fit.result) return { fit, revision: scene.revision, previewDigest: null, objects: [] };
+  const previewDigest = await sha256Hex(canonicalJson({
+    algorithm: fit.algorithm, sceneId: scene.id, revision: scene.revision, input, result: fit.result,
+  }));
+  return { fit, revision: scene.revision, previewDigest, objects: proposeLayout(scene, input.source.fileId, fit.result) };
+}
+
 export function createImageLayoutRoutes() {
   const routes = new Hono<AppEnv>();
+  const calibrated = "/api/scenes/:id/calibrated-layout";
+  routes.use(`${calibrated}/*`, bodyLimit({ maxSize: 64 * 1024, onError: () => { throw new ApiError(413, "Calibration payload too large"); } }));
+  routes.post(`${calibrated}/preview`, async c => {
+    const userId = c.get("userId");
+    const scene = await snapshot(c.env, userId, c.req.param("id"));
+    const body = await parseBody(await c.req.json().catch(() => null), calibratedLayoutSchema);
+    c.header("Cache-Control", "private, no-store");
+    return c.json(await calibratedPreview(c.env, userId, scene, body));
+  });
+  routes.post(`${calibrated}/apply`, async c => {
+    const userId = c.get("userId");
+    const scene = await snapshot(c.env, userId, c.req.param("id"));
+    const body = await parseBody(await c.req.json().catch(() => null), calibratedApplySchema);
+    if (body.baseRevision !== scene.revision) throw new ApiError(409, "Scene revision changed; preview again");
+    if (blockoutSettings(scene).structureLocked)
+      throw new ApiError(422, "Structure is locked: unlock it to apply a layout from an image");
+    const preview = await calibratedPreview(c.env, userId, scene, body.calibration);
+    if (preview.previewDigest !== body.previewDigest || preview.fit.state !== "estimated" || !preview.fit.result)
+      throw new ApiError(409, "Calibration differs from the preview");
+    const selected = new Set(body.objectIds);
+    if (selected.size !== body.objectIds.length || body.objectIds.some(id =>
+      !preview.objects.some(object => object.sourceId === id && object.state !== "refused")))
+      throw new ApiError(400, "Select only valid objects from this preview");
+    const ops = applyLayoutOps(body.calibration.source.fileId, preview.fit.result, body.objectIds).map(op => op.type !== "add" ? op : {
+      ...op,
+      object: {
+        ...op.object,
+        notes: `Estimated from calibrated footprint. Source SHA-256 ${body.calibration.source.fileId}. Preview SHA-256 ${preview.previewDigest}.`,
+      },
+    });
+    return writeScene(c.env, userId, scene.id, { baseRevision: scene.revision, ops },
+      `calibrated-layout:${preview.previewDigest}`, "model-proposed");
+  });
+
 
   routes.post(
     "/api/scenes/:id/image-layouts",

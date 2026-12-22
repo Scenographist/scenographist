@@ -111,13 +111,17 @@ The token needs only `actions: read`.
 - `_run.json`: run, trust, and every artifact's name, outcome and problems.
   This includes refusals with no usable name (`name: null`), which have no
   directory of their own. The leading `_` cannot clash with an artifact name.
-- `<artifact>/record.json`: run, trust, artifact, outcome, problems, and for
+- **A refused artifact is only named in `_run.json`.** It gets no directory,
+  no `record.json` and no files, so nothing it carried is kept as evidence
+  (CI24 test 1: "Refused. No record is stored."). The `_run.json` line keeps
+  the refusal closed and auditable: name, `refused` and its problem codes.
+- `<artifact>/record.json`, for every other outcome: run, trust, artifact, outcome, problems, and for
   every member:
   - path, size and SHA-256 of the original bytes;
   - `stored`;
   - when stored, `storedSha256`, the SHA-256 of the redacted file actually
     written, so ingestion (#599, #602) can check each file it receives;
-  - when refused, the #587 code;
+  - when a member was not stored, the #587 code that refused it;
 - `<artifact>/files/<member>`, redacted:
   - `.jsonl` through `prepareJsonl`;
   - `.json` through `redactValue` and `assertNoSecrets`;
@@ -195,9 +199,20 @@ rename would leave an empty claim, and the attempt would read as
 - **GitHub's digest is computed by the uploading runner.** It proves the bytes
   did not change after upload. It does not prove the job was honest; that is
   the manifest and job separation (#586, #582).
-- **Artifacts are listed per run, not per attempt.** An artifact from another
-  attempt is caught by the manifest's `runAttempt` (`identity-mismatch`), and
-  an unbound one cannot be told apart. #596 should record this.
+- **Artifacts are listed per run, not per attempt.** Since #596, an artifact
+  created outside the attempt's `[run_started_at, updated_at]` window is left
+  out and counted in `otherAttempts`. Inside the window, or without usable
+  times, the manifest's `runAttempt` binds it (`identity-mismatch`). An
+  unbound one cannot be told apart. See `docs/intelligence/backfill.md`.
+- **IDs and errors:** each record has an idempotent `id` (`eventId`). Errors
+  carry the HTTP `status` (`null` for a failed request), and `isTransient`
+  classifies them for retries (#596): a failed request, `429`, `5xx`, and a
+  `403` that is a rate limit (`x-ratelimit-remaining: 0` or `retry-after`).
+  A rate limit sets `rateLimited`, and `retryAfterMs` when the server said how
+  long to wait. A download that failed with a transient error is still a
+  `missing` record, marked `downloadTransient` (with `retryAfterMs` when
+  given), so a caller such as the backfill can try again instead of storing
+  it.
 - **Exit code:** `unbound` is not a failure of the collector. The CLI still
   exits `1` unless everything is `verified`.
 - **Whole zip in memory:** the zip is read into memory (64 MiB at most), as

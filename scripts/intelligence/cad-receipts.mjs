@@ -389,6 +389,57 @@ export function assemblyReadbackReceipt(options) {
   );
 }
 
+const SUPPLEMENTAL_CASES = ['planar-features', 'oblique-cylinder'];
+
+function supplementalReceipts(options, dir = 'native') {
+  const reportPath = `${dir}/readback.json`;
+  const reportBytes = readBytes(join(options.root, reportPath), reportPath);
+  const report = readJson(join(options.root, reportPath), reportPath);
+  const entries = report.supplemental ?? [];
+  if (!Array.isArray(entries)) refuse('MALFORMED_REPORT', 'supplemental readback');
+  // The legacy golden archived only the assembly and recorded no supplemental expectations.
+  const hasEvidence = entries.some((entry) => entry?.expected !== undefined)
+    || SUPPLEMENTAL_CASES.some((id) =>
+      ['.step', '-manifest.json', '-recipe.json'].some((suffix) => existsSync(join(options.root, dir, id + suffix))));
+  if (!hasEvidence) return [];
+  if (entries.length !== SUPPLEMENTAL_CASES.length) refuse('READBACK_UNBOUND', 'supplemental case count');
+  return SUPPLEMENTAL_CASES.map((id) => {
+    const candidates = entries.filter((entry) => entry?.id === id);
+    if (candidates.length > 1) refuse('DUPLICATE_FIXTURE', id);
+    const actual = candidates[0];
+    const expected = actual?.expected;
+    if (!expected) refuse('READBACK_NO_EXPECTED', id);
+    const paths = { step: `${dir}/${id}.step`, manifest: `${dir}/${id}-manifest.json`, recipe: `${dir}/${id}-recipe.json` };
+    const bytes = Object.fromEntries(Object.entries(paths).map(([role, path]) => [role, readBytes(join(options.root, path), path)]));
+    const manifest = readJson(join(options.root, paths.manifest), paths.manifest);
+    if (sha256(bytes.step) !== actual.stepSha256 || actual.stepSha256 !== manifest?.stepSha256
+        || sha256(bytes.recipe) !== actual.recipeSha256 || actual.recipeSha256 !== manifest?.recipeSha256)
+      refuse('READBACK_DIGEST_MISMATCH', id);
+    if (manifest.units !== 'mm') refuse('UNSUPPORTED_CONTRACT', 'supplemental manifest units are not mm');
+    const want = vector3(expected.centroidMm, 'expected centroid');
+    const got = vector3(actual.centroidMm, 'measured centroid');
+    const diameters = actual.analyticDiametersMm;
+    const expectedDiameters = expected.analyticDiametersMm;
+    const diameterCount = id === 'oblique-cylinder' ? 2 : 0;
+    if (!Array.isArray(diameters) || !Array.isArray(expectedDiameters) || expectedDiameters.length !== diameterCount)
+      refuse('MALFORMED_REPORT', 'supplemental analytic diameters');
+    return receipt(context(options), 'cad.supplemental-readback', [
+      ...Object.entries(paths).map(([role, path]) => input(role, path, bytes[role])),
+      input('readback', reportPath, reportBytes),
+    ], oracleOf(report), [
+      measurement('length-unit', 'length', 'mm', 1, stepLengthUnitMm(bytes.step.toString('latin1')), 0),
+      measurement('topology.brep-valid', 'count', 'count', 1, actual.valid === true ? 1 : 0, 0),
+      measurement('topology.solids', 'count', 'count', 1, finite(actual.solids, 'solid count'), 0),
+      measurement('volume', 'volume', 'mm3', finite(expected.volumeMm3, 'expected volume'), finite(actual.volumeMm3, 'measured volume'), TOLERANCES.assemblyVolumeMm3),
+      measurement('area', 'area', 'mm2', finite(expected.areaMm2, 'expected area'), finite(actual.areaMm2, 'measured area'), TOLERANCES.assemblyAreaMm2),
+      ...AXES.map((axis, i) => measurement(`centroid.${axis}`, 'length', 'mm', want[i], got[i], TOLERANCES.assemblyCentroidMm)),
+      measurement('topology.cylindrical-faces', 'count', 'count', diameterCount, diameters.length, 0),
+      ...expectedDiameters.map((value, i) => measurement(`analytic.diameter-${i + 1}`, 'length', 'mm', finite(value, 'expected diameter'),
+        i < diameters.length ? finite(diameters[i], 'measured diameter') : null, 1e-6)),
+    ]);
+  });
+}
+
 /**
  * Every receipt under a cad-readback root: contract directories (custom,
  * templates) and the native assembly, where present.
@@ -398,7 +449,9 @@ export function cadReceipts(options) {
   for (const dir of ['custom', 'templates']) {
     if (existsSync(join(options.root, dir, 'validation-contract.json'))) receipts.push(...stepReadbackReceipts({ ...options, dir }));
   }
-  if (existsSync(join(options.root, 'native', 'manifest.json'))) receipts.push(assemblyReadbackReceipt({ ...options, dir: 'native' }));
+  if (existsSync(join(options.root, 'native', 'manifest.json'))) {
+    receipts.push(assemblyReadbackReceipt({ ...options, dir: 'native' }), ...supplementalReceipts(options));
+  }
   if (receipts.length === 0) refuse('MISSING_INPUT', 'no CAD readback directory found');
   return receipts;
 }
