@@ -41,6 +41,10 @@ it('applies, replays and restores a bounded cut without replacing an earlier tak
   const saved = await getScene(owner, scene.id);
   expect(saved.objects).toHaveLength(1);
   expect(saved.objects[0]).toMatchObject({ id: first.objectId, params: second.params, provenance: 'visual only' });
+  const mesh = await requestAs(owner, `/api/assets/${saved.objects[0].asset}`);
+  expect(mesh.status).toBe(200);
+  expect(mesh.headers.get('Content-Type')).toBe('model/gltf-binary');
+  expect((await requestAs(other, `/api/assets/${saved.objects[0].asset}`)).status).toBe(403);
 
   expect((await requestAs(owner, route + '/apply', json('POST', { ...input, operationId: 'stale-editor' }))).status).toBe(409);
   expect((await requestAs(owner, route + '/apply', json('POST', { ...input, spec: noCut }))).status).toBe(409);
