@@ -28,8 +28,8 @@ const user = (tier: string, customer: string | null = null, status: string | nul
 });
 
 let posts: Array<[string, unknown]> = [];
-// Set to true to answer /api/stripe/products as the Worker does without Stripe keys.
 let billingOff = false;
+let readinessFails = false;
 let userFetches = 0;
 function serve(me: object | null | (() => object | null)) {
   posts = [];
@@ -47,6 +47,12 @@ function serve(me: object | null | (() => object | null)) {
         userFetches++;
         const body = typeof me === "function" ? me() : me;
         return body ? Response.json(body) : Response.json({ message: "Not authenticated" }, { status: 401 });
+      }
+      if (url === "/api/capabilities") {
+        return readinessFails ? Response.json({ error: "unavailable" }, { status: 503 }) : Response.json({
+          contract: "scenographist.capabilities/v1",
+          capabilities: [{ id: "billing.checkout", state: billingOff ? "unconfigured" : "available", reason: billingOff ? "setting_missing" : "ok" }],
+        });
       }
       if (url.startsWith("/api/stripe/products")) {
         return billingOff ? Response.json({ error: "Billing is not configured" }, { status: 503 }) : Response.json(products);
@@ -73,6 +79,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   billingOff = false;
+  readinessFails = false;
   cleanup();
   queryClient.clear();
   sessionStorage.clear();
@@ -214,6 +221,7 @@ it("Settings shows Stripe prices and the stored plan, and buys a plan through St
 });
 
 it("Settings sends a subscriber's plan changes and Manage billing to the portal", async () => {
+  readinessFails = true;
   window.history.replaceState(null, "", "/settings");
   serve(user("studio", "cus_1"));
   render(<App />);
@@ -246,6 +254,23 @@ it("Settings says payment is unavailable and does not post a checkout when billi
   expect(studio.disabled).toBe(true);
   fireEvent.click(studio);
   expect((screen.getByTestId("text-plan-price-studio")).textContent).toContain("Price unavailable");
+  expect(posts).toEqual([]);
+  expect(go).not.toHaveBeenCalled();
+});
+
+it("checks readiness again before using already loaded prices to start checkout", async () => {
+  window.history.replaceState(null, "", "/settings");
+  serve(user("concept"));
+  render(<App />);
+  const studio = await screen.findByRole<HTMLButtonElement>("button", { name: "Upgrade – Studio plan" });
+  expect(studio.disabled).toBe(false);
+  expect(screen.getByTestId("text-plan-price-studio").textContent).toContain("$49/mo");
+  readinessFails = true;
+  fireEvent.click(studio);
+  expect(await screen.findByText("Checkout could not start", { exact: true })).toBeTruthy();
+  expect((await screen.findByTestId("billing-unavailable")).textContent).toContain("Payment availability could not be confirmed");
+  expect((screen.getByTestId("button-plan-studio") as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByRole("link", { name: "Continue editing" }).getAttribute("href")).toBe("/dashboard");
   expect(posts).toEqual([]);
   expect(go).not.toHaveBeenCalled();
 });

@@ -80,12 +80,18 @@ nullable column). Rolling back the Worker leaves both unused.
 
 ## When Stripe is not configured
 
-Without `STRIPE_SECRET_KEY`, `/api/stripe/products`, checkout and the portal
-answer 503. The landing page, Settings and the post-sign-in checkout runner then
-say "Payment is unavailable: billing is not set up yet. Nothing was charged." (`BILLING_UNAVAILABLE_MESSAGE`, `client/src/lib/plan-checkout.ts`). Settings paid-plan
-buttons stay disabled. Landing links still lead through sign-in, preserving
-#123's plan-intent flow; the post-sign-in runner refuses to start checkout when
-products are unavailable. No checkout request is sent.
+Checkout and the price catalogue require the Stripe API and webhook settings.
+The landing page, Settings and project upgrade read `billing.checkout` from
+`GET /api/capabilities` and require an available plan price before offering a
+paid action. Loading, failed or unrecognized readiness responses keep checkout
+disabled. The landing page still offers a free sign-in, and Settings links back
+to editing.
+
+A saved paid intent is checked again after sign-in. Settings and project
+upgrade refresh readiness before submitting checkout, even when they have
+cached prices. Customers who already have a subscription can still use the
+billing portal with the Stripe API setting in place. The admin overview holds
+environment detail and verification evidence.
 
 ## Owner steps (not done by this change)
 
@@ -103,9 +109,10 @@ It covers receipt-write failure, account-write failure, rollback and retry,
 overlapping subscription and checkout-completed deliveries, a single account
 write/receipt, unchanged plan timestamps on replay, and unconfigured products,
 checkout and portal refusal before any outbound Stripe request. The actual
-landing→sign-in-intent→runner→Settings path is exercised by
+landing free sign-in, an earlier paid intent and Settings are exercised by
 `tests/e2e/billing-unavailable.spec.ts` against the disposable unconfigured
-Worker. Existing #123 guards against duplicate subscriptions and its price
+Worker. It also covers a failed readiness refresh after prices have loaded.
+Existing #123 guards against duplicate subscriptions and its price
 lookup-key mapping remain unchanged. Dress tests continue to reconcile cost
 previews, stored quote credits and retry rows; they do not measure actual
 provider charges.

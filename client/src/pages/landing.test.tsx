@@ -84,6 +84,10 @@ function serve(routes: Record<string, { status: number; body?: unknown } | (() =
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     const key = Object.keys(routes).find((k) => url.startsWith(k));
+    if (!key && url === "/api/capabilities") return Response.json({
+      contract: "scenographist.capabilities/v1",
+      capabilities: [{ id: "billing.checkout", state: "available", reason: "ok" }],
+    });
     if (!key) return new Response("not found", { status: 404 });
     const route = routes[key];
     if (typeof route === "function") return route();
@@ -175,16 +179,21 @@ it("shows skeleton plan cards while prices load", async () => {
   withClient(<LandingPage />);
   expect(screen.getByTestId("plan-skeleton-studio")).toBeTruthy();
   expect(screen.getByRole("region", { name: "Choose your creative tier" }).getAttribute("aria-busy")).toBe("true");
+  await waitFor(() => expect(release).toBeTypeOf("function"));
   await act(async () => release());
   expect(await screen.findByTestId("plan-studio")).toBeTruthy();
 });
 
 it("shows Price unavailable when billing is not configured", async () => {
-  serve({ "/api/stripe/products": { status: 503, body: { error: "Billing is not configured" } } });
+  serve({ "/api/capabilities": { status: 200, body: {
+    contract: "scenographist.capabilities/v1",
+    capabilities: [{ id: "billing.checkout", state: "unconfigured", reason: "setting_missing" }],
+  } } });
   withClient(<LandingPage />);
-  const concept = await screen.findByTestId("plan-concept");
-  expect(within(concept).getByText("Price unavailable")).toBeTruthy();
-  expect(screen.getByText(/Payment is unavailable: billing is not set up yet/)).toBeTruthy();
+  expect(await screen.findByText(/Payment is unavailable: billing is not set up yet/)).toBeTruthy();
+  expect(within(screen.getByTestId("plan-studio")).getByText("Price unavailable")).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Studio checkout unavailable" }).disabled).toBe(true);
+  expect(screen.getByRole("link", { name: "Continue for free" }).getAttribute("href")).toBe("/login");
   expect(screen.queryByText(/Prices could not be loaded/)).toBeNull();
 });
 
@@ -193,6 +202,19 @@ it("keeps the generic notice when prices fail for another reason", async () => {
   withClient(<LandingPage />);
   expect(await screen.findByText(/Prices could not be loaded/)).toBeTruthy();
   expect(screen.queryByText(/Payment is unavailable/)).toBeNull();
+});
+
+it.each([
+  { contract: "scenographist.capabilities/v2", capabilities: [{ id: "billing.checkout", state: "available", reason: "ok" }] },
+  { contract: "scenographist.capabilities/v1", capabilities: [] },
+  { contract: "scenographist.capabilities/v1", capabilities: [{ id: "billing.checkout", state: "checking" }] },
+])("does not offer checkout when the public readiness response is unrecognized (%j)", async body => {
+  const fetchMock = serve({ "/api/capabilities": { status: 200, body }, "/api/stripe/products": { status: 200, body: products() } });
+  withClient(<LandingPage />);
+  expect(await screen.findByText(/Payment availability could not be confirmed/)).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Studio checkout unavailable" }).disabled).toBe(true);
+  expect(screen.getByRole("link", { name: "Continue for free" }).getAttribute("href")).toBe("/login");
+  expect(fetchMock.mock.calls.some(([url]) => url === "/api/stripe/products")).toBe(false);
 });
 
 it("shows Price unavailable for a tier with no active monthly price", () => {
