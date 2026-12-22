@@ -48,6 +48,7 @@ import {
 } from "@/components/ui/sheet";
 import { useShortcut } from "@/lib/shortcuts";
 import { blockoutSettings, type Scene, type SceneOp } from "@shared/scene";
+import { CAD_KIND } from "@shared/native-cad/saved";
 import { BlockoutWorkspace } from "@/components/studio/blockout";
 import { experienceOf } from "@shared/lens/experience/saved";
 import { usePlanFirstDock } from "@/components/experience/plan-first-dock";
@@ -907,22 +908,27 @@ export default function Studio() {
                   onOpenMaterials={openMaterials}
                   onDressMode={toDressMode}
                 />
-              ) : mobilePanel === "Inspector" ? (
-                <Inspector
-                  scene={scene}
-                  generate={generate}
-                  object={selectedObject}
-                  selection={selection}
-                  mode={mode}
-                  onSelect={setSelected}
-                  onIsolate={canIsolate ? setIsolated : undefined}
-                  onEdit={(ops) => void query.edit(ops)}
-                  disabled={query.pending}
-                />
-              ) : (
+              ) : mobilePanel === "Viewport" ? (
                 <div className="flex flex-col h-full overflow-y-auto" role="region" aria-label="Viewport and mode controls" tabIndex={0}>
                   {centre}
                   {panelArea}
+                </div>
+              ) : null}
+              {/* A selected CAD part keeps its comparison while the phone shows the viewport. */}
+              {(mobilePanel === "Inspector" || selectedObject?.kind === CAD_KIND) && (
+                <div className="h-full" hidden={mobilePanel !== "Inspector"}>
+                  <Inspector
+                    active={mobilePanel === "Inspector"}
+                    scene={scene}
+                    generate={generate}
+                    object={selectedObject}
+                    selection={selection}
+                    mode={mode}
+                    onSelect={setSelected}
+                    onIsolate={canIsolate ? setIsolated : undefined}
+                    onEdit={(ops) => void query.edit(ops)}
+                    disabled={query.pending}
+                  />
                 </div>
               )}
             </div>

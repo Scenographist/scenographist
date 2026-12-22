@@ -68,6 +68,12 @@ interface ProjectFileSink {
    - pick only one;
    - show that it imports, and that the other returns 404 with the same `drive.file` token.
 
+**Status on 2026-12-22:** item 1 has not started. The console asked for the organization password again, so the session stopped before listing any project. No API, scope, OAuth client or key was created or changed. Still needed, in this order:
+
+1. Find the project behind the current sign-in client and confirm its scopes are exactly `openid email profile`.
+2. The owner chooses a new or an existing project for the Picker. A separate project is recommended, so the sign-in consent screen does not change.
+3. The owner supplies the app origin. The redirect URI follows once the route is built.
+
 ## Local end-to-end fixture
 
 `worker/test/drive-draft-integration.test.ts` runs with the feature off and touches no Google service. A fake Picker selection and a fake Drive client with synthetic bytes feed the real Files storage and the real draft route, through the browser's `attachToDraft`. It covers:
