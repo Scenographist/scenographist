@@ -72,42 +72,75 @@ export function writeExr(linear: Float32Array, width: number, height: number, te
 }
 
 export interface ExrImage { width: number; height: number; dataWindow: number[]; displayWindow: number[]; channels: string[]; compression: number; text: Record<string, string>; linear: Float32Array }
-/** Reads what writeExr produces (uncompressed half RGB scanlines) and rejects anything else, including truncation. */
+/** Bounded reader for flat, uncompressed RGB HALF scanlines. */
 export function readExr(bytes: Uint8Array): ExrImage {
-  const b = Buffer.from(bytes);
+  if (bytes.byteLength > 64 * 1024 * 1024) throw new Error('EXR exceeds the render byte budget');
+  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (b.length < 8 || b.readUInt32LE(0) !== 20000630) throw new Error('Not an OpenEXR file');
+  if (b.readUInt32LE(4) !== 2) throw new Error('Only flat OpenEXR version 2 is supported');
+  const headerLimit = Math.min(256 * 1024, b.length);
   let off = 8;
-  const zstr = () => { const z = b.indexOf(0, off); if (z < 0) throw new Error('Truncated EXR header'); const s = b.toString('latin1', off, z); off = z + 1; return s; };
-  const a: Record<string, { type: string; value: Buffer }> = {};
+  const zstr = () => {
+    const end = b.subarray(off, headerLimit).indexOf(0);
+    if (end < 0 || end > 31) throw new Error('Invalid EXR attribute name or type');
+    const value = b.toString('latin1', off, off + end);
+    off += end + 1;
+    return value;
+  };
+  const a = new Map<string, { type: string; value: Buffer }>();
   for (;;) {
     const name = zstr();
     if (!name) break;
-    const type = zstr(), size = b.readInt32LE(off);
+    const type = zstr();
+    if (off + 4 > headerLimit || a.has(name)) throw new Error('Invalid EXR attribute header');
+    const size = b.readInt32LE(off);
     off += 4;
-    if (off + size > b.length) throw new Error('Truncated EXR header');
-    a[name] = { type, value: b.subarray(off, off + size) };
+    if (size < 0 || off + size > headerLimit) throw new Error('Invalid EXR attribute length');
+    a.set(name, { type, value: b.subarray(off, off + size) });
     off += size;
   }
-  const box = (n: string) => { const v = a[n]?.value; if (!v) throw new Error(`EXR has no ${n}`); return [0, 1, 2, 3].map(i => v.readInt32LE(i * 4)); };
+  const attrValue = (name: string, type: string, length?: number): Buffer => {
+    const entry = a.get(name);
+    if (!entry || entry.type !== type || (length !== undefined && entry.value.length !== length))
+      throw new Error(`Invalid EXR ${name}`);
+    return entry.value;
+  };
+  const box = (name: string) => {
+    const value = attrValue(name, 'box2i', 16);
+    return [0, 1, 2, 3].map(k => value.readInt32LE(k * 4));
+  };
   const dataWindow = box('dataWindow'), displayWindow = box('displayWindow');
-  const compression = a.compression?.value[0] ?? -1;
+  const compression = attrValue('compression', 'compression', 1)[0];
   if (compression !== 0) throw new Error(`Unsupported EXR compression ${compression}`);
+  if (attrValue('lineOrder', 'lineOrder', 1)[0] !== 0) throw new Error('EXR scanline order must be increasing');
   const channels: string[] = [];
-  const cl = a.channels.value;
-  for (let p = 0; cl[p] !== 0;) { const z = cl.indexOf(0, p); channels.push(cl.toString('latin1', p, z)); p = z + 1 + 16; }
-  const width = dataWindow[2] - dataWindow[0] + 1, height = dataWindow[3] - dataWindow[1] + 1, lineBytes = width * 2 * channels.length;
+  const list = attrValue('channels', 'chlist', 55);
+  for (let p = 0; p < 54; p += 18) {
+    const name = String.fromCharCode(list[p]);
+    if (!['R', 'G', 'B'].includes(name) || channels.includes(name) || list[p + 1] !== 0 ||
+        list.readInt32LE(p + 2) !== 1 || list.readInt32LE(p + 10) !== 1 || list.readInt32LE(p + 14) !== 1)
+      throw new Error('EXR needs three distinct, full-resolution HALF RGB channels');
+    channels.push(name);
+  }
+  if (list[54] !== 0) throw new Error('Missing EXR channel list terminator');
+  const width = dataWindow[2] - dataWindow[0] + 1, height = dataWindow[3] - dataWindow[1] + 1;
+  const maxPixels = 4096 * 2304;
+  if (width < 1 || height < 1 || width > maxPixels || height > Math.floor(maxPixels / width))
+    throw new Error('EXR dimensions exceed the render budget');
+  const lineBytes = width * 6;
+  const dataStart = off + 8 * height;
+  if (dataStart + height * (8 + lineBytes) !== b.length) throw new Error('EXR scanline data length does not match its dimensions');
   const linear = new Float32Array(width * height * 3);
   for (let y = 0; y < height; y++) {
-    if (off + 8 * (y + 1) > b.length) throw new Error('Truncated EXR offset table');
-    const block = Number(b.readBigUInt64LE(off + 8 * y));
-    if (block + 8 + lineBytes > b.length) throw new Error(`Truncated EXR: scanline ${y} is incomplete`);
-    if (b.readInt32LE(block) !== y + dataWindow[1] || b.readInt32LE(block + 4) !== lineBytes) throw new Error(`Corrupt EXR scanline ${y}`);
+    const block = dataStart + y * (8 + lineBytes);
+    if (b.readBigUInt64LE(off + 8 * y) !== BigInt(block) || b.readInt32LE(block) !== y + dataWindow[1] ||
+        b.readInt32LE(block + 4) !== lineBytes) throw new Error(`Corrupt EXR scanline ${y}`);
     channels.forEach((c, ci) => {
-      const k = c === 'R' ? 0 : c === 'G' ? 1 : c === 'B' ? 2 : -1;
-      if (k < 0) return;
-      for (let x = 0; x < width; x++) linear[(y * width + x) * 3 + k] = fromHalf(b.readUInt16LE(block + 8 + ci * width * 2 + x * 2));
+      const k = c === 'R' ? 0 : c === 'G' ? 1 : 2;
+      for (let x = 0; x < width; x++)
+        linear[(y * width + x) * 3 + k] = fromHalf(b.readUInt16LE(block + 8 + ci * width * 2 + x * 2));
     });
   }
-  const text = Object.fromEntries(Object.entries(a).filter(([, v]) => v.type === 'string').map(([k, v]) => [k, v.value.toString('utf8')]));
+  const text = Object.fromEntries([...a].filter(([, v]) => v.type === 'string').map(([k, v]) => [k, v.value.toString('utf8')]));
   return { width, height, dataWindow, displayWindow, channels, compression, text, linear };
 }
