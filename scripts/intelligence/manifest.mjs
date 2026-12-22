@@ -34,10 +34,13 @@
 // identity, unreadable directory or manifest).
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, readdir, readFile, writeFile } from 'node:fs/promises';
+import { lstat, readdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { canonicalJson, manifestDigest, validate } from './schemas.mjs';
+import { BoundedInputError, decodeUtf8, LIMITS as INPUT_LIMITS, parseJson, readBounded, safePath, safePathSegment } from './bounded-input.mjs';
+
+export { safePath };
 
 export { manifestDigest };
 
@@ -52,16 +55,12 @@ const JOB = /^[A-Za-z0-9_-]{1,100}$/;
 const WORKFLOW = /^\.github\/workflows\/[A-Za-z0-9_.-]{1,100}\.ya?ml$/;
 // upload-artifact names: no path separators or characters it rejects.
 const ARTIFACT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-// No "." or "..", no leading "-" (a CLI would read it as an option), no
-// Windows reserved device name before the first "." (CON, PRN, AUX, NUL,
-// COM1-9, LPT1-9, any case). Shared rule with bounded-input.mjs (#587).
-const SEGMENT = /^(?!\.{1,2}$)(?!-)(?!(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$))[A-Za-z0-9._@+-]{1,128}$/i;
-
-/** A safe repository-style relative path: "/"-separated segments of plain characters, no "." or "..". */
-export function safePath(path) {
-  if (typeof path !== 'string' || !path || path.length > LIMITS.path) return false;
-  const segments = path.split('/');
-  return segments.length <= LIMITS.depth && segments.every((s) => SEGMENT.test(s));
+/** Read an advisory evidence file with a byte cap before and during streaming. */
+export async function readEvidenceText(path, maxBytes = INPUT_LIMITS.streamBytes) {
+  const info = await lstat(path);
+  if (!info.isFile()) throw new Error('expected a regular evidence file');
+  if (info.size > maxBytes) throw new BoundedInputError('too-large');
+  return decodeUtf8(await readBounded(createReadStream(path), maxBytes));
 }
 
 function closedKeys(obj, keys) {
@@ -130,7 +129,7 @@ export async function listDirectory(dir) {
     for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const path = rel ? `${rel}/${e.name}` : e.name;
       if (!rel && e.name === MANIFEST_FILE && e.isFile()) continue;
-      if (!SEGMENT.test(e.name) || depth >= LIMITS.depth || path.length > LIMITS.path) {
+      if (!safePathSegment(e.name) || depth >= LIMITS.depth || path.length > LIMITS.path) {
         unsafe.push({ code: 'unsafe-member' });
         continue;
       }
@@ -264,7 +263,7 @@ async function main(argv, env) {
     const dir = resolve(positional[0]);
     let manifest = null;
     try {
-      manifest = JSON.parse(await readFile(join(dir, MANIFEST_FILE), 'utf8'));
+      manifest = parseJson(await readEvidenceText(join(dir, MANIFEST_FILE), 16 * 1024 ** 2));
     } catch {
       manifest = null;
     }

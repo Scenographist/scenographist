@@ -51,7 +51,7 @@ jobs:
       - run: npm ci
       # Selection and triggers share one pattern; this proves they agree.
       - run: node --test scripts/e2e-selection.test.mjs
-      - run: npx playwright install --with-deps chromium
+      - run: bash scripts/ci/drop-microsoft-apt.sh && npx playwright install --with-deps chromium
       # Every tests/e2e/experience-journey*.spec.ts, the same set the trigger names.
       - run: npx playwright test 'tests/e2e/experience-journey[^/]*\.spec\.ts$' --max-failures=1
       - run: node scripts/e2e-diagnostics.mjs test-results/results.json test-results/public-summary.json --summary experience-journey

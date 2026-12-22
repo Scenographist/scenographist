@@ -1,0 +1,134 @@
+{
+  "reader": "cadquery-ocp STEPCAF/XDE",
+  "version": "7.9.3.1.1",
+  "desktopApplication": false,
+  "structuralCertification": false,
+  "frozenTakeAuthority": false,
+  "tolerances": {
+    "centroidMm": 1e-05,
+    "volumeMm3": 0.001,
+    "areaMm2": 0.001,
+    "localTranslationMm": 1e-06,
+    "rotationComponent": 1e-12
+  },
+  "expectedSolids": [
+    {
+      "id": "base-instance",
+      "volumeMm3": 18000000,
+      "areaMm2": 540000,
+      "centroidMm": [
+        -1000,
+        2050,
+        200
+      ]
+    },
+    {
+      "id": "panel-a",
+      "volumeMm3": 3371681.4692820413,
+      "areaMm2": 385734.51754256326,
+      "centroidMm": [
+        997.9110395257856,
+        3012.692042287857,
+        1995.3776969954463
+      ]
+    },
+    {
+      "id": "panel-b",
+      "volumeMm3": 3371681.4692820413,
+      "areaMm2": 385734.51754256326,
+      "centroidMm": [
+        11512.796768995096,
+        4750.383720773898,
+        745.213264158189
+      ]
+    }
+  ],
+  "fixture": {
+    "stepSha256": "52d7cd5fb4c86f4df71dae4d180ab0d3d377b5c32624eb6b7f38c6825022febb",
+    "valid": true,
+    "partDefinitions": 2,
+    "partOccurrences": 3,
+    "nestedTranslationMm": [
+      250,
+      1500,
+      750
+    ],
+    "analyticBoreDiametersMm": [
+      200.0,
+      200.0,
+      200.0,
+      200.0
+    ],
+    "solids": [
+      {
+        "id": "base-instance",
+        "volumeMm3": 18000000.0,
+        "areaMm2": 540000.0,
+        "centroidMm": [
+          -1000.0,
+          2050.0,
+          200.0
+        ]
+      },
+      {
+        "id": "panel-a",
+        "volumeMm3": 3371681.4692820422,
+        "areaMm2": 385734.51754256326,
+        "centroidMm": [
+          997.9110395257856,
+          3012.692042287857,
+          1995.3776969954463
+        ]
+      },
+      {
+        "id": "panel-b",
+        "volumeMm3": 3371681.469282047,
+        "areaMm2": 385734.51754256326,
+        "centroidMm": [
+          11512.796768995096,
+          4750.383720773898,
+          745.2132641581891
+        ]
+      }
+    ],
+    "sourceRevision": 7
+  },
+  "archiveSha256": "4fbbe6b286e8aa8e47362996300f7c2a883822224372aaeb470752a8c5f3fdf6",
+  "supplemental": [
+    {
+      "id": "planar-features",
+      "stepSha256": "441dc32d912a5933cf73cfbef78d4132379015c7e112dd6ab314275275a8a6f2",
+      "valid": true,
+      "volumeMm3": 177999999.99999994,
+      "areaMm2": 4450000.000000001,
+      "centroidMm": [
+        973.0337078651685,
+        49.15730337078654,
+        485.9550561797757
+      ],
+      "analyticDiametersMm": []
+    },
+    {
+      "id": "oblique-cylinder",
+      "stepSha256": "fc4be2bc6bd63555afa83b8a9f82b7ed2ca9285df1047b25fb7211e315070130",
+      "valid": true,
+      "volumeMm3": 13571680.26350791,
+      "areaMm2": 316672.53948185116,
+      "centroidMm": [
+        272.0,
+        489.9999999999999,
+        203.99999999999997
+      ],
+      "analyticDiametersMm": [
+        240.0,
+        240.0
+      ]
+    }
+  ],
+  "rejectedMutations": [
+    "wrong units",
+    "swapped parent axes",
+    "flattened hierarchy",
+    "recipe digest mismatch"
+  ]
+}

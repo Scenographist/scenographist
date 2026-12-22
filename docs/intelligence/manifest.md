@@ -23,7 +23,9 @@ The closed schema is `schemas/intelligence/manifest.v1.schema.json` (SCENO-INT-0
 `CODE at /json/pointer`, then this module's own consistency checks. A writer
 refuses to write a document either one rejects.
 `canonical()` and `manifestDigest()` are the shared `canonicalJson()` and
-`manifestDigest()` from `schemas.mjs`.
+`manifestDigest()` from `schemas.mjs`. The verify CLI reads up to 16 MiB of
+strict UTF-8 JSON and refuses ambiguous input, including duplicate keys, before
+computing the digest.
 
 ## Where the trusted digest comes from
 
