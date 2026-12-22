@@ -242,6 +242,30 @@ it("re-plans when an option changes and puts the options in the curl body", asyn
   expect(screen.queryByLabelText("Rig MVR")).toBeNull();
 });
 
+it("shows collision from the plan and the completed package, outside Options", async () => {
+  const layout = { path: "engine/scene.glb", fidelity: "exact", estimatedBytes: 1 };
+  const collision = { ...layout, path: "engine/collision.glb" };
+  setup((url, init) => {
+    if (url.endsWith("/exports/plan")) {
+      const body = JSON.parse(init!.body as string);
+      return Response.json({ ...stagePlan, files: body.kind === "engine"
+        ? body.options.collision === false ? [layout] : [layout, collision]
+        : stagePlan.files });
+    }
+    if (url.endsWith("/exports")) return Response.json({ id: "package-1" });
+    return Response.json({ id: "package-1", status: "succeeded", error: null, files: [file(layout.path, "succeeded")] });
+  });
+  expect(screen.queryByTestId("export-collision-plan")).toBeNull();
+  fireEvent.click(screen.getByTestId("pack-engine"));
+  await waitFor(() => expect(screen.getByTestId("export-collision-plan").textContent).toContain("Collision meshes planned"));
+  fireEvent.click(screen.getByLabelText("Collision meshes"));
+  expect(screen.getByTestId("export-collision-plan").textContent).toContain("No collision meshes");
+  await waitFor(() => expect((screen.getByRole("button", { name: "Export", exact: true }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: "Export", exact: true }));
+  expect((await screen.findByTestId("export-collision-delivery")).textContent).toContain("No collision meshes");
+  expect(screen.getByTestId("delivery-opened").textContent).toContain("Not opened in a named receiver");
+});
+
 it("offers a flat Rig MVR on the stage pack and sends it as an option (#144)", async () => {
   const plans: unknown[] = [];
   setup((url, init) => {

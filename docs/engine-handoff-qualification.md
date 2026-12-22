@@ -2,11 +2,13 @@
 
 Select Godot 4, Unity 6 or Unreal Engine 5 in Engine export to issue a versioned package. The selection pins the writer profile in the stored export options before any file is queued. An earlier queued request with no writer profile retains its original writer behavior. The API still shows the original user options when reopening a package or replaying an idempotency key.
 
-The visual file uses importer-safe node names and retains the display name and stable object ID in the node extras and engine manifest. Identity containers keep the saved parent relationship while composing the original world-space poses. Palette overrides apply per occurrence. Layout boxes and copied provider assets retain their existing fidelity labels. An absent collision file is disclosed before export and in the manifest.
+The visual file uses importer-safe node names and retains the display name and stable object ID in the node extras and engine manifest. Identity containers keep the saved parent relationship while composing the original world-space poses. Palette overrides apply per occurrence. Layout boxes and copied provider assets retain their existing fidelity labels.
+
+The Engine export sheet reports collision from the current file plan. To make a visual review package, turn off **Collision meshes** under **Options**. The missing physics layer is visible before export and beside the completed download. The package manifest records `collision: null` and `profile.collision: "absent"`. Add level colliders in the receiver before testing walking, ramps or walls.
 
 | Profile v1 | Import procedure | Receiver qualification |
 | --- | --- | --- |
-| Godot 4 | Import the GLB visual and separate collision resource into the same project. Keep node type suffixes enabled on collision. The default import recognizes the exporter's convex collision-only names. | Godot 4.7.2 passed the synthetic contract, capsule walkthrough and two-instance LOD readback. Hosted opening cuts and automatic LOD attachment remain open. |
+| Godot 4 | Place `engine/scene.glb` and `engine/collision.glb` at the same origin in the receiving scene. Keep **Nodes › Use Name Suffixes** enabled for collision. With suffixes disabled, the collision file imports as meshes without physics bodies. | Godot 4.7.2 passed the synthetic contract, capsule walkthrough and two-instance LOD readback. Hosted opening cuts and automatic LOD attachment remain open. |
 | Unity 6 | Use a project with glTFast. Read the separate collision and bind MeshColliders through stable manifest IDs. Check metre scale and Y-up handedness conversion in that installed importer. | Structural GLB checks passed. No Unity receiver ran. |
 | Unreal Engine 5 | Use Interchange glTF Import. Read the separate collision and UCX-labelled nodes through the manifest. Check centimetres, Z-up and the converted pivots in the installed importer. | Structural GLB checks passed. No Unreal receiver ran. |
 
