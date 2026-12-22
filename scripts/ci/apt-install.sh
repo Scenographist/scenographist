@@ -15,7 +15,7 @@ set -euo pipefail
 limit="${APT_FIRST_LIMIT_SECONDS:-180}"
 mirrors="${APT_MIRRORS_FILE:-/etc/apt/apt-mirrors.txt}"
 
-bash "$(dirname "${BASH_SOURCE[0]}")/drop-microsoft-apt.sh"
+bash "$(dirname "${BASH_SOURCE[0]}")/drop-microsoft-apt.sh" "${APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
 
 # download [limit in seconds] : both steps share one limit.
 download() {
