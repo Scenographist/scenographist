@@ -58,7 +58,7 @@ func _next() -> void:
 	_min_y = INF
 	_max_y = -INF
 	if _walk < WALKS.size():
-		_body.global_position = WALKS[_walk]["start"]
+		_body.position = WALKS[_walk]["start"]
 		_body.velocity = Vector3.ZERO
 
 func _physics_process(delta: float) -> bool:

@@ -8,7 +8,7 @@
  * support. Pure state and maths: no camera, location or device access.
  */
 import {
-  baselineOrientationErrorDeg, checkpoint, confidenceText, declareTolerance, driftReport, onTracking, realign as markRealigned, solveCalibration, toMetres,
+  baselineOrientationErrorDeg, checkpoint, confidenceText, declareTolerance, driftReport, finitePoint, onTracking, realign as markRealigned, solveCalibration, toMetres,
   type Alignment, type Calibration, type CheckpointResult, type Confidence, type Declared, type SurveyedReference, type Unit, type Use,
 } from "./calibration";
 import { horizontal, length, vec, type Vec3 } from "./space";
@@ -25,7 +25,7 @@ export function basisIssues(c: Candidate): BasisIssue[] {
   if (!c.unit) say("no unit declared for the site measurement");
   if (!c.provenance) say("no record of how or when it was measured");
   else if (c.provenance.method === "hit-test") say("only a hit-test pose, which is not a survey");
-  if (c.accuracy == null || !(c.accuracy > 0)) say("no measurement accuracy declared, so its error cannot be bounded");
+  if (c.accuracy == null || !Number.isFinite(c.accuracy) || !(c.accuracy > 0)) say("no measurement accuracy declared, so its error cannot be bounded");
   if (c.verified !== true) say("not yet verified against the survey");
   return out;
 }
@@ -57,7 +57,9 @@ export interface CheckpointView extends CheckpointResult { phase: "initial" | "a
 
 export type FloorCheck = { ok: true; tiltDeg: number; text: string } | { ok: false; tiltDeg: number | null; text: string };
 export function floorCheck(normal: Vec3 | null | undefined, unit: Unit | null): FloorCheck {
-  if (!normal || length(normal) === 0) return { ok: false, tiltDeg: null, text: "No floor detected yet; point the device at the floor" };
+  if (!normal || !finitePoint(normal) || !Number.isFinite(length(normal)) || length(normal) <= 1e-12) {
+    return { ok: false, tiltDeg: null, text: "No floor detected yet; point the device at the floor" };
+  }
   const n = vec(normal.x / length(normal), normal.y / length(normal), normal.z / length(normal));
   const tilt = (Math.acos(Math.min(1, Math.abs(n.y))) * 180) / Math.PI;
   if (n.y <= 0) return { ok: false, tiltDeg: tilt, text: "The detected surface faces down; scan the floor, not the ceiling" };
@@ -130,9 +132,9 @@ export class ArCalibrationFlow {
   }
   private candidate(id: string) { return this.candidates.find((c) => c.id === id)!; }
   /** The worse of the two references' declared accuracies, in metres. */
-  sigmaM(): number | null {
-    if (this.picked.length < 2) return null;
-    const s = this.picked.map((id) => accuracyM(this.candidate(id)));
+  sigmaM(ids = this.picked): number | null {
+    if (ids.length < 2) return null;
+    const s = ids.map((id) => accuracyM(this.candidate(id)));
     return s.some((x) => x == null) ? null : Math.max(...(s as number[]));
   }
 
@@ -163,7 +165,7 @@ export class ArCalibrationFlow {
     if (!floor.ok) return { ok: false, error: floor.text };
     const refs = this.picked.map((id) => { const c = this.candidate(id); return { id: c.id, take: c.take, site: c.site!, unit: c.unit!, provenance: c.provenance!, verified: true }; });
     const r = solveCalibration({ takeId: this.take, references: refs, floorNormal: input.floorNormal, observedAt: input.observedAt, id: input.id, supersedes: this.committed?.id ?? null });
-    if (r.ok) { this.cal = r.calibration; this.checkpoints = {}; this.orientationDeg = null; }
+    if (r.ok) this.cal = r.calibration;
     return r;
   }
 
@@ -172,6 +174,7 @@ export class ArCalibrationFlow {
     if (!this.cal) throw new Error("Calibrate before using the alignment");
     if (this.trackingNow === "lost") throw new Error("Tracking is lost; wait for it to return before using the alignment");
     if (this.alignment.state === "needs-realignment") this.realignments++;
+    if (this.committed?.id !== this.cal.id) { this.checkpoints = {}; this.orientationDeg = null; }
     this.committed = this.cal;
     this.alignment = markRealigned(this.alignment, this.cal);
     return this.status();
@@ -211,16 +214,16 @@ export class ArCalibrationFlow {
 
   /** Measure the independent checkpoint and judge it against the declared tolerance with its uncertainty. */
   measure(point: { id: string; take: Vec3; site: Vec3; unit: Unit; accuracy: number | null }, phase: "initial" | "after-walk", at: string): CheckpointView | { error: string } {
-    const cal = this.cal;
+    const cal = this.committed;
     if (!cal || this.status().kind !== "aligned") return { error: "Align before measuring a checkpoint" };
     if (!this.declared) return { error: "Declare the intended use and tolerance before measuring" };
-    if (Date.parse(at) <= Date.parse(this.declared.declaredAt)) return { error: "Declare the tolerance before measuring" };
+    if (!(Date.parse(at) > Date.parse(this.declared.declaredAt))) return { error: "Declare the tolerance before measuring" };
     const r = checkpoint(cal, point);
     if ("error" in r) return r;
-    const sigma = this.sigmaM();
+    const sigma = this.sigmaM(cal.references.map(reference => reference.id));
     const own = point.accuracy != null && point.accuracy > 0 ? inMetres(point.accuracy, point.unit) : null;
-    if (sigma == null || own == null) return { error: "The checkpoint or a reference has no declared accuracy, so its result cannot be judged" };
-    const [a, b] = this.picked.map((id) => this.candidate(id).take);
+    if (sigma == null || own == null || !Number.isFinite(own)) return { error: "The checkpoint or a reference has no declared accuracy, so its result cannot be judged" };
+    const [a, b] = cal.references.map(reference => reference.take);
     const u = Math.hypot(placementBoundM(a, b, sigma, point.take), own);
     const tol = this.declared.toleranceM;
     const verdict: Verdict = r.horizontalM + u <= tol ? "pass" : r.horizontalM - u > tol ? "fail" : "inconclusive";
@@ -233,16 +236,21 @@ export class ArCalibrationFlow {
 
   /** Heading error from a re-measured baseline (site units), kept apart from the translation residual. */
   measureOrientation(a: Vec3, b: Vec3, unit: Unit) {
-    if (!this.cal) return { error: "Align before measuring orientation" } as const;
-    this.orientationDeg = baselineOrientationErrorDeg(this.cal, toMetres(a, unit), toMetres(b, unit));
+    if (!this.committed || this.status().kind !== "aligned") return { error: "Align before measuring orientation" } as const;
+    if (!finitePoint(a) || !finitePoint(b) || length(vec(a.x - b.x, a.y - b.y, a.z - b.z)) <= 1e-12) return { error: "Measure two distinct finite baseline points" } as const;
+    const orientation = baselineOrientationErrorDeg(this.committed, toMetres(a, unit), toMetres(b, unit));
+    if (!Number.isFinite(orientation)) return { error: "The baseline has unknown units or orientation" } as const;
+    this.orientationDeg = orientation;
     return { deg: this.orientationDeg } as const;
   }
 
   confidence(): Confidence {
+    if (this.status().kind !== "aligned") return { kind: "unknown" };
     const c = this.checkpoints["after-walk"] ?? this.checkpoints.initial;
     return c ? { kind: "measured", checkpointM: c.horizontalM, at: c.phase } : { kind: "unknown" };
   }
   confidenceText() {
+    if (this.status().kind !== "aligned") return confidenceText({ kind: "unknown" });
     const c = this.checkpoints["after-walk"] ?? this.checkpoints.initial;
     return c ? `${c.text}` : confidenceText({ kind: "unknown" });
   }
@@ -260,12 +268,14 @@ export class ArCalibrationFlow {
     return {
       format: "scenographist.ar-receipt/1", kind: observed ? "device" : "fixture",
       takeId: this.take, calibrationId: cal?.id ?? null, supersedes: cal?.supersedes ?? null,
-      references: this.picked.map((id) => { const c = this.candidate(id); return { id, method: c.provenance?.method ?? null, unit: c.unit ?? null, accuracyM: accuracyM(c) }; }),
+      references: (cal?.references.map(reference => reference.id) ?? this.picked).map((id) => {
+        const c = this.candidate(id); return { id, method: c.provenance?.method ?? null, unit: c.unit ?? null, accuracyM: accuracyM(c) };
+      }),
       use: this.declared?.use ?? null, toleranceM: this.declared?.toleranceM ?? null, declaredAt: this.declared?.declaredAt ?? null,
       floorTiltDeg: this.floor?.tiltDeg ?? null,
       initialCheckpointM: this.checkpoints.initial?.horizontalM ?? null, afterWalkCheckpointM: this.checkpoints["after-walk"]?.horizontalM ?? null,
       driftM: this.drift()?.driftM ?? null, orientationErrorDeg: this.orientationDeg,
-      uncertaintyM: last?.uncertaintyM ?? null, verdict: last?.verdict ?? null,
+      uncertaintyM: last?.uncertaintyM ?? null, verdict: this.status().kind === "aligned" ? last?.verdict ?? null : null,
       trackingLossEvents: this.losses, realignments: this.realignments,
       device: device.device ?? null, browser: device.browser ?? null, operator: device.operator ?? null, observedAt: device.observedAt ?? null, captureRef: device.captureRef ?? null,
     };

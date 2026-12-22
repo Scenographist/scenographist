@@ -61,6 +61,8 @@ export const exchangeErrorCodes = [
   "unsupported_format", // 415: the receiving side asked for a format this project cannot send; see acceptedFormats
   "not_selected", // 404: the file was not explicitly selected by this user; it is never fetched (#146)
   "selection_expired", // 410: the selection is older than its window; pick the file again (#146)
+  "target_deleted", // 410: a previously imported project copy was removed
+  "cancelled", // 409: the selected import was stopped before storage
   "too_large", // 413: the source file is over the import limit; nothing was written
 ] as const;
 export type ExchangeErrorCode = (typeof exchangeErrorCodes)[number];
@@ -114,6 +116,8 @@ export const exchangeReceiptSchema = z.object({
   /** unsupported_format: what was asked for, and what this project can send instead. */
   requestedFormat: z.string().min(1).max(60).optional(),
   acceptedFormats: z.array(z.string().min(1).max(60)).max(20).optional(),
+  /** Owner-only content identity for an applied Drive import. */
+  importedFileId: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   /** For #145: the named receiving application and version, when verified. */
   target: z.object({ application: z.string().min(1).max(60), version: z.string().min(1).max(40) }).nullable(),
   at: iso,

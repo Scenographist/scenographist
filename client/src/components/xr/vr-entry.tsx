@@ -13,16 +13,29 @@ export function VrEntry({ world, origin = {}, xr = browserXr() }: { world: XrWor
   const enterRef = useRef<HTMLButtonElement>(null);
   // The controller asks for desktop focus while the immersive controls are still rendered; focus once Enter is back.
   const focusPending = useRef(false);
-  const controller = useMemo(() => new VrController(world, { xr, focusDesktop: () => { focusPending.current = true; enterRef.current?.focus(); } }), [world, xr]);
+  const active = useRef<VrController | null>(null);
+  const controller = useMemo(() => {
+    const value = new VrController(world, { xr, focusDesktop: () => {
+      if (active.current !== value) return;
+      focusPending.current = true;
+      setState("desktop");
+      const last = value.events.at(-1);
+      if (last?.type === "exited") setMessage(`Back in the desktop review of take ${last.takeId}`);
+      enterRef.current?.focus();
+    } });
+    return value;
+  }, [world, xr]);
   const [supported, setSupported] = useState<boolean | null>(null);
   const [posture, setPosture] = useState<Posture>("seated");
   const [state, setState] = useState(controller.state);
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
+    active.current = controller;
+    setSupported(null); setState("desktop"); setMessage(null);
     let live = true;
     void controller.supported().then((ok) => { if (live) setSupported(ok); });
-    return () => { live = false; void controller.exit(); };
+    return () => { live = false; active.current = null; void controller.exit(); };
   }, [controller]);
 
   useEffect(() => {
@@ -37,12 +50,20 @@ export function VrEntry({ world, origin = {}, xr = browserXr() }: { world: XrWor
     else if (last?.type === "entered") setMessage(last.floor === "estimated" ? "In VR. The floor height is estimated, so distances are not measurements." : "In VR");
   };
   const enter = async () => {
-    if (!supported || state !== "desktop") return;
+    if (!supported || controller.state !== "desktop") return;
     setMessage("Starting VR…");
-    await controller.enter(posture, origin);
+    const starting = controller.enter(posture, origin);
+    setState(controller.state);
+    await starting;
+    if (active.current === controller) sync();
+  };
+  const exit = async () => {
+    const wasRequesting = controller.state === "requesting";
+    await controller.exit();
+    if (active.current !== controller) return;
+    if (wasRequesting) { focusPending.current = true; setMessage("VR entry cancelled."); }
     sync();
   };
-  const exit = async () => { await controller.exit(); sync(); };
   const unavailable = supported === false ? "VR isn't available in this browser or on this device; the desktop review stays open." : null;
 
   return (
@@ -65,8 +86,8 @@ export function VrEntry({ world, origin = {}, xr = browserXr() }: { world: XrWor
         </>
       ) : (
         <div className="flex gap-2">
-          <button type="button" className="h-11 rounded border px-3" onClick={() => void exit()}>Exit VR</button>
-          <button type="button" className="h-11 rounded border px-3" onClick={() => { controller.resetOrigin(); sync(); }}>Reset view</button>
+          <button type="button" className="h-11 rounded border px-3" onClick={() => void exit()}>{state === "requesting" ? "Cancel VR entry" : "Exit VR"}</button>
+          {state !== "requesting" && <button type="button" className="h-11 rounded border px-3" onClick={() => { controller.resetOrigin(); sync(); }}>Reset view</button>}
         </div>
       )}
       {message && <p role="status" data-testid="vr-message">{message}</p>}
