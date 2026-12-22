@@ -129,10 +129,10 @@ export function AvInspector({ scene, selected, onSelect, onEdit, disabled, refus
     <div className="space-y-3 pt-2">
       <details open={compareOpen} onToggle={event => setCompareOpen(event.currentTarget.open)}>
         <summary className="cursor-pointer py-2">Compare projection setups</summary>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        {compareOpen && <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <ThrowSummary label="Primary setup" scene={scene} setup={primary} units={units} active={!comparisonActive} onEdit={() => setEditComparison(false)} />
           <ThrowSummary label="Comparison setup" scene={scene} setup={comparison} units={units} active={comparisonActive} onEdit={() => setEditComparison(true)} />
-        </div>
+        </div>}
       </details>
       {compareOpen && <h3 className="font-medium">{comparisonActive ? 'Editing comparison setup' : 'Editing primary setup'}</h3>}
       {journey?.zoneId && <section aria-label="Journey AV context" className="border-b pb-2 space-y-2">
