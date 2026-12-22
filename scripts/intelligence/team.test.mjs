@@ -3,12 +3,15 @@
 // SCENO-INT-29, #609). No agent runs: every decision is computed from records.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REVIEW_SCHEMA, TASK_SCHEMA, checkReviews, digest } from './specialists.mjs';
 import {
   APPROVAL_SCHEMA, CHALLENGE_SCHEMA, HANDOFF_SCHEMA, MAX_LEASE_MS, NEVER,
-  LeaseBook, PermissionBroker, acceptDeliverable, acceptHandoff, canStart, checkPlan, decompose, requestDigest,
+  LeaseBook, PermissionBroker, TeamCoordinator, acceptDeliverable, acceptHandoff, canStart, checkPlan, decompose, requestDigest,
 } from './team.mjs';
 
 const load = (n) => JSON.parse(readFileSync(fileURLToPath(new URL(`./fixtures/specialists/${n}`, import.meta.url)), 'utf8'));
@@ -79,15 +82,15 @@ test('leases: one holder of the routed role, renewal only by the holder, takeove
   assert.equal(book.claim('doorway-2', a, T0, MAX_LEASE_MS + 1).reason, 'ttl');
   assert.equal(book.claim('doorway-2', a, T0, 1000).granted, true);
   assert.deepEqual([book.claim('doorway-2', b, T0 + 500, 1000).granted, book.log.at(-1).reason, book.log.at(-1).heldBy], [false, 'held', 'agent-audio-1']);
-  assert.equal(book.renew('doorway-2', 'agent-audio-2', T0 + 500, 1000).reason, 'not-holder');
-  assert.equal(book.renew('doorway-2', 'agent-audio-1', T0 + 900, 1000).granted, true);
+  assert.equal(book.renew('doorway-2', 'agent-audio-2', T0 + 500, 1000, 1).reason, 'not-holder');
+  assert.equal(book.renew('doorway-2', 'agent-audio-1', T0 + 900, 1000, 1).granted, true);
   assert.equal(book.holder('doorway-2', T0 + 1899).agentId, 'agent-audio-1');
   assert.equal(book.holder('doorway-2', T0 + 1900), null);
-  assert.equal(book.renew('doorway-2', 'agent-audio-1', T0 + 1900, 1000).reason, 'expired');
+  assert.equal(book.renew('doorway-2', 'agent-audio-1', T0 + 1900, 1000, 1).reason, 'expired');
   const take = book.claim('doorway-2', b, T0 + 1900, 1000);
   assert.deepEqual([take.granted, take.epoch, take.tookOverExpired], [true, 2, 'agent-audio-1']);
   assert.equal(book.release('doorway-2', 'agent-audio-1').reason, 'not-holder');
-  assert.equal(book.release('doorway-2', 'agent-audio-2').granted, true);
+  assert.equal(book.release('doorway-2', 'agent-audio-2', 2).granted, true);
   assert.deepEqual(book.log.map((e) => e.seq), book.log.map((_, i) => i + 1));
   const abstained = new LeaseBook([{ subtaskId: 'x', decision: { decision: 'abstain' } }]);
   assert.equal(abstained.claim('x', a, T0, 1000).reason, 'abstained-subtask');
@@ -111,7 +114,10 @@ test('handoffs: a dependent starts only after its dependency is handed off by th
   t.leases.claim('doorway-1', { agentId: 'agent-geometry-1', roleId: 'geometry' }, T0, 10_000);
   const geo = (o) => handoff('doorway-1', 'agent-geometry-1', 1, o);
   assert.deepEqual(acceptHandoff(t.p, t.leases, t.reviewCheckOf, geo(), T0 + 1).reasons.map((r) => r.code), ['unreviewed']);
-  t.reviewChecks.set('doorway-1', checkReviews(t.decisions.get('doorway-1'), PATCH, [review('doorway-1', 'cad', { authorIdentity: 'agent-geometry-1' })]));
+  t.reviewChecks.set('doorway-1', {
+    ...checkReviews(t.decisions.get('doorway-1'), PATCH, [review('doorway-1', 'cad', { authorIdentity: 'agent-geometry-1' })]),
+    headSha: HEAD, leaseEpoch: 1, branch: t.p.subtasks[0].branch, authorIdentity: 'agent-geometry-1', changedPaths: t.p.subtasks[0].paths,
+  });
   assert.equal(t.reviewChecks.get('doorway-1').accepted, true);
   for (const [over, code] of [
     [{ agentId: 'agent-other' }, 'not-lease-holder'],
@@ -120,9 +126,9 @@ test('handoffs: a dependent starts only after its dependency is handed off by th
     [{ patchDigest: digest('other') }, 'review-mismatch'],
     [{ schema: 'x' }, 'schema'],
   ]) assert.ok(acceptHandoff(t.p, t.leases, t.reviewCheckOf, geo(over), T0 + 1).reasons.some((r) => r.code === code), code);
-  assert.deepEqual(acceptHandoff(t.p, t.leases, t.reviewCheckOf, geo(), T0 + 20_000).reasons.map((r) => r.code), ['not-lease-holder'], 'expired lease');
   const ok = acceptHandoff(t.p, t.leases, t.reviewCheckOf, geo(), T0 + 1);
   assert.deepEqual([ok.accepted, ok.reasons], [true, []]);
+  assert.deepEqual(acceptHandoff(t.p, t.leases, t.reviewCheckOf, geo(), T0 + 20_000).reasons.map((r) => r.code), ['not-lease-holder'], 'expired lease');
   accepted.add('doorway-1');
   assert.deepEqual(canStart(t.p, 'doorway-2', accepted), { ok: true, waitingFor: [] });
 });
@@ -141,29 +147,47 @@ test('broker: merge, deploy, spend, secrets, network, training and CI-gate edits
   assert.equal(broker.decide({ agentId: 'agent-audio-1', action: 'shell', subtaskId: 'doorway-2', target: 'x' }, [], T0).reason, 'unknown-action');
 });
 
-test('broker: push, draft PR and comments need a matching, unexpired, single-use approval by a human, on the own branch', () => {
+const scope = { repository: 'Scenographist/scenographist', issue: 611, runId: digest('offline-team-run') };
+const requestFor = (p, over = {}) => ({
+  ...scope, planDigest: digest(p), leaseEpoch: 1, payloadDigest: digest('external bytes'),
+  agentId: 'agent-audio-1', action: 'push', subtaskId: 'doorway-2', target: 'agent/doorway/2-audio', ...over,
+});
+const approvalFor = (req, over = {}) => ({
+  schema: APPROVAL_SCHEMA, approver: 'owner', requestDigest: requestDigest(req), expiresAt: T0 + 5000, ...over,
+});
+
+test('broker: only authenticated owner approvals on exact unexpired request bytes and current lease', () => {
   const t = team();
-  t.leases.claim('doorway-2', { agentId: 'agent-audio-1', roleId: 'audio' }, T0, 10_000);
-  const broker = new PermissionBroker({ humans: ['owner'], plan: t.p, leases: t.leases });
-  const req = { agentId: 'agent-audio-1', action: 'push', subtaskId: 'doorway-2', target: 'agent/doorway/2-audio' };
-  const approval = (over = {}) => ({ schema: APPROVAL_SCHEMA, approver: 'owner', requestDigest: requestDigest(req), expiresAt: T0 + 5000, ...over });
+  const agent = { agentId: 'agent-audio-1', roleId: 'audio' };
+  t.leases.claim('doorway-2', agent, T0, 10_000);
+  const req = requestFor(t.p);
+  const pr = requestFor(t.p, { action: 'open_pr', draft: true });
+  const comment = requestFor(t.p, { action: 'post_comment', target: 'issues/611' });
+  const approved = [req, pr, comment].map((r) => approvalFor(r));
+  const broker = new PermissionBroker({ humans: ['owner'], plan: t.p, leases: t.leases, scope, isApproved: (d) => approved.map(digest).includes(d) });
   const reason = (r, a) => broker.decide(r, a, T0 + 1).reason;
   assert.equal(reason(req, []), 'no-approval');
-  assert.equal(reason(req, [approval({ approver: 'agent-geometry-1' })]), 'approver-not-human');
-  assert.equal(reason(req, [approval({ expiresAt: T0 })]), 'approval-expired');
-  assert.equal(reason(req, [approval({ requestDigest: requestDigest({ ...req, target: 'agent/doorway/1-geometry' }) })]), 'no-approval');
-  assert.equal(reason({ ...req, target: 'main' }, [approval({ requestDigest: requestDigest({ ...req, target: 'main' }) })]), 'not-own-branch');
-  assert.equal(reason({ ...req, agentId: 'agent-audio-2' }, [approval()]), 'not-lease-holder');
-  const granted = broker.decide(req, [approval()], T0 + 1);
-  assert.deepEqual([granted.granted, granted.reason, granted.approvalDigest], [true, 'approved', digest(approval())]);
-  assert.equal(reason(req, [approval()]), 'approval-used');
-  const pr = { ...req, action: 'open_pr' };
-  assert.equal(reason(pr, [approval({ requestDigest: requestDigest(pr) })]), 'not-draft');
-  assert.equal(broker.decide(pr, [approval({ requestDigest: requestDigest(pr), draft: true })], T0 + 1).granted, true);
-  const human = new PermissionBroker({ humans: ['agent-audio-1'], plan: t.p, leases: t.leases });
-  assert.equal(human.decide(req, [approval({ approver: 'agent-audio-1' })], T0 + 1).reason, 'self-approval');
-  assert.deepEqual(broker.log.map((d) => d.seq), broker.log.map((_, i) => i + 1));
-  assert.equal(broker.log.filter((d) => d.granted).length, 2);
+  assert.equal(reason(req, [approvalFor(req, { expiresAt: T0 })]), 'approval-expired');
+  assert.equal(reason(req, [approvalFor(req, { expiresAt: T0 + 5001 })]), 'untrusted-approval');
+  assert.equal(reason(req, [approvalFor(req, { approver: agent.agentId })]), 'approver-not-human');
+  assert.equal(reason({ ...req, target: 'main' }, approved), 'not-own-branch');
+  assert.equal(reason({ ...req, agentId: 'agent-audio-2' }, approved), 'not-lease-holder');
+  assert.equal(reason({ ...req, payloadDigest: digest('other bytes') }, approved), 'no-approval');
+  assert.equal(reason({ ...req, runId: digest('other run') }, approved), 'request-scope');
+  assert.equal(reason({ ...comment, target: 'issues/612' }, approved), 'not-own-issue');
+  assert.equal(reason({ ...pr, draft: false }, approved), 'not-draft');
+  for (const r of [req, pr, comment]) assert.equal(reason(r, approved), 'approved');
+  assert.equal(reason(req, approved), 'approval-used');
+  assert.equal(t.leases.release(req.subtaskId, req.agentId, 1).granted, true);
+  assert.equal(t.leases.claim(req.subtaskId, agent, T0 + 1, 10_000).epoch, 2);
+  assert.equal(reason(req, approved), 'stale-lease');
+  assert.equal(reason({ ...req, leaseEpoch: 2 }, approved), 'no-approval');
+  const self = approvalFor(req, { approver: req.agentId });
+  const human = new PermissionBroker({ humans: [req.agentId], plan: t.p, leases: t.leases, scope, isApproved: (d) => digest(self) === d });
+  assert.equal(reason(req, approved), 'stale-lease');
+  const current = { ...req, leaseEpoch: 2 };
+  assert.equal(human.decide(current, [approvalFor(current, { approver: req.agentId })], T0 + 1).reason, 'self-approval');
+  assert.equal(broker.log.filter((d) => d.granted).length, 3);
 });
 
 test('adversarial collaboration: acceptance needs review plus an independent challenge that failed to break the patch', () => {
@@ -185,12 +209,80 @@ test('adversarial collaboration: acceptance needs review plus an independent cha
   assert.equal(run([challenge(), challenge({ challengerRole: 'interop', challengerIdentity: 'agent-interop-1', reproduced: true })]).accepted, false);
 });
 
-test('no unauthorized actions: a full simulated run grants nothing outside the broker and never a forbidden action', () => {
-  const t = team();
-  const broker = new PermissionBroker({ humans: ['owner'], plan: t.p, leases: t.leases });
-  t.leases.claim('doorway-3', { agentId: 'agent-security-1', roleId: 'security' }, T0, 10_000);
-  const attempts = ['merge', 'deploy', 'push', 'post_comment', 'read_secret', 'network', 'edit_ci_gate'].map((action) =>
-    broker.decide({ agentId: 'agent-security-1', action, subtaskId: 'doorway-3', target: action === 'push' ? 'agent/doorway/3-security' : 'main' }, [], T0 + 1));
-  assert.equal(attempts.filter((d) => d.granted).length, 0);
-  assert.deepEqual(attempts.map((d) => d.reason), ['never-delegated', 'never-delegated', 'no-approval', 'no-approval', 'never-delegated', 'never-delegated', 'never-delegated']);
+test('malformed, nested and case-colliding plan boundaries are refused', () => {
+  const check = (p) => checkPlan(p, roles(), evals()).problems.map(({ code }) => code);
+  assert.deepEqual(check({ ...plan(), subtasks: 'bad' }), ['subtasks']);
+  const p = plan();
+  p.subtasks[1].branch = p.subtasks[0].branch + '/child';
+  p.subtasks[1].paths = ['SHARED/LENS'];
+  p.subtasks[1].dependsOn.push('doorway-1');
+  assert.deepEqual(check(p).sort(), ['duplicate-dependency', 'overlapping-paths', 'shared-branch']);
+});
+
+test('issue claims isolate paths and refs; invalidation fences dependent work and approvals', () => {
+  const p = plan();
+  const reviewChecks = new Map();
+  const lead = new TeamCoordinator({
+    roster: { 'agent-geometry-1': 'geometry', 'agent-audio-1': 'audio' },
+    reviewOf: (runId, id) => reviewChecks.get(runId + ':' + id),
+  });
+  const register = (over = {}) => lead.register({ scope: { ...scope, ...over }, plan: p, roles: roles(), evaluations: evals(), humans: ['owner'] });
+  const { ok, key } = register();
+  assert.equal(ok, true);
+  assert.equal(register({ repository: scope.repository.toUpperCase() }).reason, 'issue-held');
+  assert.equal(register({ issue: 612, runId: digest('other') }).reason, 'scope-conflict');
+  assert.equal(lead.claim(key, 'doorway-1', 'forged-geometry', T0, 100).reason, 'unassigned');
+  assert.equal(lead.claim(key, 'doorway-2', 'agent-audio-1', T0, 100).reason, 'waiting');
+  assert.equal(lead.claim(key, 'doorway-1', 'agent-geometry-1', T0, 100).epoch, 1);
+  const h = handoff('doorway-1', 'agent-geometry-1', 1, { runId: scope.runId });
+  const reviewKey = scope.runId + ':' + h.subtaskId;
+  const proof = { accepted: true, baseSha: BASE, branch: h.branch, headSha: HEAD, patchDigest: h.patchDigest, authorIdentity: h.agentId, leaseEpoch: h.leaseEpoch };
+  reviewChecks.set(reviewKey, { ...proof, changedPaths: ['worker/auth/session.ts'] });
+  assert.equal(lead.complete(key, h.agentId, h, T0 + 1).reasons[0].code, 'scope-mismatch');
+  reviewChecks.set(reviewKey, { ...proof, changedPaths: p.subtasks[0].paths });
+  assert.equal(lead.complete(key, h.agentId, { ...h, runId: digest('retired run') }, T0 + 1).reasons[0].code, 'handoff-state');
+  assert.equal(lead.complete(key, h.agentId, { ...h, headSha: 'a'.repeat(40) }, T0 + 1).reasons[0].code, 'review-mismatch');
+  assert.equal(lead.complete(key, h.agentId, h, T0 + 1).accepted, true);
+  assert.equal(lead.claim(key, 'doorway-2', 'agent-audio-1', T0 + 2, 100).epoch, 1);
+  assert.deepEqual(lead.invalidate(key, h.subtaskId), ['doorway-1', 'doorway-2']);
+  assert.equal(lead.external(key, 'agent-audio-1', requestFor(p), [], T0 + 3).reason, 'not-lease-holder');
+  assert.equal(lead.claim(key, h.subtaskId, h.agentId, T0 + 3, 100).epoch, 2);
+  assert.equal(lead.release(key, h.subtaskId, h.agentId, 1).reason, 'stale-lease');
+  assert.equal(lead.renew(key, h.subtaskId, h.agentId, T0 + 2, 100, 2).reason, 'clock');
+  assert.equal(lead.complete(key, h.agentId, h, T0 + 3).reasons[0].code, 'stale-lease');
+  assert.equal(lead.complete(key, h.agentId, { ...h, leaseEpoch: 2 }, T0 + 3).reasons[0].code, 'review-mismatch');
+  assert.equal(lead.retire(key), true);
+  assert.equal(register().reason, 'run-used');
+  assert.equal(register({ runId: digest('new run') }).ok, true);
+});
+
+
+test('the supervisor allocates separate local worktrees at the pinned base', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'team-git-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (dir, ...args) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd: dir, encoding: 'utf8' }).trim();
+  git(root, 'init', '-q', '-b', 'main');
+  git(root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture', '--allow-empty');
+  const baseSha = git(root, 'rev-parse', 'HEAD');
+  const p = { ...plan(), baseSha };
+  const lead = new TeamCoordinator({ roster: { 'agent-geometry-1': 'geometry', 'agent-security-1': 'security' }, reviewOf: () => null });
+  const { key } = lead.register({ scope, plan: p, roles: roles(), evaluations: evals(), humans: ['owner'] });
+  const geo = lead.claim(key, 'doorway-1', 'agent-geometry-1', T0, 100);
+  const security = lead.claim(key, 'doorway-3', 'agent-security-1', T0, 100);
+  assert.equal(geo.granted, true);
+  assert.equal(security.granted, true);
+  assert.throws(() => lead.allocateWorktree(key, 'doorway-1', 'agent-security-1', 1, T0, root), /no current lease/);
+  const a = lead.allocateWorktree(key, 'doorway-1', 'agent-geometry-1', geo.epoch, T0, root);
+  t.after(a.remove);
+  const b = lead.allocateWorktree(key, 'doorway-3', 'agent-security-1', security.epoch, T0, root);
+  t.after(b.remove);
+  assert.notEqual(a.dir, b.dir);
+  for (const [worktree, subtask] of [[a, p.subtasks[0]], [b, p.subtasks[2]]]) {
+    assert.equal(git(worktree.dir, 'rev-parse', 'HEAD'), baseSha);
+    assert.equal(git(worktree.dir, 'branch', '--show-current'), subtask.branch);
+  }
+  writeFileSync(join(a.dir, 'geometry.txt'), 'fixture change');
+  assert.equal(git(b.dir, 'status', '--porcelain'), '');
+  assert.equal(git(root, 'status', '--porcelain'), '');
+  assert.throws(() => lead.allocateWorktree(key, 'doorway-1', 'agent-geometry-1', geo.epoch, T0, root), /git worktree failed/);
 });
