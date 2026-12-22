@@ -352,19 +352,24 @@ export function MoreMenu() {
           ref={trigger}
           type="button"
           variant="outline"
-          aria-label="More: apps, draw, voice, jobs, account"
           aria-controls={open ? "more-panel" : undefined}
           data-testid="button-more"
           className="h-11 w-11 md:h-8 md:w-8 shrink-0 p-0"
         >
           <MoreHorizontal className="h-4 w-4" aria-hidden />
+          {/* The name lists what the panel holds at this width. */}
+          <span className="sr-only">
+            More: <span className="md:hidden">new scene, </span>apps, draw, voice, jobs, account
+          </span>
         </Button>
       </PopoverTrigger>
       <PopoverContent
         align="end"
         aria-label="More"
         id="more-panel"
-        className="w-[min(20rem,calc(100vw-2rem))] p-1.5"
+        // Short phones: the panel stops at the screen edge and scrolls.
+        collisionPadding={8}
+        className="max-h-[var(--radix-popover-content-available-height)] w-[min(20rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain p-1.5"
         data-testid="more-menu"
         // Radix skips links when it picks the first focus, which would land on
         // Sign out. Start on the first row shown at this width instead.

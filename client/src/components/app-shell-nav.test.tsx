@@ -133,7 +133,9 @@ describe("More", () => {
   it("holds Apps, Draw, Voice, Jobs and the account in one disclosure, also reachable from Commands", async () => {
     serve(user);
     open("/dashboard");
-    const more = await screen.findByRole("button", { name: "More: apps, draw, voice, jobs, account" });
+    const more = await screen.findByRole("button", { name: /^More: new scene,\s*apps, draw, voice, jobs, account$/ });
+    // Phones only, like the row it names: from md up the name starts at apps.
+    expect(within(more).getByText("new scene,").className).toBe("md:hidden");
     fireEvent.click(more);
     const nav = await screen.findByRole("navigation", { name: "More" });
     expect(within(nav).getAllByRole("link").map((a) => [a.querySelector("span")?.textContent, a.getAttribute("href")])).toEqual([

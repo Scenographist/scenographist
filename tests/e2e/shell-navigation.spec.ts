@@ -13,18 +13,20 @@ async function scene(page: Page) {
 }
 const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 const chooser = (page: Page) => page.getByRole('button', { name: /Switch workspace$/ });
-const more = (page: Page) => page.getByRole('button', { name: 'More: apps, draw, voice, jobs, account' });
+// On phones More also holds New scene, and its name says so.
+const more = (page: Page) =>
+  page.getByRole('button', { name: `More: ${page.viewportSize()!.width < 768 ? 'new scene, ' : ''}apps, draw, voice, jobs, account`, exact: true });
 // Popovers fade and zoom in for 150 ms. Scan or measure only once that has
 // finished: mid-fade the text is part-transparent, so axe blends it into the
 // background and reports contrast the settled panel does not have.
 const settled = (page: Page) =>
   page.locator('[data-radix-popper-content-wrapper]').evaluateAll((els) => Promise.all(els.flatMap((el) => el.getAnimations({ subtree: true }).map((a) => a.finished))));
-// Review's share sheet listens for Esc once it has taken focus; on a slow
-// runner the sheet can be visible a moment before, and an earlier Esc is lost.
-async function closeReviewSheet(page: Page) {
-  const dialog = page.getByRole('dialog');
+// A sheet takes focus a moment before it listens for Esc, and an Esc sent in
+// between is lost. Close it once it holds focus and has finished opening.
+async function closeSheet(page: Page, dialog = page.getByRole('dialog')) {
   await expect(dialog).toBeVisible();
   await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 }
@@ -79,7 +81,7 @@ test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at
   await page.keyboard.press('r');
   await expect(page).toHaveURL(new RegExp(`/studio/${s.id}\\?review=1$`));
   // Review opens its share sheet over the same scene; closing it leaves the workspace.
-  await closeReviewSheet(page);
+  await closeSheet(page);
   await expect(chooser(page)).toHaveText('Review and installation');
 
   // More: one disclosure; every moved route is reachable from it.
@@ -103,6 +105,8 @@ test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at
   // By keyboard, More starts on its first row, not on Sign out.
   await page.keyboard.press('Enter');
   await expect(menu.getByRole('link', { name: /^Apps/ })).toBeFocused();
+  // The row has focus a moment before the panel listens for Esc.
+  await settled(page);
   await page.keyboard.press('Escape');
   await expect(more(page)).toBeFocused();
   await more(page).click();
@@ -119,6 +123,8 @@ test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at
   await page.getByPlaceholder('Find a command').fill('Open Voice');
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/\/voice$/);
+  // Until the palette has gone its input still has focus and takes Ctrl+K.
+  await expect(page.getByRole('dialog', { name: 'Commands' })).toHaveCount(0);
   await page.keyboard.press('ControlOrMeta+k');
   await page.getByPlaceholder('Find a command').fill('Workspace: Connect');
   await expect(page.getByRole('option', { name: /Workspace: Connect/ })).toContainText('g then c');
@@ -164,7 +170,7 @@ test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at
 
   // S, the Studio row's key, keeps the scene like the row does.
   await page.goto(`/studio/${s.id}?review=1`);
-  await closeReviewSheet(page);
+  await closeSheet(page);
   await page.keyboard.press('s');
   await expect(page).toHaveURL(new RegExp(`/studio/${s.id}$`));
 });
@@ -203,7 +209,7 @@ for (const [width, height] of [[390, 844], [320, 844]] as const) {
     await expect(list.getByTestId('workspace-operations-locked')).toBeVisible();
     await list.getByRole('link', { name: /Review and installation/ }).click();
     await expect(page).toHaveURL(new RegExp(`/studio/${s.id}\\?review=1$`));
-    await closeReviewSheet(page);
+    await closeSheet(page);
 
     // Back returns to Scenes; there the chooser names its job and Back is gone.
     await back.click();
@@ -246,9 +252,7 @@ for (const [width, height] of [[390, 844], [320, 844]] as const) {
     await expect(sheet.getByTestId('creation-panel')).toBeVisible();
     await expect(menu).toHaveCount(0);
     await expect(page).toHaveURL(/\/dashboard$/);
-    await expect.poll(() => sheet.evaluate((el) => el.contains(document.activeElement))).toBe(true);
-    await page.keyboard.press('Escape');
-    await expect(sheet).toHaveCount(0);
+    await closeSheet(page, sheet);
     await expect(more(page)).toBeFocused();
 
     // Keyboard: More opens on its first row; Enter opens the sheet; Esc returns to More.
@@ -259,9 +263,7 @@ for (const [width, height] of [[390, 844], [320, 844]] as const) {
     await page.keyboard.press('Enter');
     await expect(sheet.getByTestId('creation-panel')).toBeVisible();
     await expect(menu).toHaveCount(0);
-    await expect.poll(() => sheet.evaluate((el) => el.contains(document.activeElement))).toBe(true);
-    await page.keyboard.press('Escape');
-    await expect(sheet).toHaveCount(0);
+    await closeSheet(page, sheet);
     await expect(more(page)).toBeFocused();
 
     // Every other page offers the same row. Settings is a modal dialog over
@@ -277,6 +279,31 @@ for (const [width, height] of [[390, 844], [320, 844]] as const) {
   });
 }
 
+// Short phones: the panel stops at the screen edge and scrolls, so its last
+// row, Sign out, can still be reached.
+for (const [width, height] of [[375, 553], [320, 568], [667, 375]] as const) {
+  test(`phone: More fits the screen and scrolls to Sign out at ${width}x${height}`, async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await fixtureOwner(context, `shell-short-${width}`);
+    await page.goto('/queue');
+    await more(page).tap();
+    await settled(page);
+    const panel = (await page.getByTestId('more-menu').boundingBox())!;
+    expect(panel.y).toBeGreaterThanOrEqual(0);
+    expect(panel.y + panel.height).toBeLessThanOrEqual(height);
+    expect(await noOverflow(page)).toBe(true);
+    const signOut = page.getByRole('region', { name: 'Account' }).getByRole('button', { name: 'Sign out' });
+    await signOut.scrollIntoViewIfNeeded();
+    await expect(signOut).toBeInViewport({ ratio: 1 });
+    const loggedOut = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/logout');
+    await signOut.tap();
+    expect((await loggedOut).ok()).toBe(true);
+    await expect(page).toHaveURL((url) => url.pathname === '/');
+    await context.close();
+  });
+}
+
 // One control, one tab stop, named at every width: only the icon shows below
 // 1024.
 for (const width of [390, 768, 1024, 1440]) {
@@ -287,7 +314,7 @@ for (const width of [390, 768, 1024, 1440]) {
     const banner = page.getByRole('banner');
     const link = banner.getByRole('link', { name: 'New scene', exact: true });
     await expect(link).toBeVisible();
-    await expect(banner.getByRole('button', { name: 'New scene' })).toHaveCount(0);
+    await expect(banner.getByRole('button', { name: /^New scene/ })).toHaveCount(0);
     if (width < 768) expect(Math.min((await link.boundingBox())!.width, (await link.boundingBox())!.height)).toBeGreaterThanOrEqual(44);
     await link.focus();
     await page.keyboard.press('Tab');
@@ -297,9 +324,7 @@ for (const width of [390, 768, 1024, 1440]) {
     await page.keyboard.press('Enter');
     const sheet = page.getByRole('dialog', { name: 'New scene' });
     await expect(sheet).toBeVisible();
-    await expect.poll(() => sheet.evaluate((el) => el.contains(document.activeElement))).toBe(true);
-    await page.keyboard.press('Escape');
-    await expect(sheet).toHaveCount(0);
+    await closeSheet(page, sheet);
     await expect(link).toBeFocused();
   });
 }
