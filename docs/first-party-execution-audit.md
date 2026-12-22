@@ -36,3 +36,19 @@ The npm lockfile also includes development and Express dependencies. Its package
 | #443 | D2a, D2b and D3 remain owner gates for account, rental and raw-service eligibility. | Use the unfilled criteria and execution-location templates for an owner review. |
 
 Source of record for these decision IDs is [#439](https://github.com/Scenographist/scenographist/issues/439) and the program tracker is [#150](https://github.com/Scenographist/scenographist/issues/150).
+
+## Uncertain generation outcomes
+
+A lost submission response, interrupted submission watchdog, or interrupted
+poll that may have started another paid stage leaves the job in `failed` with
+the `provider-outcome-unknown` reason. Job reads expose
+`reconciliationRequired` for these records and for historical rows with the
+known interruption messages. The original job, recorded credit estimate, task
+reference and existing output keys remain available to the owner.
+
+Queue redelivery skips these jobs. Individual Retry, scene-wide Retry and
+regeneration from the uncertain request cannot create a continuation. The
+render queue leaves the existing record and outputs visible. A late submission
+response can attach the task ID to the original failed record for reconciliation.
+It cannot restart the poller or cancel the accepted task automatically. This
+control applies to ambiguous outcomes independently of the provider cutover.

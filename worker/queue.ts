@@ -15,6 +15,7 @@ import { hostAccess } from "./lib/hostUrls";
 import type { ProviderId } from "./services/providers";
 import { quoteJob } from "./services/jobs";
 import { SubmissionBusy, SubmissionUnknown } from "./lib/providerHttp";
+import { PROVIDER_OUTCOME_UNKNOWN } from "./lib/job-reconciliation";
 import { assertJobSource } from "./services/jobSource";
 import { ApiError } from "./lib/errors";
 import { handleExportMessage, type ExportMessage } from "./services/export/handler";
@@ -418,9 +419,10 @@ export async function startJob(
           ? error
           : new SubmissionUnknown();
       await env.DB.prepare(
-        "UPDATE generation_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'running' AND provider_job_id IS NULL",
+        "UPDATE generation_jobs SET status = 'failed', status_reason = ?, error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'running' AND provider_job_id IS NULL",
       )
         .bind(
+          PROVIDER_OUTCOME_UNKNOWN,
           failure.message,
           new Date().toISOString(),
           new Date().toISOString(),
@@ -448,17 +450,17 @@ export async function startJob(
     .run();
 
   if (!started.meta.changes) {
-    // Cancel may have arrived while /run was in flight. The provider accepted
-    // the task, so record it on the cancelled row (its quote is kept) for
-    // reconciliation, then ask the provider to stop it, best effort.
-    await env.DB.prepare(
-      "UPDATE generation_jobs SET provider = ?, provider_job_id = ?, started_at = ?, updated_at = ? WHERE id = ? AND status = 'cancelled' AND provider_job_id IS NULL",
+    // Keep a late task ID for reconciliation. Only an explicit cancellation
+    // can trigger provider cancellation after the job has stopped.
+    const stopped = await env.DB.prepare(
+      `UPDATE generation_jobs SET provider_job_id = ?, started_at = COALESCE(started_at, ?), updated_at = ?
+       WHERE id = ? AND user_id = ? AND provider = ? AND provider_job_id IS NULL
+       AND (status = 'cancelled' OR (status = 'failed' AND status_reason = ?)) RETURNING status`,
     )
-      .bind(provider, task.taskId, time, time, job.jobId)
-      .run();
-    await adapter
-      .cancel?.(key, task, adapterConfig(env, adapter))
-      .catch(() => undefined);
+      .bind(task.taskId, time, time, job.jobId, job.userId, provider, PROVIDER_OUTCOME_UNKNOWN)
+      .first<{ status: string }>();
+    if (stopped?.status === "cancelled")
+      await adapter.cancel?.(key, task, adapterConfig(env, adapter)).catch(() => undefined);
     return "skipped";
   }
 
