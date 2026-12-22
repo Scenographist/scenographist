@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import type { Scene } from "@shared/scene";
 import { reviewStops } from "@shared/review-stops";
 import { experienceOf } from "@shared/lens/experience/saved";
+import { cueForVisit, type JourneyCue } from "@shared/lens/experience/journey-views";
 import { Playback } from "@shared/playback/engine";
 import { readScore, type Score, type Trigger } from "@shared/playback/score";
 import { insideZone, resolveTargets, snapshotTargets } from "@shared/playback/targets";
@@ -22,9 +23,10 @@ export interface ReviewBoundary { pin(pin: PlaybackPin): Promise<void> }
 
 const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 
-export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreChange, review, openAt, clock = browserClock, initialStopId, onStopChange }: {
+export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreChange, review, openAt, visitCue, clock = browserClock, initialStopId, onStopChange }: {
   scene: Scene; score: Score; takeId?: string | null; onScoreChange?: (score: Score, label: string) => void;
   review?: ReviewBoundary; openAt?: PlaybackPin; clock?: Clock;
+  visitCue?: JourneyCue;
   /** A stop chosen earlier, kept by the host across reopening; ignored if the scene no longer has it. */
   initialStopId?: string | null; onStopChange?: (stopId: string) => void;
 }) {
@@ -92,6 +94,25 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
     playback.current.apply({ kind: "seek", to: opened.tick }); setSelected(opened.cueId); setAdvanced(true); sync();
     setMessage({ text: opened.notice ?? `Opened take ${opened.takeId} at ${formatTimecode(opened.tick, score.frameRate)}`, kind: opened.notice ? "alert" : "status" });
   }, []);
+
+  useEffect(() => {
+    if (!visitCue) return;
+    const transport = playback.current;
+    const cue = cueForVisit(transport.score, visitCue);
+    transport.apply({ kind: 'pause' });
+    if (!cue || !stops.some(stop => stop.id === visitCue.stopId) || cueTick(cue) > transport.score.durationTicks) {
+      sync();
+      setMessage({ text: 'This visit’s cue is unavailable in Rehearsal.', kind: 'alert' });
+      return;
+    }
+    const at = cueTick(cue);
+    transport.apply({ kind: 'seek', to: at });
+    setStopId(visitCue.stopId);
+    setSelected(cue.id);
+    setAdvanced(true);
+    sync();
+    setMessage({ text: `Opened ${cue.label || cue.id} at ${formatTimecode(at, transport.score.frameRate)}`, kind: 'status' });
+  }, [visitCue]);
 
   const stop = stops.find((s) => s.id === stopId);
   const lightFor = () => {

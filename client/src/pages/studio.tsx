@@ -38,6 +38,7 @@ import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
 import { ExportDialog } from "@/components/export/ExportDialog";
 import { ViewpointEditor } from "@/components/review/viewpoint-editor";
 import { RehearsalDock } from "@/components/rehearsal/rehearsal-dock";
+import type { JourneyCue } from "@shared/lens/experience/journey-views";
 import type { CameraPose } from "@/components/studio/viewport";
 import { BuildSheet } from "@/components/build-sheet/BuildSheet";
 import {
@@ -153,12 +154,19 @@ export default function Studio() {
   const walkDone=useCallback(()=>setWalkRequested(null),[]);
   const dockContents = useRef<HTMLDivElement>(null);
   const [rehearsalRequested, setRehearsalRequested] = useState(false);
+  const [journeyCue, setJourneyCue] = useState<(JourneyCue & { sceneId: string }) | undefined>();
   const openRehearsal = useCallback(() => {
     setDock("Rehearsal");
     setDockOpen(true);
     setRehearsalRequested(true);
   }, [setDockOpen]);
+  const openJourneyCue = (cue: JourneyCue) => {
+    if (!id) return;
+    setJourneyCue({ ...cue, sceneId: id });
+    openRehearsal();
+  };
   useEffect(() => {
+    if (dock !== "Rehearsal" || !dockOpen) setJourneyCue(undefined);
     if (rehearsalRequested && dock === "Rehearsal" && dockOpen) {
       dockContents.current?.focus();
       setRehearsalRequested(false);
@@ -700,6 +708,7 @@ export default function Studio() {
           onNewScene={() => openNewScene({ projectId: scene.projectId })}
           goTo={goTo}
           onCamera={(p) => (pose.current = p)}
+          onJourneyCue={openJourneyCue}
         />
         </div>
       ) : (
@@ -1016,7 +1025,7 @@ export default function Studio() {
                 onDressMode={toDressMode}
               />
             ) : dock === "Rehearsal" ? (
-              <RehearsalDock scene={scene} />
+              <RehearsalDock scene={scene} visitCue={journeyCue?.sceneId === scene.id ? journeyCue : undefined} />
             ) : dock === "Outputs" ? (
               jobs.error ? (
                 <p role="alert">{jobs.error.message}</p>

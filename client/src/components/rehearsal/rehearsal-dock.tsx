@@ -7,6 +7,7 @@
  */
 import { useMemo, useRef, useState } from "react";
 import type { Scene, SceneBatch } from "@shared/scene";
+import type { JourneyCue } from "@shared/lens/experience/journey-views";
 import { emptyScore, PLAYBACK_SETTINGS_KEY, readScore, type Score } from "@shared/playback/score";
 import { resolveTargets, snapshotTargets } from "@shared/playback/targets";
 import { disableDangling, saveScore, type ScoreDraft, type ScoreIo } from "@shared/playback/persist";
@@ -36,11 +37,12 @@ function remembered(storage: Storage | null, sceneId: string) {
   try { return storage?.getItem(stopKey(sceneId)) ?? null; } catch { return null; }
 }
 
-export function RehearsalDock({ scene, take = null, io, storage = typeof sessionStorage === "undefined" ? null : sessionStorage, review, clock }: {
+export function RehearsalDock({ scene, take = null, io, storage = typeof sessionStorage === "undefined" ? null : sessionStorage, review, clock, visitCue }: {
   scene: Scene;
   /** A frozen take to rehearse read-only; omit for the live scene. */
   take?: { id: string; snapshot: Scene } | null;
   io?: ScoreIo; storage?: Storage | null; review?: ReviewBoundary; clock?: Clock;
+  visitCue?: JourneyCue;
 }) {
   const source = take?.snapshot ?? scene;
   const read = useMemo(() => readScore(source.settings[PLAYBACK_SETTINGS_KEY]), [source]);
@@ -79,7 +81,7 @@ export function RehearsalDock({ scene, take = null, io, storage = typeof session
   };
 
   return (
-    <section aria-label="Rehearsal" className="space-y-2 p-2" data-testid="rehearsal-dock">
+    <section aria-label="Rehearsal score" className="space-y-2 p-2" data-testid="rehearsal-dock">
       {read.status === "legacy" && <p className="text-xs text-muted-foreground">This {take ? "take" : "scene"} has no score yet. Nothing is stored until you save.</p>}
       {split.disabled.length > 0 && (
         <div role="note" aria-label="Cues that cannot play in this take">
@@ -88,7 +90,7 @@ export function RehearsalDock({ scene, take = null, io, storage = typeof session
         </div>
       )}
       <RehearsalPanel key={`${source.id}:${source.revision}:${take?.id ?? "live"}`} scene={source} score={split.playable} takeId={take?.id ?? null} review={review} clock={clock}
-        onScoreChange={onScoreChange} initialStopId={remembered(storage, scene.id)}
+        onScoreChange={onScoreChange} initialStopId={remembered(storage, scene.id)} visitCue={visitCue}
         onStopChange={(id) => { try { storage?.setItem(stopKey(scene.id), id); } catch { /* storage unavailable: choice lasts this view */ } }} />
       <div className="flex items-center gap-2">
         <button ref={saveRef} type="button" className="h-11 rounded border px-3" aria-disabled={blocked !== null || saving} aria-describedby={blocked ? "rehearsal-save-reason" : undefined} onClick={() => void save()}>
