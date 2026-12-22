@@ -695,6 +695,8 @@ export default function Studio() {
           onSelect={choose}
           onEdit={edit}
           disabled={query.pending}
+          unsaved={!!query.unsaved}
+          unsavedReason={query.unsavedReason}
           assetUrl={resolveAsset}
           onDress={() => changeMode("Dress")}
           estimate={<DressEstimateLine scene={scene} />}

@@ -43,6 +43,8 @@ export interface OutboxState {
   count: number;
   /** Why they are not being saved right now; null while saving normally. */
   held: HoldReason | null;
+  /** The server or connection sentence for the hold; empty when none was given. */
+  holdMessage: string | null;
   saving: boolean;
 }
 interface Item {
@@ -85,6 +87,7 @@ export class SceneOutbox {
   /** The last scene the server confirmed; set while items wait. */
   private confirmed: Scene | null = null;
   private held: HoldReason | null = null;
+  private holdMessage: string | null = null;
   /** Check account and revision before sending, as after any interruption. */
   private verify = false;
   private conflict: (EditConflict & { owner: string | null }) | null = null;
@@ -99,14 +102,14 @@ export class SceneOutbox {
   private listeners = new Set<() => void>();
   private reporters = new Set<Report>();
   private title = "";
-  private state: OutboxState = { history: null, refused: null, conflict: null, count: 0, held: null, saving: false };
+  private state: OutboxState = { history: null, refused: null, conflict: null, count: 0, held: null, holdMessage: null, saving: false };
 
   constructor(private client: QueryClient, readonly id: string, private changed: () => void) {}
 
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => void this.listeners.delete(listener); };
   snapshot = () => this.state;
   private emit() {
-    this.state = { history: this.history, refused: this.refused, conflict: this.conflict, count: this.items.length, held: this.held, saving: this.items.length > 0 && !this.held };
+    this.state = { history: this.history, refused: this.refused, conflict: this.conflict, count: this.items.length, held: this.held, holdMessage: this.holdMessage, saving: this.items.length > 0 && !this.held };
     for (const listener of Array.from(this.listeners)) listener();
     this.surface();
   }
@@ -297,7 +300,7 @@ export class SceneOutbox {
       const message = serverReason(error instanceof Error ? error.message : "Edit refused");
       if (reason) {
         if (!checking) this.report(message, true);
-        this.hold(reason);
+        this.hold(reason, message);
         // The server may have saved it before the reply was lost: look at once.
         return reason !== "signin" && !checking && (await this.reconcile(item)) === "settled";
       }
@@ -337,7 +340,7 @@ export class SceneOutbox {
       return "settled";
     } catch (error) {
       const reason = holdReason(error);
-      if (reason) { this.hold(reason); return "wait"; }
+      if (reason) { this.hold(reason, serverReason(error instanceof Error ? error.message : "")); return "wait"; }
       this.refuse(serverReason(error instanceof Error ? error.message : ""));
       return "settled";
     }
@@ -387,13 +390,15 @@ export class SceneOutbox {
   }
   private release(verify = false) {
     this.held = null;
+    this.holdMessage = null;
     this.verify = verify;
     this.attempts = 0;
     clearTimeout(this.timer);
     this.emit();
   }
-  private hold(reason: HoldReason): false {
+  private hold(reason: HoldReason, message = ""): false {
     this.held = reason;
+    if (message) this.holdMessage = message;
     this.verify = true;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.retry(), RETRY_MS[Math.min(this.attempts++, RETRY_MS.length - 1)]);

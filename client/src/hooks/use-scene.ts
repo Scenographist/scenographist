@@ -138,6 +138,8 @@ export function useScene(id: string | undefined) {
     pending: edits.saving || edits.held === "account",
     /** Why edits on screen are not saved yet; null when they are. */
     unsaved: edits.held,
+    /** The sentence that explains a held edit, when the server or connection gave one. */
+    unsavedReason: edits.holdMessage,
     entries,
     connection,
     // The last edit the server refused, shown over the viewport until the next
