@@ -2,11 +2,11 @@ import { env } from 'cloudflare:test';
 import { beforeEach, expect, it } from 'vitest';
 import { NATIVE_COMPOSITION_KEY, type NativeComposition } from '../../shared/native/composition';
 import { SOURCE_FRAME } from '../../shared/export/take-publication';
-import type { FrozenNativeManifest } from '../../shared/native/frozen-take';
+import { compileFrozenNativeTake, type FrozenNativeManifest } from '../../shared/native/frozen-take';
 import { glbJson } from '../../shared/glb-parts';
 import { PARTS_MATERIALS_KEY } from '../../shared/scene';
 import { json, registerUser, requestAs, resetDatabase } from './helpers';
-import { createScene, getScene } from './scene-fixtures';
+import { createScene, getScene, primitive } from './scene-fixtures';
 
 const world = (openingWidth = 2, revision = 0): NativeComposition => ({
   version: 1, units: 'm', id: 'entrance', revision,
@@ -24,6 +24,13 @@ const op = (value: NativeComposition) => ({ type: 'set scene setting', key: NATI
 const palette = { type: 'set scene setting', key: PARTS_MATERIALS_KEY, value: { locked: false, materials: [
   { id: 'red', name: 'Paint', color: '#ff0000', roughness: 0.5, metalness: 0 },
 ] } };
+const optics = { sensorFormat: 'S35', sensorWidth: 24.89, sensorHeight: 18.66, focalLength: 35, focusDistance: 3, aperture: 2.8, aspect: '16:9' };
+const lighting = { type: 'fresnel', mode: 'Dimmer', channel: 1, universe: 1, address: 12, colour: '#ffeecc', purpose: 'Fill',
+  positionId: 'rig', offset: 0.5, focus: { x: 0, y: 1, z: 2 }, beamAngle: 35 };
+const camera = primitive('box', 'wide', { kind: 'camera', group: 'cameras', params: optics, position: { x: 2, y: 1.6, z: 5 } });
+const fixture = primitive('box', 'fill', { kind: 'fixture', group: 'lights', params: lighting, position: { x: 0.5, y: 4, z: 0 } });
+const rig = primitive('box', 'rig', { kind: 'lighting_position', group: 'lights', position: { x: 0, y: 4, z: 0 },
+  params: { type: 'bar', label: 'LX1', height: 4, length: 6 } });
 
 beforeEach(resetDatabase);
 
@@ -45,12 +52,16 @@ it('seals the editable A/B inputs and regenerates compiled bytes from frozen fil
   };
   const compile = (id: string) => requestAs(owner, path(id) + '/compiled');
 
-  expect((await save(created.revision, palette, op(world()))).status).toBe(200);
+  const initialOps = [camera, rig, fixture].map(object => ({ type: 'add', object }));
+  expect((await save(created.revision, palette, op(world()), ...initialOps)).status).toBe(200);
   const a = await take('Entrance A');
   const scene = await getScene(owner, created.id);
   expect(scene.settings[NATIVE_COMPOSITION_KEY]).toEqual(world());
   expect((await save(scene.revision - 1, op(world(2.2, 1)))).status).toBe(409);
-  expect((await save(scene.revision, op(world(2.2, 1)))).status).toBe(200);
+  expect((await save(scene.revision, op(world(2.2, 1)),
+    { type: 'set params', id: 'wide', params: { ...optics, focalLength: 50 } },
+    { type: 'set params', id: 'fill', params: { ...lighting, colour: '#aabbff' } },
+  )).status).toBe(200);
   const b = await take('Entrance B');
   // Seal A after the live change. Only the frozen source may contribute.
   const [frozenA, replayA] = await Promise.all([seal(a), seal(a)]);
@@ -58,6 +69,18 @@ it('seals the editable A/B inputs and regenerates compiled bytes from frozen fil
   expect(replayA).toEqual(frozenA);
   expect(frozenA.manifest.frame).toEqual(SOURCE_FRAME);
   expect(frozenA.digest).not.toBe(frozenB.digest);
+  expect(frozenA.manifest.cameraLighting).toMatchObject({
+    cameras: [{ id: 'wide', position: camera.position, optics }],
+    fixtures: [{ id: 'fill', position: fixture.position, lighting }],
+    positions: [{ id: 'rig', position: rig.position, support: rig.params }],
+  });
+  expect(frozenB.manifest.cameraLighting).toMatchObject({
+    cameras: [{ id: 'wide', optics: { focalLength: 50 } }],
+    fixtures: [{ id: 'fill', lighting: { colour: '#aabbff' } }],
+  });
+  expect(await (await requestAs(owner, path(a))).json()).toEqual(frozenA);
+  expect((await requestAs(other, path(a))).status).toBe(404);
+  expect((await requestAs(other, path(a) + '/compiled')).status).toBe(404);
   const [defA] = frozenA.manifest.definitions;
   const [defB] = frozenB.manifest.definitions;
   expect(defA.volumeM3).toBeCloseTo(0.300, 12);
@@ -71,6 +94,11 @@ it('seals the editable A/B inputs and regenerates compiled bytes from frozen fil
     id: string; worldMatrix: number[]; mesh: { sha256: string }; parts: { featureId: string; materialOverride: string | null; name: string }[];
     openingCorners: number[][] | null }[] };
   expect(compiled.takeDigest).toBe(frozenA.digest);
+  expect(compiled).toMatchObject({ cameraLighting: frozenA.manifest.cameraLighting });
+  const unmounted = structuredClone(frozenA.manifest);
+  unmounted.cameraLighting!.positions = [];
+  await expect(compileFrozenNativeTake(unmounted, frozenA.digest, () => Promise.resolve(null)))
+    .rejects.toThrow('Frozen light fill references missing lighting position rig');
   const left = compiled.instances.find(instance => instance.id === 'left')!;
   const right = compiled.instances.find(instance => instance.id === 'right')!;
   expect(left.worldMatrix.slice(12, 15)).toEqual([10, 0, 3]);
