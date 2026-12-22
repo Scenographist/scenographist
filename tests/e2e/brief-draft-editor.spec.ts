@@ -71,6 +71,7 @@ test("save, reopen and complete an interrupted experiential draft using the real
       expect(bound.status()).toBe(200);
     }
     await again.getByRole("button", { name: "Resume saved draft" }).press("Enter");
+    await expect(again.getByRole("status").filter({ hasText: "Which width should the brief use?" })).toBeVisible();
     await expect(again.getByRole("region", { name: "Saved reference evidence" })).toContainText("Conflicting width: 2.00 m / 2.20 m");
   } finally {
     await reopened.close();
@@ -144,10 +145,16 @@ for (const width of [1440, 390]) {
       await expect(panel.getByRole("textbox", { name: "Dwell intent" })).toHaveValue("Ten minutes in the other tab");
       expect((await read()).version).toBe(2);
     } else {
-      await panel.getByRole("button", { name: "Save my edits over saved draft", exact: true }).press("Enter");
+      const saveLocal = panel.getByRole("button", { name: "Save my edits over saved draft", exact: true });
+      expect((await put(2, { ...content, fields: { ...fields, dwell: "A newer edit from the other tab" } })).status()).toBe(200);
+      await saveLocal.press("Enter");
+      await expect(panel.getByRole("alert")).toContainText("A newer draft is available.");
+      await expect(audience).toHaveValue("Local audience edit");
+      expect(await read()).toMatchObject({ version: 3, fields: { dwell: "A newer edit from the other tab" } });
+      await saveLocal.press("Enter");
       await expect(next("Draft saved.")).toBeVisible();
       await expect(panel.getByText("Saved draft and experience details", { exact: true })).toBeFocused();
-      expect(await read()).toMatchObject({ version: 3, discipline: content.discipline,
+      expect(await read()).toMatchObject({ version: 4, discipline: content.discipline,
         fixedDimensions: content.fixedDimensions, fields: { ...fields, audience: "Local audience edit" } });
     }
     expect((await read()).references.map(reference => reference.status)).toEqual(["ready", "missing"]);
