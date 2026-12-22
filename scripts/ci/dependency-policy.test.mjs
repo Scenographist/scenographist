@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { bundleFindings, lockFindings, quarantineFindings, scanRuntime, validateRegister, workflowToolFindings } from './dependency-policy.mjs';
+import { bundleFindings, installedFindings, installedLicense, lockFindings, lockReport, quarantineFindings, scanRuntime, validateRegister, workflowToolFindings } from './dependency-policy.mjs';
 
 const source = 'https://example.test/license';
 const entry = (id, license, status = 'verified', extra = {}) => ({
@@ -77,4 +79,62 @@ test('flags undeclared apt and pip tools and requirement files', () => {
     'undeclared workflow tool: unknown==1',
     'undeclared Python requirements: other.txt',
   ]);
+});
+
+const evidence = (extra = {}) => ({
+  path: 'node_modules/quiet', version: '1.0.0', license: 'MIT', integrity: 'sha512-synthetic',
+  source: 'https://registry.example.test/quiet-1.0.0.tgz', checkedOn: '2026-12-22', licenseFile: null, licenseFileSha256: null, ...extra,
+});
+const quiet = (extra = {}) => ({ lockfileVersion: 3, packages: { '': {}, 'node_modules/quiet': {
+  version: '1.0.0', resolved: 'https://registry.example.test/quiet-1.0.0.tgz', integrity: 'sha512-synthetic', ...extra,
+} } });
+
+test('dated evidence resolves only a missing licence, for exactly the bytes it was read from', () => {
+  const rows = { ...register([]), lockEvidence: [evidence()] };
+  validateRegister(rows);
+  assert.deepEqual(lockReport(quiet(), rows), { lockfile: 0, evidence: 1, accepted: 0, unresolved: [] });
+  for (const change of [{ version: '1.0.1' }, { integrity: 'sha512-other' }, { resolved: 'https://elsewhere.example.test/quiet.tgz' }, { license: 'GPL-3.0-only' }]) {
+    assert.equal(lockFindings(quiet(change), rows).length, 1, JSON.stringify(change));
+  }
+  assert.equal(lockFindings(quiet(), { ...rows, lockEvidence: [evidence({ license: 'GPL-3.0-only' })] }).length, 1, 'evidence of an unlisted licence');
+  const flagged = [entry('quiet', 'MIT', 'unverified', { reviewIssue: 'D29' })];
+  assert.equal(lockFindings(quiet(), { ...rows, entries: flagged }).length, 1, 'evidence does not clear a flagged package');
+});
+
+test('evidence needs a source, a date, an integrity hash and one row per package', () => {
+  for (const bad of [{ source: null }, { checkedOn: 'today' }, { integrity: null }, { license: null }, { licenseFile: 'LICENSE' }]) {
+    assert.throws(() => validateRegister({ ...register([]), lockEvidence: [evidence(bad)] }), /Invalid lock evidence: node_modules\/quiet/, JSON.stringify(bad));
+  }
+  assert.throws(() => validateRegister({ ...register([]), lockEvidence: [evidence(), evidence()] }), /Invalid lock evidence/);
+});
+
+test('an SPDX expression passes only when every licence in it is on the list', () => {
+  const passing = license => lockFindings(quiet({ license }), register([])).length === 0;
+  for (const license of ['MIT OR Apache-2.0', 'MIT AND ISC', '(MIT OR (ISC AND 0BSD))']) assert.ok(passing(license), license);
+  for (const license of ['MIT OR GPL-3.0-only', '(MIT AND Zlib)', 'MIT WITH Exception', 'MIT OR ', '', 'MIT Apache-2.0']) assert.ok(!passing(license), license);
+});
+
+test('recorded evidence is compared with what the installed package states', () => {
+  const root = mkdtempSync(join(tmpdir(), 'licence-'));
+  try {
+    const dir = join(root, 'node_modules/quiet');
+    mkdirSync(dir, { recursive: true });
+    const write = manifest => writeFileSync(join(dir, 'package.json'), JSON.stringify({ version: '1.0.0', ...manifest }));
+    const check = () => installedFindings({ lockEvidence: [evidence()] }, path => installedLicense(path, root));
+    write({ license: 'MIT' });
+    assert.deepEqual(check(), []);
+    write({ licenses: [{ type: 'MIT' }] });
+    assert.deepEqual(check(), []);
+    write({ licenses: [{ type: 'MIT' }, { type: 'GPL-3.0-only' }] });
+    assert.match(check()[0], /license is null, recorded as MIT/);
+    write({ license: 'ISC' });
+    assert.match(check()[0], /license is ISC, recorded as MIT/);
+    write({ license: 'MIT' });
+    writeFileSync(join(dir, 'LICENSE'), 'synthetic');
+    assert.match(check()[0], /licenseFile is LICENSE, recorded as null/);
+    rmSync(dir, { recursive: true });
+    assert.match(check()[0], /cannot read the installed package \(ENOENT\)/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
