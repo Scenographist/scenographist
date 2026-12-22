@@ -41,6 +41,7 @@ test("Fleet separates stale workload, unavailable transport and unavailable capa
   await expect(jobs.getByText("Stale", { exact: true })).toBeVisible();
   await expect(jobs.getByText("7", { exact: true })).toBeVisible();
   await expect(fleet.getByRole("region", { name: "Cloudflare queue transport" })).toContainText("Unavailable");
+  await expect(page.getByText("Fleet telemetry is unavailable in this environment.")).toBeVisible();
   await expect(fleet.getByRole("region", { name: "Worker capacity" }).getByText("not reported")).toHaveCount(4);
   await page.screenshot({ path: info.outputPath("desktop.png"), animations: "disabled" });
 
@@ -50,7 +51,7 @@ test("Fleet separates stale workload, unavailable transport and unavailable capa
   expect(audit.violations.map(item => item.id)).toEqual([]);
   await page.screenshot({ path: info.outputPath("phone.png"), animations: "disabled" });
   fresh = true;
-  const refresh = page.getByRole("button", { name: "Refresh" });
+  const refresh = page.getByRole("button", { name: "Refresh fleet" });
   await refresh.press("Enter");
   await expect(jobs.getByText("Stale", { exact: true })).toHaveCount(0);
   await expect(refresh).toBeFocused();
