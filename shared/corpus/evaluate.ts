@@ -198,7 +198,7 @@ export interface BriefScore {
   failures: { kind: string; message: string }[];
 }
 
-function matchFeatures(recipe: Recipe, features: HeldOutBrief["features"]) {
+export function matchFeatures(recipe: Recipe, features: HeldOutBrief["features"]) {
   const used = new Set<string>();
   return features.map((f) => {
     const hit = recipe.objects.find((o) => !used.has(o.id) && f.matches.some((m) => `${o.name} ${o.kind}`.toLowerCase().includes(m)));
@@ -219,7 +219,7 @@ export function scoreBrief(runner: Runner, brief: HeldOutBrief): BriefScore {
     featuresRequested: brief.features.length, featuresCovered: 0, hardFailures: {}, editSurvived: null,
     cueResiduals: brief.cues.map(() => null), costUsd: null, latencyMs: null, failures: [],
   };
-  const out = runner.run(brief);
+  const out = runner.run(structuredClone(brief));
   if (out.status === "missing") return { ...base, failures: [{ kind: "missing", message: out.reason }] };
   const fail = (kind: string, message: string) => {
     base.hardFailures[kind] = (base.hardFailures[kind] ?? 0) + 1;
