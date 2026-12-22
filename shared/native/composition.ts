@@ -71,7 +71,10 @@ export function nativeRegenerationDiff(previous: unknown, proposed: unknown, exp
   const old = new Map(before.instances.map(i => [i.id,i]));
   const oldDefinitions = new Map(before.world.definitions.map(definition => [definition.id, definition]));
   const nextDefinitions = new Map(after.world.definitions.map(definition => [definition.id, definition]));
-  const changedDefinitionIds = [...new Set([...oldDefinitions.keys(), ...nextDefinitions.keys()])]
+  const definitionIds = new Set<string>();
+  oldDefinitions.forEach((_definition, id) => { definitionIds.add(id); });
+  nextDefinitions.forEach((_definition, id) => { definitionIds.add(id); });
+  const changedDefinitionIds = Array.from(definitionIds)
     .filter(id => canonicalNativeJson(oldDefinitions.get(id) ?? null) !== canonicalNativeJson(nextDefinitions.get(id) ?? null))
     .sort();
   const changedDefinitions = new Set(changedDefinitionIds);
