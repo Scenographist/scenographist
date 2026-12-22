@@ -91,6 +91,12 @@ it("compares two saved takes, and A still reads as it was after B and a reissue 
   expect(await read(a)).toEqual(first);
   expect(await (await compare(a, b)).json()).toEqual(body);
 
+  // The same owner's take of another scene is a bad request, not a comparison.
+  const { projectId } = (await getScene(user, id));
+  const second = (await (await requestAs(user, `/api/projects/${projectId}/scenes`, json("POST", { title: "Second", discipline: "interior" }))).json()) as Scene;
+  const apart = ((await (await requestAs(user, `/api/scenes/${second.id}/takes`, json("POST", {}))).json()) as Take).id;
+  expect((await compare(a, apart)).status).toBe(400);
+
   const other = await sceneFor("components-other@example.com", "interior");
   expect((await requestAs(other.user, `/api/takes/${a}/components/${b}`)).status).toBe(404);
   const elsewhere = ((await (await requestAs(other.user, `/api/scenes/${other.scene.id}/takes`, json("POST", {}))).json()) as Take).id;
