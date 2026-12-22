@@ -85,6 +85,9 @@ test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at
   // More: one disclosure; every moved route is reachable from it.
   await more(page).click();
   const menu = page.getByRole('navigation', { name: 'More' });
+  // The top bar shows New scene here, so More does not repeat it.
+  await expect(page.getByRole('banner').getByRole('link', { name: 'New scene', exact: true })).toBeVisible();
+  await expect(menu.getByRole('link', { name: /^New scene/ })).toHaveCount(0);
   for (const [name, href] of [['Apps', '/apps'], ['Draw', '/draw'], ['Voice', '/voice'], ['Jobs', '/queue'], ['Files', '/files'], ['Tasks', '/tasks']])
     await expect(menu.getByRole('link', { name: new RegExp(`^${name}`) })).toHaveAttribute('href', href);
   const account = page.getByRole('region', { name: 'Account' });
@@ -96,6 +99,11 @@ test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at
   expect((await new AxeBuilder({ page }).include('[data-radix-popper-content-wrapper]').analyze()).violations.map((v) => v.id)).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
+  await expect(more(page)).toBeFocused();
+  // By keyboard, More starts on its first row, not on Sign out.
+  await page.keyboard.press('Enter');
+  await expect(menu.getByRole('link', { name: /^Apps/ })).toBeFocused();
+  await page.keyboard.press('Escape');
   await expect(more(page)).toBeFocused();
   await more(page).click();
   await menu.getByRole('link', { name: /^Draw/ }).click();
@@ -203,5 +211,95 @@ for (const [width, height] of [[390, 844], [320, 844]] as const) {
     await expect(chooser(page)).toHaveText('Workspace');
     await expect(back).toHaveCount(0);
     expect(await noOverflow(page)).toBe(true);
+  });
+}
+
+for (const [width, height] of [[390, 844], [320, 844]] as const) {
+  test(`phone: New scene is a More row on every page, by keyboard and touch, at ${width}x${height}`, async ({ browser }) => {
+    test.setTimeout(120_000);
+    const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await fixtureOwner(context, `shell-new-scene-${width}`);
+    const s = await scene(page);
+    const [project] = (await (await context.request.get('/api/projects')).json()) as { id: string }[];
+    const sheet = page.getByRole('dialog', { name: 'New scene' });
+    const menu = page.getByRole('navigation', { name: 'More' });
+    const row = menu.getByRole('link', { name: /^New scene/ });
+
+    // The project page's own actions take New scene's place in the top bar.
+    await page.goto(`/projects/${project.id}`);
+    await expect(more(page)).toBeVisible();
+    await expect(page.getByRole('main').getByText('Harbour light exhibition').first()).toBeVisible();
+    await expect(page.getByTestId('button-new-scene-header')).toBeHidden();
+
+    // Touch: the first row, 44 px, inside the screen.
+    await more(page).tap();
+    await expect(row).toHaveText('New sceneBlank, sample or brief');
+    await expect(menu.getByRole('link').first()).toHaveAttribute('data-testid', 'menu-new-scene');
+    await settled(page);
+    const box = (await row.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect((await new AxeBuilder({ page }).include('[data-radix-popper-content-wrapper]').analyze()).violations.map((v) => v.id)).toEqual([]);
+    await row.tap();
+    await expect(sheet.getByTestId('creation-panel')).toBeVisible();
+    await expect(menu).toHaveCount(0);
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect.poll(() => sheet.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    await expect(more(page)).toBeFocused();
+
+    // Keyboard: More opens on its first row; Enter opens the sheet; Esc returns to More.
+    await page.goto(`/projects/${project.id}`);
+    await more(page).focus();
+    await page.keyboard.press('Enter');
+    await expect(row).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(sheet.getByTestId('creation-panel')).toBeVisible();
+    await expect(menu).toHaveCount(0);
+    await expect.poll(() => sheet.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    await expect(more(page)).toBeFocused();
+
+    // Every other page offers the same row. Settings is a modal dialog over
+    // the shell, so its top bar, More included, is behind it until it closes.
+    for (const path of ['/dashboard', '/projects', `/studio/${s.id}`, '/apps', '/draw', '/voice', '/queue', '/files', '/tasks']) {
+      await page.goto(path);
+      await more(page).tap();
+      await expect(row, path).toBeVisible();
+      await expect(row).toHaveAttribute('href', '/projects/new');
+      expect(await noOverflow(page), path).toBe(true);
+    }
+    await context.close();
+  });
+}
+
+// One control, one tab stop, named at every width: only the icon shows below
+// 1024.
+for (const width of [390, 768, 1024, 1440]) {
+  test(`the top bar's New scene is one named link and one tab stop at ${width}`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await fixtureOwner(context, `shell-header-new-scene-${width}`);
+    await page.goto('/queue');
+    const banner = page.getByRole('banner');
+    const link = banner.getByRole('link', { name: 'New scene', exact: true });
+    await expect(link).toBeVisible();
+    await expect(banner.getByRole('button', { name: 'New scene' })).toHaveCount(0);
+    if (width < 768) expect(Math.min((await link.boundingBox())!.width, (await link.boundingBox())!.height)).toBeGreaterThanOrEqual(44);
+    await link.focus();
+    await page.keyboard.press('Tab');
+    await expect(banner.getByRole('button', { name: /^Open commands/ })).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(link).toBeFocused();
+    await page.keyboard.press('Enter');
+    const sheet = page.getByRole('dialog', { name: 'New scene' });
+    await expect(sheet).toBeVisible();
+    await expect.poll(() => sheet.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    await expect(link).toBeFocused();
   });
 }

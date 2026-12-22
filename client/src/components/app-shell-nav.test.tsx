@@ -137,7 +137,7 @@ describe("More", () => {
     fireEvent.click(more);
     const nav = await screen.findByRole("navigation", { name: "More" });
     expect(within(nav).getAllByRole("link").map((a) => [a.querySelector("span")?.textContent, a.getAttribute("href")])).toEqual([
-      ["Apps", "/apps"], ["Draw", "/draw"], ["Voice", "/voice"], ["Jobs", "/queue"], ["Files", "/files"], ["Tasks", "/tasks"],
+      ["New scene", "/projects/new"], ["Apps", "/apps"], ["Draw", "/draw"], ["Voice", "/voice"], ["Jobs", "/queue"], ["Files", "/files"], ["Tasks", "/tasks"],
     ]);
     const account = screen.getByRole("region", { name: "Account" });
     expect(within(account).getByTestId("more-account-name").textContent).toBe("Sam Fixture");
@@ -152,6 +152,40 @@ describe("More", () => {
     for (const label of ["Go to Scenes", "Open Apps", "Open Draw", "Open Voice", "Open Jobs (render queue)", "Open Files", "Open Tasks", "Open Settings", "Open More: apps, draw, voice, jobs, account", "Switch workspace", "Workspace: First project", "Workspace: Connect"])
       expect(within(palette).getByText(label)).toBeTruthy();
     expect(within(palette).getByText("Workspace: Connect").parentElement?.textContent).toContain("g then c");
+  });
+});
+
+describe("New scene", () => {
+  it("in More closes the panel, opens the creation sheet over Scenes and returns focus to More on Esc", async () => {
+    serve(user);
+    open("/draw");
+    const more = await screen.findByRole("button", { name: /^More: / });
+    fireEvent.click(more);
+    const row = within(await screen.findByRole("navigation", { name: "More" })).getByTestId("menu-new-scene");
+    // Focus starts on the first row, never on Sign out (the first non-link).
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-testid")).toBe("menu-new-scene"));
+    expect(row.textContent).toBe("New sceneBlank, sample or brief");
+    // Phones only: from md up the top bar always shows New scene.
+    expect(row.closest("li")?.className).toBe("md:hidden");
+    fireEvent.click(row);
+    const sheet = await screen.findByRole("dialog", { name: "New scene" });
+    expect(window.location.pathname).toBe("/dashboard");
+    await waitFor(() => expect(screen.queryByRole("navigation", { name: "More", hidden: true })).toBeNull());
+    await waitFor(() => expect(sheet.contains(document.activeElement)).toBe(true));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "New scene" })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(more));
+  });
+
+  it("in the top bar is one link with a name that does not depend on its text", async () => {
+    serve(user);
+    open("/draw");
+    const header = await screen.findByTestId("button-new-scene-header");
+    expect(header.tagName).toBe("A");
+    expect(header.getAttribute("href")).toBe("/projects/new");
+    expect(header.getAttribute("aria-label")).toBe("New scene");
+    expect(header.querySelector("a, button")).toBeNull();
+    expect(header.parentElement?.closest("a, button")).toBeNull();
   });
 });
 
