@@ -18,6 +18,8 @@ Owner: Session 09. Code: `shared/playback/`. Tests: `worker/test/playback-*.test
   - Until S05's immutable take manifest (#374) lands, `manifestFromSnapshot` is a local double over today's take snapshot (`source: "double"`). The port is what T1 needs from #374; it is not a second take protocol.
 - **Dangling targets** are reported by `resolveTargets` before playback. Replay refuses them.
 
+The native frozen-take API seals an optional versioned score from the snapshot. It verifies the score bytes on read and supplies a virtual empty 48 kHz score for old manifests. Studio's existing v1 authoring reader and the exact v1/v2 conversion helpers still apply in their respective workflows. [Native frozen-world endpoints](native-frozen-world.md)
+
 ## Time
 - **Ticks:** project time is an integer number of ticks, 705,600,000 per second (`ticks.ts`). Every frame of 24, 25, 30, 48, 50, 60, 90 and 120 fps, and of the 1001-denominator rates, falls on a whole tick.
 - **Frame rates** are positive rationals `num/den`.

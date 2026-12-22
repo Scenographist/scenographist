@@ -4,6 +4,10 @@ import { NATIVE_COMPOSITION_KEY, type NativeComposition } from '../../shared/nat
 import { SOURCE_FRAME } from '../../shared/export/take-publication';
 import type { FrozenNativeManifest } from '../../shared/native/frozen-take';
 import { glbJson } from '../../shared/glb-parts';
+import { emptyScore, PLAYBACK_SETTINGS_KEY } from '../../shared/playback/score';
+import { emptyScore48, frameToTick48, makeReplay48, replayScore48, type Input48, type Score48 } from '../../shared/playback/score48';
+import { TICKS_PER_SECOND } from '../../shared/playback/ticks';
+import type { PlaybackManifest } from '../../shared/playback/targets';
 import { PARTS_MATERIALS_KEY } from '../../shared/scene';
 import { json, registerUser, requestAs, resetDatabase } from './helpers';
 import { createScene, getScene } from './scene-fixtures';
@@ -57,6 +61,10 @@ it('seals the editable A/B inputs and regenerates compiled bytes from frozen fil
   const frozenB = await seal(b);
   expect(replayA).toEqual(frozenA);
   expect(frozenA.manifest.frame).toEqual(SOURCE_FRAME);
+  expect(frozenA.manifest).not.toHaveProperty('score');
+  expect(await (await requestAs(owner, path(a) + '/score')).json()).toEqual({
+    takeDigest: frozenA.digest, source: 'legacy', score: emptyScore48(),
+  });
   expect(frozenA.digest).not.toBe(frozenB.digest);
   const [defA] = frozenA.manifest.definitions;
   const [defB] = frozenB.manifest.definitions;
@@ -118,6 +126,104 @@ it('seals the editable A/B inputs and regenerates compiled bytes from frozen fil
   expect((await requestAs(owner, path(a) + '/cells')).status).toBe(200);
   expect((await requestAs(owner, `/api/projects/${created.projectId}`, { method: 'DELETE' })).status).toBe(204);
   expect(await env.BUCKET.head(key)).toBeNull();
+});
+
+it('seals the saved 48 kHz score, verifies its bytes and replays it after a live edit', async () => {
+  const owner = await registerUser('native-score-owner@example.test');
+  const other = await registerUser('native-score-other@example.test');
+  const scene = await createScene(owner);
+  const score: Score48 = {
+    ...emptyScore48(),
+    frameRate: { num: 30_000, den: 1_001 },
+    tracks: [{ id: 'entrance-level', target: { kind: 'object', id: 'left' }, param: 'level', base: 0 }],
+    cues: [{
+      id: 'arrival', order: 0, trigger: { type: 'time', at: frameToTick48(5, { num: 30_000, den: 1_001 }) },
+      changes: [{ trackId: 'entrance-level', curve: 'linear', points: [{ at: 48_000, value: 1 }] }],
+    }],
+  };
+  const scoreOp = (value: unknown) => ({ type: 'set scene setting', key: PLAYBACK_SETTINGS_KEY, value });
+  const save = async (...ops: unknown[]) => requestAs(owner, `/api/scenes/${scene.id}/ops`, json('POST', {
+    baseRevision: (await getScene(owner, scene.id)).revision, ops,
+  }));
+  const take = async (name: string) => {
+    const response = await requestAs(owner, `/api/scenes/${scene.id}/takes`, json('POST', { name }));
+    expect(response.status).toBe(201);
+    const { id } = await response.json() as { id: string };
+    return { id, path: `/api/takes/${id}/native-world/v1` };
+  };
+  const seal = (path: string) => requestAs(owner, path, json('POST', {}));
+  expect((await save(palette, op(world()), scoreOp(score))).status).toBe(200);
+  const a = await take('Version 2 score');
+  const legacy = { ...emptyScore(), durationTicks: 1 };
+  expect((await save(scoreOp(legacy))).status).toBe(200);
+  const b = await take('Version 1 score');
+
+  // Seal the first take after the live score has already changed.
+  const result = await seal(a.path);
+  expect(result.status).toBe(200);
+  const frozen = await result.json() as { digest: string; manifest: FrozenNativeManifest };
+  expect(frozen.manifest.score).toMatchObject({ version: 2, ticksPerSecond: 48_000, mediaType: 'application/json' });
+  const ref = frozen.manifest.score!;
+  expect(await (await seal(a.path)).json()).toEqual(frozen);
+  const read = await requestAs(owner, a.path + '/score');
+  expect(read.status).toBe(200);
+  expect(read.headers.get('Cache-Control')).toBe('private, no-store');
+  const opened = await read.json() as { source: string; takeDigest: string; score: Score48 };
+  expect(opened).toEqual({ takeDigest: frozen.digest, source: 'frozen', score });
+  expect(opened.score.cues[0].trigger).toEqual({ type: 'time', at: 8_008 });
+  const filePath = a.path + '/files/' + ref.sha256;
+  const file = await requestAs(owner, filePath);
+  expect(file.status).toBe(200);
+  const bytes = await file.arrayBuffer();
+  expect(bytes.byteLength).toBe(ref.byteLength);
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  expect(Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('')).toBe(ref.sha256);
+  expect((await requestAs(other, filePath)).status).toBe(404);
+  expect((await requestAs(other, a.path + '/score')).status).toBe(404);
+  const compiled = await requestAs(owner, a.path + '/compiled');
+  expect(compiled.status).toBe(200);
+  expect(await compiled.json()).toMatchObject({ takeDigest: frozen.digest, score: ref });
+
+  const source: PlaybackManifest = {
+    source: 'a1', takeId: a.id, digest: opened.takeDigest, zones: [], assetDigests: {},
+    targets: { object: new Set(frozen.manifest.composition.instances.map(instance => instance.id)),
+      zone: new Set(), stop: new Set(), light: new Set(), camera: new Set(), media: new Set() },
+  };
+  const inputs: Input48[] = [
+    { id: 'start', seq: 1, wallTick: 0, input: { kind: 'play' } },
+    { id: 'pause', seq: 2, wallTick: 96_000, input: { kind: 'pause' } },
+    { id: 'resume', seq: 3, wallTick: 336_000, input: { kind: 'play' } },
+  ];
+  const record = await makeReplay48(opened.score, source, 'entrance', inputs);
+  const options = { wallTicks: 65 * 48_000, sampleTicks: [32_008] };
+  const slow = await replayScore48(record, opened.score, source, { ...options, displayHz: 30 });
+  const fast = await replayScore48(record, opened.score, source, { ...options, displayHz: 90 });
+  expect(slow.finalTick).toBe(60 * 48_000);
+  expect(slow.occurrences).toMatchObject([{ cueId: 'arrival', tick: 8_008 }]);
+  expect(fast.occurrences).toEqual(slow.occurrences);
+  expect(fast.samples).toEqual(slow.samples);
+  expect(slow.samples.get('0@32008')?.[0].value).toBe(0.5);
+
+  const historical = await seal(b.path);
+  expect(historical.status).toBe(200);
+  expect(await historical.json()).toMatchObject({ manifest: { score: { version: 1, ticksPerSecond: TICKS_PER_SECOND } } });
+  expect(await (await requestAs(owner, b.path + '/score')).json()).toMatchObject({ score: legacy });
+
+  const key = `users/${owner.id}/projects/${scene.projectId}/takes/${a.id}/native-world-take-v1/files/${ref.sha256}`;
+  await env.BUCKET.put(key, new Uint8Array(ref.byteLength));
+  for (const path of ['/score', '/compiled', '/files/' + ref.sha256]) {
+    expect((await requestAs(owner, a.path + path)).status).toBe(409);
+  }
+  expect((await requestAs(owner, b.path + '/score')).status).toBe(200);
+
+  const invalid = structuredClone(score);
+  invalid.tracks[0].target.id = 'missing-object';
+  expect((await save(scoreOp(invalid))).status).toBe(200);
+  const c = await take('Dangling target');
+  const denied = await seal(c.path);
+  expect(denied.status).toBe(422);
+  expect(await denied.json()).toMatchObject({ error: 'Missing frozen playback target object/missing-object' });
+  expect((await requestAs(owner, c.path)).status).toBe(404);
 });
 
 it('refuses stale, cyclic and locked edits without changing the saved composition', async () => {

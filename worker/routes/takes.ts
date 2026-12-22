@@ -15,7 +15,7 @@ import {
   restoreTake,
   setTakePointers,
 } from "../services/takes";
-import { readCompiledNativeTake, readNativeTake, readNativeTakeFile, sealNativeTake } from "../services/native-takes";
+import { readCompiledNativeTake, readNativeTake, readNativeTakeFile, readNativeTakeScore, sealNativeTake } from "../services/native-takes";
 import { nativeCellsFromTake } from "../../shared/native-cells/frozen-world";
 import { diffScenes, summarise } from "../../shared/takes";
 
@@ -61,6 +61,10 @@ takes.post("/api/takes/:id/native-world/v1", async (c) => {
 
 takes.get("/api/takes/:id/native-world/v1", async (c) =>
   c.json(await readNativeTake(c.env, c.get("userId"), c.req.param("id"))),
+);
+
+takes.get("/api/takes/:id/native-world/v1/score", async (c) =>
+  c.json(await readNativeTakeScore(c.env, c.get("userId"), c.req.param("id")), 200, { "Cache-Control": "private, no-store" }),
 );
 
 takes.get("/api/takes/:id/native-world/v1/compiled", async (c) => {

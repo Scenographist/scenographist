@@ -1,7 +1,9 @@
 import { paletteOf, type Scene } from '../../shared/scene';
 import { NATIVE_COMPOSITION_KEY } from '../../shared/native/composition';
-import { buildFrozenNativeTake, compileFrozenNativeTake, NATIVE_TAKE_CONTRACT, type FrozenNativeManifest } from '../../shared/native/frozen-take';
+import { buildFrozenNativeTake, compileFrozenNativeTake, NATIVE_TAKE_CONTRACT, readFrozenNativeScore, type FrozenNativeManifest } from '../../shared/native/frozen-take';
 import { nativeDigest } from '../../shared/native/recipe';
+import { PLAYBACK_SETTINGS_KEY } from '../../shared/playback/score';
+import { resolveTargets, snapshotTargets } from '../../shared/playback/targets';
 import type { Env } from '../env';
 import { ApiError, notFound } from '../lib/errors';
 import { ownedTake } from './takes';
@@ -54,7 +56,16 @@ export async function sealNativeTake(env: Env, userId: string, takeId: string) {
   if (raw === undefined) throw new ApiError(422, 'This take has no saved native composition');
   let result: Awaited<ReturnType<typeof buildFrozenNativeTake>>;
   try {
-    result = await buildFrozenNativeTake(context.source, raw, paletteOf(context.snapshot)?.materials ?? []);
+    result = await buildFrozenNativeTake(context.source, raw, paletteOf(context.snapshot)?.materials ?? [], context.snapshot.settings[PLAYBACK_SETTINGS_KEY]);
+    if (result.score) {
+      const { targets } = snapshotTargets(context.snapshot);
+      const nativeObjects = result.manifest.composition.instances.map(instance => instance.id);
+      const resolution = resolveTargets(result.score, { targets: { ...targets, object: new Set([...targets.object, ...nativeObjects]) } });
+      if (!resolution.ok) {
+        const { target } = resolution.dangling[0];
+        throw new Error(`Missing frozen playback target ${target.kind}/${target.id}`);
+      }
+    }
   } catch (error) {
     throw new ApiError(422, error instanceof Error ? error.message : 'Invalid frozen native composition');
   }
@@ -80,6 +91,18 @@ export async function readNativeTake(env: Env, userId: string, takeId: string) {
   return loadManifest(env, context);
 }
 
+export async function readNativeTakeScore(env: Env, userId: string, takeId: string) {
+  const context = await takeContext(env, userId, takeId);
+  const { manifest, digest } = await loadManifest(env, context);
+  try {
+    const score = await readFrozenNativeScore(manifest, hash => verifiedFile(env, fileKey(context.prefix, hash), hash));
+    return { takeDigest: digest, source: manifest.score ? 'frozen' : 'legacy', score };
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(409, 'Frozen playback score could not be read');
+  }
+}
+
 export async function readCompiledNativeTake(env: Env, userId: string, takeId: string) {
   const context = await takeContext(env, userId, takeId);
   const { manifest, digest } = await loadManifest(env, context);
@@ -102,8 +125,8 @@ export async function readCompiledNativeTake(env: Env, userId: string, takeId: s
 export async function readNativeTakeFile(env: Env, userId: string, takeId: string, digest: string) {
   const context = await takeContext(env, userId, takeId);
   const { manifest } = await loadManifest(env, context);
-  const file = manifest.definitions.flatMap(definition => [definition.recipe, definition.mesh])
-    .find(asset => asset.sha256 === digest);
+  const file = manifest.score?.sha256 === digest ? manifest.score :
+    manifest.definitions.flatMap(definition => [definition.recipe, definition.mesh]).find(asset => asset.sha256 === digest);
   if (!file) throw notFound('Native take file not found');
   const bytes = await verifiedFile(env, fileKey(context.prefix, digest), digest, file.byteLength);
   return { bytes, mediaType: file.mediaType };
