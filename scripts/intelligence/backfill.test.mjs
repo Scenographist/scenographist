@@ -5,12 +5,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { crc32 } from 'node:zlib';
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, lstatSync, renameSync, symlinkSync, truncateSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { SCHEMA, CHECKPOINT_FILE, backfill, backoff, readRunPage, readCheckpoint, writeCheckpoint, validateCheckpoint, emptyCheckpoint } from './backfill.mjs';
+import { LIMITS as BOUNDS } from './bounded-input.mjs';
 import { makeTransport, eventId, collectRun, writeCollection } from './collector.mjs';
 
 const CLI = fileURLToPath(new URL('./backfill.mjs', import.meta.url));
@@ -374,6 +375,92 @@ test('a partly restored attempt is not recovered: each listed record and stored 
     writeFileSync(join(base, 'report', 'record.json'), JSON.stringify({ ...rec, artifact: { ...rec.artifact, name: '../1/report' } }));
     forget();
     assert.deepEqual((await run()).failed, [{ key: '311/1', code: 'store-mismatch' }]);
+  }));
+
+/** One collected attempt, 312/1, and a way to recover it after changing the store. */
+async function storedAttempt(out) {
+  const runs = [makeRun(312)];
+  const invoke = () => backfill({ transport: fakeApi(runs).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+  await invoke();
+  const base = join(out, '312', '1');
+  const paths = { run: join(base, '_run.json'), record: join(base, 'report', 'record.json'), file: join(base, 'report', 'files', 'report.json') };
+  const read = (path) => JSON.parse(readFileSync(path, 'utf8'));
+  return {
+    base,
+    paths,
+    run: read(paths.run),
+    record: read(paths.record),
+    recover: () => {
+      const c = readCheckpoint(out, REPO);
+      delete c.attempts['312/1'];
+      writeCheckpoint(out, c);
+      return invoke();
+    },
+  };
+}
+const MISMATCH = [[], [{ key: '312/1', code: 'store-mismatch' }]];
+
+test('recovery never follows a symbolic link, even to matching content', () =>
+  withStore(async (out) => {
+    const { base, paths, recover } = await storedAttempt(out);
+    const elsewhere = join(out, 'elsewhere');
+    for (const path of [join(out, '312'), base, paths.run, join(base, 'report'), paths.record, join(base, 'report', 'files'), paths.file]) {
+      renameSync(path, elsewhere);
+      symlinkSync(elsewhere, path);
+      const s = await recover();
+      assert.deepEqual([s.recovered, s.failed], MISMATCH, path.slice(out.length));
+      assert.ok(lstatSync(path).isSymbolicLink(), 'the link is left as it was');
+      rmSync(path);
+      renameSync(elsewhere, path);
+    }
+    assert.deepEqual((await recover()).recovered, ['312/1'], 'the same content without links is recovered');
+  }));
+
+test('recovery checks outcomes, event IDs, the member list and member paths', () =>
+  withStore(async (out) => {
+    const { paths, run, record, recover } = await storedAttempt(out);
+    const [entry] = run.artifacts;
+    const [member] = record.members;
+    // The run record and the artifact record agree in each case: only the value itself is wrong.
+    const cases = {
+      'an unknown outcome': [{ ...entry, outcome: 'passed' }, { ...record, outcome: 'passed' }],
+      'an ID that is not this artifact’s': [{ ...entry, id: 'col_x' }, { ...record, id: 'col_x' }],
+      'an empty string for the member list': [entry, { ...record, members: '' }],
+      'a device name as an unstored path': [entry, { ...record, members: [member, { ...member, path: 'nul', stored: false }] }],
+    };
+    for (const [name, [a, r]] of Object.entries(cases)) {
+      writeFileSync(paths.run, JSON.stringify({ ...run, artifacts: [a] }));
+      writeFileSync(paths.record, JSON.stringify(r));
+      const s = await recover();
+      assert.deepEqual([s.recovered, s.failed], MISMATCH, name);
+    }
+    // An empty string is not an artifact list either.
+    writeFileSync(paths.run, JSON.stringify({ ...run, artifacts: '' }));
+    const none = await recover();
+    assert.deepEqual([none.recovered, none.failed], MISMATCH, 'artifact list');
+    const without = ({ id, ...rest }) => rest;
+    // With no event ID to give it away, a name that climbs back to the real record is still refused.
+    const climbing = '../1/report';
+    writeFileSync(paths.run, JSON.stringify({ ...run, artifacts: [{ ...without(entry), name: climbing }] }));
+    writeFileSync(paths.record, JSON.stringify({ ...without(record), artifact: { ...record.artifact, name: climbing } }));
+    const climbed = await recover();
+    assert.deepEqual([climbed.recovered, climbed.failed], MISMATCH, 'climbing name');
+    // A record from before event IDs has none in either file, and is still recovered.
+    writeFileSync(paths.run, JSON.stringify({ ...run, artifacts: [without(entry)] }));
+    writeFileSync(paths.record, JSON.stringify(without(record)));
+    assert.deepEqual((await recover()).recovered, ['312/1']);
+  }));
+
+test('recovery reads no file over the size limit', () =>
+  withStore(async (out) => {
+    const { paths, record, recover } = await storedAttempt(out);
+    // One byte over the limit for a stored member, sparse on disk, with its true digest in the record.
+    const size = BOUNDS.zipEntryBytes + 1;
+    truncateSync(paths.file, size);
+    const digest = sha256(readFileSync(paths.file));
+    writeFileSync(paths.record, JSON.stringify({ ...record, members: [{ ...record.members[0], storedSha256: digest }] }));
+    const s = await recover();
+    assert.deepEqual([s.recovered, s.failed], MISMATCH);
   }));
 
 test('an empty claim left by a crash inside the write is removed and the attempt collected', () =>
