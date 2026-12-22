@@ -341,7 +341,7 @@ function ReviewView({
   const headsetPosition = selectedJourney ? `Stop ${selectedJourney.number} · ${selectedJourney.zoneName}` : stops[stop]?.name ?? null;
   const continueOnScreen = () => {
     const selected = reviewRoot.current?.querySelector<HTMLElement>("[data-review-stop][aria-current='step'], [data-review-viewpoint][aria-current='step']");
-    (selected ?? viewportHost.current)?.focus();
+    (selected ?? viewportHost.current?.querySelector<HTMLElement>('[role="group"][aria-label="Scene viewport"]'))?.focus();
   };
   const go = useCallback(
     (delta: number) => {
@@ -652,7 +652,7 @@ function ReviewView({
     return (
       <main ref={reviewRoot} className="fixed inset-0 flex flex-col bg-background" data-testid="review-phone">
         {header}
-        <div ref={viewportHost} tabIndex={-1} className="relative flex-1 min-h-0">
+        <div ref={viewportHost} className="relative flex-1 min-h-0">
           {viewport}
           <div className="absolute right-2 top-2 flex flex-col gap-2">
             <Button ref={commentsButton} size="sm" variant="secondary" aria-keyshortcuts="C" onClick={() => setSheet(true)}>
@@ -688,7 +688,7 @@ function ReviewView({
     <main ref={reviewRoot} className="fixed inset-0 flex flex-col bg-background" data-testid="review-desktop">
       {header}
       <div className="flex flex-1 min-h-0">
-        <div ref={viewportHost} tabIndex={-1} className="relative flex-1 min-w-0">{viewport}</div>
+        <div ref={viewportHost} className="relative flex-1 min-w-0">{viewport}</div>
         <aside tabIndex={0} className="w-80 border-l overflow-y-auto focus-visible:outline focus-visible:outline-2" aria-label="Comment threads">
           {threadList}
         </aside>

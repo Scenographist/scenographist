@@ -44,7 +44,7 @@ export function HeadsetReadiness({ takeName, position, onContinue }: {
   }, [open]);
 
   return (
-    <details ref={details} className="shrink-0 border-t px-3 font-mono text-xs" onToggle={(event) => {
+    <details ref={details} className="relative shrink-0 border-t px-3 font-mono text-xs" onToggle={(event) => {
       const expanded = event.currentTarget.open;
       if (expanded) setReadiness("checking");
       setOpen(expanded);
@@ -52,7 +52,7 @@ export function HeadsetReadiness({ takeName, position, onContinue }: {
       <summary ref={summary} className="min-h-11 cursor-pointer py-3 focus-visible:outline focus-visible:outline-2">
         Headset review
       </summary>
-      <section aria-label="Headset readiness" className="space-y-2 pb-3">
+      <section aria-label="Headset readiness" className="absolute inset-x-2 bottom-full z-20 max-h-[50dvh] max-w-sm space-y-2 overflow-auto rounded border bg-card p-3 shadow-lg">
         <h2 className="font-serif text-xl leading-tight">Headset readiness</h2>
         <p className="break-words">{takeName}{position && ` · ${position}`}</p>
         <p role="status" className="text-muted-foreground">{status[readiness]}</p>

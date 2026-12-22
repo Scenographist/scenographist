@@ -51,9 +51,13 @@ test('a frozen review keeps its take and selected visit when the headset check f
       const disclosure = page.getByText('Headset review', { exact: true });
       const readiness = page.getByRole('region', { name: 'Headset readiness' });
       await expect(readiness).toBeHidden();
+      const viewportFrame = page.getByRole('group', { name: 'Scene viewport', exact: true });
+      const bounds = await viewportFrame.boundingBox();
+      expect(bounds).not.toBeNull();
       if (phone) await disclosure.tap();
       else await disclosure.press('Enter');
       await expect(readiness).toContainText('Exhibition walk · Take A · Stop 2 · Room B');
+      expect(await viewportFrame.boundingBox()).toEqual(bounds);
       await expect(readiness.getByRole('status')).toHaveText(phone
         ? "The browser couldn't check headset support."
         : 'Immersive VR is unavailable in this browser or on this device.');
