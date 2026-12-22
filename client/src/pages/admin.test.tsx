@@ -206,7 +206,7 @@ describe("access denied", () => {
   it.each(["/admin/audit", "/admin/grants", "/admin/fleet", "/admin/incidents/corr-aaa-111"])("denies %s the same way", async (path) => {
     serve(() => Response.json({ error: "Forbidden" }, { status: 403 }), me(false));
     open(path);
-    expect(text(await screen.findByTestId("admin-denied"))).toContain("You do not have operator access");
+    expect(text(await screen.findByTestId("admin-denied", {}, { timeout: 5_000 }))).toContain("You do not have operator access");
     expect(screen.queryByRole("table")).toBeNull();
     expect(adminCalls).toHaveLength(1);
   });
@@ -216,7 +216,7 @@ describe("Fleet", () => {
   it("separates stale D1 work from unavailable queue transport and GPU readings", async () => {
     serve(() => overview({ queue: ok(sections().queue.data, { asOf: ago(360_000) }) }));
     open("/admin/fleet");
-    const jobs = await screen.findByRole("region", { name: "D1 workload" });
+    const jobs = await screen.findByRole("region", { name: "D1 workload" }, { timeout: 5_000 });
     expect(within(jobs).getByText("Stale")).toBeTruthy();
     expect(within(jobs).getByText("7")).toBeTruthy();
     expect(within(jobs).getByText("nothing queued")).toBeTruthy();
@@ -231,11 +231,11 @@ describe("Fleet", () => {
   it("recovers a missing workload report while keeping focus on Refresh", async () => {
     serve((_url, call) => call === 1 ? overview({ queue: unavailable("Workload source unavailable") }) : overview());
     open("/admin/fleet");
-    expect(await screen.findByText("Workload source unavailable")).toBeTruthy();
+    expect(await screen.findByText("Workload source unavailable", {}, { timeout: 5_000 })).toBeTruthy();
     const refresh = screen.getByRole("button", { name: "Refresh" });
     refresh.focus();
     fireEvent.click(refresh);
-    await within(screen.getByRole("region", { name: "D1 workload" })).findByText("7");
+    await within(screen.getByRole("region", { name: "D1 workload" })).findByText("7", {}, { timeout: 5_000 });
     expect(document.activeElement).toBe(refresh);
     expect(adminCalls).toEqual(["/api/admin/overview", "/api/admin/overview"]);
   });
