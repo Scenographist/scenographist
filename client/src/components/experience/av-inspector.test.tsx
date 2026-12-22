@@ -124,12 +124,12 @@ it('does not acknowledge an optimistic write while a server hold keeps it unsave
 it('keeps what is typed while an earlier save is held, whatever becomes of that save', () => {
   for (const end of ['accepted', 'another reason', 'discarded'] as const) {
     const seed = avScene(); let set!: (next: { scene: ReturnType<typeof avScene>; unsaved: boolean; reason?: string }) => void, shown = seed;
-    function Harness() {
+    const Harness = () => {
       const [state, setState] = useState<{ scene: ReturnType<typeof avScene>; unsaved: boolean; reason?: string }>({ scene: seed, unsaved: false }); set = setState;
       return <AvInspector scene={state.scene} selected={[]} onSelect={vi.fn()} disabled={false} unsaved={state.unsaved} unsavedReason={state.reason} onEdit={ops => {
         shown = applyOps(seed, ops); setState({ scene: shown, unsaved: true, reason: 'Server error' });
       }} />;
-    }
+    };
     render(<Harness />); fireEvent.click(screen.getByText('AV inspector · evidence and geometry'));
     fireEvent.change(screen.getByLabelText('Screen object'), { target: { value: 'screen' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save AV setup' }));
