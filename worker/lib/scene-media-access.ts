@@ -13,6 +13,5 @@ export function isOwnerSceneMedia(userId: string, key: string | null | undefined
   const localPath = key.slice(prefix.length);
   const namespace = localPath.split("/", 1)[0];
   if (!namespace) return false;
-  if (cadDisplayMesh.test(localPath)) return true;
   return !privateNamespaces.has(namespace);
 }
