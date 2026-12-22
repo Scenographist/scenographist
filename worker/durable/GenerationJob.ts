@@ -207,7 +207,7 @@ export class GenerationJob implements DurableObject {
     if (url.pathname === "/status") {
       const job = await this.state.storage.get<JobState>(STATE_KEY);
       const unadmitted = await this.state.storage.get<UnadmittedOutputs>(UNADMITTED_KEY);
-      return Response.json({ job: job ?? null, unadmitted: unadmitted?.keys ?? [] });
+      return Response.json({ job: job ?? null, ...(unadmitted ? { unadmitted: unadmitted.keys } : {}) });
     }
 
     return new Response("Not found", { status: 404 });

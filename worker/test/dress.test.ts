@@ -290,11 +290,12 @@ describe("job lifecycle through the fake adapter", () => {
       expect(await files(id)).toHaveLength(3);
       await complete(id);
       expect(await files(id)).toHaveLength(3);
+      const status = async () => (await env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(id)).fetch("https://do/status")).json();
+      expect(await status()).toEqual({ job: null, unadmitted: expect.arrayContaining(await files(id)) });
       refuse.mockRestore();
       await complete(id);
       expect(await files(id)).toEqual([]);
-      const status = await env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(id)).fetch("https://do/status");
-      expect(await status.json()).toEqual({ job: null, unadmitted: [] });
+      expect(await status()).toEqual({ job: null });
     });
 
     it("never removes an accepted file when the job stopped right after saving its row", async () => {
