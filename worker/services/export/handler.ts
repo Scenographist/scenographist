@@ -13,7 +13,7 @@ import "./contributors";
 import { contributor, parseTakeSource } from "./registry";
 import { recomputeStage } from "../stage";
 import { exportScene } from "./options";
-import { discardObject } from "./cleanup";
+import { discardObject, failUnconfirmedStorage } from "./cleanup";
 
 export type ExportMessage =
   | { kind: "export"; packageId: string; fileId: string }
@@ -118,8 +118,11 @@ export async function handleExportMessage(
     let saved: { size: number } | null = null, fault: unknown;
     // A storage fault is temporary until it has outlasted the bound (#471).
     for (let attempt = 1; attempt <= STORAGE_RETRY.attempts && !saved; attempt++) {
-      if (attempt > 1 && STORAGE_RETRY.delayMs)
-        await new Promise((resolve) => setTimeout(resolve, STORAGE_RETRY.delayMs * (attempt - 1)));
+      if (attempt > 1) {
+        if (STORAGE_RETRY.delayMs)
+          await new Promise((resolve) => setTimeout(resolve, STORAGE_RETRY.delayMs * (attempt - 1)));
+        if (await cancelled(env, pkg.id)) break;
+      }
       try {
         const stored = await env.BUCKET.put(file.r2_key, bytes, {
           httpMetadata: { contentType: contentType(file.path) },
@@ -136,9 +139,15 @@ export async function handleExportMessage(
       }
     }
     if (!saved) {
-      const message = fault instanceof Error ? fault.message : "unknown storage error";
-      await fail(`Could not store ${file.path}: storage was unavailable after ${STORAGE_RETRY.attempts} attempts (${message})`);
-    } else {
+      // A PUT can succeed even when its reply and the following retries are
+      // lost. A separate bounded read can still recover that first object.
+      const cause = `Could not store ${file.path}: storage was unavailable after ${STORAGE_RETRY.attempts} attempts (${fault instanceof Error ? fault.message : "unknown storage error"})`;
+      const observed = await env.BUCKET.head(file.r2_key).catch(() => undefined);
+      if (observed === undefined) await failUnconfirmedStorage(env, pkg.id, file.id, cause);
+      else if (observed === null) await fail(cause);
+      else saved = observed;
+    }
+    if (saved) {
       const done = await env.DB.prepare(
         "UPDATE export_files SET status = 'succeeded', size_bytes = ?, error = NULL WHERE id = ? AND status = 'running'",
       )
