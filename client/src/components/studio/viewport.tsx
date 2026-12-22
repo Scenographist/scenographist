@@ -48,6 +48,7 @@ export type ViewportExtras = (context: {
   roots: Map<string, THREE.Object3D>;
   camera: THREE.Camera;
   renderer: THREE.WebGLRenderer;
+  orbit: OrbitControls;
 }) => void | (() => void);
 type Vec3 = { x: number; y: number; z: number };
 export interface CameraPose {
@@ -74,6 +75,8 @@ export interface ViewportMarker {
 }
 interface Props {
   scene: Scene;
+  /** Keep a secondary preview independent of the live Studio lens and capture. */
+  independent?: boolean;
   /** #19 read-only surface picking (review pins): object id and local point. */
   onPick?: (hit: { objectId: string; local: Vec3; world: Vec3 }) => void;
   /** #19 controlled camera: a new `key` flies the orbit camera there. */
@@ -138,6 +141,7 @@ interface Props {
 }
 export function Viewport({
   scene,
+  independent = false,
   assetUrl,
   readOnly = false,
   selected = [],
@@ -240,7 +244,7 @@ export function Viewport({
     setContextLost(false);
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
-    const unregisterRenderer=viewportBridge.registerRenderer(renderer);
+    const unregisterRenderer = independent ? undefined : viewportBridge.registerRenderer(renderer);
     if (cameraKey.current !== `${scene.id}|${view}`) {
       cameraKey.current = `${scene.id}|${view}`;
       cameraState.current = undefined;
@@ -252,7 +256,7 @@ export function Viewport({
       // Our own teardown below forces a context loss; that is not a fault.
       renderer.domElement.removeEventListener("webglcontextlost", onContextLost);
       renderer.domElement.removeEventListener("webglcontextrestored", onContextRestored);
-      unregisterRenderer();
+      unregisterRenderer?.();
       rendererRef.current = undefined;
       modelCache.current = undefined;
       cache.dispose();
@@ -260,7 +264,7 @@ export function Viewport({
       renderer.forceContextLoss();
       renderer.domElement.remove();
     };
-  }, [scene.id, view, !!onReady, maxPixelRatio, rendererGeneration]);
+  }, [scene.id, view, !!onReady, maxPixelRatio, rendererGeneration, independent]);
   useEffect(() => {
     const container = host.current;
     const renderer = rendererRef.current;
@@ -574,7 +578,7 @@ export function Viewport({
         });
         stats.set(id, { triangles:measured.triangles,vertices:measured.vertices,geometryBytes:measured.geometryBytes,asset:root.userData.sourceMeasurement, materials: materials.size, textureBytes, drawCalls:measured.drawCalls, measured: "browser" });
       }
-      viewportBridge.setStats(stats);
+      if (!independent) viewportBridge.setStats(stats);
     };
     publishStats();
     const chosen = scene.objects.filter((o) => selected.includes(o.id) && roots.get(o.id)?.visible);
@@ -939,7 +943,7 @@ export function Viewport({
       } else (camera as THREE.PerspectiveCamera).aspect = width / height;
       camera.updateProjectionMatrix();
     };
-    const cleanupExtras = extras?.({ world, roots, camera, renderer });
+    const cleanupExtras = extras?.({ world, roots, camera, renderer, orbit });
     const observer = new ResizeObserver(resize);
     observer.observe(container);
     resize();
@@ -966,6 +970,7 @@ export function Viewport({
       overlayDisposers.clear();
     };
     const syncBridge = () => {
+      if (independent) return;
       const b = viewportBridge.get();
       if (b.overlayVersion === seenVersion) return;
       seenVersion = b.overlayVersion;
@@ -990,7 +995,7 @@ export function Viewport({
         overlayGroup.add(arc, marker);
       }
     };
-    viewportBridge.registerCapture(() => {
+    if (!independent) viewportBridge.registerCapture(() => {
       renderer.render(world, camera);
       return renderer.domElement.toDataURL("image/png");
     });
@@ -998,7 +1003,7 @@ export function Viewport({
       if (disposed) return;
       frame = requestAnimationFrame(render);
       syncBridge();
-      const view = viewportBridge.get().view;
+      const view = independent ? null : viewportBridge.get().view;
       // Lens view overrides are perspective shots. The plan camera stays orthographic.
       if (view && camera instanceof THREE.PerspectiveCamera) {
         orbit.enabled = false;
@@ -1105,9 +1110,9 @@ export function Viewport({
       abort.abort();
       worldDisposers.forEach((d) => d());
       ownedPartMaterials.forEach((material) => material.dispose());
-      viewportBridge.registerCapture(null);
+      if (!independent) viewportBridge.registerCapture(null);
       // A lens view override is temporary; keep the orbit the user left.
-      if (!viewportBridge.get().view) {
+      if (independent || !viewportBridge.get().view) {
         cameraState.current = {
           position: camera.position.clone(),
           target: orbit.target.clone(),
@@ -1138,6 +1143,7 @@ export function Viewport({
     };
   }, [
     rendererGeneration,
+    independent,
     maxPixelRatio,
     scene.id,
     sceneContent,
@@ -1209,8 +1215,8 @@ export function Viewport({
           ))}
         </div>
       )}
-      {bridge.view?.aspect && <FrameGuides aspect={bridge.view.aspect} label={bridge.view.label} />}
-      {bridge.view && !bridge.view.aspect && bridge.view.label && (
+      {!independent && bridge.view?.aspect && <FrameGuides aspect={bridge.view.aspect} label={bridge.view.label} />}
+      {!independent && bridge.view && !bridge.view.aspect && bridge.view.label && (
         <p className="absolute top-3 left-3 bg-background/80 px-2 py-1 text-xs font-mono" data-testid="view-label">{bridge.view.label}</p>
       )}
       {error && (

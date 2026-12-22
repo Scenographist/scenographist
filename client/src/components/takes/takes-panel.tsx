@@ -26,6 +26,7 @@ import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Viewport, type ViewportExtras } from "@/components/studio/viewport";
 import { PublishTake } from "./publish-take";
+import { FrozenCells } from "./frozen-cells";
 
 const THUMB = { width: 320, height: 200 };
 const assetUrl = (key: string) =>
@@ -69,11 +70,16 @@ function useTake(id: string | null) {
   return useQuery<Take>({ queryKey: [`/api/takes/${id}`], enabled: !!id, staleTime: Infinity });
 }
 
-function NativeStepDownload({ takeId }: { takeId: string }) {
+function NativeTakeTools({ takeId }: { takeId: string }) {
   const take = useTake(takeId);
+  if (!take.data) return null;
+  return <><NativeStepDownload take={take.data} /><FrozenCells take={take.data} /></>;
+}
+
+function NativeStepDownload({ take }: { take: Take }) {
   const download = useMutation({
     mutationFn: async () => {
-      const response = await apiRequest("GET", `/api/takes/${takeId}/native-cad/step`);
+      const response = await apiRequest("GET", `/api/takes/${take.id}/native-cad/step`);
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
       link.href = url;
@@ -82,7 +88,7 @@ function NativeStepDownload({ takeId }: { takeId: string }) {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     },
   });
-  const parts = take.data?.snapshot?.objects.filter(object => object.visible && object.kind === CAD_KIND);
+  const parts = take.snapshot?.objects.filter(object => object.visible && object.kind === CAD_KIND);
   if (!parts?.length) return null;
   const supported = parts.every(object => {
     const parsed = savedCadParamsSchema.safeParse(object.params);
@@ -771,7 +777,7 @@ export function TakesPanel({
                           Publish…
                         </Button>
                       </div>
-                      {open && focused?.id === take.id && <NativeStepDownload key={take.id} takeId={take.id} />}
+                      {open && focused?.id === take.id && <NativeTakeTools key={take.id} takeId={take.id} />}
                       {(restoreWhy || approveWhy) && (
                         <p className="text-muted-foreground">
                           {restoreWhy && <span id={`restore-why-${take.id}`}>Restore is off · {restoreWhy}. </span>}
