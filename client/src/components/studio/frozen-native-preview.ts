@@ -91,15 +91,15 @@ export function streamFrozenNativeWorld(input: {
         current = cell;
         retryCell = undefined;
         resources.select([]);
-        for (const [id, entry] of mounted) unmount(id, entry);
+        for (const [id, entry] of Array.from(mounted)) unmount(id, entry);
         input.readyObjects([]);
         input.status(`Cell ${cell.id} exceeds the detail budget · object summaries available`);
         return;
       }
       current = cell;
       const wanted = new Set(cell.objectIds);
-      for (const [id, entry] of mounted) if (!wanted.has(id)) unmount(id, entry);
-      input.readyObjects([...mounted.keys()]);
+      for (const [id, entry] of Array.from(mounted)) if (!wanted.has(id)) unmount(id, entry);
+      input.readyObjects(Array.from(mounted.keys()));
       retryCell = () => {
         resources.retry();
         settle(cell, wanted);
@@ -136,7 +136,7 @@ export function streamFrozenNativeWorld(input: {
           layer.add(group);
           mounted.set(id, { root: group, materials });
         }
-        input.readyObjects([...mounted.keys()]);
+        input.readyObjects(Array.from(mounted.keys()));
         if (snapshot.assets.some(asset => asset.state === 'error')) {
           input.status(`Cell ${cell.id} has unavailable detail · object summaries available`, 'detail');
         } else {
