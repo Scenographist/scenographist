@@ -66,6 +66,13 @@ export class RpcError extends Error {
   }
 }
 
+/** The HTTP transport turns a valid OAuth scope refusal into a challenge. */
+export class OAuthWriteScopeRequired extends Error {
+  constructor(readonly requestId: string | number | null) {
+    super("This tool needs the scenes:write scope");
+  }
+}
+
 /** A tool-level failure: returned as a result with isError, per the MCP spec. */
 class ToolError extends Error {
   constructor(
@@ -388,10 +395,18 @@ async function commandResult(caller: Caller, sceneId: string, result: Awaited<Re
   };
 }
 
-async function callTool(caller: Caller, name: string, args: Record<string, unknown>): Promise<unknown> {
+async function callTool(
+  caller: Caller,
+  name: string,
+  args: Record<string, unknown>,
+  requestId: string | number | null,
+): Promise<unknown> {
+  if (!MCP_TOOL_NAMES.includes(name) && !findTool(name)) throw new RpcError(-32602, `Unknown tool: ${name}`);
   const grant = await tokenGrant(caller);
-  if (grant.access === "read" && !READ_TOOLS.has(name))
+  if (grant.access === "read" && !READ_TOOLS.has(name)) {
+    if (caller.token.oauthClientId) throw new OAuthWriteScopeRequired(requestId);
     throw new ToolError("This token is read-only. Create a write token in Live link to change scenes.", { status: 403 });
+  }
   if (name === "list_scenes") {
     const binds: unknown[] = [caller.userId];
     if (caller.token.sceneId) binds.push(caller.token.sceneId);
@@ -498,12 +513,10 @@ async function callTool(caller: Caller, name: string, args: Record<string, unkno
     const result = await service(() => applyProposal(caller.env, caller.userId, proposalId, rows as number[] | undefined));
     return { proposalId, ...(await commandResult(caller, proposal.sceneId, result)) };
   }
-  const tool = findTool(name);
-  if (!tool) throw new RpcError(-32602, `Unknown tool: ${name}`);
   const { sceneId: rawSceneId, ...input } = args;
   const sceneId = str({ sceneId: rawSceneId }, "sceneId");
   await checkSceneScope(caller, sceneId);
-  return runCalls(caller, sceneId, parseCalls([{ tool: tool.name, input }]));
+  return runCalls(caller, sceneId, parseCalls([{ tool: name, input }]));
 }
 
 function toolResult(value: unknown, isError = false) {
@@ -573,7 +586,7 @@ export async function handleRpc(
         if (typeof args !== "object" || Array.isArray(args))
           throw new RpcError(-32602, "arguments must be an object");
         try {
-          result = toolResult(await callTool(caller, name, args));
+          result = toolResult(await callTool(caller, name, args, req.id ?? null));
         } catch (e) {
           if (e instanceof ToolError)
             result = toolResult({ error: e.message, details: e.details }, true);
@@ -588,6 +601,7 @@ export async function handleRpc(
     return isNotification ? null : { jsonrpc: "2.0", id: req.id, result };
   } catch (e) {
     if (isNotification) return null;
+    if (e instanceof OAuthWriteScopeRequired) throw e;
     if (e instanceof RpcError)
       return {
         jsonrpc: "2.0",

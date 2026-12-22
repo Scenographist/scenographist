@@ -21,6 +21,7 @@ test('draws and reloads saved zones and ordered routes; preserves IDs through un
   await page.goto(`/studio/${initial.id}`);
   await page.getByText('Experience / Exhibition planning',{exact:true}).click();
   await page.getByLabel('Planning preset',{exact:true}).selectOption('experiential');
+  await page.getByRole('button', { name: 'Apply preset', exact: true }).click();
   await expect(page.getByRole('button',{name:'Draw venue',exact:true})).toBeEnabled();
   await page.getByRole('button',{name:'Draw venue',exact:true}).click();
   for(const [x,z] of [[-8,-4],[8,-4],[8,4],[2,4],[2,0],[-2,0],[-2,4],[-8,4]])await point(page,x,z);
