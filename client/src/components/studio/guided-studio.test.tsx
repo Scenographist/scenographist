@@ -99,14 +99,14 @@ it("nudges in plan by 0.1 m, or 1.0 m with Shift", () => {
   expect(nudge(bench, "forward", true)).toEqual({ x: 0, y: 0.25, z: 4 });
 });
 
-function renderGuided(options: { objects?: SceneObject[]; selected?: string[]; view?: GuidedView; disabled?: boolean; goTo?: unknown } = {}) {
+function renderGuided(options: { objects?: SceneObject[]; selected?: string[]; view?: GuidedView; disabled?: boolean; goTo?: unknown; mobile?: boolean } = {}) {
   const edits: SceneOp[][] = [], selections: string[][] = [], views: GuidedView[] = [], workspaces: string[] = [], next: string[] = [];
   const ref = { current: null as HTMLButtonElement | null };
   const props = {
     scene: scene(options.objects ?? [object("Bench 1"), object("Bench 2", { position: { x: 1, y: 0.25, z: 3 } })]),
     selected: options.selected ?? [],
     tool: "select" as const,
-    mobile: false,
+    mobile: options.mobile ?? false,
     onSelect: (id: string) => selections.push([id]),
     setSelected: (ids: string[]) => selections.push(ids),
     onEdit: (ops: SceneOp[]) => edits.push(ops),
@@ -163,6 +163,29 @@ it("places a 0-credit platform in an empty scene and selects it", () => {
   if (op.type === "add") {
     expect(op.object.kind).toBe("platform");
     expect(selections.at(-1)).toEqual([op.object.id]);
+  }
+});
+
+it("keeps the scene in view after the first add on a phone, and Adjust opens the size sheet", () => {
+  for (const mobile of [true, false]) {
+    const { edits, props, rerender } = renderGuided({ objects: [], mobile });
+    expect(screen.getByTestId("guided-selection-bar").textContent).toContain("Empty scene");
+    fireEvent.click(screen.getByRole("button", { name: "Place a platform" }));
+    const op = edits[0][0];
+    if (op.type !== "add") throw new Error("expected an add");
+    const added = op.object as SceneObject;
+    // The selection can land a render before the object does.
+    rerender(<GuidedStudio {...props} selected={[added.id]} />);
+    rerender(<GuidedStudio {...props} selected={[added.id]} scene={scene([added])} />);
+    const sheet = () => screen.queryByRole("complementary", { name: `${added.name} size and position` });
+    expect(!!sheet()).toBe(!mobile);
+    if (mobile) {
+      expect(screen.getByTestId("guided-selection-bar").textContent).toContain(`Selected ${added.name}`);
+      fireEvent.click(screen.getByRole("button", { name: "Adjust" }));
+      expect(sheet()).toBeTruthy();
+      expect(document.activeElement).toBe(screen.getByLabelText("Length"));
+    }
+    cleanup();
   }
 });
 
