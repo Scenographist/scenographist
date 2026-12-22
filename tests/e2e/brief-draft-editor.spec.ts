@@ -34,7 +34,7 @@ test("save, reopen and complete an interrupted experiential draft using the real
   await page.route("**/api/assets", route => route.abort("connectionreset"), { times: 1 });
   const second = { name: "second.png", mimeType: "image/png", buffer: Buffer.concat([png, Buffer.from("second")]) };
   await first.getByTestId("input-reference").setInputFiles(second);
-  await expect(page.getByText("Upload failed")).toBeVisible();
+  await expect(page.getByText("Upload failed", { exact: true })).toBeVisible();
   await first.getByRole("button", { name: "Save draft", exact: true }).press("Enter");
   await expect(first.getByText("Draft saved.", { exact: true })).toBeVisible();
   const savedAuth = await context.storageState();
