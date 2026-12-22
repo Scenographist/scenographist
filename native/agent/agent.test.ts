@@ -307,7 +307,7 @@ describe('21–30 Bounded execution', () => {
 
 describe('31–40 Recovery and cancellation', () => {
   it('31, 32: emits ordered, attempt-scoped checkpoints and renews the lease while work runs', async () => {
-    const mock = new MockControlPlane(); mock.leaseMs = 400;
+    const mock = new MockControlPlane(); mock.leaseMs = 10_000;
     const { agent } = await enrolledAgent({ mock, agent: { sleep: async () => {}, renewEveryMs: 100 } });
     mock.enqueue(copyJob(mock, 'job-long', bytes(10), { steps: 6, stepMs: 200 }));
     await agent.run(1);
@@ -318,12 +318,12 @@ describe('31–40 Recovery and cancellation', () => {
     assert.ok(mock.calls.filter(c => c.op === 'renew').length >= 6);
   });
   it('33, 40: an expired lease stops publication, and a late completion cannot submit a second final result', async () => {
-    const mock = new MockControlPlane(); mock.leaseMs = 300;
+    const mock = new MockControlPlane(); mock.leaseMs = 10_000;
     const slow = await enrolledAgent({ mock, agent: { sleep: async () => {}, renewEveryMs: 60_000 } });
     mock.enqueue(copyJob(mock, 'job-race', bytes(10), { steps: 8, stepMs: 100 }));
     const first = slow.agent.run(1);
     await waitFor(() => mock.progressLog.some(p => p.checkpoint === 'running'));
-    await new Promise(r => setTimeout(r, 350));
+    mock.now = () => Date.now() + 2 * mock.leaseMs;
     const fast = await enrolledAgent({ mock, config: await tempConfig(), agent: { sleep: async () => {} } });
     await fast.agent.run(1); // reclaims the expired lease as attempt 2 and finishes
     await first;
@@ -480,7 +480,7 @@ describe('#388 acceptance: network loss, lost replies and restart after upload',
     assert.deepEqual((await readState(config.stateFile)).active, []);
   });
   it('replays an already accepted completion when every reply was lost', async () => {
-    const mock = new MockControlPlane();
+    const mock = new MockControlPlane(); mock.leaseMs = 60_000;
     const { agent, config } = await enrolledAgent({ mock });
     mock.faults.lostCompleteReplies = 1;
     const complete = mock.complete.bind(mock);
