@@ -204,23 +204,36 @@ export async function buildManifest(
   heldOutFamilies: Iterable<string> = [],
 ): Promise<Manifest> {
   const revoked = new Set(revokedFingerprints), heldOut = new Set(heldOutFamilies);
-  const idOf = (raw: unknown) => String((raw as { id?: unknown }).id);
-  const byId = new Map(examples.map((raw) => [idOf(raw), raw as unknown]));
+  const idOf = (raw: unknown) => String((raw as { id?: unknown } | null)?.id ?? "missing-id");
+  const byId = new Map<string, unknown>();
+  for (const raw of examples) {
+    const id = idOf(raw);
+    if (byId.has(id)) throw new Error("Duplicate corpus example id");
+    byId.set(id, raw);
+  }
   const ordered = [...examples].sort((a, b) => depthOf(byId, a) - depthOf(byId, b) || idOf(a).localeCompare(idOf(b)));
   const excluded: Manifest["excluded"] = [];
   const out = new Set<string>();
   const kept: Example[] = [];
+  const keptById = new Map<string, Example>();
+  const canTrain = new Map<string, boolean>();
   for (const raw of ordered) {
     const { example, problems } = checkExample(raw);
     const id = example?.id ?? idOf(raw);
     let reason: string | null = problems[0] ?? null;
     if (!reason && example!.references.some((r) => revoked.has(r.fingerprint))) reason = "cites a revoked source";
     if (!reason && example!.parentId && out.has(example!.parentId)) reason = `descends from excluded ${example!.parentId}`;
-    if (!reason && example!.parentId && !kept.some((k) => k.id === example!.parentId)) reason = `parent ${example!.parentId} is not in the manifest`;
+    const parent = example?.parentId ? keptById.get(example.parentId) : undefined;
+    if (!reason && example!.parentId && !parent) reason = `parent ${example!.parentId} is not in the manifest`;
+    if (!reason && parent && parent.familyId !== example!.familyId) reason = "variant family differs from its parent";
     if (reason) {
       out.add(id);
       excluded.push({ id, reason });
-    } else kept.push(example!);
+    } else {
+      kept.push(example!);
+      keptById.set(id, example!);
+      canTrain.set(id, trainingEligible(example!) && (!parent || canTrain.get(parent.id) === true));
+    }
   }
   // Held-out families are never in a corpus split, directly or through a group.
   const groups = familyGroups(kept);
@@ -245,7 +258,7 @@ export async function buildManifest(
       parentId: e.parentId,
       domain: e.domain,
       split: splitByGroup.get(groups.get(e.familyId)!)!,
-      trainingEligible: trainingEligible(e),
+      trainingEligible: canTrain.get(e.id) === true,
       digest: await sha256Hex(canonical(e)),
     });
   entries.sort((a, b) => a.id.localeCompare(b.id));

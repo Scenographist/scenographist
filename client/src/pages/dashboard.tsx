@@ -13,6 +13,8 @@ import { Input } from "@/components/ui/input";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CostLine } from "@/components/ui/cost-line";
+import { SavedBrief } from "@/components/dashboard/saved-brief";
+import type { BriefDraft, DraftReference } from "@shared/brief-draft";
 import { SceneCard } from "@/components/dashboard/scene-card";
 import { openNewScene, type BreakdownPrice } from "@/components/new-scene/new-scene-sheet";
 import { SAMPLE, type CreationStart } from "@/components/new-scene/creation-panel";
@@ -63,9 +65,11 @@ const noDialogOpen = () => !document.querySelector('[role="dialog"]');
 
 function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Project[], Error>; briefRef: RefObject<HTMLTextAreaElement>; open: boolean }) {
   const { toast } = useToast();
+  const { user } = useAuth();
+  const [savedDimensions, setSavedDimensions] = useState<{ projectId: string; dimensions: BriefDraft["fixedDimensions"] }>();
   const [brief, setBrief] = useState(""),
     [discipline, setDiscipline] = useState<Discipline>("stage"),
-    [references, setReferences] = useState<{ key: string; name: string }[]>([]),
+    [references, setReferences] = useState<{ key: string | null; name: string; ref: DraftReference; projectId?: string }[]>([]),
     [uploading, setUploading] = useState(false),
     [projectId, setProjectId] = useState(""),
     [newName, setNewName] = useState<string | null>(null);
@@ -78,8 +82,22 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
     brief,
   );
   const reason = destinationReason(destination);
+  const existingProject = destination.state === "chosen" ? destination.projectId : undefined;
+  const scopedReferences = references.filter(reference => !reference.projectId || reference.projectId === existingProject);
+  const fixedDimensions = existingProject && savedDimensions?.projectId === existingProject ? savedDimensions.dimensions : undefined;
+  function resumeDraft(draft: BriefDraft) {
+    setBrief(draft.brief);
+    if (draft.discipline) setDiscipline(draft.discipline);
+    setSavedDimensions({ projectId: draft.projectId, dimensions: draft.fixedDimensions });
+    setReferences(current => [...current.filter(item => item.projectId && item.projectId !== draft.projectId),
+      ...draft.references.map(({ ref, key, status }, index) => ({
+        ref, key, projectId: draft.projectId,
+        name: `Saved reference ${index + 1}${status === "missing" ? " · unavailable" : ""}`,
+      })),
+    ]);
+  }
   async function upload(files: File[]) {
-    const room = MAX_REFERENCES - references.length;
+    const room = MAX_REFERENCES - scopedReferences.length;
     if (files.length > room) toast({ title: `Up to ${MAX_REFERENCES} references`, variant: "destructive" });
     setUploading(true);
     try {
@@ -92,7 +110,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
         });
         if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `Upload failed (${res.status})`);
         const { key } = (await res.json()) as { key: string };
-        setReferences((r) => [...r, { key, name: f.name }]);
+        setReferences((r) => [...r, { key, name: f.name, ref: { kind: "asset", key }, projectId: existingProject }]);
       }
     } catch (e) {
       toast({ title: "Upload failed", description: e instanceof Error ? e.message : String(e), variant: "destructive" });
@@ -119,7 +137,8 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
         : { newProject: { title: destination.name.trim(), category: categoryFor[discipline] } }),
       brief,
       discipline,
-      referenceKeys: references.map((r) => r.key),
+      referenceKeys: scopedReferences.flatMap(r => r.key ? [r.key] : []),
+      ...(fixedDimensions ? { fixedDimensions } : {}),
       startBreakdown: true,
     });
   }
@@ -182,12 +201,12 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
         ))}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        {references.length > 0 && (
+        {scopedReferences.length > 0 && (
           <ul className="flex flex-wrap gap-2 text-xs font-mono" aria-label="References">
-            {references.map((r) => (
-              <li key={r.key} className="border rounded px-2 py-0.5 flex items-center gap-1">
+            {scopedReferences.map((r) => (
+              <li key={JSON.stringify(r.ref)} className="border rounded px-2 py-0.5 flex items-center gap-1">
                 {r.name}
-                <button aria-label={`Remove ${r.name}`} className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center" onClick={() => setReferences((x) => x.filter((y) => y.key !== r.key))}>
+                <button aria-label={`Remove ${r.name}`} className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center" onClick={() => setReferences((x) => x.filter(y => y !== r))}>
                   <X className="h-3 w-3" />
                 </button>
               </li>
@@ -195,8 +214,8 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
           </ul>
         )}
         <input ref={file} type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" data-testid="input-reference" onChange={(e) => void upload(Array.from(e.target.files ?? []))} />
-        <Button variant="outline" size="sm" className={touch} disabled={uploading || references.length >= MAX_REFERENCES} onClick={() => file.current?.click()}>
-          <Paperclip className="h-4 w-4 mr-1" /> {uploading ? "Uploading…" : `Attach · ${references.length}/${MAX_REFERENCES}`}
+        <Button variant="outline" size="sm" className={touch} disabled={uploading || scopedReferences.length >= MAX_REFERENCES} onClick={() => file.current?.click()}>
+          <Paperclip className="h-4 w-4 mr-1" /> {uploading ? "Uploading…" : `Attach · ${scopedReferences.length}/${MAX_REFERENCES}`}
         </Button>
       </div>
       <BriefProjectLine
@@ -208,6 +227,9 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
         onRetry={() => void projects.refetch()}
         touch={touch}
       />
+      {existingProject && <SavedBrief key={`${user?.id}:${existingProject}`} projectId={existingProject}
+        content={{ brief, discipline, references: scopedReferences.map(ref => ref.ref) }}
+        onResume={resumeDraft} disabled={uploading} active={open} />}
       <div className="flex flex-wrap items-center gap-2">
         <details className="text-sm" data-testid="brief-options">
           <summary className={`cursor-pointer text-xs font-mono text-muted-foreground inline-flex items-center ${touch}`}>
@@ -222,7 +244,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
           </div>
         </details>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
-          {destinationKnown(destination) && <BriefPrice references={references.length} />}
+          {destinationKnown(destination) && <BriefPrice references={scopedReferences.filter(reference => reference.key).length} />}
           <Button
             disabled={!canStart}
             className={touch}
@@ -237,8 +259,8 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
       {reason && (
         <p id="brief-start-reason" className="text-xs font-mono text-muted-foreground" data-testid="brief-start-reason">
           {reason}
-          {brief.trim() || references.length
-            ? ` Your text${references.length ? ` and ${references.length} ${references.length === 1 ? "reference" : "references"}` : ""} ${references.length ? "are" : "is"} kept.`
+          {brief.trim() || scopedReferences.length
+            ? ` Your text${scopedReferences.length ? ` and ${scopedReferences.length} ${scopedReferences.length === 1 ? "reference" : "references"}` : ""} ${scopedReferences.length ? "are" : "is"} kept.`
             : ""}
         </p>
       )}

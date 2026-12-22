@@ -7,7 +7,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
 import { KERNELS, selectBackend, type BackendSelection, type DeviceProbe } from '../../../../native/render/backend';
 import { compareStills, DEFAULT_TOLERANCES, type ComparisonRecord } from '../../../../native/render/compare';
 import { displayByte } from '../../../../native/render/color';
@@ -20,8 +19,6 @@ import { KERNEL_IDS, validateGpuVisualReceipt } from './validate.mjs';
 import { VISUAL_TOLERANCES } from './tolerances.mjs';
 
 const REV = '9f0cde63ad632c58d2c03a0cfa8896b4de8438ce';
-const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0 && spawnSync('ffprobe', ['-version']).status === 0;
-const needsFfmpeg = { skip: hasFfmpeg ? false : 'ffmpeg/ffprobe not installed: the independent decode in native/render/compare.ts cannot run' } as const;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 const codes = (doc: unknown) => validateGpuVisualReceipt(doc).map((p: { code: string }) => p.code);
@@ -48,7 +45,7 @@ test('pinned thresholds and kernels equal native/render, so drift is caught', ()
   assert.deepEqual(KERNEL_IDS, KERNELS.map((k) => k.id));
 });
 
-test('positive (real render): a CPU reference still compared with itself claims visual parity and no GPU', needsFfmpeg, async () => {
+test('positive (real render): a CPU reference still compared with itself claims visual parity and no GPU', async () => {
   const take = fixtureTake();
   const still = (seed: number) => renderStill(take.bundle, { takeDigest: take.digest, cameraId: 'cam-1', profile: 'preview', seed }, 'pinned-reference');
   const ref = still(7), cand = still(7);

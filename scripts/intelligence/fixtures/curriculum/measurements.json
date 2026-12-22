@@ -1,0 +1,179 @@
+{
+  "_comment": "SCENO-INT-37 (#617). Generations g1..g3 are those of the SCENO-INT-32 memory tests. results[g][task]=passed.",
+  "tasks": [
+    {
+      "id": "task-open1-1",
+      "capability": "openings",
+      "level": 1,
+      "introducedRound": 4
+    },
+    {
+      "id": "task-open1-2",
+      "capability": "openings",
+      "level": 1,
+      "introducedRound": 4
+    },
+    {
+      "id": "task-open1-3",
+      "capability": "openings",
+      "level": 1,
+      "introducedRound": 4
+    },
+    {
+      "id": "task-open1-4",
+      "capability": "openings",
+      "level": 1,
+      "introducedRound": 4
+    },
+    {
+      "id": "task-open2-1",
+      "capability": "openings",
+      "level": 2,
+      "introducedRound": 4
+    },
+    {
+      "id": "task-open2-2",
+      "capability": "openings",
+      "level": 2,
+      "introducedRound": 4
+    },
+    {
+      "id": "task-open2-3",
+      "capability": "openings",
+      "level": 2,
+      "introducedRound": 4
+    },
+    {
+      "id": "task-open2-4",
+      "capability": "openings",
+      "level": 2,
+      "introducedRound": 4
+    },
+    {
+      "id": "task-door-03",
+      "capability": "openings",
+      "level": 2,
+      "introducedRound": 4
+    },
+    {
+      "id": "task-open3-1",
+      "capability": "openings",
+      "level": 3,
+      "introducedRound": 4
+    },
+    {
+      "id": "task-path1-1",
+      "capability": "routes",
+      "level": 1,
+      "introducedRound": 4
+    },
+    {
+      "id": "task-path1-2",
+      "capability": "routes",
+      "level": 1,
+      "introducedRound": 4
+    },
+    {
+      "id": "task-path1-3",
+      "capability": "routes",
+      "level": 1,
+      "introducedRound": 4
+    },
+    {
+      "id": "task-path2-1",
+      "capability": "routes",
+      "level": 2,
+      "introducedRound": 4
+    },
+    {
+      "id": "task-path2-2",
+      "capability": "routes",
+      "level": 2,
+      "introducedRound": 4
+    },
+    {
+      "id": "task-path2-3",
+      "capability": "routes",
+      "level": 2,
+      "introducedRound": 4
+    },
+    {
+      "id": "task-audio1-1",
+      "capability": "audio-timing",
+      "level": 1,
+      "introducedRound": 4
+    },
+    {
+      "id": "task-audio1-2",
+      "capability": "audio-timing",
+      "level": 1,
+      "introducedRound": 4
+    },
+    {
+      "id": "task-route-01",
+      "capability": "routes",
+      "level": 1,
+      "introducedRound": 4
+    },
+    {
+      "id": "task-old-02",
+      "capability": "openings",
+      "level": 1,
+      "introducedRound": 2
+    },
+    {
+      "id": "task-light-01",
+      "capability": "lighting",
+      "level": 1,
+      "introducedRound": 4
+    }
+  ],
+  "results": {
+    "g2": {
+      "task-open1-1": true,
+      "task-open1-2": true,
+      "task-open1-3": true,
+      "task-open1-4": true,
+      "task-open2-1": true,
+      "task-open2-2": true,
+      "task-open2-3": false,
+      "task-open2-4": false,
+      "task-door-03": true,
+      "task-open3-1": true,
+      "task-path1-1": true,
+      "task-path1-2": true,
+      "task-path1-3": true,
+      "task-path2-1": true,
+      "task-path2-2": false,
+      "task-path2-3": false,
+      "task-audio1-1": true,
+      "task-audio1-2": true,
+      "task-route-01": true,
+      "task-old-02": false,
+      "task-light-01": true
+    },
+    "g3": {
+      "task-open1-1": true,
+      "task-open1-2": true,
+      "task-open1-3": true,
+      "task-open1-4": true,
+      "task-open2-1": true,
+      "task-open2-2": true,
+      "task-open2-3": true,
+      "task-open2-4": false,
+      "task-door-03": true,
+      "task-open3-1": true,
+      "task-path1-1": true,
+      "task-path1-2": true,
+      "task-path1-3": false,
+      "task-path2-1": true,
+      "task-path2-2": true,
+      "task-path2-3": true,
+      "task-audio1-1": true,
+      "task-audio1-2": true,
+      "task-route-01": true,
+      "task-old-02": false,
+      "task-light-01": true
+    }
+  }
+}

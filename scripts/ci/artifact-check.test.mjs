@@ -154,10 +154,12 @@ test('ci.yml: every upload is preceded by its check and runs only when it is saf
     // The check step's id is `artifact`, or `artifact-<suffix>` where one job uploads twice; the upload reads that same id.
     const id = /^ {6}- id: (artifact(?:-[a-z]+)?)$/.exec(lines[i - 3])?.[1];
     assert.ok(id, `line ${i - 2}: ${lines[i - 3]}`);
-    assert.equal(lines[i + 1], `        if: always() && steps.${id}.outputs.safe == 'true'`, `line ${i + 2}`);
-    assert.equal(lines[i + 2], '        with:');
-    const name = /^ {10}name: (\S+?)(?:-\$\{\{ matrix\.shard \}\})?$/.exec(lines[i + 3])?.[1];
-    assert.ok(name in ARTIFACTS, `line ${i + 4}: ${lines[i + 3]}`);
+    const withIndex = id === 'artifact-intelligence' ? i + 4 : i + 2;
+    const readiness = id === 'artifact-intelligence' ? "steps.intelligence-evidence.outputs.manifest-ready == 'true' && " : '';
+    assert.equal(lines[i + 1], `        if: always() && ${readiness}steps.${id}.outputs.safe == 'true'`, `line ${i + 2}`);
+    assert.equal(lines[withIndex], '        with:');
+    const name = /^ {10}name: (\S+?)(?:-\$\{\{ matrix\.shard \}\})?$/.exec(lines[withIndex + 1])?.[1];
+    assert.ok(name in ARTIFACTS, `line ${withIndex + 2}: ${lines[withIndex + 1]}`);
     assert.deepEqual(lines.slice(i - 3, i), [`      - id: ${id}`, '        if: always()', `        run: node scripts/ci/artifact-check.mjs ${name}`], name);
     const end = lines.findIndex((l, k) => k > i && /^ {0,6}\S/.test(l) && !l.trimStart().startsWith('#'));
     const path = lines.slice(i, end < 0 ? undefined : end).map((l) => /^ {10}path: (.+)$/.exec(l)?.[1]).find(Boolean);

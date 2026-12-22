@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import base64
 import io
+from hashlib import sha256
 import json
 import posixpath
 import sys
@@ -191,7 +192,7 @@ def instant(value) -> datetime | None:
     return parsed if parsed.tzinfo is not None else None
 
 
-def published_identity(drop: dict, files: dict[str, bytes], j: Joins) -> None:
+def published_identity(drop: dict, files: dict[str, bytes], unpacked: dict[str, dict[str, bytes]], j: Joins) -> None:
     """#491: the route's receipt and manifest source against take a, its scene, project and owner."""
     p, a = drop["published"], drop["a"]
     take, snap = a["take"], a["snapshot"]
@@ -209,8 +210,12 @@ def published_identity(drop: dict, files: dict[str, bytes], j: Joins) -> None:
     digest = at(pub, "digest")
     j.same("publication.json publicationId", at(pub, "publicationId"), "the id derived from publication.json digest", "pub_" + str(digest)[:24])
     of_a = [a["packageId"], drop["again"]["packageId"]]
-    if at(p, "packageId") not in of_a:
-        j.fails.append(f"identity_mismatch: published.packageId: {at(p, 'packageId')!r}, but take a's packages (first export, exported again) are {of_a!r}")
+    package_id = at(p, "packageId")
+    package_files = None
+    if package_id not in of_a:
+        j.fails.append(f"identity_mismatch: published.packageId: {package_id!r}, but take a's packages (first export, exported again) are {of_a!r}")
+    else:
+        package_files = unpacked["a" if package_id == of_a[0] else "again"]
 
     # The manifest's source is take a's own row and the frozen snapshot's scene and project.
     m = "publication.json manifest.source"
@@ -248,11 +253,29 @@ def published_identity(drop: dict, files: dict[str, bytes], j: Joins) -> None:
         j.fails.append(f"identity_mismatch: {r} at: {at(receipt, 'at')!r} is not a time at or after take a take.createdAt {take['createdAt']!r}")
 
     # The archive holds exactly the two documents and the manifest's files.
-    listed = {"files/" + f["path"] for f in at(pub, "manifest", "files")} | {PUBLICATION_JSON, RECEIPT_JSON}
+    rows = at(pub, "manifest", "files")
+    listed = {"files/" + row["path"] for row in rows} | {PUBLICATION_JSON, RECEIPT_JSON}
     for n in sorted(set(files) - listed):
         j.fails.append(f"identity_mismatch: published ZIP: {n} is not publication.json, receipt.json or a manifest file")
     for n in sorted(listed - set(files)):
         j.fails.append(f"identity_mismatch: published ZIP: {n} is listed in the manifest, not in the ZIP")
+
+    # A valid publication of this route preserves the chosen export package's
+    # stored bytes. Hash/path agreement inside the publication alone does not
+    # bind that publication to the package it claims to seal.
+    if package_files is not None:
+        for row in rows:
+            path = row["path"]
+            name = "files/" + path
+            if name not in files:
+                continue
+            archive_bytes = files[name]
+            source_bytes = package_files.get(path)
+            if source_bytes is None or source_bytes != archive_bytes:
+                j.fails.append(f"identity_mismatch: published ZIP {name}: bytes differ from the named export package")
+                continue
+            j.same(f"publication.json files/{path}.bytes", at(row, "bytes"), "the named export file size", len(source_bytes))
+            j.same(f"publication.json files/{path}.sha256", at(row, "sha256"), "the named export file digest", sha256(source_bytes).hexdigest())
 
 
 def entries(archive_b64: str) -> dict[str, bytes]:
@@ -287,6 +310,7 @@ def main() -> int:
         return 1
     joins = Joins()
     unpacked = {}
+    published_files = {}
     for key in TAKES:
         t = drop[key]
         files = entries(t["archive"])
@@ -299,18 +323,6 @@ def main() -> int:
         if downloads != files:
             fails.append(f"take {key}: per-file downloads differ from the ZIP: "
                          f"{sorted(p for p in set(files) | set(downloads) if files.get(p) != downloads.get(p))}")
-        for path, data in files.items():
-            p = out / key / "archive" / path
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_bytes(data)
-        (out / f"{key}-fixture.json").write_text(json.dumps({
-            "name": f"stored-{key}",
-            "note": "Synthetic. A frozen take's engine package rendered in workerd, stored in R2 and read back through the archive route.",
-            "ownerId": drop["ownerId"],
-            "take": t["take"],
-            "snapshot": t["snapshot"],
-            "liveAfterFreeze": {"revision": t["take"]["sceneRevision"], "objectPatches": {}, "addedObjectId": "none"},
-        }, indent=1) + "\n")
         print(f"take {key}: {len(files)} ZIP entries match the package's file list and each file's download" if not fails else f"take {key}: see failures")
     # Take A exported again after the live edits: same take, same files, byte for byte.
     if drop["again"]["take"] != drop["a"]["take"]:
@@ -334,14 +346,10 @@ def main() -> int:
             fails.append(f"publish twice answered {p['statuses']} {p['status']}, not [201, 200] applied then unchanged")
         if p["publicationId"][0] != p["publicationId"][1]:
             fails.append(f"publish twice gave two publications: {p['publicationId']}")
-        files = entries(p["archive"])
-        published_identity(drop, files, joins)
-        for path, data in files.items():
-            q = out / "published" / "drop" / path
-            q.parent.mkdir(parents=True, exist_ok=True)
-            q.write_bytes(data)
+        published_files = entries(p["archive"])
+        published_identity(drop, published_files, unpacked, joins)
         print(f"take a published through the route: {p['status'][0]} then {p['status'][1]}, "
-              f"{p['publicationId'][0]}, drop entries {sorted(files)}")
+              f"{p['publicationId'][0]}, drop entries {sorted(published_files)}")
     # One scene, one project and one owner throughout; take b is another take of it.
     for key in ("b", "again"):
         joins.same(f"take {key} take.sceneId", drop[key]["take"]["sceneId"], "take a take.sceneId", drop["a"]["take"]["sceneId"])
@@ -356,9 +364,30 @@ def main() -> int:
         print("identity: each take's package, links, snapshot and engine manifest name that take and scene"
               + ("; the receipt, the manifest source and both reply ids name take a, its scene, project, owner and the archive's publication" if "published" in drop else ""))
     fails += joins.fails
-    for f in fails:
-        print("FAIL " + f)
-    return 1 if fails else 0
+    if fails:
+        for f in fails:
+            print("FAIL " + f)
+        return 1
+
+    for key, files in unpacked.items():
+        t = drop[key]
+        for path, data in files.items():
+            p = out / key / "archive" / path
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data)
+        (out / f"{key}-fixture.json").write_text(json.dumps({
+            "name": f"stored-{key}",
+            "note": "Synthetic. A frozen take's engine package rendered in workerd, stored in R2 and read back through the archive route.",
+            "ownerId": drop["ownerId"],
+            "take": t["take"],
+            "snapshot": t["snapshot"],
+            "liveAfterFreeze": {"revision": t["take"]["sceneRevision"], "objectPatches": {}, "addedObjectId": "none"},
+        }, indent=1) + "\n")
+    for path, data in published_files.items():
+        q = out / "published" / "drop" / path
+        q.parent.mkdir(parents=True, exist_ok=True)
+        q.write_bytes(data)
+    return 0
 
 
 if __name__ == "__main__":

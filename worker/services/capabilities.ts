@@ -134,7 +134,7 @@ function adapterRequires(a: ProviderAdapter): string[] {
 
 function specs(): Spec[] {
   const list: Spec[] = [
-    { id: "billing.checkout", area: "billing", label: "Payment", provider: "stripe", requires: ["STRIPE_SECRET_KEY"] },
+    { id: "billing.checkout", area: "billing", label: "Payment", provider: "stripe", requires: ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"] },
     { id: "billing.webhook", area: "billing", label: "Subscription sync", provider: "stripe", requires: ["STRIPE_WEBHOOK_SECRET"] },
   ];
   const kinds = Object.keys(KIND_LABEL);

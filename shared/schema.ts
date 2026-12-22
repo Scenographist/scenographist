@@ -9,18 +9,18 @@ export type ProjectStatus = "draft" | "active" | "completed";
 export const chatTypeInfo: Record<ChatType, { name: string; description: string; features: string[] }> = {
   concept: {
     name: "Concept",
-    description: "Unlimited Image Renders, Basic Video & Limited CAD",
-    features: ["Unlimited image renders", "Basic video generation", "Limited CAD import"],
+    description: "Manual scene editing and limited CAD",
+    features: ["Manual scene editing", "Generation subject to workspace availability", "Limited CAD import"],
   },
   studio: {
     name: "Studio",
-    description: "Unlimited High-Fidelity Images, Unlimited SD Video/Animations, Full CAD",
-    features: ["High-fidelity images", "Unlimited SD videos", "Full CAD import/export"],
+    description: "High-fidelity images, SD video and full CAD",
+    features: ["High-fidelity images", "SD video where available", "Full CAD import/export"],
   },
   production: {
     name: "Production",
-    description: "Unlimited Image Renders, Team Collaboration & Custom Features",
-    features: ["Unlimited renders", "Team collaboration", "Custom features", "Priority support"],
+    description: "Team collaboration, rendering and custom features",
+    features: ["Rendering where available", "Team collaboration", "Custom features", "Priority support"],
   },
 };
 

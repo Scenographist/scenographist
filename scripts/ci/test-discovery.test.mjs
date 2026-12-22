@@ -174,6 +174,8 @@ test('draw-specs fixture: a deliberate selection mismatch fails and names the sp
 test('draw-input.yml: both path lists name every selected spec', () => {
   const workflow = readFileSync(join(root, '.github/workflows/draw-input.yml'), 'utf8');
   const selected = SELECTED.map((s) => `tests/e2e/${s}`);
+  const harness = ['package.json', 'package-lock.json', 'tests/e2e/fixture-auth.ts', 'tests/e2e/registration-pacing.ts'];
+  assert.deepEqual(drawPathsMissing(harness, workflow), []);
   assert.deepEqual(drawPathsMissing(selected, workflow), []);
   // Negative control: the push list loses one spec.
   const last = workflow.lastIndexOf('      - tests/e2e/draw-targets.spec.ts\n');

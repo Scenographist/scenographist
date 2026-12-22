@@ -1,0 +1,30 @@
+# Boot posture and data handling gates
+
+The disposable-cloud agent refuses to start before reading an enrollment code when network and recipe-namespace evidence is unavailable. The current CLI supplies no live network witness, so cloud startup stays closed. Local and dedicated profiles retain their existing mock transport. The verifier takes kernel status fields and a bounded matrix of observations. Synthetic observations cannot authorize startup. It outputs only fixed check names, the effective UID and a validated capability mask. The cancellation test uses the fixture child's own PID to prove that the exact process exits on cancellation, even on a host without Linux procfs.
+
+Run the software checks with `node --import tsx --test native/agent/*.test.ts native/render/*agent.test.ts native/cloud/*.test.ts`. These tests use fixture traffic and do not contact metadata endpoints. The Linux VM checks must run from the actual recipe namespace before activating a cloud node.
+
+| Baseline item | Gate | Evidence required |
+| --- | --- | --- |
+| Hostname-restricted proxy, direct egress block | Before first VM | Exact approved control plane and R2 origins pass through the proxy. Both origins and another Cloudflare-fronted host fail when contacted directly; the proxy refuses that third host. |
+| IPv4 and IPv6 metadata block | Before first VM | The actual recipe process cannot connect to either metadata address. An unavailable or indeterminate check fails startup. |
+| Non-root process and no capabilities | Before first VM | Record all kernel UID fields, empty capability sets and `NoNewPrivs` in the recipe execution context. |
+| Provider image and guest agents | Before first VM | Identify approved image, cloud-init changes and guest agent presence for the reviewed launch. Preserve the owner decision about residual provider trust. |
+| Encrypted scratch and resource boundaries | Before customer work | Ephemeral in-memory key, unreadability after power-off, and CPU, memory, disk and process limit evidence. |
+| Tenant isolation | Before customer work | One tenant per VM for its lifetime, attempt-scoped storage grants, quota and negative authorization fixtures, and cleanup evidence. |
+| Customer-supplied plugins, cross-tenant GPU sharing, confidential computing and Kubernetes policies | Outside current scope | Owner decision D15 governs any change. |
+
+## Data classification
+
+This table records evidence requirements. It does not set a residency region, deletion period or production quote.
+
+| Class | Residency authority | Retention and deletion evidence |
+| --- | --- | --- |
+| Released inputs and their checksums | Owner-approved storage and execution regions for project data | Released-version deletion receipt; replicate/backup handling under the restore runbook. |
+| Attempt transfers and unpublished outputs | Same approved execution region; only the assigned attempt may read or write | D20 for staging; verify scoped prefix removal and denial of a stale attempt grant. |
+| Node scratch, including payloads and temporary renders | The assigned VM, one tenant for its lifetime | Attempt cleanup receipt, shutdown unreadability and teardown verification. Real GPU memory and shutdown evidence remain pending. |
+| Released renders and derived assets | Owner-approved locations for released outputs | D20 (rest); scoped deletion evidence in origin store and backup recovery policy. |
+| Attempt logs and identifiers | Owner-approved location for restricted operational metadata | D20 (logs) for the first run; D20 (rest) thereafter. No log retention rule is set while those decisions are blank. |
+| Database snapshots and backups | Owner-approved isolated restore environment | Metadata and asset-manifest checksums, retention and deletion evidence from #131. |
+
+D17a and D17b govern the staging target and Cloudflare budget. Provider and region approval, customer quotas, D20 retention, published subprocessor disclosure and any relaxation of VM lifetime isolation remain owner decisions. See the [decision register](https://github.com/Scenographist/scenographist/issues/439). Budget verification and confirmation for costly MCP requests and Fleet actions remain proposed acceptance for #142 and #390.

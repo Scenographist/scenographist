@@ -209,7 +209,7 @@ describe("selected-file import (fixture drive-selected-vs-unselected)", () => {
     expect(big).toMatchObject({ ok: true, reference: null, receipt: { status: "refused", error: "too_large" } });
   });
 
-  it("imports an unchanged binary revision again when its project file was deleted, and only then", async () => {
+  it("does not restore an unchanged binary revision after the project copy was deleted", async () => {
     const content = "%PDF-synthetic plan";
     const checksum = await sha256(new TextEncoder().encode(content));
     const pdf: Stored = { id: fixture.files.selected.id, name: "Hall B plan.pdf", mimeType: "application/pdf", version: "3", headRevisionId: "0Bsynthetic", modifiedTime: "2026-12-08T10:00:00.000Z", size: "19", sha256Checksum: checksum, content };
@@ -222,20 +222,21 @@ describe("selected-file import (fixture drive-selected-vs-unselected)", () => {
     expect(same).toMatchObject({ ok: true, reference: { kind: "file", fileId: checksum }, receipt: { status: "unchanged" } });
     expect(drive.calls.filter((c) => c.startsWith("download:"))).toHaveLength(1);
     expect(attached).toHaveLength(1); // no second put
-    // Deleted from Files: the same revision is imported again.
+    // Deleted from Files: preserve the refusal and the original import receipt.
     attached.length = 0;
     const again = await run(drive, sink, pdf.id, [first.receipt]);
-    expect(again).toMatchObject({ ok: true, reference: { kind: "file", fileId: checksum }, receipt: { status: "applied" } });
-    expect(drive.calls.filter((c) => c.startsWith("download:"))).toHaveLength(2);
+    expect(again).toMatchObject({ ok: true, reference: null, receipt: { status: "refused", error: "target_deleted" } });
+    expect(drive.calls.filter((c) => c.startsWith("download:"))).toHaveLength(1);
+    expect(attached).toEqual([]);
   });
 
-  it("leaves an exported Doc unchanged at the same version, deleted or not (Drive gives it no checksum)", async () => {
+  it("retains the imported content identity for a deleted Doc export", async () => {
     const drive = fakeDrive(folder()), { sink, attached } = fakeSink();
     const first = await run(drive, sink, fixture.files.selected.id);
     if (!first.ok) throw new Error(first.error);
     attached.length = 0;
     const again = await run(drive, sink, fixture.files.selected.id, [first.receipt]);
-    expect(again).toMatchObject({ ok: true, reference: null, receipt: { status: "unchanged" } });
+    expect(again).toMatchObject({ ok: true, reference: null, receipt: { status: "refused", error: "target_deleted" } });
     expect(drive.calls.filter((c) => c.startsWith("export:"))).toHaveLength(1);
   });
 

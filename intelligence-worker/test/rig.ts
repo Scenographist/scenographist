@@ -25,7 +25,7 @@ export const asKeysBinding = (d: EmulatedD1) => d as EmulatedD1 & KeysBinding;
 export const asDlqBinding = (m: { metrics(): Promise<DlqMetrics> }) => m as unknown as DlqMetricsBinding;
 
 export interface Rig {
-  env: Env & { INTEL_DB: EmulatedD1; INTEL_KEYS: EmulatedD1 & KeysBinding; INTEL_QUARANTINE: EmulatedR2; INTEL_QUEUE: EmulatedQueue };
+  env: Env & { INTEL_DB: EmulatedD1; INTEL_KEYS: EmulatedD1 & KeysBinding; INTEL_QUARANTINE: EmulatedR2; INTEL_OBJECTS: EmulatedR2; INTEL_QUEUE: EmulatedQueue };
   /** What INTEL_DLQ_METRICS.metrics() answers; `null` makes it throw. */
   dlq: { metrics: DlqMetrics | null; calls: number };
   pairs: Record<string, Pair>;
@@ -40,8 +40,8 @@ export interface Rig {
 }
 
 /** Fresh databases, a collector and a reviewer key, the owner's rows written directly (as in the D1 console). */
-export function rig({ released = true } = {}): Rig {
-  const { db, keys } = emulatedDatabases();
+export function rig({ released = true, migrationCount }: { released?: boolean; migrationCount?: number } = {}): Rig {
+  const { db, keys } = emulatedDatabases(migrationCount);
   const pairs: Record<string, Pair> = {};
   for (const [keyId, identity] of [['collector-k1', 'collector'], ['reviewer-k1', 'reviewer'], ['collector-k0', 'collector']]) {
     pairs[keyId] = generateKeyPairSync('ed25519');
@@ -57,7 +57,7 @@ export function rig({ released = true } = {}): Rig {
     if (!dlq.metrics) throw new Error('metrics unavailable');
     return dlq.metrics;
   };
-  const env = { INTEL_DB: db, INTEL_KEYS: asKeysBinding(keys), INTEL_QUARANTINE: emulatedR2(), INTEL_QUEUE: emulatedQueue(), INTEL_DLQ_METRICS: asDlqBinding({ metrics }) };
+  const env = { INTEL_DB: db, INTEL_KEYS: asKeysBinding(keys), INTEL_QUARANTINE: emulatedR2(), INTEL_OBJECTS: emulatedR2(), INTEL_QUEUE: emulatedQueue(), INTEL_DLQ_METRICS: asDlqBinding({ metrics }) };
   const logs: Record<string, unknown>[] = [];
   const alerts: string[] = [];
   const clock = { now: 1_800_000_000 };

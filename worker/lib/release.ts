@@ -1,4 +1,4 @@
-import { publicRelease, RELEASE_CONTRACT, API_CONTRACT, CAPABILITY_VERSION } from '../../shared/release';
+import { apiBuildStamp, publicRelease, RELEASE_CONTRACT, API_CONTRACT, CAPABILITY_VERSION } from '../../shared/release';
 import type { Env } from '../env';
 declare const SCENOGRAPHIST_API_RELEASE: unknown;
 export function apiRelease(env:Env){
@@ -8,4 +8,9 @@ export function apiRelease(env:Env){
   const servingVersion=metadata && /^[0-9a-f-]{36}$/i.test(metadata.id)
     ? {id:metadata.id,createdAt:publicRelease({builtAt:metadata.timestamp},'api').builtAt}:null;
   return {contract:RELEASE_CONTRACT,release,servingVersion,checkedAt:new Date().toISOString()};
+}
+
+export function servingApiBuild(env: Env) {
+  const { release, servingVersion } = apiRelease(env);
+  return apiBuildStamp(release, servingVersion?.id);
 }

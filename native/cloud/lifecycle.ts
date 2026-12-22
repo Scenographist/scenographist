@@ -17,7 +17,7 @@ export class FakeClock {
 }
 
 type State = 'running' | 'terminated';
-export interface FakeResource { id: string; kind: 'instance' | 'disk' | 'address'; teardownId: string; state: State | 'present' | 'deleted'; deleteOnTerminate: boolean; /** Deletion protection or a reserved address: survives a teardown that does not name it. */ retained: boolean; createdAt: number; endedAt: number | null }
+export interface FakeResource { id: string; kind: 'instance' | 'disk' | 'address' | 'snapshot'; farmTag?: string; teardownId: string; state: State | 'present' | 'deleted'; deleteOnTerminate: boolean; /** Deletion protection or a reserved address: survives a teardown that does not name it. */ retained: boolean; createdAt: number; endedAt: number | null }
 
 export class FakeProvider {
   readonly resources = new Map<string, FakeResource>();
@@ -29,19 +29,22 @@ export class FakeProvider {
   constructor(private readonly clock: FakeClock) {}
 
   /** Creates what an applied plan would create. Only for the dry-run fixture. */
-  createFrom(plan: ProvisioningPlan, opts: { leakScratch?: boolean; staticAddress?: boolean } = {}) {
+  createFrom(plan: ProvisioningPlan, opts: { leakScratch?: boolean; staticAddress?: boolean; snapshot?: boolean; farmTag?: string } = {}) {
     if (plan.status !== 'ready-for-operator') throw new Error(`Plan is ${plan.status}: ${plan.blockers.join('; ')}`);
     if (!plan.node.providerSideStop) throw new Error('Plan has no provider-side stop');
     const td = plan.teardown.teardownId, at = this.clock.now();
+    const deadline = Date.parse(plan.node.providerSideStop.at);
+    if (!Number.isFinite(deadline) || deadline <= at) throw new Error('The provider-side lifetime must end after creation');
     const add = (kind: FakeResource['kind'], deleteOnTerminate: boolean, retained = false) => {
       const id = `${kind}-${++this.seq}`;
-      this.resources.set(id, { id, kind, teardownId: td, state: kind === 'instance' ? 'running' : 'present', deleteOnTerminate, retained, createdAt: at, endedAt: null });
+      this.resources.set(id, { id, kind, farmTag: opts.farmTag, teardownId: td, state: kind === 'instance' ? 'running' : 'present', deleteOnTerminate, retained, createdAt: at, endedAt: null });
       return id;
     };
     const instance = add('instance', false);
     for (const d of plan.node.disks) { const leak = !!opts.leakScratch && d.role === 'scratch'; add('disk', leak ? false : d.deleteOnTerminate, leak); }
     if (opts.staticAddress) add('address', false, true);
-    this.scheduledStops.set(instance, Date.parse(plan.node.providerSideStop.at));
+    if (opts.snapshot) add('snapshot', false);
+    this.scheduledStops.set(instance, deadline);
     return instance;
   }
 
@@ -64,6 +67,29 @@ export class FakeProvider {
     }
     this.calls.push({ op: 'delete', teardownId, at: this.clock.now(), ok: true });
   }
+  /** Independently observed inventory, copied so a caller cannot modify provider state. */
+  listFarmResources(farmTag: string) {
+    return [...this.resources.values()].filter(resource => resource.farmTag === farmTag).map(resource => ({ ...resource }));
+  }
+
+  /** Individual fixture deletion. Re-check the resource, scope and explicit exemptions at the write. */
+  destroyFarmResource(resource: Pick<FakeResource, 'id' | 'farmTag' | 'kind' | 'teardownId'>, standing: ReadonlySet<string>) {
+    const current = this.resources.get(resource.id);
+    if (!current || !resource.farmTag || current.farmTag !== resource.farmTag ||
+        current.kind !== resource.kind || current.teardownId !== resource.teardownId || standing.has(current.id)) return false;
+    if (current.state !== 'running' && current.state !== 'present') return false;
+    if (this.failDeletes > 0) {
+      this.failDeletes -= 1;
+      throw new Error('provider timeout');
+    }
+    // Individual sweep actions never cascade. The sweeper reviews every disk,
+    // address and snapshot against its own current tag and exemption.
+    current.state = current.kind === 'instance' ? 'terminated' : 'deleted';
+    current.endedAt = this.clock.now();
+    this.calls.push({ op: 'sweep', teardownId: current.teardownId, at: this.clock.now(), ok: true });
+    return true;
+  }
+
   /** Billable resources still present for a teardown id (instances running, disks and addresses not deleted). */
   leftovers(teardownId?: string) {
     return [...this.resources.values()].filter(r => (!teardownId || r.teardownId === teardownId) && (r.state === 'running' || r.state === 'present'))

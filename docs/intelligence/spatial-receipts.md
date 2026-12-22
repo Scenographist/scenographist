@@ -97,12 +97,33 @@ can catch the change:
 A route the checker did not report makes the receipt incomplete. Every refusal
 is exercised.
 
+## Opening schedule
+
+The opening receipt compares the actual BIM CSV to an independently authored
+schedule. Each of the 17 cells, row identity, uniqueness, row width and sort
+order are checked. Numeric cells carry metres or degrees and have zero
+tolerance against the expected six-decimal CSV value. The Fit cell has a
+separate exact match. The scene input, expected schedule and actual CSV are
+bound by digest to the tested commit.
+
+The synthetic wall is 6 m long, 0.2 m thick and 3 m high. Each 1 m by 1 m
+opening tests one of four boundaries (end, centre line, sill and head), at 1 mm
+and one nanometre below or above. At exactly 1 mm and below, Fit reads
+`within host wall`. At 1 mm plus one nanometre it shows the applicable excess
+even though the displayed dimensions round to the same value. This is the
+geometric convention in #494 for this software check. It provides no evidence
+of building-code, accessibility or safety compliance.
+
+```bash
+node --import tsx script/evaluate-opening-receipts.ts test-results/experience-geometry "$(git rev-parse HEAD)"
+node --test scripts/intelligence/opening-receipts.test.mjs
+```
+
+The independent fixture covers axis-aligned walls. Existing #494 tests
+separately cover translated and rotated placements.
+
 ## Not covered yet
 
-- **Opening boundary and opening schedule.** The owner decided on #494 that
-  exactly 1 mm is inside. That rule is implemented in #667. Opening receipts
-  will follow once #667 is merged, so they measure the decided rule rather
-  than the rule on this base.
 - Equipment, installation and material schedules. `check-experience-geometry.py`
   still joins every row and fails the job on a mismatch, but there is no
   per-row receipt yet.
