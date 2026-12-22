@@ -63,11 +63,14 @@ it("derives scale from the floor span between two photo points", () => {
 
 it("refuses anchor points outside the photo, past the horizon, or at the same position", () => {
   const input = authored();
-  const [a, b] = input.observations[0].corners;
-  for (const points of [[a, a], [a, [1280, 360]], [b, [640, 0]]]) {
+  const [a] = input.observations[0].corners;
+  for (const points of [[a, a], [a, [1280, 360]]]) {
     expect(calibratedFootprints({ ...input, scale: { anchor: "floor-span", points, distanceM: 2 } }))
       .toEqual({ state: "refused", reason: "invalid-scale-anchor" });
   }
+  const camera = { ...input.camera, cy: 600 };
+  expect(calibratedFootprints({ ...input, camera, scale: { anchor: "floor-span", points: [a, [640, 0]], distanceM: 2 } }))
+    .toEqual({ state: "refused", reason: "invalid-scale-anchor" });
 });
 
 it("refuses unknown scale, mirrored and non-finite frames, and holds occlusion and duplicate masks", () => {
