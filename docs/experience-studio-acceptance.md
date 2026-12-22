@@ -59,12 +59,11 @@ journey zone for AV** stages only the zone/route association; the existing
 **Save AV setup** still performs the acknowledged revision-checked write.
 Changing the inspector's zone also selects its journey visit.
 
-The current schema stores one AV setup, not a per-zone equipment catalogue.
-Other zones are not given copies of its optical evidence. Missing lens results
-remain blocked/null; measured/assumed/missing labels, generated-source limits,
-canonical metres/degrees and lens-identity invalidation remain #135's contract.
-No inferred projector specification, eye height or geometry/provenance upgrade
-is introduced.
+The AV inspector keeps the primary and optional comparison setups independent.
+Each setup carries its own zone association and optical evidence. A missing lens
+blocks results that depend on its ratio. The measured, assumed and missing
+labels, generated-source limits, canonical metres/degrees and lens-identity
+checks follow #135's evidence contract.
 
 ## Writes, history and failure
 
