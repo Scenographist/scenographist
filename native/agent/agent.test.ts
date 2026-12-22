@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, readdir, stat, writeFile, mkdir } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
@@ -385,20 +386,19 @@ describe('31–40 Recovery and cancellation', () => {
   });
   it('38: cancelling a render kills the child process and frees the slot', async () => {
     const { agent, mock } = await enrolledAgent({ agent: { sleep: async () => {} } });
-    mock.enqueue(copyJob(mock, 'job-cancel-run', bytes(10), { steps: 100, stepMs: 100 }));
-    const pids = new Set<number>();
+    mock.enqueue(copyJob(mock, 'job-cancel-run', bytes(10), { steps: 100, stepMs: 100, recordPid: true }));
+    const scratch = agent.scratchFor({ jobId: 'job-cancel-run', attemptId: 'job-cancel-run-a1' });
     const run = agent.run(1);
-    await waitFor(() => mock.progressLog.some(p => p.jobId === 'job-cancel-run' && p.checkpoint === 'running'));
-    await new Promise(r => setTimeout(r, 300));
-    for (const line of (await readdir('/proc')).filter(p => /^\d+$/.test(p))) {
-      const cmd = await readFile(`/proc/${line}/cmdline`, 'utf8').catch(() => '');
-      if (cmd.includes('copy-recipe.ts') && cmd.includes('job-cancel-run')) pids.add(Number(line));
-    }
-    assert.ok(pids.size >= 1, 'recipe child was running');
+    let pid = 0;
+    await waitFor(() => {
+      try { pid = Number(readFileSync(path.join(scratch, 'recipe.pid'), 'utf8')); }
+      catch { return false; }
+      return Number.isSafeInteger(pid) && pid > 1 && alive(pid);
+    });
     agent.cancel('job-cancel-run');
     await run;
     assert.equal(agent.results[0].status, 'cancelled');
-    await waitFor(() => Array.from(pids).every(pid => !alive(pid)), 3000);
+    await waitFor(() => !alive(pid), 3000);
     assert.equal((agent as unknown as { running: Map<string, unknown> }).running.size, 0);
   });
   it('39: an upload still interrupted after its retries removes partial scratch and publishes nothing', async () => {

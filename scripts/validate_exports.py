@@ -19,6 +19,8 @@ code, so a convention error in a writer cannot cancel itself out.
 from __future__ import annotations
 
 import json
+from hashlib import sha256
+from importlib.metadata import version
 import math
 import sys
 import zipfile
@@ -143,7 +145,7 @@ def validate_dxf(path: Path) -> None:
     check(corners <= deck_top, f"DXF deck top corners {sorted(corners)} at {hi[1]} m")
 
 
-def validate_ifc(path: Path) -> None:
+def validate_ifc(path: Path, evidence=None) -> None:
     import ifcopenshell
     import ifcopenshell.geom
 
@@ -155,6 +157,15 @@ def validate_ifc(path: Path) -> None:
     for name in ("Deck", "Flat", "Chair (visual only)", "LX1", "Profile 1", "Mover 2"):
         check(name in proxies, f"IFC has {name}")
     check(len(model.by_type("IfcSite")) == 1 and len(model.by_type("IfcBuildingStorey")) == 1, "IFC spatial structure")
+    if evidence is not None:
+        evidence.update({
+            "format.schema": [4, 4 if model.schema == "IFC4" else 0],
+            "units.metres": [1, int(len(units) == 1 and units[0].Name == "METRE" and units[0].Prefix is None)],
+            "hierarchy.sites": [1, len(model.by_type("IfcSite"))],
+            "hierarchy.storeys": [1, len(model.by_type("IfcBuildingStorey"))],
+            "geometry.expected-proxies": [6, sum(name in proxies for name in
+                ("Deck", "Flat", "Chair (visual only)", "LX1", "Profile 1", "Mover 2"))],
+        })
     settings = ifcopenshell.geom.settings()
     settings.set("use-world-coords", True)
 
@@ -170,6 +181,10 @@ def validate_ifc(path: Path) -> None:
         want_lo, want_hi = (lo[0], -hi[2], lo[1]), (hi[0], -lo[2], hi[1])
         got_lo, got_hi = extents(proxies[label])
         check(close(got_lo, want_lo) and close(got_hi, want_hi), f"IFC {name} extents {got_lo}..{got_hi}")
+        if evidence is not None:
+            for side, expected, actual in (("min", want_lo, got_lo), ("max", want_hi, got_hi)):
+                for axis, want, got in zip("xyz", expected, actual):
+                    evidence[f"bounds.{name.lower()}.{side}-{axis}"] = [want, got]
     for name, want in FIXTURES.items():
         if name in proxies:
             got_lo, got_hi = extents(proxies[name])
@@ -235,11 +250,21 @@ def main() -> int:
         print(__doc__)
         return 2
     out = Path(sys.argv[1])
-    expected = json.loads((out / "expected.json").read_text())
+    expected_bytes = (out / "expected.json").read_bytes()
+    expected = json.loads(expected_bytes)
+    ifc = out / "scene.ifc"
+    ifc_digest = None
+    ifc_evidence = {}
+
+    def read_ifc():
+        nonlocal ifc_digest
+        ifc_digest = sha256(ifc.read_bytes()).hexdigest()
+        validate_ifc(ifc, ifc_evidence)
+
     for label, run in (
         ("MVR", lambda: validate_mvr(out / "rig.mvr")),
         ("DXF", lambda: validate_dxf(out / "scene.dxf")),
-        ("IFC", lambda: validate_ifc(out / "scene.ifc")),
+        ("IFC", read_ifc),
         ("IFC parametric geometry", lambda: verify_ifc_geometry(out / "ifc-parametric")),
         ("USD", lambda: validate_usd(out / "usd", expected["usdLayers"])),
         ("GLB", lambda: validate_glb(out / "layout.glb", expected)),
@@ -249,6 +274,14 @@ def main() -> int:
             run()
         except Exception as error:  # A parser that refuses the file is a failure, not a crash.
             check(False, f"{label} parser raised {type(error).__name__}: {error}")
+    if not failures:
+        check(sha256(ifc.read_bytes()).hexdigest() == ifc_digest, "IFC bytes stable during readback")
+        if not failures:
+            (out / "ifc-readback.json").write_text(json.dumps({
+                "schema": "scenographist.ifc-readback/v1", "sourceSha256": sha256(expected_bytes).hexdigest(),
+                "asset": "scene.ifc", "sha256": ifc_digest, "parser": "ifcopenshell",
+                "version": version("ifcopenshell"), "measurements": ifc_evidence, "dependencies": {},
+            }, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     print(f"\n{len(failures)} failure(s)")
     return 1 if failures else 0
 

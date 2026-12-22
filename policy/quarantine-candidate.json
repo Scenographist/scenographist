@@ -1,0 +1,225 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "path": ".replit",
+      "sha256": "178f7e7cb41cfd159bb6995c8f990a818c8802b4cfcc1436e788375cc7c55860",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    },
+    {
+      "path": "client/src/components/studio/world-inspector.test.tsx",
+      "sha256": "2dd6e0e389c9a4bd085e82d26d56e6f111b5efc32b1cd93e948c436f32808a01",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    },
+    {
+      "path": "gpu/sam3d/diagnostics.py",
+      "sha256": "9bc5a73f3968fe38844e7333bcd028440c4afd6ac3b5d9599e0fd3f65ed17638",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    },
+    {
+      "path": "gpu/sam3d/test_deployment.py",
+      "sha256": "6e2318d8cc6f1605b5d6486f078530fbdc525912931f069f6ce973e2c7506410",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    },
+    {
+      "path": "gpu/sam3d/test_readiness_edges.py",
+      "sha256": "7f5c270860788e11f97493f8e2d5524fb4b10746728a8752ef0995a11f92db9d",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    },
+    {
+      "path": "package.json",
+      "sha256": "1d820a60900f6f76e4f653d0eadc4c5e4bf0b2438d22cb8b9c85ea9951035388",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    },
+    {
+      "path": "script/build.ts",
+      "sha256": "35df8bf9d4c1aad8cdff54df8108bbc964a853bbc29538ec0ec6e1b1a9b0d54f",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    },
+    {
+      "path": "server/routes.ts",
+      "sha256": "9a003b3b336fb6f500957a1ca0d0c44cbeb71a56cec9b6d169bb8f8d4f561c04",
+      "reason": "Legacy server reference pending D16"
+    },
+    {
+      "path": "server/services/aiGeneration.ts",
+      "sha256": "641cff79ffc7b049cd9c752397321d0130cfe8fea8455377677659f31e371bd8",
+      "reason": "Legacy server reference pending D16"
+    },
+    {
+      "path": "worker/env.ts",
+      "sha256": "88294617ecab90413ecfa4c2b92ef239c681894348e1310220fb7c72a08a869b",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    },
+    {
+      "path": "worker/routes/breakdown.ts",
+      "sha256": "aaba1088c11b42165af3000d5bd3247edd39496309c32c79b41c231d2803ef37",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    },
+    {
+      "path": "worker/routes/generation.ts",
+      "sha256": "1abc678a27533735d14574d18ff312b580075b6611568b080e4d1099dc735571",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    },
+    {
+      "path": "worker/routes/parts.ts",
+      "sha256": "a4552ee805880c894b811134335725c240036b8b4e78b73d541c5a601f453eae",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    },
+    {
+      "path": "worker/services/adapters.ts",
+      "sha256": "676cfc4527418be2d160dd835c1ab09ade25f7415743b964f547d8be9589af29",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    },
+    {
+      "path": "worker/services/admin/overview.ts",
+      "sha256": "43b1d34a9ae116a04bde609b11aaf1ee995b554500d765142d061d3b232c9094",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    },
+    {
+      "path": "worker/services/assistanceModels.ts",
+      "sha256": "be6cf630142ae7d19d7270211c78ef2abac12d2159ba228126870e019303169d",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    },
+    {
+      "path": "worker/services/breakdown.ts",
+      "sha256": "9c6e015bb76c3e4726b5490eb58e3a5a05dedfaa5ca69864ac7818798064a6b1",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    },
+    {
+      "path": "worker/services/generation.ts",
+      "sha256": "f7934a895b507d9c704a3ecf2d2bd130c2c771a449af378b62228e8c97f0c639",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    },
+    {
+      "path": "worker/services/meshy.ts",
+      "sha256": "3a89db1b2fd89807d43db57414dbe4e125b16ba7ff0c4ac68379520dc62a9ba4",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    },
+    {
+      "path": "worker/services/sam3d.ts",
+      "sha256": "dcdb1e75d4c86c9b329ad682a76eb492c1b6a4589d8d64fce18a0d4292320e50",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    },
+    {
+      "path": "worker/services/sceneCommands.ts",
+      "sha256": "e9b24c4baa56d710f839778365616d1ddcf6df01b1086d84f95ac10cbe97c00e",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    },
+    {
+      "path": "worker/services/tripo.ts",
+      "sha256": "5f78b43c82ca8cce40440720473b4d7521a6e87694630ce800faa568a6c06fbe",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    },
+    {
+      "path": "worker/services/worldlabs.ts",
+      "sha256": "470905da3f640ab27f606efe7041b7808311d246d357eb91b31b37cda5838d00",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    },
+    {
+      "path": "worker/test/admin.test.ts",
+      "sha256": "f69c7fb84cfe23e8d5c0ffb37856d129621c6f32409d199aa623d782cee26e75",
+      "reason": "Synthetic regression reference"
+    },
+    {
+      "path": "worker/test/breakdown-proposal-persistence.test.ts",
+      "sha256": "a357f73d2de952d5c62d51cfc995b4a410fdad109369a13a388305330a90c484",
+      "reason": "Synthetic regression reference"
+    },
+    {
+      "path": "worker/test/capabilities.test.ts",
+      "sha256": "05ef69d86ab371525f7ae98fede183903f1f3263403f4b610058275994dbed43",
+      "reason": "Synthetic regression reference"
+    },
+    {
+      "path": "worker/test/commands.test.ts",
+      "sha256": "a6e691d9b0d7297ed9e42317e1febeb54b0834842262df4b1020a4d0634ac616",
+      "reason": "Synthetic regression reference"
+    },
+    {
+      "path": "worker/test/dress.test.ts",
+      "sha256": "05791400266013c97aeeb1d7f6838a8c1e27ed62351c6b099dfe65213cbe0dbb",
+      "reason": "Synthetic regression reference"
+    },
+    {
+      "path": "worker/test/duplicate-delivery.test.ts",
+      "sha256": "724d8e0db5c3321d7ce5c6608a0182afe699836131193dc01ab1913d6eacf048",
+      "reason": "Synthetic regression reference"
+    },
+    {
+      "path": "worker/test/exports.test.ts",
+      "sha256": "161b1879bf5a4c9e737c862c73a2206fe645cc21f950e399d579d11cb716626c",
+      "reason": "Synthetic regression reference"
+    },
+    {
+      "path": "worker/test/generation.test.ts",
+      "sha256": "d5f8b41efeb16e76087532bf03142dfd90e438e997c75ea6532f10ec347823da",
+      "reason": "Synthetic regression reference"
+    },
+    {
+      "path": "worker/test/image-layout.test.ts",
+      "sha256": "01671c5e0e5e52f3c9506bd5af25c6bfc5fa8b1034c3b4dfb8dc7edc61ab407f",
+      "reason": "Synthetic regression reference"
+    },
+    {
+      "path": "worker/test/job-cancel.test.ts",
+      "sha256": "01cb1e56e32c6c323e16d1e88c7a9ae3595948d2860abcc200e5467e7bd1cfde",
+      "reason": "Synthetic regression reference"
+    },
+    {
+      "path": "worker/test/materials.test.ts",
+      "sha256": "70cbce9f081f32314609b1706efc3fee53507f9822df00600133bd76e8982f48",
+      "reason": "Synthetic regression reference"
+    },
+    {
+      "path": "worker/test/mcp.test.ts",
+      "sha256": "fcf51b3e47e2bf57d5417eaee533c738a926986f73909d23b97accff35941db8",
+      "reason": "Synthetic regression reference"
+    },
+    {
+      "path": "worker/test/parts-split.test.ts",
+      "sha256": "62f07063a22ac74aa7b0b3addb0fbd9127650f1374f175bc4379624c81daafb5",
+      "reason": "Synthetic regression reference"
+    },
+    {
+      "path": "worker/test/provider-enqueue.test.ts",
+      "sha256": "fcc8a9e8b5769ac026d6cb26b6ff9f4f5930e9a342ce3df9485c4981b89e09bb",
+      "reason": "Synthetic regression reference"
+    },
+    {
+      "path": "worker/test/provider-resilience.test.ts",
+      "sha256": "a5e520bf1e0bf773ed2146a0a107a4759434ef317b4a2ab249da735c5623643d",
+      "reason": "Synthetic regression reference"
+    },
+    {
+      "path": "worker/test/sam3d.test.ts",
+      "sha256": "8f0dbc8a0a9bf469f089db236420db2964d28eb8cd078fed3b67ba71ab90fb0b",
+      "reason": "Synthetic regression reference"
+    },
+    {
+      "path": "worker/test/setup.ts",
+      "sha256": "2f5e9307fa1b2d81245073441dfd82ac220555e6a6976bf17b8b185106cfcb3a",
+      "reason": "Synthetic regression reference"
+    },
+    {
+      "path": "worker/test/world-lifecycle.test.ts",
+      "sha256": "4b91c102c30a23519888adac3b467f746229c6118167dac134c5bf786d643ce9",
+      "reason": "Synthetic regression reference"
+    },
+    {
+      "path": "worker/test/world-placement.test.ts",
+      "sha256": "44fe74444ed85a03dfff4d14ec8a2cee1ba71e8dc5df7f82ddb01b026b856d76",
+      "reason": "Synthetic regression reference"
+    },
+    {
+      "path": "worker/test/worlds.test.ts",
+      "sha256": "dd8269ac44d8dba4b9f46b491f0534a83499e63b7c542f10f31f8d06c77e073a",
+      "reason": "Synthetic regression reference"
+    },
+    {
+      "path": "wrangler.toml",
+      "sha256": "dd18398c5998f04ee159e5112c26cd1c07b6a1f8850a18bb26883aedb8398873",
+      "reason": "Existing provider or legacy runtime reference pending cutover audit"
+    }
+  ]
+}

@@ -6,7 +6,7 @@ import { inspectAv } from '@shared/lens/experience/av-inspector';
 import { newExperience, routeVenueViolations, savedExperienceSchema, validateSavedExperience } from '@shared/lens/experience/saved';
 import { AV_EXAMPLE, FIRST_SUCCESS_STEPS, HELP_TOPICS, THREE_ROOM_EXAMPLE, helpTopic, nextExperienceStep, searchExperienceHelp } from './experience-help-content';
 
-const source = ['experience-tools.tsx', 'journey-rail.tsx', 'av-inspector.tsx'].map(f => readFileSync(resolve(__dirname, f), 'utf8')).join('\n')
+const source = ['experience-tools.tsx', 'planning-preset.tsx', 'journey-rail.tsx', 'av-inspector.tsx'].map(f => readFileSync(resolve(__dirname, f), 'utf8')).join('\n')
   + readFileSync(resolve(__dirname, '../../../../shared/lens/experience/av-inspector.ts'), 'utf8');
 const scene = { objects: [], bounds: { width: 20, depth: 20, height: 8 } };
 

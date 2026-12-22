@@ -1,3 +1,4 @@
+import { isOwnerSceneMedia } from "../../lib/scene-media-access";
 /**
  * Built-in file contributors (#20) plus contributors registered by other
  * issues. Import this module once wherever packages are planned or written.
@@ -9,11 +10,13 @@ import { powerAvScheduleCsv, relevantDevices } from '../../../shared/lens/experi
 import { avOf, resolveAvInput } from '../../../shared/lens/experience/av-scene';
 import { graphicsScheduleCsv, sourceText, standDrawingPdf, standObjects, visitorRouteCsv, type PackSource } from '../../../shared/lens/experience/packs';
 import { openingScheduleCsv } from '../../../shared/lens/arch/openings';
+import { fixtureIntent, materialIntent, textureTransfers } from "../../../shared/export/appearance-intent";
 import { materialManifest } from "../../../shared/materials";
 import type { Scene, SceneObject } from "../../../shared/scene";
 import { registerFileContributor, type PlannedFile, type ExportContext, type PackKind, type Fidelity } from "./registry";
 import { drawnObjects, fidelityOf } from "./geometry";
 import { writeLayoutGlb } from "./glb";
+import { ENGINE_TARGETS, engineProfile, visualNames, type EngineTarget } from "./engine-profile";
 import { fileStem } from "./paths";
 import {
   assetObjects,
@@ -25,16 +28,19 @@ import {
   writeCamerasUsda,
   writeLayoutUsda,
   writeLightsUsda,
+  writeLooksUsda,
   writeRootUsda,
 } from "./usda";
 import { writeIfc, writeIfcScheduleMap } from "./ifc";
+import type { IfcSite } from "./ifc-site";
 import { ifcFidelity } from './ifc-geometry';
 import { writeDxf } from "./dxf";
 import { collisionFidelity, colliderNames, exportColliders, writeCollisionGlb } from "./collision";
 import { provenanceMark } from "../../../shared/export/drawing";
 import { archPlanPdf, filmPlanPdf, shotListPdf, stagePlanPdf, stageSectionPdf } from "../../../shared/export/plans";
-import { rigMvr, type MvrHierarchy } from "../../../shared/export/mvr";
+import { mvrPatchCsv, rigMvr, type MvrHierarchy } from "../../../shared/export/mvr";
 import { filmSettings } from "../../../shared/lens/film/schema";
+import { shotBoard } from "../../../shared/lens/film/shot-board";
 import { sectionCut } from "../../../shared/lens/arch/plan";
 import { gamesSettings, verifiedLodKeys } from "../../../shared/lens/games/schema";
 import { scheduleCsv, scheduleRows } from "../../../shared/lens/arch/schedule";
@@ -48,7 +54,7 @@ const size = (body: Uint8Array | string) =>
 type FileSpec = {
   path: string;
   /** Planned only when this holds for the scene (default: always). */
-  when?: (scene: Scene) => boolean;
+  when?: (scene: Scene, extra: unknown) => boolean;
   write: (scene: Scene, extra: unknown) => Uint8Array | string;
   /** Planned size when write is not deterministic (default: write and measure). */
   size?: (scene: Scene, extra: unknown) => number;
@@ -63,7 +69,7 @@ function pure(id: string, packs: PackKind[], files: FileSpec[], load?: (ctx: Exp
     load,
     plan: (scene, extra) =>
       files
-        .filter((f) => !f.when || f.when(scene))
+        .filter((f) => !f.when || f.when(scene, extra))
         .map((f) => ({
           path: f.path,
           writer: id,
@@ -118,9 +124,8 @@ function pureAsync(id: string, packs: PackKind[], files: AsyncSpec[], estimate =
   });
 }
 
-/** Keys under the user's own prefix only. */
 const owned = (ctx: ExportContext, key: string | null | undefined): key is string =>
-  !!key && key.startsWith(`users/${ctx.userId}/`);
+  isOwnerSceneMedia(ctx.userId, key);
 
 /**
  * A contributor that copies stored R2 objects. sources lists, per scene,
@@ -166,16 +171,19 @@ function copies(
 const fixedTime = "2000-01-01T00:00:00.000Z";
 
 // ---- Previs: USD layers on the shared writer (#15), PDFs, world plate ----
+const usdLook = (extra: unknown) => extra === "look-v1";
+const loadUsdProfile = async (ctx: ExportContext) => packOptions(ctx.options).usdProfile;
 pure("usd-previs", ["previs"], [
-  { path: "previs/scene.usda", write: writeRootUsda, fidelity: (s) => fidelityOfMark(layerMarks.root(s)) },
-  { path: "previs/layout.usda", write: writeLayoutUsda, fidelity: (s) => fidelityOfMark(layerMarks.layout(s)) },
+  { path: "previs/scene.usda", write: (scene, extra) => writeRootUsda(scene, usdLook(extra)), fidelity: (s) => fidelityOfMark(layerMarks.root(s)) },
+  { path: "previs/layout.usda", write: (scene, extra) => writeLayoutUsda(scene, usdLook(extra)), fidelity: (s) => fidelityOfMark(layerMarks.layout(s)) },
+  { path: "previs/looks.usda", when: (_, extra) => usdLook(extra), write: writeLooksUsda, fidelity: () => "visual_only" },
   {
     path: "previs/assets.usda",
     when: (s) => assetObjects(s).length > 0,
     write: writeAssetsUsda,
     fidelity: () => "visual_only",
   },
-]);
+], loadUsdProfile);
 pure("usd-cameras-lights", ["previs"], [
   {
     path: "previs/cameras.usda",
@@ -186,13 +194,15 @@ pure("usd-cameras-lights", ["previs"], [
   {
     path: "previs/lights.usda",
     when: (s) => lightObjects(s).length > 0,
-    write: writeLightsUsda,
+    write: (scene, extra) => writeLightsUsda(scene, usdLook(extra)),
     fidelity: (s) => fidelityOfMark(layerMarks.lights(s)),
   },
-]);
+], loadUsdProfile);
 // The film writers state the mark of every visible object.
 const visibleMark = (s: Scene) => fidelityOfMark(provenanceMark(s.objects.filter((o) => o.visible)));
 pureAsync("film-shotlist", ["previs"], [
+  { path: "previs/shot-board.json", when: s => filmSettings(s).shots.some(shot => shot.continuity !== undefined),
+    write: async s => new TextEncoder().encode(JSON.stringify(await shotBoard(s), null, 2)), fidelity: () => "visual_only" },
   {
     path: "previs/shot-list.pdf",
     when: (s) => filmSettings(s).shots.length > 0,
@@ -254,6 +264,8 @@ pure(
   "stage-mvr",
   ["stage"],
   [
+    { path: "stage/patch.csv", when: s => s.objects.some(o => o.visible && o.kind === "fixture" && o.params.authoredDmx),
+      write: mvrPatchCsv, fidelity: () => "visual_only" },
     {
       path: "stage/rig.mvr",
       when: (s) => s.objects.some((o) => o.kind === "fixture" && o.visible),
@@ -268,7 +280,12 @@ pure("dxf-stage", ["stage"], [{ path: "stage/layout.dxf", write: writeDxf }]);
 
 // ---- BIM ----
 pure("dxf-bim", ["bim"], [{ path: "bim/scene.dxf", write: writeDxf }]);
-pure("ifc", ["bim"], [{ path: "bim/scene.ifc", write: (s) => writeIfc(s, fixedTime),fidelity:ifcFidelity }]);
+pure("ifc", ["bim"], [
+  { path: "bim/scene.ifc", write: (s, extra) => writeIfc(s, fixedTime, extra as IfcSite | undefined), fidelity: ifcFidelity },
+  { path: "bim/site-datum.json", when: (_, extra) => extra !== undefined, fidelity: () => "exact",
+    write: (s, extra) => JSON.stringify({ format: "scenographist.ifc-site/1", sceneId: s.id, revision: s.revision,
+      localFrame: "metres_z_up_right_handed", site: extra, evidence: "authored_datum" }, null, 2) },
+], async ctx => packOptions(ctx.options).ifcSite);
 
 /** Schedule CSV with the Architecture lens grouping (#18). */
 export const SCHEDULE_HEADER = scheduleCsv([]).split(",");
@@ -290,7 +307,9 @@ pure("schedule", ["bim"], [
 ]);
 
 // ---- Engine ----
-pure("glb-engine", ["engine"], [{ path: "engine/scene.glb", write: writeLayoutGlb }]);
+pure("glb-engine", ["engine"], [{
+  path: "engine/scene.glb", write: (scene, extra) => writeLayoutGlb(scene, (extra as { profile?: number } | null)?.profile === 1),
+}], async (ctx) => ({ profile: writerProfile(ctx) }));
 pure("engine-collision", ["engine"], [
   {
     path: "engine/collision.glb",
@@ -298,7 +317,7 @@ pure("engine-collision", ["engine"], [
     write: writeCollisionGlb,
     fidelity: collisionFidelity,
   },
-], async (ctx) => ({ target: engineTarget(ctx) }));
+], async (ctx) => ({ target: engineTarget(ctx), profile: writerProfile(ctx) }));
 /** LOD1..3 keys persisted by the Games lens (#17); LOD0 is the object's own mesh. */
 const lodPath = (id: string, level: number) => `engine/lods/${fileStem(id)}_lod${level}.glb`;
 copies("engine-lods", ["engine"], async (scene) => {
@@ -308,10 +327,14 @@ copies("engine-lods", ["engine"], async (scene) => {
   );
 });
 
-export const ENGINE_TARGETS = ["ue5", "unity6", "godot4"] as const;
-export type EngineTarget = (typeof ENGINE_TARGETS)[number];
+export { ENGINE_TARGETS, type EngineTarget } from "./engine-profile";
 function engineTarget(ctx: ExportContext): EngineTarget {
   return ENGINE_TARGETS.includes(ctx.options?.target as EngineTarget) ? (ctx.options!.target as EngineTarget) : "godot4";
+}
+function writerProfile(ctx: ExportContext) {
+  const profile = ctx.options?.engineWriterProfile;
+  if (profile !== undefined && profile !== 1) throw new Error("Unsupported frozen engine writer profile");
+  return profile;
 }
 const ENGINE_NOTES: Record<EngineTarget, string> = {
   ue5: "Unreal Engine 5: import engine/scene.glb with the Interchange glTF importer; it converts metres to centimetres and Y up to Z up. engine/collision.glb nodes are named UCX_<object id>.",
@@ -325,8 +348,9 @@ pure(
     {
       path: "engine/manifest.json",
       write: (scene, extra) => {
-        const { target, variants, collision, textureSize } = extra as {
+        const { target, variants, collision, textureSize, profile } = extra as {
           target: EngineTarget;
+          profile?: number;
           variants?: Record<string, string[]>;
           collision?: boolean;
           textureSize?: number;
@@ -335,13 +359,19 @@ pure(
         const lods = gamesSettings(scene);
         // collision: false (#160) leaves engine/collision.glb out of the package.
         const solid = new Map(collision === false ? [] : exportColliders(scene).map((c) => [c.objectId, c]));
-        const nodes = colliderNames([...solid.values()], target);
+        const nodes = colliderNames([...solid.values()], target, profile === 1);
+        const renderNames = profile === 1 ? visualNames(scene) : null;
         return JSON.stringify(
           {
             generator: "Scenographist handoff export",
             scene: { id: scene.id, title: scene.title, revision: scene.revision },
             engine: target,
-            note: ENGINE_NOTES[target],
+            note: renderNames && !solid.size ? "Import engine/scene.glb for visual review. This package contains no collision resource. A playable import requires collision evidence." : ENGINE_NOTES[target],
+            ...(renderNames ? {
+              profile: engineProfile(target, solid.size > 0),
+              appearance: { textureTransfers, displayTransform: null, ocioConfigDigest: null,
+                fixtures: fixtureIntent(scene, objects) },
+            } : {}),
             units: "metres",
             upAxis: "Y",
             handedness: "right",
@@ -354,6 +384,7 @@ pure(
               return {
                 id: o.id,
                 name: o.name,
+                ...(renderNames ? { renderNode: renderNames.get(o.id), parentId: o.parentId, materialIntent: materialIntent(scene, o) } : {}),
                 kind: o.kind,
                 group: o.group,
                 status: o.status,
@@ -378,6 +409,7 @@ pure(
   ],
   async (ctx) => ({
     target: engineTarget(ctx),
+    profile: writerProfile(ctx),
     variants: ctx.scene ? await variantFormats(ctx, ctx.scene) : {},
     ...(packOptions(ctx.options).collision === false ? { collision: false } : {}),
     ...(packOptions(ctx.options).textureSize ? { textureSize: packOptions(ctx.options).textureSize } : {}),

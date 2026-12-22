@@ -1,7 +1,25 @@
-import { Component, type ReactNode } from "react";
+import { Component, lazy, type ComponentType, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AlertTriangle, RefreshCw } from "lucide-react";
+
+class RouteModuleLoadError extends Error {
+  constructor(cause: unknown) {
+    super("Could not load the route module", { cause });
+    this.name = "RouteModuleLoadError";
+  }
+}
+
+/** React caches a rejected lazy import, so resetting the boundary cannot retry it. */
+export function lazyRoute<T extends ComponentType<any>>(load: () => Promise<{ default: T }>) {
+  return lazy(async () => {
+    try {
+      return await load();
+    } catch (error) {
+      throw new RouteModuleLoadError(error);
+    }
+  });
+}
 
 interface Props {
   children: ReactNode;
@@ -37,22 +55,25 @@ export class ErrorBoundary extends Component<Props, State> {
         return this.props.fallback;
       }
 
+      const moduleUnavailable = this.state.error instanceof RouteModuleLoadError;
       return (
-        <div className="flex items-center justify-center min-h-[400px] p-4">
+        <div data-app-load-error role="alert" className="flex items-center justify-center min-h-[400px] p-4">
           <Card className="max-w-md w-full">
             <CardHeader className="text-center">
               <div className="mx-auto w-12 h-12 rounded-full bg-destructive/10 flex items-center justify-center mb-2">
                 <AlertTriangle className="h-6 w-6 text-destructive" />
               </div>
-              <CardTitle>Something went wrong</CardTitle>
+              <CardTitle role="heading" aria-level={2}>{moduleUnavailable ? "This view could not load" : "Something went wrong"}</CardTitle>
             </CardHeader>
             <CardContent className="text-center space-y-4">
               <p className="text-sm text-muted-foreground">
-                An unexpected error occurred. Please try refreshing the page.
+                {moduleUnavailable
+                  ? "Reload to request the current application files. Unsaved changes in this tab may be lost."
+                  : "An unexpected error occurred. Please try refreshing the page."}
               </p>
-              <Button onClick={this.handleRetry} className="gap-2">
+              <Button onClick={moduleUnavailable ? () => window.location.reload() : this.handleRetry} className="gap-2">
                 <RefreshCw className="h-4 w-4" />
-                Try Again
+                {moduleUnavailable ? "Reload page" : "Try Again"}
               </Button>
             </CardContent>
           </Card>

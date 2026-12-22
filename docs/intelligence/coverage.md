@@ -57,6 +57,8 @@ anonymous functions in the order V8 finds them, which varies. They are
 recorded as `anonymous` at their line, and anonymous functions sharing a line
 are one symbol.
 
+For the commit-pinned collector and symbol graph, see [engineering evidence graph](engineering-graph.md).
+
 ## Mutation
 
 `mutation.mjs` applies one operator at a time at every site a small lexer
@@ -85,7 +87,11 @@ tested    = killed + survived + timedOut
 
 Exclusions have a reason. `invalid-syntax` means the mutant does not parse
 (`node --check`). `budget` means the mutant is beyond `--max`, chosen by source
-position so the selection is deterministic. Each mutant records `{id, line,
+position so the selection is deterministic. In `sceno.intelligence.mutation/v2`,
+`not-loaded` means the test run did not receive the replacement and
+`runner-error` means the runner did not report a usable named-test outcome.
+Both count as excluded. The v1 documents remain valid as historical reports.
+Each mutant records `{id, line,
 column, original, replacement, outcome, exclusion}`. No score is stored; a
 reader computes one from the denominators.
 

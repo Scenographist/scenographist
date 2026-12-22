@@ -464,7 +464,8 @@ export class GenerationJob implements DurableObject {
         !input ||
         input.userId !== pending.userId ||
         (input.kind ?? "prompt") !== row.kind ||
-        (input.provider ?? "meshy") !== row.provider
+        !input.provider ||
+        input.provider !== row.provider
       )
         throw new Error();
       message = { ...input, jobId: pending.jobId };

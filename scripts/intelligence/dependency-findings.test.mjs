@@ -23,6 +23,7 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = join(here, 'fixtures/dependency-findings');
+import { recordDigest, repairId } from './schemas.mjs';
 const REPO = 'Scenographist/scenographist';
 const BASE = '1'.repeat(40);
 const HEAD = '2'.repeat(40);
@@ -122,11 +123,19 @@ test('delta: new, persisting and resolved between two evaluated documents', () =
   assert.deepEqual(d.new, [findingId('example-other', G2)]);
   assert.deepEqual(d.persisting, [findingId('example-transitive', 'via:example-direct')]);
   assert.deepEqual(d.resolved, [findingId('example-direct', G1)]);
-  const repair = 'a'.repeat(64);
+  const original = JSON.parse(readFileSync(join(here, 'fixtures/int-03/repair/golden-verified.json'), 'utf8'));
+  const repair = {
+    ...original, testedSha: HEAD,
+    id: repairId({ fingerprint: original.failure.fingerprint, beforeSha: BASE, testedSha: HEAD, patchSha256: original.fix.patchSha256 }),
+    failure: { ...original.failure, beforeSha: BASE },
+    fix: { ...original.fix, commits: [HEAD] },
+  };
   const r = withRemediations(d, { [findingId('example-direct', G1)]: repair });
   assert.deepEqual(validateDelta(r), []);
-  assert.deepEqual(r.remediations, [{ findingId: findingId('example-direct', G1), resolvedAt: HEAD, repair }]);
+  assert.deepEqual(r.remediations, [{ findingId: findingId('example-direct', G1), resolvedAt: HEAD, repair: recordDigest(repair) }]);
   assert.throws(() => withRemediations(d, { [findingId('example-other', G2)]: repair }), /resolved finding/);
+  assert.throws(() => withRemediations(d, { [findingId('example-direct', G1)]: recordDigest(repair) }), /verified for the same/);
+  assert.throws(() => withRemediations(d, { [findingId('example-direct', G1)]: original }), /same repository and revision/);
 });
 
 test('an outage at head resolves nothing: the delta is not comparable', () => {
@@ -164,8 +173,8 @@ test('validators refuse outage-with-zero counts, tampering, unknown fields and f
   const d = delta(ok, outage);
   const dBad = [
     ['not comparable with results', reseal({ ...d, resolved: [ok.findings[0].id] }), 'not-comparable-with-results'],
-    ['overlap', reseal({ ...delta(ok, ok), new: [ok.findings[0].id] }), 'overlap'],
-    ['remediation not resolved', reseal({ ...delta(ok, ok), remediations: [{ findingId: ok.findings[0].id, resolvedAt: HEAD, repair: null }] }), 'remediation'],
+    ['overlap', reseal({ ...delta(fromNpmAudit(audit(twoFindings), opts(BASE)), ok), new: [ok.findings[0].id] }), 'overlap'],
+    ['remediation not resolved', reseal({ ...delta(fromNpmAudit(audit(twoFindings), opts(BASE)), ok), remediations: [{ findingId: ok.findings[0].id, resolvedAt: HEAD, repair: null }] }), 'remediation'],
   ];
   for (const [name, value, code] of dBad) assert.ok(validateDelta(value).includes(code), `${name}: ${validateDelta(value)}`);
 });
@@ -196,3 +205,23 @@ test('the CLI writes review and delta documents with the documented exit codes',
   }
 });
 
+
+test('uncertain dependency evidence cannot appear clean or resolve a change-only finding', () => {
+  const row = { change_type: 'added', ecosystem: 'npm', name: 'example-direct', version: '1.0.0',
+    vulnerabilities: [{ advisory_ghsa_id: G1, severity: 'high', advisory_url: `https://github.com/advisories/${G1}?untrusted=private-fixture` }] };
+  const review = fromDependencyReview([row], opts(BASE));
+  assert.equal(review.findings[0].url, `https://github.com/advisories/${G1}`);
+  assert.equal(delta(review, fromDependencyReview([], opts(HEAD))).reason, 'change-report-only');
+  assert.equal(fromDependencyReview([{ ...row, vulnerabilities: [{}] }], opts(HEAD)).reason, 'review-output-invalid');
+  const full = fromNpmAudit(audit(twoFindings), opts(BASE));
+  assert.equal(delta(full, full).reason, 'same-revision');
+  const source = audit(twoFindings);
+  const invalidCounts = { ...source, counts: { ...source.counts, critical: -1, high: 2 } };
+  assert.equal(fromNpmAudit(invalidCounts, opts(HEAD)).reason, 'report-incomplete');
+  const partial = structuredClone(source);
+  partial.packages[0].advisories.push({ url: 'https://example.invalid/unidentified' });
+  assert.equal(fromNpmAudit(partial, opts(HEAD)).reason, 'report-incomplete');
+  const duplicate = [row, { ...row, version: '2.0.0' }];
+  assert.equal(fromDependencyReview(duplicate, opts(HEAD)).reason, 'review-output-invalid');
+  assert.equal(fromDependencyReview([...duplicate].reverse(), opts(HEAD)).reason, 'review-output-invalid');
+});

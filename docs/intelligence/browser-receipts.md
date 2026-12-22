@@ -107,7 +107,11 @@ module: counts, codes, validated spec file names, line numbers and Playwright ID
 
 Test titles, stdout, attachments, annotation paths, skip reasons and error
 messages are dropped. The fixtures put private strings in each of those places,
-and a test checks that none come out.
+and a test checks that none come out. The CLI requires valid UTF-8 and caps
+the raw reporter file at 64 MiB. It reads the shard plan, approved skips, and
+each normalized receipt with the stricter evidence parser and a 1 MiB cap.
+An oversized raw report yields an unavailable receipt with reason
+`report-too-large`.
 
 ## Tests
 

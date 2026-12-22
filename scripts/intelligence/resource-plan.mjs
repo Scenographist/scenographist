@@ -90,7 +90,7 @@ export const FINDING_CODES = [
   'kill-switch-missing', 'kill-switch-incomplete', 'kill-switch-initially-released', 'kill-switch-engage-not-authorized', 'kill-switch-release-not-owner',
   'approval-without-record', 'approval-inconsistent', 'approval-step-missing', 'approval-step-invalid',
   'placeholder-real-looking',
-  'example-config-drift',
+  'storage-recovery-drift', 'example-config-drift',
 ];
 
 /** Errors that stop a check: the inputs could not be read completely. */
@@ -532,6 +532,18 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
     f('unknown-identity', path, `${JSON.stringify(id)} is not an identity of the authority matrix`);
     return false;
   };
+
+  // #602 only reports retention. Runtime bindings and the one gated weekly
+  // trigger are deliberately fixed by the repository implementation.
+  const verifiedStore = list(plan.buckets).filter((bucket) => bucket?.authorityResource === 'object-store');
+  const quarantineStore = list(plan.buckets).filter((bucket) => bucket?.authorityResource === 'quarantine');
+  if (verifiedStore.length !== 1 || verifiedStore[0].binding !== 'INTEL_OBJECTS' || verifiedStore[0].owningIssue !== 602 ||
+      quarantineStore.length !== 1 || quarantineStore[0].binding !== 'INTEL_QUARANTINE')
+    f('storage-recovery-drift', '/buckets', 'verified evidence and quarantine must match their separate runtime bindings');
+  const retention = list(plan.crons).filter((cron) => cron?.expression === '41 4 * * 0');
+  if (retention.length !== 1 || retention[0].stopsWhenKillSwitchEngaged !== true ||
+      list(plan.killSwitch?.exemptCrons).includes('41 4 * * 0'))
+    f('storage-recovery-drift', '/crons', 'the weekly retention report must stop while the kill switch is engaged');
 
   // --- Isolation: names, prefixes and ids.
   const prodNames = new Map(list(production?.names).map((n) => [String(n).toLowerCase(), n]));

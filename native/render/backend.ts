@@ -22,7 +22,7 @@ export const KERNELS = [
   { id: 'near-clip', cpu: 'raster.ts clipNear: polygon clip against depth ≥ near, attributes interpolated linearly', parity: 'same plane; GPUs clip in clip space' },
   { id: 'perspective-project', cpu: 'px = ((x/z)/(tan(fov/2)·aspect) + 1)/2·W, py = (1 − (y/z)/tan(fov/2))/2·H', parity: 'matches viewProjection() below' },
   { id: 'coverage', cpu: 'edge functions, inclusive (b ≥ 0) at each sample offset', parity: 'GPU top-left fill rule differs on shared edges: bounded by the edge-band comparison metric' },
-  { id: 'depth-test', cpu: 'stores 1/z, keeps strictly greater', parity: 'equal-depth ties may resolve differently' },
+  { id: 'depth-test', cpu: 'stores 1/z, keeps strictly greater', parity: 'compare float32 stored depth; equal depth retains the earlier draw' },
   { id: 'perspective-correct-interpolation', cpu: 'k_i = b_i·w_i / Σ b·w for uv and world position', parity: 'hardware interpolation is perspective-correct by default' },
   { id: 'texture-nearest', cpu: 'floor(u·W), floor(v·H), clamped; texels decoded sRGB→linear once', parity: 'sampler must be nearest + clamp, no mipmaps' },
   { id: 'lambert-point-lights', cpu: 'albedo·(ambient 0.08 + Σ I·cos/d²/π)·exposure, two-sided normal, unlit bypass', parity: 'per-pixel, not per-vertex' },

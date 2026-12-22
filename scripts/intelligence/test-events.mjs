@@ -39,10 +39,12 @@
 // Exit: 0 written and consistent; 1 written with problems (check.ok false);
 // 2 nothing written (unreadable report, bad arguments, no tested commit).
 // Test failures are content, not problems: they do not change the exit code.
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assertionId, validate } from './schemas.mjs';
+import { readEvidenceText } from './manifest.mjs';
+import { assertNoSecrets, redactString } from './redact.mjs';
 
 export { assertionId };
 
@@ -60,7 +62,6 @@ export const PROBLEM_CODES = [
   'too-many',
 ];
 
-const MAX_REPORT_BYTES = 64 * 1024 * 1024;
 const MAX_FILES = 20_000;
 const MAX_ASSERTIONS = 200_000;
 const MAX_PROBLEMS = 200;
@@ -167,8 +168,11 @@ export function testEvents(report, { suite, testedSha, repository, run = null, r
         break;
       }
       const ancestors = Array.isArray(a?.ancestorTitles) ? a.ancestorTitles : null;
-      const titlePath = ancestors ? [...ancestors, a?.title] : null;
-      if (!titlePath || titlePath.length > MAX_DEPTH || !titlePath.every(validTitle)) {
+      const titles = ancestors ? [...ancestors, a?.title] : null;
+      const titlePath = titles && titles.length <= MAX_DEPTH && titles.every(validTitle)
+        ? titles.map((title) => redactString(title).text)
+        : null;
+      if (!titlePath || !titlePath.every(validTitle)) {
         add({ code: 'invalid-title', file });
         continue;
       }
@@ -338,13 +342,12 @@ async function main(argv, env) {
     flags[rest[i].slice(2)] = rest[i + 1];
   }
   if (!input || !output) throw new Error('Expected the Vitest report and the output path');
-  if ((await stat(input)).size > MAX_REPORT_BYTES) throw new Error('report is larger than 64 MiB');
   let report;
   try {
-    report = JSON.parse(await readFile(input, 'utf8'));
-  } catch {
-    // Not the parser's message: it quotes part of the input.
-    throw new Error('report is missing or not valid JSON');
+    report = JSON.parse(await readEvidenceText(input));
+  } catch (error) {
+    if (error?.code === 'too-large') throw new Error('report is larger than 64 MiB');
+    throw new Error('report is missing or not valid UTF-8 JSON');
   }
   const doc = testEvents(report, {
     suite: flags.suite,
@@ -355,6 +358,11 @@ async function main(argv, env) {
   });
   const invalid = validateTestEvents(doc);
   if (invalid.length) throw new Error(`refusing to write an invalid document: ${invalid.slice(0, 5).join('; ')}`);
+  try {
+    assertNoSecrets(doc);
+  } catch {
+    throw new Error('refusing to write test events containing sensitive text');
+  }
   await mkdir(dirname(output), { recursive: true });
   await writeFile(output, JSON.stringify(doc, null, 2) + '\n');
   const c = doc.counts;

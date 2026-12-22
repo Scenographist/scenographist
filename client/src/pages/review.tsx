@@ -240,6 +240,7 @@ function ReviewView({
   const [failedWrite, setFailedWrite] = useState<{ threadId: string; kind: "reply" | "resolve" | "reopen" | "pin"; message: string } | null>(null);
   const [showResolved, setShowResolved] = useState(false);
   const socket = useRef<WebSocket>();
+  const cameraPose = useRef<CameraPose | null>(null);
   const objects = useMemo(() => new Map(data.scene.objects.map((o) => [o.id, o])), [data.scene]);
   const pinButton = useRef<HTMLButtonElement>(null);
   const commentsButton = useRef<HTMLButtonElement>(null), commentPane = useRef<HTMLDivElement>(null);
@@ -297,6 +298,9 @@ function ReviewView({
       ws.onopen = () => {
         const typed = (localStorage.getItem("reviewer-name") ?? "").trim();
         if (typed && typed !== params.get("name")) ws.send(JSON.stringify({ type: "presence", name: typed }));
+        // The viewport reports a pose only while the camera moves. A pose from
+        // before this socket opened, or from before a reconnect, is sent now.
+        if (cameraPose.current) ws.send(JSON.stringify({ type: "presence", camera: cameraPose.current }));
       };
       ws.onmessage = (e) => {
         const event = JSON.parse(e.data);
@@ -326,6 +330,7 @@ function ReviewView({
   }, [token, grant, onRefused]);
 
   const onCamera = useCallback((camera: CameraPose) => {
+    cameraPose.current = camera;
     if (socket.current?.readyState === WebSocket.OPEN)
       socket.current.send(JSON.stringify({ type: "presence", camera }));
   }, []);

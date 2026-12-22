@@ -86,7 +86,12 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
     window.createImageBitmap = (async (...args: any[]) => { const bitmap = await (create as any)(...args); bitmaps.add(bitmap); probe.images++; return bitmap; }) as typeof createImageBitmap;
     ImageBitmap.prototype.close = function () { if (bitmaps.delete(this)) probe.images--; return close.call(this); };
   });
+  const decoderRequests: string[] = [];
+  page.on('request', (request) => {
+    if (/\/gltf-decoders-[^/]+\.js$/.test(new URL(request.url()).pathname)) decoderRequests.push(request.url());
+  });
   await open(page, filled);
+  expect(decoderRequests).toHaveLength(0);
   // WebGL getParameter may synchronously drain a busy GPU queue. Observe the
   // actual active renderer before submitting the heavy texture/mesh workload;
   // keep all decoded-triangle and three reload/disposal assertions below.
@@ -111,6 +116,7 @@ for (const sample of manifest.samples) test(`decodes ${sample.file} through R2 a
   stage('initial triangles counted');
   if (doc.extensionsRequired?.some((x: string) => /draco|basisu/.test(x))) await expect.poll(() => page.evaluate(() => (window as any).decoderProbe.completed)).toBeGreaterThan(0);
   await expect(page.getByText(/Box retained/)).toHaveCount(0);
+  expect(decoderRequests).toHaveLength(1);
   stage('initial asset rendered');
   // The inspected render. A hover plus mouse-wheel zoom used to precede it:
   // the wheel lands on the transform gizmo and never changed the framing, yet

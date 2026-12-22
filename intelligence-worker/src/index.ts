@@ -8,7 +8,7 @@
 // INTEL_QUARANTINE and INTEL_OWNER_ALERT. INTEL_DB also holds the metadata
 // and outbox of #600 (metadata.ts). INTEL_QUEUE carries the outbox to the
 // queue consumer, and INTEL_DLQ_METRICS is read for metrics() only (#601,
-// queue.ts). INTEL_OBJECTS belongs to #602 and is not touched.
+// queue.ts). INTEL_OBJECTS stores verified evidence only (#602).
 
 // First: freezes the isolate's built-ins before any other module runs (lockdown.ts, #674 review 13).
 import './lockdown.ts';
@@ -18,6 +18,7 @@ import { assertNoSecrets } from '../../scripts/intelligence/redact.mjs';
 import { loadSchema, recordDigest, validate } from '../../scripts/intelligence/schemas.mjs';
 import { handleIngest, type IngestDeps } from './ingest.ts';
 import { reconcile } from './metadata.ts';
+import { promoteVerified, reportRetention, RETENTION_CRON, type VerifiedObjectBucket } from './objects.ts';
 import {
   consumeBatch,
   dispatchOutbox,
@@ -27,7 +28,6 @@ import {
   readDlqMetrics,
   recordDlqStatus,
   sweepStuckQueued,
-  verifyQuarantined,
   type DlqMetricsBinding,
   type MessageBatchLike,
   type QueueProducer,
@@ -39,6 +39,7 @@ export interface Env {
   INTEL_DB: D1Batchable;
   INTEL_KEYS: KeysBinding;
   INTEL_QUARANTINE: R2Readable;
+  INTEL_OBJECTS: VerifiedObjectBucket;
   INTEL_QUEUE: QueueProducer;
   INTEL_DLQ_METRICS: DlqMetricsBinding;
   INTEL_OWNER_ALERT?: { send(message: unknown): Promise<void> };
@@ -202,8 +203,16 @@ export interface DailyOptions {
 export async function runDaily(controller: { cron: string; scheduledTime: number }, env: Env, opts: DailyOptions = {}): Promise<void> {
   if (controller.cron === DLQ_MONITOR_CRON) return runDlqMonitor(controller, env, opts);
   const log = opts.log ?? consoleLog;
-  if (controller.cron !== DAILY_CRON) return;
   const now = Math.floor(controller.scheduledTime / 1000);
+  if (controller.cron === RETENTION_CRON) {
+    if ((await readKillSwitch(env.INTEL_DB)).engaged) {
+      log({ event: 'retention-skipped', reason: 'kill-switch-engaged' });
+      return;
+    }
+    log({ event: 'retention-report', ...await reportRetention(env.INTEL_QUARANTINE, env.INTEL_OBJECTS, now, null) });
+    return;
+  }
+  if (controller.cron !== DAILY_CRON) return;
   if ((await readKillSwitch(env.INTEL_DB)).engaged) {
     log({ event: 'reconcile-skipped', reason: 'kill-switch-engaged' });
     return;
@@ -276,7 +285,7 @@ export async function runQueue(batch: MessageBatchLike, env: Env, opts: { log?: 
     db: env.INTEL_DB,
     kinds: config.kinds,
     now: opts.now ?? nowSeconds,
-    process: (message) => verifyQuarantined(env.INTEL_QUARANTINE, message),
+    process: (message) => promoteVerified(env.INTEL_DB, env.INTEL_QUARANTINE, env.INTEL_OBJECTS, message),
     log: opts.log ?? consoleLog,
   });
 }

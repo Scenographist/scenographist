@@ -448,7 +448,8 @@
       "id": "A-26",
       "description": "Cron every minute.",
       "expect": [
-        "cron-unbounded"
+        "cron-unbounded",
+        "storage-recovery-drift"
       ],
       "ops": [
         {
@@ -462,7 +463,8 @@
       "id": "A-27",
       "description": "Cron every five minutes.",
       "expect": [
-        "cron-unbounded"
+        "cron-unbounded",
+        "storage-recovery-drift"
       ],
       "ops": [
         {
@@ -478,7 +480,8 @@
       "expect": [
         "cron-ignores-kill-switch",
         "cron-missing",
-        "dlq-unmonitored"
+        "dlq-unmonitored",
+        "storage-recovery-drift"
       ],
       "ops": [
         {
@@ -492,7 +495,8 @@
       "id": "A-29",
       "description": "A cron that ignores the kill switch.",
       "expect": [
-        "cron-ignores-kill-switch"
+        "cron-ignores-kill-switch",
+        "storage-recovery-drift"
       ],
       "ops": [
         {
@@ -1217,7 +1221,8 @@
       "id": "A-63",
       "description": "Two buckets with the same binding.",
       "expect": [
-        "duplicate-binding"
+        "duplicate-binding",
+        "storage-recovery-drift"
       ],
       "ops": [
         {

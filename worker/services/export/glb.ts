@@ -8,6 +8,7 @@ import { surfaceMaterial, linearColor } from "../../../shared/materials";
 import type { Scene } from "../../../shared/scene";
 import { drawnObjects, quaternion, rotationMatrix } from "./geometry";
 import { fileStem } from "./paths";
+import { visualNames } from "./engine-profile";
 
 function unitCube() {
   const faces: { n: [number, number, number]; c: [number, number, number][] }[] = [
@@ -31,13 +32,14 @@ function unitCube() {
   return { positions, normals, indices };
 }
 
-export function writeLayoutGlb(scene: Scene): Uint8Array {
+export function writeLayoutGlb(scene: Scene, engine = false): Uint8Array {
   const { positions, normals, indices } = unitCube();
   const bin = new Uint8Array(positions.byteLength + normals.byteLength + indices.byteLength);
   bin.set(new Uint8Array(positions.buffer), 0);
   bin.set(new Uint8Array(normals.buffer), positions.byteLength);
   bin.set(new Uint8Array(indices.buffer), positions.byteLength * 2);
   const objects = drawnObjects(scene);
+  const names = engine ? visualNames(scene) : null;
   const primitive = (material: number) => ({
     attributes: { POSITION: 0, NORMAL: 1 },
     indices: 2,
@@ -45,13 +47,8 @@ export function writeLayoutGlb(scene: Scene): Uint8Array {
   });
   const assigned=Array.from(new Map(objects.flatMap(o=>{const m=surfaceMaterial(scene,o);return m?[[m.id,m] as const]:[];})).values());
   const assignedIndex=new Map(assigned.map((m,i)=>[m.id,i+2]));
-  const gltf = {
-    asset: { version: "2.0", generator: "Scenographist handoff export" },
-    extras: { units: "metres", upAxis: "Y", sceneId: scene.id, revision: scene.revision },
-    scene: 0,
-    scenes: [{ name: scene.title, nodes: objects.map((_, i) => i) }],
-    nodes: objects.map((o) => ({
-      name: o.name,
+  const nodes: Record<string, unknown>[] = objects.map((o) => ({
+      name: names?.get(o.id) ?? o.name,
       mesh: assignedIndex.get(surfaceMaterial(scene,o)?.id??"") ?? (o.provenance === "exact" ? 0 : 1),
       translation: [o.position.x, o.position.y, o.position.z],
       rotation: quaternion(rotationMatrix(o.rotation)),
@@ -64,10 +61,39 @@ export function writeLayoutGlb(scene: Scene): Uint8Array {
         provenance: o.provenance,
         materialId: surfaceMaterial(scene,o)?.id ?? null,
         materialName: surfaceMaterial(scene,o)?.name ?? null,
+        ...(names ? { displayName: o.name, parentId: o.parentId } : {}),
         // A generated object is drawn here as a grey box at its measured size.
         ...(o.asset ? { asset: `models/${fileStem(o.id)}.glb` } : {}),
       },
-    })),
+  }));
+  let roots = objects.map((_, i) => i);
+  if (names) {
+    // SceneObject positions are world-space. Identity containers keep parenting
+    // without applying a parent's mesh scale to its children a second time.
+    const byId = new Map(objects.map((object, i) => [object.id, i]));
+    const childIndexes = new Map<number, number[]>();
+    for (const [i, object] of objects.entries()) {
+      const parent = object.parentId === null ? undefined : byId.get(object.parentId);
+      if (parent === undefined) continue;
+      const siblings = childIndexes.get(parent) ?? [];
+      siblings.push(i);
+      childIndexes.set(parent, siblings);
+    }
+    const nested = new Set(Array.from(childIndexes.values()).flat());
+    const containers = new Map(Array.from(childIndexes.keys(), (parent, offset) => [parent, objects.length + offset]));
+    const asNode = (i: number) => containers.get(i) ?? i;
+    for (const [owner, members] of childIndexes) {
+      nodes.push({ name: names.get(objects[owner].id) + "_group", children: [owner, ...members.map(asNode)],
+        extras: { occurrenceGroupFor: objects[owner].id } });
+    }
+    roots = roots.filter(i => !nested.has(i)).map(asNode);
+  }
+  const gltf = {
+    asset: { version: "2.0", generator: "Scenographist handoff export" },
+    extras: { units: "metres", upAxis: "Y", sceneId: scene.id, revision: scene.revision },
+    scene: 0,
+    scenes: [{ name: scene.title, nodes: roots }],
+    nodes,
     meshes: [
       { name: "box exact", primitives: [primitive(0)] },
       { name: "box visual only", primitives: [primitive(1)] },

@@ -11,6 +11,7 @@ import {
   dollyPose,
   frustumCorners,
   ledWallCentre,
+  ledWallCentreColumns,
   ledWallCoverage,
   ledWallExtent,
   ledWallPoint,
@@ -386,6 +387,7 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
                   key={s.id}
                   shot={s}
                   camera={cameras.find((c) => c.id === s.cameraId)}
+                  objects={scene.objects}
                   current={active}
                   disabled={disabled || !!busy}
                   dolly={dolly?.shot === s.id ? dolly.s : null}
@@ -414,6 +416,7 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
 function ShotRow({
   shot,
   camera,
+  objects,
   current,
   disabled,
   dolly,
@@ -432,6 +435,7 @@ function ShotRow({
   last: boolean;
   shot: Shot;
   camera?: SceneObject;
+  objects: SceneObject[];
   current: SceneObject | null;
   disabled: boolean;
   dolly: number | null;
@@ -485,6 +489,7 @@ function ShotRow({
           <Button size="sm" variant="ghost" onClick={() => onMove(1)} disabled={disabled || last} aria-label={`Move shot ${shot.number} later`} title="Alt+↓">↓</Button>
           <Button size="sm" variant="ghost" onClick={onRemove} disabled={disabled}>Remove</Button>
         </div>
+        <ContinuityFields shot={shot} camera={camera} objects={objects} disabled={disabled} onPatch={onPatch} />
         {shot.dolly && (
           <div className="flex flex-wrap items-center gap-1 text-[11px]">
             <Button size="sm" variant={dolly === 0 ? "default" : "ghost"} onClick={() => onDolly(0)}>Preview start</Button>
@@ -503,6 +508,75 @@ function ShotRow({
         )}
       </div>
     </li>
+  );
+}
+
+type Continuity = NonNullable<Shot["continuity"]>;
+
+function ContinuityFields({ shot, camera, objects, disabled, onPatch }: {
+  shot: Shot; camera?: SceneObject; objects: SceneObject[]; disabled: boolean; onPatch: (patch: Partial<Shot>) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const data: Continuity = shot.continuity ?? { marks: [], ledWallId: null, range: null, focusOverride_m: null, framingNotes: "" };
+  const update = (patch: Partial<Continuity>) => onPatch({ continuity: { ...data, ...patch } });
+  const selectedWall = objects.find(o => o.kind === "led_wall" && o.id === data.ledWallId);
+  const coverage = open && camera && selectedWall ? ledWallCentreColumns(camera, {
+    ...(camera.params as CameraParams), focalLength: shot.lens,
+  }, selectedWall, selectedWall.params as LedWallParams) : null;
+  const marks = objects.filter(o => o.visible && o.kind !== "led_wall" && o.kind !== "camera");
+  const cap = (value: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(value)));
+  const field = "mt-1 w-full min-h-9 border rounded-sm bg-background p-1";
+  return (
+    <details className="text-xs" onToggle={e => setOpen(e.currentTarget.open)}>
+      <summary className="min-h-9 cursor-pointer py-2">Continuity</summary>
+      {open && <div className="space-y-2">
+        {(["performer", "prop", "eyeline"] as const).map(role => {
+          const current = data.marks.find(m => m.role === role)?.objectId ?? "";
+          return <label key={role} className="block capitalize">{role} mark
+            <select className={field} value={current} disabled={disabled} onChange={e => {
+              const objectId = e.target.value;
+              update({ marks: [...data.marks.filter(m => m.role !== role), ...(objectId ? [{ role, objectId }] : [])] });
+            }}>
+              <option value="">Choose a mark</option>
+              {current && !marks.some(o => o.id === current) && <option value={current}>Missing mark</option>}
+              {marks.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+            </select>
+          </label>;
+        })}
+        <label className="block">LED wall
+          <select className={field} value={data.ledWallId ?? ""} disabled={disabled}
+            onChange={e => update({ ledWallId: e.target.value || null })}>
+            <option value="">Choose a wall</option>
+            {data.ledWallId && !selectedWall && <option value={data.ledWallId}>Missing wall</option>}
+            {objects.filter(o => o.kind === "led_wall").map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+          </select>
+        </label>
+        {coverage && <p>Centre line · {coverage.missed} of {coverage.count} columns miss the wall</p>}
+        <label className="block">Framing notes
+          <input className={field} defaultValue={data.framingNotes} maxLength={500} disabled={disabled}
+            onBlur={e => { if (e.target.value !== data.framingNotes) update({ framingNotes: e.target.value }); }} />
+        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <NumberField quantity="length" label="Shot focus (m)" value={data.focusOverride_m ?? Number(camera?.params.focusDistance ?? 1)}
+            min={0.001} max={10000} step={0.1} disabled={disabled} onCommit={focusOverride_m => update({ focusOverride_m })} />
+          {data.focusOverride_m !== null &&
+            <Button size="sm" variant="ghost" disabled={disabled} onClick={() => update({ focusOverride_m: null })}>Use camera focus</Button>}
+        </div>
+        {!data.range ? <Button size="sm" variant="ghost" disabled={disabled}
+          onClick={() => update({ range: { firstFrame: 0, frameCount: 1, rate: { num: 24, den: 1 } } })}>Add frame range</Button>
+          : <fieldset className="grid grid-cols-2 gap-2">
+            <legend>Frame range</legend>
+            <NumberField label="First frame" value={data.range.firstFrame} min={0} step={1} disabled={disabled}
+              onCommit={value => update({ range: { ...data.range!, firstFrame: cap(value, 0, 1_000_000_000) } })} />
+            <NumberField label="Frame count" value={data.range.frameCount} min={1} step={1} disabled={disabled}
+              onCommit={value => update({ range: { ...data.range!, frameCount: cap(value, 1, 1_000_000) } })} />
+            <NumberField label="Rate numerator" value={data.range.rate.num} min={1} step={1} disabled={disabled}
+              onCommit={value => update({ range: { ...data.range!, rate: { ...data.range!.rate, num: cap(value, 1, 100_000) } } })} />
+            <NumberField label="Rate denominator" value={data.range.rate.den} min={1} step={1} disabled={disabled}
+              onCommit={value => update({ range: { ...data.range!, rate: { ...data.range!.rate, den: cap(value, 1, 100_000) } } })} />
+          </fieldset>}
+      </div>}
+    </details>
   );
 }
 

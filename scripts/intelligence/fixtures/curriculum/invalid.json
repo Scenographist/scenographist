@@ -1,0 +1,145 @@
+{
+  "_comment": "Each case applies patch over curriculum.json and expects these problem codes.",
+  "cases": [
+    {
+      "name": "unknown prerequisite",
+      "patch": {
+        "capabilities": [
+          {
+            "id": "routes",
+            "levels": 2,
+            "requires": [
+              {
+                "capability": "doors",
+                "level": 1
+              }
+            ]
+          }
+        ]
+      },
+      "codes": [
+        "unknown-prerequisite"
+      ]
+    },
+    {
+      "name": "prerequisite cycle",
+      "patch": {
+        "capabilities": [
+          {
+            "id": "a",
+            "levels": 1,
+            "requires": [
+              {
+                "capability": "b",
+                "level": 1
+              }
+            ]
+          },
+          {
+            "id": "b",
+            "levels": 1,
+            "requires": [
+              {
+                "capability": "a",
+                "level": 1
+              }
+            ]
+          }
+        ]
+      },
+      "codes": [
+        "cycle"
+      ]
+    },
+    {
+      "name": "prerequisite level out of range",
+      "patch": {
+        "capabilities": [
+          {
+            "id": "a",
+            "levels": 1,
+            "requires": []
+          },
+          {
+            "id": "b",
+            "levels": 1,
+            "requires": [
+              {
+                "capability": "a",
+                "level": 2
+              }
+            ]
+          }
+        ]
+      },
+      "codes": [
+        "prerequisite-level"
+      ]
+    },
+    {
+      "name": "duplicate capability",
+      "patch": {
+        "capabilities": [
+          {
+            "id": "a",
+            "levels": 1,
+            "requires": []
+          },
+          {
+            "id": "a",
+            "levels": 2,
+            "requires": []
+          }
+        ]
+      },
+      "codes": [
+        "duplicate"
+      ]
+    },
+    {
+      "name": "too many levels",
+      "patch": {
+        "capabilities": [
+          {
+            "id": "a",
+            "levels": 9,
+            "requires": []
+          }
+        ]
+      },
+      "codes": [
+        "levels"
+      ]
+    },
+    {
+      "name": "threshold out of range",
+      "patch": {
+        "mastery": {
+          "threshold": 1.5,
+          "minTasks": 3
+        }
+      },
+      "codes": [
+        "threshold"
+      ]
+    },
+    {
+      "name": "unknown field",
+      "patch": {
+        "trainingPlan": "fine-tune nightly"
+      },
+      "codes": [
+        "unknown-field"
+      ]
+    },
+    {
+      "name": "wrong schema",
+      "patch": {
+        "schema": "sceno.intelligence.curriculum/v9"
+      },
+      "codes": [
+        "schema"
+      ]
+    }
+  ]
+}

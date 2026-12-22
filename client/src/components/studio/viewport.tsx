@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import type { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone as cloneModel } from "three/addons/utils/SkeletonUtils.js";
 import { partOwner, objectParts, partVisible } from "@shared/part-tree";
 import { retainPart, hideAssignedParts } from "./part-mesh";
@@ -111,7 +111,9 @@ interface Props {
   transformLocked?: boolean;
   extras?: ViewportExtras;
   /** Fixed camera pose, e.g. the contact-sheet camera (#10). */
-  cameraPose?: { position: [number, number, number]; target: [number, number, number] };
+  cameraPose?: { position: [number, number, number]; target: [number, number, number]; up?: [number, number, number]; fov?: number };
+  /** A take preview has its own camera and does not publish to the Studio viewport bridge. */
+  isolatedPreview?: boolean;
   /** Called once after the first frame with the canvas, for thumbnails. */
   onReady?: (canvas: HTMLCanvasElement) => void;
   /** A loaded model's measured triangles and native box (#9). */
@@ -133,6 +135,8 @@ interface Props {
   /** Guided (#5): no fps/tris or caption lines, and readouts sit clear of the
    * selection bar along the bottom edge. */
   minimalReadouts?: boolean;
+  /** Cap the backing buffer without changing the CSS layout or picking coordinates. */
+  maxPixelRatio?: number;
 }
 export function Viewport({
   scene,
@@ -151,6 +155,7 @@ export function Viewport({
   transformLocked = false,
   extras,
   cameraPose,
+  isolatedPreview = false,
   onReady,
   onMeasured,
   onDistanceMeasured,
@@ -166,6 +171,7 @@ export function Viewport({
   contextLostHint = "The outliner and inspector still edit the scene. Your scene is safe.",
   restartFocus,
   minimalReadouts = false,
+  maxPixelRatio = 2,
 }: Props) {
   useDisplayUnits();
   const host = useRef<HTMLDivElement>(null),
@@ -220,7 +226,7 @@ export function Viewport({
       setError("WebGL is unavailable. Use the outliner and numeric inspector to edit this scene.");
       return;
     }
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(devicePixelRatio, maxPixelRatio));
     renderer.shadowMap.enabled = true;
     const onContextLost = (event: Event) => {
       // preventDefault lets the browser offer a restore.
@@ -237,7 +243,7 @@ export function Viewport({
     setContextLost(false);
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
-    const unregisterRenderer=viewportBridge.registerRenderer(renderer);
+    const unregisterRenderer = isolatedPreview ? undefined : viewportBridge.registerRenderer(renderer);
     if (cameraKey.current !== `${scene.id}|${view}`) {
       cameraKey.current = `${scene.id}|${view}`;
       cameraState.current = undefined;
@@ -249,7 +255,7 @@ export function Viewport({
       // Our own teardown below forces a context loss; that is not a fault.
       renderer.domElement.removeEventListener("webglcontextlost", onContextLost);
       renderer.domElement.removeEventListener("webglcontextrestored", onContextRestored);
-      unregisterRenderer();
+      unregisterRenderer?.();
       rendererRef.current = undefined;
       modelCache.current = undefined;
       cache.dispose();
@@ -257,7 +263,7 @@ export function Viewport({
       renderer.forceContextLoss();
       renderer.domElement.remove();
     };
-  }, [scene.id, view, !!onReady, rendererGeneration]);
+  }, [scene.id, view, !!onReady, maxPixelRatio, rendererGeneration, isolatedPreview]);
   useEffect(() => {
     const container = host.current;
     const renderer = rendererRef.current;
@@ -305,6 +311,7 @@ export function Viewport({
             scene.bounds.depth,
           ),
       );
+    if (!plan && cameraPose?.up) camera.up.set(...cameraPose.up);
     const orbit = new OrbitControls(camera, renderer.domElement);
     if (plan) {
       orbit.enableRotate = false;
@@ -377,7 +384,13 @@ export function Viewport({
     const isolatedParent = isolatedId
       ? scene.objects.find((o) => o.id === isolatedId)
       : undefined;
-    const loader = new GLTFLoader();
+    let colliderLoader: Promise<GLTFLoader> | undefined;
+    const loader: Pick<GLTFLoader, "parseAsync"> = {
+      async parseAsync(data, path) {
+        colliderLoader ??= import("three/addons/loaders/GLTFLoader.js").then(({ GLTFLoader }) => new GLTFLoader());
+        return (await colliderLoader).parseAsync(data, path);
+      },
+    };
     const abort = new AbortController();
     const worldDisposers: (() => void)[] = [];
     const ownedPartMaterials = new Set<THREE.Material>();
@@ -565,7 +578,7 @@ export function Viewport({
         });
         stats.set(id, { triangles:measured.triangles,vertices:measured.vertices,geometryBytes:measured.geometryBytes,asset:root.userData.sourceMeasurement, materials: materials.size, textureBytes, drawCalls:measured.drawCalls, measured: "browser" });
       }
-      viewportBridge.setStats(stats);
+      if (!isolatedPreview) viewportBridge.setStats(stats);
     };
     publishStats();
     const chosen = scene.objects.filter((o) => selected.includes(o.id) && roots.get(o.id)?.visible);
@@ -892,6 +905,12 @@ export function Viewport({
       preview.visible = false;
       orbit.enabled = !cameraPose;
       setDrawing(null);
+      // OrbitControls ends a pointer on pointercancel. A lost capture does not,
+      // and the pointer it still tracks makes the next pan or orbit press ignored.
+      if (e.type === "lostpointercapture") {
+        orbit.disconnect();
+        orbit.connect(renderer.domElement);
+      }
     };
     renderer.domElement.addEventListener("pointercancel", onCancel);
     renderer.domElement.addEventListener("lostpointercapture", onCancel);
@@ -975,15 +994,15 @@ export function Viewport({
         overlayGroup.add(arc, marker);
       }
     };
-    viewportBridge.registerCapture(() => {
+    if (!isolatedPreview) viewportBridge.registerCapture(() => {
       renderer.render(world, camera);
       return renderer.domElement.toDataURL("image/png");
     });
     const render = () => {
       if (disposed) return;
       frame = requestAnimationFrame(render);
-      syncBridge();
-      const view = viewportBridge.get().view;
+      if (!isolatedPreview) syncBridge();
+      const view = isolatedPreview ? null : viewportBridge.get().view;
       // Lens view overrides are perspective shots. The plan camera stays orthographic.
       if (view && camera instanceof THREE.PerspectiveCamera) {
         orbit.enabled = false;
@@ -999,9 +1018,10 @@ export function Viewport({
           camera.updateProjectionMatrix();
         }
       } else {
-        if (!dragging) orbit.enabled = true;
-        if (camera instanceof THREE.PerspectiveCamera && camera.fov !== baseFov.current) {
-          camera.fov = baseFov.current;
+        if (!dragging) orbit.enabled = !cameraPose;
+        const fov = cameraPose?.fov ?? baseFov.current;
+        if (camera instanceof THREE.PerspectiveCamera && camera.fov !== fov) {
+          camera.fov = fov;
           camera.updateProjectionMatrix();
         }
         orbit.update();
@@ -1090,7 +1110,7 @@ export function Viewport({
       abort.abort();
       worldDisposers.forEach((d) => d());
       ownedPartMaterials.forEach((material) => material.dispose());
-      viewportBridge.registerCapture(null);
+      if (!isolatedPreview) viewportBridge.registerCapture(null);
       // A lens view override is temporary; keep the orbit the user left.
       if (!viewportBridge.get().view) {
         cameraState.current = {
@@ -1123,6 +1143,7 @@ export function Viewport({
     };
   }, [
     rendererGeneration,
+    maxPixelRatio,
     scene.id,
     sceneContent,
     !!onReady,
@@ -1136,6 +1157,7 @@ export function Viewport({
     transformLocked,
     extras,
     cameraPose ? JSON.stringify(cameraPose) : "",
+    isolatedPreview,
     worldLayout,
     isolatedId,
     hoveredId,
@@ -1193,8 +1215,8 @@ export function Viewport({
           ))}
         </div>
       )}
-      {bridge.view?.aspect && <FrameGuides aspect={bridge.view.aspect} label={bridge.view.label} />}
-      {bridge.view && !bridge.view.aspect && bridge.view.label && (
+      {!isolatedPreview && bridge.view?.aspect && <FrameGuides aspect={bridge.view.aspect} label={bridge.view.label} />}
+      {!isolatedPreview && bridge.view && !bridge.view.aspect && bridge.view.label && (
         <p className="absolute top-3 left-3 bg-background/80 px-2 py-1 text-xs font-mono" data-testid="view-label">{bridge.view.label}</p>
       )}
       {error && (
