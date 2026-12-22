@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
+import { checkoutProductsQuery, CheckoutReadinessError, requireCheckoutReady } from "@/lib/checkout-readiness";
 import {
   BILLING_UNAVAILABLE_MESSAGE,
   clearCheckoutPending,
@@ -14,7 +15,6 @@ import {
   runPlanAction,
   takePlanIntent,
   type BillingUser,
-  type StripeProduct,
 } from "@/lib/plan-checkout";
 
 const PLAN_NAMES = { studio: "Studio", production: "Production" } as const;
@@ -39,8 +39,12 @@ export function PlanCheckoutRunner() {
     const name = PLAN_NAMES[tier];
     void (async () => {
       try {
-        const products = await client.fetchQuery<{ data: StripeProduct[] }>({ queryKey: ["/api/stripe/products"] });
-        const action = planAction(user as BillingUser, tier, products?.data ?? []);
+        let action = planAction(user as BillingUser, tier, []);
+        if (action.kind === "unavailable") {
+          await requireCheckoutReady(client);
+          const products = await client.fetchQuery({ ...checkoutProductsQuery, staleTime: 0 });
+          action = planAction(user as BillingUser, tier, products?.data ?? []);
+        }
         const message = planActionMessage(action, name);
         if (message) {
           toast({ title: `${name} plan`, description: message });
@@ -51,9 +55,9 @@ export function PlanCheckoutRunner() {
       } catch (error) {
         toast({
           title: "Checkout could not start",
-          description: isBillingUnavailable(error)
+          description: error instanceof CheckoutReadinessError ? error.message : isBillingUnavailable(error)
             ? BILLING_UNAVAILABLE_MESSAGE
-            : `Nothing was charged. Choose ${name} again from Settings → Plans.`,
+            : `Check billing status in Settings before trying ${name} checkout again.`,
           variant: "destructive",
         });
       }

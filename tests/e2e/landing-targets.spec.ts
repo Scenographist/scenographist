@@ -1,6 +1,8 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
-test.use({ channel: 'chromium', isMobile: true, hasTouch: true, deviceScaleFactor: 2, screenshot: 'off', trace: 'off' });
+import { fixtureCheckoutCatalog } from './billing-fixture';
+// Keep the rotating hero still while sampling several touch points per control.
+test.use({ channel: 'chromium', isMobile: true, hasTouch: true, deviceScaleFactor: 2, reducedMotion: 'reduce', screenshot: 'off', trace: 'off' });
 async function nativeHits(page: Page, cdp: CDPSession, selector: string) {
   const ids = await page.locator(selector).evaluateAll(els => els.filter(el => {
     const r = el.getBoundingClientRect();
@@ -39,12 +41,12 @@ async function nativeHits(page: Page, cdp: CDPSession, selector: string) {
 for (const [width,height] of [[320,844],[390,844],[844,390]]) {
   test('Landing controls have reachable hit surfaces at '+width+'x'+height,async({page,context})=>{
     await page.setViewportSize({width,height});
+    await fixtureCheckoutCatalog(page);
     await page.goto('/');
     await expect(page.getByRole('group',{name:'Choose image'}).getByRole('button').first()).toBeVisible();
-    // The plan links render only once GET /api/stripe/products settles (success or
-    // error); until then #plans shows skeletons with aria-busy=true. Count after it.
     await expect(page.locator('#plans')).toHaveAttribute('aria-busy','false');
-    await expect(page.locator('#plans a[href^="/login?next=checkout&tier="]')).toHaveCount(3);
+    await expect(page.locator('#plans a[href^="/login?next=checkout&tier="]')).toHaveCount(2);
+    await expect(page.locator('#plans').getByRole('link', { name: 'Continue for free' })).toHaveAttribute('href', '/login');
     const header=page.getByRole('banner');
     for(const link of await header.getByRole('link').all()){
       if(!await link.isVisible())continue;

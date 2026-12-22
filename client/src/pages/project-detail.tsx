@@ -103,7 +103,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
-import { planAction, planActionMessage, runPlanAction, type BillingUser, type PlanAction, type StripeProduct } from "@/lib/plan-checkout";
+import { useCheckoutPlans, usePlanCheckoutMutation } from "@/lib/checkout-readiness";
+import { planAction, planActionMessage, type BillingUser } from "@/lib/plan-checkout";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { categoryInfo, chatTypeInfo, styleOptions, materialOptions, lightingOptions, cameraOptions, colorPaletteOptions, densityOptions } from "@shared/schema";
 import { Download, Eye, Link as LinkIcon, Copy, Upload } from "lucide-react";
@@ -283,21 +284,10 @@ export default function ProjectDetail() {
   });
 
   const { user: billingUser } = useAuth();
-  const { data: stripeProducts } = useQuery<{ data: StripeProduct[] }>({
-    queryKey: ["/api/stripe/products"],
-  });
-
-  // Checkout for a free user, the billing portal for a paid subscriber.
-  const checkoutMutation = useMutation({
-    mutationFn: (action: PlanAction) => runPlanAction(action),
-    onError: () => {
-      toast({
-        title: "Stripe could not be opened",
-        description: "Nothing was charged. Please try again.",
-        variant: "destructive",
-      });
-    },
-  });
+  const { data: stripeProducts = [], loading: loadingPlans, message: paymentNotice } = useCheckoutPlans();
+  const productionAction = planAction(billingUser as BillingUser | null, "production", stripeProducts);
+  const productionNotice = planActionMessage(productionAction, "Production");
+  const checkoutMutation = usePlanCheckoutMutation();
 
   const updateProjectMutation = useMutation({
     mutationFn: async ({ title, instructions }: { title: string; instructions: string }) => {
@@ -1369,36 +1359,26 @@ export default function ProjectDetail() {
                               <Users className="h-4 w-4" />
                               <div>
                                 <p className="text-sm font-medium">Production</p>
-                                <p className="text-xs text-muted-foreground">Unlock all capabilities</p>
+                                {productionNotice && (
+                                  <p className="text-xs text-muted-foreground">
+                                    {productionAction.kind === "unavailable"
+                                      ? loadingPlans ? "Checking payment availability…" : paymentNotice ?? productionNotice
+                                      : productionNotice}
+                                  </p>
+                                )}
                               </div>
                             </div>
                             <Button 
                               size="sm" 
                               variant="default" 
                               data-testid="button-upgrade"
-                              disabled={checkoutMutation.isPending}
-                              onClick={() => {
-                                const action = planAction(
-                                  (billingUser ?? null) as BillingUser | null,
-                                  "production",
-                                  stripeProducts?.data ?? [],
-                                );
-                                const message = planActionMessage(action, "Production");
-                                if (message) {
-                                  toast({
-                                    title: "Production plan",
-                                    description: message,
-                                    variant: action.kind === "unavailable" ? "destructive" : "default",
-                                  });
-                                } else {
-                                  checkoutMutation.mutate(action);
-                                }
-                              }}
+                              disabled={!!productionNotice || checkoutMutation.isPending || checkoutMutation.isSuccess}
+                              onClick={() => checkoutMutation.mutate(productionAction)}
                             >
                               {checkoutMutation.isPending ? (
                                 <Loader2 className="h-4 w-4 animate-spin" />
                               ) : (
-                                "Upgrade"
+                                productionAction.kind === "portal" ? "Manage billing" : "Upgrade"
                               )}
                             </Button>
                           </div>

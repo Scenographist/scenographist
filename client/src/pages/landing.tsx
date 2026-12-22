@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import logoUrl from "@assets/logo-light@2x_1768752514901.webp";
 import { formatStripeUnitAmount } from '@/lib/stripe-amount';
+import { useCheckoutPlans } from "@/lib/checkout-readiness";
 import {
   DOCS_URL,
   FOOTER_LINKS,
@@ -16,8 +16,6 @@ import {
 } from "./landing-content";
 
 import {
-  BILLING_UNAVAILABLE_MESSAGE,
-  isBillingUnavailable,
   priceForTier,
   productForTier,
   type StripeProduct,
@@ -145,13 +143,9 @@ function WorkGrid({ items }: { items: ShowcaseItem[] }) {
   );
 }
 
-function Plans() {
-  const { data, isLoading, isError, error } = useQuery<{ data: StripeProduct[] }>({
-    queryKey: ["/api/stripe/products"],
-    retry: false,
-    staleTime: 5 * 60 * 1000,
-  });
-  const cards = useMemo(() => plansFromProducts(data?.data ?? []), [data]);
+function Plans({ freeHref }: { freeHref: string }) {
+  const { data, loading: isLoading, message: notice } = useCheckoutPlans();
+  const cards = useMemo(() => plansFromProducts(data ?? []), [data]);
 
   return (
     <section
@@ -163,16 +157,12 @@ function Plans() {
       <h2 id="plans-h" className="m-0 text-[clamp(22px,2.4vw,32px)] font-semibold tracking-tight">
         Choose your creative tier
       </h2>
-      {isError && (
-        <p className="m-0 text-[12.5px] text-muted-foreground" role="status">
-          {isBillingUnavailable(error)
-            ? BILLING_UNAVAILABLE_MESSAGE
-            : "Prices could not be loaded. Plans are shown without a price."}
-        </p>
+      {notice && (
+        <p className="m-0 text-[12.5px] text-muted-foreground" role="status">{notice}</p>
       )}
       <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(260px,1fr))]">
         {cards.map((plan) =>
-          isLoading ? (
+          isLoading && plan.tier !== "concept" ? (
             <div
               key={plan.tier}
               data-testid={`plan-skeleton-${plan.tier}`}
@@ -199,19 +189,26 @@ function Plans() {
                   <span className="text-xs font-normal text-muted-foreground"> / month</span>
                 </div>
               ) : (
-                <div className="text-[13px] text-muted-foreground">Price unavailable</div>
+                <div className="text-[13px] text-muted-foreground">{plan.tier === "concept" ? "Free" : "Price unavailable"}</div>
               )}
               {plan.description && <p className="m-0 text-[13px] leading-relaxed text-muted-foreground">{plan.description}</p>}
-              <a
-                href={`/login?next=checkout&tier=${plan.tier}`}
-                className={`mt-auto self-start rounded px-3.5 py-2 text-[12.5px] font-medium ${
-                  plan.highlighted
-                    ? "border border-primary bg-primary text-primary-foreground hover:shadow-[0_0_0_4px_hsl(var(--primary)/.2)]"
-                    : "border border-white/[.16] text-foreground hover:border-primary hover:text-primary"
-                }`}
-              >
-                {plan.highlighted ? `Start ${plan.name} →` : `Choose ${plan.name}`}
-              </a>
+              {plan.tier === "concept" || plan.price ? (
+                <a
+                  href={plan.tier === "concept" ? freeHref : `/login?next=checkout&tier=${plan.tier}`}
+                  className={`mt-auto self-start rounded px-3.5 py-2 text-[12.5px] font-medium ${focusRing} ${
+                    plan.highlighted
+                      ? "border border-primary bg-primary text-primary-foreground hover:shadow-[0_0_0_4px_hsl(var(--primary)/.2)]"
+                      : "border border-white/[.16] text-foreground hover:border-primary hover:text-primary"
+                  }`}
+                >
+                  {plan.tier === "concept" ? "Continue for free" : plan.highlighted ? `Start ${plan.name} →` : `Choose ${plan.name}`}
+                </a>
+              ) : (
+                <button type="button" disabled aria-label={`${plan.name} checkout unavailable`}
+                  className="mt-auto self-start rounded border border-white/[.16] px-3.5 py-2 text-[12.5px] text-muted-foreground">
+                  Checkout unavailable
+                </button>
+              )}
             </div>
           ),
         )}
@@ -312,7 +309,7 @@ export default function LandingPage({ signedIn = false }: { signedIn?: boolean }
           </div>
         </section>
 
-        <Plans />
+        <Plans freeHref={studioHref} />
       </main>
 
       <footer className="border-t border-white/[.08]">

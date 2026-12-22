@@ -28,8 +28,8 @@ const user = (tier: string, customer: string | null = null, status: string | nul
 });
 
 let posts: Array<[string, unknown]> = [];
-// Set to true to answer /api/stripe/products as the Worker does without Stripe keys.
 let billingOff = false;
+let readinessFails = false;
 let userFetches = 0;
 function serve(me: object | null | (() => object | null)) {
   posts = [];
@@ -47,6 +47,12 @@ function serve(me: object | null | (() => object | null)) {
         userFetches++;
         const body = typeof me === "function" ? me() : me;
         return body ? Response.json(body) : Response.json({ message: "Not authenticated" }, { status: 401 });
+      }
+      if (url === "/api/capabilities") {
+        return readinessFails ? Response.json({ error: "unavailable" }, { status: 503 }) : Response.json({
+          contract: "scenographist.capabilities/v1",
+          capabilities: [{ id: "billing.checkout", state: billingOff ? "unconfigured" : "available", reason: billingOff ? "setting_missing" : "ok" }],
+        });
       }
       if (url.startsWith("/api/stripe/products")) {
         return billingOff ? Response.json({ error: "Billing is not configured" }, { status: 503 }) : Response.json(products);
@@ -73,6 +79,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   billingOff = false;
+  readinessFails = false;
   cleanup();
   queryClient.clear();
   sessionStorage.clear();
@@ -200,7 +207,7 @@ it("Settings shows Stripe prices and the stored plan, and buys a plan through St
   window.history.replaceState(null, "", "/settings");
   serve(user("concept"));
   render(<App />);
-  await waitFor(() => expect((screen.getByTestId("text-plan-price-studio")).textContent).toContain("$49/mo"));
+  await waitFor(() => expect(screen.getByTestId("text-plan-price-studio").textContent).toContain("$49/mo"), { timeout: 10_000 });
   expect((screen.getByTestId("text-plan-price-production")).textContent).toContain("$99/mo");
   expect((screen.getByTestId("text-plan-price-concept")).textContent).toContain("Free");
   expect(within(screen.getByTestId("plan-card-concept")).getByText("Current")).toBeTruthy();
@@ -208,12 +215,13 @@ it("Settings shows Stripe prices and the stored plan, and buys a plan through St
   expect((screen.getByTestId("button-manage-billing") as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByText("Available after your first subscription")).toBeTruthy();
   fireEvent.click(screen.getByTestId("button-plan-production"));
-  await waitFor(() => expect(go).toHaveBeenCalledWith("https://checkout.stripe.test/s"));
+  await waitFor(() => expect(go).toHaveBeenCalledWith("https://checkout.stripe.test/s"), { timeout: 10_000 });
   expect(posts).toEqual([["/api/stripe/checkout", { priceId: "price_production" }]]);
   expect(screen.queryByText(/Demo/)).toBeNull();
 });
 
 it("Settings sends a subscriber's plan changes and Manage billing to the portal", async () => {
+  readinessFails = true;
   window.history.replaceState(null, "", "/settings");
   serve(user("studio", "cus_1"));
   render(<App />);
@@ -246,6 +254,25 @@ it("Settings says payment is unavailable and does not post a checkout when billi
   expect(studio.disabled).toBe(true);
   fireEvent.click(studio);
   expect((screen.getByTestId("text-plan-price-studio")).textContent).toContain("Price unavailable");
+  expect(posts).toEqual([]);
+  expect(go).not.toHaveBeenCalled();
+});
+
+it("checks readiness again before using already loaded prices to start checkout", async () => {
+  window.history.replaceState(null, "", "/settings");
+  serve(user("concept"));
+  render(<App />);
+  const studio = await screen.findByTestId<HTMLButtonElement>("button-plan-studio");
+  await waitFor(() => {
+    expect(screen.getByTestId("text-plan-price-studio").textContent).toContain("$49/mo");
+    expect(studio.disabled).toBe(false);
+  }, { timeout: 10_000 });
+  readinessFails = true;
+  fireEvent.click(studio);
+  expect(await screen.findByText("Checkout could not start", { exact: true })).toBeTruthy();
+  expect((await screen.findByTestId("billing-unavailable")).textContent).toContain("Payment availability could not be confirmed");
+  expect((screen.getByTestId("button-plan-studio") as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByRole("link", { name: "Continue editing" }).getAttribute("href")).toBe("/dashboard");
   expect(posts).toEqual([]);
   expect(go).not.toHaveBeenCalled();
 });

@@ -1,6 +1,6 @@
 import { useState, useEffect, useId, useRef } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { useQuery } from "@tanstack/react-query";
+import { Link, useLocation } from "wouter";
 import {
   User,
   Palette,
@@ -50,18 +50,15 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
 import { formatStripeUnitAmount } from "@/lib/stripe-amount";
 import { useShortcut } from "@/lib/shortcuts";
+import { useCheckoutPlans, usePlanCheckoutMutation } from "@/lib/checkout-readiness";
 import {
-  BILLING_UNAVAILABLE_MESSAGE,
   currentTier,
-  isBillingUnavailable,
   planAction,
   planActionMessage,
   priceForTier,
-  runPlanAction,
   type BillingUser,
   type PlanAction,
   type PlanTier,
-  type StripeProduct,
 } from "@/lib/plan-checkout";
 import { ApiTokensPanel } from "@/components/live-link/api-tokens-panel";
 
@@ -199,17 +196,8 @@ export default function SettingsPage() {
   const { user, isLoading: authLoading } = useAuth();
   const billingUser = (user ?? null) as BillingUser | null;
   const currentPlan = currentTier(billingUser);
-  const products = useQuery<{ data: StripeProduct[] }>({ queryKey: ["/api/stripe/products"], retry: false });
-  const stripeProducts = products.data?.data ?? [];
-  const planMutation = useMutation({
-    mutationFn: (action: PlanAction) => runPlanAction(action),
-    onError: () =>
-      toast({
-        title: "Stripe could not be opened",
-        description: "Check billing status before starting another checkout.",
-        variant: "destructive",
-      }),
-  });
+  const { data: stripeProducts = [], loading: loadingPrices, message: paymentNotice } = useCheckoutPlans();
+  const planMutation = usePlanCheckoutMutation();
 
   useEffect(() => {
     const storedLanguage = localStorage.getItem("language");
@@ -254,7 +242,7 @@ export default function SettingsPage() {
   const planPrice = (planId: PlanTier) => {
     const price = priceForTier(stripeProducts, planId);
     if (planId === "concept" && (!price || price.unit_amount === 0)) return "Free";
-    if (products.isLoading) return "Loading price";
+    if (loadingPrices) return "Loading price";
     return price ? `${formatStripeUnitAmount(price.unit_amount, price.currency)}/mo` : "Price unavailable";
   };
   const planButton = (planId: PlanTier, action: PlanAction) => {
@@ -268,7 +256,7 @@ export default function SettingsPage() {
       case "pending":
         return "Confirming payment…";
       default:
-        return products.isLoading ? "Loading…" : "Unavailable";
+        return loadingPrices ? "Loading…" : "Unavailable";
     }
   };
   const handleUpgradePlan = (planId: PlanTier) => {
@@ -301,10 +289,11 @@ export default function SettingsPage() {
                 <Shield className="h-5 w-5 text-muted-foreground" />
                 <Label className="text-base font-medium">Subscription Plans</Label>
               </div>
-              {isBillingUnavailable(products.error) && (
-                <p className="text-sm text-muted-foreground" role="status" data-testid="billing-unavailable">
-                  {BILLING_UNAVAILABLE_MESSAGE}
-                </p>
+              {paymentNotice && (
+                <div className="space-y-2 text-sm">
+                  <p className="text-muted-foreground" role="status" data-testid="billing-unavailable">{paymentNotice}</p>
+                  <Link href="/dashboard" className="inline-flex min-h-8 items-center text-primary underline">Continue editing</Link>
+                </div>
               )}
               
               <div className="grid gap-4">
@@ -373,11 +362,6 @@ export default function SettingsPage() {
                   );
                 })}
               </div>
-              {products.isError && (
-                <p className="text-sm text-muted-foreground" role="status">
-                  Prices could not be loaded from Stripe.
-                </p>
-              )}
             </div>
             
             <Separator />
