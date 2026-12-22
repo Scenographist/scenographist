@@ -48,13 +48,9 @@ const STATE_TEXT: Record<ConnectionState, string> = {
 /** Client kinds with no verified bridge inside the application (the dcc-bridges catalogue entry). */
 const UNVERIFIED_RECEIVERS = new Set<TokenConnection["clientKind"]>(["blender", "unreal", "unity"]);
 
-function scopeText(t: TokenConnection, projects: { id: string; title: string }[]) {
-  if (t.sceneId) return "One scene";
-  if (t.projectId) return projects.find((p) => p.id === t.projectId)?.title ?? "One project";
-  return "All my scenes";
-}
+type ConnectProject = { id: string; title: string };
 
-function ConnectorCard({ connector }: { connector: Connector }) {
+function ConnectorCard({ connector, showLink }: { connector: Connector; showLink: boolean }) {
   return (
     <li className="rounded-md border p-3 space-y-1" data-testid={`connector-${connector.id}`}>
       <div className="flex flex-wrap items-center gap-2">
@@ -70,7 +66,7 @@ function ConnectorCard({ connector }: { connector: Connector }) {
         {DIRECTION_LABELS[connector.direction]} · {connector.data}
       </p>
       {connector.note && <p className="text-xs text-muted-foreground">{connector.note}</p>}
-      {connector.availability === "available" && connector.href && (
+      {showLink && connector.availability === "available" && connector.href && (
         <Link href={connector.href} className="text-xs underline">
           Open
         </Link>
@@ -87,10 +83,30 @@ function ConnectorCard({ connector }: { connector: Connector }) {
  * automation and handoff, with each Live link token as a connection showing
  * direction, scope, last exchange and state, and a Revoke action.
  */
-export function ConnectDirectory() {
+export function ConnectDirectory({ project }: { project?: ConnectProject }) {
   const client = useQueryClient();
-  const tokens = useQuery<TokenConnection[]>({ queryKey: ["/api/tokens"] });
-  const projects = useQuery<{ id: string; title: string }[]>({ queryKey: ["/api/projects"] });
+  const tokens = useQuery<TokenConnection[]>({ queryKey: ["/api/tokens"], staleTime: 0 });
+  const projects = useQuery<ConnectProject[]>({ queryKey: ["/api/projects"], enabled: !project });
+  const active = (tokens.data ?? []).filter((token) => !token.revokedAt);
+  const needsScenes = !!project && active.some((token) => token.sceneId && !token.projectId);
+  const scenes = useQuery<{ id: string }[]>({
+    queryKey: ["/api/projects", project?.id, "scenes"],
+    enabled: needsScenes,
+    staleTime: 0,
+  });
+  const live = project
+    ? active.filter((token) => token.projectId
+      ? token.projectId === project.id
+      : scenes.isSuccess && scenes.data.some((scene) => scene.id === token.sceneId))
+    : active;
+  function scopeText(token: TokenConnection, projectNames: ConnectProject[]) {
+    if (token.sceneId) return "One scene";
+    if (token.projectId) {
+      if (project?.id === token.projectId) return project.title;
+      return projectNames.find((entry) => entry.id === token.projectId)?.title ?? "One project";
+    }
+    return "All my scenes";
+  }
   const revoke = useMutation({
     mutationFn: (id: string) => apiRequest("DELETE", `/api/tokens/${id}`),
     onSuccess: () => {
@@ -98,39 +114,55 @@ export function ConnectDirectory() {
       void client.invalidateQueries({ queryKey: ["/api/live-links"] });
     },
   });
-  const live = (tokens.data ?? []).filter((t) => !t.revokedAt);
   return (
-    <section aria-labelledby="connect-heading" className="space-y-6" data-testid="connect-directory">
-      <div className="space-y-1">
-        <h2 id="connect-heading" tabIndex={-1} className="text-xl font-semibold focus:outline-none focus-visible:ring-1 focus-visible:ring-ring">
-          Connect
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          How data moves in and out of your projects. Live sync keeps a tool and a scene in step; a file
-          export is a copy that never updates.
-        </p>
-      </div>
+    <section
+      aria-labelledby={project ? undefined : "connect-heading"}
+      aria-label={project ? "Connector directory" : undefined}
+      className="space-y-6"
+      data-testid="connect-directory"
+    >
+      {!project && (
+        <div className="space-y-1">
+          <h2 id="connect-heading" tabIndex={-1} className="text-xl font-semibold focus:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+            Connect
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Live sync keeps a tool and a scene in step. A file export creates a copy that never updates.
+          </p>
+        </div>
+      )}
       {GROUPS.map((group) => (
         <div key={group.id} className="space-y-2" data-testid={`group-${group.id}`}>
           <h3 className="font-medium">{group.title}</h3>
           <p className="text-sm text-muted-foreground">{group.description}</p>
           <ul className="grid gap-2 md:grid-cols-2">
             {CONNECTORS.filter((c) => c.group === group.id).map((c) => (
-              <ConnectorCard key={c.id} connector={c} />
+              <ConnectorCard key={c.id} connector={c} showLink={!project} />
             ))}
           </ul>
           {group.id === "automation" && (
             <div className="space-y-2" data-testid="connections">
-              <h4 className="text-sm font-medium">Your connections</h4>
+              <h4 className="text-sm font-medium">{project ? "Project connections" : "Your connections"}</h4>
               {tokens.isLoading && <p className="text-sm">Loading connections…</p>}
               {tokens.error && (
                 <p className="text-sm text-destructive" role="alert">
                   Could not load connections: {(tokens.error as Error).message}
                 </p>
               )}
-              {tokens.data && live.length === 0 && (
+              {needsScenes && scenes.isPending && <p role="status" className="text-sm">Checking scene connections…</p>}
+              {needsScenes && scenes.isError && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <p role="alert" className="text-sm text-destructive">Could not load scene-only connections.</p>
+                  <Button size="sm" variant="outline" disabled={scenes.isFetching} onClick={() => void scenes.refetch()}>
+                    Retry scene connections
+                  </Button>
+                </div>
+              )}
+              {tokens.isSuccess && (!needsScenes || scenes.isSuccess) && live.length === 0 && (
                 <p className="text-sm text-muted-foreground">
-                  No connections. Create a Live link token in <Link href="/settings" className="underline">Settings</Link>.
+                  {project ? "No connections scoped to this project." : (
+                    <>No connections. Create a Live link token in <Link href="/settings" className="underline">Settings</Link>.</>
+                  )}
                 </p>
               )}
               <ul className="divide-y rounded-md border">
@@ -138,7 +170,7 @@ export function ConnectDirectory() {
                   const state = connectionState(t);
                   return (
                     <li key={t.id} className="flex flex-wrap items-center justify-between gap-2 p-3" data-testid={`connection-${t.id}`}>
-                      <div className="space-y-0.5">
+                      <div className="min-w-0 break-words space-y-0.5">
                         <p className="font-medium">{t.label}</p>
                         <p className="text-xs text-muted-foreground">
                           {CLIENT_LABELS[t.clientKind]} · {t.access === "read" ? "Out of Scenographist (read only)" : "Two-way"} ·{" "}

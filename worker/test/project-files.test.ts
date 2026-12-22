@@ -168,6 +168,7 @@ it('refuses a body longer than its declared length before storage', async () => 
 it("keeps private project data and package storage out of the generic media reader", async () => {
   const file = await (await upload(owner, projectId, png("fixture"))).json() as ProjectFile;
   const paths = [`projects/${projectId}/files/${file.id}`, `projects/${projectId}/brief-draft.json`,
+    `projects/${projectId}/cad/not-a-digest.glb`,
     "exports/fixture/manifest.json", "publications/fixture/model.glb", "quarantine/fixture.glb"];
   for (const path of paths.slice(1)) await env.BUCKET.put(`users/${owner.id}/${path}`, "internal-fixture");
   for (const path of paths) {

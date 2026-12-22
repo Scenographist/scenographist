@@ -8,6 +8,7 @@ import { apiRequest } from '@/lib/queryClient';
 import { viewportBridge } from '@/components/studio/viewport-bridge';
 import { serverReason } from '@/hooks/use-scene';
 import { segmentZones } from '@shared/lens/experience/planar';
+import { PlanningPreset } from './planning-preset';
 import type { JourneySelection } from './journey-selection';
 import { SavedAlternatives } from './saved-alternatives';
 type Point = {
@@ -211,11 +212,11 @@ export function useExperienceTools(scene: Scene, disabled: boolean, selection?: 
     } }}>
     <summary className="cursor-pointer focus-visible:outline focus-visible:outline-2">Experience / Exhibition planning</summary>
     <div className="space-y-2 pt-2" aria-busy={busy}>
-      <label className="flex flex-wrap items-center gap-2">Preset
-        <select className={field} aria-label="Planning preset" value={plan?.profile ?? ''} disabled={blocked || !!draft} onChange={e => void save(e.target.value ? plan ? { ...plan, profile: e.target.value as ExperiencePlan['profile'] } : newExperience(scene, e.target.value as ExperiencePlan['profile']) : null)}>
-          <option value="">None</option><option value="experiential">Experience</option><option value="exhibition-event">Exhibition</option>
-        </select>
-      </label>
+      <PlanningPreset key={scene.id} discipline={scene.discipline} profile={plan?.profile ?? null} busy={busy} blocked={blocked || !!draft}
+        onApply={profile => {
+            const next = profile && (plan ? { ...plan, profile } : newExperience(scene, profile));
+            void save(next);
+        }} />
       {plan && <>
         <p className="text-muted-foreground">Metres · X/Z plan. Route width is a design target; clearances are geometry checks, not safety or accessibility approval.</p>
         <div className="flex flex-wrap gap-2" aria-label="Planning tools">

@@ -107,7 +107,7 @@ function NativeStepDownload({ take }: { take: Take }) {
         {unsupported.length > 0 && <ul className="list-disc pl-4">
           {unsupported.map(({ part, eligibility }) => !eligibility.eligible && <li key={part.id}>
             {part.name} <code className="break-all">({part.id})</code> · {eligibility.reason}
-            {eligibility.featureIds && <Button type="button" variant="link" size="sm" className="min-h-11 px-2 sm:min-h-8"
+            {eligibility.featureIds && <Button type="button" variant="ghost" size="sm" className="min-h-11 px-2 sm:min-h-8"
               onClick={() => {
                 if (sources.current) sources.current.open = true;
                 document.getElementById(sourceId(part.id))?.focus();
