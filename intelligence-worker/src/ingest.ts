@@ -31,7 +31,7 @@ import {
   type D1Batchable,
   type R2Like,
 } from './stores.ts';
-import { recordBatch, recordRow, type RecordRow } from './metadata.ts';
+import { recordBatch, recordRow, revokedSubjects, type RecordRow } from './metadata.ts';
 
 export const CONTRACT = 'sceno.intelligence.ingestion/v1';
 export const MAX_PROBLEMS = 50;
@@ -299,7 +299,11 @@ export async function handleIngest(request: Request, deps: IngestDeps): Promise<
     const rows: RecordRow[] = state === 'validated' ? checked.records.map((r, i) => recordRow(kind, r, i + 1, deps.recordDigest(r))) : [];
     const inserted = await recordBatch(
       deps.db,
-      { batchId, kind, state, recordCount: checked.records.length, problems: JSON.stringify(checked.problems), keyId, identity, nonce, receivedAt, quarantineKey: qKey },
+      {
+        batchId, kind, state, recordCount: checked.records.length, problems: JSON.stringify(checked.problems),
+        keyId, identity, nonce, receivedAt, quarantineKey: qKey,
+        revokedSubjects: state === 'validated' ? revokedSubjects(kind, checked.records) : [],
+      },
       rows,
       { requireReleased: kind !== 'kill-switch' },
     );

@@ -30,12 +30,16 @@ export async function liveLinkState(
   at = Date.now(),
 ): Promise<LiveLinkRow[]> {
   const rows: LiveLinkRow[] = [];
+  const atIso = new Date(at).toISOString();
+  const sceneScope = sceneId ? `AND (scene_id IS NULL OR scene_id = ?)
+    AND (project_id IS NULL OR project_id = (SELECT project_id FROM scenes WHERE id = ? AND user_id = ?))` : "";
+  const sceneBindings = sceneId ? [sceneId, sceneId, userId] : [];
   for (const kind of LIVE_CLIENT_KINDS) {
     const token = await env.DB.prepare(
       `SELECT id FROM api_tokens WHERE user_id = ? AND client_kind = ? AND revoked_at IS NULL
-         ${sceneId ? "AND (scene_id IS NULL OR scene_id = ?)" : ""} LIMIT 1`,
+         AND (expires_at IS NULL OR expires_at > ?) ${sceneScope} LIMIT 1`,
     )
-      .bind(...[userId, kind, ...(sceneId ? [sceneId] : [])])
+      .bind(userId, kind, atIso, ...sceneBindings)
       .first();
     const empty = {
       kind,
@@ -54,11 +58,14 @@ export async function liveLinkState(
          FROM scene_links l
          JOIN api_tokens t ON t.id = l.token_id
          JOIN scenes s ON s.id = l.scene_id AND s.user_id = l.user_id
-        WHERE l.user_id = ? AND l.client_kind = ? AND t.revoked_at IS NULL
+        WHERE l.user_id = ? AND l.client_kind = ? AND t.user_id = l.user_id
+          AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)
+          AND (t.scene_id IS NULL OR t.scene_id = l.scene_id)
+          AND (t.project_id IS NULL OR t.project_id = s.project_id)
           ${sceneId ? "AND l.scene_id = ?" : ""}
         ORDER BY l.last_seen_at DESC LIMIT 1`,
     )
-      .bind(...[userId, kind, ...(sceneId ? [sceneId] : [])])
+      .bind(userId, kind, atIso, ...(sceneId ? [sceneId] : []))
       .first<{
         scene_id: string;
         last_seen_at: string | null;

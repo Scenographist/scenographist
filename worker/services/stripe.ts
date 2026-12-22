@@ -29,20 +29,20 @@ export interface StripeEvent {
 async function stripeRequest<T>(
   secretKey: string,
   path: string,
-  init: { method?: string; body?: Record<string, string> } = {},
+  init: { method?: string; body?: Record<string, string>; idempotencyKey?: string } = {},
 ): Promise<T> {
   const response = await fetch(`${STRIPE_API}${path}`, {
     method: init.method ?? "GET",
     headers: {
       Authorization: `Bearer ${secretKey}`,
       "Content-Type": "application/x-www-form-urlencoded",
+      ...(init.idempotencyKey ? { "Idempotency-Key": init.idempotencyKey } : {}),
     },
     body: init.body ? new URLSearchParams(init.body).toString() : undefined,
   });
 
   if (!response.ok) {
-    const detail = await response.text();
-    console.error(`Stripe ${path} failed: ${response.status} ${detail}`);
+    console.error("Stripe request failed", { status: response.status });
     throw new ApiError(502, "Payment provider request failed");
   }
 
@@ -122,6 +122,8 @@ export async function createCheckoutSession(
     customerId?: string | null;
     email?: string | null;
     userId: string;
+    expiresAt: number;
+    idempotencyKey: string;
   },
 ): Promise<{ id: string; url: string }> {
   const body: Record<string, string> = {
@@ -130,6 +132,7 @@ export async function createCheckoutSession(
     "line_items[0][quantity]": "1",
     success_url: params.successUrl,
     cancel_url: params.cancelUrl,
+    expires_at: String(params.expiresAt),
     // Carried through to the webhook so the subscription can be attributed to
     // a user without trusting anything the client sends back.
     "metadata[userId]": params.userId,
@@ -142,7 +145,13 @@ export async function createCheckoutSession(
     body.customer_email = params.email;
   }
 
-  return stripeRequest(secretKey, "/checkout/sessions", { method: "POST", body });
+  return stripeRequest(secretKey, "/checkout/sessions", { method: "POST", body, idempotencyKey: params.idempotencyKey });
+}
+
+export function getCheckoutSession(secretKey: string, id: string) {
+  return stripeRequest<{ id: string; status: "open" | "complete" | "expired" | null; customer: string | null; subscription: string | null }>(
+    secretKey, `/checkout/sessions/${encodeURIComponent(id)}`,
+  );
 }
 
 export async function createPortalSession(

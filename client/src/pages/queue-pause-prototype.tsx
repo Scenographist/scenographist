@@ -144,7 +144,7 @@ function PauseReview({ scenario, draft, onReason, onSend }: {
   useShortcut({ id: "pause-confirm", key: "", label: "Focus the pause confirmation button", enabled: () => canSend, run: () => send.current?.focus() });
 
   return (
-    <div className="grid gap-4 md:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] md:items-start">
+    <div className="grid gap-3 md:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] md:items-start md:gap-4">
       <QueueFacts approval={fixture.approval} />
       <section aria-labelledby="pause-status" className="min-w-0 rounded-md border bg-card p-3 sm:p-6">
         <div role="status" aria-live="polite" className="space-y-2">
@@ -152,7 +152,7 @@ function PauseReview({ scenario, draft, onReason, onSend }: {
           <p className="text-muted-foreground">{description}</p>
         </div>
         {!readOnly && !hasSent && !cancelled && (
-          <form className="mt-3 space-y-3 sm:mt-4 sm:space-y-4" onSubmit={submit}>
+          <form className="mt-2 space-y-2 sm:mt-4 sm:space-y-4" onSubmit={submit}>
             <div className="space-y-2">
               <label htmlFor="pause-reason">Reason</label>
               <Textarea id="pause-reason" ref={reason} value={draft.reason} onChange={event => onReason(event.target.value)}
@@ -244,9 +244,9 @@ export default function QueuePausePrototype() {
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-5xl space-y-3 px-4 py-4 sm:space-y-7 sm:px-8 sm:py-12">
+      <main className="mx-auto max-w-5xl space-y-2 px-4 py-2 sm:space-y-7 sm:px-8 sm:py-12">
         <div className="space-y-1">
-          <h1 ref={heading} tabIndex={-1} className="font-serif text-4xl leading-none focus-visible:outline focus-visible:outline-ring sm:text-5xl">Review queue pause</h1>
+          <h1 ref={heading} tabIndex={-1} className="font-serif text-3xl leading-none focus-visible:outline focus-visible:outline-ring sm:text-5xl">Review queue pause</h1>
           <p className="text-muted-foreground">Synthetic queue and receipt data. No live work is affected.</p>
         </div>
         <PauseReview key={scenario} scenario={scenario} draft={draft} onReason={reason => update({ ...saved.current, reason })} onSend={record} />

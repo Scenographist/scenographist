@@ -34,6 +34,30 @@ export const lightingPositionParamsSchema = z
   .strict();
 export type LightingPositionParams = z.infer<typeof lightingPositionParamsSchema>;
 export const fixtureTypes = ["profile", "fresnel", "wash", "moving head"] as const;
+const dmxAddress = z.number().int().min(1).max(512);
+const dmxBreak = z.number().int().min(1).max(8);
+const authoredDmx = z.object({
+  channels: z.array(z.object({
+    attribute: z.enum(["Dimmer", "Pan", "Tilt"]), break: dmxBreak,
+    offsets: z.array(dmxAddress).min(1).max(2),
+  }).strict()).min(1).max(3),
+  additionalBreaks: z.array(z.object({
+    break: dmxBreak.min(2), universe: z.number().int().min(1).max(32767), address: dmxAddress,
+  }).strict()).max(7),
+}).strict().superRefine((value, ctx) => {
+  const issue = (message: string) => ctx.addIssue({ code: "custom", message });
+  const used = new Set<number>();
+  for (const channel of value.channels) for (const offset of channel.offsets) {
+    const id = channel.break * 512 + offset;
+    if (used.has(id)) issue("Duplicate physical DMX offset");
+    used.add(id);
+  }
+  const declared = [1, ...value.additionalBreaks.map(b => b.break)];
+  const required = new Set(value.channels.map(ch => ch.break));
+  if (new Set(declared).size !== declared.length || declared.length !== required.size || declared.some(n => !required.has(n)))
+    issue("DMX breaks must match the authored channels");
+  if (new Set(value.channels.map(c => c.attribute)).size !== value.channels.length) issue("Repeated fixture attribute");
+});
 export const fixtureParamsSchema = z
   .object({
     type: z.enum(fixtureTypes),
@@ -53,8 +77,10 @@ export const fixtureParamsSchema = z
       })
       .strict(),
     beamAngle: z.number().finite().min(1).max(120),
+    authoredDmx: authoredDmx.optional(),
   })
-  .strict();
+  .strict().refine(p => p.type === "moving head" || !p.authoredDmx?.channels.some(c => c.attribute !== "Dimmer"),
+    "Pan and tilt require a moving-head fixture");
 export type FixtureParams = z.infer<typeof fixtureParamsSchema>;
 export const maskingParamsSchema = z
   .object({

@@ -83,6 +83,52 @@ export async function settleWorkspaceCredits(
   return row.settlement_event_id === eventId && row.settled_microcredits === actualMicrocredits ? 'unchanged' : 'conflict';
 }
 
+type TerminalEvidence =
+  | { kind: "usage-pending" }
+  | { kind: "accepted"; providerOperationId: string; finishedAt: string; actualMicrocredits: number }
+  | { kind: "cancelled-before-start"; finishedAt: string };
+
+/**
+ * Reconcile a funded reservation against the existing job's terminal decision.
+ * This is a Worker-side adapter. A browser does not supply metered charges.
+ * Do not release a running or ambiguously billed job on a cancellation request.
+ */
+export async function reconcileWorkspaceJob(
+  db: D1Database, userId: string, jobId: string, eventId: string, quote: WorkspaceCreditQuote, evidence: TerminalEvidence,
+): Promise<SettlementStatus | "pending" | "stale-evidence"> {
+  if (evidence.kind === "usage-pending") return "pending";
+  const actual = evidence.kind === "accepted" ? evidence.actualMicrocredits : 0;
+  if (!Number.isSafeInteger(actual) || actual < 0) throw new RangeError("Invalid credit charge");
+  if (!eventId || !evidence.finishedAt || (evidence.kind === "accepted" && !evidence.providerOperationId)) return "stale-evidence";
+
+  const terminalCondition = evidence.kind === "accepted"
+    ? "g.status = 'succeeded' AND g.provider_job_id = ? AND g.r2_key IS NOT NULL AND g.r2_key <> ''"
+    : "g.status = 'cancelled' AND g.started_at IS NULL AND g.provider_job_id IS NULL";
+  const [updated, saved] = await db.batch<Reservation>([
+    db.prepare(`
+      UPDATE workspace_credit_reservations
+      SET settlement_event_id = ?, settled_microcredits = ?
+      WHERE user_id = ? AND job_id = ? AND settlement_event_id IS NULL
+        AND quote_id = ? AND quote_version = ? AND cap_microcredits = ? AND cap_microcredits >= ?
+        AND NOT EXISTS (
+          SELECT 1 FROM workspace_credit_reservations WHERE user_id = ? AND settlement_event_id = ?
+        )
+        AND EXISTS (
+          SELECT 1 FROM generation_jobs g WHERE g.user_id = ? AND g.id = ? AND g.finished_at = ? AND ${terminalCondition}
+        )
+    `).bind(eventId, actual, userId, jobId, quote.id, quote.version, quote.capMicrocredits, actual, userId, eventId,
+      userId, jobId, evidence.finishedAt, ...(evidence.kind === "accepted" ? [evidence.providerOperationId] : [])),
+    reservation(db, userId, jobId),
+  ]);
+  if (updated.meta.changes === 1) return "settled";
+  const row = saved.results[0];
+  if (!row) return "missing";
+  if (row.quote_id !== quote.id || row.quote_version !== quote.version || row.cap_microcredits !== quote.capMicrocredits) return "conflict";
+  if (row.settlement_event_id !== null)
+    return row.settlement_event_id === eventId && row.settled_microcredits === actual ? "unchanged" : "conflict";
+  return "stale-evidence";
+}
+
 export async function workspaceCreditBalance(db: D1Database, userId: string) {
   return db.prepare(`
     SELECT funded_microcredits - COALESCE(SUM(COALESCE(settled_microcredits, cap_microcredits)), 0) AS available,

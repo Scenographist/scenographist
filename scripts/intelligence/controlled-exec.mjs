@@ -220,11 +220,18 @@ const gitOk = (cwd, args, input) => {
   return r.out;
 };
 
-/** A detached worktree of `repo` at `sha` in a new temporary directory. */
-export function worktreeAt(repo, sha) {
+/** A temporary worktree pinned to a commit, detached unless a new agent branch is requested. */
+export function worktreeAt(repo, sha, { branch } = {}) {
   if (!SHA.test(sha ?? '')) throw new Error('start SHA must be a full 40-hex commit');
+  if (branch !== undefined && !/^agent\/[a-z0-9/._-]{1,194}$/.test(branch)) throw new Error('invalid agent branch');
   const dir = mkdtempSync(join(tmpdir(), 'int36-wt-'));
-  gitOk(repo, ['worktree', 'add', '--detach', dir, sha]);
+  try {
+    const ref = branch === undefined ? ['--detach'] : ['-b', branch];
+    gitOk(repo, ['worktree', 'add', ...ref, dir, sha]);
+  } catch (error) {
+    rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
   return { dir, remove: () => { git(repo, ['worktree', 'remove', '--force', dir]); rmSync(dir, { recursive: true, force: true }); } };
 }
 

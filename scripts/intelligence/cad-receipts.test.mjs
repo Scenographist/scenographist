@@ -370,3 +370,61 @@ describe('command line', () => {
     assert.equal(quiet(() => main([root], {})), 2);
   });
 });
+
+/** Adapter fixture. The CAD job generates new STEP bytes and measures them with OpenCascade. */
+function supplementalFixture() {
+  const root = copy();
+  const native = join(root, 'native');
+  const path = join(native, 'readback.json');
+  const entries = ['planar-features', 'oblique-cylinder'].map((id) => {
+    const step = readFileSync(join(FIXTURES, 'step', 'part-0.step'));
+    const recipe = JSON.stringify({ id, units: 'm' });
+    const manifest = { units: 'mm', stepSha256: sha256(step), recipeSha256: sha256(recipe) };
+    writeFileSync(join(native, id + '.step'), step);
+    writeFileSync(join(native, id + '-recipe.json'), recipe);
+    writeJson(join(native, id + '-manifest.json'), manifest);
+    const measured = {
+      volumeMm3: 200, areaMm2: 80, centroidMm: [1, 2, 3],
+      analyticDiametersMm: id === 'oblique-cylinder' ? [240, 240] : [],
+    };
+    return { id, stepSha256: manifest.stepSha256, recipeSha256: manifest.recipeSha256,
+      valid: true, solids: 1, ...measured, expected: measured };
+  });
+  edit(path, (report) => { report.supplemental = entries; });
+  return { root, native, path };
+}
+
+test('the supplemental STEP evidence binds the file, recipe, manifest, reader and tested SHA', () => {
+  const { root } = supplementalFixture();
+  const receipts = cadReceipts({ root, ...base }).filter((doc) => doc.check === 'cad.supplemental-readback');
+  assert.equal(receipts.length, 2);
+  for (const receipt of receipts) {
+    assert.equal(receipt.outcome, 'passed');
+    assert.equal(receipt.testedSha, SHA);
+    assert.equal(receipt.oracle.version, '7.9.3.1.1');
+    assert.deepEqual(receipt.inputs.map((i) => i.role).sort(), ['manifest', 'readback', 'recipe', 'step']);
+  }
+  assert.equal(byName(receipts[1], 'analytic.diameter-2').tolerance, 1e-6);
+});
+
+test('changed diameter and volume fail even if the report advertises a larger tolerance', () => {
+  const { root, path } = supplementalFixture();
+  edit(path, (report) => {
+    report.tolerances.volumeMm3 = 100;
+    const result = report.supplemental[1];
+    result.volumeMm3 += 1;
+    result.analyticDiametersMm[1] -= 0.0001;
+  });
+  const [cylinder] = cadReceipts({ root, ...base }).filter((doc) => receiptFileName(doc).includes('oblique-cylinder'));
+  assert.equal(cylinder.outcome, 'failed');
+  assert.deepEqual(cylinder.measurements.filter((m) => m.outcome === 'fail').map((m) => m.name), ['analytic.diameter-2', 'volume']);
+});
+
+test('partial or stale supplemental STEP evidence cannot pass as an assembly-only report', () => {
+  const incomplete = supplementalFixture();
+  edit(incomplete.path, (report) => { report.supplemental.pop(); });
+  assert.throws(() => cadReceipts({ root: incomplete.root, ...base }), refusal('READBACK_UNBOUND'));
+  const stale = supplementalFixture();
+  writeFileSync(join(stale.native, 'oblique-cylinder-recipe.json'), '{}');
+  assert.throws(() => cadReceipts({ root: stale.root, ...base }), refusal('READBACK_DIGEST_MISMATCH'));
+});

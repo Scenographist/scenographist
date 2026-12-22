@@ -731,7 +731,7 @@ test("a disabled worker endpoint is not inferred from the account subdomain", as
   assert(r.findings.some((x) => x.code === "LIVE_ROUTE"));
 });
 test("oversized health data fails without returning response contents", async () => {
-  const request = (async () => new Response("x".repeat(65537))) as typeof fetch;
+  const request = (async () => new Response("x".repeat(65537), { headers: { "Content-Type": "application/json" } })) as typeof fetch;
   const build = { buildId: "preflight-fixture", entry: "/assets/index-fixture.js", entrySha256: "0".repeat(64) };
   await assert.rejects(smoke("https://app.owner.com", "production", request, { build, hydrate: null }), /Response body too large/);
 });

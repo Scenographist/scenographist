@@ -7,6 +7,8 @@
 // Schemas are provisional until SCENO-INT-03 (#583).
 import { FORBIDDEN_ACTIONS, TASK_SCHEMA, checkReviews, digest, globMatcher, route, safePath } from './specialists.mjs';
 
+import { worktreeAt } from './controlled-exec.mjs';
+
 export const PLAN_SCHEMA = 'sceno.intelligence.team-plan/v1';
 export const HANDOFF_SCHEMA = 'sceno.intelligence.handoff/v1';
 export const APPROVAL_SCHEMA = 'sceno.intelligence.human-approval/v1';
@@ -21,7 +23,7 @@ export const BRANCH_PREFIX = 'agent/';
 /** External actions a person may approve, one use at a time. */
 export const APPROVABLE = Object.freeze(['push', 'open_pr', 'post_comment']);
 /** External actions never granted to an agent, approved or not. */
-export const NEVER = Object.freeze(FORBIDDEN_ACTIONS.filter((a) => !APPROVABLE.includes(a)).sort());
+export const NEVER = Object.freeze([...FORBIDDEN_ACTIONS.filter((a) => !APPROVABLE.includes(a)), 'change_permissions'].sort());
 
 const ID = /^[a-z][a-z0-9-]{0,63}$/;
 const SHA = /^[0-9a-f]{40}$/;
@@ -55,7 +57,12 @@ export function decompose(task, rolesDoc) {
 
 const matches = (glob, path) => globMatcher(glob)(path);
 
-const safeBranch = (b) => typeof b === 'string' && b.startsWith(BRANCH_PREFIX) && b.length <= 200 && /^[a-z0-9/._-]+$/.test(b) && !b.includes('..') && !b.endsWith('/') && !b.endsWith('.lock');
+const safeBranch = (branch) => typeof branch === 'string' && branch.startsWith(BRANCH_PREFIX)
+  && branch.length <= 200 && !branch.includes('..')
+  && branch.split('/').every((part) => /^[a-z0-9][a-z0-9._-]*$/.test(part) && !part.endsWith('.lock') && !part.endsWith('.'));
+const overlaps = (a, b) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+const pathKey = (path) => path.normalize('NFC').toLowerCase();
+const validTime = (time) => Number.isSafeInteger(time) && time >= 0;
 
 /**
  * Checks a plan and routes each subtask. Refuses overlapping paths or
@@ -66,6 +73,12 @@ export function checkPlan(plan, rolesDoc, evaluations, policy) {
   const out = [];
   if (!plan || plan.schema !== PLAN_SCHEMA) return { ok: false, problems: [problem('schema', `expected ${PLAN_SCHEMA}`)], routes: [], order: [] };
   for (const k of Object.keys(plan)) if (!['schema', 'taskId', 'baseSha', 'subtasks'].includes(k)) out.push(problem('unknown-field', `plan.${k}`));
+  if (!ID.test(plan.taskId ?? '')) out.push(problem('id', 'plan.taskId'));
+  if (!Array.isArray(plan.subtasks) || !plan.subtasks.length || plan.subtasks.length > 64 ||
+      plan.subtasks.some((s) => !s || typeof s !== 'object' ||
+        ![s.paths, s.actions, s.dependsOn].every((list) => Array.isArray(list) && list.length <= 64))) {
+    return { ok: false, problems: [problem('subtasks', 'expected bounded subtask arrays')], routes: [], order: [] };
+  }
   if (!SHA.test(plan.baseSha ?? '')) out.push(problem('base-sha', 'plan.baseSha'));
   const ids = new Set();
   const pathOwner = new Map();
@@ -76,16 +89,25 @@ export function checkPlan(plan, rolesDoc, evaluations, policy) {
     if (ids.has(s.id)) out.push(problem('duplicate-id', s.id));
     ids.add(s.id);
     for (const p of s.paths ?? []) {
-      if (!safePath(p)) out.push(problem('unsafe-path', `${s.id}: ${p}`));
-      if (pathOwner.has(p)) out.push(problem('overlapping-paths', `${p} is in ${pathOwner.get(p)} and ${s.id}`));
-      else pathOwner.set(p, s.id);
+      if (!safePath(p)) {
+        out.push(problem('unsafe-path', `${s.id}: ${p}`));
+        continue;
+      }
+      const key = pathKey(p);
+      const clash = [...pathOwner.keys()].find((path) => overlaps(path, key));
+      if (clash) out.push(problem('overlapping-paths', `${p} is in ${pathOwner.get(clash)} and ${s.id}`));
+      else pathOwner.set(key, s.id);
     }
     if (!safeBranch(s.branch)) out.push(problem('branch', `${s.id}: ${s.branch} must be a plain name under ${BRANCH_PREFIX}`));
-    if (branches.has(s.branch)) out.push(problem('shared-branch', s.branch));
-    branches.add(s.branch);
+    else {
+      if ([...branches].some((branch) => overlaps(branch, s.branch))) out.push(problem('shared-branch', s.branch));
+      branches.add(s.branch);
+    }
+    if (new Set(s.dependsOn).size !== s.dependsOn.length) out.push(problem('duplicate-dependency', s.id));
   }
   for (const s of plan.subtasks ?? []) for (const d of s.dependsOn ?? []) if (!ids.has(d)) out.push(problem('unknown-dependency', `${s.id} → ${d}`));
-  const order = topoOrder(plan.subtasks ?? []);
+  if (out.length) return { ok: false, problems: out, routes: [], order: [] };
+  const order = topoOrder(plan.subtasks);
   if (!order) out.push(problem('cyclic-dependency', 'the dependency graph has a cycle'));
   if (out.length) return { ok: false, problems: out, routes: [], order: [] };
   const routes = plan.subtasks.map((s) => ({
@@ -120,43 +142,64 @@ function topoOrder(subtasks) {
  * taken over only after it has expired. Time is passed in, never read.
  */
 export class LeaseBook {
+  #routes;
+  #leases = new Map();
+  #epochs = new Map();
+  #log = [];
+  #clock = 0;
+
   constructor(routes) {
-    this.routes = new Map(routes.map((r) => [r.subtaskId, r.decision]));
-    this.leases = new Map();
-    this.log = [];
+    this.#routes = new Map(routes.map(({ subtaskId, decision }) => [subtaskId, { ...decision }]));
   }
-  #record(entry) { this.log.push({ seq: this.log.length + 1, ...entry }); return entry; }
+  get log() { return structuredClone(this.#log); }
+  #record(entry) { this.#log.push(structuredClone({ seq: this.#log.length + 1, ...entry })); return entry; }
+  #at(time) {
+    if (!validTime(time) || time < this.#clock) return false;
+    this.#clock = time;
+    return true;
+  }
   claim(subtaskId, holder, nowMs, ttlMs) {
-    const d = this.routes.get(subtaskId);
-    if (!d) return this.#record({ op: 'claim', subtaskId, holder, granted: false, reason: 'unknown-subtask' });
-    if (d.decision !== 'route') return this.#record({ op: 'claim', subtaskId, holder, granted: false, reason: 'abstained-subtask' });
-    if (holder.roleId !== d.roleId) return this.#record({ op: 'claim', subtaskId, holder, granted: false, reason: 'wrong-role' });
-    if (!Number.isSafeInteger(ttlMs) || ttlMs < 1 || ttlMs > MAX_LEASE_MS) return this.#record({ op: 'claim', subtaskId, holder, granted: false, reason: 'ttl' });
-    const cur = this.leases.get(subtaskId);
-    if (cur && cur.expiresAt > nowMs && cur.holder.agentId !== holder.agentId)
-      return this.#record({ op: 'claim', subtaskId, holder, granted: false, reason: 'held', heldBy: cur.holder.agentId });
-    const lease = { subtaskId, holder, expiresAt: nowMs + ttlMs, epoch: (cur?.epoch ?? 0) + 1 };
-    this.leases.set(subtaskId, lease);
-    return this.#record({ op: 'claim', subtaskId, holder, granted: true, epoch: lease.epoch, expiresAt: lease.expiresAt, ...(cur && cur.expiresAt <= nowMs ? { tookOverExpired: cur.holder.agentId } : {}) });
+    const { agentId, roleId } = holder ?? {};
+    const agent = { agentId, roleId };
+    const result = (fields) => this.#record({ op: 'claim', subtaskId, holder: agent, granted: false, ...fields });
+    if (!this.#at(nowMs)) return result({ reason: 'clock' });
+    const decision = this.#routes.get(subtaskId);
+    if (!decision) return result({ reason: 'unknown-subtask' });
+    if (decision.decision !== 'route') return result({ reason: 'abstained-subtask' });
+    if (!ID.test(agentId ?? '') || roleId !== decision.roleId) return result({ reason: 'wrong-role' });
+    if (!Number.isSafeInteger(ttlMs) || ttlMs < 1 || ttlMs > MAX_LEASE_MS || !validTime(nowMs + ttlMs)) return result({ reason: 'ttl' });
+    const current = this.#leases.get(subtaskId);
+    if (current?.expiresAt > nowMs) return result({ reason: 'held', heldBy: current.holder.agentId });
+    const epoch = (this.#epochs.get(subtaskId) ?? 0) + 1;
+    const expiresAt = nowMs + ttlMs;
+    this.#epochs.set(subtaskId, epoch);
+    this.#leases.set(subtaskId, { holder: { ...agent }, epoch, expiresAt });
+    return result({ granted: true, epoch, expiresAt, ...(current ? { tookOverExpired: current.holder.agentId } : {}) });
   }
-  renew(subtaskId, agentId, nowMs, ttlMs) {
-    const cur = this.leases.get(subtaskId);
-    if (!cur || cur.holder.agentId !== agentId) return this.#record({ op: 'renew', subtaskId, agentId, granted: false, reason: 'not-holder' });
-    if (cur.expiresAt <= nowMs) return this.#record({ op: 'renew', subtaskId, agentId, granted: false, reason: 'expired' });
-    if (!Number.isSafeInteger(ttlMs) || ttlMs < 1 || ttlMs > MAX_LEASE_MS) return this.#record({ op: 'renew', subtaskId, agentId, granted: false, reason: 'ttl' });
-    cur.expiresAt = nowMs + ttlMs;
-    return this.#record({ op: 'renew', subtaskId, agentId, granted: true, epoch: cur.epoch, expiresAt: cur.expiresAt });
+  renew(subtaskId, agentId, nowMs, ttlMs, epoch) {
+    const result = (fields) => this.#record({ op: 'renew', subtaskId, agentId, granted: false, ...fields });
+    if (!this.#at(nowMs)) return result({ reason: 'clock' });
+    const current = this.#leases.get(subtaskId);
+    if (!current || current.holder.agentId !== agentId) return result({ reason: 'not-holder' });
+    if (current.epoch !== epoch) return result({ reason: 'stale-lease' });
+    if (current.expiresAt <= nowMs) return result({ reason: 'expired' });
+    if (!Number.isSafeInteger(ttlMs) || ttlMs < 1 || ttlMs > MAX_LEASE_MS || !validTime(nowMs + ttlMs)) return result({ reason: 'ttl' });
+    current.expiresAt = Math.max(current.expiresAt, nowMs + ttlMs);
+    return result({ granted: true, epoch, expiresAt: current.expiresAt });
   }
-  release(subtaskId, agentId) {
-    const cur = this.leases.get(subtaskId);
-    if (!cur || cur.holder.agentId !== agentId) return this.#record({ op: 'release', subtaskId, agentId, granted: false, reason: 'not-holder' });
-    this.leases.delete(subtaskId);
-    return this.#record({ op: 'release', subtaskId, agentId, granted: true });
+  release(subtaskId, agentId, epoch) {
+    const result = (fields) => this.#record({ op: 'release', subtaskId, agentId, granted: false, ...fields });
+    const current = this.#leases.get(subtaskId);
+    if (!current || current.holder.agentId !== agentId) return result({ reason: 'not-holder' });
+    if (current.epoch !== epoch) return result({ reason: 'stale-lease' });
+    this.#leases.delete(subtaskId);
+    return result({ granted: true });
   }
-  /** The holder at a time, or null. Work with a stale epoch is refused by handoffs. */
+  invalidate(subtaskId) { this.#leases.delete(subtaskId); }
   holder(subtaskId, nowMs) {
-    const cur = this.leases.get(subtaskId);
-    return cur && cur.expiresAt > nowMs ? { ...cur.holder, epoch: cur.epoch } : null;
+    if (!this.#at(nowMs)) return null;
+    const current = this.#leases.get(subtaskId);
+    return current && current.expiresAt > nowMs ? { ...current.holder, epoch: current.epoch } : null;
   }
 }
 
@@ -180,7 +223,12 @@ export function acceptHandoff(plan, leases, reviewCheckOf, handoff, nowMs) {
   const rc = reviewCheckOf(s.id);
   if (!rc?.accepted) reasons.push(problem('unreviewed', `${s.id} has no accepted independent review`));
   else if (rc.patchDigest !== handoff.patchDigest) reasons.push(problem('review-mismatch', 'the review accepted a different patch'));
-  else if (rc.baseSha !== plan.baseSha) reasons.push(problem('review-mismatch', 'the review was on another base'));
+  else if (rc.baseSha !== plan.baseSha || rc.branch !== handoff.branch || rc.headSha !== handoff.headSha ||
+           rc.authorIdentity !== handoff.agentId || rc.leaseEpoch !== handoff.leaseEpoch) reasons.push(problem('review-mismatch', 'the review was on another revision, branch or author'));
+  else if (!Array.isArray(rc.changedPaths) || !rc.changedPaths.length ||
+           !rc.changedPaths.every((path) => safePath(path) && s.paths.includes(path))) {
+    reasons.push(problem('scope-mismatch', 'reviewed changes exceed the planned paths'));
+  }
   return { accepted: reasons.length === 0, reasons, handoffDigest: digest(handoff ?? null) };
 }
 
@@ -201,44 +249,63 @@ export function canStart(plan, subtaskId, accepted) {
  * comment need a matching, unexpired, unused approval by a listed human, and
  * a push or PR only ever targets the requesting subtask's own branch.
  */
+// The control plane supplies these immutable approval digests from its
+// authenticated owner channel. Candidate approvals alone establish no trust.
 export class PermissionBroker {
-  constructor({ humans, plan, leases }) {
-    this.humans = new Set(humans);
-    this.plan = plan;
-    this.leases = leases;
-    this.used = new Set();
-    this.log = [];
+  #humans;
+  #plan;
+  #scope;
+  #isApproved;
+  #leases;
+  #used = new Set();
+  #log = [];
+
+  constructor({ humans, plan, leases, scope, isApproved = () => false }) {
+    this.#humans = new Set(humans);
+    this.#plan = structuredClone(plan);
+    this.#scope = structuredClone(scope);
+    this.#isApproved = isApproved;
+    this.#leases = leases;
   }
+  get log() { return structuredClone(this.#log); }
   decide(request, approvals, nowMs) {
+    const { agentId, action, subtaskId, target, planDigest, leaseEpoch, payloadDigest, draft } = request ?? {};
     const out = (granted, reason, approvalDigest = null) => {
-      const d = { schema: BROKER_SCHEMA, seq: this.log.length + 1, request: { ...request }, granted, reason, approvalDigest };
-      this.log.push(d);
-      return d;
+      const decision = { schema: BROKER_SCHEMA, seq: this.#log.length + 1, action, subtaskId, granted, reason, approvalDigest };
+      this.#log.push(decision);
+      return { ...decision };
     };
-    const { agentId, action, subtaskId, target } = request ?? {};
     if (NEVER.includes(action)) return out(false, 'never-delegated');
     if (!APPROVABLE.includes(action)) return out(false, 'unknown-action');
-    const s = this.plan.subtasks.find((x) => x.id === subtaskId);
-    if (!s) return out(false, 'unknown-subtask');
-    const holder = this.leases.holder(subtaskId, nowMs);
+    const subtask = this.#plan.subtasks.find((entry) => entry.id === subtaskId);
+    if (!subtask) return out(false, 'unknown-subtask');
+    const holder = this.#leases.holder(subtaskId, nowMs);
     if (!holder || holder.agentId !== agentId) return out(false, 'not-lease-holder');
-    if ((action === 'push' || action === 'open_pr') && target !== s.branch) return out(false, 'not-own-branch');
-    const key = digest({ action, subtaskId, target, agentId });
-    const approval = (approvals ?? []).find((a) => a?.schema === APPROVAL_SCHEMA && a.requestDigest === key);
-    if (!approval) return out(false, 'no-approval');
-    if (!this.humans.has(approval.approver)) return out(false, 'approver-not-human');
-    if (approval.approver === agentId) return out(false, 'self-approval');
-    if (!(approval.expiresAt > nowMs)) return out(false, 'approval-expired');
-    const ad = digest(approval);
-    if (this.used.has(ad)) return out(false, 'approval-used');
-    if (action === 'open_pr' && approval.draft !== true) return out(false, 'not-draft');
-    this.used.add(ad);
-    return out(true, 'approved', ad);
+    if (action !== 'post_comment' && target !== subtask.branch) return out(false, 'not-own-branch');
+    if (action === 'post_comment' && target !== `issues/${this.#scope?.issue}`) return out(false, 'not-own-issue');
+    if (action === 'open_pr' && draft !== true) return out(false, 'not-draft');
+    if (Object.keys(request).some((key) => !['agentId', 'action', 'subtaskId', 'target', 'planDigest', 'leaseEpoch', 'payloadDigest',
+      'draft', 'repository', 'issue', 'runId'].includes(key))) return out(false, 'request-fields');
+    if (!this.#scope || request.repository !== this.#scope.repository || request.issue !== this.#scope.issue ||
+        request.runId !== this.#scope.runId || planDigest !== digest(this.#plan) ||
+        !HEX64.test(payloadDigest ?? '')) return out(false, 'request-scope');
+    if (leaseEpoch !== holder.epoch) return out(false, 'stale-lease');
+    const key = requestDigest(request);
+    const matching = Array.isArray(approvals) && approvals.find((a) => a?.schema === APPROVAL_SCHEMA && a.requestDigest === key);
+    if (!matching) return out(false, 'no-approval');
+    if (!this.#humans.has(matching.approver)) return out(false, 'approver-not-human');
+    if (matching.approver === agentId) return out(false, 'self-approval');
+    if (!validTime(matching.expiresAt) || matching.expiresAt <= nowMs) return out(false, 'approval-expired');
+    const approvalDigest = digest(matching);
+    if (this.#isApproved(approvalDigest) !== true) return out(false, 'untrusted-approval');
+    if (this.#used.has(key)) return out(false, 'approval-used');
+    this.#used.add(key);
+    return out(true, 'approved', approvalDigest);
   }
 }
 
-/** The request digest a human approves: what, where, for whom. */
-export const requestDigest = ({ action, subtaskId, target, agentId }) => digest({ action, subtaskId, target, agentId });
+export const requestDigest = ({ action, subtaskId, target, agentId, repository, issue, runId, planDigest, leaseEpoch, payloadDigest, draft }) =>
+  digest({ action, subtaskId, target, agentId, repository, issue, runId, planDigest, leaseEpoch, payloadDigest, draft: draft === true });
 
 // ---- adversarial collaboration ---------------------------------------------
 
@@ -249,11 +316,13 @@ export const requestDigest = ({ action, subtaskId, target, agentId }) => digest(
  */
 export function acceptDeliverable({ decision, patchText, reviews, challenges, authorIdentity }) {
   const review = checkReviews(decision, patchText, reviews);
+  const authorsMatch = (reviews ?? []).every((item) => item?.authorIdentity === authorIdentity);
   const reasons = [...review.reasons];
+  if (!authorsMatch) reasons.push(problem('wrong-author', 'review does not name the assigned author'));
   const patchDigest = review.patchDigest;
   const valid = [];
   for (const [i, c] of (challenges ?? []).entries()) {
-    if (c?.schema !== CHALLENGE_SCHEMA) { reasons.push(problem('invalid-challenge', `[${i}]`)); continue; }
+    if (c?.schema !== CHALLENGE_SCHEMA || !ID.test(c.challengerIdentity ?? '') || !ID.test(c.challengerRole ?? '') || typeof c.reproduced !== 'boolean') { reasons.push(problem('invalid-challenge', `[${i}]`)); continue; }
     if (c.patchDigest !== patchDigest) { reasons.push(problem('stale-challenge', `[${i}] challenged another patch`)); continue; }
     if (c.challengerRole === decision?.roleId || c.challengerIdentity === authorIdentity) { reasons.push(problem('self-challenge', `[${i}] ${c.challengerIdentity}`)); continue; }
     if (!HEX64.test(c.evidenceDigest ?? '')) { reasons.push(problem('challenge-evidence', `[${i}] needs an evidence digest`)); continue; }
@@ -262,4 +331,112 @@ export function acceptDeliverable({ decision, patchText, reviews, challenges, au
   if (!valid.length) reasons.push(problem('unchallenged', 'no independent adversary attempted this patch'));
   for (const c of valid) if (c.reproduced) reasons.push(problem('reproduced-challenge', `${c.challengerRole}: ${c.claim}`));
   return { accepted: reasons.length === 0, reasons, patchDigest, review };
+}
+
+
+/**
+ * Single-supervisor issue claims. Register, invalidate and retire are owner
+ * operations. Agent requests enter through a trusted authenticated adapter;
+ * approval and review receipts enter from separate trusted channels.
+ */
+export class TeamCoordinator {
+  #active = new Map();
+  #runs = new Set();
+  #roster;
+  #reviewOf;
+
+  constructor({ roster, reviewOf }) {
+    this.#roster = new Map(Object.entries(roster));
+    this.#reviewOf = reviewOf;
+  }
+
+  register({ scope, plan, roles, evaluations, policy, humans, isApproved }) {
+    if (!Number.isSafeInteger(scope?.issue) || scope.issue < 1 ||
+        !/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(scope.repository ?? '') ||
+        !HEX64.test(scope.runId ?? '')) return { ok: false, reason: 'invalid-scope' };
+    const key = scope.repository.toLowerCase() + '#' + scope.issue;
+    if (this.#active.has(key)) return { ok: false, reason: 'issue-held' };
+    if (this.#runs.has(scope.runId)) return { ok: false, reason: 'run-used' };
+    if (this.#active.size >= 64 || this.#runs.size >= 4096) return { ok: false, reason: 'capacity' };
+    const checked = checkPlan(plan, roles, evaluations, policy);
+    if (!checked.ok) return checked;
+    for (const current of this.#active.values()) {
+      if (current.scope.repository.toLowerCase() !== scope.repository.toLowerCase()) continue;
+      const collision = plan.subtasks.some((next) => current.plan.subtasks.some((held) =>
+        overlaps(next.branch, held.branch) ||
+        next.paths.some((a) => held.paths.some((b) => overlaps(pathKey(a), pathKey(b))))));
+      if (collision) return { ok: false, reason: 'scope-conflict' };
+    }
+    const leases = new LeaseBook(checked.routes);
+    const broker = new PermissionBroker({ scope, plan, leases, humans, isApproved });
+    this.#active.set(key, { scope: structuredClone(scope), plan: structuredClone(plan), leases, broker, accepted: new Map() });
+    this.#runs.add(scope.runId);
+    return { ok: true, key, planDigest: checked.planDigest };
+  }
+
+  claim(key, id, agentId, time, ttl) {
+    const run = this.#active.get(key);
+    if (!run || !this.#roster.has(agentId)) return { granted: false, reason: 'unassigned' };
+    if (run.accepted.has(id)) return { granted: false, reason: 'completed' };
+    const ready = canStart(run.plan, id, run.accepted);
+    if (!ready.ok) return { granted: false, ...ready, reason: ready.reason ?? 'waiting' };
+    return run.leases.claim(id, { agentId, roleId: this.#roster.get(agentId) }, time, ttl);
+  }
+
+  // The supervisor supplies the trusted local repository path and keeps the
+  // cleanup handle. Existing branches are refused by Git's create operation.
+  allocateWorktree(key, id, agentId, epoch, time, repositoryRoot) {
+    const run = this.#active.get(key);
+    const holder = run?.leases.holder(id, time);
+    if (!holder || holder.agentId !== agentId || holder.epoch !== epoch) throw new Error('no current lease for worktree');
+    const subtask = run.plan.subtasks.find((task) => task.id === id);
+    return worktreeAt(repositoryRoot, run.plan.baseSha, { branch: subtask.branch });
+  }
+
+  renew(key, id, agentId, time, ttl, epoch) {
+    return this.#active.get(key)?.leases.renew(id, agentId, time, ttl, epoch) ?? { granted: false, reason: 'unassigned' };
+  }
+
+  release(key, id, agentId, epoch) {
+    return this.#active.get(key)?.leases.release(id, agentId, epoch) ?? { granted: false, reason: 'unassigned' };
+  }
+
+  complete(key, agentId, handoff, time) {
+    const run = this.#active.get(key);
+    const id = handoff?.subtaskId;
+    if (!run || agentId !== handoff?.agentId || handoff.runId !== run.scope.runId ||
+        run.accepted.has(id) || !canStart(run.plan, id, run.accepted).ok) {
+      return { accepted: false, reasons: [problem('handoff-state', 'no eligible subtask for this agent')] };
+    }
+    const result = acceptHandoff(run.plan, run.leases, (subtaskId) => this.#reviewOf(run.scope.runId, subtaskId), handoff, time);
+    if (result.accepted) {
+      run.accepted.set(id, result.handoffDigest);
+      run.leases.invalidate(id);
+    }
+    return result;
+  }
+
+  external(key, agentId, request, approvals, time) {
+    const run = this.#active.get(key);
+    if (!run || request?.agentId !== agentId) return { granted: false, reason: 'unassigned' };
+    return run.broker.decide(request, approvals, time);
+  }
+
+  invalidate(key, id) {
+    const run = this.#active.get(key);
+    if (!run || !run.plan.subtasks.some((task) => task.id === id)) return [];
+    const invalid = new Set([id]);
+    for (const subtaskId of topoOrder(run.plan.subtasks)) {
+      if (run.plan.subtasks.find((task) => task.id === subtaskId).dependsOn.some((dep) => invalid.has(dep))) {
+        invalid.add(subtaskId);
+      }
+    }
+    for (const subtaskId of invalid) {
+      run.accepted.delete(subtaskId);
+      run.leases.invalidate(subtaskId);
+    }
+    return [...invalid];
+  }
+
+  retire(key) { return this.#active.delete(key); }
 }

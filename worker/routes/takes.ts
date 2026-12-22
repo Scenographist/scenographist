@@ -1,9 +1,10 @@
+import { isOwnerSceneMedia } from "../lib/scene-media-access";
 /** Takes routes (#10). Every query is scoped by user id; another user's ids return 404. */
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import { parseBody } from "./projects";
-import { badRequest } from "../lib/errors";
+import { ApiError, badRequest } from "../lib/errors";
 import { ownedScene } from "../services/scene";
 import {
   branchTake,
@@ -14,6 +15,8 @@ import {
   restoreTake,
   setTakePointers,
 } from "../services/takes";
+import { readCompiledNativeTake, readNativeTake, readNativeTakeFile, sealNativeTake } from "../services/native-takes";
+import { nativeCellsFromTake } from "../../shared/native-cells/frozen-world";
 import { diffScenes, summarise } from "../../shared/takes";
 
 const createSchema = z
@@ -51,13 +54,45 @@ takes.get("/api/takes/:id", async (c) =>
   c.json(await getTake(c.env, c.get("userId"), c.req.param("id"))),
 );
 
+takes.post("/api/takes/:id/native-world/v1", async (c) => {
+  await parseBody(await body(c), empty);
+  return c.json(await sealNativeTake(c.env, c.get("userId"), c.req.param("id")));
+});
+
+takes.get("/api/takes/:id/native-world/v1", async (c) =>
+  c.json(await readNativeTake(c.env, c.get("userId"), c.req.param("id"))),
+);
+
+takes.get("/api/takes/:id/native-world/v1/compiled", async (c) => {
+  const result = await readCompiledNativeTake(c.env, c.get("userId"), c.req.param("id"));
+  return new Response(Uint8Array.from(result.bytes), {
+    headers: { "Content-Type": "application/json", ETag: `"${result.digest}"`, "Cache-Control": "private, no-store" },
+  });
+});
+
+takes.get("/api/takes/:id/native-world/v1/cells", async (c) => {
+  const { manifest } = await readNativeTake(c.env, c.get("userId"), c.req.param("id"));
+  try {
+    return c.json(nativeCellsFromTake(manifest));
+  } catch (error) {
+    throw new ApiError(422, error instanceof Error ? error.message : "Native world cannot be partitioned");
+  }
+});
+
+takes.get("/api/takes/:id/native-world/v1/files/:digest", async (c) => {
+  const file = await readNativeTakeFile(c.env, c.get("userId"), c.req.param("id"), c.req.param("digest"));
+  return new Response(Uint8Array.from(file.bytes), {
+    headers: { "Content-Type": file.mediaType, "Cache-Control": "private, no-store" },
+  });
+});
+
 takes.patch("/api/takes/:id", async (c) => {
   const input = await parseBody(await body(c), patchSchema);
   const userId = c.get("userId");
   const take = await ownedTake(c.env, userId, c.req.param("id"));
   if (
     input.thumbnailKey !== undefined &&
-    (!input.thumbnailKey.startsWith(`users/${userId}/`) || input.thumbnailKey.includes(".."))
+    !isOwnerSceneMedia(userId, input.thumbnailKey)
   )
     throw badRequest("Thumbnail must be one of your assets");
   await c.env.DB.prepare(

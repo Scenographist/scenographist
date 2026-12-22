@@ -149,7 +149,7 @@ as the authority matrix says.
   expiry alert. It does nothing else.
 - `23 3 * * *`: outbox and partial-write reconciliation, dispatch and the
   stuck-queued sweep, daily (#600, #601).
-- `41 4 * * 0`: retention report, weekly (#602). It reports only.
+- `41 4 * * 0`: retention report, weekly (#602). It reports only. See [the storage rehearsal](evidence-storage.md) and [the owner commissioning checklist](owner-commissioning.md).
 
 Each run checks the kill switch first, except the dead-letter check, which
 the owner exempted (below).

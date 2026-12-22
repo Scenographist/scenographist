@@ -721,7 +721,6 @@ test('static: every module the Worker bundles from outside src/ is scanned (R12-
     'docs/intelligence/authority-matrix.json',
     'scripts/intelligence/bounded-input.mjs',
     'scripts/intelligence/json-schema.mjs',
-    'scripts/intelligence/manifest.mjs',
     'scripts/intelligence/redact.mjs',
     'scripts/intelligence/schemas.mjs',
   ]);
@@ -976,8 +975,8 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
     // A statement that acts only at the real cron hour, before the kill-switch read or in the exempt check,
     // passes every fixed-time behaviour test: the bodies are pinned by digest (third review of #679, B1-BODY-PRE-KILLSWITCH).
     [
-      '  if (controller.cron !== DAILY_CRON) return;\n  const now = Math.floor(controller.scheduledTime / 1000);\n',
-      '  if (controller.cron !== DAILY_CRON) return;\n  const now = Math.floor(controller.scheduledTime / 1000);\n  if (Math.floor(now / 3600) % 24 === 3) await sweepStuckQueued(env.INTEL_DB, { now, limit: STUCK_SWEEP_LIMIT });\n',
+      '  if (controller.cron !== DAILY_CRON) return;\n  if ((await readKillSwitch(env.INTEL_DB)).engaged) {\n',
+      '  if (controller.cron !== DAILY_CRON) return;\n  if (Math.floor(now / 3600) % 24 === 3) await sweepStuckQueued(env.INTEL_DB, { now, limit: STUCK_SWEEP_LIMIT });\n  if ((await readKillSwitch(env.INTEL_DB)).engaged) {\n',
     ],
     [
       '  const now = Math.floor(controller.scheduledTime / 1000);\n  try {',
@@ -1290,7 +1289,7 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
 
 test('rollback: the 0003 down script returns INTEL_DB to the 0002 schema exactly, keeps 0001-0002 rows, and 0003 applies again', async () => {
   const at2 = emulatedD1(migrationsSql(2));
-  const r = rig();
+  const r = rig({ migrationCount: 3 });
   const id = await accept(r);
   await dispatch(r);
   await consume(r, [delivered(r.env.INTEL_QUEUE.sent[0])], { process: async () => ({ ok: false, permanent: true, reason: 'object-missing' }) });
@@ -1301,7 +1300,7 @@ test('rollback: the 0003 down script returns INTEL_DB to the 0002 schema exactly
   assert.deepEqual(schemaOf(db), schemaOf(at2));
   assert.equal(count(db, 'batch_events'), 3, 'the 0002 rows stay');
   db.sqlite.exec(read('intelligence-worker/migrations/0003_queue_dlq.sql'));
-  assert.deepEqual(schemaOf(db), schemaOf(emulatedD1(migrationsSql())));
+  assert.deepEqual(schemaOf(db), schemaOf(emulatedD1(migrationsSql(3))));
   assert.equal(count(db, 'batch_dead_letters'), 0, 'the reasons are gone; the dead-lettered state stays in batch_lifecycle');
   assert.match(read('intelligence-worker/rollback/0003_queue_dlq.down.sql'), /DELETE FROM d1_migrations WHERE name = '0003_queue_dlq\.sql'/);
 });
