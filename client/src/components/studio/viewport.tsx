@@ -901,6 +901,12 @@ export function Viewport({
       preview.visible = false;
       orbit.enabled = !cameraPose;
       setDrawing(null);
+      // OrbitControls ends a pointer on pointercancel. A lost capture does not,
+      // and the pointer it still tracks makes the next pan or orbit press ignored.
+      if (e.type === "lostpointercapture") {
+        orbit.disconnect();
+        orbit.connect(renderer.domElement);
+      }
     };
     renderer.domElement.addEventListener("pointercancel", onCancel);
     renderer.domElement.addEventListener("lostpointercapture", onCancel);
