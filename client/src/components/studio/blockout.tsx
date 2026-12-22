@@ -36,7 +36,9 @@ import {useExperienceTools} from '@/components/experience/experience-tools';
 import { AvInspector } from '@/components/experience/av-inspector';
 import { experienceOf, reorderExperienceStops } from '@shared/lens/experience/saved';
 import { avOf } from '@shared/lens/experience/av-scene';
-import type { JourneyBeat } from '@shared/lens/experience/journey-views';
+import { cameraView } from '@shared/lens/film/optics';
+import type { CameraParams } from '@shared/lens/film/schema';
+import type { JourneyBeat, JourneyCue } from '@shared/lens/experience/journey-views';
 import { JourneyRail } from '@/components/experience/journey-rail';
 import { ExperienceHelp } from '@/components/experience/experience-help';
 import { journeyLabels, journeyZoneAt, noJourneySelection, reconcileJourneySelection, selectJourneyStop, selectJourneyZone, type JourneySelection } from '@/components/experience/journey-selection';
@@ -133,6 +135,7 @@ export function BlockoutWorkspace({
   onNewScene,
   goTo,
   onCamera,
+  onJourneyCue,
 }: {
   scene: Scene;
   selected: string[];
@@ -153,8 +156,10 @@ export function BlockoutWorkspace({
    * between Guided and Advanced (#5). */
   goTo?: CameraPose & { key: string };
   onCamera?: (pose: CameraPose) => void;
+  onJourneyCue?: (cue: JourneyCue) => void;
 }) {
   const [drawKind, setDrawKind] = useState<BlockoutKind | null>(null);
+  const [journeyView, setJourneyView] = useState<'plan' | 'perspective'>('plan');
   const panelId = useId();
   const objectToolsDetails = useRef<HTMLDetailsElement>(null);
   const plan = experienceOf(scene);
@@ -162,7 +167,13 @@ export function BlockoutWorkspace({
   const [avRequest, setAvRequest] = useState<{ key: number; returnFocus: HTMLElement | null }>();
   const selectedJourney = plan ? reconcileJourneySelection(plan, journey) : noJourneySelection;
   const experience=useExperienceTools(scene,disabled, selectedJourney);
-  useEffect(() => { setJourney(noJourneySelection); setAvRequest(undefined); }, [scene.id]);
+  useEffect(() => { setJourney(noJourneySelection); setJourneyView('plan'); setAvRequest(undefined); }, [scene.id]);
+  const selectedRoute = plan?.routes.find(route => route.id === selectedJourney.routeId);
+  const beat = selectedRoute?.beats?.find(beat => beat.stopId === selectedJourney.stopId);
+  const camera = beat?.cameraId ? scene.objects.find(object => object.id === beat.cameraId && object.kind === 'camera') : undefined;
+  const isDrawing = Boolean(drawKind || experience.drawing);
+  const inPlan = journeyView === 'plan' || isDrawing;
+  const visitView = !inPlan && camera ? cameraView(camera, camera.params as CameraParams, camera.name || camera.id) : null;
   const chooseZone = (id: string | null, routeId = selectedJourney.routeId) => { if (plan) setJourney(selectJourneyZone(plan, selectedJourney, id, routeId)); };
   const selectObject = (id: string, extend: boolean) => {
     onSelect(id, extend);
@@ -299,18 +310,26 @@ export function BlockoutWorkspace({
         {!plan && objectTools}
         {plan ? <div className="flex min-w-0 flex-1 flex-col lg:flex-row" data-testid="experience-workspace" role="region" aria-label="Experience plan workspace">
           <div className="flex min-w-0 flex-1 flex-col lg:order-last">
-            <p role="status" data-testid="journey-selection" className="line-clamp-2 break-words border-b px-3 py-2 text-xs font-mono">
+            <div className="flex min-w-0 items-center gap-1 border-b">
+            <p role="status" data-testid="journey-selection" className="line-clamp-2 min-w-0 flex-1 break-words px-3 text-xs font-mono">
               {drawKind && `Drawing ${drawKind} · Escape returns to zone selection. `}
-              {selectedJourney.stopId ? `Stop ${plan.routes.find(r => r.id === selectedJourney.routeId)!.stopIds.indexOf(selectedJourney.stopId) + 1} · ` : ''}
-              {selectedJourney.zoneId ? `${journeyLabels(plan).zones.get(selectedJourney.zoneId)} selected · dashed outline and diagonals` : selectedJourney.segmentId ? `Selected segment ${selectedJourney.segmentId} · no stop selected` : 'Plan · select a zone or a numbered stop'}
+              {selectedJourney.stopId && selectedRoute ? `Stop ${selectedRoute.stopIds.indexOf(selectedJourney.stopId) + 1} · ` : ''}
+              {selectedJourney.zoneId ? `${journeyLabels(plan).zones.get(selectedJourney.zoneId)} selected${inPlan ? ' · dashed outline and diagonals' : ''}` : selectedJourney.segmentId ? `Selected segment ${selectedJourney.segmentId} · no stop selected` : `${inPlan ? 'Plan' : '3D'} · select a zone or a numbered stop`}
             </p>
+            <div role="group" aria-label="Journey view" className="flex shrink-0 gap-1 p-1">
+              <Button type="button" size="sm" variant={inPlan ? 'secondary' : 'ghost'} aria-pressed={inPlan} onClick={() => setJourneyView('plan')}>Plan</Button>
+              <Button type="button" size="sm" variant={inPlan ? 'ghost' : 'secondary'} aria-pressed={!inPlan} disabled={isDrawing} onClick={() => setJourneyView('perspective')}>3D</Button>
+            </div>
+            </div>
             <div className="relative min-h-[300px] flex-1">
-              <Viewport {...shared} view="plan" tool={drawKind || experience.drawing ? 'select' : tool} transformLocked={settings.structureLocked || experience.drawing} onPlanPoint={experience.onPlanPoint}
+              <Viewport {...shared} key={inPlan ? 'plan' : visitView ? 'camera' : 'orbit'} view={inPlan ? 'plan' : 'perspective'}
+                viewOverride={visitView} goTo={!inPlan && !visitView ? goTo : undefined} onCamera={!inPlan && !visitView ? onCamera : undefined}
+                tool={isDrawing ? 'select' : tool} transformLocked={settings.structureLocked || experience.drawing} onPlanPoint={experience.onPlanPoint}
                 onPlanSelect={point => { const zone = journeyZoneAt(plan, point, selectedJourney.zoneId); if (zone) chooseZone(zone); }} drawKind={drawKind}
                 onDraw={draw => { onDismissRefused?.(); onEdit([drawToOp(scene, draw)]); }} />
             </div>
           </div>
-          <JourneyRail plan={plan} scene={scene} onBeat={saveBeat} selection={selectedJourney} onStop={id => setJourney(selectJourneyStop(plan, id))} onZone={chooseZone}
+          <JourneyRail plan={plan} scene={scene} onBeat={saveBeat} onCue={onJourneyCue} selection={selectedJourney} onStop={id => setJourney(selectJourneyStop(plan, id))} onZone={chooseZone}
             onRoute={id => setJourney({ ...noJourneySelection, routeId: id })}
             onSegment={(routeId, segmentId) => setJourney({ ...noJourneySelection, routeId, segmentId })}
             onMove={moveStop} onInspect={returnFocus => setAvRequest(r => ({ key: (r?.key ?? 0) + 1, returnFocus }))}
