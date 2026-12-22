@@ -4,6 +4,7 @@
  * See docs/brief-drafts.md.
  */
 import { z } from "zod";
+import type { BriefReferenceAssertion, referenceConflicts } from "./brief-reference-evidence";
 import { boundsSchema, disciplineSchema } from "./scene";
 
 /**
@@ -68,6 +69,8 @@ export interface BriefDraft {
   fixedDimensions?: z.infer<typeof boundsSchema>;
   fields: BriefFields;
   updatedAt: string;
+  assertions?: BriefReferenceAssertion[];
+  assertionConflicts?: ReturnType<typeof referenceConflicts>;
 }
 
 /** Empty strings and whitespace are the same as an absent field. */
