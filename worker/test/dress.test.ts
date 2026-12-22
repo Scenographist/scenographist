@@ -221,6 +221,90 @@ describe("job lifecycle through the fake adapter", () => {
     expect((await getScene(user, scene.id)).objects.find((o) => o.id === "column")!.provenance).toBe("exact");
   });
 
+  it("attaches a result only to the scene the designer compared, and only from the current attempt (#547)", async () => {
+    const job = (await (await dressOne("deck")).json()) as GenerationJob;
+    await run(sent[0]);
+    await complete(job.id);
+    const choose = (body: unknown) => requestAs(user, `/api/jobs/${job.id}/choose`, json("POST", body));
+    const seen = (await getScene(user, scene.id)).revision;
+    await edit(user, scene.id, [{ type: "set notes", id: "deck", notes: "made narrower" }]);
+    const moved = await getScene(user, scene.id);
+    const stale = await choose({ baseRevision: seen });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ details: { revision: moved.revision } });
+    expect(await getScene(user, scene.id)).toEqual(moved);
+    expect((await choose({ baseRevision: "4" })).status).toBe(400);
+
+    expect((await choose({ baseRevision: moved.revision })).status).toBe(200);
+    const chosen = await getScene(user, scene.id);
+    // The same request again (lost response) answers without a second edit.
+    expect((await choose({ baseRevision: moved.revision })).status).toBe(200);
+    expect(await getScene(user, scene.id)).toEqual(chosen);
+
+    await edit(user, scene.id, [{ type: "set asset", id: "deck", asset: null }]);
+    await env.DB.prepare("UPDATE generation_jobs SET superseded_by = 'job-newer' WHERE id = ?").bind(job.id).run();
+    expect((await choose({})).status).toBe(409);
+    expect((await getScene(user, scene.id)).objects.find((o) => o.id === "deck")!.asset).toBeNull();
+  });
+
+  describe("files that arrive after the job ended (#547)", () => {
+    const files = async (jobId: string) =>
+      (await env.BUCKET.list({ prefix: `users/${user.id}/models/${jobId}` })).objects.map((o) => o.key);
+    const cancelJob = (jobId: string) => requestAs(user, `/api/jobs/${jobId}/cancel`, json("POST", {}));
+    /** Run the poll with `during` happening while the second file downloads. */
+    async function finishWith(during: (jobId: string) => Promise<unknown>) {
+      const job = (await (await dressOne("deck")).json()) as GenerationJob;
+      await run(sent[0]);
+      const download = vi.mocked(globalThis.fetch).getMockImplementation()!;
+      vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+        if (String(input instanceof Request ? input.url : input).endsWith("model.obj")) {
+          expect(await files(job.id)).toHaveLength(1);
+          await during(job.id);
+        }
+        return download(input, init);
+      });
+      await complete(job.id);
+      return job.id;
+    }
+
+    it("removes them when a cancel wins during the copy, and never changes the scene", async () => {
+      const before = await getScene(user, scene.id);
+      const id = await finishWith(cancelJob);
+      expect((await jobRows())[0]).toMatchObject({ status: "cancelled", r2_key: null, output_keys: "[]" });
+      expect(await files(id)).toEqual([]);
+      expect(await getScene(user, scene.id)).toEqual(before);
+    });
+
+    it("keeps them when the result was accepted first and the cancel is refused", async () => {
+      const id = await finishWith(async () => undefined);
+      expect((await cancelJob(id)).status).toBe(409);
+      await complete(id);
+      expect(await files(id)).toHaveLength(3);
+      expect((await jobRows())[0].status).toBe("succeeded");
+    });
+
+    it("retries the removal when storage refuses it, until the files are gone", async () => {
+      const refuse = vi.spyOn(env.BUCKET, "delete").mockRejectedValue(new Error("storage down"));
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const id = await finishWith(cancelJob);
+      expect(await files(id)).toHaveLength(3);
+      await complete(id);
+      expect(await files(id)).toHaveLength(3);
+      refuse.mockRestore();
+      await complete(id);
+      expect(await files(id)).toEqual([]);
+      const status = await env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(id)).fetch("https://do/status");
+      expect(await status.json()).toEqual({ job: null, unadmitted: [] });
+    });
+
+    it("removes the first file when a later one cannot be stored", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const id = await finishWith(async () => { throw new Error("connection lost"); });
+      expect((await jobRows())[0]).toMatchObject({ status: "failed", output_keys: "[]" });
+      expect(await files(id)).toEqual([]);
+    });
+  });
+
   it("retry creates one new row, supersedes the failed one and leaves the rest untouched", async () => {
     const res = await requestAs(user, `/api/scenes/${scene.id}/dress-all`, json("POST", { objects: [
       { objectId: "deck", quality: "draft", provider: "tripo" },
