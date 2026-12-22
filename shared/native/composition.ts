@@ -69,15 +69,19 @@ export function nativeRegenerationDiff(previous: unknown, proposed: unknown, exp
   if (before.world.id !== after.world.id || before.world.revision !== expectedRevision || after.world.revision !== expectedRevision + 1) throw new Error('Stale native world revision');
   const next = new Map(after.instances.map(i => [i.id,i]));
   const old = new Map(before.instances.map(i => [i.id,i]));
-  const definitionsChanged = canonicalNativeJson(before.world.definitions) !== canonicalNativeJson(after.world.definitions);
+  const oldDefinitions = new Map(before.world.definitions.map(definition => [definition.id, definition]));
+  const nextDefinitions = new Map(after.world.definitions.map(definition => [definition.id, definition]));
+  const changedDefinitionIds = [...new Set([...oldDefinitions.keys(), ...nextDefinitions.keys()])]
+    .filter(id => canonicalNativeJson(oldDefinitions.get(id) ?? null) !== canonicalNativeJson(nextDefinitions.get(id) ?? null))
+    .sort();
+  const changedDefinitions = new Set(changedDefinitionIds);
   const changed = before.instances.filter(i => canonicalNativeJson(i) !== canonicalNativeJson(next.get(i.id) ?? null) ||
-    (i.definitionId !== null && canonicalNativeJson(before.world.definitions.find(d => d.id === i.definitionId)) !== canonicalNativeJson(after.world.definitions.find(d => d.id === i.definitionId) ?? null)));
+    (i.definitionId !== null && changedDefinitions.has(i.definitionId)));
   for (const row of changed) {
     const target = next.get(row.id);
     const unlocking = row.locked && target && !target.locked
       && canonicalNativeJson({ ...row, locked: false }) === canonicalNativeJson(target)
-      && (row.definitionId === null || canonicalNativeJson(before.world.definitions.find(d => d.id === row.definitionId))
-        === canonicalNativeJson(after.world.definitions.find(d => d.id === row.definitionId) ?? null));
+      && (row.definitionId === null || !changedDefinitions.has(row.definitionId));
     let at: typeof row | undefined = unlocking && row.parentId !== null ? old.get(row.parentId) : unlocking ? undefined : row;
     while (at) {if (at.locked) throw new Error(`Locked native instance or parent: ${at.id}`); at = at.parentId === null ? undefined : old.get(at.parentId);}
     at = next.get(row.id);
@@ -109,12 +113,30 @@ export function nativeRegenerationDiff(previous: unknown, proposed: unknown, exp
       }
     }
   }
-  const removedOverrides = before.instances.flatMap(i => {
-    const target = next.get(i.id);
-    const features = new Set(target?.definitionId == null ? [] : compileNativeRecipe(after.world.definitions.find(d => d.id === target.definitionId)).features.map(f => f.id));
-    return Object.keys(i.materialOverrides).filter(id => !features.has(id)).map(featureId => ({instanceId:i.id,featureId,materialId:i.materialOverrides[featureId]}));
+  const removedOverrides = before.instances.flatMap(row => {
+    const target = next.get(row.id);
+    const features = target?.definitionId == null ? [] : nextRecipes.get(target.definitionId)!.features;
+    const featureIds = new Set(features.map(feature => feature.id));
+    return Object.entries(row.materialOverrides).filter(([featureId]) => !featureIds.has(featureId))
+      .map(([featureId, materialId]) => ({ instanceId: row.id, featureId, materialId }));
   });
-  return { changedIds: changed.filter(i => next.has(i.id)).map(i => i.id),
+  const instanceChanges = changed.flatMap(row => {
+    const target = next.get(row.id);
+    if (!target) return [];
+    const retainedMaterialOverrides = Object.entries(row.materialOverrides)
+      .filter(([featureId, materialId]) => target.materialOverrides[featureId] === materialId)
+      .map(([featureId, materialId]) => ({ featureId, materialId }));
+    return [{
+      id: row.id,
+      before: { parentId: row.parentId, definitionId: row.definitionId, worldMatrix: row.worldMatrix },
+      after: { parentId: target.parentId, definitionId: target.definitionId, worldMatrix: target.worldMatrix },
+      definitionChanged: row.definitionId !== target.definitionId ||
+        (target.definitionId !== null && changedDefinitions.has(target.definitionId)),
+      retainedMaterialOverrides,
+    }];
+  });
+  return { changedIds: instanceChanges.map(row => row.id), instanceChanges, changedDefinitionIds,
     addedIds: added.map(i => i.id), removedIds: before.instances.filter(i => !next.has(i.id)).map(i => i.id),
-    removedOverrides, removedPartEdits, definitionsChanged, applicable: removedOverrides.length === 0 && removedPartEdits.length === 0, previewOnly: true as const };
+    removedOverrides, removedPartEdits, definitionsChanged: changedDefinitionIds.length > 0,
+    applicable: removedOverrides.length === 0 && removedPartEdits.length === 0, previewOnly: true as const };
 }
