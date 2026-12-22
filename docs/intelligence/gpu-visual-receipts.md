@@ -8,7 +8,7 @@ A receipt for one render output. It records the hardware, backend, driver and wo
 node --import tsx --test scripts/intelligence/domain/gpu/*.test.ts
 ```
 
-The real-render test needs `ffmpeg` and `ffprobe`, because `compareStills` decodes with them. Without them that one test is skipped and says why. Every other test runs.
+No external tool is needed. `compareStills` decodes with the project's own PNG reader (`native/render/png.ts`), which is not independent of the encoder in the same project. The receipt names the decoder it used.
 
 ## Files
 

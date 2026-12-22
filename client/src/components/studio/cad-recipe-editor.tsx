@@ -5,21 +5,26 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { apiRequest } from "@/lib/queryClient";
 import type { CadApplyInput, CadApplyReceipt, SavedCadParams } from "@shared/native-cad/saved";
+import type { SceneObject } from "@shared/scene";
+import { CadOpeningEditor, editableCadOpening, type CadOpeningPreview } from "./cad-opening-editor";
 
 interface CadPreview {
   spec: SavedCadParams["recipe"];
   volumeM3: number;
 }
 
-export function CadRecipeEditor({ sceneId, revision, objectId, saved, disabled, onSelect }: {
+export function CadRecipeEditor({ sceneId, revision, objectId, object, saved, active = true, disabled, onSelect }: {
   sceneId: string;
   revision: number;
   objectId?: string;
+  object?: SceneObject;
   saved?: SavedCadParams;
+  active?: boolean;
   disabled?: boolean;
   onSelect?: (ids: string[]) => void;
 }) {
-  const [expanded, setExpanded] = useState(!!saved);
+  const opening = saved && object ? editableCadOpening(saved, object) : null;
+  const [expanded, setExpanded] = useState(!!saved && !opening);
   const [format, setFormat] = useState(saved ? "recipe" : "dimensions");
   const [description, setDescription] = useState("panel width 2m depth 10cm height 1m");
   const [recipe, setRecipe] = useState(saved ? JSON.stringify(saved.recipe, null, 2) : "");
@@ -27,6 +32,7 @@ export function CadRecipeEditor({ sceneId, revision, objectId, saved, disabled, 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const retry = useRef<CadApplyInput | null>(null);
+  const running = useRef(false);
   const client = useQueryClient();
   const base = `/api/scenes/${sceneId}/cad-parts`;
   const historyKey = [`${base}/${objectId}/history`];
@@ -37,14 +43,17 @@ export function CadRecipeEditor({ sceneId, revision, objectId, saved, disabled, 
     setError("");
   }
 
-  async function run(action: () => Promise<void>) {
+  async function run<T>(action: () => Promise<T>): Promise<T | undefined> {
+    if (running.current) return;
+    running.current = true;
     setBusy(true);
     setError("");
     try {
-      await action();
+      return await action();
     } catch (error) {
       setError(error instanceof Error ? error.message : "CAD request failed");
     } finally {
+      running.current = false;
       setBusy(false);
     }
   }
@@ -61,8 +70,8 @@ export function CadRecipeEditor({ sceneId, revision, objectId, saved, disabled, 
   }
 
   function apply(input: CadApplyInput) {
-    retry.current = input;
     void run(async () => {
+      retry.current = input;
       const response = await fetch(`${base}/apply`, {
         method: "POST",
         credentials: "include",
@@ -88,66 +97,79 @@ export function CadRecipeEditor({ sceneId, revision, objectId, saved, disabled, 
   }
 
   return (
-    <details open={expanded} onToggle={event => setExpanded(event.currentTarget.open)} className="space-y-2 border-t pt-3 text-xs">
-      <summary className="cursor-pointer font-medium">{saved ? "CAD features" : "Parametric CAD"}</summary>
-      <p className="text-muted-foreground">Metre-based recipes. Review dimensions and fabrication before use.</p>
-      {saved && <p>{saved.featureIds.join(", ")} · {saved.volumeM3.toPrecision(5)} m³</p>}
-      <fieldset disabled={disabled || busy || !!retry.current} className="space-y-2">
-        <label className="block">
-          CAD input
-          <select value={format} onChange={event => { setFormat(event.target.value); invalidatePreview(); }}
-            className="block w-full rounded border bg-background p-2">
-            <option value="dimensions">Explicit dimensions</option>
-            <option value="recipe">Recipe JSON</option>
-          </select>
-        </label>
-        {format === "dimensions" ? (
+    <div className="space-y-2 text-xs">
+      {opening && saved && object && (
+        <CadOpeningEditor object={object} saved={saved} opening={opening} revision={revision} active={active}
+          busy={busy} blocked={!!disabled || busy || !!retry.current}
+          onStart={() => { setExpanded(false); invalidatePreview(); }}
+          onInput={() => setError("")}
+          onPreview={spec => run(async () => {
+            const response = await apiRequest("POST", `${base}/preview`, { spec });
+            return response.json() as Promise<CadOpeningPreview>;
+          })}
+          onApply={apply} />
+      )}
+      <details open={expanded} onToggle={event => setExpanded(event.currentTarget.open)} className="space-y-2 border-t pt-3">
+        <summary className="cursor-pointer font-medium">{opening ? "CAD details" : saved ? "CAD features" : "Parametric CAD"}</summary>
+        <p className="text-muted-foreground">Metre-based recipes. Review dimensions and fabrication before use.</p>
+        {saved && <p>{saved.featureIds.join(", ")} · {saved.volumeM3.toPrecision(5)} m³</p>}
+        <fieldset disabled={disabled || busy || !!retry.current} className="space-y-2">
           <label className="block">
-            Part dimensions
-            <Input value={description} onChange={event => { setDescription(event.target.value); invalidatePreview(); }} />
+            CAD input
+            <select value={format} onChange={event => { setFormat(event.target.value); invalidatePreview(); }}
+              className="block w-full rounded border bg-background p-2">
+              <option value="dimensions">Explicit dimensions</option>
+              <option value="recipe">Recipe JSON</option>
+            </select>
           </label>
-        ) : (
-          <label className="block">
-            CAD recipe JSON
-            <Textarea value={recipe} rows={8} onChange={event => { setRecipe(event.target.value); invalidatePreview(); }} />
-          </label>
+          {format === "dimensions" ? (
+            <label className="block">
+              Part dimensions
+              <Input value={description} onChange={event => { setDescription(event.target.value); invalidatePreview(); }} />
+            </label>
+          ) : (
+            <label className="block">
+              CAD recipe JSON
+              <Textarea value={recipe} rows={8} onChange={event => { setRecipe(event.target.value); invalidatePreview(); }} />
+            </label>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" variant="outline" onClick={evaluate}>Preview CAD</Button>
+            <Button type="button" size="sm" disabled={!preview || preview.revision !== revision} onClick={() => {
+              if (preview) apply({ baseRevision: revision, operationId: crypto.randomUUID(), objectId, spec: preview.spec });
+            }}>Apply CAD</Button>
+          </div>
+        </fieldset>
+        {preview && (preview.revision === revision
+          ? <p role="status">Preview volume {preview.volumeM3.toPrecision(5)} m³</p>
+          : <p role="status">Scene changed. Preview the recipe again before applying.</p>)}
+        {saved && objectId && (
+          <section aria-label="CAD recipe history" className="space-y-2">
+            <h4>Recipe history</h4>
+            {history.isLoading && <p role="status">Loading recipe history…</p>}
+            {history.error && <p role="alert">Recipe history unavailable.</p>}
+            <ol className="space-y-1">
+              {history.data?.map(entry => (
+                <li key={entry.operationId} className="flex flex-wrap items-center gap-2">
+                  <span>Revision {entry.sceneRevision}</span>
+                  {entry.operationId === saved.operationId ? <span>Current</span> : (
+                    <Button type="button" size="sm" variant="ghost" disabled={disabled || busy || !!retry.current}
+                      aria-label={`Restore CAD revision ${entry.sceneRevision}`}
+                      onClick={() => apply({ baseRevision: revision, operationId: crypto.randomUUID(), objectId, restoreOperationId: entry.operationId })}>
+                      Restore
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </section>
         )}
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant="outline" onClick={evaluate}>Preview CAD</Button>
-          <Button type="button" size="sm" disabled={!preview || preview.revision !== revision} onClick={() => {
-            if (preview) apply({ baseRevision: revision, operationId: crypto.randomUUID(), objectId, spec: preview.spec });
-          }}>Apply CAD</Button>
-        </div>
-      </fieldset>
-      {preview && (preview.revision === revision
-        ? <p role="status">Preview volume {preview.volumeM3.toPrecision(5)} m³</p>
-        : <p role="status">Scene changed. Preview the recipe again before applying.</p>)}
+      </details>
       {busy && <p role="status">Processing CAD…</p>}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert" className="text-destructive">{error}</p>}
       {retry.current && !busy && (
-        <Button type="button" size="sm" onClick={() => { if (retry.current) apply(retry.current); }}>Retry CAD save</Button>
+        <Button type="button" size="sm" disabled={disabled} onClick={() => { if (retry.current) apply(retry.current); }}>Retry CAD save</Button>
       )}
-      {saved && objectId && (
-        <section aria-label="CAD recipe history" className="space-y-2">
-          <h4>Recipe history</h4>
-          {history.isLoading && <p role="status">Loading recipe history…</p>}
-          {history.error && <p role="alert">Recipe history unavailable.</p>}
-          <ol className="space-y-1">
-            {history.data?.map(entry => (
-              <li key={entry.operationId} className="flex flex-wrap items-center gap-2">
-                <span>Revision {entry.sceneRevision}</span>
-                {entry.operationId === saved.operationId ? <span>Current</span> : (
-                  <Button type="button" size="sm" variant="ghost" disabled={disabled || busy || !!retry.current}
-                    aria-label={`Restore CAD revision ${entry.sceneRevision}`}
-                    onClick={() => apply({ baseRevision: revision, operationId: crypto.randomUUID(), objectId, restoreOperationId: entry.operationId })}>
-                    Restore
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ol>
-        </section>
-      )}
-    </details>
+    </div>
   );
 }
