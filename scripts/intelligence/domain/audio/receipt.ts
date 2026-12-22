@@ -7,6 +7,7 @@
 // that the receipt fails.
 //
 // Usage: node --import tsx scripts/intelligence/domain/audio/receipt.ts [--out file]
+//        node --import tsx scripts/intelligence/domain/audio/receipt.ts --verify file --sha <trusted commit>
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -19,10 +20,11 @@ import * as offline from '../../../../shared/sound/offline';
 import { TICKS_PER_SECOND } from '../../../../shared/playback/ticks';
 import {
   refDbToGain, refDistanceGain, refEnvelope, refImpulseRender, refPan, refRamp,
-  refSampleToTick, refSpatial, refTickToFrame, refTickToSample,
+  refSampleToTick, refSpatial, refTone, refTickToFrame, refTickToSample,
 } from './reference.mjs';
 import { REQUIRED_NOT_RUN, TOLERANCES, TOLERANCE_TABLE_VERSION, UNITS } from './tolerances.mjs';
-import { verdictOf } from './validate.mjs';
+import { validateAudioReceipt, verdictOf } from './validate.mjs';
+import { compareReplay } from '../replay.mjs';
 
 export const SCHEMA = 'scenographist.audio-timing/1';
 export const ROOT = resolve(import.meta.dirname, '../../../..');
@@ -41,6 +43,7 @@ export const CHECKER_FILES = [
   'scripts/intelligence/domain/audio/reference.mjs',
   'scripts/intelligence/domain/audio/tolerances.mjs',
   'scripts/intelligence/domain/audio/validate.mjs',
+  'scripts/intelligence/domain/replay.mjs',
 ];
 
 export interface Product {
@@ -280,6 +283,27 @@ function caseList(p: Product) {
       add(`render.amp.${rate}.${i}.right`, 'render.amplitude', rate, { sample: i }, Math.fround(r), () => get().right[i]);
     }
   }
+
+  // --- Known signal: a 1 kHz cosine through the offline renderer keeps its frequency, amplitude and phase. ---
+  // The start offset alone sets the phase: -2 pi f d / rate. Both channels, off a block edge.
+  for (const rate of SAMPLE_RATES) {
+    const f = 1000, delay = 137, n = rate / 10; // 100 whole cycles at every rate
+    const tone = Float32Array.from({ length: n + delay }, (_, i) => 0.5 * Math.cos((2 * Math.PI * f * i) / rate));
+    const side = refSpatial([0, 1.6, 0], [0, 0, -1], [0, 1, 0], [1, 1.6, -1], rm);
+    let rendered: { left: Float32Array; right: Float32Array } | null = null;
+    const get = () => (rendered ??= p.renderOffline({
+      frames: n + delay, listenerAt: () => pose,
+      sources: [{ id: 'tone', samples: tone, startSample: delay, gainDb: 0, placement: { kind: 'point', position: { x: 1, y: 1.6, z: -1 }, distance: model } }],
+    }));
+    const wantPhase = Math.atan2(Math.sin((-2 * Math.PI * f * delay) / rate), Math.cos((-2 * Math.PI * f * delay) / rate));
+    for (const ch of ['left', 'right'] as const) {
+      const inputs = { frequencyHz: f, delaySamples: delay, channel: ch };
+      // Measure over 90 whole cycles that start after the onset, with phase taken at output sample 0.
+      const measure = () => refTone(get()[ch], f, rate, delay, (rate / 1000) * 90);
+      add(`signal.phase.${rate}.${ch}`, 'signal.phase', rate, inputs, wantPhase, () => measure().phase);
+      add(`signal.amplitude.${rate}.${ch}`, 'signal.amplitude', rate, inputs, 0.5 * side[ch], () => measure().amplitude);
+    }
+  }
   return out;
 }
 
@@ -315,6 +339,7 @@ export function buildAudioReceipt(opts: BuildOptions = {}) {
       { area: 'headphone-or-speaker', reason: 'No physical output device is used. Software device only.' },
       { area: 'room-acoustics', reason: 'shared/sound/listener.ts declares room acoustics unmeasured (ROOM_ACOUSTICS).' },
       { area: 'filter', reason: 'No filter, EQ or convolution exists in shared/sound or the client audio path at this revision, so there is nothing to compare.' },
+      { area: 'envelope-binding', reason: 'This payload is not yet written as a sceno.intelligence.domain-receipt/v1 record (#583).' },
     ],
   };
 }
@@ -325,15 +350,36 @@ function git(args: string[]) {
   return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
 }
 
+/** The checkout this runs in: its commit, and any judged or checking file that differs from it. */
+export function checkoutState() {
+  const dirty = git(['status', '--porcelain', '--', ...SUBJECT_FILES, ...CHECKER_FILES]).split('\n').filter(Boolean).map((l) => l.replace(/^\s*\S+\s+/, ''));
+  return { revision: git(['rev-parse', 'HEAD']), dirtyFiles: dirty };
+}
+
+/** Full check: well formed, passing, and identical to a rebuild from this checkout at the commit the caller trusts. */
+export function verifyReceipt(doc: unknown, trustedRevision: string, state = checkoutState(), fresh = buildAudioReceipt(state)) {
+  const problems: { code: string; where: string }[] = validateAudioReceipt(doc);
+  if (state.revision !== trustedRevision) problems.push({ code: 'checkout-not-trusted-revision', where: state.revision });
+  problems.push(...compareReplay(doc, fresh, trustedRevision));
+  if ((doc as { verdict?: unknown })?.verdict !== 'pass') problems.push({ code: 'not-passing', where: 'verdict' });
+  return problems;
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const outAt = process.argv.indexOf('--out');
-  const tracked = [...SUBJECT_FILES, ...CHECKER_FILES];
-  const dirty = git(['status', '--porcelain', '--', ...tracked]).split('\n').filter(Boolean).map((l) => l.slice(3));
-  const receipt = buildAudioReceipt({ revision: git(['rev-parse', 'HEAD']), dirtyFiles: dirty });
-  const text = `${JSON.stringify(receipt, null, 2)}\n`;
-  if (outAt > 0) {
-    writeFileSync(process.argv[outAt + 1], text);
-    console.log(`${relative(process.cwd(), process.argv[outAt + 1])}: ${receipt.verdict} ${receipt.summary.passed}/${receipt.summary.total}`);
-  } else process.stdout.write(text);
-  process.exitCode = receipt.verdict === 'pass' ? 0 : 1;
+  const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
+  const outFile = arg('--out'), verifyFile = arg('--verify');
+  if (verifyFile) {
+    const problems = verifyReceipt(JSON.parse(readFileSync(verifyFile, 'utf8')), arg('--sha') ?? '');
+    for (const q of problems.slice(0, 20)) console.log(`${q.code} ${q.where}`);
+    console.log(`${verifyFile}: ${problems.length ? `refused (${problems.length} problems)` : 'verified by replay'}`);
+    process.exitCode = problems.length ? 1 : 0;
+  } else {
+    const receipt = buildAudioReceipt(checkoutState());
+    const text = `${JSON.stringify(receipt, null, 2)}\n`;
+    if (outFile) {
+      writeFileSync(outFile, text);
+      console.log(`${relative(process.cwd(), outFile)}: ${receipt.verdict} ${receipt.summary.passed}/${receipt.summary.total}`);
+    } else process.stdout.write(text);
+    process.exitCode = receipt.verdict === 'pass' ? 0 : 1;
+  }
 }
