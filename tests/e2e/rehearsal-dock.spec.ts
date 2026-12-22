@@ -133,8 +133,10 @@ test('mounted rehearsal identifies a return visit and captions only fired cues a
   await page.clock.runFor(2400);
   await expect(status).toHaveText('Holding for Go at Gallery return fade');
   await expect(captions).not.toContainText('Gallery return fade');
-  await dock.getByRole('button', { name: 'Go' }).press('g');
-  await expect(captions).toHaveText('Last fired · Gallery return fade · Visit · stop 4 · Gallery · visit 2 of 2');
+  const go = dock.getByRole('button', { name: 'Go' });
+  await go.focus();
   await captions.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('rehearsal-desktop.png'), mask, maskColor: '#10141a' });
+  await go.press('g');
+  await expect(captions).toHaveText('Last fired · Gallery return fade · Visit · stop 4 · Gallery · visit 2 of 2');
 });
