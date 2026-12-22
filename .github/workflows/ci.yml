@@ -156,10 +156,11 @@ jobs:
           name: khronos-validation
           path: test-results/export-validation/*report.json
           retention-days: 7
-      # Intelligence sidecar (SCENO-INT-07, #588, docs/intelligence/ci-sidecars.md):
+      # Intelligence sidecar (SCENO-INT-08, #588, docs/intelligence/ci-sidecars.md):
       # test-events/v1 from the Vitest reports above, a manifest/v1 over them and
-      # its digest in the job summary. Advisory: it cannot change this job's result.
-      - if: always()
+      # its digest in the job summary. The artifact security check remains required.
+      - id: intelligence-evidence
+        if: always()
         continue-on-error: true
         timeout-minutes: 3
         run: node scripts/intelligence/sidecar.mjs vitest --out test-results/intelligence --name intelligence-tests --sha "$(git rev-parse HEAD)" --report worker=test-results/vitest-worker.json --report client=test-results/vitest-client.json
@@ -167,7 +168,9 @@ jobs:
         if: always()
         run: node scripts/ci/artifact-check.mjs intelligence-tests
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && steps.artifact-intelligence.outputs.safe == 'true'
+        if: always() && steps.intelligence-evidence.outputs.manifest-ready == 'true' && steps.artifact-intelligence.outputs.safe == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
         with:
           name: intelligence-tests
           path: test-results/intelligence/
@@ -226,10 +229,11 @@ jobs:
           # Raw JSON can embed base64 images; publish the public summary only.
           path: test-results/public-summary.json
           retention-days: 7
-      # Intelligence sidecar (SCENO-INT-07, #588): this slot's browser-receipt/v1
+      # Intelligence sidecar (SCENO-INT-08, #588): this slot's browser-receipt/v1
       # from the report and plan above, a manifest/v1 and its digest in the job
-      # summary. Advisory: it cannot change this job's result.
-      - if: always()
+      # summary. The artifact security check remains required.
+      - id: intelligence-evidence
+        if: always()
         continue-on-error: true
         timeout-minutes: 3
         run: node scripts/intelligence/sidecar.mjs e2e --out test-results/intelligence --name intelligence-e2e-${{ matrix.shard }} --sha "$(git rev-parse HEAD)" --results test-results/results.json --plan "$RUNNER_TEMP/shard-plan.json" --shard ${{ matrix.shard }}
@@ -237,7 +241,9 @@ jobs:
         if: always()
         run: node scripts/ci/artifact-check.mjs intelligence-e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && steps.artifact-intelligence.outputs.safe == 'true'
+        if: always() && steps.intelligence-evidence.outputs.manifest-ready == 'true' && steps.artifact-intelligence.outputs.safe == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
         with:
           name: intelligence-e2e-${{ matrix.shard }}
           path: test-results/intelligence/

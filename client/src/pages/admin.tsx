@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { AccessDenied } from "@/components/admin/parts";
 import { AuditView } from "@/components/admin/audit";
+import { FleetView } from "@/components/admin/fleet";
 import { GrantsView } from "@/components/admin/grants";
 import { IncidentView, incidentReturn } from "@/components/admin/incident";
 import { OverviewView } from "@/components/admin/overview";
@@ -14,6 +15,7 @@ const VIEWS = [
   { href: "/admin", label: "Overview" },
   { href: "/admin/audit", label: "Audit history" },
   { href: "/admin/grants", label: "Grants" },
+  { href: "/admin/fleet", label: "Fleet" },
 ] as const;
 
 function decode(value: string) {
@@ -83,6 +85,8 @@ export default function AdminPage() {
               <AuditView onDenied={onDenied} />
             ) : path === "/admin/grants" ? (
               <GrantsView onDenied={onDenied} />
+            ) : path === "/admin/fleet" ? (
+              <FleetView onDenied={onDenied} />
             ) : (
               <p className="text-xs text-muted-foreground">
                 This operations view does not exist.{" "}
