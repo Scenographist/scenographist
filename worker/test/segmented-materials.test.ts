@@ -44,3 +44,29 @@ it('invalidates per-file node indices on asset replacement before another split'
   expect(next.objects.filter(o=>o.id.startsWith('new-'))).toHaveLength(2);
   expect(next.objects.find(o=>o.id==='part-1')!.params.meshRef).toBeNull();
 });
+
+it.each(['id:replacement-cap', undefined])('keeps a finish on a missing explicit part when a same-name replacement has identity %s', (identity) => {
+  const scene = initial();
+  const original = source();
+  const first = applyOps(scene, splitOps(scene.objects, scene.objects[0], original, 'first.glb', i => `part-${i}`));
+  const cap = first.objects.find(part => part.id === 'part-1')!;
+  const edited = applyOps(first, [{ type: 'set params', id: cap.id, params: { ...cap.params, name: 'Replacement label', materialId: 'Brass' } }]);
+  const replacement = source(true).map(part => part.sourcePath === 'id:cap-stable'
+    ? { ...part, sourcePath: identity, name: 'Replacement label' }
+    : part);
+  const changed = applyOps(edited, splitOps(edited.objects, edited.objects[0], replacement, 'replacement.glb', i => `replacement-${i}`));
+  expect(changed.objects.find(part => part.id === cap.id)?.params).toMatchObject({
+    meshRef: null, name: 'Replacement label', sourcePath: 'id:cap-stable', materialId: 'Brass',
+  });
+  const replacementPart = changed.objects.find(part => part.id.startsWith('replacement-'))!;
+  expect(replacementPart.params).toMatchObject({ name: 'Replacement label', materialId: null });
+  expect(changed.objects.find(part => part.id === 'part-0')?.params).toMatchObject({ sourcePath: 'id:body-stable', materialId: null });
+  const repeated = splitOps(changed.objects, changed.objects[0], replacement, 'replacement.glb', i => `duplicate-${i}`);
+  expect(repeated.some(op => op.type === 'add')).toBe(false);
+
+  const restored = applyOps(changed, splitOps(changed.objects, changed.objects[0], original, 'first.glb', i => `restored-${i}`));
+  expect(restored.objects.find(part => part.id === cap.id)?.params).toMatchObject({
+    meshRef: 'node:2', materialId: 'Brass',
+  });
+  expect(restored.objects.find(part => part.id === replacementPart.id)?.params.meshRef).toBeNull();
+});

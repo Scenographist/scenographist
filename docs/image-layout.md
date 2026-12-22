@@ -14,6 +14,12 @@
 - **Deliverable 2 (#31): SAM 3D Objects on our own GPU worker.** See "SAM 3D host" below.
 - Client: `FromImage` (client/src/components/studio/from-image.tsx), registered as a Blockout panel by `registerFromImagePanel()`. It reads the estimate route for the cost line and shows the 503 as a failed state saying nothing was run or charged.
 
+## Offline scale anchor (#31)
+
+`POST /api/scenes/:id/calibrated-layout/preview` accepts an owned project photo, a calibrated camera, and floor outlines. Supply `scale` with an anchor ID, two `points` in photo pixels, and the known floor distance `distanceM` in metres. Both points must be visible on the same floor plane. The fitter projects them onto that plane, then divides the known distance by the span in camera units. The preview reports the derived `fit.metresPerUnit`. Existing callers can still supply `metresPerUnit` directly.
+
+Use `scale: null` when scale is unknown. Points outside the photo, rays that miss the floor, coincident points, and scales outside the supported range produce a refusal without an Apply digest. Height remains a separate estimate. A valid preview can be applied with the same calibration, selected object IDs, preview digest and scene revision. Editing the anchor requires a fresh preview. Saved geometry retains its visual-only provenance and includes the source photo's file ID in its notes.
+
 ## SAM 3D host (#31)
 
 ### Pieces
