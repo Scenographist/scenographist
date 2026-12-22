@@ -92,6 +92,20 @@ function setup(initialTakeId: string | null = null, onOpenChange: (open: boolean
 const row = (n: number) => screen.getByRole("button", { name: new RegExp(`^Take ${n} · `) }).closest("li")!;
 const actionsOf = (n: number) => within(row(n)).getAllByRole("button").filter((b) => !b.hasAttribute("data-take-row"));
 
+it("names an unsupported frozen STEP occurrence and disables its download", async () => {
+  const occurrence: Scene["objects"][number] = {
+    id: "panel-with-missing-recipe", name: "Display panel", kind: "native-cad", parentId: null, group: "set", role: "CAD",
+    position: { x: 0, y: 0.5, z: 0 }, size: { width: 1, height: 1, depth: 0.1 }, rotation: { x: 0, y: 0, z: 0 },
+    params: {}, status: "draft", asset: null, material: null, notes: null, visible: true, locked: false, provenance: "visual only",
+  };
+  replies["GET /api/takes/t1"] = { body: { ...takes[0], snapshot: { ...scene, revision: 1, objects: [occurrence] } } };
+  await setup("t1");
+  const panel = await screen.findByRole("region", { name: "STEP handoff" });
+  expect(panel.textContent).toContain("Display panel (panel-with-missing-recipe) · saved CAD recipe is missing or invalid");
+  expect((within(panel).getByRole("button", { name: "Download STEP package" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(calls.some(call => call.url.endsWith("/native-cad/step"))).toBe(false);
+});
+
 it("builds branch columns and names the take a branch starts from", () => {
   const tree = takeTree(takes);
   expect(tree.map((r) => [r.take.number, r.column, r.branchFrom?.number])).toEqual([
