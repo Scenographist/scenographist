@@ -26,6 +26,7 @@ export interface MediaApproval extends MediaVersion {
 export interface Verification extends MediaVersion {
   verdict: "pending" | "clean" | "rejected" | "unavailable";
   verifier: string;
+  detectedMediaType?: string;
 }
 
 const ownerActions = new Set<MediaAction>(PROJECT_MEDIA_ACTIONS);
@@ -73,7 +74,14 @@ export function decideProjectMedia(input: {
 
 export interface FileVerifier {
   /** Approved isolated verifier, supplied by the caller. It owns format decoding and malware checks. */
-  verify(bytes: Uint8Array, signal: AbortSignal): Promise<{ contentValid: boolean; clean: boolean; verifier: string }>;
+  verify(bytes: Uint8Array, signal: AbortSignal): Promise<{
+    contentValid: boolean; clean: boolean; verifier: string; detectedMediaType?: string;
+  }>;
+}
+
+export async function projectMediaDigest(bytes: Uint8Array) {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /** Produce a verdict for these exact bytes. Only a configured verifier can produce clean. */
@@ -91,8 +99,7 @@ export async function verifyProjectMedia(input: {
     return result("rejected");
   // Take a copy before the async digest so caller mutation cannot change what is scanned.
   const bytes = input.bytes.slice();
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  const actual = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+  const actual = await projectMediaDigest(bytes);
   if (actual !== version.digest) return result("rejected");
   if (!input.scanner || !requiredVerifier || !Number.isSafeInteger(input.timeoutMs) || input.timeoutMs <= 0)
     return result("unavailable");
@@ -105,7 +112,8 @@ export async function verifyProjectMedia(input: {
     const checked = await Promise.race([input.scanner.verify(bytes, controller.signal), timeout]);
     if (!checked) return result("unavailable");
     if (checked.verifier !== requiredVerifier) return result("unavailable");
-    return result(checked.contentValid === true && checked.clean === true ? "clean" : "rejected");
+    if (checked.contentValid !== true || checked.clean !== true) return result("rejected");
+    return { ...result("clean"), ...(checked.detectedMediaType ? { detectedMediaType: checked.detectedMediaType } : {}) };
   } catch {
     return result("unavailable");
   } finally {

@@ -2,7 +2,15 @@
 
 The isolated policy code in `worker/services/project-media-policy.ts` runs before a caller exposes search results, thumbnails, range reads, derivatives, collection entries or packages. Callers must supply the trusted project grant, source version, current verifier identity and private approval records. Reviewers require a grant pinned to the take. The original asset must have a clean verdict for its exact digest and version. Approval is scoped to purpose, audience and venue. A negative decision holds that use, and a refresh does not change the approval.
 
-The staging port writes bounded bytes to a private quarantine namespace with an immutable project/version/digest identity. It returns the version identity and keeps the storage path internal. The verifier port emits only the scoped verdict and identity of the verifier. No scanner, an unknown verifier, invalid bytes, an error or a timeout withholds release. The tests supply a synthetic scanner. A deployment still needs an approved isolated scanner, a private intake queue and a persisted release record that the Worker checks on every delivery. See [OWASP file-upload guidance](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
+The staging port writes bounded bytes to a private quarantine namespace using the project, source, revision and digest. The storage path stays internal. The verifier checks the exact bytes and reports its identity, verdict and detected media type. Missing, unknown or timed-out verifiers withhold release. The tests supply a synthetic scanner. See [OWASP file-upload guidance](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
+
+## Persisted owner release
+
+`worker/services/project-media-versions.ts` reserves an immutable version in D1 and uses a conditional R2 write. A repeat with the same bytes and policy can finish interrupted staging. A replacement uses a new revision. The ledger records checksums, byte counts, policy and verifier identities, timestamps and the detected type for releases. The service checks the current project owner through D1 before it can verify, read or revoke a version.
+
+A version can use up to three verification attempts. A lease fences an interrupted worker. A completion applies only to its own unexpired attempt. Revocation prevents a pending completion from releasing the file. A successful verification still needs a supported detected type and the current policy. An outdated release stays withheld under a newer policy. Revocation is idempotent.
+
+The owner readback service checks the caller's private purpose approval and verifies the stored length and digest before returning private bytes. It checks the version again after reading storage to catch concurrent revocation. Bytes already returned to an authorized caller can remain with that caller. The service uses the project Files limit of 25 MiB and buffers a bounded complete object. The service exposes no public URL or scanner binding. Existing upload routes and historical delivery retain their current paths. A rollout needs an approved isolated scanner, reliable private queue scheduling, authoritative purpose approvals, and retention and cleanup for staged objects, including those left after project deletion.
 
 ## Recovery rehearsal
 
@@ -16,4 +24,4 @@ The staging port writes bounded bytes to a private quarantine namespace with an 
 | Restore and queued-work fencing | Recovery lead | Revision 12 to 9 and divergent revision 12 fixture, with deleted media and withdrawn grants excluded. |
 | Release approval and loss of operator | Incident lead | A distinct approver and fresh evidence are required. The exercise does not use real operator credentials. |
 
-Run `npm run test:worker -- worker/test/project-media-policy.test.ts` and `node --import tsx --test scripts/drills/recovery-fence.test.ts`. These tests use no live resources. The checks describe when a plan can reopen. They do not apply a backup, rotate credentials, serve files or dispatch jobs. A staging rehearsal still needs verified D1/R2 consistency, durable independent withdrawal history, a real queue fence and the assigned operators.
+Run `npm run test:worker -- worker/test/project-media-policy.test.ts worker/test/project-media-versions.test.ts` and `node --import tsx --test scripts/drills/recovery-fence.test.ts`. The tests use local D1, local R2 and synthetic verification. A staging rehearsal still needs verified D1/R2 consistency, durable independent withdrawal history, a real queue fence and the assigned operators.
