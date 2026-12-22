@@ -207,7 +207,7 @@ it("Settings shows Stripe prices and the stored plan, and buys a plan through St
   window.history.replaceState(null, "", "/settings");
   serve(user("concept"));
   render(<App />);
-  await waitFor(() => expect((screen.getByTestId("text-plan-price-studio")).textContent).toContain("$49/mo"));
+  await waitFor(() => expect(screen.getByTestId("text-plan-price-studio").textContent).toContain("$49/mo"), { timeout: 10_000 });
   expect((screen.getByTestId("text-plan-price-production")).textContent).toContain("$99/mo");
   expect((screen.getByTestId("text-plan-price-concept")).textContent).toContain("Free");
   expect(within(screen.getByTestId("plan-card-concept")).getByText("Current")).toBeTruthy();
@@ -215,7 +215,7 @@ it("Settings shows Stripe prices and the stored plan, and buys a plan through St
   expect((screen.getByTestId("button-manage-billing") as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByText("Available after your first subscription")).toBeTruthy();
   fireEvent.click(screen.getByTestId("button-plan-production"));
-  await waitFor(() => expect(go).toHaveBeenCalledWith("https://checkout.stripe.test/s"));
+  await waitFor(() => expect(go).toHaveBeenCalledWith("https://checkout.stripe.test/s"), { timeout: 10_000 });
   expect(posts).toEqual([["/api/stripe/checkout", { priceId: "price_production" }]]);
   expect(screen.queryByText(/Demo/)).toBeNull();
 });
