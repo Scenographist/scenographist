@@ -529,6 +529,22 @@ class StoredDrop(unittest.TestCase):
                 self.assertIn(message, fails[0])
                 self.assertFalse(codes(fails) & {"duplicate_zip_entry", "duplicate_manifest_row", "duplicate_json_key", "unsafe_zip_path", "identity_mismatch"}, text)
 
+    def test_the_publication_bytes_come_from_the_named_export(self) -> None:
+        for change in ("alter", "substitute"):
+            with self.subTest(change):
+                drop = copy.deepcopy(self.base)
+                key = "files/engine/scene.glb"
+                items = unzip(drop["published"]["archive"])
+                other = dict(unzip(drop["b"]["archive"]))["engine/scene.glb"]
+                drop["published"]["archive"] = rezip([
+                    (name, (decoy(data) if change == "alter" else other) if name == key else data)
+                    for name, data in items
+                ])
+                rc, fails, text, written = run_full(drop)
+                self.assertEqual(rc, 1, text)
+                self.assertEqual(fields(fails), {"published ZIP files/engine/scene.glb"}, text)
+                self.assertEqual(written, [], text)
+
     def test_counts(self) -> None:
         self.assertEqual({name: len(make(self.base)) for name, make in CLASSES.items()}, EXPECTED_COUNTS)
         labels = [c[0] for make in CLASSES.values() for c in make(self.base)]
