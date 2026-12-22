@@ -447,7 +447,7 @@ it("keeps the recorded estimate and outputs visible without offering retries for
   });
   withClient(<RenderQueue />);
   await screen.findByRole("button", { name: "Toggle Lobby" });
-  expect(screen.getByRole("button", { name: /Retry all eligible · 0/ })).toBeDisabled();
+  expect((screen.getByRole("button", { name: /Retry all eligible · 0/ }) as HTMLButtonElement).disabled).toBe(true);
   await openCollapsed("hold-000");
   const panel = within(await screen.findByRole("dialog"));
   expect(panel.getByText(/Reconcile the existing job and its charge/)).toBeTruthy();
@@ -455,7 +455,7 @@ it("keeps the recorded estimate and outputs visible without offering retries for
   expect(panel.queryByRole("button", { name: /^Retry/ })).toBeNull();
   await panel.findByRole("tab", { name: /Outputs/ });
   press("3");
-  expect(await panel.findByRole("link", { name: "Open output" })).toHaveAttribute("href", "/api/assets/historical.glb");
+  expect((await panel.findByRole("link", { name: "Open output" })).getAttribute("href")).toBe("/api/assets/historical.glb");
   expect(calls.filter((call) => call.method === "POST")).toEqual([]);
 });
 
