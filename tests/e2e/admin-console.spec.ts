@@ -128,3 +128,33 @@ test('a granted operator sees the console, grants and revokes through the UI, an
     `/api/admin/grants/${target.id}/revoke 200`,
   ]);
 });
+
+test("Fleet separates unavailable and observed fixture data and stays keyboard accessible", async ({ context, page, baseURL }) => {
+  await seedOperator(context, baseURL!);
+  await page.goto("/admin");
+  const link = page.getByRole("link", { name: "Fleet", exact: true });
+  await link.press("Enter");
+  await expect(page.getByText("Fleet telemetry is unavailable in this environment.")).toBeVisible();
+  await expect(page.getByText("Queued fixtures")).toHaveCount(0);
+
+  let calls = 0;
+  await page.route("**/api/admin/fleet", route => {
+    calls++;
+    return route.fulfill({ json: {
+      environment: "test", asOf: new Date().toISOString(), partial: false,
+      pools: [{ id: "studio", site_class: "studio", dispatch_enabled: 0 }],
+      nodes: [{ id: "fixture-node", pool: "studio", slots: [{ vramBytes: 16 * 1024 ** 3 }], status: "draining", lastSeen: null }],
+      queue: { scope: "local-fixture", queued: 2, oldestWaitMs: null, multipleSlotsRequired: 1 },
+    } });
+  });
+  await page.reload();
+  await expect(page.getByRole("table", { name: "Fleet nodes" })).toBeVisible();
+  await expect(page.getByText("draining", { exact: true })).toBeVisible();
+  await expect(page.getByText("Dispatch paused", { exact: false })).toBeVisible();
+  await expect(page.getByText("16 GiB", { exact: true })).toBeVisible();
+  await expect(page.getByText("Not reported", { exact: true })).toHaveCount(2);
+  const before = calls;
+  await page.getByRole("button", { name: "Refresh fleet" }).press("Enter");
+  await expect.poll(() => calls).toBeGreaterThan(before);
+  await audit(page, "fleet");
+});

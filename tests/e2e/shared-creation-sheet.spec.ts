@@ -59,7 +59,10 @@ test('every entry opens the same free sheet; Cancel writes nothing; one Try a sa
   await create.dblclick();
   await expect(page).toHaveURL(/\/studio\//);
   const sceneId = new URL(page.url()).pathname.split('/').pop()!;
-  expect(writes).toEqual(['POST /api/scenes/create']);
+  // Sample rooms are dressable, so Studio quotes a price with POST …/estimate.
+  // That quote creates no job and charges nothing.
+  await expect(page.getByRole('treeitem', { name: /Entrance/ })).toBeVisible();
+  expect(writes.filter((write) => write !== `POST /api/scenes/${sceneId}/estimate`)).toEqual(['POST /api/scenes/create']);
   const projects = await (await context.request.get('/api/projects')).json() as { id: string; title: string }[];
   expect(projects.map((p) => p.title)).toEqual(['Synthetic sample project']);
   const scenes = await (await context.request.get(`/api/projects/${projects[0].id}/scenes`)).json() as { id: string }[];
@@ -98,7 +101,8 @@ test('several projects: the most recent is selected, Change picks another, Enter
   await name.fill('Synthetic second scene');
   await name.press('Enter');
   await expect(page).toHaveURL(/\/studio\//);
-  expect(writes).toEqual(['POST /api/scenes/create']);
+  const secondSceneId = new URL(page.url()).pathname.split('/').pop()!;
+  expect(writes.filter((write) => write !== `POST /api/scenes/${secondSceneId}/estimate`)).toEqual(['POST /api/scenes/create']);
   const scenes = await (await context.request.get(`/api/projects/${older.id}/scenes`)).json() as { title: string }[];
   expect(scenes.map((s) => s.title)).toEqual(['Synthetic second scene']);
   expect(await (await context.request.get('/api/projects')).json()).toHaveLength(2);
