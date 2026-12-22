@@ -39,6 +39,9 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await page.keyboard.press("Space");
     await expect(send).toBeEnabled();
     await page.mouse.click(8, 100);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const sendBounds = (await send.boundingBox())!;
+    expect(sendBounds.y + sendBounds.height).toBeLessThanOrEqual(height);
     await page.screenshot({ path: testInfo.outputPath("authorized-review.png"), animations: "disabled" });
     await confirm.focus();
     await page.keyboard.press("Tab");
@@ -110,7 +113,9 @@ test("an uncertain completion reopens the same receipt after reload and offers n
   await expect(receipt).toContainText(draftReason);
   await expect(page.getByRole("button", { name: /simulate pause|retry|resume/i })).toHaveCount(0);
   expect((await new AxeBuilder({ page }).analyze()).violations.map(violation => violation.id)).toEqual([]);
-  await page.mouse.click(8, 100);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const receiptBounds = (await receipt.boundingBox())!;
+  expect(receiptBounds.y + receiptBounds.height).toBeLessThanOrEqual(844);
   await page.screenshot({ path: testInfo.outputPath("uncertain-completion.png"), animations: "disabled" });
   expect(writes).toEqual([]);
 });

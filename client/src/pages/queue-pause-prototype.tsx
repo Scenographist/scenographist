@@ -49,26 +49,26 @@ function readDraft(): Draft {
 
 function QueueFacts({ approval }: { approval: string }) {
   return (
-    <section aria-labelledby="pause-scope" className="rounded-md border bg-card p-4 sm:p-6">
+    <section aria-labelledby="pause-scope" className="rounded-md border bg-card p-3 sm:p-6">
       <h2 id="pause-scope" className="font-serif text-2xl">Pause scope</h2>
-      <dl className="mt-3 grid gap-y-3 divide-y sm:gap-y-4">
-        <div className="grid gap-1">
+      <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 sm:mt-3 sm:grid-cols-1 sm:gap-y-4">
+        <div className="col-span-full grid gap-1">
           <dt className="text-muted-foreground">Queue</dt>
           <dd>Preview renders · West test pool</dd>
         </div>
-        <div className="grid gap-1 pt-3">
+        <div className="grid content-start gap-1 border-t pt-2 sm:pt-3">
           <dt className="text-muted-foreground">Affected work</dt>
           <dd>7 queued jobs held. 2 active jobs finish.</dd>
         </div>
-        <div className="grid gap-1 pt-3">
+        <div className="grid content-start gap-1 border-t pt-2 sm:pt-3">
           <dt className="text-muted-foreground">Expiry</dt>
           <dd>14:45 UTC · 15-minute review window</dd>
         </div>
-        <div className="grid gap-1 pt-3">
+        <div className="col-span-full grid gap-1 border-t pt-2 sm:pt-3">
           <dt className="text-muted-foreground">Recovery</dt>
           <dd>Review the receipt at expiry. Resuming requires a new recorded decision.</dd>
         </div>
-        <div className="grid gap-1 pt-3">
+        <div className="col-span-full grid gap-1 border-t pt-2 sm:pt-3">
           <dt className="text-muted-foreground">Approval</dt>
           <dd>{approval}</dd>
         </div>
@@ -146,13 +146,13 @@ function PauseReview({ scenario, draft, onReason, onSend }: {
   return (
     <div className="grid gap-4 md:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] md:items-start">
       <QueueFacts approval={fixture.approval} />
-      <section aria-labelledby="pause-status" className="min-w-0 rounded-md border bg-card p-4 sm:p-6">
+      <section aria-labelledby="pause-status" className="min-w-0 rounded-md border bg-card p-3 sm:p-6">
         <div role="status" aria-live="polite" className="space-y-2">
           <h2 id="pause-status" ref={status} tabIndex={-1} className="font-serif text-2xl focus-visible:outline focus-visible:outline-ring">{title}</h2>
           <p className="text-muted-foreground">{description}</p>
         </div>
         {!readOnly && !hasSent && !cancelled && (
-          <form className="mt-4 space-y-4" onSubmit={submit}>
+          <form className="mt-3 space-y-3 sm:mt-4 sm:space-y-4" onSubmit={submit}>
             <div className="space-y-2">
               <label htmlFor="pause-reason">Reason</label>
               <Textarea id="pause-reason" ref={reason} value={draft.reason} onChange={event => onReason(event.target.value)}
@@ -225,7 +225,7 @@ export default function QueuePausePrototype() {
     <div className="dark min-h-dvh bg-background font-mono text-[12.5px] leading-relaxed text-foreground">
       <header className="border-b bg-card">
         <div className="mx-auto flex min-h-14 max-w-5xl flex-wrap items-center justify-between gap-x-4 px-4 sm:px-8">
-          <p>Operations <span aria-hidden="true" className="text-muted-foreground">/</span> Queue pause</p>
+          <p>Operations <span className="hidden sm:inline"><span aria-hidden="true" className="text-muted-foreground">/</span> Queue pause</span></p>
           <div className="flex items-center gap-2">
             <StatusLabel>Simulation</StatusLabel>
             <CommandPalette />
@@ -244,7 +244,7 @@ export default function QueuePausePrototype() {
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-5xl space-y-4 px-4 py-5 sm:space-y-7 sm:px-8 sm:py-12">
+      <main className="mx-auto max-w-5xl space-y-3 px-4 py-4 sm:space-y-7 sm:px-8 sm:py-12">
         <div className="space-y-1">
           <h1 ref={heading} tabIndex={-1} className="font-serif text-4xl leading-none focus-visible:outline focus-visible:outline-ring sm:text-5xl">Review queue pause</h1>
           <p className="text-muted-foreground">Synthetic queue and receipt data. No live work is affected.</p>
