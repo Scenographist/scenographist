@@ -1,0 +1,295 @@
+// SCENO-INT-24 (#604). The collector receives a package from a reviewer and
+// verifies it against a separate, trusted admission snapshot on every use.
+import { sign, verify } from 'node:crypto';
+import { closeSync, constants, fstatSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { checkRegistry, PURPOSES, signingBytes, verifyAdmission } from './admission.mjs';
+import { authorize, committedMatrix } from './authority.mjs';
+import { decodeUtf8, parseJson } from './bounded-input.mjs';
+import { canonicalJson, recordDigest, validate } from './schemas.mjs';
+
+const GENERATION = 'sceno.intelligence.generation/v1';
+const MANIFEST = 'sceno.intelligence.generation-manifest/v1';
+const STORE = 'sceno.intelligence.generation-store/v1';
+const DIGEST = /^[0-9a-f]{64}$/;
+const MAX_STORE_BYTES = 16 * 1024 * 1024;
+const KEEP = 4;
+
+export class GenerationError extends Error {
+  constructor(code) {
+    super(code);
+    this.code = code;
+  }
+}
+
+function requireThat(ok, code) {
+  if (!ok) throw new GenerationError(code);
+}
+
+const object = (value) => Boolean(value && Object.getPrototypeOf(value) === Object.prototype);
+const fields = (value, names) => object(value) && Object.keys(value).length === names.length && names.every((k) => Object.hasOwn(value, k));
+const uint = (value) => Number.isSafeInteger(value) && value >= 0;
+const exactTime = (at) => typeof at === 'string' && Number.isFinite(Date.parse(at)) && new Date(at).toISOString() === at;
+
+function reviewerKey(publicKeys, keyId, matrix) {
+  const key = checkRegistry(publicKeys, matrix).get(keyId);
+  requireThat(key?.status === 'active' && key.identity === 'reviewer', 'untrusted-reviewer');
+  return key.key;
+}
+
+function verifySignature(g, key) {
+  const signature = Buffer.from(g.signature.value, 'base64url');
+  requireThat(signature.length === 64 && signature.toString('base64url') === g.signature.value &&
+    verify(null, signingBytes(g), key, signature), 'bad-generation-signature');
+}
+
+function shape(generation) {
+  requireThat(validate('generation', generation).length === 0, 'invalid-generation');
+}
+
+function authoritySnapshot(readAuthority) {
+  const snapshot = readAuthority();
+  requireThat(object(snapshot) && uint(snapshot.epoch) && object(snapshot.records), 'authority-unavailable');
+  return snapshot;
+}
+
+function scopeContext(g, epoch, killSwitchEngaged) {
+  const digest = `sha256:${g.manifestDigest}`;
+  return {
+    item: { kind: 'generation', digest, state: 'approved', revoked: false, producedBy: 'collector', revocationEpoch: g.revocationEpoch, tags: [], executable: false },
+    receipt: { signer: 'reviewer', subjectDigest: digest },
+    killSwitch: { engaged: killSwitchEngaged !== false },
+    revocationEpoch: epoch,
+  };
+}
+
+function validatePackage(bundle, options, snapshot) {
+  const { publicKeys, repository, now, maxApprovalAgeMs, matrix = committedMatrix() } = options;
+  requireThat(uint(now) && Number.isSafeInteger(maxApprovalAgeMs) && maxApprovalAgeMs > 0, 'invalid-policy');
+  requireThat(fields(bundle, ['generation', 'manifest', 'evidence']), 'invalid-package');
+  const { generation: g, manifest, evidence } = bundle;
+  shape(g);
+  requireThat(g.repository === repository, 'wrong-repository');
+  requireThat(g.revocationEpoch === snapshot.epoch, 'stale-epoch');
+  requireThat(Date.parse(g.createdAt) <= now, 'future-generation');
+  verifySignature(g, reviewerKey(publicKeys, g.signature.keyId, matrix));
+
+  requireThat(fields(manifest, ['schema', 'entries']) && manifest.schema === MANIFEST &&
+    Array.isArray(manifest.entries) && manifest.entries.length === g.admissions.length &&
+    Array.isArray(evidence) && evidence.length === g.admissions.length, 'invalid-manifest');
+  requireThat(manifest.entries.every((entry, i) => fields(entry, ['admissionId', 'decisionDigest', 'expiresAt']) &&
+    entry.admissionId === g.admissions[i] && typeof entry.decisionDigest === 'string' && DIGEST.test(entry.decisionDigest) &&
+    exactTime(entry.expiresAt)), 'invalid-manifest');
+  requireThat(recordDigest(manifest) === g.manifestDigest, 'tampered-manifest');
+
+  const used = new Set();
+  for (const [i, entry] of manifest.entries.entries()) {
+    const decision = snapshot.records[entry.admissionId];
+    requireThat(decision?.state === 'approved' && decision.id === entry.admissionId && decision.repository === repository &&
+      verifyAdmission(decision, publicKeys, matrix).ok, 'unapproved-admission');
+    requireThat(decision.producer.principal !== g.signature.keyId, 'self-approval');
+    requireThat(recordDigest(decision) === entry.decisionDigest, 'stale-admission');
+    const decidedAt = Date.parse(decision.history.at(-1).at);
+    const expiresAt = Date.parse(entry.expiresAt);
+    requireThat(decidedAt <= Date.parse(g.createdAt) && Date.parse(g.createdAt) < expiresAt &&
+      now < expiresAt && now - decidedAt < maxApprovalAgeMs, 'approval-expired');
+    requireThat(PURPOSES.every((purpose) => g.rights[purpose] !== 'granted' || decision.rights[purpose] === 'granted'), 'rights-exceeded');
+    const record = evidence[i];
+    const { kind, digest } = decision.subject;
+    requireThat(record?.repository === repository && record.testedSha === decision.testedSha &&
+      validate(kind, record).length === 0 && recordDigest(record) === digest && !used.has(digest), 'evidence-mismatch');
+    used.add(digest);
+  }
+  return g;
+}
+
+/** Build the generation from current decisions, never from catalogue rights claims. */
+export function signGeneration({ repository, testedSha, predecessor = null, rights, entries, keyId, privateKey }, options) {
+  const { readAuthority, now, publicKeys, matrix = committedMatrix(), killSwitchEngaged } = options;
+  const snapshot = authoritySnapshot(readAuthority);
+  requireThat(uint(now) && Array.isArray(entries) && entries.length >= 1 && entries.length <= 10_000, 'invalid-generation');
+  if (predecessor) shape(predecessor);
+  const sorted = [...entries].sort((a, b) => a.admissionId === b.admissionId ? 0 : a.admissionId < b.admissionId ? -1 : 1);
+  const manifest = {
+    schema: MANIFEST,
+    entries: sorted.map(({ admissionId, expiresAt }) => {
+      requireThat(typeof admissionId === 'string' && Object.hasOwn(snapshot.records, admissionId), 'unapproved-admission');
+      return { admissionId, decisionDigest: recordDigest(snapshot.records[admissionId]), expiresAt };
+    }),
+  };
+  const generation = {
+    schema: GENERATION, repository, testedSha, run: null, number: predecessor ? predecessor.number + 1 : 1,
+    predecessor: predecessor && { number: predecessor.number, digest: recordDigest(predecessor), revocationEpoch: predecessor.revocationEpoch },
+    manifestDigest: recordDigest(manifest), admissions: manifest.entries.map((entry) => entry.admissionId), rights,
+    revocationEpoch: snapshot.epoch, createdAt: new Date(now).toISOString(), signature: null,
+  };
+  requireThat(authorize({ identity: 'reviewer', action: 'sign', resource: 'generation',
+    context: scopeContext(generation, snapshot.epoch, killSwitchEngaged) }, matrix).allow, 'signing-denied');
+  const value = sign(null, signingBytes(generation), privateKey).toString('base64url');
+  generation.signature = { keyId, algorithm: 'Ed25519', value };
+  const package_ = { generation, manifest, evidence: sorted.map((entry) => entry.evidence) };
+  validatePackage(package_, { ...options, repository, publicKeys }, snapshot);
+  if (predecessor) requireThat(validate('generation', generation, { predecessor }).length === 0, 'stale-generation');
+  return package_;
+}
+
+function readStore(path) {
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+    return { schema: STORE, active: null, history: [] };
+  }
+  try {
+    const stat = fstatSync(fd);
+    requireThat(stat.isFile() && stat.size <= MAX_STORE_BYTES, 'invalid-store');
+    const bytes = Buffer.alloc(stat.size + 1);
+    let count = 0;
+    while (count < bytes.length) {
+      const read = readSync(fd, bytes, count, bytes.length - count, null);
+      if (read === 0) break;
+      count += read;
+    }
+    requireThat(count === stat.size, 'invalid-store');
+    const state = parseJson(decodeUtf8(bytes.subarray(0, count)));
+    requireThat(fields(state, ['schema', 'active', 'history']) && state.schema === STORE && Array.isArray(state.history) &&
+      state.history.length <= KEEP && (state.active === null || (typeof state.active === 'string' && DIGEST.test(state.active))), 'invalid-store');
+    for (let i = 0; i < state.history.length; i++) {
+      const bundle = state.history[i];
+      requireThat(fields(bundle, ['generation', 'manifest', 'evidence']), 'invalid-store');
+      shape(bundle.generation);
+      if (i > 0) requireThat(validate('generation', bundle.generation, { predecessor: state.history[i - 1].generation }).length === 0, 'invalid-store');
+    }
+    requireThat(state.active === null || state.history.some((b) => recordDigest(b.generation) === state.active), 'invalid-store');
+    return state;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Local collector store. The directory and trust callbacks belong to the collector, not the input package. */
+export class GenerationStore {
+  #root;
+  #file;
+  #options;
+  #observedEpoch = 0;
+  #observedTime = 0;
+
+  constructor(root, options) {
+    this.#root = realpathSync(root);
+    this.#file = join(this.#root, 'generations.json');
+    this.#options = options;
+  }
+
+  #update(change) {
+    const lock = join(this.#root, 'generation.lock');
+    try {
+      mkdirSync(lock, { mode: 0o700 });
+    } catch (e) {
+      if (e.code === 'EEXIST') throw new GenerationError('store-busy');
+      throw e;
+    }
+    let staging;
+    try {
+      const result = change(readStore(this.#file));
+      if (!result.next) return result.value;
+      const bytes = Buffer.from(canonicalJson(result.next));
+      requireThat(bytes.length <= MAX_STORE_BYTES, 'store-full');
+      // Check the exact persisted representation before activation.
+      parseJson(decodeUtf8(bytes));
+      staging = mkdtempSync(join(this.#root, '.generation-'));
+      const path = join(staging, 'state.json');
+      const fd = openSync(path, 'wx', 0o600);
+      try {
+        writeFileSync(fd, bytes);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      result.recheck?.();
+      renameSync(path, this.#file);
+      const dir = openSync(this.#root, 'r');
+      try {
+        fsyncSync(dir);
+      } finally {
+        closeSync(dir);
+      }
+      return result.value;
+    } finally {
+      if (staging) rmSync(staging, { recursive: true, force: true });
+      rmSync(lock, { recursive: true });
+    }
+  }
+
+  #verify(bundle, state, action, identity) {
+    const control = this.#options.controls();
+    // Time, current decisions and key status come from collector-owned sources.
+    const snapshot = authoritySnapshot(this.#options.readAuthority);
+    const floor = Math.max(this.#observedEpoch, state.history.at(-1)?.generation.revocationEpoch ?? 0);
+    requireThat(snapshot.epoch >= floor, 'stale-epoch');
+    this.#observedEpoch = snapshot.epoch;
+    const now = this.#options.clock();
+    requireThat(uint(now) && now >= this.#observedTime, 'clock-regressed');
+    this.#observedTime = now;
+    const options = { ...this.#options, now, publicKeys: control.publicKeys };
+    const g = validatePackage(bundle, options, snapshot);
+    requireThat(authorize({ identity, action, resource: 'local-install',
+      context: scopeContext(g, snapshot.epoch, control.killSwitchEngaged) }, options.matrix).allow, 'access-denied');
+    return g;
+  }
+
+  install(bundle) {
+    return this.#update((state) => {
+      const g = this.#verify(bundle, state, 'install', 'collector');
+      const digest = recordDigest(g);
+      const head = state.history.at(-1)?.generation;
+      if (head) {
+        const keys = checkRegistry(this.#options.controls().publicKeys, this.#options.matrix);
+        const key = keys.get(head.signature.keyId);
+        requireThat(key?.identity === 'reviewer', 'untrusted-reviewer');
+        verifySignature(head, key.key);
+      }
+      if (head && digest === recordDigest(head) && state.active === digest) return { value: { digest, duplicate: true } };
+      if (head) {
+        requireThat(g.number === head.number + 1 && validate('generation', g, { predecessor: head }).length === 0, 'stale-generation');
+      } else requireThat(g.number === 1, 'stale-generation');
+      return {
+        next: { ...state, active: digest, history: [...state.history, bundle].slice(-KEEP) },
+        value: { digest, duplicate: false },
+        recheck: () => this.#verify(bundle, state, 'install', 'collector'),
+      };
+    });
+  }
+
+  /** Earlier retained ancestors must still pass current approvals, expiry and epoch. The head never moves back. */
+  rollback(digest) {
+    return this.#update((state) => {
+      if (digest !== null) {
+        const index = state.history.findIndex((b) => recordDigest(b.generation) === digest);
+        const active = state.active === null ? state.history.length - 1 : state.history.findIndex((b) => recordDigest(b.generation) === state.active);
+        requireThat(index >= 0 && index < active, 'not-an-ancestor');
+        this.#verify(state.history[index], state, 'install', 'collector');
+      }
+      return {
+        next: { ...state, active: digest }, value: digest,
+        recheck: digest === null ? undefined : () => {
+          const bundle = state.history.find((b) => recordDigest(b.generation) === digest);
+          this.#verify(bundle, state, 'install', 'collector');
+        },
+      };
+    });
+  }
+
+  /** Purpose is explicit on every read; a past result is never a current authorization. */
+  read(purpose, testedSha) {
+    requireThat(PURPOSES.includes(purpose) && purpose !== 'training', 'purpose-denied');
+    const state = readStore(this.#file);
+    if (state.active === null) return null;
+    const bundle = state.history.find((b) => recordDigest(b.generation) === state.active);
+    const g = this.#verify(bundle, state, 'read', 'local-agent');
+    requireThat(g.testedSha === testedSha, 'wrong-revision');
+    requireThat(g.rights[purpose] === 'granted', 'purpose-denied');
+    return { generation: g, evidence: bundle.evidence };
+  }
+}

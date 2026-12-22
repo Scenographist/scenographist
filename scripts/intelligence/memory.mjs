@@ -243,9 +243,10 @@ export function consolidate(entries) {
 export function buildGeneration({ parent, round, baseSha, entries }) {
   const out = [];
   check(parent === null || HEX64.test(parent ?? ''), out, 'parent', 'parent must be null or a generation digest');
-  check(Number.isInteger(round) && round >= 0, out, 'round', 'round must be a non-negative integer');
+  check(Number.isSafeInteger(round) && round >= 0, out, 'round', 'round must be a non-negative integer');
   check(SHA.test(baseSha ?? ''), out, 'sha', 'baseSha is not a 40-hex commit');
   const ids = entries.map((e) => e.id);
+  check(ids.length <= LIMITS.entries && ids.every((id) => HEX64.test(id ?? '')), out, 'entries', 'expected bounded content-addressed entries');
   check(new Set(ids).size === ids.length, out, 'duplicate-entry', 'an entry appears twice');
   if (out.length) return { problems: out };
   const body = { schema: SCHEMAS.generation, parent, round, baseSha, entries: [...ids].sort() };
@@ -257,6 +258,13 @@ export function validateGeneration(g) {
   const out = [];
   if (!closed(g, ['schema', 'parent', 'round', 'baseSha', 'entries', 'digest'], 'generation', out)) return out;
   check(g.schema === SCHEMAS.generation, out, 'schema', `generation.schema must be ${SCHEMAS.generation}`);
+  if (out.length) return out;
+  check(g.parent === null || HEX64.test(g.parent ?? ''), out, 'parent', 'invalid generation parent');
+  check(Number.isSafeInteger(g.round) && g.round >= 0, out, 'round', 'invalid generation round');
+  check(SHA.test(g.baseSha ?? ''), out, 'sha', 'invalid generation base SHA');
+  check(Array.isArray(g.entries) && g.entries.length <= LIMITS.entries &&
+    g.entries.every((id, i) => HEX64.test(id ?? '') && (i === 0 || g.entries[i - 1] < id)),
+  out, 'entries', 'entry digests must be unique and sorted');
   if (out.length) return out;
   const { digest: d, ...body } = g;
   check(d === digest(body), out, 'tampered', 'generation does not match its digest');
@@ -300,7 +308,8 @@ const round6 = (x) => Math.round(x * 1e6) / 1e6;
  */
 export function evaluateLongitudinal({ candidate, entries, references, tasks, results, limits }) {
   const lim = { minFreshTasks: 5, maxNewFailures: 0, maxCapabilityDrop: 0.05, ...limits };
-  const { fresh, excluded } = freshTasks([candidate], entries, tasks);
+  const compared = [candidate, ...references.flatMap((ref) => ref.generation ? [ref.generation] : [])];
+  const { fresh, excluded } = freshTasks(compared, entries, tasks);
   const score = new Map(results.map((r) => [`${r.generation}:${r.task}`, r]));
   const missing = [];
   const scoreOf = (gen, task) => {
@@ -379,7 +388,11 @@ export function install(store, generation, decision) {
 /** The active generation's chain, newest first. */
 export function lineage(store, from = store.active) {
   const chain = [];
-  for (let d = from; d && store.generations[d]; d = store.generations[d].parent) chain.push(d);
+  const seen = new Set();
+  for (let d = from; d && store.generations[d] && !seen.has(d); d = store.generations[d].parent) {
+    seen.add(d);
+    chain.push(d);
+  }
   return chain;
 }
 
@@ -391,7 +404,7 @@ export function lineage(store, from = store.active) {
  */
 export function revoke(store, entryId, epoch, reason) {
   if (!HEX64.test(entryId ?? '')) return { store, problems: [problem('id', 'entry id is not a SHA-256')] };
-  if (!Number.isInteger(epoch) || epoch <= store.epoch) return { store, problems: [problem('stale-epoch', `epoch ${epoch} is not above ${store.epoch}`)] };
+  if (!Number.isSafeInteger(epoch) || epoch <= store.epoch) return { store, problems: [problem('stale-epoch', `epoch ${epoch} is not above ${store.epoch}`)] };
   if (!text(reason, LIMITS.summary)) return { store, problems: [problem('reason', 'a revocation needs a reason')] };
   const next = { ...store, epoch, revoked: { ...store.revoked, [entryId]: { epoch, reason } } };
   const target = lineage(next).find((d) => validIn(next, next.generations[d])) ?? null;

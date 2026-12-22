@@ -1,5 +1,6 @@
 /** Portable metre planning data; saved presets add stable route references. */
 import {z} from 'zod';
+import { journeyBeatSchema } from './journey-views';
 import {validPolygon} from './geometry';
 import type {Scene} from '../../scene';
 // IDs are opaque saved keys: never silently normalize a reference on reload.
@@ -20,6 +21,7 @@ export const experiencePlanSchema=z.object({
   zones:z.array(z.object({id,name:text,kind:z.enum(['experience','exhibitor','booth','dwell','interaction','sound']),outline:polygon,objectIds:z.array(sceneObjectId).max(500),notes:z.string().max(2000)}).strict()).max(100),
   routes:z.array(z.object({id,name:text,points:z.array(point).min(2).max(200),targetWidthM:z.number().finite().positive().max(100),assumedSpeedMps:z.number().finite().positive().max(20).nullable(),
     waypointIds:z.array(id).min(2).max(200).optional(),segmentIds:z.array(id).min(1).max(199).optional(),zoneIds:z.array(id).max(200).optional(),stopIds:z.array(id).max(200).optional(),
+    beats:z.array(journeyBeatSchema).max(200).optional(),
   }).strict()).max(50),
   pointsOfInterest:z.array(z.object({id,name:text,position:point,zoneId:id.nullable(),objectId:sceneObjectId.nullable(),kind:z.enum(['arrival','interaction','display','exit']),assumedDwellSeconds:duration}).strict()).max(200),
   equipment:z.array(z.object({id,objectId:sceneObjectId,zoneId:id.nullable(),kind:z.enum(['graphics','projection','led-screen','audio','av','installation']),ratedWatts:z.number().finite().nonnegative().max(1000000).nullable(),powerSource:z.enum(['manufacturer','owner-estimate','unknown']),notes:z.string().max(2000)}).strict()).max(500),
@@ -38,6 +40,14 @@ export function validateExperiencePlan(raw:unknown,scene:Pick<Scene,'objects'|'b
     if(route.stopIds && route.stopIds.length!==(route.zoneIds?.length??0))throw new Error('Every ordered zone visit needs a stable stop ID');
     for(const key of [...route.waypointIds??[],...route.segmentIds??[],...route.stopIds??[]]) {
       if(allIds.has(key))throw new Error(`Duplicate planning ID: ${key}`);allIds.add(key);
+    }
+    const stops = new Set(route.stopIds);
+    const beats = new Set<string>();
+    for (const beat of route.beats ?? []) {
+      if (!stops.has(beat.stopId) || beats.has(beat.stopId)) throw new Error(`Invalid or duplicate journey beat: ${beat.stopId}`);
+      if (beat.skipToStopId && (beat.skipToStopId === beat.stopId || !stops.has(beat.skipToStopId)))
+        throw new Error(`Branch target must be another visit on the same route: ${beat.skipToStopId}`);
+      beats.add(beat.stopId);
     }
     for(const zoneId of route.zoneIds??[])if(!zones.has(zoneId))throw new Error(`Missing route zone: ${zoneId}`);
   }

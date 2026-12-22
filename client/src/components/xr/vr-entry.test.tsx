@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { xrWorldFromSnapshot } from "@shared/xr/navigation";
 import { VrEntry } from "./vr-entry";
 import { landmarkScene, landmarkViewpoints } from "../../../../tests/fixtures/xr/landmarks";
-import { MockXr } from "../../../../tests/fixtures/xr/mock-xr";
+import { MockSession, MockXr } from "../../../../tests/fixtures/xr/mock-xr";
 
 afterEach(cleanup);
 const world = () => xrWorldFromSnapshot("take-a", landmarkScene(), landmarkViewpoints());
@@ -52,5 +52,30 @@ describe("#384 VR entry control (mocked XR, no headset)", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Standing" }));
     await act(async () => { fireEvent.click(enterButton()); });
     expect(screen.getByTestId("vr-message").textContent).toBe("In VR. The floor height is estimated, so distances are not measurements.");
+  });
+
+  it("returns to the originating frozen review when the runtime ends VR", async () => {
+    const xr = new MockXr();
+    render(<VrEntry world={world()} xr={xr} origin={{ stopId: "stop-a" }} />);
+    await settle();
+    await act(async () => { fireEvent.click(enterButton()); });
+    await act(async () => { await xr.last.end(); });
+    expect(screen.getByTestId("vr-message").textContent).toBe("Back in the desktop review of take take-a");
+    expect(document.activeElement).toBe(enterButton());
+    expect(xr.last.listenerCount).toBe(0);
+  });
+
+  it("releases a session granted after entry was cancelled", async () => {
+    const session = new MockSession(["local-floor"]);
+    let grant!: (session: MockSession) => void;
+    const pending = new Promise<MockSession>(resolve => { grant = resolve; });
+    render(<VrEntry world={world()} xr={{ isSessionSupported: async () => true, requestSession: () => pending }} />);
+    await settle();
+    fireEvent.click(enterButton());
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel VR entry" })); });
+    await act(async () => { grant(session); await pending; });
+    expect(session.ended).toBe(true);
+    expect(session.listenerCount).toBe(0);
+    expect(document.activeElement).toBe(enterButton());
   });
 });

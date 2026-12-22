@@ -54,6 +54,8 @@ export class VrController {
   /** Display frame intervals in ms, from the session's own timestamps. */
   readonly intervals: number[] = [];
   private session: SessionLike | null = null;
+  private entryEpoch = 0;
+  private frameHandle: number | null = null;
   private space: unknown = null;
   private lastTime: number | null = null;
   private lastPresence = "";
@@ -63,7 +65,7 @@ export class VrController {
   private spaceKind: Space | null = null;
   private spot: { position: Vec3; yaw: number } | null = null;
   private onEnd = () => this.ended();
-  private onVisibility = () => { if (this.session?.visibilityState === "hidden") this.lose(this.lastTime ?? 0); };
+  private onVisibility = () => { if (this.session && this.concealed(this.session)) this.lose(this.lastTime ?? 0); };
 
   constructor(
     readonly world: XrWorld,
@@ -80,28 +82,47 @@ export class VrController {
   async enter(posture: Posture, origin: Origin = {}): Promise<boolean> {
     if (this.state !== "desktop") return false;
     if (!this.opts.xr) return this.fail("This browser has no WebXR; keep reviewing on the desktop view");
+    const epoch = ++this.entryEpoch;
+    const returnTo = { ...origin };
     this.state = "requesting";
     let session: SessionLike;
     try {
       session = await this.opts.xr.requestSession("immersive-vr", { optionalFeatures: ["local-floor"] });
     } catch {
-      return this.fail("VR did not start (cancelled or not allowed); the desktop review is unchanged");
+      return epoch === this.entryEpoch && this.fail("VR did not start (cancelled or not allowed); the desktop review is unchanged");
     }
+    if (epoch !== this.entryEpoch) {
+      await session.end().catch(() => undefined);
+      return false;
+    }
+    let endedDuringEntry = false;
+    const ended = () => { endedDuringEntry = true; };
+    session.addEventListener("end", ended);
     let space: unknown = null, kind: Space | null = null;
     for (const k of referenceSpacePreference(posture)) {
-      try { space = await session.requestReferenceSpace(k); kind = k; break; } catch { /* try the next */ }
+      if (epoch !== this.entryEpoch || endedDuringEntry) break;
+      try {
+        space = await session.requestReferenceSpace(k);
+        if (space != null) { kind = k; break; }
+      } catch { /* try the next */ }
     }
-    if (!kind) { await session.end().catch(() => undefined); return this.fail("This headset offers no usable reference space; the desktop review is unchanged"); }
-    this.session = session; this.space = space; this.origin = { ...origin };
+    session.removeEventListener("end", ended);
+    if (epoch !== this.entryEpoch || endedDuringEntry || !kind) {
+      if (!endedDuringEntry) await session.end().catch(() => undefined);
+      if (epoch !== this.entryEpoch) return false;
+      return this.fail(endedDuringEntry ? "VR ended during entry; the desktop review is unchanged" :
+        "This headset offers no usable reference space; the desktop review is unchanged");
+    }
+    this.session = session; this.space = space; this.origin = returnTo;
     session.addEventListener("end", this.onEnd); session.addEventListener("visibilitychange", this.onVisibility); this.listeners += 2;
-    const vp = this.world.viewpoints.find((v) => v.id === origin.viewpointId);
-    const stop = this.world.stops.find((s) => s.id === origin.stopId) ?? this.world.stops[0];
+    const vp = this.world.viewpoints.find((v) => v.id === returnTo.viewpointId);
+    const stop = this.world.stops.find((s) => s.id === returnTo.stopId) ?? this.world.stops[0];
     const spot = vp ? spotForViewpoint(vp) : stop ? { position: stop.position, yaw: stop.yaw } : { position: vec(0, 0, 0), yaw: 0 };
     this.rig = rigAt(this.world, spot, posture, kind);
     this.posture = posture; this.spaceKind = kind; this.spot = spot;
-    this.state = "immersive"; this.lastTime = null; this.lastPresence = "";
+    this.state = "immersive"; this.lastTime = null; this.lastPresence = ""; this.intervals.length = 0;
     this.events.push({ type: "entered", posture, space: kind, floor: floorKind(posture, kind) });
-    session.requestAnimationFrame(this.loop);
+    this.requestFrame(session);
     return true;
   }
 
@@ -112,9 +133,24 @@ export class VrController {
     return false;
   }
 
-  private loop = (time: number, frame: FrameLike) => {
-    if (!this.session) return;
-    if (this.lastTime !== null) this.intervals.push(time - this.lastTime);
+  private concealed(session: SessionLike) {
+    return session.visibilityState === "hidden" || session.visibilityState === "visible-blurred";
+  }
+
+  private requestFrame(session: SessionLike) {
+    this.frameHandle = session.requestAnimationFrame((time, frame) => this.loop(session, time, frame));
+  }
+
+  private loop(session: SessionLike, time: number, frame: FrameLike) {
+    if (this.session !== session) return;
+    this.frameHandle = null;
+    if (this.concealed(session)) {
+      this.lose(this.lastTime ?? 0);
+      this.lastTime = null;
+      this.requestFrame(session);
+      return;
+    }
+    if (this.lastTime !== null && Number.isFinite(time) && time > this.lastTime) this.intervals.push(time - this.lastTime);
     this.lastTime = time;
     const pose = frame.getViewerPose(this.space);
     if (!pose || pose.emulatedPosition) this.lose(time);
@@ -124,8 +160,8 @@ export class VrController {
       this.head = vec(p.x, p.y, p.z); this.headYaw = headingOf(pose.transform.orientation);
       this.feedPresence();
     }
-    this.session.requestAnimationFrame(this.loop);
-  };
+    if (this.session === session) this.requestFrame(session);
+  }
 
   private lose(time: number) {
     if (this.state !== "immersive") return;
@@ -200,11 +236,21 @@ export class VrController {
   }
 
   /** The visible Exit control. */
-  async exit() { if (this.session) await this.session.end(); }
+  async exit() {
+    ++this.entryEpoch;
+    if (this.state === "requesting") this.state = "desktop";
+    const session = this.session;
+    if (!session) return;
+    try { await session.end(); }
+    catch { /* release the adapter even if the XR runtime no longer accepts session calls */ }
+    finally { if (this.session === session) this.ended(); }
+  }
 
   private ended() {
     const session = this.session;
     if (!session) return;
+    if (this.frameHandle !== null) session.cancelAnimationFrame?.(this.frameHandle);
+    this.frameHandle = null;
     session.removeEventListener("end", this.onEnd); session.removeEventListener("visibilitychange", this.onVisibility); this.listeners -= 2;
     this.session = null; this.space = null; this.rig = null; this.state = "desktop"; this.spot = null; this.spaceKind = null;
     this.events.push({ type: "exited", takeId: this.world.takeId, viewpointId: this.origin.viewpointId ?? null, stopId: this.origin.stopId ?? null });

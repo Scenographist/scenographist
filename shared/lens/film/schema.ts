@@ -72,6 +72,14 @@ export const shotSchema = z
     movement: z.string().max(200),
     notes: z.string().max(500),
     thumbnail: z.string().max(1024).nullable(),
+    continuity: z.object({
+      marks: z.array(z.object({ objectId: z.string().min(1).max(100), role: z.enum(["performer", "prop", "eyeline"]) }).strict()).max(32),
+      ledWallId: z.string().min(1).max(100).nullable(),
+      range: z.object({ firstFrame: z.number().int().nonnegative().max(1_000_000_000), frameCount: z.number().int().positive().max(1_000_000),
+        rate: z.object({ num: z.number().int().positive().max(100000), den: z.number().int().positive().max(100000) }).strict() }).strict().nullable(),
+      focusOverride_m: metres.nullable(),
+      framingNotes: z.string().max(500),
+    }).strict().optional(),
     dolly: z
       .object({
         start: pose,

@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { argumentsFor, runPreflight, render } from "./cli";
 import { exitCode, SECRET_NAMES } from "./preflight";
-import { apiReleaseDefine } from "./release-build";
+import { apiReleaseDefine, buildRelease, writeApiBuildRecord } from "./release-build";
 
 export function plan(operation: string, argv: string[], root = process.cwd()) {
   if (!["deploy", "migrate"].includes(operation)) throw new Error();
@@ -22,8 +22,10 @@ export function plan(operation: string, argv: string[], root = process.cwd()) {
     "--env",
     options.target,
   ];
+  const apiRelease = operation === "deploy" ? buildRelease("api", root) : undefined;
   return {
     options,
+    apiRelease,
     commands:
       operation === "deploy"
         ? [
@@ -36,7 +38,7 @@ export function plan(operation: string, argv: string[], root = process.cwd()) {
               args: [
                 resolve(root, "node_modules/wrangler/bin/wrangler.js"),
                 "deploy",
-                ...apiReleaseDefine(root),
+                ...apiReleaseDefine(root, apiRelease),
                 "--name",
                 options.intent.workerName,
                 ...tail,
@@ -98,7 +100,8 @@ export async function operate(operation: string, argv: string[]) {
     // Running this explicit, verified-target operator command is a deployment
     // or migration action. CI tests plans/failed preflights only; it never runs
     // a successful remote operation. No provisioning subcommands exist here; an explicitly declared initial deploy creates the selected Worker.
-    for (const command of p.commands) {
+    for (const [index, command] of p.commands.entries()) {
+      if (index === 1 && p.apiRelease) writeApiBuildRecord(p.options.root, p.apiRelease);
       const code = await new Promise<number>((resolveCode) => {
         const child = spawn(command.file, command.args, {
           cwd: p.options.root,

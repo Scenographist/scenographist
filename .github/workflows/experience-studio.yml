@@ -9,6 +9,8 @@ on:
       - 'tests/e2e/experience-journey*.spec.ts'
       - 'tests/fixtures/experience/**'
       # Shared browser harness the journey specs run through.
+      - 'package.json'
+      - 'package-lock.json'
       - 'playwright.config.ts'
       - 'scripts/e2e-server.mjs'
       - 'scripts/e2e-diagnostics.mjs'
@@ -25,6 +27,8 @@ on:
       - 'tests/e2e/experience-journey*.spec.ts'
       - 'tests/fixtures/experience/**'
       # Shared browser harness the journey specs run through.
+      - 'package.json'
+      - 'package-lock.json'
       - 'playwright.config.ts'
       - 'scripts/e2e-server.mjs'
       - 'scripts/e2e-diagnostics.mjs'

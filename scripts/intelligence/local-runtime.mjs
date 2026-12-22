@@ -23,16 +23,16 @@
 // This module never runs that command.
 // Exit: 0 ok / fits / installed; 1 does not fit, not installed or refused; 2 unusable input.
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { lstat, readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, open, readFile, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { SCHEMA as EVAL_SCHEMA, digest, validatePlan, validateSuite } from './sealed-eval.mjs';
+import { LIMITS as EVAL_LIMITS, SCHEMA as EVAL_SCHEMA, digest, validatePlan, validateRun, validateSuite } from './sealed-eval.mjs';
 
 export const SCHEMA = 'sceno.intelligence.local-runtime/v1';
 /** Bits per weight of whole block formats. Mixed variants (GGUF _K_M, _K_S) vary per file and are not estimated. */
-export const QUANT = { f32: 32, f16: 16, bf16: 16, q8_0: 8.5, q6_k: 6.5625, q5_k: 5.5, q4_k: 4.5, q4_0: 4.5 };
+export const QUANT = Object.freeze({ f32: 32, f16: 16, bf16: 16, q8_0: 8.5, q6_k: 6.5625, q5_k: 5.5, q4_k: 4.5, q4_0: 4.5 });
 export const FORMATS = ['gguf', 'safetensors', 'fixture'];
 export const LIMITS = { models: 256, gpus: 16, gpuLine: 256, path: 512 };
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -59,10 +59,11 @@ export const safePath = (p) => typeof p === 'string' && p.length > 0 && p.length
 export function endpointProblem(endpoint) {
   if (typeof endpoint !== 'string') return 'endpoint must be a string';
   if (endpoint.startsWith('inproc:')) return /^inproc:(?!\.{1,2}$)[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/.test(endpoint) ? null : 'inproc name must be plain (letters, digits, . _ -)';
-  if (endpoint.startsWith('unix:')) return /^unix:\/[A-Za-z0-9._\/-]{1,200}$/.test(endpoint) && !endpoint.includes('/../') ? null : 'unix socket path must be absolute and plain';
+  if (endpoint.startsWith('unix:')) return /^unix:\/[A-Za-z0-9._\/-]{1,200}$/.test(endpoint) && safePath(endpoint.slice('unix:/'.length)) ? null : 'unix socket path must be absolute and plain';
   let url;
   try { url = new URL(endpoint); } catch { return 'endpoint is not a URL, unix: path or inproc: name'; }
   if (url.protocol !== 'http:') return `protocol ${url.protocol} is not allowed; local runtimes use http on loopback`;
+  if (url.search || url.hash) return 'endpoint queries and fragments are not allowed';
   if (url.username || url.password) return 'credentials in the endpoint are not allowed';
   if (url.hostname !== '127.0.0.1' && url.hostname !== '[::1]') return `host ${url.hostname} is not a loopback IP literal`;
   if (!url.port) return 'a loopback endpoint needs an explicit port';
@@ -78,7 +79,7 @@ export function parseGpuCsv(text) {
   if (lines.length > LIMITS.gpus) return { gpus: [], problems: [`more than ${LIMITS.gpus} GPU lines`] };
   lines.forEach((line, i) => {
     const m = line.length <= LIMITS.gpuLine && /^([^,]{1,128}),\s*(\d{1,9})$/.exec(line);
-    if (!m) problems.push(`GPU line ${i + 1} is not "name, MiB"`);
+    if (!m || !posInt(Number(m[2]) * MiB)) problems.push(`GPU line ${i + 1} is not "name, MiB"`);
     else gpus.push({ index: gpus.length, name: m[1].trim(), memoryBytes: Number(m[2]) * MiB });
   });
   return { gpus, problems };
@@ -100,12 +101,14 @@ export function discoverHardware({ probe = os, gpuCsv = '' } = {}) {
  * declared runtime overhead.
  */
 export function memoryEstimate({ parameters, quantization, layers, kvHeads, headDim, context, kvBytesPerElement = 2, overheadBytes = 512 * MiB }) {
-  if (!(quantization in QUANT)) throw new RangeError(`unknown quantization ${quantization}`);
+  if (!Object.hasOwn(QUANT, quantization)) throw new RangeError(`unknown quantization ${quantization}`);
   for (const [k, v] of Object.entries({ parameters, layers, kvHeads, headDim, context, kvBytesPerElement })) if (!posInt(v)) throw new RangeError(`${k} must be a positive integer`);
   if (!Number.isSafeInteger(overheadBytes) || overheadBytes < 0) throw new RangeError('overheadBytes');
-  const weightsBytes = Math.ceil((parameters * QUANT[quantization]) / 8);
-  const kvCacheBytes = 2 * layers * context * kvHeads * headDim * kvBytesPerElement;
-  return { weightsBytes, kvCacheBytes, overheadBytes, totalBytes: weightsBytes + kvCacheBytes + overheadBytes };
+  const weights = (BigInt(parameters) * BigInt(QUANT[quantization] * 16) + 127n) / 128n;
+  const cache = 2n * BigInt(layers) * BigInt(context) * BigInt(kvHeads) * BigInt(headDim) * BigInt(kvBytesPerElement);
+  const total = weights + cache + BigInt(overheadBytes);
+  if (total > BigInt(Number.MAX_SAFE_INTEGER)) throw new RangeError('memory estimate exceeds safe integer precision');
+  return { weightsBytes: Number(weights), kvCacheBytes: Number(cache), overheadBytes, totalBytes: Number(total) };
 }
 
 /** Whether an estimate fits on a device, keeping `reserve` (a fraction) for the OS and other work. Uses total, not free, memory so the answer is reproducible. */
@@ -119,6 +122,7 @@ export function fitBudget(estimate, hardware, { device = 'cpu', reserve = 0.2 } 
     capacity = gpu.memoryBytes; name = gpu.name;
   }
   if (!(reserve >= 0 && reserve < 1)) throw new RangeError('reserve must be in [0, 1)');
+  if (!posInt(capacity) || !posInt(estimate?.totalBytes)) throw new RangeError('invalid estimated or device bytes');
   const availableBytes = Math.floor(capacity * (1 - reserve));
   const fits = estimate.totalBytes <= availableBytes;
   return { fits, device, availableBytes, requiredBytes: estimate.totalBytes, headroomBytes: availableBytes - estimate.totalBytes,
@@ -142,7 +146,7 @@ export function validateRegistry(r) {
     ids.add(m.id);
     if (!ID.test(m.family ?? '')) e.push(`${at}: family`);
     if (!posInt(m.parameters)) e.push(`${at}: parameters`);
-    if (!(m.quantization in QUANT)) e.push(`${at}: quantization ${m.quantization} is not a known block format`);
+    if (!Object.hasOwn(QUANT, m.quantization)) e.push(`${at}: quantization ${m.quantization} is not a known block format`);
     if (!FORMATS.includes(m.format)) e.push(`${at}: format`);
     if (!closed(m.weights, ['path', 'bytes', 'sha256']) || !safePath(m.weights.path) || !posInt(m.weights.bytes) || !HEX64.test(m.weights.sha256 ?? '')) e.push(`${at}: weights need a plain relative path, size and SHA-256`);
     if (!closed(m.license, ['spdx', 'reviewedBy']) || !SPDX.test(m.license.spdx ?? '') || !(m.license.reviewedBy === null || ID.test(m.license.reviewedBy))) e.push(`${at}: license`);
@@ -154,23 +158,49 @@ export function validateRegistry(r) {
   return e;
 }
 
-async function sha256File(path) {
-  const h = createHash('sha256');
-  for await (const chunk of createReadStream(path)) h.update(chunk);
-  return h.digest('hex');
-}
-
-/** Each model's local state: installed, not-installed, size-mismatch, digest-mismatch or unsafe. Never fetches. */
+/** Inspect local bytes in a caller-owned model directory without following registry links. */
 export async function checkInstalled(registry, rootDir) {
+  const problems = validateRegistry(registry);
+  if (problems.length) throw new RuntimeRefused(problems);
+  const root = await realpath(rootDir);
   const out = [];
   for (const m of registry.models) {
-    const abs = join(rootDir, ...m.weights.path.split('/'));
-    let st;
-    try { st = await lstat(abs); } catch { out.push({ id: m.id, state: 'not-installed' }); continue; }
-    if (!st.isFile()) { out.push({ id: m.id, state: 'unsafe', reason: 'weights path is not a regular file' }); continue; }
-    if (st.size !== m.weights.bytes) { out.push({ id: m.id, state: 'size-mismatch', bytes: st.size }); continue; }
-    const sha = await sha256File(abs);
-    out.push(sha === m.weights.sha256 ? { id: m.id, state: 'installed' } : { id: m.id, state: 'digest-mismatch' });
+    let path = root;
+    let result = null;
+    let handle;
+    try {
+      for (const part of m.weights.path.split('/')) {
+        path = join(path, part);
+        if ((await lstat(path)).isSymbolicLink()) {
+          result = { state: 'unsafe', reason: 'weights path is not a regular file' };
+          break;
+        }
+      }
+      if (!result && await realpath(path) !== path) result = { state: 'unsafe', reason: 'weights path is not a regular file' };
+      if (!result && !(await lstat(path)).isFile()) result = { state: 'unsafe', reason: 'weights path is not a regular file' };
+      if (!result) {
+        handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        const stat = await handle.stat();
+        if (!stat.isFile()) result = { state: 'unsafe', reason: 'weights path is not a regular file' };
+        else if (stat.size !== m.weights.bytes) result = { state: 'size-mismatch', bytes: stat.size };
+        else {
+          const hash = createHash('sha256');
+          let read = 0;
+          for await (const chunk of handle.createReadStream({ autoClose: false, end: stat.size - 1 })) {
+            read += chunk.length;
+            hash.update(chunk);
+          }
+          const latest = await handle.stat();
+          result = { state: read === stat.size && latest.size === stat.size && latest.mtimeMs === stat.mtimeMs &&
+            hash.digest('hex') === m.weights.sha256 ? 'installed' : 'digest-mismatch' };
+        }
+      }
+    } catch (error) {
+      result = error.code === 'ENOENT' ? { state: 'not-installed' } : { state: 'unsafe', reason: 'weights path is not a regular file' };
+    } finally {
+      await handle?.close();
+    }
+    out.push({ id: m.id, ...result });
   }
   return out;
 }
@@ -182,16 +212,18 @@ export async function checkInstalled(registry, rootDir) {
  * prompt, else a hex string derived from (prompt, seed). Tokens are
  * whitespace-separated words. `latencyMs` advances an injected clock.
  */
-export function fixtureAdapter({ answers = {}, latencyMs = () => 5, clock } = {}) {
+export function fixtureAdapter({ answers = {}, respond = null, latencyMs = () => 5, clock } = {}) {
   let loaded = null;
   return {
     info: () => ({ name: 'fixture-runtime', version: '1', endpoint: 'inproc:fixture' }),
     async load(model) { if (model.format !== 'fixture') throw new Error('The fixture runtime only loads fixture models'); loaded = model.id; },
-    async generate({ prompt, seed, maxTokens, temperature }) {
+    async generate({ prompt, seed, maxTokens, temperature, assistance = null }) {
       if (!loaded) throw new Error('No model loaded');
       if (temperature !== 0) throw new Error('The fixture runtime is greedy only (temperature 0)');
       clock?.advance(latencyMs(prompt));
-      const text = answers[prompt] ?? createHash('sha256').update(`${seed}:${prompt}`).digest('hex').slice(0, 16);
+      const text = respond ? await respond({ prompt, seed, assistance })
+        : Object.hasOwn(answers, prompt) ? answers[prompt] : createHash('sha256').update(`${seed}:${prompt}`).digest('hex').slice(0, 16);
+      if (typeof text !== 'string') throw new RuntimeRefused(['fixture output must be text']);
       const words = text.split(/\s+/).filter(Boolean);
       // Stop at maxTokens like a real runtime would.
       return words.length > maxTokens ? { text: words.slice(0, maxTokens).join(' '), outputTokens: maxTokens } : { text, outputTokens: words.length };
@@ -204,34 +236,58 @@ export class RuntimeRefused extends Error {
   constructor(problems) { super(`Refused: ${problems.join('; ')}`); this.problems = problems; }
 }
 
-/**
- * Produce a SCENO-INT-29 baseline `run` for a plan with a local adapter.
- * Refuses non-local endpoints, a plan whose model digest or runtime is not the
- * loaded one, and non-fixture models (no approved generation exists yet).
- */
-export async function runPlan({ adapter, registry, plan, suite, producedBy, clock = { now: () => performance.now() } }) {
+/** Run one arm using a trusted local fixture adapter. Assistance is controller-owned. */
+export async function runPlan({
+  adapter, registry, plan, suite, producedBy, clock = { now: () => performance.now() },
+  arm = 'baseline', corpusDigest = null, contextForTask = null,
+}) {
   const problems = [...validateRegistry(registry), ...validatePlan(plan), ...validateSuite(suite)];
+  if (problems.length) throw new RuntimeRefused(problems);
   const info = adapter.info();
   const ep = endpointProblem(info.endpoint);
   if (ep) problems.push(`runtime endpoint: ${ep}`);
-  const model = registry.models.find((m) => m.weights.sha256 === plan.model?.digest && m.id === plan.model?.id);
+  const model = registry.models.find((m) => m.weights.sha256 === plan.model.digest && m.id === plan.model.id);
   if (!model) problems.push('plan model id and digest are not a registry entry');
-  else if (model.format !== 'fixture') problems.push(`model ${model.id} has no approved generation (SCENO-INT-24); only fixture models can run`);
-  if (plan.runtime && (plan.runtime.name !== info.name || plan.runtime.version !== info.version)) problems.push(`plan runtime ${plan.runtime.name} ${plan.runtime.version} is not the adapter ${info.name} ${info.version}`);
-  if (plan.suiteDigest !== digest(suite)) problems.push('plan was made for a different suite');
-  if (!plan.arms?.includes('baseline')) problems.push('the local runner produces the baseline arm; the plan has none');
+  else if (model.format !== 'fixture' || plan.model.generation !== null)
+    problems.push(`model ${model.id} has no approved generation (SCENO-INT-24); only fixture models can run`);
+  if (plan.runtime.name !== info.name || plan.runtime.version !== info.version) problems.push(`plan runtime ${plan.runtime.name} ${plan.runtime.version} is not the adapter ${info.name} ${info.version}`);
+  if (plan.suiteDigest !== digest(suite) || plan.startSha !== suite.startSha) problems.push('plan was made for a different suite or commit');
+  if (plan.budgets.maxWallMs > 600_000) problems.push('wall budget exceeds the fixture runner limit');
+  if (!plan.arms.includes(arm) || ((arm === 'baseline') !== (contextForTask === null)) ||
+    (arm === 'retrieval' ? !HEX64.test(corpusDigest ?? '') : corpusDigest !== null)) problems.push('invalid arm or assistance');
+  if (typeof producedBy !== 'string' || !ID.test(producedBy)) problems.push('invalid runner identity');
   if (problems.length) throw new RuntimeRefused(problems);
   await adapter.load(model);
   try {
     const results = [];
     for (const task of suite.tasks) {
       const start = clock.now();
-      const out = await adapter.generate({ prompt: task.prompt, seed: plan.seed, maxTokens: plan.budgets.maxOutputTokens, temperature: 0 });
-      // Wall time is the runner's measurement, not the adapter's report.
-      results.push({ taskId: task.id, output: out.text, usage: { outputTokens: out.outputTokens, wallMs: Math.round(clock.now() - start), toolCalls: 0 } });
+      const context = contextForTask?.(task);
+      const controller = new AbortController();
+      let timer;
+      const deadline = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new RuntimeRefused(['fixture adapter exceeded its wall deadline']));
+          controller.abort();
+        }, plan.budgets.maxWallMs);
+      });
+      const produce = async () => adapter.generate({ prompt: task.prompt, seed: plan.seed, maxTokens: plan.budgets.maxOutputTokens,
+        temperature: 0, assistance: context?.public ?? null, signal: controller.signal });
+      const out = await Promise.race([produce(), deadline]).finally(() => {
+        clearTimeout(timer);
+        controller.abort();
+      });
+      const wallMs = Math.round(clock.now() - start);
+      if (typeof out?.text !== 'string' || out.text.length > EVAL_LIMITS.output || !Number.isSafeInteger(out.outputTokens) ||
+        out.outputTokens < 0 || !Number.isSafeInteger(wallMs) || wallMs < 0) throw new RuntimeRefused(['invalid adapter output or clock']);
+      const toolCalls = context?.toolCalls?.() ?? 0;
+      results.push({ taskId: task.id, output: out.text, usage: { outputTokens: out.outputTokens, wallMs, toolCalls } });
     }
     const { startSha, model: m, runtime, seed, budgets } = plan;
-    return { schema: EVAL_SCHEMA, kind: 'run', planDigest: digest(plan), arm: 'baseline', producedBy, startSha, model: m, runtime, seed, budgets, corpusDigest: null, results };
+    const run = { schema: EVAL_SCHEMA, kind: 'run', planDigest: digest(plan), arm, producedBy, startSha, model: m, runtime, seed, budgets, corpusDigest, results };
+    const invalid = validateRun(run, plan);
+    if (invalid.length) throw new RuntimeRefused(invalid);
+    return run;
   } finally {
     await adapter.unload();
   }

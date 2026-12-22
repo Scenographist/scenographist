@@ -3,9 +3,10 @@
  * inside an active XR frame. Hit poses help with manual placement; they never
  * count as surveyed references.
  */
-import type { XrSystemLike } from "./vr-session";
+import type { SessionLike, XrSystemLike } from "./vr-session";
+import { finitePoint } from "./calibration";
 
-export type ArEntry = { mode: "ar"; session: unknown } | { mode: "plan"; reason: string };
+export type ArEntry = { mode: "ar"; session: SessionLike } | { mode: "plan"; reason: string };
 
 /** Try immersive AR with hit-test; anything else opens the ordinary 2D plan. */
 export async function enterAr(xr: XrSystemLike | null | undefined): Promise<ArEntry> {
@@ -37,7 +38,7 @@ export class HitReader {
     if (!this.frame) return { kind: "manual", reason: "No active XR frame: hit results are not available outside a frame" };
     for (const hit of this.frame.getHitTestResults(this.source)) {
       const p = hit.getPose(this.space);
-      if (p) return { kind: "hit", position: { ...p.transform.position } };
+      if (p && finitePoint(p.transform.position)) return { kind: "hit", position: { ...p.transform.position } };
     }
     return { kind: "manual", reason: "No floor found here: place the origin manually" };
   }

@@ -17,8 +17,6 @@ import {
 export interface TokenConnection extends ApiToken {
   lastExchangeAt?: string | null;
   conflictScenes?: number;
-  /** OAuth tokens (#142) will expire; app tokens have no expiry yet. */
-  expiresAt?: string | null;
 }
 
 export type ConnectionState =
@@ -145,6 +143,7 @@ export function ConnectDirectory() {
                         <p className="text-xs text-muted-foreground">
                           {CLIENT_LABELS[t.clientKind]} · {t.access === "read" ? "Out of Scenographist (read only)" : "Two-way"} ·{" "}
                           {scopeText(t, projects.data ?? [])} ·{" "}
+                          {t.expiresAt && <>expires <time dateTime={t.expiresAt}>{new Date(t.expiresAt).toLocaleDateString()}</time> · </>}
                           {t.lastExchangeAt
                             ? `last exchange ${new Date(t.lastExchangeAt).toLocaleString()}`
                             : "no exchange yet"}

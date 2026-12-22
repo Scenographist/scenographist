@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { Scene } from '@shared/scene';
+import type { Scene, SceneOp } from '@shared/scene';
 import type { ExperiencePlan } from '@shared/lens/experience/schema';
 import { experienceOf, experienceOp, newExperience, reorderExperienceStops, routeVenueViolations, savedExperienceSchema, validateSavedExperience } from '@shared/lens/experience/saved';
 import { Button } from '@/components/ui/button';
@@ -9,6 +9,7 @@ import { viewportBridge } from '@/components/studio/viewport-bridge';
 import { serverReason } from '@/hooks/use-scene';
 import { segmentZones } from '@shared/lens/experience/planar';
 import type { JourneySelection } from './journey-selection';
+import { SavedAlternatives } from './saved-alternatives';
 type Point = {
     x: number;
     z: number;
@@ -20,10 +21,12 @@ type Draft = {
     routeId?: string;
     targetSnapshot?: string;
 };
+type Move = Extract<SceneOp, { type: 'move' }>;
+type PlanningSnapshot = { plan: ExperiencePlan | null; moves: Move[] };
 type History = {
     revision: number;
-    past: (ExperiencePlan | null)[];
-    future: (ExperiencePlan | null)[];
+    past: PlanningSnapshot[];
+    future: PlanningSnapshot[];
 };
 const copy = <T,>(value: T): T => structuredClone(value);
 /** Pending/outcome of planning writes per scene. It outlives the Blockout
@@ -55,7 +58,7 @@ export function useExperienceTools(scene: Scene, disabled: boolean, selection?: 
     // No error reset here: this also runs on remount, and an outcome that arrived
     // while Blockout was closed must still be shown. Write state is per scene.
     useEffect(() => { setDraft(null); setHistory({ revision: scene.revision, past: [], future: [] }); }, [scene.id]);
-    async function save(next: ExperiencePlan | null, direction?: 'undo' | 'redo') {
+    async function save(next: ExperiencePlan | null, direction?: 'undo' | 'redo', moves: Move[] = [], reconcileAlternative = false) {
         if (blocked || writeOf(scene.id).busy)
             return;
         if (direction && history.revision !== scene.revision) {
@@ -63,17 +66,22 @@ export function useExperienceTools(scene: Scene, disabled: boolean, selection?: 
             return;
         }
         const id = scene.id;
+        const previous: PlanningSnapshot = { plan: copy(plan), moves: moves.map(move => ({
+            type: 'move', id: move.id, position: copy(scene.objects.find(object => object.id === move.id)!.position),
+        })) };
+        function remember(after: Scene) {
+            if (activeId.current !== id) return;
+            setHistory(h => direction === 'undo' ? { revision: after.revision, past: h.past.slice(0, -1), future: [...h.future, previous].slice(-20) } :
+                direction === 'redo' ? { revision: after.revision, past: [...h.past, previous].slice(-20), future: h.future.slice(0, -1) } :
+                    { revision: after.revision, past: [...(h.revision === scene.revision ? h.past : []), previous].slice(-20), future: [] });
+        }
         setWrite(id, { busy: true, status: '', error: '' });
         try {
             if (next)
                 validateSavedExperience(next, scene);
-            const response = await apiRequest('POST', `/api/scenes/${scene.id}/ops`, { baseRevision: scene.revision, ops: [experienceOp(next)] });
+            const response = await apiRequest('POST', `/api/scenes/${scene.id}/ops`, { baseRevision: scene.revision, ops: [...moves, experienceOp(next)] });
             const after: Scene = await response.json();
-            const old = copy(plan);
-            if (activeId.current === scene.id)
-                setHistory(h => direction === 'undo' ? { revision: after.revision, past: h.past.slice(0, -1), future: [...h.future, old].slice(-20) } :
-                    direction === 'redo' ? { revision: after.revision, past: [...h.past, old].slice(-20), future: h.future.slice(0, -1) } :
-                        { revision: after.revision, past: [...(h.revision === scene.revision ? h.past : []), old].slice(-20), future: [] });
+            remember(after);
             client.setQueryData<Scene>(['/api/scenes', scene.id], current => current && current.revision > after.revision ? current : after);
             setWrite(id, { status: 'Planning edit saved' });
             if (activeId.current === scene.id) {
@@ -84,17 +92,25 @@ export function useExperienceTools(scene: Scene, disabled: boolean, selection?: 
         catch (e) {
             const reason = e instanceof Error ? serverReason(e.message) : 'Planning edit failed. Try again.';
             await client.invalidateQueries({ queryKey: ['/api/scenes', scene.id] });
-            // A reply lost after the server committed must not report "not saved" over
-            // the stored result. Only the stored scene confirms it; history is not
-            // extended, so Undo stays with the revision this client acknowledged.
+            // Check both parts of a mixed edit before accepting a lost response.
             const stored = client.getQueryData<Scene>(['/api/scenes', id]);
             const attempted = next === null ? { success: true as const, data: null } : savedExperienceSchema.safeParse(next);
-            const confirmed = !!stored && attempted.success && stored.revision > scene.revision && JSON.stringify(experienceOf(stored)) === JSON.stringify(attempted.data);
+            const confirmed = !!stored && attempted.success && stored.revision > scene.revision &&
+                JSON.stringify(experienceOf(stored)) === JSON.stringify(attempted.data) &&
+                moves.every(move => {
+                    const p = stored.objects.find(object => object.id === move.id)?.position;
+                    return p?.x === move.position.x && p.y === move.position.y && p.z === move.position.z;
+                });
+            if (confirmed && stored.revision === scene.revision + 1 && reconcileAlternative) remember(stored);
             setWrite(id, confirmed ? { status: 'Planning edit saved', error: '' } : { error: reason, status: 'Planning edit not saved' });
         }
         finally {
             setWrite(id, { busy: false });
         }
+    }
+    function travel(direction: 'undo' | 'redo') {
+        const snapshot = (direction === 'undo' ? history.past : history.future).at(-1);
+        if (snapshot) void save(copy(snapshot.plan), direction, copy(snapshot.moves));
     }
     const addPoint = (p: Point) => {
         if (blocked || !draft)
@@ -204,8 +220,8 @@ export function useExperienceTools(scene: Scene, disabled: boolean, selection?: 
         <p className="text-muted-foreground">Metres · X/Z plan. Route width is a design target; clearances are geometry checks, not safety or accessibility approval.</p>
         <div className="flex flex-wrap gap-2" aria-label="Planning tools">
           {(['zone', 'route', 'venue'] as const).map(kind => <Button key={kind} size="sm" variant="outline" disabled={blocked} aria-pressed={draft?.kind === kind} onClick={() => start(kind)}>Draw {kind}</Button>)}
-          <Button size="sm" variant="ghost" disabled={blocked || !historyValid || !history.past.length} onClick={() => void save(copy(history.past.at(-1)!), 'undo')}>Undo planning edit</Button>
-          <Button size="sm" variant="ghost" disabled={blocked || !historyValid || !history.future.length} onClick={() => void save(copy(history.future.at(-1)!), 'redo')}>Redo planning edit</Button>
+          <Button size="sm" variant="ghost" disabled={blocked || !historyValid || !history.past.length} onClick={() => travel('undo')}>Undo planning edit</Button>
+          <Button size="sm" variant="ghost" disabled={blocked || !historyValid || !history.future.length} onClick={() => travel('redo')}>Redo planning edit</Button>
         </div>
         {draft && <div className="space-y-2 border p-2" aria-label="Planning draft">
           <p role="status">{draft.zoneId ? 'Redraw zone' : `Draw ${draft.kind}`} · {draft.points.length} points. Click the Plan viewport or add coordinates. Finish saves; Cancel discards the draft.</p>
@@ -223,6 +239,7 @@ export function useExperienceTools(scene: Scene, disabled: boolean, selection?: 
         <div aria-label="Saved routes" className="space-y-2">{plan.routes.map(route => <div key={route.id} className="border p-2">
           <p>{route.name} · {route.points.length} waypoints</p>
           <Button size="sm" variant="ghost" disabled={blocked} onClick={()=>start('route',undefined,route.id)}>Edit {route.name} path</Button>
+          <SavedAlternatives scene={scene} routeId={route.id} routeName={route.name} disabled={blocked || !!draft} onApply={({ plan, moves }) => void save(plan, undefined, moves, true)} />
           <ol aria-label={`${route.name} ordered zones`}>{route.zoneIds?.map((zoneId, index) => <li key={route.stopIds[index]} data-stop-id={route.stopIds[index]}>
             {index + 1}. {plan.zones.find(zone => zone.id === zoneId)?.name} <span className="text-muted-foreground">{zoneId}</span>
             <Button size="sm" variant="ghost" aria-label={`Move ${route.name} zone ${index + 1} earlier`} disabled={blocked || index === 0} onClick={() => {
@@ -241,7 +258,7 @@ export function useExperienceTools(scene: Scene, disabled: boolean, selection?: 
     </div>
   </details>;
     return { panel, plan, save, busy, blocked, error, status,
-        undo: !blocked && historyValid && history.past.length ? () => void save(copy(history.past.at(-1)!), 'undo') : undefined,
-        redo: !blocked && historyValid && history.future.length ? () => void save(copy(history.future.at(-1)!), 'redo') : undefined,
+        undo: !blocked && historyValid && history.past.length ? () => travel('undo') : undefined,
+        redo: !blocked && historyValid && history.future.length ? () => travel('redo') : undefined,
         active: !!plan, drawing: !!draft, cancelDrawing:()=>setDraft(null), onPlanPoint: draft ? addPoint : undefined };
 }

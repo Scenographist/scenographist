@@ -51,9 +51,11 @@ export const bearerAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
       }
     >();
   if (!row || row.token_revoked_at) return refuse("Invalid or revoked token", true);
+  const expired = row.token_expires_at !== null && row.token_expires_at <= new Date().toISOString();
+  if (!row.token_oauth_client_id && expired) return refuse("Token expired", true);
   if (row.token_oauth_client_id) {
     const reason =
-      row.token_expires_at && row.token_expires_at <= new Date().toISOString()
+      expired
         ? "expired"
         : row.token_oauth_resource !== mcpResource(origin)
           ? "wrong_resource"

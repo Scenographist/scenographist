@@ -38,6 +38,8 @@ export function estimateBound(offer: Offer, window: Window, transfer: Transfer):
   const missing = unresolvedOffer(offer).filter(m => !m.startsWith('quota') && m !== 'gpu.memoryBytes' && m !== 'region');
   const start = Date.parse(window.startAt), end = Date.parse(window.shutdownAt);
   if (!(end > start)) missing.push('window: shutdownAt must be after startAt');
+  if (![transfer.inBytes, transfer.outBytes].every(n => Number.isSafeInteger(n) && n >= 0))
+    missing.push('transfer: byte bounds must be non-negative safe integers');
   if (missing.length) return { state: 'unresolved', missing };
   const t = offer.tariff as { [K in keyof Offer['tariff']]: NonNullable<Offer['tariff'][K]> };
   const g = offer.billing.granularitySeconds!, min = offer.billing.minimumSeconds!;
@@ -49,7 +51,7 @@ export function estimateBound(offer: Offer, window: Window, transfer: Transfer):
     { item: 'ingress', micros: transferMicros(transfer.inBytes, t.ingressMicrosPerGb, t.transferGbBytes), basis: `${transfer.inBytes} B in` },
     { item: 'egress', micros: transferMicros(transfer.outBytes, t.egressMicrosPerGb, t.transferGbBytes), basis: `${transfer.outBytes} B out` },
   ];
-  return { state: 'resolved', currency: t.currency, lines, total: { currency: t.currency, micros: lines.reduce((n, l) => n + l.micros, 0) } };
+  return { state: 'resolved', currency: t.currency, lines, total: { currency: t.currency, micros: toNumber(lines.reduce((n, l) => n + big(l.micros), 0n)) } };
 }
 
 export interface JobReserve { jobId: string; transfer: Transfer }
@@ -62,33 +64,54 @@ export interface JobReserve { jobId: string; transfer: Transfer }
  */
 export class CostGuard {
   private committed = 0;
+  private baseMicros: number | null = null;
+  private readonly transferByJob = new Map<string, Transfer>();
   readonly admitted: string[] = [];
   readonly refused: { jobId: string; reason: string }[] = [];
-  constructor(private readonly cap: Money, private readonly offer: Offer, private readonly window: Window) {}
+  private readonly cap: Money;
+  private readonly offer: Offer;
+  private readonly window: Window;
+  constructor(cap: Money, offer: Offer, window: Window) {
+    this.cap = { ...cap };
+    this.offer = structuredClone(offer);
+    this.window = { ...window };
+  }
 
   /** Commits the node's base bound. False (and nothing committed) if it alone exceeds the cap. */
   start(): { ok: true; committed: Money } | { ok: false; reason: string } {
+    if (this.baseMicros !== null) return { ok: true, committed: { currency: this.cap.currency, micros: this.baseMicros } };
+    if (!Number.isSafeInteger(this.cap.micros) || this.cap.micros < 0) return { ok: false, reason: 'invalid cap' };
     const base = estimateBound(this.offer, this.window, { inBytes: 0, outBytes: 0 });
     if (base.state === 'unresolved') return { ok: false, reason: `budget unresolved: ${base.missing.join(', ')}` };
     if (base.currency !== this.cap.currency) return { ok: false, reason: `cap is in ${this.cap.currency}, tariff in ${base.currency}` };
     if (base.total.micros > this.cap.micros) return { ok: false, reason: `bound ${base.total.micros} exceeds cap ${this.cap.micros} ${this.cap.currency} micros` };
-    this.committed = base.total.micros;
+    this.committed = this.baseMicros = base.total.micros;
     return { ok: true, committed: base.total };
   }
   remaining(): Money { return { currency: this.cap.currency, micros: this.cap.micros - this.committed }; }
   admit(job: JobReserve): boolean {
-    const reserve = estimateBound(this.offer, this.window, job.transfer);
-    const base = estimateBound(this.offer, this.window, { inBytes: 0, outBytes: 0 });
-    if (reserve.state === 'unresolved' || base.state === 'unresolved' || this.committed === 0) {
+    if (this.baseMicros === null) {
       this.refused.push({ jobId: job.jobId, reason: 'budget unresolved or node not started' });
       return false;
     }
-    const need = reserve.total.micros - base.total.micros;
+    const previous = this.transferByJob.get(job.jobId);
+    if (previous) {
+      if (previous.inBytes === job.transfer.inBytes && previous.outBytes === job.transfer.outBytes) return true;
+      this.refused.push({ jobId: job.jobId, reason: 'job reservation has different transfer bounds' });
+      return false;
+    }
+    const reserve = estimateBound(this.offer, this.window, job.transfer);
+    if (reserve.state === 'unresolved') {
+      this.refused.push({ jobId: job.jobId, reason: 'budget unresolved or transfer bounds invalid' });
+      return false;
+    }
+    const need = reserve.total.micros - this.baseMicros;
     if (need > this.cap.micros - this.committed) {
       this.refused.push({ jobId: job.jobId, reason: `needs ${need}, ${this.cap.micros - this.committed} ${this.cap.currency} micros remain` });
       return false;
     }
     this.committed += need;
+    this.transferByJob.set(job.jobId, { ...job.transfer });
     this.admitted.push(job.jobId);
     return true;
   }

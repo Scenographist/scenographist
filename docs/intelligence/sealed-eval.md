@@ -34,6 +34,34 @@ Digests are SHA-256 over canonical JSON: keys sorted at every level, no whitespa
   Answers under 12 normalised characters cannot be searched for reliably, so they are listed as `unchecked` rather than treated as clean.
 - **Comparison:** `compare` lists pass counts per arm with the difference from baseline. It refuses scores from different plans or oracles, or the same arm twice.
 
+## Executed fixture comparison
+
+`fixture-evaluation.mjs` connects the sealed scorer to the local fixture
+runtime. A separate evaluator calls `sealFixtureInputs` with the oracle to
+screen the public suite and retrieval corpus before execution. The runner
+receives the public-input seal and its expected digest from the trusted
+controller. The oracle stays with the evaluator. The runner verifies the full
+starting commit from local Git, the plan and model bytes, and the memory and
+context budgets. Each arm receives a fresh instance of the same pinned mock
+adapter. Baseline gets the prompt, retrieval can see one bounded public
+document, and the tools arm can ask only for a bounded integer sum. Tool calls
+and runner wall time are recorded.
+
+The scorer uses the independently held oracle commitment and the execution
+receipt. It withholds comparison when the public screen fails, a canary
+appears or a run carries unrelated results. Substring screening has limited
+coverage for short answers and paraphrases. The executed fixture requires
+complete coverage of its own literal screen. Its comparison excludes raw
+prompts, hidden answers and model outputs.
+
+Run `node --test scripts/intelligence/fixture-evaluation.test.mjs`. The
+synthetic comparison observes 1/3 passes at baseline, 2/3 with retrieval
+and 2/3 with tools. It records 8/12/14 mock output tokens and 0/0/1 tool calls.
+The injected timing fixture advances 15 ms per arm. A separate adapter
+repeats the same protocol under its own pinned runtime identity. These
+results describe hand-authored fixtures and modeled timing. Admission of
+real generations and performance measurements on real weights remain open.
+
 ## Commands
 
 ```bash
@@ -56,7 +84,7 @@ Exit codes: `0` clean; `1` refused or contaminated; `2` unusable input.
 
 ## Dependencies not yet bound
 
-- **SCENO-INT-23 (#603, PR #640):** `startSha` is checked for form only. Checking that the commit exists in the pinned repository graph waits for that contract.
+- **SCENO-INT-23 (#603):** the executed comparison verifies the pinned Git commit locally. The repository graph is a separate evidence source.
 - **SCENO-INT-24 (#604):** `model.generation` is `null` until an approved generation record exists. Once it does, a plan should require it and verify it against the admitted generation's signed manifest.
 - **#583:** field names will move to the shared closed schemas when they land.
 

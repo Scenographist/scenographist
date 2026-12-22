@@ -527,3 +527,14 @@ test('the command line reports the committed plan with exit 0 and canonical JSON
   assert.equal(run(['--bogus']).status, 2);
   assert.equal(run(['--plan', 'docs/intelligence/no-such-plan.json']).status, 2);
 });
+
+test('verified evidence, quarantine and gated weekly retention match the Worker contract', () => {
+  const source = readText('intelligence-worker/src/objects.ts');
+  assert.match(source, /export const RETENTION_CRON = '41 4 \* \* 0';/);
+  const wrongStore = structuredClone(plan);
+  wrongStore.buckets.find((b) => b.id === 'r2-objects').binding = 'INTEL_WRONG_OBJECTS';
+  assert.ok(codes(checkPlan(wrongStore, { production, matrix })).includes('storage-recovery-drift'));
+  const withoutRetention = structuredClone(plan);
+  withoutRetention.crons = withoutRetention.crons.filter((c) => c.expression !== '41 4 * * 0');
+  assert.ok(codes(checkPlan(withoutRetention, { production, matrix })).includes('storage-recovery-drift'));
+});

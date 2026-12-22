@@ -1,0 +1,9 @@
+# Compare saved exhibition routes
+
+Open Experience / Exhibition planning on a saved route and choose **Compare route alternatives**. The solid path is the saved route and the dashed path is the selected candidate. The comparison lists the doorway widths and objects that move. Apply writes movement and the revised route together. Use the planning history to undo or redo the edit in the current Studio session.
+
+The inputs are the saved metre-based route, convex room or booth outlines and explicit door openings on visible authored walls. A door must span the wall depth, sit on the wall baseline and connect two room boundaries. The comparison retains visit order and repeated stop IDs. Doors with no authored fit, locked objects, generated geometry, narrow clearances and unexplained wall gaps cannot be used to justify movement or a passage. Preview takes no write. Applying checks the same scene and revision, derives the operations again, and uses the existing revision guard. A lost response is checked against both the stored route and the object positions before displaying success.
+
+On the synthetic three-room fixture, the shorter proposal passes the lower doorway in 25.21 m and moves one plinth. The upper route travels 33.21 m and moves nothing. Both return through the repeated visits and preserve the earlier saved take. Geometry uses authored metres and conservative obstacle footprints. This comparison is bounded to 16 rooms and 500 scene objects and does not assess capacity, evacuation or accessibility certification.
+
+On an Apple M3 Pro with Node 22.23.4 and macOS 26.5.2, 30 samples after eight warmups per size gave a p50/p95 of 1.363/1.667 ms for 8 objects, 2.011/2.272 ms for 32 objects, and 3.972/4.335 ms for 104 objects. The added objects were static off-route fixtures. These are local synchronous preview measurements. Designer usefulness and correction effort remain untested.

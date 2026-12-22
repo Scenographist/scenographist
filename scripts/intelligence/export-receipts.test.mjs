@@ -295,3 +295,27 @@ describe('command line', () => {
     assert.equal(quiet(() => main([root, '--out', join(root, 'd'), '--tested-sha', 'HEAD'], {})), 2);
   });
 });
+
+test('the standalone container check rejects a second JSON, a second BIN, and BIN after an extension chunk', () => {
+  const chunk = (type, bytes = Buffer.alloc(0)) => {
+    const result = Buffer.alloc(8 + bytes.length);
+    result.writeUInt32LE(bytes.length, 0);
+    result.writeUInt32LE(type, 4);
+    bytes.copy(result, 8);
+    return result;
+  };
+  const json = chunk(0x4e4f534a, Buffer.from('{}  '));
+  const bin = chunk(0x004e4942, Buffer.alloc(4));
+  const unknown = chunk(0x12345678);
+  const container = (...chunks) => {
+    const out = Buffer.concat([Buffer.alloc(12), ...chunks]);
+    out.write('glTF');
+    out.writeUInt32LE(2, 4);
+    out.writeUInt32LE(out.length, 8);
+    return out;
+  };
+  assert.equal(parseGlb(container(json, bin, unknown)).jsonChunk, true);
+  for (const chunks of [[json, json], [json, bin, bin], [json, unknown, bin]]) {
+    assert.equal(parseGlb(container(...chunks)).jsonChunk, false);
+  }
+});

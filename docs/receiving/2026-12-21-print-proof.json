@@ -1,0 +1,153 @@
+{
+  "release": {
+    "issue": 1,
+    "revision": 7,
+    "cut": {
+      "from": {
+        "x": -6,
+        "z": 0
+      },
+      "to": {
+        "x": 6,
+        "z": 0
+      }
+    },
+    "planDigest": "07ef3d8f00a91e5268720c5b93a3656da8641b0c84236718293482aced41666f",
+    "pdfDigest": "4871336729db9c001019647808086cab2f8589dd27b42171eef5292c6f303511",
+    "print_mm": [
+      2010,
+      1010
+    ],
+    "trim_mm": [
+      2000,
+      1000
+    ],
+    "browser": "159.0.8154.6",
+    "layout": [
+      {
+        "fits": true,
+        "width": 56.671875,
+        "height": 25
+      },
+      {
+        "fits": true,
+        "width": 56.671875,
+        "height": 25
+      },
+      {
+        "fits": true,
+        "width": 111.90625,
+        "height": 40
+      },
+      {
+        "fits": true,
+        "width": 94.453125,
+        "height": 27
+      }
+    ],
+    "fonts": [
+      {
+        "fonts": [
+          {
+            "familyName": "JetBrains Mono",
+            "postScriptName": "JetBrainsMono-Regular",
+            "isCustomFont": true,
+            "glyphCount": 5
+          }
+        ]
+      },
+      {
+        "fonts": [
+          {
+            "familyName": "JetBrains Mono",
+            "postScriptName": "JetBrainsMono-Regular",
+            "isCustomFont": true,
+            "glyphCount": 5
+          }
+        ]
+      },
+      {
+        "fonts": [
+          {
+            "familyName": "Noto Sans Arabic",
+            "postScriptName": "NotoSansArabic-Regular",
+            "isCustomFont": true,
+            "glyphCount": 12
+          }
+        ]
+      },
+      {
+        "fonts": [
+          {
+            "familyName": "Noto Sans JP Thin",
+            "postScriptName": "NotoSansJP-Thin_Regular",
+            "isCustomFont": true,
+            "glyphCount": 5
+          }
+        ]
+      }
+    ]
+  },
+  "independentReadback": {
+    "reader": "MuPDF 1.26.7",
+    "labels": {
+      "Ağ-04": {
+        "searchRegions": 2,
+        "bounds_pt": [
+          42.50390625,
+          117.32196044921875,
+          85.00640869140625,
+          133.93405151367188
+        ],
+        "visibleInk": true
+      },
+      "Aş-04": {
+        "searchRegions": 2,
+        "bounds_pt": [
+          42.50390625,
+          138.32196044921875,
+          85.00640869140625,
+          155.37332153320312
+        ],
+        "visibleInk": true
+      },
+      "مخطط المسرح": {
+        "searchRegions": 8,
+        "bounds_pt": [
+          42.50390625,
+          169.1524658203125,
+          118.99420166015625,
+          184.87838745117188
+        ],
+        "visibleInk": true
+      },
+      "舞台断面図": {
+        "searchRegions": 1,
+        "bounds_pt": [
+          42.50390625,
+          196.8006591796875,
+          113.34140014648438,
+          210.99649047851562
+        ],
+        "visibleInk": true
+      }
+    },
+    "boxes": {
+      "media_mm": [
+        2009.999964735243,
+        1010.0000217013888
+      ],
+      "trim_mm": [
+        1999.9999254306156,
+        999.9999823967615
+      ],
+      "bleed_mm": [
+        2009.999964735243,
+        1010.0000217013888
+      ]
+    },
+    "pdfSha256": "4871336729db9c001019647808086cab2f8589dd27b42171eef5292c6f303511",
+    "reprintPreservedBytes": true
+  },
+  "scope": "offline synthetic software proof"
+}
