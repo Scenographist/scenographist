@@ -110,8 +110,8 @@ test('evidence needs a source, a date, an integrity hash and one row per package
 
 test('an SPDX expression passes only when every licence in it is on the list', () => {
   const passing = license => lockFindings(quiet({ license }), register([])).length === 0;
-  for (const license of ['MIT OR Apache-2.0', 'MIT AND ISC', '(MIT OR (ISC AND 0BSD))']) assert.ok(passing(license), license);
-  for (const license of ['MIT OR GPL-3.0-only', '(MIT AND Zlib)', 'MIT WITH Exception', 'MIT OR ', '', 'MIT Apache-2.0']) assert.ok(!passing(license), license);
+  for (const license of ['MIT OR Apache-2.0', 'MIT AND ISC', '(MIT OR (ISC AND 0BSD))', '(MIT AND Zlib)', 'Unlicense', 'CC0-1.0', 'BlueOak-1.0.0']) assert.ok(passing(license), license);
+  for (const license of ['MIT OR GPL-3.0-only', 'MPL-2.0', 'CC-BY-4.0', 'LGPL-3.0-or-later', 'MIT WITH Exception', 'MIT OR ', '', 'MIT Apache-2.0']) assert.ok(!passing(license), license);
 });
 
 test('recorded evidence is compared with what the installed package states', () => {
@@ -137,4 +137,22 @@ test('recorded evidence is compared with what the installed package states', () 
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('a development exception covers one exact package only while it is a development dependency', () => {
+  const row = { path: 'node_modules/quiet', version: '1.0.0', license: 'MPL-2.0', integrity: 'sha512-synthetic',
+    ownerDecision: 'https://example.test/decision', decidedOn: '2026-12-22' };
+  const rows = { ...register([]), devExceptions: [row] };
+  validateRegister(rows);
+  const locked = { license: 'MPL-2.0', dev: true };
+  assert.deepEqual(lockReport(quiet(locked), rows), { lockfile: 0, evidence: 0, accepted: 1, unresolved: [] });
+  for (const change of [{ dev: undefined }, { version: '1.0.1' }, { integrity: 'sha512-other' }, { license: 'GPL-3.0-only' }]) {
+    assert.equal(lockFindings(quiet({ ...locked, ...change }), rows).length, 1, JSON.stringify(change));
+  }
+  const flagged = [entry('quiet', 'MPL-2.0', 'unverified', { reviewIssue: 'D29' })];
+  assert.equal(lockFindings(quiet(locked), { ...rows, entries: flagged }).length, 1, 'an exception does not clear a flagged package');
+  for (const bad of [{ ownerDecision: null }, { decidedOn: 'today' }, { integrity: null }]) {
+    assert.throws(() => validateRegister({ ...rows, devExceptions: [{ ...row, ...bad }] }), /Invalid development exception/, JSON.stringify(bad));
+  }
+  assert.throws(() => validateRegister({ ...rows, devExceptions: [row, row] }), /Invalid development exception/);
 });
