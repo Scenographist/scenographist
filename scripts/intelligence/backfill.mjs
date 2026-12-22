@@ -26,11 +26,11 @@
 // Every collected artifact has an idempotent ID (eventId in collector.mjs).
 
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, mkdirSync, openSync, writeSync, fsyncSync, closeSync, renameSync, rmSync, rmdirSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, mkdirSync, openSync, writeSync, fsyncSync, closeSync, renameSync, rmSync, rmdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BoundedInputError, decodeUtf8, parseJson } from './bounded-input.mjs';
-import { ARTIFACT_NAME, CollectorError, SCHEMA as COLLECTION_SCHEMA, collectRun, writeCollection, isTransient, makeTransport } from './collector.mjs';
+import { BoundedInputError, LIMITS as INPUT_LIMITS, decodeUtf8, parseJson, safePath } from './bounded-input.mjs';
+import { ARTIFACT_NAME, CollectorError, SCHEMA as COLLECTION_SCHEMA, OUTCOMES, collectRun, eventId, writeCollection, isTransient, makeTransport } from './collector.mjs';
 
 export const SCHEMA = 'sceno.intelligence.backfill-checkpoint/v1';
 export const CHECKPOINT_FILE = 'checkpoint.json';
@@ -248,9 +248,21 @@ async function withRetries(fn, retries, sleep) {
 
 // ---------------------------------------------------------------- backfill
 
-const readStored = (path) => parseJson(decodeUtf8(readFileSync(path)));
-const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
-const isRelPath = (p) => typeof p === 'string' && p.split('/').every((part) => part !== '' && part !== '.' && part !== '..');
+/**
+ * The bytes of one regular file inside a stored attempt, at most maxBytes, or
+ * null. Every directory on the way and the file itself are checked with lstat,
+ * so a symbolic link is never followed out of the store.
+ */
+function readStored(dir, segments, maxBytes) {
+  let path = dir;
+  for (const segment of segments.slice(0, -1)) {
+    path = join(path, segment);
+    if (!lstatSync(path).isDirectory()) return null;
+  }
+  path = join(path, segments.at(-1));
+  const stat = lstatSync(path);
+  return stat.isFile() && stat.size <= maxBytes ? readFileSync(path) : null;
+}
 
 /**
  * The stored attempt's run record, when it is this repository, run and
@@ -262,20 +274,25 @@ const isRelPath = (p) => typeof p === 'string' && p.split('/').every((part) => p
 function storedRunRecord(outDir, repository, runId, attempt) {
   try {
     const dir = join(outDir, runId, String(attempt));
-    const r = readStored(join(dir, '_run.json'));
-    const ok = r?.schema === COLLECTION_SCHEMA && r.repository === repository && r.run?.id === runId && r.run?.attempt === attempt && Array.isArray(r.artifacts);
-    if (!ok) return null;
+    if (!lstatSync(join(outDir, runId)).isDirectory() || !lstatSync(dir).isDirectory()) return null;
+    // A null from readStored throws, here and in the hash below, which is null too.
+    const load = (...segments) => parseJson(decodeUtf8(readStored(dir, segments, INPUT_LIMITS.streamBytes)));
+    const isThis = (r) => r?.schema === COLLECTION_SCHEMA && r.repository === repository && r.run?.id === runId && r.run?.attempt === attempt;
+    const r = load('_run.json');
+    if (!isThis(r) || !Array.isArray(r.artifacts)) return null;
     for (const a of r.artifacts) {
-      if (a?.outcome === 'refused') continue;
-      if (!ARTIFACT_NAME.test(a?.name ?? '')) return null;
-      const rec = readStored(join(dir, a.name, 'record.json'));
-      const same = rec?.schema === COLLECTION_SCHEMA && rec.repository === repository && rec.run?.id === runId && rec.run?.attempt === attempt;
-      if (!same || rec.id !== a.id || rec.artifact?.name !== a.name || rec.outcome !== a.outcome) return null;
-      // (A members value that is not a list throws below, which is null too.)
+      if (!OUTCOMES.includes(a?.outcome)) return null;
+      if (a.outcome === 'refused') continue;
+      if (!ARTIFACT_NAME.test(a.name ?? '')) return null;
+      // Records written before #596 have no ID, in either file.
+      if (a.id !== undefined && a.id !== eventId(repository, runId, attempt, a.name)) return null;
+      const rec = load(a.name, 'record.json');
+      if (!isThis(rec) || rec.id !== a.id || rec.artifact?.name !== a.name || rec.outcome !== a.outcome || !Array.isArray(rec.members)) return null;
       for (const m of rec.members) {
-        if (typeof m?.stored !== 'boolean') return null;
+        if (!safePath(m?.path) || typeof m.stored !== 'boolean') return null;
         if (!m.stored) continue;
-        if (!isRelPath(m.path) || sha256(readFileSync(join(dir, a.name, 'files', m.path))) !== m.storedSha256) return null;
+        const bytes = readStored(dir, [a.name, 'files', ...m.path.split('/')], INPUT_LIMITS.zipEntryBytes);
+        if (createHash('sha256').update(bytes).digest('hex') !== m.storedSha256) return null;
       }
     }
     return r;
