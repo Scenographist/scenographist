@@ -95,6 +95,7 @@ export function SavedBrief({ projectId, content, onResume, disabled, active }: {
     }
   }
   async function save(replace?: BriefDraft) {
+    const invokingControl = replace ? document.activeElement : null;
     setPending("save");
     setStatus("");
     setError("");
@@ -115,6 +116,9 @@ export function SavedBrief({ projectId, content, onResume, disabled, active }: {
       const result = await saveBriefDraft(projectId, request.version, request.content, request.mutationId);
       if (!mounted.current) return;
       if (result.kind === "saved") {
+        if (replace && (document.activeElement === invokingControl || document.activeElement === document.body)) {
+          details.current?.querySelector("summary")?.focus();
+        }
         setKnown(result.draft);
         setVersion(result.draft.version);
         applied.current = savedContentKey(result.draft);

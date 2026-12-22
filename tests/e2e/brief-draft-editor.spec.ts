@@ -146,6 +146,7 @@ for (const width of [1440, 390]) {
     } else {
       await panel.getByRole("button", { name: "Save my edits over saved draft", exact: true }).press("Enter");
       await expect(next("Draft saved.")).toBeVisible();
+      await expect(panel.getByText("Saved draft and experience details", { exact: true })).toBeFocused();
       expect(await read()).toMatchObject({ version: 3, discipline: content.discipline,
         fixedDimensions: content.fixedDimensions, fields: { ...fields, audience: "Local audience edit" } });
     }
