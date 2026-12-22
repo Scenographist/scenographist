@@ -111,6 +111,9 @@ test(`open help fits ${label} without covering Plan controls`, async ({ page }) 
   await page.getByLabel('Planning preset').selectOption('experiential');
   await page.getByRole('button', { name: 'Apply preset', exact: true }).press('Enter');
   await expect(help(page)).toHaveAttribute('open', '');
+  // Apply preset saves the plan. Draw zone stays disabled, and so fails the hit-test, until that write finishes.
+  await expect(page.getByRole('button', { name: 'Draw zone', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Draw route', exact: true })).toBeEnabled();
   await help(page).locator('details').evaluateAll(all => all.forEach(d => { (d as HTMLDetailsElement).open = true; }));
   // Inline, never an overlay: no horizontal overflow, Plan controls still hit-testable.
   expect(await help(page).evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
