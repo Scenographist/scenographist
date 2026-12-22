@@ -30,7 +30,7 @@ export async function applyCorpusWithdrawal(examples: Example[], input: unknown)
   const prior = await buildManifest(examples, seed, previouslyWithdrawn, heldOutFamilies);
   if (prior.digest !== request.priorManifestDigest) throw new Error("Prior corpus manifest digest does not match input snapshot");
 
-  const revoked = [...new Set([...previouslyWithdrawn, ...withdrawn])].sort();
+  const revoked = Array.from(new Set([...previouslyWithdrawn, ...withdrawn])).sort();
   const manifest = await buildManifest(examples, seed, revoked, heldOutFamilies);
   const priorIds = new Set(prior.entries.map((entry) => entry.id));
   const removedEntries = manifest.excluded.filter((entry) => priorIds.has(entry.id));
@@ -55,7 +55,7 @@ export async function applyCorpusWithdrawal(examples: Example[], input: unknown)
     if (checkpoint.trainingEntries.some((entry) => removedIds.has(entry))) affected.add(checkpoint.id);
     remaining.set(checkpoint.id, parents.size);
     if (!parents.size) ready.push(checkpoint.id);
-    for (const parent of parents) {
+    for (const parent of Array.from(parents)) {
       const descendants = children.get(parent) ?? [];
       descendants.push(checkpoint.id);
       children.set(parent, descendants);
@@ -81,7 +81,7 @@ export async function applyCorpusWithdrawal(examples: Example[], input: unknown)
     affectedCheckpoints: checkpoints.filter((checkpoint) => affected.has(checkpoint.id))
       .map((checkpoint) => ({
         id: checkpoint.id,
-        withdrawnTrainingEntries: [...new Set(checkpoint.trainingEntries.filter((entry) => removedIds.has(entry)))].sort(),
+        withdrawnTrainingEntries: Array.from(new Set(checkpoint.trainingEntries.filter((entry) => removedIds.has(entry)))).sort(),
         affectedParents: checkpoint.parents.filter((parent) => affected.has(parent)).sort(),
       })).sort((a, b) => a.id.localeCompare(b.id)),
   };

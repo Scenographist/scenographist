@@ -212,10 +212,16 @@ function withdrawnRecipes(examples: Example[], revoked: Set<string>) {
   }
   // A borrowed recipe identifies its source family, so withdrawal follows
   // that dependency even when the borrower has different source references.
-  for (const family of families) {
+  // Walk a growing list so a newly withdrawn borrower family is visited too.
+  const pendingFamilies = Array.from(families);
+  for (let i = 0; i < pendingFamilies.length; i++) {
+    const family = pendingFamilies[i]!;
     for (const borrower of byBorrowedFamily.get(family) ?? []) {
       if (!withdrawn.has(borrower.id)) withdrawn.set(borrower.id, `borrows from withdrawn family ${family}`);
-      families.add(borrower.familyId);
+      if (!families.has(borrower.familyId)) {
+        families.add(borrower.familyId);
+        pendingFamilies.push(borrower.familyId);
+      }
     }
   }
   return withdrawn;
