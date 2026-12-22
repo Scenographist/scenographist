@@ -42,6 +42,7 @@ const Studio = lazyRoute(() => import("@/pages/studio"));
 const GalleryPage = import.meta.env.DEV ? lazy(() => import("@/pages/gallery")) : null;
 // Development-only #156 field-mode prototype; not shipped until #158 is signed off.
 const FieldModePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/field-mode-prototype")) : null;
+const QueuePausePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/queue-pause-prototype")) : null;
 const ReviewPage = lazyRoute(() => import("@/pages/review"));
 // Operations console (#129): loaded only when /admin is opened.
 const AdminPage = lazy(() => import("@/pages/admin"));
@@ -271,6 +272,14 @@ function AppContent() {
     return (
       <Suspense fallback={null}>
         <FieldModePrototype />
+      </Suspense>
+    );
+  }
+
+  if (QueuePausePrototype && /^\/dev\/queue-pause\/?$/.test(location)) {
+    return (
+      <Suspense fallback={null}>
+        <QueuePausePrototype />
       </Suspense>
     );
   }

@@ -19,6 +19,16 @@ To activate the rule after the full and prose trials, the repository owner can u
 
 Keep Draw input, Experience Studio and Review walkthrough advisory. GitHub can leave a path-filtered required workflow pending. Keep merge queue disabled until every required workflow handles `merge_group`. For rollback, disable the new ruleset and confirm the active rule list again. CODEX-11 used only read-only settings calls. This ruleset has not been activated or exercised against an actual merge. [Required-check troubleshooting](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
 
+**Owner check on 2026-12-22.** In the signed-in settings pages, the owner's browser session found no rulesets and no classic branch protection. The check selector offered all three exact names with GitHub Actions as the source. A ruleset named `main-required-checks` was filled in but **not created**. It has these settings:
+
+- Active, with an empty bypass list, on the default branch;
+- a pull request required, with 0 approvals;
+- the three checks above, with "up to date" off;
+- force pushes blocked and deletions restricted;
+- no merge queue and no path-filtered checks.
+
+Creating it waits for the owner's yes, and the live protected-merge exercise comes after that.
+
 ## Specialist contribution · #465
 
 For each lane, take its newest 25 terminal `pull_request` attempts available at 01:19 UTC. Pair to terminal primary CI by head repository, branch, SHA and nearest dispatch within five minutes. Use the earliest failed step's completion time for a failed attempt. Compare specialist browser failures with the full browser execution step when both exist. Retain cancellations in the population and exclude post-cancellation diagnostics from failure lead time. Checkout durations include only completed successful checkout steps. P95 uses nearest rank.

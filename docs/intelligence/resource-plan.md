@@ -36,8 +36,8 @@ The public key registry is the only table of `sceno-intel-keys`
 (`ingestion_public_keys`, authority resource `public-key-registry`).
 
 **Account.** Unknown. Which Cloudflare account holds the stack is an owner
-decision. A separate account from production is preferred. The plan holds the
-placeholder `REPLACE_WITH_INTELLIGENCE_ACCOUNT_ID`.
+decision. A separate account from production is preferred; none existed on
+2026-12-22. The plan holds the placeholder `REPLACE_WITH_INTELLIGENCE_ACCOUNT_ID`.
 
 **Worker.** No `workers.dev` URL, no preview URLs, no routes. Its only way in is
 the Access application. Its entry file `intelligence-worker/src/index.ts` is
@@ -188,10 +188,14 @@ only declares them.
 
 ## Cost review
 
-**Nothing is priced.** The repository records no price for Workers requests,
-D1, R2, Queues, Cron Triggers or Access. `docs/pricing-catalog.md` covers
-Workers AI models only, which this stack does not use. So every budget line is
-`unknown`, with the reason. No price was invented.
+**Prices are recorded, but no line is estimated.** The owner read the provider's
+pages on 2026-12-22:
+[prices/cloudflare-2026-12-22.md](prices/cloudflare-2026-12-22.md). At the
+assumed volumes the baseline is about 5.03 USD a month before tax, on an
+otherwise unused Workers Paid account, with several costs not counted. Every
+budget line stays `unknown` because the account is not chosen and the ceiling
+is 0: an estimate above 0 would exceed it. The amounts go in with the owner's
+`set-budget` approval.
 
 | Resource | Status | Assumed volume (an assumption, not a measurement) |
 |---|---|---|
@@ -202,7 +206,7 @@ Workers AI models only, which this stack does not use. So every budget line is
 | `r2-quarantine` | unknown | 2 GB stored |
 | `queue-processing` | unknown | 5,000 messages a day |
 | `dlq-processing` | unknown | 10 messages a day |
-| `owner-alert` | unknown | at most 2 messages a day (documented as free to a verified address; no price record committed) |
+| `owner-alert` | unknown | at most 2 messages a day (free to a verified address) |
 | `access` | unknown | the owner and two service tokens |
 
 **Ceiling.** 0 USD a month, status `placeholder`. No spending is approved. The
@@ -215,7 +219,7 @@ owner's record (`owner-value-without-approval`).
 ceiling. Today the sum is 0 and the ceiling is 0. Every `unknown` line must be
 listed in `budget.unknownResources`. An `estimate` must cite a committed price
 record under `docs/intelligence/prices/`; otherwise `estimate-basis-missing`.
-No such record exists today, so no estimate can be accepted. Any other file,
+Any other file,
 including the synthetic test prices in `scripts/intelligence/fixtures/int-18/`,
 is refused. Only the tests point the checker at the fixture directory.
 
@@ -401,8 +405,9 @@ intents and secrets files there are ignored by Git.
 
 ## Limitations
 
-- Prices, the account, the hostname, plans, quotas and billing settings are
-  unknown. They are not in the repository and were not looked up.
+- The account, the hostname, and the chosen account's plan, quotas and billing
+  settings are unknown. Prices are a dated reading by the owner that the
+  checker does not verify.
 - The checker compares names and ids found in the repository. It cannot see
   resources that exist in an account but are not declared here.
 - Value detection is a heuristic. It finds long key-like strings in secret
