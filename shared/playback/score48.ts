@@ -26,6 +26,7 @@ export const score48Schema=raw48Schema.superRefine((s,ctx)=>{
   }catch(e){ctx.addIssue({code:'custom',message:e instanceof Error?e.message:'Invalid 48 kHz score'});}
 });
 export type Score48=z.infer<typeof score48Schema>;
+export const versionedScoreSchema = z.union([scoreSchema, score48Schema]);
 /** Explicit compatibility adapter. It never changes the caller's source or version. */
 export function score48ToLegacy(raw:unknown):Score{
   const score=score48Schema.parse(raw),{ticksPerSecond:_,...scaled}=scaleTimes(score,up);

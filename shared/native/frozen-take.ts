@@ -1,6 +1,5 @@
 import { SOURCE_FRAME } from '../export/take-publication';
-import { scoreSchema } from '../playback/score';
-import { emptyScore48, score48Schema } from '../playback/score48';
+import { emptyScore48, versionedScoreSchema } from '../playback/score48';
 import { TICKS_PER_SECOND } from '../playback/ticks';
 import type { SceneMaterial } from '../scene';
 import { composeNativeWorld, type NativeComposition } from './composition';
@@ -23,10 +22,8 @@ function ordered<T extends { id: string }>(rows: T[]) {
 }
 
 function parseFrozenScore(raw: unknown) {
-  const parsed = score48Schema.safeParse(raw);
+  const parsed = versionedScoreSchema.safeParse(raw);
   if (parsed.success) return parsed.data;
-  const legacy = scoreSchema.safeParse(raw);
-  if (legacy.success) return legacy.data;
   throw new Error('Invalid or unsupported frozen playback score');
 }
 

@@ -18,7 +18,7 @@ Owner: Session 09. Code: `shared/playback/`. Tests: `worker/test/playback-*.test
   - Until S05's immutable take manifest (#374) lands, `manifestFromSnapshot` is a local double over today's take snapshot (`source: "double"`). The port is what T1 needs from #374; it is not a second take protocol.
 - **Dangling targets** are reported by `resolveTargets` before playback. Replay refuses them.
 
-The native frozen-take API seals an optional versioned score from the snapshot. It verifies the score bytes on read and supplies a virtual empty 48 kHz score for old manifests. Studio's existing v1 authoring reader and the exact v1/v2 conversion helpers still apply in their respective workflows. [Native frozen-world endpoints](native-frozen-world.md)
+Scene operations accept both score versions under `playback-score`. The native frozen-take API verifies the sealed score on read and supplies a virtual empty 48 kHz score for old manifests. Studio's rehearsal editor reads v1. If another writer saves v2 during a rehearsal edit, Studio keeps the local draft for recovery. [Native frozen-world endpoints](native-frozen-world.md)
 
 ## Time
 - **Ticks:** project time is an integer number of ticks, 705,600,000 per second (`ticks.ts`). Every frame of 24, 25, 30, 48, 50, 60, 90 and 120 fps, and of the 1001-denominator rates, falls on a whole tick.
@@ -109,8 +109,8 @@ no stored scene, take, review anchor, default reader or UI is silently relabelle
 The current work order requires48,000 ticks/second. `score48.ts` therefore adds
 an explicit version2 with `ticksPerSecond:48000`, its own schema, empty score,
 integer clock, replay record/evaluator and compatibility adapters. Existing v1
-readers continue refusing version2, so publishing/enabling it requires the C1
-manifest/registry integration rather than accidental ingestion by old clients.
+readers still report version 2 as unsupported. The scene setting registry admits
+both validated versions for native take sealing.
 
 `legacyToScore48` refuses any unrepresentable tick (not divisible by14700).
 `score48ToLegacy` scales every duration, loop, time/manual/zone-entry trigger
@@ -138,7 +138,8 @@ rounded deltas. Pause and manual hold consume wall time without project time.
 Versioned `scenographist.replay/2` pins the actual canonical score digest,
 take identity/digest, asset-digest map, seed and copied ordered inputs. Replay
 refuses changed values. Records/manifest/options are snapshotted before async
-hashing. The manifest is still the existing **port/double**, not C1 admission.
+hashing. The evaluator consumes the `PlaybackManifest` port. Synthetic fixtures
+use the local snapshot double.
 Per replay:up to10,000 inputs/1million display frames/10,000 conservative loop
 passes and100,000 conservative event budget; excessive micro-loops refuse
 before expanding an unbounded event history.
@@ -155,6 +156,6 @@ occurrences and samples at30/90 displayHz with a recorded five-second pause.
 It separately measures an actual host monotonic-clock pause:5006.51ms,459
 observations, project tick48000 before/after. This is Node host-wall-time
 proof, not browser UI, physical listening or headset evidence. The committed
-fixture is synthetic and its frozen value is unchanged. A real native frozen
-manifest, digest-pinned score references and v2 authoring/review UI still need
-integration; this port does not assert those acceptance criteria complete.
+fixture is synthetic and its frozen value is unchanged. Native frozen-take
+score readback is available through the owner API. The v2 authoring and review
+interfaces require their own integration.
