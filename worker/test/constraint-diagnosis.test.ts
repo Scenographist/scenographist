@@ -240,6 +240,7 @@ describe("one undoable edit (#556)", () => {
     expect(prepareRepair(s, rules, freedoms, repair).ok).toBe(false);
     all.settings.blockout = { structureLocked: true, centreLine: 0, settingLine: 0, northAngle: 0 };
     expect(prepareRepair(all, rules, freedoms, repair).ok).toBe(false);
+    expect(of(diagnose(problemFromScene(all, rules, freedoms)), "invalid").issues.map((i) => i.code)).toEqual(["locked-object"]);
   });
   it("refuses a repair the scene's own checks reject", () => {
     const s = scene(), repair = repairOf(s);

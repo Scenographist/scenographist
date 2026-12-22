@@ -122,19 +122,10 @@ function measured(r: Rule, at: Lookup): { spans: Span[]; scale: 1 | 2 } {
   const d = AXES.map((k) => absolute(minus(at(a, k), at(b, k))));
   return { spans: [[Math.hypot(...d.map((s) => s[0])), Math.hypot(...d.map((s) => s[1]))]], scale: 1 };
 }
-/** -1 fails everywhere in the box, 1 holds everywhere, 0 not decided. */
-function decide(r: Rule, at: Lookup): -1 | 0 | 1 {
+/** Whether a rule can hold somewhere in these intervals. For single points this is whether it holds. */
+function canHold(r: Rule, at: Lookup): boolean {
   const { spans, scale } = measured(r, at);
-  let all = true;
-  const need = (low: number, high: number) => {
-    if (high < -EPS) return false;
-    if (low < -EPS) all = false;
-    return true;
-  };
-  const first = spans[0], last = spans[spans.length - 1];
-  if (r.min !== null && !need(first[0] - r.min * scale, first[1] - r.min * scale)) return -1;
-  if (r.max !== null && !need(r.max * scale - last[1], r.max * scale - last[0])) return -1;
-  return all ? 1 : 0;
+  return (r.min === null || spans[0][1] - r.min * scale >= -EPS) && (r.max === null || r.max * scale - spans[spans.length - 1][0] >= -EPS);
 }
 
 type State = Map<string, Record<Field, number | null>>;
@@ -148,7 +139,7 @@ export function checkRules(p: Problem, state: State = stateOf(p)): RuleResult[] 
     const { spans, scale } = measured(r, point(state));
     return {
       ruleId: r.id, requirement: r.requirement, kind: r.kind, objectIds: objectsOf(r), unit: "µm",
-      required: { min: r.min, max: r.max }, actual: spans.map((s) => s[0] / scale), satisfied: decide(r, point(state)) === 1,
+      required: { min: r.min, max: r.max }, actual: spans.map((s) => s[0] / scale), satisfied: canHold(r, point(state)),
     };
   });
 }
@@ -202,7 +193,7 @@ function search(rules: Rule[], state: State, free: Freedom[], budget: { left: nu
     const v = state.get(object)![f]!;
     return [v, v];
   };
-  const holds = (values: number[]) => rules.every((r) => decide(r, lookup(values.map((v): Span => [v, v]))) === 1);
+  const holds = (values: number[]) => rules.every((r) => canHold(r, lookup(values.map((v): Span => [v, v]))));
   const tolerance = free.length > 1 ? JOINT_TOLERANCE : 0;
   const heap = new Heap();
   let seq = 0, best: number[] | null = null, bestCost = Infinity;
@@ -212,10 +203,10 @@ function search(rules: Rule[], state: State, free: Freedom[], budget: { left: nu
     if (budget.left-- <= 0) return best ? { found: best, least: false } : "budget";
     const cell = heap.pop();
     if (best && cell.cost >= bestCost - tolerance) break;
-    if (rules.some((r) => decide(r, lookup(cell.spans)) === -1)) continue;
+    if (!rules.every((r) => canHold(r, lookup(cell.spans)))) continue;
     const near = closest(cell.spans);
-    // The nearest point is the best this cell can do; the others only supply an early valid answer.
-    if (holds(near)) { best = near; bestCost = cell.cost; continue; }
+    // Cells arrive cheapest first, so a nearest point that holds is the answer. The others only supply an early valid one.
+    if (holds(near)) { best = near; break; }
     for (const values of [cell.spans.map((s) => Math.floor((s[0] + s[1]) / 2)), cell.spans.map((s) => s[0]), cell.spans.map((s) => s[1])])
       if (costAt(values) < bestCost && holds(values)) { best = values; bestCost = costAt(values); }
     let widest = 0;
