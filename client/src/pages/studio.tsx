@@ -998,7 +998,7 @@ export default function Studio() {
           </Button>
         </div>
         {dockOpen && (
-          <div ref={dockContents} role="region" aria-label={`${dock} dock contents`} tabIndex={0} className="max-h-44 overflow-auto border-t focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+          <div ref={dockContents} role="region" aria-label={`${dock} dock contents`} tabIndex={0} className={`${dock === "Rehearsal" ? "max-h-[min(55dvh,36rem)]" : "max-h-44"} overflow-auto border-t focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring`}>
             {dock === "Console" ? (
               <StudioConsole rows={consoleRows} />
             ) : dock === "Viewpoints" ? (
