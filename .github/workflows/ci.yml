@@ -63,6 +63,7 @@ jobs:
       # Intelligence evidence adapters (SCENO-INT, docs/intelligence/): offline fixtures, no npm dependencies.
       - run: node --test scripts/intelligence/*.test.mjs
       - run: node scripts/ci/action-pins.mjs
+      - run: node scripts/ci/dependency-policy.mjs ci HEAD^1
       # Every pull request: a spec that opens /draw but is not selected for
       # draw-input.yml (whose paths would miss it) fails here.
       - run: bash scripts/ci/draw-specs.sh
