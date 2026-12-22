@@ -1,0 +1,23 @@
+# Approved generation local synchronization
+
+SCENO-INT-24 (#604) uses the existing `sceno.intelligence.generation/v1` and [admission/v1 authority](admission.md). The reviewer signs the generation with Ed25519 over the UTF-8 `unsignedDigest(generation)`. The generation binds the digest of a closed `sceno.intelligence.generation-manifest/v1`. Its entries are ordered by admission ID and each entry contains only `admissionId`, `decisionDigest` and UTC `expiresAt` in ISO format with milliseconds.
+
+The collector supplies a fresh, separate admission snapshot with `epoch` and `records` from the trusted local admission authority. The bundle contains the signed generation, manifest and evidence documents in the same order. It supplies neither the registry nor the authority snapshot. Evidence keeps its original repository, tested SHA and record digest. The generation quotes the intended target SHA. The consumer verifies the current approved decision, its independent reviewer signature, exact evidence digest and allowed rights for each purpose. Training is denied by v1. A catalogue claims row cannot substitute for a current decision.
+
+## Local API
+
+- `signGeneration(input, options)` runs on the reviewer side. It requires a reviewer private key supplied by the caller and checks the committed authority matrix. Each selected admission needs an explicit expiry. The trusted reader also enforces `maxApprovalAgeMs` against the signed decision timestamp.
+- `new GenerationStore(directory, options)` uses an existing collector-owned private directory. Pass `repository`, `readAuthority()`, `controls()`, `clock()` and `maxApprovalAgeMs`. Use a coherent authority read such as the merged admission store's `read()`. Controls return the current trusted public key registry and kill-switch value. Use a trusted UTC wall clock (`Date.now`).
+- `install(bundle)` checks signatures, rights, evidence and the exact authority epoch. It requires the first generation or the exact successor of the latest installed generation. A repeat of the current head is idempotent.
+- `read(purpose, testedSha)` rechecks decision freshness, key status and epoch. An empty or disabled store returns `null`. Each read requires the expected target revision and an explicit granted purpose.
+- `rollback(digest)` can activate a retained earlier ancestor only after all current checks pass. `rollback(null)` disables use even after revocation. The head remains the most recently installed generation, so rollback does not reopen an old generation number.
+
+The store holds at most four signed packages. A collector lock serializes writers. A staged file is flushed, the authority is checked again, and an atomic rename switches the local state. The containing directory is flushed for durability. A failure before rename leaves prior state intact. A crash after rename or a directory-flush error requires reading the store before retrying.
+
+## Failure and recovery
+
+The collector reports stable refusals for stale epochs or forks, absent or expired approvals, rights escalation, unknown or revoked reviewer keys, invalid signatures, digest mismatches and a busy store. An unavailable authority fails closed. Epoch advancement invalidates every older package for use and rollback. A lower epoch than the installed head or an epoch already observed by the process is refused. A regressing process clock also fails closed. To resume, the reviewer issues the next generation with the current epoch and live admissions, preserving the signed head as predecessor.
+
+After a collector crash, confirm the writer is stopped before removing its empty `generation.lock`; the existing `generations.json` remains the readback source. Staging directories from an interrupted process can then be removed by the local owner. Keep the collector directory and trust callbacks outside the agent's write access. The local history is not a separate trusted checkpoint against someone restoring the entire filesystem to earlier bytes. No network transport, live key registry, commissioning or endpoint changes are part of this offline path.
+
+Run `node --test scripts/intelligence/admission.test.mjs scripts/intelligence/generation-sync.test.mjs`. The fixtures use fixed test-only keys. The tests cover independent approval, signature aliases, tampered manifest and evidence, purpose escalation, lineage replay, expiry, monotonic revocation, lock contention and rechecking approval at activation.

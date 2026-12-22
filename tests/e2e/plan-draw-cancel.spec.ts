@@ -87,15 +87,23 @@ for (const type of ['pointercancel', 'lostpointercapture'] as const) {
     for (let i = 1; i <= 8; i++) await page.mouse.move(end.x + 20 * i, end.y - 5 * i);
     await expect(readout(page)).toHaveCount(0);
     // Before the fix this right-button pan completed the cancelled outline.
+    // The pan stays inside the plan canvas: the old gesture walked off its right edge,
+    // and a cursor move alone could change the screenshot even when the camera did not.
     const canvas = planView(page).locator('canvas').first();
-    const view = await canvas.screenshot();
+    const box = (await canvas.boundingBox())!;
+    const panFrom = { x: box.x + box.width * 0.35, y: box.y + box.height * 0.55 };
+    const panTo = { x: box.x + box.width * 0.7, y: box.y + box.height * 0.4 };
+    await page.mouse.move(panTo.x, panTo.y);
+    const hover = await canvas.screenshot();
+    await page.mouse.move(panFrom.x, panFrom.y);
     await page.mouse.down({ button: 'right' });
-    for (let i = 1; i <= 6; i++) await page.mouse.move(end.x + 160 + 10 * i, end.y - 40);
+    await page.mouse.move(panTo.x, panTo.y, { steps: 6 });
     await page.mouse.up({ button: 'right' });
+    await page.mouse.move(panTo.x, panTo.y);
     await page.waitForTimeout(800);
     expect(await rev(context, scene)).toBe(before);
     expect(volumes(await saved(context, scene))).toEqual([]);
-    expect((await canvas.screenshot()).equals(view)).toBe(false);
+    expect((await canvas.screenshot()).equals(hover)).toBe(false);
     // A proper outline still commits once (at the reloaded, unpanned view).
     await page.reload();
     await open(page, scene);

@@ -1,0 +1,33 @@
+{
+  "schema": "sceno.intelligence.curriculum/v0",
+  "capabilities": [
+    {
+      "id": "audio-timing",
+      "levels": 2,
+      "requires": []
+    },
+    {
+      "id": "openings",
+      "levels": 3,
+      "requires": []
+    },
+    {
+      "id": "routes",
+      "levels": 3,
+      "requires": [
+        {
+          "capability": "openings",
+          "level": 1
+        }
+      ]
+    }
+  ],
+  "mastery": {
+    "threshold": 0.75,
+    "minTasks": 3
+  },
+  "approvedSources": [
+    "route-review-notes",
+    "opening-schedule-guide"
+  ]
+}

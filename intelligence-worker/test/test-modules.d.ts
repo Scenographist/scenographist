@@ -10,9 +10,11 @@ declare module '*/scripts/intelligence/authority.mjs' {
   export function verifyIngestionRequest(args: object): Promise<Record<string, unknown>>;
 }
 declare module 'node:sqlite' {
+  export function backup(source: DatabaseSync, path: string): Promise<number>;
   export class DatabaseSync {
     constructor(path: string);
     exec(sql: string): void;
+    close(): void;
     prepare(sql: string): { run(...params: unknown[]): { changes: number | bigint }; get(...params: unknown[]): unknown; all(...params: unknown[]): unknown[] };
   }
 }

@@ -88,6 +88,36 @@ const languages = [
   { code: "ar", name: "Arabic", native: "العربية" },
 ];
 
+interface CreditBalance {
+  status: "funded" | "unfunded";
+  unit: "microcredits";
+  available: number | null;
+  reserved: number | null;
+  spent: number | null;
+}
+
+function creditAmount(microcredits: number | null) {
+  if (microcredits === null) return "Unavailable";
+  const digits = String(microcredits).padStart(7, "0");
+  const fraction = digits.slice(-6).replace(/0+$/, "");
+  return `${digits.slice(0, -6)}${fraction ? "." + fraction : ""}`;
+}
+
+function WorkspaceCredits() {
+  const balance = useQuery<CreditBalance>({ queryKey: ["/api/billing/credits"], retry: false });
+  return <section className="space-y-2 py-2" aria-labelledby="workspace-credit-heading">
+    <h3 className="font-medium" id="workspace-credit-heading">Workspace credits</h3>
+    {balance.isPending && <p role="status" className="text-sm text-muted-foreground">Loading balance…</p>}
+    {balance.isError && <p role="status" className="text-sm text-muted-foreground">Credit balance is unavailable.</p>}
+    {balance.data?.status === "unfunded" && <p className="text-sm text-muted-foreground">No credit balance is funded for this workspace. Manual scene editing is available.</p>}
+    {balance.data?.status === "funded" && <dl className="flex flex-wrap gap-x-8 gap-y-2 text-sm tabular-nums">
+      <div><dt>Available</dt><dd>{creditAmount(balance.data.available)}</dd></div>
+      <div><dt>Reserved</dt><dd>{creditAmount(balance.data.reserved)}</dd></div>
+      <div><dt>Spent</dt><dd>{creditAmount(balance.data.spent)}</dd></div>
+    </dl>}
+  </section>;
+}
+
 const plans: Array<{ id: PlanTier; name: string; description: string; icon: typeof Sparkles; features: string[]; popular?: boolean }> = [
   {
     id: "concept",
@@ -95,8 +125,8 @@ const plans: Array<{ id: PlanTier; name: string; description: string; icon: type
     description: "For exploring and experimenting",
     icon: Sparkles,
     features: [
-      "Unlimited image renders",
-      "Basic video generation",
+      "Manual scene editing",
+      "Generation subject to workspace availability",
       "Limited CAD exports",
       "Community support",
     ],
@@ -108,7 +138,7 @@ const plans: Array<{ id: PlanTier; name: string; description: string; icon: type
     icon: Box,
     features: [
       "High-fidelity images",
-      "Unlimited SD video",
+      "SD video where available",
       "Full CAD export suite",
       "Priority support",
       "Advanced rendering",
@@ -176,7 +206,7 @@ export default function SettingsPage() {
     onError: () =>
       toast({
         title: "Stripe could not be opened",
-        description: "Nothing was charged. Try again in a moment.",
+        description: "Check billing status before starting another checkout.",
         variant: "destructive",
       }),
   });
@@ -351,7 +381,11 @@ export default function SettingsPage() {
             </div>
             
             <Separator />
-            
+
+            <WorkspaceCredits />
+
+            <Separator />
+
             <div className="flex items-center justify-between gap-4 flex-wrap">
               <div className="flex items-center gap-3">
                 <CreditCard className="h-5 w-5 text-muted-foreground" />

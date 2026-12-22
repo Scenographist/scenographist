@@ -104,7 +104,7 @@ function setup(drive = fakeDrive(folder())) {
   /** The Drive grant as the route would read it when an import starts. */
   const grant: { revokedAt: string | null; expiresAt: string | null } = { revokedAt: null, expiresAt: null };
   let n = 0;
-  const importFile = async (fileId: string) => {
+  const importFile = async (fileId: string, signal?: AbortSignal) => {
     const r = await importSelectedFile({
       selection: pick.selection,
       fileId,
@@ -112,6 +112,8 @@ function setup(drive = fakeDrive(folder())) {
       projectId,
       connectionId: "conn_synthetic",
       connection: { ...grant },
+      readConnection: async () => ({ ...grant }),
+      signal,
       exchangeId: `ex_synthetic_${++n}`,
       client: drive.client,
       sink: projectFileSink(env, owner.id),
@@ -234,7 +236,7 @@ describe("#146 Drive import → project Files → brief draft (local, feature of
     ]);
   });
 
-  it("re-imports the same Drive revision after its project file was deleted", async () => {
+  it("preserves a deletion when the same Drive revision is picked again", async () => {
     const { importFile, drive } = setup();
     const first = await importFile("synthetic-selected-png-0001");
     if (!first.ok) throw new Error(first.error);
@@ -242,16 +244,11 @@ describe("#146 Drive import → project Files → brief draft (local, feature of
     await requestAs(owner, `/api/projects/${projectId}/files/${first.reference!.fileId}`, { method: "DELETE" });
     expect((await readDraft()).references[0].status).toBe("missing");
 
-    // Same revision in Drive: the receipt alone would say "unchanged" and store nothing.
     const again = await importFile("synthetic-selected-png-0001");
-    if (!again.ok) throw new Error(again.error);
-    expect(again.receipt.status).toBe("applied");
-    expect(again.reference).toEqual(first.reference);
-    expect(drive.calls.filter((c) => c.startsWith("download:"))).toHaveLength(2);
-    expect(await fileIds()).toEqual([first.reference!.fileId]);
-    // The draft already names that file id: nothing to rewrite, and it reads ready again.
-    expect((await attachToDraft(projectId, again.reference!, fetcherFor(owner))).kind).toBe("already");
-    expect((await readDraft()).references[0].status).toBe("ready");
+    expect(again).toMatchObject({ ok: true, reference: null, receipt: { status: "refused", error: "target_deleted" } });
+    expect(drive.calls.filter(c => c.startsWith("download:"))).toHaveLength(1);
+    expect(await fileIds()).toEqual([]);
+    expect((await readDraft()).references[0].status).toBe("missing");
   });
 
   it("an attach interrupted after the file was stored: re-importing the same version gives back the stored reference, and attaching completes once", async () => {
@@ -292,7 +289,7 @@ describe("#146 Drive import → project Files → brief draft (local, feature of
     expect((await readDraft()).version).toBe(draft.version);
   });
 
-  it("an unchanged reference whose file is deleted before the attach is refused by the draft, never ready, until the next pick stores it again", async () => {
+  it("a file deleted between pick and attachment stays unavailable", async () => {
     const { importFile, drive } = setup();
     const first = await importFile("synthetic-selected-png-0001");
     if (!first.ok) throw new Error(first.error);
@@ -305,21 +302,14 @@ describe("#146 Drive import → project Files → brief draft (local, feature of
     expect(refused).toMatchObject({ kind: "refused", status: 400 });
     expect((await readDraft())?.references ?? []).toEqual([]);
 
-    // Interrupted-attach recovery is the same pick: the deleted copy is not taken as stored,
-    // so the same version is applied again under the same id and the one reference reads ready.
-    const restored = await importFile("synthetic-selected-png-0001");
-    if (!restored.ok) throw new Error(restored.error);
-    expect(restored.receipt.status).toBe("applied");
-    expect(restored.reference).toEqual(first.reference);
-    expect(drive.calls.filter((c) => c.startsWith("download:"))).toHaveLength(2);
-    expect((await attachToDraft(projectId, restored.reference!, fetcherFor(owner))).kind).toBe("saved");
-    const draft = await readDraft();
-    expect(draft.references.map((r) => [r.ref, r.status])).toEqual([[first.reference, "ready"]]);
-    expect((await attachToDraft(projectId, restored.reference!, fetcherFor(owner))).kind).toBe("already");
-    expect((await readDraft()).version).toBe(draft.version);
+    const retry = await importFile("synthetic-selected-png-0001");
+    expect(retry).toMatchObject({ ok: true, reference: null, receipt: { status: "refused", error: "target_deleted" } });
+    expect(drive.calls.filter(c => c.startsWith("download:"))).toHaveLength(1);
+    expect(await fileIds()).toEqual([]);
+    expect((await readDraft())?.references ?? []).toEqual([]);
   });
 
-  it("an interrupted attach whose file was then deleted: the next pick stores it again and attaches once", async () => {
+  it("an interrupted attach cannot recreate deleted bytes under a newer Drive version", async () => {
     const { importFile, drive } = setup();
     const first = await importFile("synthetic-selected-png-0001");
     if (!first.ok) throw new Error(first.error);
@@ -329,19 +319,12 @@ describe("#146 Drive import → project Files → brief draft (local, feature of
     await requestAs(owner, `/api/projects/${projectId}/files/${first.reference!.fileId}`, { method: "DELETE" });
     expect(await fileIds()).toEqual([]);
 
+    drive.files[0].headRevisionId = "new-provider-revision-with-same-bytes";
     const again = await importFile("synthetic-selected-png-0001");
-    if (!again.ok) throw new Error(again.error);
-    expect(again.receipt.status).toBe("applied");
-    expect(again.reference).toEqual(first.reference);
-    expect(drive.calls.filter((c) => c.startsWith("download:"))).toHaveLength(2);
-    expect((await attachToDraft(projectId, again.reference!, fetcherFor(owner))).kind).toBe("saved");
-    // A completed attach followed by an identical import adds no second reference.
-    const third = await importFile("synthetic-selected-png-0001");
-    if (!third.ok) throw new Error(third.error);
-    expect(third.receipt.status).toBe("unchanged");
-    expect((await attachToDraft(projectId, third.reference!, fetcherFor(owner))).kind).toBe("already");
-    expect((await readDraft()).references.map((r) => [r.ref, r.status])).toEqual([[first.reference, "ready"]]);
-    expect(await fileIds()).toEqual([first.reference!.fileId]);
+    expect(again).toMatchObject({ ok: true, reference: null, receipt: { status: "refused", error: "target_deleted" } });
+    expect(drive.calls.filter(c => c.startsWith("download:"))).toHaveLength(2);
+    expect(await fileIds()).toEqual([]);
+    expect((await readDraft())?.references ?? []).toEqual([]);
   });
 
   it("an attached reference survives an unrelated brief edit, and a re-pick after it is already", async () => {
@@ -629,6 +612,19 @@ describe("#146 a selected file changing at the source after its first import", (
  * refreshes can finish in the opposite order to the one they started in.
  */
 describe("#146 overlapping refreshes and a grant revoked mid-refresh", () => {
+  it("discards the completed bytes of a cancelled selection", async () => {
+    const { importFile, drive, first } = await imported();
+    const { held, started } = holdDownloads(drive);
+    drive.files[0] = { ...drive.files[0], headRevisionId: "rev-cancelled", bytes: pngNamed("cancelled") };
+    const controller = new AbortController();
+    const pending = importFile(ID, controller.signal);
+    await started(1);
+    controller.abort();
+    held[0].release();
+    expect(await pending).toMatchObject({ ok: true, reference: null, receipt: { status: "refused", error: "cancelled" } });
+    expect(await fileIds()).toEqual([first.reference!.fileId]);
+  });
+
   const ID = "synthetic-selected-png-0001";
   const sha = async (bytes: Uint8Array) =>
     [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -736,19 +732,19 @@ describe("#146 overlapping refreshes and a grant revoked mid-refresh", () => {
     expect(lastSuccessfulExchange(receipts)?.exchangeId).toBe(o.receipt.exchangeId);
   });
 
-  it("a grant revoked while a refresh is pending: the download fails, nothing is written, and the next refresh is refused before Drive", async () => {
+  it("a grant revoked during refresh blocks a late successful download and the next Drive request", async () => {
     const { importFile, receipts, drive, grant, first } = await imported();
     const { held, started } = holdDownloads(drive);
     const shown = lastImport(receipts, ID);
     drive.files[0] = { ...drive.files[0], headRevisionId: "rev-h", bytes: pngNamed("selected-h") };
     const pending = importFile(ID);
     await started(1);
-    // Revoked now; Drive then refuses the in-flight download, as Google does for a revoked token.
+    // The provider completes the in-flight read after our local grant is withdrawn.
     grant.revokedAt = new Date().toISOString();
-    held[0].fail(new Error("401 Unauthorized"));
+    held[0].release();
     const r = await pending;
     if (!r.ok) throw new Error(r.error);
-    expect(r.receipt).toMatchObject({ status: "refused", error: "source_unavailable", source: { versionId: "rev:rev-h" } });
+    expect(r.receipt).toMatchObject({ status: "refused", error: "connection_revoked", source: { versionId: "rev:rev-h" } });
     expect(await fileIds()).toEqual([first.reference!.fileId]);
     expect(lastImport(receipts, ID)).toEqual(shown);
     expect(lastSuccessfulExchange(receipts)?.exchangeId).toBe(first.receipt.exchangeId);

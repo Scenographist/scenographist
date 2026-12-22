@@ -66,6 +66,13 @@ export class RpcError extends Error {
   }
 }
 
+/** The HTTP transport turns a valid OAuth scope refusal into a challenge. */
+export class OAuthWriteScopeRequired extends Error {
+  constructor(readonly requestId: string | number | null) {
+    super("This tool needs the scenes:write scope");
+  }
+}
+
 /** A tool-level failure: returned as a result with isError, per the MCP spec. */
 class ToolError extends Error {
   constructor(
@@ -213,11 +220,16 @@ const grants = new WeakMap<Caller, Promise<TokenGrant>>();
 function tokenGrant(caller: Caller): Promise<TokenGrant> {
   let grant = grants.get(caller);
   if (!grant) {
-    grant = caller.env.DB.prepare("SELECT access, project_id FROM api_tokens WHERE id = ?")
-      .bind(caller.token.id)
+    grant = caller.env.DB.prepare(
+      `SELECT access, project_id FROM api_tokens
+       WHERE id = ? AND user_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`,
+    )
+      .bind(caller.token.id, caller.userId, new Date().toISOString())
       .first<{ access: string; project_id: string | null }>()
-      // A missing row grants nothing that the bearer check did not already refuse.
-      .then((r) => ({ access: r?.access === "write" ? "write" : "read", projectId: r?.project_id ?? null }));
+      .then((row) => {
+        if (!row) throw new ToolError("Connector access ended", { status: 401 });
+        return { access: row.access === "write" ? "write" : "read", projectId: row.project_id };
+      });
     grants.set(caller, grant);
   }
   return grant;
@@ -383,10 +395,18 @@ async function commandResult(caller: Caller, sceneId: string, result: Awaited<Re
   };
 }
 
-async function callTool(caller: Caller, name: string, args: Record<string, unknown>): Promise<unknown> {
+async function callTool(
+  caller: Caller,
+  name: string,
+  args: Record<string, unknown>,
+  requestId: string | number | null,
+): Promise<unknown> {
+  if (!MCP_TOOL_NAMES.includes(name) && !findTool(name)) throw new RpcError(-32602, `Unknown tool: ${name}`);
   const grant = await tokenGrant(caller);
-  if (grant.access === "read" && !READ_TOOLS.has(name))
+  if (grant.access === "read" && !READ_TOOLS.has(name)) {
+    if (caller.token.oauthClientId) throw new OAuthWriteScopeRequired(requestId);
     throw new ToolError("This token is read-only. Create a write token in Live link to change scenes.", { status: 403 });
+  }
   if (name === "list_scenes") {
     const binds: unknown[] = [caller.userId];
     if (caller.token.sceneId) binds.push(caller.token.sceneId);
@@ -493,18 +513,21 @@ async function callTool(caller: Caller, name: string, args: Record<string, unkno
     const result = await service(() => applyProposal(caller.env, caller.userId, proposalId, rows as number[] | undefined));
     return { proposalId, ...(await commandResult(caller, proposal.sceneId, result)) };
   }
-  const tool = findTool(name);
-  if (!tool) throw new RpcError(-32602, `Unknown tool: ${name}`);
   const { sceneId: rawSceneId, ...input } = args;
   const sceneId = str({ sceneId: rawSceneId }, "sceneId");
   await checkSceneScope(caller, sceneId);
-  return runCalls(caller, sceneId, parseCalls([{ tool: tool.name, input }]));
+  return runCalls(caller, sceneId, parseCalls([{ tool: name, input }]));
 }
 
 function toolResult(value: unknown, isError = false) {
+  // Scene scopes authorize scene data, not direct reads from the media store.
+  // Apply the same projection to snapshots, changes and both MCP result formats.
+  const mediaPath = /^(?:\/api\/assets\/)?users\/[^/]+\/|^quarantine\/project-media\//;
+  const text = JSON.stringify(value ?? null, (_key, entry: unknown) =>
+    typeof entry === "string" && mediaPath.test(entry) ? null : entry);
   return {
-    content: [{ type: "text", text: JSON.stringify(value) }],
-    structuredContent: value,
+    content: [{ type: "text", text }],
+    structuredContent: JSON.parse(text) as unknown,
     ...(isError ? { isError: true } : {}),
   };
 }
@@ -563,7 +586,7 @@ export async function handleRpc(
         if (typeof args !== "object" || Array.isArray(args))
           throw new RpcError(-32602, "arguments must be an object");
         try {
-          result = toolResult(await callTool(caller, name, args));
+          result = toolResult(await callTool(caller, name, args, req.id ?? null));
         } catch (e) {
           if (e instanceof ToolError)
             result = toolResult({ error: e.message, details: e.details }, true);
@@ -578,6 +601,7 @@ export async function handleRpc(
     return isNotification ? null : { jsonrpc: "2.0", id: req.id, result };
   } catch (e) {
     if (isNotification) return null;
+    if (e instanceof OAuthWriteScopeRequired) throw e;
     if (e instanceof RpcError)
       return {
         jsonrpc: "2.0",

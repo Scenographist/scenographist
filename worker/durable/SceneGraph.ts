@@ -1,3 +1,4 @@
+import { isOwnerSceneMedia } from "../lib/scene-media-access";
 import { z } from "zod";
 import type { Env } from "../env";
 import { toScene, type SceneRow } from "../db/rows";
@@ -26,6 +27,8 @@ import {
   type WorkspaceAction,
 } from "../../shared/workspace-edit";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
+import { CAD_KIND, cadApplySchema, type CadApplyReceipt } from "../../shared/native-cad/saved";
+import { prepareCadApply } from "../services/cad-design";
 import { deriveStage, handoffSucceeded } from "../services/stage";
 
 interface Identity {
@@ -250,6 +253,15 @@ export class SceneGraph implements DurableObject {
       const source = request.headers.get("X-Scene-Source");
       return this.commit(identity,scene,{baseRevision,ops},"drawn",!source || source === "client" ? "replace" : source,metadata);
     }
+    if (request.method === "POST" && url.pathname === "/cad-apply") {
+      if (identity.role !== "owner") throw new ApiError(403, "CAD Apply requires the scene owner");
+      const input = cadApplySchema.parse(await request.json());
+      const prepared = await prepareCadApply(this.env, scene, identity.userId, input);
+      if ("replay" in prepared) return Response.json(prepared.replay);
+      await this.commit(identity, scene, { baseRevision: input.baseRevision, ops: prepared.ops },
+        "drawn", "cad-apply", undefined, undefined, prepared);
+      return Response.json(prepared.receipt);
+    }
     if (request.method === "POST" && url.pathname === "/ops") {
       if (
         Number(request.headers.get("Content-Length") ?? 0) >
@@ -342,6 +354,7 @@ export class SceneGraph implements DurableObject {
     source: string,
     metadata?: Partial<Pick<Scene,"title"|"discipline"|"bounds"|"settings">>,
     workspaceEvidence?: SceneLog["workspaceEvidence"],
+    cad?: { receipt: CadApplyReceipt; requestDigest: string },
   ): Promise<Response> {
     // A bounded snapshot can change every mutable field of all 500 objects.
     // Keep ordinary client batches capped separately; replacements are also
@@ -352,6 +365,15 @@ export class SceneGraph implements DurableObject {
       throw new ApiError(409, "Scene revision changed; reload and retry", {
         revision: scene.revision,
       });
+    if (!cad && !(source === "takes" && metadata)) {
+      const cadIds = new Set(scene.objects.filter(object => object.kind === CAD_KIND).map(object => object.id));
+      for (const op of batch.ops) {
+        if ((op.type === "add" && op.object.kind === CAD_KIND) ||
+          ("id" in op && cadIds.has(op.id) && (op.type === "resize" || op.type === "set params" || op.type === "set asset"))) {
+          throw new ApiError(409, "Use CAD Apply to edit an authored CAD recipe or its geometry");
+        }
+      }
+    }
     let next: Scene;
     try {
       // Snapshot replacements restore their palette and references together.
@@ -374,10 +396,7 @@ export class SceneGraph implements DurableObject {
         target.provenance = origin === "drawn" ? "exact" : "visual only";
       if (origin !== "drawn" && ["add","move","resize","rotate","set params","set asset"].includes(op.type)) target.provenance = "visual only";
       if (target.asset) {
-        if (
-          !target.asset.startsWith(`users/${identity.userId}/`) ||
-          target.asset.includes("..")
-        )
+        if (!isOwnerSceneMedia(identity.userId, target.asset))
           throw new ApiError(400, "Asset must belong to the scene owner");
         // An uploaded/external mesh has no verified dimensional provenance.
         // A measured envelope does not certify the mesh placed inside it.
@@ -389,7 +408,7 @@ export class SceneGraph implements DurableObject {
         const params = target.params as Record<string, unknown>;
         for (const field of ["splatKey", "colliderKey", "meshKey"]) {
           const key = params[field];
-          if (typeof key === "string" && (!key.startsWith(`users/${identity.userId}/`) || key.includes("..")))
+          if (typeof key === "string" && !isOwnerSceneMedia(identity.userId, key))
             throw new ApiError(400, "World files must belong to the scene owner");
         }
         // The provider's ground offset is the generation pipeline's to write
@@ -441,7 +460,7 @@ export class SceneGraph implements DurableObject {
     if (metadata) Object.assign(next,metadata);
     // Lens settings may hold R2 keys (shot thumbnails, LOD files).
     for (const key of sceneAssetKeys(next))
-      if (!key.startsWith(`users/${identity.userId}/`) || key.includes(".."))
+      if (!isOwnerSceneMedia(identity.userId, key))
         throw new ApiError(400, "Asset must belong to the scene owner");
     next.revision = scene.revision + 1;
     const violations = validateScene(next);
@@ -497,6 +516,11 @@ export class SceneGraph implements DurableObject {
         identity.userId,
         scene.revision,
       ),
+      ...(cad ? [this.env.DB.prepare(
+        `INSERT INTO cad_operations (scene_id, operation_id, object_id, scene_revision, request_digest, receipt)
+         SELECT ?, ?, ?, ?, ?, ? WHERE changes() = 1`,
+      ).bind(scene.id, cad.receipt.operationId, cad.receipt.objectId, next.revision,
+        cad.requestDigest, JSON.stringify(cad.receipt))] : []),
       this.env.DB.prepare(
         "INSERT INTO scene_operations(scene_id,revision,entry) VALUES (?,?,?)",
       ).bind(scene.id, next.revision, encodedEntry),

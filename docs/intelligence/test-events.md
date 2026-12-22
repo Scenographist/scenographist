@@ -103,9 +103,13 @@ What remains:
 A file whose reported path is outside the checkout is dropped. Its path is not
 repeated in the problem.
 
-Test titles are kept as written. They are bounded to 300 characters, at most 20
-levels deep, contain no control characters, and contain no lone UTF-16 surrogate. A title built with `it.each`
-from data would carry that data. Secret redaction is SCENO-INT-07 (#587).
+Titles are limited to 300 characters and 20 levels, with control characters and
+lone UTF-16 surrogates refused. The writer redacts recognized sensitive text
+(#587) before computing assertion identities or writing titles. If sensitive text
+remains in a required identity field, the writer refuses the document.
+
+The reader caps the raw report at 64 MiB and requires valid UTF-8. Reporter-only
+fields, including escaped control characters in failure output, are discarded.
 
 ## Failure handling
 

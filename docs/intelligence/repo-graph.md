@@ -4,6 +4,8 @@
 
 It reads git objects only, so uncommitted or untracked files never enter a graph. It makes no network calls and needs no new dependencies: it uses the TypeScript compiler already in `node_modules`, plus `python3` for the `gpu` sources.
 
+The [engineering evidence graph](engineering-graph.md) adds an expanded profile, traversal and a commit-pinned join with coverage and mutation evidence.
+
 ## What it records
 
 | Field | Content |
@@ -62,6 +64,7 @@ A file is never guessed at. These cases go to `unknowns`:
 | `parse-error` | TypeScript or Python syntax errors. Symbols before the error are kept. |
 | `import-escapes-repo` | Imports that resolve outside the repository. |
 | `unresolved-import` | Local imports with no matching file. |
+| `dynamic-import` | A dynamic import or require call with no literal module specifier. |
 | `no-test-lane` | Test files with no known command. |
 | `python-unavailable` | Python sources when `python3` is missing. |
 

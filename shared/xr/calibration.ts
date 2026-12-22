@@ -60,6 +60,8 @@ function onFloor(v: Vec3, n: Vec3): Vec3 {
   return vec(v.x - d * n.x, v.y - d * n.y, v.z - d * n.z);
 }
 const unit = (v: Vec3) => { const l = length(v); return vec(v.x / l, v.y / l, v.z / l); };
+export const finitePoint = (p: Vec3) => [p.x, p.y, p.z].every(Number.isFinite);
+const knownUnit = (unit: Unit) => Object.prototype.hasOwnProperty.call(PER_METRE, unit);
 
 function baselineProblem(a: Vec3, b: Vec3, where: string): string | null {
   const d = sub(b, a), run = Math.hypot(d.x, d.z);
@@ -76,21 +78,27 @@ function baselineProblem(a: Vec3, b: Vec3, where: string): string | null {
 export function solveCalibration(input: { takeId: string; references: SurveyedReference[]; floorNormal?: Vec3; observedAt: string; supersedes?: string | null; id: string }): Solve {
   const refs = input.references;
   if (refs.length !== 2) return { ok: false, error: "Calibration needs exactly two surveyed references; use a third only as a checkpoint" };
+  if (refs[0].id === refs[1].id) return { ok: false, error: "Choose two distinct surveyed references" };
   for (const r of refs) {
     if (r.provenance.method === "hit-test") return { ok: false, error: `Reference ${r.id} is only a hit-test pose, which proves no survey accuracy. Measure it with a survey method.` };
     if (!r.verified) return { ok: false, error: `Reference ${r.id} has not been verified against the survey. Confirm it, then calibrate.` };
-    if (![r.take, r.site].every((p) => [p.x, p.y, p.z].every(Number.isFinite))) return { ok: false, error: `Reference ${r.id} has a missing coordinate` };
+    if (![r.take, r.site].every(finitePoint) || !knownUnit(r.unit)) return { ok: false, error: `Reference ${r.id} has a missing coordinate or unknown unit` };
   }
-  const n = unit(input.floorNormal ?? vec(0, 1, 0));
+  const normal = input.floorNormal ?? vec(0, 1, 0);
+  const normalLength = length(normal);
+  if (!finitePoint(normal) || !Number.isFinite(normalLength) || normalLength <= 1e-12) {
+    return { ok: false, error: "No usable floor normal; find a level floor area and scan again" };
+  }
+  const n = unit(normal);
   const tilt = deg(Math.acos(Math.min(1, Math.abs(n.y))));
   if (n.y <= 0 || tilt > MAX_FLOOR_TILT_DEG) return { ok: false, error: `The detected floor is tilted ${tilt.toFixed(1)}°; find a level floor area and scan again` };
   const [a, b] = refs;
   const sa = toMetres(a.site, a.unit), sb = toMetres(b.site, b.unit);
-  const problem = baselineProblem(a.take, b.take, "take") ?? baselineProblem(sa, sb, "site");
-  if (problem) return { ok: false, error: problem };
   // Express the site baseline in a level frame (rotate the measured normal onto +Y), then solve the yaw.
   const level = levelFrame(n);
   const la = level(sa), lb = level(sb);
+  const problem = baselineProblem(a.take, b.take, "take") ?? baselineProblem(la, lb, "site");
+  if (problem) return { ok: false, error: problem };
   const takeDir = onFloor(sub(b.take, a.take), vec(0, 1, 0)), siteDir = onFloor(sub(lb, la), vec(0, 1, 0));
   const yaw = wrapAngle(Math.atan2(-siteDir.x, -siteDir.z) - Math.atan2(-takeDir.x, -takeDir.z));
   const r = rotateY(a.take, yaw);
@@ -125,8 +133,11 @@ export function place(cal: Calibration, take: Vec3): Vec3 {
 export interface CheckpointResult { id: string; horizontalM: number; verticalM: number }
 /** Error at an independent checkpoint (not one of the two references). */
 export function checkpoint(cal: Calibration, point: { id: string; take: Vec3; site: Vec3; unit: Unit }): CheckpointResult | { error: string } {
-  if (cal.references.some((r) => r.id === point.id)) return { error: "A checkpoint must be independent of the two calibration references" };
-  const expected = place(cal, point.take), measured = toMetres(point.site, point.unit);
+  if (!finitePoint(point.take) || !finitePoint(point.site) || !knownUnit(point.unit)) return { error: "Checkpoint coordinates and units must be known" };
+  if (cal.references.some((r) => r.id === point.id || length(sub(r.take, point.take)) <= 1e-9)) {
+    return { error: "A checkpoint must be independent of the two calibration references" };
+  }
+  const expected = place(cal, point.take), measured = levelFrame(cal.floorNormal)(toMetres(point.site, point.unit));
   return { id: point.id, horizontalM: horizontal(expected, measured), verticalM: Math.abs(expected.y - measured.y) };
 }
 
@@ -134,7 +145,8 @@ export function checkpoint(cal: Calibration, point: { id: string; take: Vec3; si
 export function baselineOrientationErrorDeg(cal: Calibration, a: Vec3, b: Vec3) {
   const [ra, rb] = cal.references;
   const pa = place(cal, ra.take), pb = place(cal, rb.take);
-  const want = Math.atan2(pb.z - pa.z, pb.x - pa.x), got = Math.atan2(b.z - a.z, b.x - a.x);
+  const level = levelFrame(cal.floorNormal), la = level(a), lb = level(b);
+  const want = Math.atan2(pb.z - pa.z, pb.x - pa.x), got = Math.atan2(lb.z - la.z, lb.x - la.x);
   return Math.abs(deg(wrapAngle(got - want)));
 }
 
@@ -164,7 +176,8 @@ export type Use = keyof typeof TOLERANCES;
 export interface Declared { use: Use; toleranceM: number; declaredAt: string }
 export function declareTolerance(use: Use, declaredAt: string): Declared { return { use, toleranceM: TOLERANCES[use], declaredAt }; }
 export function judge(d: Declared, result: CheckpointResult, measuredAt: string): { pass: boolean } | { error: string } {
-  if (Date.parse(measuredAt) <= Date.parse(d.declaredAt)) return { error: "Declare the tolerance before measuring" };
+  if (!(Date.parse(measuredAt) > Date.parse(d.declaredAt))) return { error: "Declare the tolerance before measuring" };
+  if (!Number.isFinite(result.horizontalM) || result.horizontalM < 0) return { error: "Checkpoint error must be a finite distance" };
   return { pass: result.horizontalM <= d.toleranceM + 1e-9 };
 }
 

@@ -20,6 +20,9 @@ import { ownedScene } from "../services/scene";
 import { liveLinkState } from "../services/mcp/linkState";
 import { audit, revokeGrant } from "../services/oauth";
 
+const TOKEN_MAX_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 const createTokenSchema = z
   .object({
     label: z.string().trim().min(1).max(100),
@@ -31,6 +34,7 @@ const createTokenSchema = z
     access: z.enum(["read", "write"]).optional(),
     /** Lets the token itself confirm calls that spend credits (apply_proposal). */
     allowSpending: z.boolean().optional(),
+    expiresInDays: z.number().int().min(1).max(TOKEN_MAX_DAYS).optional(),
   })
   .strict();
 const approveSchema = z
@@ -48,7 +52,7 @@ interface TokenRow {
   created_at: string;
   last_used_at: string | null;
   revoked_at: string | null;
-  /** #142: set for OAuth grants only. */
+  /** Null only for historical application tokens. */
   expires_at?: string | null;
   oauth_client_id?: string | null;
 }
@@ -64,7 +68,7 @@ const toToken = (r: TokenRow) => ({
   lastUsedAt: r.last_used_at,
   revokedAt: r.revoked_at,
   /**
-   * #142: when the grant ends, null for app tokens. For an OAuth grant this is
+   * #142: when the grant ends, null for historical app tokens. For an OAuth grant this is
    * its live refresh token's expiry: the hour-long access token rotates on
    * refresh, so its own expiry would show a usable connection as expired.
    */
@@ -94,6 +98,7 @@ tokens.post("/api/tokens", async (c) => {
   // Spending is a write; a read token cannot confirm paid calls.
   if (body.access === "read" && body.allowSpending) throw badRequest("A read-only token cannot spend credits");
   const secret = `sgt_${randomToken()}`;
+  const createdAt = now();
   const row: TokenRow = {
     id: prefixedId("tok"),
     label: body.label,
@@ -102,12 +107,13 @@ tokens.post("/api/tokens", async (c) => {
     project_id: body.projectId ?? null,
     access: body.access ?? "write",
     allow_spending: body.allowSpending ? 1 : 0,
-    created_at: now(),
+    created_at: createdAt,
+    expires_at: new Date(Date.parse(createdAt) + (body.expiresInDays ?? TOKEN_MAX_DAYS) * DAY_MS).toISOString(),
     last_used_at: null,
     revoked_at: null,
   };
   await c.env.DB.prepare(
-    "INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, scene_id, project_id, access, allow_spending, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, scene_id, project_id, access, allow_spending, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   )
     .bind(
       row.id,
@@ -120,9 +126,11 @@ tokens.post("/api/tokens", async (c) => {
       row.access,
       row.allow_spending,
       row.created_at,
+      row.expires_at,
     )
     .run();
   // The secret is returned once; only its hash is stored.
+  c.header("Cache-Control", "private, no-store");
   return c.json({ ...toToken(row), token: secret }, 201);
 });
 
@@ -133,6 +141,7 @@ tokens.post("/api/tokens", async (c) => {
  * and how many scenes hold a refused conflict.
  */
 tokens.get("/api/tokens", async (c) => {
+  c.header("Cache-Control", "private, no-store");
   const { results } = await c.env.DB.prepare(
     `SELECT t.id, t.label, t.client_kind, t.scene_id, t.project_id, t.access, t.allow_spending,
             t.created_at, t.last_used_at, t.revoked_at, t.oauth_client_id,

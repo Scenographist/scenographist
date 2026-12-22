@@ -137,26 +137,26 @@ export async function deadLetter(db: D1Batchable, p: { batchId: string; kind: st
 
 export type ProcessOutcome = { ok: true } | { ok: false; permanent: true; reason: 'object-missing' | 'digest-mismatch' } | { ok: false; permanent: false; code: string };
 
-/**
- * The processing step of #601: the batch's bytes are still in quarantine and
- * still hash to its batch id. Read-only, so idempotent. #602 adds the move to
- * INTEL_OBJECTS after it, under the same rule.
- */
+/** Verify the quarantine bytes once and pass the same buffer to promotion. */
+export async function readVerifiedQuarantine(
+  quarantine: R2Readable, message: OutboxMessage, maxBytes = 1_048_576,
+): Promise<{ ok: true; bytes: Uint8Array } | Exclude<ProcessOutcome, { ok: true }>> {
+  try {
+    const object = await quarantine.get(message.quarantineKey);
+    if (!object) return { ok: false, permanent: true, reason: 'object-missing' };
+    if (object.size !== undefined && object.size > maxBytes) return { ok: false, permanent: true, reason: 'digest-mismatch' };
+    const bytes = new Uint8Array(await object.arrayBuffer());
+    if (bytes.byteLength > maxBytes || (await sha256Hex(bytes)) !== message.batchId)
+      return { ok: false, permanent: true, reason: 'digest-mismatch' };
+    return { ok: true, bytes };
+  } catch {
+    return { ok: false, permanent: false, code: 'quarantine-unavailable' };
+  }
+}
+
 export async function verifyQuarantined(quarantine: R2Readable, message: OutboxMessage): Promise<ProcessOutcome> {
-  let object: { arrayBuffer(): Promise<ArrayBuffer> } | null;
-  try {
-    object = await quarantine.get(message.quarantineKey);
-  } catch {
-    return { ok: false, permanent: false, code: 'quarantine-unavailable' };
-  }
-  if (!object) return { ok: false, permanent: true, reason: 'object-missing' };
-  let bytes: Uint8Array;
-  try {
-    bytes = new Uint8Array(await object.arrayBuffer());
-  } catch {
-    return { ok: false, permanent: false, code: 'quarantine-unavailable' };
-  }
-  return (await sha256Hex(bytes)) === message.batchId ? { ok: true } : { ok: false, permanent: true, reason: 'digest-mismatch' };
+  const outcome = await readVerifiedQuarantine(quarantine, message);
+  return outcome.ok ? { ok: true } : outcome;
 }
 
 /** Exponential backoff for a transient failure: 30 s, 60 s, 120 s ..., at most MAX_DELAY_SECONDS. */

@@ -50,6 +50,8 @@ test("pull request and push triggers are identical and include the shared harnes
   assert.ok(pullRequest.includes(specGlob));
   for (const harness of [
     ".github/workflows/experience-studio.yml",
+    "package.json",
+    "package-lock.json",
     "playwright.config.ts",
     "scripts/e2e-server.mjs",
     "scripts/e2e-diagnostics.mjs",

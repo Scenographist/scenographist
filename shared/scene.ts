@@ -120,10 +120,12 @@ for (const kind of blockoutKinds)
 // World layer (#12): a splat environment; it surrounds the set by design.
 registerKind("world", { params: worldParamsSchema, overlap: false, bounds: false });
 export const settingRegistry = new Map<string, z.ZodTypeAny>();
-export function registerSceneSetting(key: string, schema: z.ZodTypeAny) {
+const settingTransitions = new Map<string, (previous: unknown, next: unknown) => void>();
+export function registerSceneSetting(key: string, schema: z.ZodTypeAny, validateChange?: (previous: unknown, next: unknown) => void) {
   if (settingRegistry.has(key))
     throw new Error(`Setting already registered: ${key}`);
   settingRegistry.set(key, schema);
+  if (validateChange) settingTransitions.set(key, validateChange);
 }
 export const blockoutSettingsSchema = z
   .object({
@@ -505,6 +507,9 @@ export function applyOps(scene: Scene, ops: SceneOp[]): Scene {
             }),
           );
       }
+      settingTransitions.forEach((transition, key) => {
+        if (key === op.key) transition(next.settings[key], op.value);
+      });
       next.settings[op.key] = op.value;
       continue;
     }

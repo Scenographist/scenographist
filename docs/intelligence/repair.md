@@ -5,11 +5,37 @@ repaired it, and keeps attempts that did not work. It reads `test-events/v1`
 documents (SCENO-INT-04, #641) and Git objects. It has no npm dependencies and
 does not run tests, change a job or read a token.
 
-The schema is provisional. SCENO-INT-03 (#583, Session 01) owns the closed
-schemas. Until it lands, `validateRepair()` is the closed check. The
-test-events input is checked only for the fields read here; its full check is
-`validateTestEvents()` in #641. Collecting events from past runs is
-SCENO-INT-16 (#596), and this module does not do it.
+The original inspection format predates #583. New trusted qualification
+uses the shared `repair/v1` schema and full test-event validation.
+Historical artifact collection remains part of #596.
+
+## Trusted qualification
+
+`repair-qualification.mjs` is the entry point for admission-ready records. Call
+`qualifyRepair({ root, fingerprint, reproduction, regression, trusted, recordedAt, history })`
+with two artifact members as `{ manifest, bytes }`. Provide `trusted.reproduction`
+and `trusted.regression` separately from the artifacts. The verifier checks the
+manifest digest, repository, exact revision, workflow, run, attempt, job and
+artifact name, then hashes and parses the selected member. The selected path
+comes from trusted metadata. The qualified result cites both manifest and member
+digests. Collectors can replay verification by supplying the same evidence and
+trusted metadata.
+
+Qualification checks the full test-event documents against #583 and the runner
+totals. The Git repair must be an ordered first-parent descendant (up to 64
+fix commits). An independent regression comes from a different trusted CI run
+on the same workflow and job. A verified result requires the original test
+source at both commits, preservation of the earlier suite scope, and a passing
+regression suite. The result holds a closed #583 `repair/v1` record for a
+verified repair or a reproduced unsuccessful repair with failing assertions.
+It keeps an explicit unverified qualification for missing, skipped, setup-only
+or same-run evidence. Previously rejected patches in the trusted history stay
+unverified on later passes.
+
+The historical inspection record below is still readable. Its CLI only
+produces advisory results from loose files, since self-reported run IDs do not
+establish independent evidence. Keep historical inspections separate from
+the trusted qualification ledger.
 
 ## Fingerprint
 
@@ -81,8 +107,8 @@ node scripts/intelligence/repair.mjs verify before.events.json after.events.json
 
 | Exit | Meaning |
 |---|---|
-| 0 | written; `verify`: `verified` |
-| 1 | written; not verified |
+| 0 | fingerprints written |
+| 1 | advisory attempt written |
 | 2 | nothing written: unreadable or incomplete events, a bad fingerprint, or a commit this repository does not have |
 
 ## Evidence (actual runs, 19 December 2026)

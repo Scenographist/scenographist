@@ -17,6 +17,7 @@ import { framesToTicks, msToTicks, ticksToFrames } from "@shared/playback/ticks"
 
 export interface Clock { now(): number; request(cb: () => void): number; cancel(id: number): void }
 const browserClock: Clock = { now: () => performance.now(), request: (cb) => requestAnimationFrame(cb), cancel: (id) => cancelAnimationFrame(id) };
+const MAX_DISPLAY_GAP_MS = 1000;
 /** The review boundary: create a comment pinned to a take, cue and tick. */
 export interface ReviewBoundary { pin(pin: PlaybackPin): Promise<void> }
 
@@ -42,6 +43,8 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
   const [tick, setTick] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [held, setHeld] = useState<string | null>(null);
+  const [interrupted, setInterrupted] = useState(false);
+  const interruption = useRef(false);
   const addRef = useRef<HTMLButtonElement>(null);
 
   const validation = useMemo(() => {
@@ -79,10 +82,42 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
 
   useEffect(() => {
     if (!playing) return;
-    let last = clock.now(), id = 0;
-    const frame = () => { const now = clock.now(); playback.current.advance(msToTicks(Math.max(0, now - last))); last = now; sync(); id = clock.request(frame); };
+    const start = clock.now();
+    let last = start, consumed = 0, id = 0;
+    const suspend = () => {
+      if (!playback.current.playing) return;
+      playback.current.apply({ kind: "pause" });
+      interruption.current = true;
+      setInterrupted(true);
+      clock.cancel(id);
+      sync();
+    };
+    const visibility = () => { if (document.visibilityState === "hidden") suspend(); };
+    const frame = () => {
+      if (!playback.current.playing) return;
+      const now = clock.now();
+      if (!Number.isFinite(now) || !Number.isFinite(last) || now < last || now - last > MAX_DISPLAY_GAP_MS || document.visibilityState === "hidden") {
+        suspend();
+        return;
+      }
+      // Convert the absolute elapsed position once. Subtracting two rounded
+      // positions preserves sub-tick residue across irregular display frames.
+      const elapsed = msToTicks(now - start);
+      playback.current.advance(elapsed - consumed);
+      consumed = elapsed;
+      last = now;
+      sync();
+      if (playback.current.playing) id = clock.request(frame);
+    };
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("pagehide", suspend);
     id = clock.request(frame);
-    return () => clock.cancel(id);
+    visibility();
+    return () => {
+      clock.cancel(id);
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("pagehide", suspend);
+    };
   }, [playing, clock]);
 
   useEffect(() => {
@@ -108,8 +143,16 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
     const at = snapTick(playback.current.tick, score.frameRate, snapping);
     commit(addStopFade(score, { stopId: stop.id, stopLabel: `stop ${stop.number} (${stop.zoneName})`, lightId: light.id, at, level: 1, frames: 48 }), "add light fade", addRef.current);
   };
-  const toggle = () => { playback.current.apply({ kind: playback.current.playing ? "pause" : "play" }); sync(); };
-  const go = () => { playback.current.apply({ kind: "go" }); sync(); const last = playback.current.events.at(-1);
+  const toggle = () => {
+    if (document.visibilityState === "hidden") return;
+    interruption.current = false;
+    setInterrupted(false);
+    playback.current.apply({ kind: playback.current.playing ? "pause" : "play" });
+    sync();
+  };
+  const go = () => {
+    if (interruption.current || document.visibilityState === "hidden") return;
+    playback.current.apply({ kind: "go" }); sync(); const last = playback.current.events.at(-1);
     setMessage(last?.type === "cue" ? { text: `Fired ${last.cueId}`, kind: "status" } : { text: "No cue is waiting for Go", kind: "status" }); };
   const onKeyDown = (e: KeyboardEvent) => {
     if (typing(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -124,6 +167,7 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
   return (
     <section aria-label="Rehearsal" className="space-y-3 p-3 text-sm" onKeyDown={onKeyDown} data-testid="rehearsal-panel">
       <h2 className="font-semibold">Rehearse</h2>
+      <p className="text-xs text-muted-foreground">Simulation only</p>
       {stops.length === 0 ? (
         <p data-testid="rehearsal-no-stops">This scene has no journey stops yet. Add a visitor route with stops in the Experience plan; each cue is placed at a stop.</p>
       ) : (
@@ -136,11 +180,12 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
       <div className="flex flex-wrap gap-2">
         <button ref={addRef} type="button" className="min-h-11 rounded border px-3" disabled={!stop} aria-describedby={message?.kind === "alert" ? "rehearsal-message" : undefined} onClick={addFade}>Add light fade</button>
         <button type="button" className="min-h-11 rounded border px-3" aria-disabled={!validation.ok || undefined} aria-describedby={validation.ok ? undefined : "rehearsal-play-reason"}
-          onClick={() => { if (validation.ok) toggle(); }}>{playing ? "Pause" : "Play"}</button>
-        {(heldCue || advanced) && <button type="button" className="min-h-11 rounded border px-3" aria-keyshortcuts="G" onClick={go}>Go</button>}
+          onClick={() => { if (validation.ok) toggle(); }}>{playing ? "Pause" : interrupted ? "Resume rehearsal" : "Play"}</button>
+        {(heldCue || advanced) && <button type="button" className="min-h-11 rounded border px-3" aria-keyshortcuts="G" disabled={interrupted} onClick={go}>Go</button>}
       </div>
       {!validation.ok && <p id="rehearsal-play-reason" className="text-muted-foreground">{validation.reason}</p>}
-      <p role="status" data-testid="rehearsal-status">{heldCue ? `Holding for Go at ${heldCue.label ?? heldCue.id}` : playing ? "Playing" : tick ? `Paused at ${formatTimecode(tick, rate)}` : ""}</p>
+      <p role="status" data-testid="rehearsal-status">{interrupted ? `Interrupted at ${formatTimecode(tick, rate)}. Resume to continue.` :
+        heldCue ? `Holding for Go at ${heldCue.label ?? heldCue.id}` : playing ? "Playing" : tick ? `Paused at ${formatTimecode(tick, rate)}` : ""}</p>
       {message && <p id="rehearsal-message" role={message.kind} data-testid="rehearsal-message">{message.text}</p>}
       <button type="button" className="min-h-11 underline" aria-expanded={advanced} aria-controls="rehearsal-advanced" onClick={() => setAdvanced((v) => !v)}>Timing and cue details</button>
       {advanced && (

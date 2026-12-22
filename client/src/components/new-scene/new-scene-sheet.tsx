@@ -104,6 +104,7 @@ export interface NewSceneInput {
   brief?: string;
   discipline?: Discipline;
   referenceKeys?: string[];
+  fixedDimensions?: { width: number; depth: number; height: number };
   startBreakdown?: boolean;
   /** #362: the start the Scenes page chose (Try a sample or Start blank). */
   start?: CreationStart;
@@ -239,8 +240,8 @@ function BreakdownFlow({
       initial.discipline ?? "stage",
     ),
     [references, setReferences] = useState(initial.referenceKeys ?? []),
-    [fixed, setFixed] = useState(false),
-    [dimensions, setDimensions] = useState({
+    [fixed, setFixed] = useState(!!initial.fixedDimensions),
+    [dimensions, setDimensions] = useState(initial.fixedDimensions ?? {
       width: 24,
       depth: 18,
       height: 12,
