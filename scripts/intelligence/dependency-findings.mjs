@@ -127,6 +127,12 @@ function document({ source, repository, sha, run, evaluation, reason, findings }
   });
 }
 
+/** The ranges of one advisory, sorted and joined as npm writes alternatives; the package's own range if one is unusable or the list is too long. */
+function rangesOf(entries, fallback) {
+  const joined = [...new Set(entries.map((a) => a.range))].sort().join(' || ');
+  return entries.every((a) => VERSION.test(a.range ?? '')) && VERSION.test(joined) ? joined : fallback;
+}
+
 /**
  * From classify()'s result (scripts/ci/npm-audit.mjs). An "unavailable" result
  * is not evaluated; a "findings" result with packages but no advisories keeps
@@ -146,15 +152,17 @@ export function fromNpmAudit(result, { repository, sha, run = null }) {
     if (!PACKAGE.test(p?.name ?? '') || !Array.isArray(p.advisories) || !Array.isArray(p.via) ||
       p.advisories.length >= 20 || p.via.length >= 20 || p.advisories.some((a) => !ghsaOf(a?.url)) || p.via.some((v) => !PACKAGE.test(v))) return incomplete();
     const range = VERSION.test(p.range ?? '') ? p.range : null;
-    const advisories = (p.advisories ?? []).filter((a) => ghsaOf(a.url));
-    for (const a of advisories)
+    // npm lists an advisory once per affected range, so one advisory can appear
+    // several times on a package. That is one finding with all of its ranges.
+    const byAdvisory = Map.groupBy(p.advisories, (a) => ghsaOf(a.url));
+    for (const [ghsa, entries] of byAdvisory)
       findings.push({
-        id: findingId(p.name, ghsaOf(a.url)),
+        id: findingId(p.name, ghsa),
         package: p.name,
-        version: VERSION.test(a.range ?? '') ? a.range : range,
-        severity: severityOf(a.severity) ?? severityOf(p.severity),
-        ghsa: ghsaOf(a.url),
-        url: advisoryUrl(ghsaOf(a.url)),
+        version: rangesOf(entries, range),
+        severity: SEVERITIES.find((s) => entries.some((a) => a.severity === s)) ?? severityOf(p.severity),
+        ghsa,
+        url: advisoryUrl(ghsa),
         direct: p.direct === true,
         fixAvailable: p.fix === 'none' ? false : p.fix === 'unknown' ? null : true,
       });
