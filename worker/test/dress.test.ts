@@ -1,4 +1,4 @@
-import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
@@ -295,6 +295,38 @@ describe("job lifecycle through the fake adapter", () => {
       expect(await files(id)).toEqual([]);
       const status = await env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(id)).fetch("https://do/status");
       expect(await status.json()).toEqual({ job: null, unadmitted: [] });
+    });
+
+    it("never removes an accepted file when the job stopped right after saving its row", async () => {
+      const id = await finishWith(async () => undefined);
+      const accepted = await files(id);
+      const stray = `users/${user.id}/models/${id}.stray`;
+      await env.BUCKET.put(stray, "late");
+      await runInDurableObject(env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(id)), async (_job, state) => {
+        await state.storage.put("unadmitted", { jobId: id, userId: user.id, keys: [...accepted, stray], attempts: 0 });
+        await state.storage.setAlarm(Date.now() + 60_000);
+      });
+      await complete(id);
+      expect(await files(id)).toEqual(accepted);
+    });
+
+    it("removes files a host uploaded for a job that was cancelled", async () => {
+      const at = (jobId: string) => `users/${user.id}/models/${jobId}/`;
+      restore.push(registerAdapter({
+        ...fake,
+        prefix: ({ jobId }) => at(jobId),
+        poll: async (_key, state) => {
+          const jobId = state.taskId.replace("task-", "");
+          await env.BUCKET.put(`${at(jobId)}part.glb`, "glb", { customMetadata: { source: "host", userId: user.id, jobId } });
+          return { status: "succeeded", progress: 100, outputs: [
+            { url: "", storedKey: `${at(jobId)}part.glb`, format: "glb" },
+            { url: "https://provider.test/model.obj", format: "obj" },
+          ] };
+        },
+      }));
+      const id = await finishWith(cancelJob);
+      expect((await jobRows())[0].status).toBe("cancelled");
+      expect(await files(id)).toEqual([]);
     });
 
     it("removes the first file when a later one cannot be stored", async () => {
