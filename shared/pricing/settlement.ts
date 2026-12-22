@@ -95,6 +95,8 @@ export interface Receipt {
   accountingEventId: string;
   logicalJobId: string;
   rateVersion: string;
+  /** Present on new receipts so an unresolved receipt can retain its quote on replay. */
+  quoteBasis?: Pick<Authorization, "models" | "scope" | "quotedRetailUsd" | "estimate">;
   status: "settled" | "released" | "unresolved";
   lines: ReceiptLine[];
   capRetailUsd: string;
@@ -111,23 +113,42 @@ export type SettleResult = { ok: true; receipt: Receipt } | { ok: false; reason:
 export function settle(catalog: Catalog, auth: Authorization, attempts: Attempt[]): SettleResult {
   const lines: ReceiptLine[] = [];
   const customer: Exact[] = [], operator: Exact[] = [];
-  let unresolved = false, neuronTelemetry = 0;
+  // An empty report does not attest to cancellation or zero metered usage.
+  let unresolved = attempts.length === 0 && auth.models.length > 0;
+  let neuronTelemetry = 0;
   const accepted = attempts.filter((a) => a.outcome === "completed");
   if (accepted.length > 1) return { ok: false, reason: "invalid-usage", detail: "More than one accepted result for one logical job" };
+  const attemptIds = new Set<string>();
+  const scope = auth.scope ? new Set(auth.scope) : null;
 
   for (const attempt of attempts) {
+    if (!attempt.attemptId || attemptIds.has(attempt.attemptId)) {
+      return { ok: false, reason: "invalid-usage", detail: "Missing or duplicate attempt ID" };
+    }
+    attemptIds.add(attempt.attemptId);
     if (!auth.models.includes(attempt.model))
       return { ok: false, reason: "model-substituted", detail: `${attempt.model} was not in the authorized quote` };
     const pricedUnits = new Set(
       catalogUnits(catalog, auth.rateVersion, attempt.model),
     );
+    const seenUnits = new Set<string>();
+    const lineStart = lines.length;
     for (const u of attempt.usage) {
+      if (seenUnits.has(u.unit)) {
+        return { ok: false, reason: "invalid-usage", detail: `${attempt.attemptId} repeats the ${u.unit} meter` };
+      }
+      seenUnits.add(u.unit);
       // Neurons and token counts describe the same consumption: bill one.
       if (u.unit === "neuron" && pricedUnits.size > 0 && !pricedUnits.has("neuron")) {
-        if (u.quantity !== undefined && Number.isSafeInteger(u.quantity) && u.quantity >= 0) neuronTelemetry += u.quantity;
+        if (u.source === "metered" && u.quantity !== undefined) {
+          if (!Number.isSafeInteger(u.quantity) || u.quantity < 0 || !Number.isSafeInteger(neuronTelemetry + u.quantity)) {
+            return { ok: false, reason: "invalid-usage", detail: `${attempt.attemptId} has invalid neuron telemetry` };
+          }
+          neuronTelemetry += u.quantity;
+        }
         continue;
       }
-      if (auth.scope && !auth.scope.includes(`${attempt.model} ${u.unit}`))
+      if (scope && !scope.has(`${attempt.model} ${u.unit}`))
         return { ok: false, reason: "scope-changed", detail: `${attempt.model} ${u.unit} was not in the authorized quote; quote again` };
       const payer = attempt.outcome === "completed" ? "customer" : "operator";
       if (u.source !== "metered" || u.quantity === undefined) {
@@ -147,6 +168,19 @@ export function settle(catalog: Catalog, auth: Authorization, attempts: Attempt[
         billedQuantity: u.quantity, retailUsd: toExactString(retail), payer: isZero(retail) ? "none" : payer,
       });
     }
+    if (attempt.outcome === "completed") {
+      // Historical authorizations did not record a unit scope. Keep their
+      // historical pricing rules, while requiring some actual usage evidence.
+      const prefix = `${attempt.model} `;
+      for (const pair of scope ?? []) {
+        if (!pair.startsWith(prefix)) continue;
+        const unit = pair.slice(prefix.length);
+        if (seenUnits.has(unit)) continue;
+        unresolved = true;
+        lines.push({ attemptId: attempt.attemptId, model: attempt.model, unit, usageSource: "missing", billedQuantity: null, retailUsd: null, payer: "customer" });
+      }
+      if (lines.length === lineStart) unresolved = true;
+    }
   }
 
   const cap = parseExact(auth.capRetailUsd);
@@ -160,6 +194,12 @@ export function settle(catalog: Catalog, auth: Authorization, attempts: Attempt[
       accountingEventId: auth.accountingEventId,
       logicalJobId: auth.logicalJobId,
       rateVersion: auth.rateVersion,
+      quoteBasis: {
+        models: [...auth.models].sort(),
+        scope: auth.scope ? [...auth.scope].sort() : undefined,
+        quotedRetailUsd: auth.quotedRetailUsd,
+        estimate: auth.estimate,
+      },
       status: unresolved ? "unresolved" : isZero(charged) ? "released" : "settled",
       lines,
       capRetailUsd: auth.capRetailUsd,
@@ -176,18 +216,33 @@ function catalogUnits(catalog: Catalog, version: string, model: string): string[
   return card ? card.entries.filter((e) => e.model === model).map((e) => e.unit) : [];
 }
 
+function sameQuoteBasis(a: Receipt["quoteBasis"], b: Receipt["quoteBasis"]) {
+  return a !== undefined && b !== undefined && a.quotedRetailUsd === b.quotedRetailUsd && a.estimate === b.estimate
+    && JSON.stringify(a.models) === JSON.stringify(b.models) && JSON.stringify(a.scope) === JSON.stringify(b.scope);
+}
+
 /**
- * One receipt per accounting event, and each refund once. Duplicate
- * deliveries return the stored result instead of charging or refunding again.
+ * One receipt per logical job and accounting event, and each refund once.
+ * An unresolved receipt may finalize under the same authorization. A final
+ * receipt stays immutable on replay.
  */
 export class SettlementBook {
   private receipts = new Map<string, Receipt>();
+  private eventsByJob = new Map<string, string>();
   private refunds = new Map<string, { accountingEventId: string; amountUsd: string }>();
 
   complete(receipt: Receipt): { receipt: Receipt; duplicate: boolean } {
-    const prior = this.receipts.get(receipt.accountingEventId);
-    if (prior) return { receipt: prior, duplicate: true };
+    const event = this.eventsByJob.get(receipt.logicalJobId) ?? receipt.accountingEventId;
+    const prior = this.receipts.get(event);
+    if (prior) {
+      const canFinalize = prior.status === "unresolved" && receipt.status !== "unresolved"
+        && prior.accountingEventId === receipt.accountingEventId && prior.logicalJobId === receipt.logicalJobId
+        && prior.rateVersion === receipt.rateVersion && prior.capRetailUsd === receipt.capRetailUsd
+        && sameQuoteBasis(prior.quoteBasis, receipt.quoteBasis);
+      if (!canFinalize) return { receipt: prior, duplicate: true };
+    }
     this.receipts.set(receipt.accountingEventId, receipt);
+    this.eventsByJob.set(receipt.logicalJobId, receipt.accountingEventId);
     return { receipt, duplicate: false };
   }
 
