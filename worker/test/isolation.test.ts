@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import { env } from "cloudflare:test";
 import { resetDatabase, registerUser, request, requestAs, json, type TestUser } from "./helpers";
 
 beforeEach(resetDatabase);
@@ -60,6 +61,7 @@ describe("anonymous access", () => {
     ["POST", "/api/tasks"],
     ["GET", "/api/tasks/task-1"],
     ["PATCH", "/api/tasks/task-1"],
+    ["PUT", "/api/tasks/task-1/active-sprint"],
     ["DELETE", "/api/tasks/task-1"],
     ["GET", "/api/sprints"],
     ["GET", "/api/sprints/sprint-1"],
@@ -198,6 +200,28 @@ describe("cross-user isolation", () => {
       json("POST", { title: "Probe", projectId: project.id }),
     );
     expect(res.status).toBe(400);
+  });
+
+  it("assigns a backlog task to an owned active sprint once without replacing a concurrent assignment", async () => {
+    const owner = await registerUser("sprint-owner@example.test");
+    const other = await registerUser("sprint-other@example.test");
+    const task = await createTask(owner);
+    await env.DB.batch([
+      ["first", owner.id, "active"], ["second", owner.id, "active"],
+      ["completed", owner.id, "completed"], ["foreign", other.id, "active"],
+    ].map(([id, userId, status]) => env.DB.prepare(`
+      INSERT INTO sprints (id,user_id,name,start_date,end_date,status) VALUES (?, ?, ?, '2026-12-01', '2026-12-31', ?)
+    `).bind(id, userId, id, status)));
+    const assign = (user: TestUser, sprintId: string) => requestAs(user, `/api/tasks/${task.id}/active-sprint`, json("PUT", { sprintId }));
+    expect((await assign(other, "foreign")).status).toBe(404);
+    expect((await assign(owner, "foreign")).status).toBe(409);
+    expect((await assign(owner, "completed")).status).toBe(409);
+
+    const results = await Promise.all([assign(owner, "first"), assign(owner, "second")]);
+    expect(results.map((response) => response.status).sort()).toEqual([200, 409]);
+    const saved = await results.find((response) => response.ok)!.json() as { sprintId: string };
+    expect(await (await assign(owner, saved.sprintId)).json()).toEqual(saved);
+    expect(await (await requestAs(owner, `/api/tasks/${task.id}`)).json()).toEqual(saved);
   });
 
   it("does not serve another user's asset", async () => {
