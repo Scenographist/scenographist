@@ -88,7 +88,7 @@ test('real OAuth consent confines grants, refuses stale writes, rotates, expires
  expect((await call(rotated.access_token,'get_scene',{sceneId:scene.id})).status()).toBe(401);
  await authSlot();const afterRevoke=await api.post('/api/oauth/token',{form:{grant_type:'refresh_token',client_id:client.client_id,resource,refresh_token:rotated.refresh_token}});expect(afterRevoke.status()).toBe(400);
  const rows=(await auditRows()).filter(row=>row.client_id===client.client_id);
- for(const [event,outcome,reason]of [['authorize','granted','read'],['authorize','granted','write'],['access','refused','expired'],['revoke','granted',null]] as const)expect(rows.some(r=>r.event===event&&r.outcome===outcome&&(reason===null||r.reason===reason))).toBe(true);
+ for(const [event,outcome,reason]of [['authorize','granted','read'],['authorize','granted','write'],['access','refused','insufficient_scope'],['access','refused','expired'],['revoke','granted',null]] as const)expect(rows.some(r=>r.event===event&&r.outcome===outcome&&(reason===null||r.reason===reason))).toBe(true);
  const stored=JSON.stringify(rows);for(const secret of secrets)expect(stored.includes(secret)).toBe(false);
  await info.attach('oauth-acceptance',{body:JSON.stringify({transport:'real local HTTP + browser consent',scope:'one selected project',staleWrite:'refused without mutation',expiry:'401',revokedNextCall:'401',auditRows:rows.length,credentialValuesAttached:false,claudeCodeModelRead:'NOT RUN',providerCalls:0}),contentType:'application/json'});
  }finally{await new Promise<void>(resolve=>callbackServer.close(()=>resolve()))}

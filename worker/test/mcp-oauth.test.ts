@@ -215,6 +215,15 @@ describe("authorization code flow", () => {
     expect(challenge).toContain('error="insufficient_scope"');
     expect(challenge).toContain('scope="scenes:read scenes:write"');
     expect(challenge).toContain(`resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/api/mcp"`);
+    const entries = await auditRows();
+    const grant = entries.find((entry) => entry.event === "token" && entry.outcome === "granted");
+    expect(grant?.token_id).toBeTruthy();
+    expect(entries.filter((entry) => entry.event === "access")).toEqual([
+      expect.objectContaining({
+        outcome: "refused", reason: "insufficient_scope", user_id: user.id,
+        client_id: CLIENT, token_id: grant?.token_id,
+      }),
+    ]);
     const tools = (await (await rpc(read.access_token, "tools/list")).json()) as { result: { tools: { name: string }[] } };
     expect(tools.result.tools.map((t) => t.name)).not.toContain("move");
 
@@ -222,6 +231,34 @@ describe("authorization code flow", () => {
     expect(write.scope).toBe("scenes:read scenes:write");
     const allowed = await rpc(write.access_token, "tools/call", { name: "move", arguments: { sceneId: sceneA, id: "missing", position: { x: 0, y: 0, z: 0 } } });
     expect(allowed.status).toBe(200);
+  });
+
+  it("answers unknown or malformed tool calls without asking for write scope", async () => {
+    const read = await connect({ project: projectA });
+    const unknown = await rpc(read.access_token, "tools/call", { name: "list_scene", arguments: {} });
+    expect(unknown.status).toBe(200);
+    expect(unknown.headers.has("WWW-Authenticate")).toBe(false);
+    expect(await unknown.json()).toMatchObject({ error: { code: -32602, message: "Unknown tool: list_scene" } });
+
+    const malformed = await rpc(read.access_token, "tools/call", { name: "move", arguments: [] });
+    expect(malformed.status).toBe(200);
+    expect(malformed.headers.has("WWW-Authenticate")).toBe(false);
+    expect(await malformed.json()).toMatchObject({ error: { code: -32602, message: "arguments must be an object" } });
+
+    const envelope = await requestWithBearer(read.access_token, "/api/mcp", json("POST", {
+      jsonrpc: "1.0", id: 1, method: "tools/call", params: { name: "move" },
+    }));
+    expect(envelope.status).toBe(200);
+    expect(envelope.headers.has("WWW-Authenticate")).toBe(false);
+    expect(await envelope.json()).toMatchObject({ error: { code: -32600, message: "Invalid request" } });
+
+    const notification = await requestWithBearer(read.access_token, "/api/mcp", json("POST", {
+      jsonrpc: "2.0", method: "tools/call", params: { name: "move", arguments: { sceneId: sceneA } },
+    }));
+    expect(notification.status).toBe(202);
+    expect(notification.headers.has("WWW-Authenticate")).toBe(false);
+    expect((await auditRows()).filter((entry) => entry.event === "access")).toEqual([]);
+    expect(await listScenes(read.access_token)).toEqual([sceneA]);
   });
 
   it("lets the user narrow write to read on the consent page", async () => {

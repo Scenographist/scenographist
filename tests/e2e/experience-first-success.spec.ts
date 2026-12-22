@@ -24,6 +24,7 @@ test(`a new designer reaches a saved first zone from a free scene with zero prov
   const planning = page.locator('summary', { hasText: 'Experience / Exhibition planning' });
   await planning.focus(); await page.keyboard.press('Enter');
   await page.getByLabel('Planning preset').selectOption('experiential');
+  await page.getByRole('button', { name: 'Apply preset', exact: true }).press('Enter');
   // First empty-plan dead end, as shipped: both messages point to drawing a zone.
   await expect(page.getByText('No zones yet. Draw a zone in Plan to begin.')).toBeVisible();
   await expect(page.getByTestId('journey-rail')).toContainText('No journey stops yet.');
