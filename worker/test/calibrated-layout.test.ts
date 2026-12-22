@@ -47,6 +47,32 @@ it("fits authored floor boxes with Y-up pose, sub-pixel residuals and determinis
   expect(fit.fits.every(f => f.state === "estimated" && f.residualPx < 1e-7)).toBe(true);
 });
 
+it("derives scale from the floor span between two photo points", () => {
+  const input = authored();
+  const anchor = { anchor: "floor-span", points: input.observations[0].corners.slice(0, 2), distanceM: 2.5 };
+  const fit = calibratedFootprints({ ...input, scale: anchor });
+  if (fit.state !== "estimated" || !fit.result) throw new Error("anchor must fit");
+  expect(fit.metresPerUnit).toBeCloseTo(1.25, 8);
+  expect(fit.result.objects[0].size.width).toBeCloseTo(2.5, 8);
+  expect(fit.result.objects[0].size.depth).toBeCloseTo(1.875, 8);
+  expect(fit.result.objects[0].size.height).toBe(1);
+  expect(fit.result.objects[0].centre.x).toBeCloseTo(-2.5, 8);
+  const reversed = calibratedFootprints({ ...input, scale: { ...anchor, points: [...anchor.points].reverse() } });
+  expect(reversed).toEqual(fit);
+});
+
+it("refuses anchor points outside the photo, past the horizon, or at the same position", () => {
+  const input = authored();
+  const [a] = input.observations[0].corners;
+  for (const points of [[a, a], [a, [1280, 360]]]) {
+    expect(calibratedFootprints({ ...input, scale: { anchor: "floor-span", points, distanceM: 2 } }))
+      .toEqual({ state: "refused", reason: "invalid-scale-anchor" });
+  }
+  const camera = { ...input.camera, cy: 600 };
+  expect(calibratedFootprints({ ...input, camera, scale: { anchor: "floor-span", points: [a, [640, 0]], distanceM: 2 } }))
+    .toEqual({ state: "refused", reason: "invalid-scale-anchor" });
+});
+
 it("refuses unknown scale, mirrored and non-finite frames, and holds occlusion and duplicate masks", () => {
   expect(calibratedFootprints({ ...authored(), scale: null })).toEqual({ state: "refused", reason: "scale-missing" });
   expect(calibratedFootprints({ ...authored(), camera: { ...anchors, right: [-1, 0, 0] } })).toEqual({ state: "refused", reason: "invalid-camera-basis" });
@@ -77,7 +103,8 @@ it("requires a current preview, uses only project-owned photos and applies a sub
     contentType: "image/png", bytes: Uint8Array.from(atob(calibratedPhotoPng), c => c.charCodeAt(0)),
   });
   const path = `/api/scenes/${scene.id}/calibrated-layout`;
-  const input = authored(photo.file.id);
+  const fixture = authored(photo.file.id);
+  const input = { ...fixture, scale: { anchor: "floor-span", points: fixture.observations[0].corners.slice(0, 2), distanceM: 2.5 } };
   expect((await requestAs(other, path + "/preview", json("POST", input))).status).toBe(404);
   expect((await requestAs(owner, `/api/scenes/${sibling.id}/calibrated-layout/preview`, json("POST", input))).status).toBe(404);
   const response = await requestAs(owner, path + "/preview", json("POST", input));
@@ -87,12 +114,13 @@ it("requires a current preview, uses only project-owned photos and applies a sub
     calibration, baseRevision, previewDigest, objectIds: ["red-block"],
   }));
   expect((await getScene(owner, scene.id)).objects).toEqual([]);
-  expect((await apply({ ...input, scale: { ...input.scale, metresPerUnit: 2 } })).status).toBe(409);
+  expect((await apply({ ...input, scale: { ...input.scale, distanceM: 2 } })).status).toBe(409);
   expect((await apply()).status).toBe(200);
   expect((await apply()).status).toBe(409);
   const reopened = await getScene(owner, scene.id);
   expect(reopened.objects).toHaveLength(1);
   expect(reopened.objects[0]).toMatchObject({ name: "Red block", kind: "box", provenance: "visual only", asset: null });
+  expect(reopened.objects[0].size.width).toBeCloseTo(2.5, 8);
   expect(reopened.objects[0].notes).toContain(photo.file.id);
   expect(await env.DB.prepare("SELECT COUNT(*) AS count FROM generation_jobs WHERE scene_id = ?").bind(scene.id).first("count")).toBe(0);
   await env.BUCKET.delete(projectFilePrefix(owner.id, scene.projectId) + photo.file.id);

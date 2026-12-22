@@ -11,6 +11,7 @@ const id = z.string().regex(/^[A-Za-z0-9_-]{1,60}$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const size = z.number().int().min(1).max(16_384);
 const length = z.number().finite().min(0.01).max(1000);
+const scaleFactor = z.number().min(0.001).max(1000);
 
 export const calibratedLayoutSchema = z.object({
   source: z.object({ fileId: digest, width: size, height: size }).strict(),
@@ -18,7 +19,10 @@ export const calibratedLayoutSchema = z.object({
     id, fx: z.number().finite().positive().max(100_000), fy: z.number().finite().positive().max(100_000),
     cx: bounded, cy: bounded, position: vector, right: direction, down: direction, forward: direction,
   }).strict(),
-  scale: z.object({ anchor: id, metresPerUnit: z.number().min(0.001).max(1000) }).strict().nullable(),
+  scale: z.union([
+    z.object({ anchor: id, metresPerUnit: scaleFactor }).strict(),
+    z.object({ anchor: id, points: z.tuple([point, point]), distanceM: length }).strict(),
+  ]).nullable(),
   observations: z.array(z.object({
     id, maskDigest: digest, label: z.string().trim().min(1).max(120),
     // Actual observed floor intersections in perimeter order, or null for an occluded vertex.
@@ -66,20 +70,37 @@ function distance(a: Point, b: Point) {
   return Math.hypot(a[0] - b[0], a[1] - b[1]);
 }
 
+function insideImage([x, y]: Point, source: Input["source"]) {
+  return x >= 0 && y >= 0 && x < source.width && y < source.height;
+}
+
+function metresPerUnit(input: Input, scale: NonNullable<Input["scale"]>): number | null {
+  if ("metresPerUnit" in scale) return scale.metresPerUnit;
+  const [a, b] = scale.points;
+  if (!insideImage(a, input.source) || !insideImage(b, input.source)) return null;
+  const start = floorIntersection(input.camera, a);
+  const end = floorIntersection(input.camera, b);
+  if (!start || !end) return null;
+  const span = distance(start, end);
+  if (span <= CAMERA_TOLERANCE || !Number.isFinite(span)) return null;
+  const derived = scaleFactor.safeParse(scale.distanceM / span);
+  return derived.success ? derived.data : null;
+}
+
 type HoldReason = "occluded" | "height-missing" | "duplicate-mask" | "outside-image" |
   "unreliable-intersection" | "not-rectangular";
 type ObjectFit =
   | { id: string; state: "held"; reason: HoldReason }
   | { id: string; state: "estimated"; object: LayoutObject; residualPx: number };
 
-function fit(input: Input, observation: Input["observations"][number], duplicate: boolean): ObjectFit {
+function fit(input: Input, observation: Input["observations"][number], scale: number, duplicate: boolean): ObjectFit {
   const { camera, source } = input;
   const hold = (reason: HoldReason): ObjectFit => ({ id: observation.id, state: "held", reason });
   if (duplicate) return hold("duplicate-mask");
   if (observation.heightM === null) return hold("height-missing");
   const pixels = observation.corners.filter((p): p is Point => p !== null);
   if (pixels.length !== 4) return hold("occluded");
-  if (pixels.some(([x, y]) => x < 0 || y < 0 || x >= source.width || y >= source.height)) return hold("outside-image");
+  if (pixels.some(pixel => !insideImage(pixel, source))) return hold("outside-image");
 
   const floor = pixels.map(pixel => floorIntersection(camera, pixel)).filter((p): p is Point => p !== null);
   if (floor.length !== 4) return hold("unreliable-intersection");
@@ -104,7 +125,6 @@ function fit(input: Input, observation: Input["observations"][number], duplicate
   const residualPx = Math.max(...projected.map((p, i) => distance(p!, pixels[i])));
   if (residualPx > MAX_FOOTPRINT_RESIDUAL_PX) return hold("not-rectangular");
 
-  const scale = input.scale!.metresPerUnit;
   if ([width * scale, depth * scale].some(n => !Number.isFinite(n) || n < 0.01 || n > 1000))
     return hold("unreliable-intersection");
   return {
@@ -119,8 +139,8 @@ function fit(input: Input, observation: Input["observations"][number], duplicate
 }
 
 export function calibratedFootprints(raw: unknown):
-  | { state: "refused"; reason: "invalid-input" | "invalid-camera-basis" | "duplicate-object-id" | "scale-missing" }
-  | { state: "estimated"; algorithm: typeof CALIBRATED_LAYOUT; fits: ObjectFit[]; result: LayoutResult | null } {
+  | { state: "refused"; reason: "invalid-input" | "invalid-camera-basis" | "duplicate-object-id" | "scale-missing" | "invalid-scale-anchor" }
+  | { state: "estimated"; algorithm: typeof CALIBRATED_LAYOUT; metresPerUnit: number; fits: ObjectFit[]; result: LayoutResult | null } {
   const parsed = calibratedLayoutSchema.safeParse(raw);
   if (!parsed.success) return { state: "refused", reason: "invalid-input" };
   const input = parsed.data;
@@ -128,6 +148,8 @@ export function calibratedFootprints(raw: unknown):
   if (new Set(input.observations.map(o => o.id)).size !== input.observations.length)
     return { state: "refused", reason: "duplicate-object-id" };
   if (!input.scale) return { state: "refused", reason: "scale-missing" };
+  const scale = metresPerUnit(input, input.scale);
+  if (scale === null) return { state: "refused", reason: "invalid-scale-anchor" };
   const masks = new Map<string, number>();
   const footprints = new Map<string, number>();
   const signature = (observation: Input["observations"][number]) =>
@@ -139,8 +161,8 @@ export function calibratedFootprints(raw: unknown):
   }
   const fits = input.observations.map(o => {
     const key = signature(o);
-    return fit(input, o, masks.get(o.maskDigest)! > 1 || (key !== null && (footprints.get(key) ?? 0) > 1));
+    return fit(input, o, scale, masks.get(o.maskDigest)! > 1 || (key !== null && (footprints.get(key) ?? 0) > 1));
   });
   const objects = fits.flatMap(f => f.state === "estimated" ? [f.object] : []);
-  return { state: "estimated", algorithm: CALIBRATED_LAYOUT, fits, result: objects.length ? layoutResultSchema.parse({ scale: 1, objects }) : null };
+  return { state: "estimated", algorithm: CALIBRATED_LAYOUT, metresPerUnit: scale, fits, result: objects.length ? layoutResultSchema.parse({ scale: 1, objects }) : null };
 }
