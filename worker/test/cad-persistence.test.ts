@@ -41,6 +41,10 @@ it('applies, replays and restores a bounded cut without replacing an earlier tak
   const saved = await getScene(owner, scene.id);
   expect(saved.objects).toHaveLength(1);
   expect(saved.objects[0]).toMatchObject({ id: first.objectId, params: second.params, provenance: 'visual only' });
+  const mesh = await requestAs(owner, `/api/assets/${saved.objects[0].asset}`);
+  expect(mesh.status).toBe(200);
+  expect(mesh.headers.get('Content-Type')).toBe('model/gltf-binary');
+  expect((await requestAs(other, `/api/assets/${saved.objects[0].asset}`)).status).toBe(403);
 
   expect((await requestAs(owner, route + '/apply', json('POST', { ...input, operationId: 'stale-editor' }))).status).toBe(409);
   expect((await requestAs(owner, route + '/apply', json('POST', { ...input, spec: noCut }))).status).toBe(409);
@@ -142,6 +146,11 @@ it('keeps project CAD meshes for history and clears them on owner project deleti
   expect(response.status).toBe(200);
   const key = (await getScene(owner, scene.id)).objects[0].asset!;
   expect(await env.BUCKET.head(key)).not.toBeNull();
+  const mesh = await requestAs(owner, `/api/assets/${key}`);
+  expect(mesh.status).toBe(200);
+  expect(new TextDecoder().decode((await mesh.arrayBuffer()).slice(0, 4))).toBe('glTF');
+  const other = await registerUser('cad-delete-other@example.test');
+  expect((await requestAs(other, `/api/assets/${key}`)).status).toBe(403);
   const removed = await requestAs(owner, `/api/projects/${scene.projectId}`, { method: 'DELETE' });
   expect(removed.status).toBe(204);
   expect(await env.BUCKET.head(key)).toBeNull();
