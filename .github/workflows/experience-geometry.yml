@@ -43,6 +43,9 @@ jobs:
       - id: spatial-receipts
         if: ${{ !cancelled() && steps.geometry-check.outcome == 'success' }}
         run: node scripts/intelligence/spatial-receipts.mjs test-results/experience-geometry --route-report test-results/experience-geometry/route-report.json --out test-results/experience-geometry --tested-sha "$(git rev-parse HEAD)"
+      - name: Opening schedule receipt
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: node --import tsx script/evaluate-opening-receipts.ts test-results/experience-geometry "$(git rev-parse HEAD)"
       # The AV stages are independent of the geometry stages, so they still run
       # (and still diagnose) when a geometry stage fails.
       - id: av-evaluate

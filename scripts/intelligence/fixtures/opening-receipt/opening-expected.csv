@@ -1,0 +1,13 @@
+Opening ID,Opening,Type,Host wall ID,Host wall,Width (m),Height (m),Bottom (m),Head (m),Hinge,Swing,X (m),Z (m),Yaw (deg),Fit,Provenance,Source
+centre-above,Boundary opening,window,wall,Fixture wall,1,1,1,2,,,0,0.101,0,centre 0.001 m off host wall line,exact,"live scene, revision 7"
+centre-below,Boundary opening,window,wall,Fixture wall,1,1,1,2,,,0,0.101,0,within host wall,exact,"live scene, revision 7"
+centre-exact,Boundary opening,window,wall,Fixture wall,1,1,1,2,,,0,0.101,0,within host wall,exact,"live scene, revision 7"
+end-above,Boundary opening,window,wall,Fixture wall,1,1,1,2,,,2.501,0,0,extends 0.001 m past host wall end,exact,"live scene, revision 7"
+end-below,Boundary opening,window,wall,Fixture wall,1,1,1,2,,,2.501,0,0,within host wall,exact,"live scene, revision 7"
+end-exact,Boundary opening,window,wall,Fixture wall,1,1,1,2,,,2.501,0,0,within host wall,exact,"live scene, revision 7"
+head-above,Boundary opening,window,wall,Fixture wall,1,1,2.001,3.001,,,0,0,0,head 0.001 m above host wall top,exact,"live scene, revision 7"
+head-below,Boundary opening,window,wall,Fixture wall,1,1,2.001,3.001,,,0,0,0,within host wall,exact,"live scene, revision 7"
+head-exact,Boundary opening,window,wall,Fixture wall,1,1,2.001,3.001,,,0,0,0,within host wall,exact,"live scene, revision 7"
+sill-above,Boundary opening,window,wall,Fixture wall,1,1,-0.001,0.999,,,0,0,0,sill 0.001 m below host wall base,exact,"live scene, revision 7"
+sill-below,Boundary opening,window,wall,Fixture wall,1,1,-0.001,0.999,,,0,0,0,within host wall,exact,"live scene, revision 7"
+sill-exact,Boundary opening,window,wall,Fixture wall,1,1,-0.001,0.999,,,0,0,0,within host wall,exact,"live scene, revision 7"
