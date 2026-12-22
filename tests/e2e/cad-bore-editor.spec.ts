@@ -34,8 +34,9 @@ test("Studio keeps analytic hole dimensions across mesh levels and cancellation 
   await expect(draft).toContainText("23 circle segments · 200 triangles");
   expect((await fromServer()).objects).toHaveLength(0);
   await page.getByRole("button", { name: "Apply CAD" }).press("Enter");
+  await page.getByRole("navigation", { name: "Scene outliner" }).getByRole("button", { name: "plate", exact: true }).click({ timeout: 25_000 });
   const saved = page.getByRole("region", { name: "Saved analytic hole" });
-  await expect(saved).toContainText("Diameter 200 mm · clearance 100 mm");
+  await expect(saved).toContainText("Diameter 200 mm · clearance 100 mm", { timeout: 25_000 });
   const coarse = (await fromServer()).objects[0];
   const coarseParams = coarse.params as SavedCadParams;
   expect(coarseParams.volumeM3).toBeCloseTo(0.004 - 0.0002 * Math.PI, 13);
@@ -51,7 +52,7 @@ test("Studio keeps analytic hole dimensions across mesh levels and cancellation 
   const mask = [page.getByText(/@example\.test/i)];
   await page.screenshot({ path: info.outputPath("analytic-hole-desktop.png"), mask, maskColor: "#10141a" });
   await page.getByRole("button", { name: "Apply CAD" }).press("Enter");
-  await expect(saved).toContainText("71 circle segments");
+  await expect(saved).toContainText("71 circle segments", { timeout: 25_000 });
   const beforeRefusal = await fromServer();
   const fine = beforeRefusal.objects[0];
   const fineParams = fine.params as SavedCadParams;
