@@ -2,6 +2,18 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import type { ProjectFile } from "../../shared/files";
+import { isOwnerSceneMedia } from "../lib/scene-media-access";
+
+it("limits project-scoped scene media to the owner's generated CAD mesh paths", () => {
+  const digest = "a".repeat(64);
+  const mesh = `users/fabricator/projects/gallery/cad/${digest}.glb`;
+  expect(isOwnerSceneMedia("fabricator", mesh, "gallery")).toBe(true);
+  expect(isOwnerSceneMedia("fabricator", mesh)).toBe(true);
+  expect(isOwnerSceneMedia("fabricator", mesh, "another-project")).toBe(false);
+  expect(isOwnerSceneMedia("another-owner", mesh, "gallery")).toBe(false);
+  expect(isOwnerSceneMedia("fabricator", `users/fabricator/projects/gallery/files/${digest}`, "gallery")).toBe(false);
+  expect(isOwnerSceneMedia("fabricator", "users/fabricator/projects/gallery/cad/draft.glb", "gallery")).toBe(false);
+});
 
 // Synthetic bytes only: a 1x1 PNG header plus a marker, never a real asset.
 const png = (marker: string) => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new TextEncoder().encode(marker)]);
