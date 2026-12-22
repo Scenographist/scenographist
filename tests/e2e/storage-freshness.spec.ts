@@ -19,3 +19,22 @@ test('actual project Files persist and Settings refresh warns on stale data then
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
  const {default:AxeBuilder}=await import('@axe-core/playwright');const result=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21aa','wcag22aa']).analyze();expect(result.violations.map(v=>({id:v.id,nodes:v.nodes.map(n=>n.target)}))).toEqual([]);
 });
+// #355: Files describes the same reading as Settings and keeps it when a refresh fails.
+test('Files keeps its last list, total and time after a failed refresh, never a zero, and recovers at 390 px',async({page,context})=>{
+ await page.setViewportSize({width:390,height:844});await fixtureOwner(context,'s01-files-freshness');
+ const project=await (await context.request.post('/api/projects',{data:{title:'Synthetic freshness',category:'stage-design',chatType:'concept'}})).json();
+ const upload=(name:string)=>context.request.post(`/api/projects/${project.id}/files`,{data:Buffer.from(`Bytes of ${name}`),headers:{'Content-Type':'application/octet-stream','X-Filename':encodeURIComponent(name)}});
+ expect((await upload('first.txt')).status()).toBe(201);
+ let fail=true;await page.route(`**/api/projects/${project.id}/files`,async route=>{if(fail)await route.fulfill({status:503,json:{error:'Synthetic temporary refusal'}});else await route.continue();});
+ await page.goto(`/files?project=${project.id}`);
+ const summary=page.getByTestId('files-summary');await expect(summary).toHaveText('File total unavailable');
+ fail=false;await page.getByRole('button',{name:'Try again'}).click();await expect(summary).toHaveText('1 file · 18 B');
+ fail=true;const refresh=page.getByRole('button',{name:'Refresh files'});await refresh.focus();await page.keyboard.press('Enter');
+ await expect(page.getByText('may be out of date')).toBeVisible();await expect(refresh).toBeFocused();
+ await expect(summary).toHaveText('1 file · 18 B');await expect(page.getByText('first.txt',{exact:true})).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+ const {default:AxeBuilder}=await import('@axe-core/playwright');const result=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21aa','wcag22aa']).analyze();expect(result.violations.map(v=>({id:v.id,nodes:v.nodes.map(n=>n.target)}))).toEqual([]);
+ expect((await upload('second.txt')).status()).toBe(201);fail=false;await refresh.click();
+ await expect(summary).toHaveText('2 files · 37 B');await expect(page.getByText('may be out of date')).toHaveCount(0);
+ await expect(page.getByTestId('files-freshness').locator('time')).not.toBeEmpty();
+});
