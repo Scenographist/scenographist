@@ -7,8 +7,8 @@ import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { rateLimit } from "../middleware/rateLimit";
 import { unauthorized, correlateRpcError } from "../lib/errors";
-import { handleRpc, READ_TOOLS, SUPPORTED_PROTOCOLS } from "../services/mcp/server";
-import { bearerChallenge, SCOPE_WRITE, serverOrigin } from "../services/oauth";
+import { handleRpc, OAuthWriteScopeRequired, SUPPORTED_PROTOCOLS } from "../services/mcp/server";
+import { audit, bearerChallenge, scopeFor, serverOrigin } from "../services/oauth";
 
 const mcp = new Hono<AppEnv>();
 mcp.use("/api/mcp", rateLimit("RL_MCP"));
@@ -35,33 +35,36 @@ mcp.post("/api/mcp", async (c) => {
       { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Batches are not supported" } },
       400,
     );
-  // #142: an OAuth client with only scenes:read that calls an editing tool
-  // gets the HTTP challenge MCP clients act on (step-up authorization). App
-  // tokens keep the JSON-RPC refusal they always had.
-  const call = message as { id?: unknown; method?: unknown; params?: { name?: unknown } } | null;
-  if (
-    token.oauth &&
-    token.access === "read" &&
-    call?.method === "tools/call" &&
-    typeof call.params?.name === "string" &&
-    !READ_TOOLS.has(call.params.name)
-  )
+  const userId = c.get("userId");
+  try {
+    const response = await handleRpc({ env: c.env, userId, token }, message);
+    if (!response) return c.body(null, 202);
+    const correlationId = c.get("correlationId");
+    if (response.error && correlationId)
+      return c.json({ ...response, error: correlateRpcError(response.error, correlationId) });
+    return c.json(response);
+  } catch (error) {
+    if (!(error instanceof OAuthWriteScopeRequired)) throw error;
+    await audit(c.env, {
+      event: "access",
+      outcome: "refused",
+      userId,
+      clientId: token.oauthClientId,
+      tokenId: token.id,
+      reason: "insufficient_scope",
+    });
     return c.json(
-      { jsonrpc: "2.0", id: call.id ?? null, error: { code: -32600, message: "This tool needs the scenes:write scope" } },
+      { jsonrpc: "2.0", id: error.requestId, error: { code: -32600, message: error.message } },
       403,
       {
         "WWW-Authenticate": bearerChallenge(serverOrigin(c.env, c.req.url), {
           error: "insufficient_scope",
-          scope: `scenes:read ${SCOPE_WRITE}`,
+          scope: scopeFor("write"),
           description: "Editing scenes needs the scenes:write scope",
         }),
       },
     );
-  const response = await handleRpc({ env: c.env, userId: c.get("userId"), token }, message);
-  if (!response) return c.body(null, 202);
-  const correlationId=c.get("correlationId");
-  if(response.error && correlationId) return c.json({...response,error:correlateRpcError(response.error,correlationId)});
-  return c.json(response);
+  }
 });
 
 // No server-initiated stream and no session to end.

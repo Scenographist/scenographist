@@ -54,3 +54,70 @@ for(const width of [1440,390])test(`Connect directory keeps direction, scope and
  const tokens=await json(await api.get('/api/tokens'));expect(Boolean(tokens.find((t:{id:string;revokedAt:string|null})=>t.id===reader.id)?.revokedAt)).toBe(true);
  await info.attach('connect-acceptance',{body:JSON.stringify({width,browser:browser.version(),nextRevokedRequest:401,otherGrantStillWorks:true,axeViolations:audit.violations.length,providerCalls:0,physicalPhone:'NOT RUN',privateArtboardReinspection:'UNAVAILABLE; no visual sign-off claimed',refusedExchangeCorrection:'separate PR267'}),contentType:'application/json'});
 });
+
+for (const width of [1440, 390]) {
+  test(`project Connectors keeps scope and the attachment draft at ${width}px`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await fixtureOwner(context, `project-connectors-${width}`);
+    const api = context.request;
+    const createProject = async (title: string) => json(await api.post('/api/projects', {
+      data: { title, category: 'stage-design', chatType: 'concept' },
+    }));
+    const project = await createProject('Selected venue');
+    const other = await createProject('Other venue');
+    const createScene = async (projectId: string) => json(await api.post(`/api/projects/${projectId}/scenes`, {
+      data: { title: 'Synthetic stage' },
+    }));
+    const scene = await createScene(project.id);
+    const otherScene = await createScene(other.id);
+    const mint = async (label: string, scope: { projectId?: string; sceneId?: string }) => json(await api.post('/api/tokens', {
+      data: { label, clientKind: 'other', access: 'read', ...scope },
+    }));
+    const reader = await mint('Project reader', { projectId: project.id });
+    const sceneReader = await mint('Scene reader', { sceneId: scene.id });
+    const otherReader = await mint('Other venue reader', { projectId: other.id });
+    const otherSceneReader = await mint('Other scene reader', { sceneId: otherScene.id });
+    const accountReader = await mint('All scenes reader', {});
+    const read = (token: string, sceneId: string) => api.post('/api/mcp', {
+      headers: { Authorization: `Bearer ${token}` },
+      data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_scene', arguments: { sceneId } } },
+    });
+
+    await page.route(`**/api/projects/${project.id}/scenes`, route => route.fulfill({ status: 503 }), { times: 1 });
+    await page.goto(`/projects/${project.id}`);
+    const draft = page.getByTestId('textarea-message');
+    await draft.fill('Keep the venue brief draft');
+    const attach = page.getByRole('button', { name: 'Add attachment' });
+    await attach.focus();
+    await page.keyboard.press('Enter');
+    const menuItem = page.getByRole('menuitem', { name: 'Connectors' });
+    await menuItem.focus();
+    await page.keyboard.press('Enter');
+    const sheet = page.getByRole('dialog', { name: 'Connectors' });
+    await expect(sheet.getByRole('heading', { name: 'Connectors', exact: true })).toBeFocused();
+    await expect(sheet).toContainText('Connections scoped to Selected venue');
+    const readerRow = sheet.getByTestId(`connection-${reader.id}`);
+    await expect(readerRow).toContainText('Selected venue');
+    await expect(sheet.getByRole('alert')).toHaveText('Could not load scene-only connections.');
+    await expect(sheet.getByTestId(`connection-${sceneReader.id}`)).toHaveCount(0);
+    await sheet.getByRole('button', { name: 'Retry scene connections' }).press('Enter');
+    await expect(sheet.getByTestId(`connection-${sceneReader.id}`)).toContainText('One scene');
+    for (const token of [otherReader, otherSceneReader, accountReader]) {
+      await expect(sheet.getByTestId(`connection-${token.id}`)).toHaveCount(0);
+    }
+    await expect(sheet.getByRole('link', { name: 'Manage all connections in Apps' })).toHaveAttribute('href', '/apps');
+    await expect(sheet.getByTestId('mode-handoff-packs')).toHaveText('Files only · not live sync');
+    expect((await new AxeBuilder({ page }).include('[role="dialog"]').analyze()).violations).toEqual([]);
+
+    expect((await read(reader.token, scene.id)).status()).toBe(200);
+    await readerRow.getByRole('button', { name: 'Revoke' }).press('Enter');
+    await expect(readerRow).toHaveCount(0);
+    expect((await read(reader.token, scene.id)).status()).toBe(401);
+    expect((await read(otherReader.token, otherScene.id)).status()).toBe(200);
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    await expect(attach).toBeFocused();
+    await expect(draft).toHaveValue('Keep the venue brief draft');
+  });
+}
