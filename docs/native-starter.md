@@ -1,9 +1,8 @@
-# Native starter producer and composition preview
+# Native starter assets in Studio
 
 `shared/native/recipe.ts`, `glb.ts` and `composition.ts` implement a bounded,
 versioned, Scenographist-owned producer for #373 and the pure transform/diff
-portion of #379. This is an engineering foundation, not a completed Studio
-creation workflow, asset admission, native CAD kernel or frozen-take protocol.
+portion of #379. Studio uses the same recipe to draw each saved native instance.
 
 Recipe v1 accepts panel, platform and centered-opening frame, explicit metre
 dimensions (1 mm–100 m), a stable recipe ID and integer revision. A frame must
@@ -33,20 +32,20 @@ Regeneration preview validates expected revision, locked source/destination
 ancestry and changed definitions. Removed overrides are returned for review
 and make the diff inapplicable. Preview does not mutate input or stored data.
 
-## Integration boundary and next owner action
+## Studio authoring and freezing
 
-#374 still exposes the historical v1 proxy publication on this base. Before
-Studio persistence or node dispatch, agree with Account C: pin recipe and mesh
-digests independently, reference stable instance+feature IDs and parent-local
-transforms, reuse metres/right-handed/Y-up, and authorize each asset read by
-project. A producer hash alone is neither a release receipt nor permission to
-read bytes. Do not silently add these fields to historical take v1.
+In Advanced Studio, open **Blockout → Native assets** and choose **Add panel**,
+**Add frame** or **Add platform**. A scene with an experience plan has the same
+button under **Object drawing tools**. Use the metre fields to set dimensions and
+placement, then **Apply native edit**. **Semantic parts** exposes per-instance
+names, material choices and locks. Studio saves edits through the existing scene
+revision check. Creating and editing these assets requires no hosted geometry
+provider or model credentials.
 
-Next slices must wire explicit Preview → revision-checked Apply/replay/undo,
-native-part regeneration and authenticated asset admission before claiming
-the end-to-end acceptance for #373/#379/#32/#41. No hosted geometry or
-segmentation service should be reactivated. General planar CAD, analytic
-bores, streaming and STEP assemblies remain separate B2 tasks.
+A take captures the saved composition. The owner-scoped native-world service
+seals its recipe JSON and GLB separately and verifies their digests on readback.
+The historic v1 ZIP export remains available. See [Native composition and frozen
+world inputs](native-frozen-world.md) for the storage and read contracts.
 
 ## Verification
 

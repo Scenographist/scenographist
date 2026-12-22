@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
 
-test('places an editable native frame and retains its opening and named part after reopening', async ({ page, context }) => {
+test('places and freezes the native starter kit without hosted geometry', async ({ page, context }) => {
   test.setTimeout(120_000);
   await fixtureOwner(context, 'native-starter-edit');
   const requests: string[] = [];
@@ -22,6 +22,10 @@ test('places an editable native frame and retains its opening and named part aft
     return (await response.json()).settings['native-composition'];
   };
   await expect.poll(async () => (await readNative())?.definitions[0]?.openingWidth).toBe(2);
+  await panel.getByLabel('Opening width (m)').fill('3');
+  await panel.getByRole('button', { name: 'Apply native edit' }).click();
+  await expect(panel.getByRole('alert')).toHaveText('Opening must leave at least 1 mm on every side');
+  expect((await readNative()).definitions[0].openingWidth).toBe(2);
   await panel.getByLabel('Opening width (m)').fill('2.2');
   await panel.getByRole('button', { name: 'Apply native edit' }).click();
   await expect.poll(async () => (await readNative())?.definitions[0]?.openingWidth).toBe(2.2);
@@ -40,6 +44,32 @@ test('places an editable native frame and retains its opening and named part aft
   await panel.getByText('Semantic parts', { exact: true }).click();
   await panel.getByLabel('Native part').selectOption(feature);
   await expect(panel.getByLabel('Part name')).toHaveValue('Entrance post');
+  await panel.getByRole('button', { name: 'Add panel' }).click();
+  await expect.poll(async () => (await readNative()).definitions.length).toBe(2);
+  await panel.getByRole('button', { name: 'Add platform' }).click();
+  await expect.poll(async () => (await readNative()).definitions.map((item: { kind: string }) => item.kind)).toEqual(['frame', 'panel', 'platform']);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Native assets' })).toBeFocused();
+
+  const take = await context.request.post(`/api/scenes/${sceneId}/takes`, { data: { name: 'Starter kit' } });
+  expect(take.status()).toBe(201);
+  const path = `/api/takes/${(await take.json()).id}/native-world/v1`;
+  const seal = await context.request.post(path, { data: {} });
+  expect(seal.status()).toBe(200);
+  const { manifest } = await seal.json();
+  expect(manifest.composition.definitions).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: frame.definitions[0].id, openingWidth: 2.2 }),
+  ]));
+  expect(manifest.composition.instances).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: frame.instances[0].id, partEdits: { [feature]: { name: 'Entrance post', locked: false } } }),
+  ]));
+  const frameFiles = manifest.definitions.find((item: { id: string }) => item.id === frame.definitions[0].id);
+  const source = await context.request.get(`${path}/files/${frameFiles.recipe.sha256}`);
+  expect(source.ok()).toBe(true);
+  expect(await source.json()).toMatchObject({ openingWidth: 2.2 });
+  const mesh = await context.request.get(`${path}/files/${frameFiles.mesh.sha256}`);
+  expect(mesh.ok()).toBe(true);
+  expect((await mesh.body()).subarray(0, 4).toString('ascii')).toBe('glTF');
   const expected = new Set(['/api/scenes/create', `/api/scenes/${sceneId}/ops`, `/api/scenes/${sceneId}/estimate`]);
   expect(requests.filter(path => !expected.has(path))).toEqual([]);
 });

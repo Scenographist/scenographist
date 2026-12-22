@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import * as THREE from 'three';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import type { RefusedEdit } from '@/hooks/use-scene';
 import { composeNativeWorld, NATIVE_COMPOSITION_KEY, type NativeComposition } from '@shared/native/composition';
 import { compileNativeRecipe, nativeRecipeSchema, type NativeRecipe } from '@shared/native/recipe';
 import { blockoutSettings, paletteOf, type Scene, type SceneOp } from '@shared/scene';
@@ -55,17 +56,22 @@ export function nativeCompositionMeshes(scene: Scene) {
   return root;
 }
 
-export function NativeStarters({ scene, disabled, onEdit }: {
+export function NativeStarters({ scene, disabled, onEdit, refused }: {
   scene: Scene;
   disabled: boolean;
   onEdit: (ops: SceneOp[]) => void;
+  refused?: RefusedEdit | null;
 }) {
   const saved = savedComposition(scene);
   const [selected, setSelected] = useState('');
+  const [open, setOpen] = useState(false);
+  const contentId = useId();
   const items = saved?.instances.filter(instance => instance.definitionId !== null) ?? [];
   const instance = items.find(item => item.id === selected) ?? items.at(-1);
   const recipe = saved?.definitions.find(definition => definition.id === instance?.definitionId);
   const structuralLock = blockoutSettings(scene).structureLocked;
+  const atCapacity = (saved?.definitions.length ?? 0) >= 64 || (saved?.instances.length ?? 0) >= 256;
+  const refusedNativeEdit = refused?.ops.some(op => op.type === 'set scene setting' && op.key === NATIVE_COMPOSITION_KEY);
 
   const write = (world: NativeComposition) => onEdit([{ type: 'set scene setting', key: NATIVE_COMPOSITION_KEY, value: world }]);
   function add(kind: NativeRecipe['kind']) {
@@ -86,19 +92,21 @@ export function NativeStarters({ scene, disabled, onEdit }: {
     setSelected(placed.id);
   }
 
-  return <Dialog>
-    <DialogTrigger asChild><Button size="sm" variant="ghost" className="justify-start text-xs">Native assets</Button></DialogTrigger>
-    <DialogContent className="max-h-[85dvh] overflow-auto">
+  return <Dialog open={open} onOpenChange={setOpen}>
+    <DialogTrigger aria-controls={open ? contentId : undefined} asChild><Button size="sm" variant="ghost" className="justify-start text-xs">Native assets</Button></DialogTrigger>
+    <DialogContent id={contentId} className="max-h-[85dvh] overflow-auto">
       <DialogTitle>Native assets</DialogTitle>
-      <DialogDescription>Place an editable starter asset. Dimensions are in metres.</DialogDescription>
+      <DialogDescription>Place a free, editable starter asset. Dimensions are in metres.</DialogDescription>
+      {structuralLock && <p className="text-sm">Structure is locked.</p>}
+      {refusedNativeEdit && <p role="alert" className="text-sm text-destructive">{refused?.message}</p>}
       <div className="flex flex-wrap gap-2">
-        {starterKinds.map(kind => <Button key={kind} size="sm" variant="outline" disabled={disabled || structuralLock || (saved?.definitions.length ?? 0) >= 64}
+        {starterKinds.map(kind => <Button key={kind} size="sm" variant="outline" disabled={disabled || structuralLock || atCapacity}
           className="capitalize" onClick={() => add(kind)}>Add {kind}</Button>)}
       </div>
       {saved && instance && recipe && <>
         <label className="grid gap-1 text-sm">Native instance
           <select className="rounded border bg-background p-2" value={instance.id} onChange={event => setSelected(event.target.value)}>
-            {items.map(item => <option key={item.id} value={item.id}>{saved.definitions.find(definition => definition.id === item.definitionId)?.name}</option>)}
+            {items.map((item, index) => <option key={item.id} value={item.id}>{saved.definitions.find(definition => definition.id === item.definitionId)?.name} · {index + 1}</option>)}
           </select>
         </label>
         <NativeDimensions key={`${instance.id}:${saved.revision}`} recipe={recipe} instance={instance}
@@ -131,9 +139,10 @@ function NativeDimensions({ recipe, instance, disabled, onApply }: {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
+    const values = Object.fromEntries(dimensions.map(([key]) => [key, Number(fields.get(key))]));
+    const changed = dimensions.some(([key]) => values[key] !== recipe[key as keyof typeof recipe]);
     const proposed = nativeRecipeSchema.safeParse({
-      ...recipe, revision: recipe.revision + 1,
-      ...Object.fromEntries(dimensions.map(([key]) => [key, Number(fields.get(key))])),
+      ...recipe, revision: recipe.revision + Number(changed), ...values,
     });
     if (!proposed.success) {
       setError(proposed.error.issues[0].message);

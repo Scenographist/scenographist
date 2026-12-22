@@ -261,7 +261,7 @@ export function BlockoutWorkspace({
               </kbd>
             </Button>
           ))}
-          <NativeStarters scene={scene} disabled={disabled} onEdit={onEdit} />
+          <NativeStarters scene={scene} disabled={disabled || experience.drawing} onEdit={onEdit} refused={refused} />
           {drawKind && (
             // #137: a keyboard route to the pointer drag. It places the tool's
             // default size at the plan centre and selects it for the inspector.
