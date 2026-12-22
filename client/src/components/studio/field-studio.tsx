@@ -134,7 +134,7 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
         </header>
         <div className="relative min-h-0 flex-1" data-testid="field-viewport">
           <Viewport scene={scene} assetUrl={assetUrl} readOnly selected={selected} view={view} tool={tool === "measure" ? "measure" : "select"}
-            onPick={hit => onSelect(hit.objectId, false)} onDistanceMeasured={setMeasurement} worldLayout="phone"
+            onPick={hit => onSelect(hit.objectId, false)} onDistanceMeasured={setMeasurement} worldLayout="phone" maxPixelRatio={1.5}
             // The 3D camera carries across layouts; Plan always opens north-up on the scene.
             goTo={view === "perspective" ? goTo : undefined} onCamera={view === "perspective" ? onCamera : undefined} contextLostHint="Choose objects by name in Select, and edit sizes in Dimensions. Your selection, measurement and drafts are kept." />
           {measurement !== null && <p role="status" className="absolute left-2 right-[7.5rem] top-2 pointer-events-none bg-background/95 border px-2 py-1 text-xs" data-testid="field-measurement">Scene distance {formatLength(measurement)}</p>}

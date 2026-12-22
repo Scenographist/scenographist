@@ -38,7 +38,7 @@ const hitTested = (control: Locator) => control.evaluate(el => { const r = el.ge
 
 test('with the dock expanded before, Field keeps 55% of 390×844 for the model; select, measure, draft, rotate and Back keep everything', async ({ browser }, info) => {
   test.setTimeout(150_000);
-  const context = await expertWorkspace(await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' }));
+  const context = await expertWorkspace(await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 3, reducedMotion: 'reduce' }));
   try {
     const page = await context.newPage();const f = await fixture(context);
     await page.goto(`/studio/${f.scene.id}`);
@@ -64,13 +64,19 @@ test('with the dock expanded before, Field keeps 55% of 390×844 for the model; 
     expect(box.height / 844).toBeGreaterThanOrEqual(.6);
     expect(usable / 844).toBeGreaterThanOrEqual(.55);
     await expect(canvas).toBeInViewport({ ratio: 1 });
+    const backing = await canvas.evaluate((element: HTMLCanvasElement) => ({
+      width: element.width, height: element.height, cssWidth: element.clientWidth, cssHeight: element.clientHeight,
+    }));
+    expect(backing.width).toBe(Math.floor(backing.cssWidth * 1.5));
+    expect(backing.height).toBe(Math.floor(backing.cssHeight * 1.5));
+    await info.attach('field-390', { body: await page.screenshot({ scale: 'css' }), contentType: 'image/png' });
     for (const control of [action(page, 'Select'), action(page, 'Measure'), action(page, 'Note'), action(page, 'More'),
       page.getByRole('button', { name: 'Plan', exact: true }), page.getByRole('button', { name: '3D', exact: true }), page.getByRole('button', { name: 'Back to Studio', exact: true })]) {
       const b = (await control.boundingBox())!;
       expect(Math.min(b.width, b.height)).toBeGreaterThanOrEqual(44);expect(b.y + b.height).toBeLessThanOrEqual(844);
       if (await control.isEnabled()) expect(await hitTested(control)).toBe(true);
     }
-    await info.attach('field-390x844-dock-was-open', { body: JSON.stringify({ canvas: box, usable, ratio: usable / 844 }), contentType: 'application/json' });
+    await info.attach('field-390x844-dock-was-open', { body: JSON.stringify({ canvas: box, backing, usable, ratio: usable / 844 }), contentType: 'application/json' });
 
     // Select a fixture by name (keyboard and touch alternative to picking on the canvas).
     await action(page, 'Select').click();
