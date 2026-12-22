@@ -34,7 +34,7 @@ export interface HelpTopic {
 
 export const FIRST_SUCCESS_STEPS = [
   'Open “Experience / Exhibition planning” above the Plan view.',
-  'Set “Planning preset” to Experience (or Exhibition). This only adds an empty plan to this scene; nothing is generated.',
+  'Preview Experience or Exhibition in “Planning preset”, then choose “Apply preset” to open the planning tools.',
   'Choose “Draw zone”. Click the Plan view at three or more corners, or type X and Z in metres and choose “Add point”.',
   'Type a name such as Entrance, then choose “Finish zone”. Wait for “Planning edit saved”.',
 ] as const;

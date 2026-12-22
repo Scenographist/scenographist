@@ -29,6 +29,7 @@ export interface ApiToken {
   createdAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
+  expiresAt?: string | null;
 }
 
 export const CLIENT_LABELS: Record<ApiToken["clientKind"], string> = {
@@ -100,7 +101,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
           <p className="font-medium">Live link tokens</p>
           <p className="text-sm text-muted-foreground">
             Lets Blender, Unreal Engine, Unity or another MCP client read and edit
-            your scenes through <code className="font-mono text-xs">{endpoint}</code>.
+            your scenes through <code className="font-mono text-xs">{endpoint}</code>. New tokens expire after 30 days.
           </p>
         </div>
       </div>
@@ -231,6 +232,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
                   {t.access === "read" ? " · read only" : ""}
                   {t.sceneId ? " · one scene" : t.projectId ? ` · ${projectTitle(t.projectId)}` : ""}
                   {t.allowSpending ? " · may spend credits" : ""}
+                  {t.expiresAt && <> · expires <time dateTime={t.expiresAt}>{new Date(t.expiresAt).toLocaleDateString()}</time></>}
                 </p>
               </div>
               <Button

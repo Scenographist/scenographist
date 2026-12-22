@@ -44,7 +44,7 @@ export const ENV_PARAMS: Record<string, number> = { registryFor: 0, depsFor: 0, 
  */
 /** The reviewed Env interface of index.ts, whitespace collapsed. A new member is a new binding to review. */
 const ENV_INTERFACE =
-  'export interface Env { INTEL_DB: D1Batchable; INTEL_KEYS: KeysBinding; INTEL_QUARANTINE: R2Readable; INTEL_QUEUE: QueueProducer; INTEL_DLQ_METRICS: DlqMetricsBinding; INTEL_OWNER_ALERT?: { send(message: unknown): Promise<void> }; INTEL_ALERT_FROM?: string; INTEL_ALERT_TO?: string; }';
+  'export interface Env { INTEL_DB: D1Batchable; INTEL_KEYS: KeysBinding; INTEL_QUARANTINE: R2Readable; INTEL_OBJECTS: VerifiedObjectBucket; INTEL_QUEUE: QueueProducer; INTEL_DLQ_METRICS: DlqMetricsBinding; INTEL_OWNER_ALERT?: { send(message: unknown): Promise<void> }; INTEL_ALERT_FROM?: string; INTEL_ALERT_TO?: string; }';
 
 /**
  * The reviewed src/lockdown.ts, by SHA-256 of its text, and the first statement of index.ts, which runs it
@@ -58,12 +58,12 @@ const ENV_INTERFACE =
  * now needs a new digest, which a reviewer sees. The rules below still run; the test runs its probes
  * with this pin off so each rule is shown to stand on its own.
  */
-export const INDEX_SHA256 = '9ca1b7b8ad6e649afb2872756f1a25bc4f81863794a917ef50eb8a040634721a';
+export const INDEX_SHA256 = '64a327330598990d5005839fc1d5a0ea39c686a304d1717212bb5aeb4db868dc';
 export const indexDigest = (text: string) => createHash('sha256').update(withoutComments(text).replace(/\s+/g, ' ').trim()).digest('hex');
 export const LOCKDOWN_SHA256 = '56baba0b4a708fecaaaa1cf81bb9d597b31b2354e8534fcc46a08e72c1b0e472';
 const LOCKDOWN_IMPORT = "import './lockdown.ts';";
 
-export const HOMES: Record<string, string> = { readDlqMetrics: 'queue.ts', dispatchOutbox: 'queue.ts', readOnlyD1: 'stores.ts' };
+export const HOMES: Record<string, string> = { readDlqMetrics: 'queue.ts', dispatchOutbox: 'queue.ts', readOnlyD1: 'stores.ts', promoteVerified: 'objects.ts', reportRetention: 'objects.ts' };
 
 /**
  * Syntax the name scan cannot see through: an identifier spelled with a
@@ -363,6 +363,15 @@ export function bindingFindings(name: string, text: string, opts: { pinIndex?: b
     rest = rest.replace(ok, '');
   }
   if (/INTEL_KEYS|KEYS['"`]|['"`]INTEL_/.test(rest)) findings.push(`${name}: names INTEL_KEYS (or part of it) outside readOnlyD1`);
+  const objectBinding = name === 'index.ts' ? [
+    'INTEL_OBJECTS: VerifiedObjectBucket;',
+    'promoteVerified(env.INTEL_DB, env.INTEL_QUARANTINE, env.INTEL_OBJECTS, message)',
+    'reportRetention(env.INTEL_QUARANTINE, env.INTEL_OBJECTS, now, null)',
+  ] : [];
+  for (const form of objectBinding) {
+    if (rest.split(form).length !== 2) findings.push(`${name}: expected exactly one ${form}`);
+    rest = rest.replace(form, '');
+  }
   if (rest.includes('INTEL_OBJECTS')) findings.push(`${name}: uses INTEL_OBJECTS`);
   findings.push(...queueFindings(name, src), ...callerFindings(name, src), ...exportFindings(name, src));
   return findings;
@@ -709,9 +718,9 @@ export const ENTRY_PARAMS: Record<string, string> = {
  * these three functions fails here until the digest is updated, which a reviewer then sees.
  */
 export const ENTRY_BODY_SHA256: Record<string, string> = {
-  runDaily: 'be6284a84b1e1db80a2081fb49465933cb1b4c8518e1d67e835e05664b467f60',
+  runDaily: '89ec8ab80fa42021dc3f4da6e46fc62b783df03ce13bd0071517cfbb040bb9e3',
   runDlqMonitor: '2da84e1dbf4272d0958d4e57bb95954c000ec6c61a750dab789e1f9b4d5483a9',
-  runQueue: 'f35cdc1328111dff3eb1d73e3d25240f923a9763c9d626629db64307f8444f94',
+  runQueue: '1dc463e2bfdfc7e8a3f553e6e0131ba4d7888bf895ea253a2621781df9d793ab',
 };
 
 /**
@@ -813,12 +822,14 @@ export const ENTRY_CLOSURE: Omit<EntryClosure, 'problems'> = {
     matrix: 'default ../../docs/intelligence/authority-matrix.json',
     pruneNonces: './stores.ts',
     readDlqMetrics: './queue.ts',
+    promoteVerified: './objects.ts',
     readKillSwitch: './stores.ts',
     reconcile: './metadata.ts',
     recordDlqStatus: './queue.ts',
     releaseDlqAlert: './queue.ts',
+    reportRetention: './objects.ts',
+    RETENTION_CRON: './objects.ts',
     sweepStuckQueued: './queue.ts',
-    verifyQuarantined: './queue.ts',
   },
   declarations: {
     DAILY_CRON: 'd2307a36700a551ff9b90990ae314f024177abc29bd98f4b5a2b9447dbe4bc06',

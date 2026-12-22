@@ -38,6 +38,7 @@ test('help stays a closed summary without a plan, explains a missing preset, and
 
   await page.locator('summary', { hasText: 'Experience / Exhibition planning' }).click();
   await page.getByLabel('Planning preset').selectOption('experiential');
+  await page.getByRole('button', { name: 'Apply preset', exact: true }).click();
   await expect(help(page)).toHaveAttribute('open', '');
   await expect(help(page).getByRole('group', { name: 'Next step' }).getByRole('heading', { name: 'Place your first zone' })).toBeVisible();
   await help(page).getByRole('group', { name: 'Next step' }).getByRole('button', { name: 'Show control for Place your first zone' }).press('Enter');
@@ -66,16 +67,28 @@ test('help waits for the preset write to settle before focusing Draw zone, inste
   await page.setViewportSize({ width: 1440, height: 900 });
   const scene = await emptyScene(page);
   // The live scene shows the new plan before the write's own reply arrives;
-  // hold that reply so the in-between state is long enough to act in.
-  await page.route('**/ops', async route => { const response = await route.fetch(); await new Promise(done => setTimeout(done, 2500)); await route.fulfill({ response }); });
+  // Hold the reply until the keyboard action has observed that state.
+  let releaseReply!: () => void;
+  const replyMayFinish = new Promise<void>(resolve => { releaseReply = resolve; });
+  await page.route('**/ops', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const response = await route.fetch();
+    await replyMayFinish;
+    return route.fulfill({ response });
+  });
   await page.goto(`/studio/${scene.id}`);
   await page.locator('summary', { hasText: 'Experience / Exhibition planning' }).click();
   await page.getByLabel('Planning preset').selectOption('experiential');
-  await expect(help(page)).toHaveAttribute('open', '');
+  await page.getByRole('button', { name: 'Apply preset', exact: true }).click();
   const draw = page.getByRole('button', { name: 'Draw zone', exact: true });
-  await expect(draw).toBeDisabled();
-  await help(page).getByRole('group', { name: 'Next step' }).getByRole('button', { name: 'Show control for Place your first zone' }).press('Enter');
-  await expect(help(page).getByRole('status')).toHaveText('Saving the plan. Focus moves to “Draw zone” when it is ready.');
+  try {
+    await expect(help(page)).toHaveAttribute('open', '');
+    await expect(draw).toBeDisabled();
+    await help(page).getByRole('group', { name: 'Next step' }).getByRole('button', { name: 'Show control for Place your first zone' }).press('Enter');
+    await expect(help(page).getByRole('status')).toHaveText('Saving the plan. Focus moves to “Draw zone” when it is ready.');
+  } finally {
+    releaseReply();
+  }
   await expect(draw).toBeFocused();
   await expect(draw).toHaveAttribute('aria-pressed', 'false');
   await expect(help(page).getByRole('status')).toHaveCount(0);
@@ -96,7 +109,11 @@ test(`open help fits ${label} without covering Plan controls`, async ({ page }) 
   // by the dock below it with or without help. The hit-tests below scroll each control in.
   await page.locator('summary', { hasText: 'Experience / Exhibition planning' }).press('Enter');
   await page.getByLabel('Planning preset').selectOption('experiential');
+  await page.getByRole('button', { name: 'Apply preset', exact: true }).press('Enter');
   await expect(help(page)).toHaveAttribute('open', '');
+  // Apply preset saves the plan. Draw zone stays disabled, and so fails the hit-test, until that write finishes.
+  await expect(page.getByRole('button', { name: 'Draw zone', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Draw route', exact: true })).toBeEnabled();
   await help(page).locator('details').evaluateAll(all => all.forEach(d => { (d as HTMLDetailsElement).open = true; }));
   // Inline, never an overlay: no horizontal overflow, Plan controls still hit-testable.
   expect(await help(page).evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);

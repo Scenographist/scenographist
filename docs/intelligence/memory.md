@@ -138,3 +138,36 @@ CI picks these tests up through the `scripts/intelligence/*.test.mjs` step that 
 - Every refusal returns `problems` with a stable `code` and leaves the store unchanged.
 - A bad generation is undone with `revoke` or `rollback`. Neither deletes anything: old generations and revocation records stay in the store.
 - To remove the feature, revert the PR. It adds only this document, the module, its test and its fixtures. Nothing imports them.
+
+## Verified local integration
+
+Use VerifiedMemory for the supervised integration. The earlier v0 helpers are
+deterministic decision fixtures. VerifiedMemory requires the closed repair/v1
+record, its exact repair qualification digest from an independently trusted
+source, and the current signed admission for that record and revision. The
+qualifier, producer and signing reviewer have distinct principals. Purpose
+rights are checked again before use. An empirically unsuccessful patch may be
+admitted as negative knowledge. A contradictory positive claim for the same
+failure and patch prevents promotion.
+
+The owner configures the local admission authority, trusted qualification and
+evaluation readers, task catalogue, baseline commit and curriculum. A trusted
+evaluation receipt binds repository, admission epoch, evaluation purpose, task
+catalogue digest and generation digests. Duplicate, malformed or out-of-range
+scores are refused. Promotion recomputes the decision against the active
+parent and original baseline using only tasks fresh for every participant.
+A successful receipt is single use for promotion, including across an
+operator rollback in the same process.
+
+The curriculum measures the active verified generation. It reports gaps,
+unmeasured skills and prerequisites separately. Comparison uses the same
+fresh tasks for both approved generations. A rights withdrawal invalidates
+affected generations and rolls back to the newest valid ancestor. Old
+evaluation epochs are refused. These paths make no external requests or
+changes to model weights.
+
+The integration is single-process and exercised with synthetic qualification
+and evaluation receipts. Wiring the actual #605 qualification and #609
+evaluation producers, and durable generation exchange under #604, remains
+separate. Candidate processes should receive scoped calls and never the
+authority, store, trusted readers or operator rollback handle.

@@ -55,32 +55,35 @@ const safe = (id: string) => id.replace(/[^A-Za-z0-9_]/g, "_");
 
 /**
  * Collision node names for every collider of a package, keyed by object ID.
- * Unreal and Unity keep UCX_<id> exactly as before. For Godot, two IDs that
+ * Unreal and Unity keep the UCX_ convention. Legacy packages keep their
+ * original names. For versioned packages and for Godot, two IDs that
  * sanitize alike (`a-b`, `a_b`) would import as one name and Godot would
  * rename the second; a later one gets `_2`, `_3`… so each body keeps a stable
  * name of its own. A trailing digit run is safe: the hint comes last.
  */
-export function colliderNames(list: Pick<Collider, "objectId">[], target: CollisionTarget = "godot4"): Map<string, string> {
-  if (target !== "godot4") return new Map(list.map((c) => [c.objectId, `UCX_${safe(c.objectId)}`]));
+export function colliderNames(list: Pick<Collider, "objectId">[], target: CollisionTarget = "godot4", qualified = false): Map<string, string> {
+  if (target !== "godot4" && !qualified) return new Map(list.map((c) => [c.objectId, `UCX_${safe(c.objectId)}`]));
   const taken = new Set<string>(), names = new Map<string, string>();
   for (const c of list) {
     let base = safe(c.objectId), n = 1;
-    while (taken.has(base)) base = `${safe(c.objectId)}_${++n}`;
-    taken.add(base);
-    names.set(c.objectId, base + GODOT_COLLISION_HINT);
+    const key = (name: string) => qualified && target !== "godot4" ? name.toLowerCase() : name;
+    while (taken.has(key(base))) base = `${safe(c.objectId)}_${++n}`;
+    taken.add(key(base));
+    names.set(c.objectId, target === "godot4" ? base + GODOT_COLLISION_HINT : `UCX_${base}`);
   }
   return names;
 }
 
 export function writeCollisionGlb(scene: Scene, extra?: unknown): Uint8Array {
-  const target = (extra as { target?: CollisionTarget } | undefined)?.target ?? "godot4";
+  const opts = extra as { target?: CollisionTarget; profile?: number } | undefined;
+  const target = opts?.target ?? "godot4";
   const box = triangles(B),
     wedge = triangles(W);
   const bin = new Uint8Array(box.byteLength + wedge.byteLength);
   bin.set(new Uint8Array(box.buffer), 0);
   bin.set(new Uint8Array(wedge.buffer), box.byteLength);
   const list = exportColliders(scene);
-  const names = colliderNames(list, target);
+  const names = colliderNames(list, target, opts?.profile === 1);
   const gltf = {
     asset: { version: "2.0", generator: "Scenographist handoff export (collision)" },
     extras: { units: "metres", upAxis: "Y", sceneId: scene.id, revision: scene.revision, fidelity: collisionFidelity(scene) },

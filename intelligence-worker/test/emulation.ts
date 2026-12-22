@@ -21,11 +21,11 @@ export interface EmulatedD1 extends D1Batchable {
   before: ((sql: string) => void) | null;
 }
 
-export function emulatedD1(schemaSql: string): EmulatedD1 {
+export function emulatedD1(schema: string | DatabaseSync): EmulatedD1 {
   // D1 enforces foreign keys; node:sqlite does too by default (stated here so it does not depend on that default).
-  const sqlite = new DatabaseSync(':memory:');
+  const sqlite = typeof schema === 'string' ? new DatabaseSync(':memory:') : schema;
   sqlite.exec('PRAGMA foreign_keys = ON');
-  sqlite.exec(schemaSql);
+  if (typeof schema === 'string') sqlite.exec(schema);
   const d1: EmulatedD1 = {
     sqlite,
     statements: [],
@@ -100,13 +100,14 @@ export function emulatedR2(): EmulatedR2 {
     },
     async put(key, value, options) {
       if (r2.down) throw new Error('R2 unavailable');
+      if (options?.onlyIf?.etagDoesNotMatch === '*' && r2.objects.has(key)) return null;
       r2.objects.set(key, { bytes: new Uint8Array(value), customMetadata: options?.customMetadata, contentType: options?.httpMetadata?.contentType, uploaded: r2.clock() });
       return { key };
     },
     async get(key) {
       if (r2.down) throw new Error('R2 unavailable');
       const o = r2.objects.get(key);
-      return o ? { arrayBuffer: async () => o.bytes.slice().buffer } : null;
+      return o ? { size: o.bytes.byteLength, arrayBuffer: async () => o.bytes.slice().buffer } : null;
     },
     /** Lexicographic, paged by an opaque cursor (here: the last key returned), as R2 list. */
     async list({ prefix, cursor, limit }) {
@@ -121,13 +122,13 @@ export function emulatedR2(): EmulatedR2 {
 }
 
 /** Every INTEL_DB migration, in order, as wrangler applies them. */
-export const MIGRATIONS = ['0001_ingestion.sql', '0002_metadata_outbox.sql', '0003_queue_dlq.sql'];
+export const MIGRATIONS = ['0001_ingestion.sql', '0002_metadata_outbox.sql', '0003_queue_dlq.sql', '0004_evidence_revocations.sql'];
 export const migrationsSql = (upTo = MIGRATIONS.length) => MIGRATIONS.slice(0, upTo).map((m) => read(`intelligence-worker/migrations/${m}`)).join('\n');
 
 /** Fresh INTEL_DB (every migration) and INTEL_KEYS (keys-schema.sql). */
-export function emulatedDatabases() {
+export function emulatedDatabases(migrationCount?: number) {
   return {
-    db: emulatedD1(migrationsSql()),
+    db: emulatedD1(migrationsSql(migrationCount)),
     keys: emulatedD1(read('intelligence-worker/keys-schema.sql')),
   };
 }

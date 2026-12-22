@@ -63,9 +63,12 @@ const inputSchema48=z.discriminatedUnion('kind',[
 /** Existing deterministic trigger/curve semantics, with an explicit unit boundary. */
 export class Playback48 {
   private readonly engine:Playback;
-  constructor(raw:unknown,sampleTicks:readonly number[]=[]){this.engine=new Playback(score48ToLegacy(raw),sampleTicks.map(up));}
+  constructor(raw:unknown,sampleTicks:readonly number[]=[],cueEnabled?:ConstructorParameters<typeof Playback>[2]){
+    this.engine=new Playback(score48ToLegacy(raw),sampleTicks.map(up),cueEnabled);
+  }
   get tick(){return down(this.engine.tick);}get pass(){return this.engine.pass;}get playing(){return this.engine.playing;}get held(){return this.engine.held;}
-  get events(){return this.engine.events.map(event48);}
+  get events(){return this.eventsSince(0);}
+  eventsSince(index:number){return this.engine.events.slice(index).map(event48);}
   get fires():Fire[]{return this.engine.fires.map(f=>({...f,tick:down(f.tick)}));}
   /** Historical one-shot occurrences remain after looping clears chased state. */
   get occurrences():Occurrence48[]{return this.events.filter((e):e is Extract<PlaybackEvent,{type:'cue'}>=>e.type==='cue').map((e,i)=>({...e,occurrenceId:JSON.stringify([e.pass,e.cueId,i])}));}

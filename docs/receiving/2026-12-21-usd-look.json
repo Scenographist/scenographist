@@ -1,0 +1,60 @@
+{
+  "reader": "OpenUSD",
+  "version": "0.26.11",
+  "purpose": "layout preview and material/lighting intent",
+  "sourceRevision": 9,
+  "profile": "look-v1",
+  "units": "centimetres",
+  "up": "Y",
+  "layers": {
+    "previs/layout.usda": "21ef8ced2f129bd222c230c80d6d00fb7cfd704c1c5fc00522dc072628590f05",
+    "previs/lights.usda": "b418f83b661a20b6acf78c1e9f509f5b6904f3ea6ea072370e98d3bf340f5515",
+    "previs/looks.usda": "37673dd24e74c4b1bbb78181a211f838731c7ae1286abf8555773a33593368c4",
+    "previs/scene.usda": "bddf9206ba063481c1055b6e03b4b1a8a5747bd96b6e0a7914bba83f7c5a7614"
+  },
+  "objects": {
+    "frame-a": {
+      "world_cm": [
+        150.0,
+        45.0,
+        -200.0
+      ],
+      "materialId": "mat_oak",
+      "linearColor": [
+        0.2158605009317398,
+        0.2158605009317398,
+        0.2158605009317398
+      ],
+      "roughness": 0.6000000238418579
+    },
+    "frame_a": {
+      "world_cm": [
+        -300.0,
+        25.0,
+        100.0
+      ],
+      "materialId": "mat_steel",
+      "linearColor": [
+        0.32314321398735046,
+        0.35153260827064514,
+        0.38132601976394653
+      ],
+      "roughness": 0.3499999940395355
+    }
+  },
+  "previewLight": {
+    "beamHalfAngle_deg": 13,
+    "physicalEvidence": false
+  },
+  "tolerances": {
+    "position_cm": 1e-07,
+    "linearChannel": 1e-07
+  },
+  "status": "pass",
+  "negativeControls": [
+    "wrong_material",
+    "changed_child_position",
+    "srgb_read_as_data",
+    "missing_look_layer"
+  ]
+}

@@ -63,6 +63,7 @@ jobs:
       # Intelligence evidence adapters (SCENO-INT, docs/intelligence/): offline fixtures, no npm dependencies.
       - run: node --test scripts/intelligence/*.test.mjs
       - run: node scripts/ci/action-pins.mjs
+      - run: node scripts/ci/dependency-policy.mjs ci HEAD^1
       # Every pull request: a spec that opens /draw but is not selected for
       # draw-input.yml (whose paths would miss it) fails here.
       - run: bash scripts/ci/draw-specs.sh
@@ -126,7 +127,9 @@ jobs:
       - run: node --import tsx --test scripts/security-smoke.test.mjs
       # #415 offline cloud pilot: fixture-only (fake provider, fake clock), no GPU or network.
       - run: node --import tsx --test native/cloud/*.test.ts
-      # SCENO-INT-14 (#594): GPU device and visual receipt; fixtures only, no GPU. Uses the ffmpeg decode in native/render/compare.ts when present.
+      # #391/#392: CPU image and recovery parity. No device setup or external decoder.
+      - run: node --import tsx --test native/render/backend-compare.test.ts native/render/image-fixtures.test.ts native/render/kernel-corpus.test.ts
+      # SCENO-INT-14 (#594): GPU device and visual receipt; fixtures only, no GPU.
       - run: node --import tsx --test scripts/intelligence/domain/gpu/*.test.ts
       # SCENO-INT-12 (#592): audio timing and gain receipt against an independent reference; offline, software only.
       - run: node --import tsx --test scripts/intelligence/domain/audio/*.test.ts
@@ -155,10 +158,11 @@ jobs:
           name: khronos-validation
           path: test-results/export-validation/*report.json
           retention-days: 7
-      # Intelligence sidecar (SCENO-INT-07, #588, docs/intelligence/ci-sidecars.md):
+      # Intelligence sidecar (SCENO-INT-08, #588, docs/intelligence/ci-sidecars.md):
       # test-events/v1 from the Vitest reports above, a manifest/v1 over them and
-      # its digest in the job summary. Advisory: it cannot change this job's result.
-      - if: always()
+      # its digest in the job summary. The artifact security check remains required.
+      - id: intelligence-evidence
+        if: always()
         continue-on-error: true
         timeout-minutes: 3
         run: node scripts/intelligence/sidecar.mjs vitest --out test-results/intelligence --name intelligence-tests --sha "$(git rev-parse HEAD)" --report worker=test-results/vitest-worker.json --report client=test-results/vitest-client.json
@@ -166,7 +170,9 @@ jobs:
         if: always()
         run: node scripts/ci/artifact-check.mjs intelligence-tests
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && steps.artifact-intelligence.outputs.safe == 'true'
+        if: always() && steps.intelligence-evidence.outputs.manifest-ready == 'true' && steps.artifact-intelligence.outputs.safe == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
         with:
           name: intelligence-tests
           path: test-results/intelligence/
@@ -207,7 +213,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node --test scripts/e2e-shards.test.mjs && node scripts/e2e-shards.mjs ${{ strategy.job-total }} --plan "$RUNNER_TEMP/shard-plan.json"
-      - run: npx playwright install --with-deps chromium
+      - run: bash scripts/ci/drop-microsoft-apt.sh && npx playwright install --with-deps chromium
       - run: npm run test:e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       # Fails on a missing, empty or all-skipped report, a duplicate id, an
       # unapproved skip, or executed ids that differ from this slot's plan.
@@ -225,10 +231,11 @@ jobs:
           # Raw JSON can embed base64 images; publish the public summary only.
           path: test-results/public-summary.json
           retention-days: 7
-      # Intelligence sidecar (SCENO-INT-07, #588): this slot's browser-receipt/v1
+      # Intelligence sidecar (SCENO-INT-08, #588): this slot's browser-receipt/v1
       # from the report and plan above, a manifest/v1 and its digest in the job
-      # summary. Advisory: it cannot change this job's result.
-      - if: always()
+      # summary. The artifact security check remains required.
+      - id: intelligence-evidence
+        if: always()
         continue-on-error: true
         timeout-minutes: 3
         run: node scripts/intelligence/sidecar.mjs e2e --out test-results/intelligence --name intelligence-e2e-${{ matrix.shard }} --sha "$(git rev-parse HEAD)" --results test-results/results.json --plan "$RUNNER_TEMP/shard-plan.json" --shard ${{ matrix.shard }}
@@ -236,7 +243,9 @@ jobs:
         if: always()
         run: node scripts/ci/artifact-check.mjs intelligence-e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && steps.artifact-intelligence.outputs.safe == 'true'
+        if: always() && steps.intelligence-evidence.outputs.manifest-ready == 'true' && steps.artifact-intelligence.outputs.safe == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
         with:
           name: intelligence-e2e-${{ matrix.shard }}
           path: test-results/intelligence/
@@ -260,7 +269,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node scripts/device/lanes.mjs --plan "$RUNNER_TEMP/device-plan.json"
-      - run: npx playwright install --with-deps chromium
+      - run: bash scripts/ci/drop-microsoft-apt.sh && npx playwright install --with-deps chromium
       - run: npm run test:device:software -- --trace off
       # Same strict report reconciliation as a normal shard; no all-skipped pass.
       # Raw packet/fixture files may contain local credentials; never upload them.
@@ -355,6 +364,7 @@ jobs:
       - run: python -m pip install -r scripts/export-validate-requirements.txt -r scripts/export-validation/requirements.txt
       - run: python scripts/validate_exports.py export-fixtures
       - run: python scripts/export-validation/validate.py export-fixtures
+      - run: node scripts/intelligence/parser-export-receipts.mjs export-fixtures export-fixtures/receipts "$(git rev-parse HEAD)"
       - id: artifact
         if: always()
         run: node scripts/ci/artifact-check.mjs export-fixtures
@@ -389,7 +399,7 @@ jobs:
       # that those readbacks still match what the writers produce.
       - run: npx tsx scripts/receiving/blender-synthetic-readbacks.ts --check export-fixtures/contracts
       - run: python3 -I scripts/receiving/test_check_blender.py
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends blender python3-numpy
+      - run: bash scripts/ci/drop-microsoft-apt.sh && sudo apt-get update && sudo apt-get install -y --no-install-recommends blender python3-numpy
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
@@ -518,7 +528,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      - run: bash scripts/ci/drop-microsoft-apt.sh && npx playwright install --with-deps chromium
       - run: npm run check:deployment
       - run: npm run test:deployment
       - run: node --import tsx --test scripts/drills/*.test.ts

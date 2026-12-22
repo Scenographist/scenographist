@@ -71,3 +71,53 @@ The first deployment regression run found the new result field missing from an
 older fixture expectation, missing API attribution misclassified as an inventory
 mismatch, and the compatible CLI success wording changed. These were corrected
 while retaining the existing acceptance assertions. No timeout/tolerance relaxed.
+
+## Paired release acceptance and rollback
+
+A structural smoke checks the shell, entry digest, deep link and API status.
+A paired smoke additionally requires the expected frontend and API build
+declarations and successful browser hydration. Pass a private copy of the API
+record from the exact Worker build declaration used in the deploy plan:
+
+```sh
+npm run smoke:deployment -- https://PREVIEW_HOST preview \
+  --build dist/public/build.json --api-release /private/candidate/api-release.json
+```
+
+The frontend record is read beside the expected build manifest. The reviewed
+operator's build writes the exact API declaration to `dist/api-release.json`
+outside the public asset directory. Archive both declarations with the built
+client and its expected entry digest. Do not rebuild either record after
+capturing evidence. The API record is the allowlisted value passed as
+`SCENOGRAPHIST_API_RELEASE` at Worker build time, with its original source and
+build timestamp. The Pages commit variable attributes the frontend only. The
+health, capability inventory, and API release responses must identify the
+same Worker build and serving version. An absent stamp or a same-contract
+different build holds the pair. Static-only mode never qualifies a pinned
+pair. Keep the existing deployment identity and rollback receipts with the
+artifact and capture smoke evidence against the same candidate.
+
+For a disposable local run from a clean checkout:
+
+```sh
+npm run build
+SCENOGRAPHIST_SMOKE_PAIRED=1 node --import tsx scripts/deployment/ci-smoke.ts
+```
+
+This mode uses the compiled Worker, pinned frontend artifact, disposable D1
+restore and a real Chromium deep link. It does not establish that a remote
+preview is using those artifacts. The browser regression tests an unavailable
+Studio/Review module and a manual reload. It checks the saved draft's original
+mutation ID after reload, so a retry returns the existing version. Keep a
+previous tab open in the authorized preview rehearsal to verify the same
+behavior across two independently deployed builds.
+
+Before proposing rollback, compare the candidate and previous build's D1 and
+Durable Object migration histories with the existing fixture receipt tooling.
+Stop on any unqualified forward schema or binding mismatch. Never roll back
+applied migration files or reuse an interrupted restore target. Reconcile
+paused jobs and queue state with the owner before resuming work. An earlier
+compatible code pair does not restore data. Verify the old pair with its
+original pins, reopen a known saved draft and take, and re-read the synthetic
+project upload after recovery. Durable live receipts and actual paused-queue
+resume remain separate owner evidence.

@@ -40,6 +40,22 @@ test('review comment controls', async ({ page, context }) => {
   await compare(controls, controls.getByRole('button', { name: 'Pin comment' }), 'review-controls.png');
 });
 
+test('revoked review at 390 px', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const scene = await seedScene(context, 1, 'Revoked synthetic review');
+  const link = await context.request.post(`/api/scenes/${scene.id}/review-links`, { data: { access: 'view' } });
+  expect(link.status()).toBe(201);
+  const { token, link: { id } } = await link.json();
+  expect((await context.request.delete(`/api/review-links/${id}`)).status()).toBe(204);
+  await context.clearCookies();
+
+  await page.goto(`/review/${token}`);
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('revoked');
+  await expect(page.getByRole('group', { name: 'Scene viewport', exact: true })).toHaveCount(0);
+  await compare(page.locator('body'), alert, 'revoked-review.png');
+});
+
 test('narrow Experience help', async ({ page, context }) => {
   await page.setViewportSize({ width: 390, height: 1000 });
   const scene = await seedScene(context, 0, 'Help baseline');

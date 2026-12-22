@@ -1,0 +1,25 @@
+# Saved native CAD parts and STEP handoff
+
+In Studio, open Parametric CAD in the scene Inspector to enter an explicitly dimensioned part. Preview before applying it. Select a CAD part to edit its recipe or restore an earlier revision. Restoring a later recipe redoes the geometry change.
+
+## Compare an opening on the canvas
+
+Select the frame in perspective or from the Outliner, then choose **Edit opening**. This action is available for a saved rectangular V1 body with one named, enclosed, through-depth rectangular cut. Enter a width in the scene's units or add a unit suffix such as `2200 mm`. The focus order is the width field, **Preview opening**, **Apply opening** once enabled, then **Cancel**. Cancel and a successful save return focus to **Edit opening**.
+
+**Preview opening** runs the solid evaluator and draws a tessellated comparison over the saved frame. The dashed line marks the saved edge, the solid line marks the proposed edge, and the vertical bracket marks the fixed height. The Inspector states the change and the unchanged outside dimensions. On a phone, tap **Viewport** to compare the edges and **Inspector** to resume editing the same draft.
+
+Invalid widths keep the saved frame and the last valid comparison. If the scene revision changes before Apply, use **Recheck opening** to compare the retained width against the current revision. **CAD details** expands the recipe, stored volume and history below the edit controls. **Restore** in that history saves an earlier recipe as a new revision. These actions stay in Studio. On a phone, the **Outliner**, **Viewport** and **Inspector** tabs switch the visible panel.
+
+The synthetic display frame is centred at `(0, 1, 0)` m. The opening goes from 2.00 m to 2.20 m, the fixed height is 1.50 m, and the exterior stays 3.00 × 2.00 × 0.10 m. The evaluated volume goes from 0.300 m³ to 0.270 m³. [Fixture dimensions #543](https://github.com/Scenographist/scenographist/issues/543) · [Fixture placement #557](https://github.com/Scenographist/scenographist/issues/557)
+
+The captures show the pending comparison. [Desktop 1440 × 900](evidence/cad-opening-preview/desktop.png) · [Phone Inspector 390 × 844](evidence/cad-opening-preview/phone-inspector.png) · [Phone Viewport 390 × 844](evidence/cad-opening-preview/phone-viewport.png)
+
+## Apply and restore through the API
+
+The owner-scoped `/api/scenes/:id/cad-parts/preview` and `/native-preview` routes evaluate explicit dimensions without editing the scene or running a provider. Use their returned recipe for `POST /api/scenes/:id/cad-parts/apply`. The request carries an operation ID and current scene revision, with an object ID for an edit. Repeat the same request after an interrupted response to retrieve its receipt. If the scene revision changed before an operation committed, reload and preview the edit against the new revision.
+
+The scene stores the recipe, evaluated cubic metres, stable feature identities and independent recipe and display-mesh SHA-256 digests. V1 saved cuts require explicit IDs. Edit the recipe to change geometry. Scene pose remains separately editable. The authored dimensions and evaluated solids require review, and the Studio mesh serves as a visual representation.
+
+`GET /api/scenes/:id/cad-parts/:objectId/history` returns the latest 30 applied receipts. To restore a recipe, send its `restoreOperationId` and object ID with a fresh operation ID and current scene revision. The restore appends a receipt, preserving the original record.
+
+Select the take and choose Download STEP package in Studio. `GET /api/takes/:id/native-cad/step` returns the frozen V2 or V3 assembly, its recipe and a manifest tracing the take, revision, occurrences, source feature IDs and digests. The STEP file declares millimetres. The manifest preserves the source scene frame in metres. Repeated instances share part definitions. The legacy V1 stateless STEP route remains available separately. The handoff is unreviewed and requires downstream validation for its intended use.

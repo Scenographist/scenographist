@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as THREE from "three";
 import type { Scene } from "@shared/scene";
+import { CAD_KIND, savedCadParamsSchema } from "@shared/native-cad/saved";
 import {
   describeDifference,
   takesSettings,
@@ -25,6 +26,7 @@ import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Viewport, type ViewportExtras } from "@/components/studio/viewport";
 import { PublishTake } from "./publish-take";
+import { StillRequest } from "./still-request";
 
 const THUMB = { width: 320, height: 200 };
 const assetUrl = (key: string) =>
@@ -66,6 +68,36 @@ export function takeTree(takes: Take[]) {
 
 function useTake(id: string | null) {
   return useQuery<Take>({ queryKey: [`/api/takes/${id}`], enabled: !!id, staleTime: Infinity });
+}
+
+function NativeStepDownload({ takeId }: { takeId: string }) {
+  const take = useTake(takeId);
+  const download = useMutation({
+    mutationFn: async () => {
+      const response = await apiRequest("GET", `/api/takes/${takeId}/native-cad/step`);
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "frozen-native-assembly.zip";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    },
+  });
+  const parts = take.data?.snapshot?.objects.filter(object => object.visible && object.kind === CAD_KIND);
+  if (!parts?.length) return null;
+  const supported = parts.every(object => {
+    const parsed = savedCadParamsSchema.safeParse(object.params);
+    return parsed.success && parsed.data.recipe.version !== 1;
+  });
+  if (!supported) return <p className="text-muted-foreground">Frozen STEP requires planar or analytic CAD recipes.</p>;
+  return (
+    <div>
+      <Button size="sm" variant="ghost" disabled={download.isPending} onClick={() => download.mutate()}>
+        {download.isPending ? "Preparing STEP…" : "Download STEP package"}
+      </Button>
+      {download.error && <p role="alert">{serverReason(download.error)}</p>}
+    </div>
+  );
 }
 
 /** Renders one take's snapshot from the stored camera and attaches the PNG. */
@@ -740,6 +772,7 @@ export function TakesPanel({
                           Publish…
                         </Button>
                       </div>
+                      {open && focused?.id === take.id && <NativeStepDownload key={take.id} takeId={take.id} />}
                       {(restoreWhy || approveWhy) && (
                         <p className="text-muted-foreground">
                           {restoreWhy && <span id={`restore-why-${take.id}`}>Restore is off · {restoreWhy}. </span>}
@@ -752,6 +785,7 @@ export function TakesPanel({
                 );
               })}
             </ol>
+            {open && focused && <StillRequest key={focused.id} take={focused} />}
           </>
         ) : (
           <div className="space-y-4">
