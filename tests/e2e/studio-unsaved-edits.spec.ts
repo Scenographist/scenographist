@@ -146,7 +146,8 @@ test('an expired session keeps the scene and the edit, and saves it after signin
   const account = { email: `unsaved-expired-${crypto.randomUUID()}@example.test`, password: 'test-password-123' };
   await authSlot();
   expect((await context.request.post('/api/auth/register', { data: account })).status()).toBe(201);
-  const scene = await create(context);
+  const start = await create(context);
+  const scene = await (await post(context, start, [{ type: 'add', object: { ...bench, id: 'stool', name: 'Stool', position: { x: 3, y: 1, z: 0 } } }])).json() as Scene;
   await select(page, scene);
   await context.clearCookies();
   await commit(page, '2');
@@ -154,6 +155,10 @@ test('an expired session keeps the scene and the edit, and saves it after signin
   await expect(page.getByLabel('size width', { exact: true })).toHaveValue('2');
   await expect(page.getByLabel('Scene viewport')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Scene could not be opened' })).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText(RAW);
+  // Another object's history cannot load without a session either: it says so in words.
+  await page.getByRole('button', { name: 'Stool', exact: true }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Your session has ended. Sign in again.' }).first()).toBeVisible();
   await expect(page.locator('body')).not.toContainText(RAW);
   await info.attach('expired', { body: await page.screenshot(), contentType: 'image/png' });
   const [login] = await Promise.all([context.waitForEvent('page'), page.getByRole('link', { name: 'Sign in in a new tab' }).click()]);

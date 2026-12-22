@@ -62,6 +62,7 @@ import {
   useSceneJobs,
 } from "@/components/studio/dress";
 import { apiRequest } from "@/lib/queryClient";
+import { serverReason } from "@/lib/request-reason";
 import {
   DressEmptyNote,
   EditConflictBanner,
@@ -1022,7 +1023,7 @@ export default function Studio() {
               <RehearsalDock scene={scene} />
             ) : dock === "Outputs" ? (
               jobs.error ? (
-                <p role="alert">{jobs.error.message}</p>
+                <p role="alert">{serverReason(jobs.error.message)}</p>
               ) : (
                 <StudioOutputs rows={jobs.data ?? []} />
               )
