@@ -68,7 +68,10 @@ export interface Dangling { owner: "track" | "cue"; ownerId: string; target: Tar
 export interface Resolution { ok: boolean; resolved: { trackId: string; target: Target }[]; dangling: Dangling[] }
 
 /** Every target the score names, checked against the frozen take before playback. */
-export function resolveTargets(score: Pick<Score, "tracks" | "cues">, manifest: Pick<PlaybackManifest, "targets">): Resolution {
+export function resolveTargets<
+  ScoreInput extends Pick<Score, "tracks" | "cues">,
+  Manifest extends Pick<PlaybackManifest, "targets">,
+>(score: ScoreInput, manifest: Manifest): Resolution {
   const has = (t: Target) => manifest.targets[t.kind].has(t.id);
   const dangling: Dangling[] = [];
   const resolved = score.tracks.map((track) => {
