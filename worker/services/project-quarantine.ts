@@ -3,6 +3,7 @@ import type { Env } from "../env";
 import { projectMediaDigest, verifyProjectMedia, type FileVerifier, type MediaScope, type MediaVersion, type Verification } from "./project-media-policy";
 
 export type MediaIntake = MediaScope & Pick<MediaVersion, "sourceId" | "revision">;
+interface PreparedProjectMedia { version: MediaVersion; bytes: Uint8Array }
 
 const stageKey = async (version: MediaVersion) => {
   const { tenantId, projectId, sourceId, revision, digest } = version;
@@ -13,7 +14,7 @@ export async function prepareProjectMedia(
   scope: MediaIntake,
   incoming: Uint8Array,
   maxBytes: number,
-): Promise<MediaVersion | null> {
+): Promise<PreparedProjectMedia | null> {
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0 || !incoming.length || incoming.length > maxBytes
     || !scope.tenantId || !scope.projectId || !scope.sourceId || !scope.revision) return null;
   const bytes = incoming.slice();
@@ -23,7 +24,7 @@ export async function prepareProjectMedia(
   return { version, bytes };
 }
 
-export async function writeStagedProjectMedia(env: Pick<Env, "BUCKET">, prepared: NonNullable<Awaited<ReturnType<typeof prepareProjectMedia>>>) {
+export async function writeStagedProjectMedia(env: Pick<Env, "BUCKET">, prepared: PreparedProjectMedia) {
   await env.BUCKET.put(await stageKey(prepared.version), prepared.bytes, {
     onlyIf: { etagDoesNotMatch: "*" },
     sha256: prepared.version.digest,
