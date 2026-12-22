@@ -53,6 +53,13 @@ units, cues and prior takes. The picker and the remove action both live inside
 the existing disclosure. Start blank is available from New Scene with the
 default settings.
 
+The preset menu, preview and confirmation controls live inside the planning
+disclosure. Tab reaches the menu, Apply and Cancel, and arrow keys preview a
+choice. The command palette entry **Studio: preview a planning preset** opens
+the disclosure and focuses the menu. The phone layout uses the same controls
+with room for touch. [1440 × 900 desktop preview](evidence/studio-preset-preview/desktop.png) ·
+[390 × 844 phone preview](evidence/studio-preset-preview/phone.png)
+
 After applying, choose Draw zone, route or venue. Click the existing Plan viewport or use
 labelled X/Z inputs, then Finish. Drafts are local until Finish; Cancel/Escape
 discards them. Primitive shortcuts cancel a planning draft rather than activating
