@@ -26,6 +26,7 @@ import imageLayoutRoutes from "./routes/imageLayout";
 import materialRoutes from "./routes/materials";
 import authRoutes from "./routes/auth";
 import adminRoutes from "./routes/admin";
+import fleetRoutes from "./routes/fleet";
 import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
@@ -144,6 +145,7 @@ export function createApp(
   app.route("/", createJobRoutes(jobServices));
   app.route("/", authRoutes);
   app.route("/", adminRoutes);
+  app.route("/", fleetRoutes);
   app.route("/", projectRoutes);
   app.route("/", messageRoutes);
   app.route("/", taskRoutes);
