@@ -36,7 +36,9 @@ test("previews a frozen still camera at desktop and phone widths", async ({ page
   expect(edited.ok(), await edited.text()).toBe(true);
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`/studio/${scene.id}?take=${take.id}`);
+  await page.goto(`/studio/${scene.id}`);
+  await page.getByRole("button", { name: /^Collapse dock/ }).press("Enter");
+  await page.getByRole("button", { name: /^Takes/ }).press("Enter");
   const dialog = page.getByRole("dialog", { name: "Takes" });
   await dialog.getByText("Render still", { exact: true }).press("Space");
   const picker = dialog.getByLabel("Frozen camera");
@@ -48,12 +50,13 @@ test("previews a frozen still camera at desktop and phone widths", async ({ page
   const caption = dialog.getByText(/Manual framing preview/);
   const preview = caption.locator("..");
   await expect(preview.locator("canvas")).toBeVisible();
-  await preview.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: info.outputPath("desktop.png"), animations: "disabled" });
+  const mask = [dialog.getByText(/@example\.test/)];
+  await dialog.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await page.screenshot({ path: info.outputPath("desktop.png"), animations: "disabled", mask, maskColor: "#111416" });
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await preview.scrollIntoViewIfNeeded();
+  await dialog.evaluate(element => { element.scrollTop = element.scrollHeight; });
   await expect(dialog.getByRole("button", { name: "Render", exact: true })).toBeDisabled();
   await expect(picker).toHaveValue(camera.id);
-  await page.screenshot({ path: info.outputPath("phone.png"), animations: "disabled" });
+  await page.screenshot({ path: info.outputPath("phone.png"), animations: "disabled", mask, maskColor: "#111416" });
 });

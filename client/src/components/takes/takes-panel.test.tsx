@@ -107,7 +107,7 @@ it("shows a manual render preview from the selected frozen camera without submit
   const select = await screen.findByLabelText("Frozen camera");
   expect(screen.getByText("Take 1 · Take 1 · Revision 1")).toBeTruthy();
   expect(screen.getByText("1280 × 720 px")).toBeTruthy();
-  expect((screen.getByRole("button", { name: "Render", exact: true }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: /^Render$/ }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(select, { target: { value: camera.id } });
   fireEvent.click(screen.getByRole("button", { name: "Show manual preview" }));
   const viewport = screen.getByTestId("viewport");
