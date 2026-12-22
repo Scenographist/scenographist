@@ -16,4 +16,8 @@ The manifest identifies its source project, scene, take and scene revision, uses
 
 Cell summaries share one mesh digest across linked instances. Bounds use transformed box corners and half-open cell ownership. Cross-cell summaries repeat the stable object ID, and the manifest lists the asset once. Requests outside the supported cell budget fail with a reason. Actual asset fetches remain scoped to the authorized take.
 
-This version's scope is the authored native composition. The existing publication ZIP and v1 receipt path remain available. Full mixed-scene assets, released textures, cameras, lights, scores, CPU/GPU renderer adoption, live viewport cell attachment and nominated-device measurements require their own integration and verification. The analytical starter geometry is authored and unreviewed.
+This version's scope is the authored native composition. The existing publication ZIP and v1 receipt path remain available. Full mixed-scene assets, released textures, cameras, lights, scores, CPU/GPU renderer adoption and nominated-device measurements require their own integration and verification. The analytical starter geometry is authored and unreviewed.
+
+## Studio preview
+
+In Blockout, open Native assets to place a panel, frame or platform, edit numeric dimensions, or add a linked instance. Semantic part controls apply to one instance. Create a take, then open Native assets and select **Preview current frozen take**. Studio fetches summaries and loads the cell closest to the current camera target. The frozen object selector can navigate to an unloaded object's bounds. It requests mesh data only through the owning take, keeps shared meshes through cell transitions, and releases obsolete resources on exit. The preview sets a two-request and 16 MiB mesh-payload budget. The reported budget measures mesh payload bytes. GPU memory and time to first editable frame require separate instrumented measurements.

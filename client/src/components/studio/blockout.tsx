@@ -33,6 +33,8 @@ import { formatArea, formatLength } from "@/lib/units";
 import type { RefusedEdit } from "@/hooks/use-scene";
 import { Viewport, type CameraPose, type PlanDraw, type ViewportExtras, type ViewportTool } from "./viewport";
 import {useExperienceTools} from '@/components/experience/experience-tools';
+import type { NativeCells } from "@shared/native-cells/manifest";
+import { hasNativeGeometry, NativeStarters } from "./native-starters";
 import { AvInspector } from '@/components/experience/av-inspector';
 import { experienceOf, reorderExperienceStops } from '@shared/lens/experience/saved';
 import { avOf } from '@shared/lens/experience/av-scene';
@@ -154,6 +156,24 @@ export function BlockoutWorkspace({
   onCamera?: (pose: CameraPose) => void;
 }) {
   const [drawKind, setDrawKind] = useState<BlockoutKind | null>(null);
+  const [previewTake, setPreviewTake] = useState<string | null>(null);
+  const [previewStatus, setPreviewStatus] = useState('');
+  const [frozenObjects, setFrozenObjects] = useState<NativeCells["objects"]>([]);
+  const [previewPose, setPreviewPose] = useState<(CameraPose & { key: string }) | undefined>();
+  const nativePreview = useMemo(() => previewTake ? { takeId: previewTake, status: setPreviewStatus, summaries: setFrozenObjects } : undefined, [previewTake]);
+  function openNativePreview(takeId: string) {
+    setFrozenObjects([]);
+    setPreviewStatus('');
+    setPreviewPose(undefined);
+    setPreviewTake(takeId);
+  }
+  function selectFrozenObject(id: string) {
+    const object = frozenObjects.find(item => item.id === id);
+    if (!object) return;
+    const [x, y, z] = object.bounds.min.map((value, index) => (value + object.bounds.max[index]) / 2);
+    setPreviewPose({ key: crypto.randomUUID(), target: {x, y, z}, position: {x: x + 6, y: y + 5, z: z + 6} });
+  }
+
   const panelId = useId();
   const objectToolsDetails = useRef<HTMLDetailsElement>(null);
   const plan = experienceOf(scene);
@@ -161,7 +181,7 @@ export function BlockoutWorkspace({
   const [avRequest, setAvRequest] = useState<{ key: number; returnFocus: HTMLElement | null }>();
   const selectedJourney = plan ? reconcileJourneySelection(plan, journey) : noJourneySelection;
   const experience=useExperienceTools(scene,disabled, selectedJourney);
-  useEffect(() => { setJourney(noJourneySelection); setAvRequest(undefined); }, [scene.id]);
+  useEffect(() => { setJourney(noJourneySelection); setAvRequest(undefined); setPreviewTake(null); }, [scene.id]);
   const chooseZone = (id: string | null, routeId = selectedJourney.routeId) => { if (plan) setJourney(selectJourneyZone(plan, selectedJourney, id, routeId)); };
   const selectObject = (id: string, extend: boolean) => {
     onSelect(id, extend);
@@ -251,6 +271,7 @@ export function BlockoutWorkspace({
               </kbd>
             </Button>
           ))}
+          <NativeStarters scene={scene} disabled={disabled} onEdit={onEdit} onPreview={openNativePreview} />
           {drawKind && (
             // #137: a keyboard route to the pointer drag. It places the tool's
             // default size at the plan centre and selects it for the inspector.
@@ -271,7 +292,7 @@ export function BlockoutWorkspace({
           )}
         </div>
   );
-  const empty = elementCount(scene.objects) === 0;
+  const empty = elementCount(scene.objects) === 0 && !hasNativeGeometry(scene);
   return (
     // Always scrolls: content taller than this box (a wrapped footer at narrow
     // widths, the experience panel) must not spill under the command rail,
@@ -285,6 +306,15 @@ export function BlockoutWorkspace({
         {experience.panel}
         <ExperienceHelp plan={plan} zoneId={selectedJourney.zoneId} stopId={selectedJourney.stopId} avSaved={!!avOf(scene)} canEdit />
       </div>
+      {nativePreview && <div className="flex items-center justify-between gap-2 border-b px-3 py-1 text-xs">
+        <p role="status">{previewStatus || 'Opening frozen native take…'}</p>
+        {frozenObjects.length > 0 && <select aria-label="Frozen objects" value="" className="min-w-0 rounded border bg-background p-1"
+          onChange={event => selectFrozenObject(event.target.value)}>
+          <option value="">Find a frozen object</option>
+          {frozenObjects.map((object, index) => <option key={object.id} value={object.id}>{object.name} · {index + 1}</option>)}
+        </select>}
+        <Button size="sm" variant="ghost" onClick={() => setPreviewTake(null)}>Exit frozen preview</Button>
+      </div>}
       <AvInspector scene={scene} selected={selected} onSelect={id => selectObject(id, false)} onEdit={onEdit} disabled={disabled} refused={refused} journey={plan ? selectedJourney : undefined} onJourneyZone={chooseZone} requestOpen={avRequest} />
       <div className={`flex ${experience.active ? 'flex-none min-h-[360px] lg:flex-1' : 'flex-1 min-h-0'}`}>
         {!plan && objectTools}
@@ -296,7 +326,7 @@ export function BlockoutWorkspace({
               {selectedJourney.zoneId ? `${journeyLabels(plan).zones.get(selectedJourney.zoneId)} selected · dashed outline and diagonals` : selectedJourney.segmentId ? `Selected segment ${selectedJourney.segmentId} · no stop selected` : 'Plan · select a zone or a numbered stop'}
             </p>
             <div className="relative min-h-[300px] flex-1">
-              <Viewport {...shared} view="plan" tool={drawKind || experience.drawing ? 'select' : tool} transformLocked={settings.structureLocked || experience.drawing} onPlanPoint={experience.onPlanPoint}
+              <Viewport {...shared} nativePreview={nativePreview} goTo={previewPose} view="plan" tool={drawKind || experience.drawing ? 'select' : tool} transformLocked={settings.structureLocked || experience.drawing} onPlanPoint={experience.onPlanPoint}
                 onPlanSelect={point => { const zone = journeyZoneAt(plan, point, selectedJourney.zoneId); if (zone) chooseZone(zone); }} drawKind={drawKind}
                 onDraw={draw => { onDismissRefused?.(); onEdit([drawToOp(scene, draw)]); }} />
             </div>
@@ -381,7 +411,7 @@ export function BlockoutWorkspace({
           </ResizablePanel>
           <ResizableHandle withHandle aria-label="Resize plan and perspective" />
           <ResizablePanel id={`${panelId}-perspective`} defaultSize={50} minSize={20}>
-            <Viewport {...shared} tool={tool} goTo={goTo} onCamera={onCamera} />
+            <Viewport {...shared} nativePreview={nativePreview} tool={tool} goTo={nativePreview ? previewPose ?? goTo : goTo} onCamera={onCamera} />
           </ResizablePanel>
         </ResizablePanelGroup>}
       </div>
