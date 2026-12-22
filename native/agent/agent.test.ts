@@ -444,32 +444,80 @@ describe('#388 acceptance: network loss, lost replies and restart after upload',
     assert.equal(mock.rejectedFinals.length, 0);
     assert.deepEqual(agent.results.map(r => r.status), ['succeeded']);
   });
-  it('a process restart after upload resends the stored completion; the recipe does not run again', async () => {
-    const mock = new MockControlPlane(); mock.leaseMs = 10_000;
+  it('retains an uploaded completion through retry exhaustion and an interrupted replay', async () => {
+    const mock = new MockControlPlane(); mock.leaseMs = 60_000;
     const config = await tempConfig();
-    const severed = severable(mock);
-    let onDisk = '';
-    const crashing = new Proxy(severed.control, { get: (target, key) => key === 'complete'
-      ? async () => { onDisk = await readFile(config.stateFile, 'utf8'); severed.state.down = true; throw new ProtocolError('transient', 'process killed'); }
+    const bodies: string[] = [];
+    const offlineCompletion = new Proxy(mock, { get: (target, key) => key === 'complete'
+      ? async (_identity: unknown, result: unknown) => {
+        const [pending] = (await readState(config.stateFile)).active;
+        assert.deepEqual(pending?.final, result, 'the final is on disk while the request is in flight');
+        bodies.push(JSON.stringify(result));
+        throw new ProtocolError('transient', 'completion service unavailable');
+      }
       : Reflect.get(target, key) });
-    const a = await enrolledAgent({ mock, config, agent: { control: crashing, sleep: async () => {} } });
+    const a = await enrolledAgent({ mock, config, agent: { control: offlineCompletion } });
     mock.enqueue(copyJob(mock, 'job-after-upload', bytes(4096)));
     await a.agent.run(1);
-    assert.equal(mock.finals.length, 0, 'the crash happened before any completion reached the control plane');
-    const saved = JSON.parse(onDisk);
-    assert.equal(saved.active[0].final.status, 'succeeded');
-    assert.ok(!onDisk.includes(a.agent.identity!.credential));
-    const runningBefore = mock.progressLog.filter(p => p.checkpoint === 'running').length;
-    await writeFile(config.stateFile, onDisk);
-    const b = new Agent({ config, control: mock, probes: fakeProbes, log: () => {}, renewEveryMs: 100, retryMs: 5 });
-    await b.start();
-    await Promise.all(b.recovered);
+    assert.equal(bodies.length, 4);
+    const [saved] = (await readState(config.stateFile)).active;
+    assert.equal(saved.final?.status, 'succeeded');
+    assert.ok(!(await readFile(config.stateFile, 'utf8')).includes(a.agent.identity!.credential));
+    await assert.rejects(stat(a.agent.scratchFor(saved)), { code: 'ENOENT' });
+
+    const restarted = new Agent({ config, control: offlineCompletion, probes: fakeProbes, log: () => {}, retryMs: 5 });
+    await assert.rejects(restarted.start(), { code: 'transient' });
+    assert.equal(bodies.length, 8);
+    assert.deepEqual([...new Set(bodies)], [JSON.stringify(saved.final)]);
+    assert.deepEqual((await readState(config.stateFile)).active, [saved]);
+    assert.equal(mock.finals.length, 0);
+
+    const recovered = new Agent({ config, control: mock, probes: fakeProbes, log: () => {}, retryMs: 5 });
+    await recovered.start();
     assert.deepEqual(mock.finals.map(f => [f.attemptId, f.outputs[0]?.sha256]), [['job-after-upload-a1', sha256(bytes(4096))]]);
-    assert.equal(mock.progressLog.filter(p => p.checkpoint === 'running').length, runningBefore, 'no second render');
-    assert.equal(mock.uploads.filter(u => u.jobId === 'job-after-upload').length, 1);
-    // A duplicate of that completion (e.g. a third restart) is acknowledged without a second final.
-    await mock.complete(b.identity!, saved.active[0].final);
+    assert.equal(mock.progressLog.filter(p => p.checkpoint === 'running').length, 1);
+    assert.equal(mock.uploads.length, 1);
+    assert.deepEqual((await readState(config.stateFile)).active, []);
+  });
+  it('replays an already accepted completion when every reply was lost', async () => {
+    const mock = new MockControlPlane();
+    const { agent, config } = await enrolledAgent({ mock });
+    mock.faults.lostCompleteReplies = 1;
+    const complete = mock.complete.bind(mock);
+    mock.complete = async (identity, result) => {
+      await complete(identity, result);
+      throw new ProtocolError('transient', 'reply lost');
+    };
+    mock.enqueue(copyJob(mock, 'job-accepted', bytes(2048)));
+    await agent.run(1);
+    assert.deepEqual((await readState(config.stateFile)).active[0]?.final, mock.finals[0]);
+    assert.equal(mock.duplicateFinals, 3);
+
+    mock.complete = complete;
+    const restarted = new Agent({ config, control: mock, probes: fakeProbes, log: () => {}, retryMs: 5 });
+    await restarted.start();
+    assert.deepEqual(restarted.results, mock.finals);
     assert.equal(mock.finals.length, 1);
+    assert.equal(mock.duplicateFinals, 4);
+    assert.equal(mock.uploads.length, 1);
+    assert.deepEqual((await readState(config.stateFile)).active, []);
+  });
+  it('drops a pending completion when its lease expires without publishing or rerunning the recipe', async () => {
+    const mock = new MockControlPlane(); mock.leaseMs = 60_000;
+    const { agent, config } = await enrolledAgent({ mock });
+    const complete = mock.complete.bind(mock);
+    mock.complete = async () => { throw new ProtocolError('transient', 'completion service unavailable'); };
+    mock.enqueue(copyJob(mock, 'job-expired-final', bytes(2048)));
+    await agent.run(1);
+    assert.equal((await readState(config.stateFile)).active[0]?.final?.status, 'succeeded');
+
+    mock.now = () => Date.now() + 2 * mock.leaseMs;
+    mock.complete = complete;
+    const restarted = new Agent({ config, control: mock, probes: fakeProbes, log: () => {}, retryMs: 5 });
+    await restarted.start();
+    assert.deepEqual(mock.rejectedFinals.map(f => f.attemptId), ['job-expired-final-a1']);
+    assert.deepEqual(mock.finals, []);
+    assert.equal(mock.progressLog.filter(p => p.checkpoint === 'running').length, 1);
     assert.deepEqual((await readState(config.stateFile)).active, []);
   });
 });
