@@ -11,7 +11,7 @@ import { enterAr } from "@shared/xr/ar-session";
 import { ArCalibrationFlow, type Candidate } from "@shared/xr/ar-flow";
 import { TOLERANCES, type Use } from "@shared/xr/calibration";
 import type { Vec3 } from "@shared/xr/space";
-import type { XrSystemLike } from "@shared/xr/vr-session";
+import type { SessionLike, XrSystemLike } from "@shared/xr/vr-session";
 import { browserXr } from "@/lib/xr-system";
 
 export interface ArSensors { floorNormal(): Vec3 | null; now(): string; newId(): string }
@@ -39,11 +39,59 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
   const [planReason, setPlanReason] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const calibrateRef = useRef<HTMLButtonElement>(null);
+  const request = useRef(0);
+  const pending = useRef(false);
+  const active = useRef<{ session: SessionLike; detach: () => void } | null>(null);
 
+  useEffect(() => {
+    setMode("plan"); setPlanReason(null); setError(null);
+    return () => {
+      request.current++;
+      pending.current = false;
+      const current = active.current;
+      active.current = null;
+      current?.detach();
+      void current?.session.end().catch(() => undefined);
+    };
+  }, [flow, xr]);
   const openAr = async () => {
+    if (pending.current || active.current) return;
+    const attempt = ++request.current;
+    pending.current = true;
     setMode("asking");
     const r = await enterAr(xr);
-    if (r.mode === "plan") { setMode("plan"); setPlanReason(r.reason); } else { setMode("ar"); setPlanReason(null); }
+    if (attempt !== request.current) {
+      if (r.mode === "ar") void r.session.end().catch(() => undefined);
+      return;
+    }
+    pending.current = false;
+    if (r.mode === "plan") { setMode("plan"); setPlanReason(r.reason); return; }
+    const { session } = r;
+    const end = () => {
+      if (active.current?.session !== session) return;
+      active.current.detach();
+      active.current = null;
+      flow.tracking("restarted");
+      setMode("plan");
+      setPlanReason("AR ended. The 2D plan is available. Align again in a new session.");
+    };
+    const visible = () => {
+      flow.tracking(session.visibilityState === "visible" ? "restored" : "lost");
+      refresh();
+    };
+    session.addEventListener("end", end);
+    session.addEventListener("visibilitychange", visible);
+    active.current = { session, detach: () => {
+      session.removeEventListener("end", end);
+      session.removeEventListener("visibilitychange", visible);
+    } };
+    setMode("ar"); setPlanReason(null);
+  };
+  const returnToPlan = async () => {
+    const current = active.current;
+    if (!current) return;
+    try { await current.session.end(); }
+    catch { setError("The browser could not end the AR session. Use the device exit control."); }
   };
   const toggle = (id: string) => {
     const now = flow.selected;
@@ -68,7 +116,8 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
   return (
     <section aria-label={`AR calibration · take ${takeId}`} className="space-y-2" data-testid="ar-calibration">
       <p>Calibrations are kept on this device as observations. Take {takeId} is not changed.</p>
-      {mode === "ar" ? <p data-testid="ar-mode">AR open</p> : (
+      {mode === "ar" ? <div className="flex items-center gap-2"><p data-testid="ar-mode">AR open</p>
+        <button type="button" className="h-11 rounded border px-3" onClick={() => void returnToPlan()}>Return to plan</button></div> : (
         <button type="button" className="h-11 rounded border px-3" onClick={() => void openAr()} aria-disabled={mode === "asking"}>Open AR</button>
       )}
       {planReason && <p role="status" data-testid="ar-plan">{planReason}</p>}
