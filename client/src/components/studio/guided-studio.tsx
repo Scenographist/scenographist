@@ -57,7 +57,7 @@ export function GuidedSaveState({ pending, connection, refused, compact = false,
     : compact ? <span title={full}>{short}</span> : full;
   const className = inline ? "relative shrink-0 border-0 bg-transparent p-0" : undefined;
   if (pending) return <StatusLabel role="status" className={className} intent="working" data-testid="guided-save-state"><span aria-hidden>◌</span>Saving…</StatusLabel>;
-  if (refused) return <StatusLabel role="status" className={className} intent="error" data-testid="guided-save-state"><span aria-hidden>✕</span>{label("Last edit not saved · rolled back", "Not saved · rolled back")}</StatusLabel>;
+  if (refused) return <StatusLabel role="status" className={className} intent="error" data-testid="guided-save-state"><span aria-hidden>✕</span>{label("Last edit not saved · rolled back", inline ? "Not saved" : "Not saved · rolled back")}</StatusLabel>;
   if (connection !== "live")
     return <StatusLabel role="status" className={className} intent="warning" data-testid="guided-save-state"><span aria-hidden>↻</span>{connection === "connecting" ? "Connecting…" : label("Reconnecting · checking for saved changes", "Reconnecting…")}</StatusLabel>;
   return <StatusLabel role="status" className={className} data-testid="guided-save-state"><span aria-hidden>✓</span>{label("All changes saved", "Saved")}</StatusLabel>;
@@ -138,9 +138,13 @@ export function GuidedStudio({
   // A new selection opens its size and move panel; Close keeps the selection.
   // A row chosen by arrow keys leaves the panel closed until Enter (#137).
   const quietId = useRef<string | null>(null);
+  // The first add on a phone: its panel stays closed, also when Undo then Redo
+  // brings the object back, until something else is selected (#5).
+  const firstAdd = useRef<string | null>(null);
   useEffect(() => {
-    setPanelOpen(!!object && quietId.current !== object.id);
-    if (object) quietId.current = null;
+    setPanelOpen(!!object && quietId.current !== object.id && firstAdd.current !== object.id);
+    quietId.current = null;
+    if (!(selected.length === 1 && selected[0] === firstAdd.current)) firstAdd.current = null;
     setPlacing(false);
     setApplied(null);
   }, [object?.id]);
@@ -240,7 +244,7 @@ export function GuidedStudio({
       if (op.type === "add") {
         // On a phone the size sheet covers most of the scene, so the first
         // object stays in view, selected; Adjust opens the sheet (#5).
-        if (mobile) quietId.current = op.object.id;
+        if (mobile) firstAdd.current = op.object.id;
         setSelected([op.object.id]);
       }
       return;

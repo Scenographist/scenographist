@@ -184,9 +184,24 @@ it("keeps the scene in view after the first add on a phone, and Adjust opens the
       fireEvent.click(screen.getByRole("button", { name: "Adjust" }));
       expect(sheet()).toBeTruthy();
       expect(document.activeElement).toBe(screen.getByLabelText("Length"));
+      // Undo then Redo brings it back without covering the scene; a later pick opens the sheet.
+      rerender(<GuidedStudio {...props} selected={[added.id]} scene={scene([])} />);
+      rerender(<GuidedStudio {...props} selected={[added.id]} scene={scene([added])} />);
+      expect(sheet()).toBeNull();
+      rerender(<GuidedStudio {...props} selected={[]} scene={scene([added])} />);
+      rerender(<GuidedStudio {...props} selected={[added.id]} scene={scene([added])} />);
+      expect(sheet()).toBeTruthy();
     }
     cleanup();
   }
+});
+
+it("opens the size panel for a scene pick after an arrow key stayed on the selected row", () => {
+  const { props, rerender } = renderGuided({ selected: ["Bench 1"] });
+  fireEvent.keyDown(screen.getByRole("option", { name: "Bench 1" }), { key: "Home" });
+  rerender(<GuidedStudio {...props} selected={["Bench 1", "Bench 2"]} />);
+  rerender(<GuidedStudio {...props} selected={["Bench 1"]} />);
+  expect(screen.getByRole("complementary", { name: "Bench 1 size and position" })).toBeTruthy();
 });
 
 it("edits the selected bench's size, nudges it with arrow keys and places it from the plan", () => {
