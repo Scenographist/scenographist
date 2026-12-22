@@ -15,6 +15,7 @@ import { ownedScene, sceneRequest } from "../services/scene";
 import { id, now } from "../lib/ids";
 import { ApiError, badRequest, notFound } from "../lib/errors";
 import { inspectRig, MvrValidationError } from "../../shared/export/mvr";
+import { inspectSiteOpenings } from "../services/export/ifc-site";
 import { inspectIfc, IfcValidationError } from "../services/export/ifc-geometry";
 import { loadExtras, planPackage } from "../services/export/manifest";
 import { markHandedOff } from "../services/export/handler";
@@ -74,7 +75,7 @@ async function plan(env: Env, userId: string, sceneId: string, body: z.infer<typ
     }
   }
   if(body.kind==='bim') {
-    try {inspectIfc(exported);}catch(error){if(error instanceof IfcValidationError)throw badRequest(error.message);throw error;}
+    try {inspectIfc(exported); if (body.options.ifcSite) inspectSiteOpenings(exported);}catch(error){if(error instanceof IfcValidationError)throw badRequest(error.message);throw error;}
   }
   const extras = await loadExtras({ env, userId, sceneId, options: body.options, scene: exported, take }, body.kind);
   const result = planPackage(exported, body.kind, extras, body.options);
