@@ -16,7 +16,6 @@ import {
   type TakeDifference,
 } from "@shared/takes";
 import { apiRequest } from "@/lib/queryClient";
-import { serverReason } from "@/lib/request-reason";
 import { registerShortcut } from "@/lib/shortcuts";
 import { useDialogReturnFocus } from "@/hooks/use-dialog-return-focus";
 import { formatLength } from "@/lib/units";
@@ -641,7 +640,7 @@ export function TakesPanel({
         {list.isLoading ? (
           <p role="status">Loading takes…</p>
         ) : list.error ? (
-          <p role="alert">{serverReason(list.error.message)}</p>
+          <p role="alert">{serverReason(list.error)}</p>
         ) : view === "tree" ? (
           <>
             {takes.length === 1 && (
