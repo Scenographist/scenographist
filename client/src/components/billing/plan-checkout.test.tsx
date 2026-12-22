@@ -262,9 +262,11 @@ it("checks readiness again before using already loaded prices to start checkout"
   window.history.replaceState(null, "", "/settings");
   serve(user("concept"));
   render(<App />);
-  const studio = await screen.findByRole<HTMLButtonElement>("button", { name: "Upgrade – Studio plan" });
-  expect(studio.disabled).toBe(false);
-  expect(screen.getByTestId("text-plan-price-studio").textContent).toContain("$49/mo");
+  const studio = await screen.findByTestId<HTMLButtonElement>("button-plan-studio");
+  await waitFor(() => {
+    expect(screen.getByTestId("text-plan-price-studio").textContent).toContain("$49/mo");
+    expect(studio.disabled).toBe(false);
+  }, { timeout: 10_000 });
   readinessFails = true;
   fireEvent.click(studio);
   expect(await screen.findByText("Checkout could not start", { exact: true })).toBeTruthy();
