@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { fixtureOwner } from './fixture-auth';
 import { readFile } from 'node:fs/promises';
 import { unzipSync, strFromU8 } from 'fflate';
 
@@ -15,7 +16,7 @@ const centres = (bytes: Uint8Array) => {
 
 test('lowering a bar takes its height and fixtures along, everywhere, and a locked fixture stops it', async ({ page, context }) => {
   const api = context.request;
-  expect((await api.post('/api/auth/register', { data: { email: `bar-${crypto.randomUUID()}@example.test`, password: 'test-password-123' } })).status()).toBe(201);
+  await fixtureOwner(context, 'lighting-bar');
   const project = await (await api.post('/api/projects', { data: { title: 'Bar moves', category: 'stage-design', chatType: 'concept' } })).json();
   const scene = await (await api.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Rig', discipline: 'stage', bounds: { width: 12, depth: 8, height: 4 } } })).json();
   const read = async () => await (await api.get(`/api/scenes/${scene.id}`)).json();
