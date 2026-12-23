@@ -22,6 +22,8 @@ import { test } from 'node:test';
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { encodePublicKey, signIngestionRequest } from '../../scripts/intelligence/authority.mjs';
+import { approvalSql, signApproval } from '../../scripts/intelligence/replay-approval.mjs';
+import { MIGRATIONS } from './emulation.ts';
 
 const repo = new URL('../../', import.meta.url).pathname;
 const read = (path: string) => readFileSync(repo + path, 'utf8');
@@ -169,7 +171,7 @@ async function run(opts: BundleOpts): Promise<Run> {
   try {
     const db = await mf.getD1Database('INTEL_DB');
     const keys = await mf.getD1Database('INTEL_KEYS');
-    for (const m of ['0001_ingestion.sql', '0002_metadata_outbox.sql', '0003_queue_dlq.sql']) for (const st of statements(read(`intelligence-worker/migrations/${m}`))) await db.prepare(st).run();
+    for (const m of MIGRATIONS) for (const st of statements(read(`intelligence-worker/migrations/${m}`))) await db.prepare(st).run();
     for (const st of statements(read('intelligence-worker/keys-schema.sql'))) await keys.prepare(st).run();
     await db.prepare("UPDATE kill_switch SET engaged = 0, changed_by = 'owner' WHERE id = 1").run();
     const pair = generateKeyPairSync('ed25519');
@@ -335,6 +337,39 @@ test('workerd: through the metrics-only Worker only metrics() answers; send does
   // A failing queue reaches the caller as a failure, never as an empty queue.
   const broken = await probe(standIn, [queue("throw new Error('queue unavailable');")]);
   assert.match(broken.metrics.error ?? 'no error', /queue unavailable/);
+});
+
+test('workerd: the statement the owner runs is accepted by D1, and the real approval check verifies it there', { timeout: 120_000 }, async () => {
+  const probe = `import { checkApproval } from './intelligence-worker/src/approvals.ts';
+export default { async fetch(request, env) {
+  const { results } = await env.INTEL_DB.prepare('SELECT * FROM dlq_replays').all();
+  const [r] = results;
+  const a = { batchId: r.batch_id, kind: r.kind, seq: r.seq, approvedAt: r.approved_at, reason: r.reason };
+  const key = await request.text();
+  const now = Date.now() / 1000;
+  return Response.json([await checkApproval(key, a, r.signature, now), await checkApproval(key, { ...a, seq: r.seq + 2 }, r.signature, now), await checkApproval(key, a, 'A'.repeat(86), now), await checkApproval(null, a, r.signature, now), await checkApproval(key, a, r.signature, now + 8 * 86_400)]);
+} };`;
+  const res = await build({ stdin: { contents: probe, resolveDir: repo, loader: 'ts' }, bundle: true, format: 'esm', platform: 'neutral', write: false });
+  const mf = new Miniflare(convertV4MiniflareOptions({ workers: [{ name: 'probe', modules: true, script: res.outputFiles[0].text, compatibilityDate: '2026-08-01', d1Databases: ['INTEL_DB'] }] } as never));
+  try {
+    const db = await mf.getD1Database('INTEL_DB');
+    for (const m of MIGRATIONS) for (const st of statements(read(`intelligence-worker/migrations/${m}`))) await db.prepare(st).run();
+    const id = 'ab'.repeat(32);
+    // A dead letter at seq 2, without the rows it would come from.
+    await db.prepare('DROP TRIGGER dlq_replays_dead_lettered_only').run();
+    const pair = generateKeyPairSync('ed25519');
+    const a = { batchId: id, kind: 'test-events', seq: 2, approvedAt: new Date().toISOString(), reason: `the owner's "note" \\ é` };
+    await db.prepare(approvalSql({ ...a, reason: 'mistyped' }, 'B'.repeat(86))).run();
+    const check = async () => (await mf.dispatchFetch('https://probe.invalid/', { method: 'POST', body: encodePublicKey(pair.publicKey) })).json();
+    assert.deepEqual(await check(), ['bad-signature', 'bad-signature', 'bad-signature', 'no-approval-key', 'bad-signature']);
+    await db.prepare(approvalSql(a, signApproval(pair.privateKey, a), { correct: true })).run();
+    assert.deepEqual(await check(), [null, 'bad-signature', 'bad-signature', 'no-approval-key', 'expired']);
+    await assert.rejects(db.prepare("INSERT INTO dlq_replays (batch_id, kind, seq, approved_by, approved_at, reason) VALUES (?, 'manifest', 2, 'owner', ?, 'r')").bind(id, a.approvedAt).run(), /carries the owner's signature/);
+    for (const st of statements(read('intelligence-worker/rollback/0005_signed_replays.down.sql'))) await db.prepare(st).run();
+    assert.deepEqual((await db.prepare("SELECT name FROM pragma_table_info('dlq_replays') WHERE name = 'signature'").all()).results, []);
+  } finally {
+    await mf.dispose();
+  }
 });
 
 test('workerd control: send_email refuses the owner alert without a Message-ID, so it stays pending', { timeout: 120_000 }, async () => {

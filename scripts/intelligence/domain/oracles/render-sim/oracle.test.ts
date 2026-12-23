@@ -7,7 +7,7 @@ import { resolve } from 'node:path';
 import { PRODUCT, ROOT, buildOracleReceipt, verifyReceipt, type Product, type OracleReceipt } from './oracle';
 import { validateOracleReceipt, verdictOf } from './validate.mjs';
 import { REQUIRED_NOT_RUN, TOLERANCES } from './tolerances.mjs';
-import { energyDrift, refFloorRadiance, refPlanTimeOfImpact, refProject, refStratifiedFraction, oscillator, INTEGRATORS, observedOrder } from './reference.mjs';
+import { energyDrift, refFloorRadiance, refPlanTimeOfImpact, refProject, refSrgbDecode, refStratifiedFraction, refXyY, oscillator, INTEGRATORS, observedOrder } from './reference.mjs';
 
 const base = buildOracleReceipt();
 const clone = (): OracleReceipt => JSON.parse(JSON.stringify(base));
@@ -34,9 +34,8 @@ test('the reference imports nothing', () => {
   assert.doesNotMatch(src, /require\(/);
 });
 
-test('findings are derived and name the two measured limits', () => {
-  assert.deepEqual(base.findings.map((f) => f.id).sort(), ['discrete-collision-tunnelling', 'no-tie-break-fill-rule']);
-  assert.match(base.findings.find((f) => f.id === 'discrete-collision-tunnelling')!.statement, /9\.30 m/);
+test('findings are derived: only the fill-rule limit is left', () => {
+  assert.deepEqual(base.findings.map((f) => f.id), ['no-tie-break-fill-rule']);
 });
 
 test('notRun lists every required area', () => {
@@ -68,9 +67,38 @@ mutant('light distance not squared (height-proportional)', {
 }, /^energy\.inverse-square/);
 mutant('rasterizer throws', { rasterize: () => { throw new Error('gpu lost'); } }, /^coverage\.rect/);
 mutant('collision always accepts', { stepCapsule: (p, m) => ({ x: p.x + m.x, y: p.y, z: p.z + m.z }) }, /^collision\.(wall|too-tall)/);
-mutant('collision ignores capsule radius', { stepCapsule: (p, mv, l, m) => PRODUCT.stepCapsule(p, mv, l, { ...m, capsuleRadius: 0 }) }, /^collision\.tunnel-threshold$/);
+mutant('collision ignores capsule radius', { stepCapsule: (p, mv, l, m) => PRODUCT.stepCapsule(p, mv, l, { ...m, capsuleRadius: 0 }) }, /^collision\.wall\.dz-1\.6$/);
+/** The walk step before the sweep: it looked only at the destination, and at a ramp's full height until the centre was on it. */
+const destinationOnly: Product['stepCapsule'] = (p, move, list, m) => {
+  const x = p.x + move.x, z = p.z + move.z, r = m.capsuleRadius;
+  let ground = 0;
+  for (const c of list) {
+    if (Math.abs(x - c.position.x) >= c.size.width / 2 + r || Math.abs(z - c.position.z) >= c.size.depth / 2 + r) continue;
+    const top = PRODUCT.surfaceHeight(c, x, z) ?? c.position.y + c.size.height / 2;
+    if (top - p.y > m.stepHeight + 1e-9) return p;
+    ground = Math.max(ground, top);
+  }
+  return { x, y: ground, z };
+};
+mutant('only the destination is checked (#657 wall crossing)', { stepCapsule: destinationOnly }, /^collision\.sweep\.thin-1mm$/);
+mutant('a ramp counts as full height until the centre is on it', { stepCapsule: destinationOnly }, /^collision\.steps\.ramp-up\.n60$/);
+mutant('fixed sub-steps of 0.5 m still cross a thin wall', {
+  stepCapsule: (p, mv, l, m) => {
+    const n = Math.max(1, Math.ceil(Math.hypot(mv.x, mv.z) / 0.5)); let s = p;
+    for (let i = 0; i < n; i++) { const q = destinationOnly(s, { x: mv.x / n, z: mv.z / n }, l, m); if (q === s) return p; s = q; }
+    return s;
+  },
+}, /^collision\.sweep\.thin-1mm-narrow$/);
 mutant('step height ignored', { stepCapsule: (p, mv, l, m) => PRODUCT.stepCapsule(p, mv, l, { ...m, stepHeight: 1 }) }, /^collision\.too-tall$/);
 mutant('ramp rises the wrong way', { surfaceHeight: (c, x, z) => PRODUCT.surfaceHeight(c, x, -z) }, /^collision\.ramp/);
+mutant('display encoded with a plain 2.2 gamma', { displayByte: (l) => Math.round(Math.min(1, Math.max(0, l)) ** (1 / 2.2) * 255) }, /^colour\.display-thresholds$/);
+mutant('display truncates instead of rounding', { displayByte: (l) => { const c = Math.min(1, Math.max(0, l)); return Math.floor((c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055) * 255); } }, /^colour\.display-thresholds$/);
+mutant('highlights compressed by a tone curve', { displayByte: (l) => PRODUCT.displayByte(l / (1 + Math.max(0, l))) }, /^colour\.display-clamp\.1$/);
+mutant('no display encoding', { displayByte: (l) => Math.round(Math.min(1, Math.max(0, l)) * 255) }, /^colour\.average-then-encode$/);
+mutant('palette colours used without decoding', { linearColor: (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255) }, /^colour\.decode-all-codes$/);
+mutant('MVR colour swaps red and blue', { hexToCie: (h) => PRODUCT.hexToCie(`#${h.slice(5, 7)}${h.slice(3, 5)}${h.slice(1, 3)}`) }, /^colour\.mvr\.ff0000\.x$/);
+mutant('MVR luminance on a 0 to 1 scale', { hexToCie: (h) => { const [x, y, Y] = PRODUCT.hexToCie(h).split(','); return `${x},${y},${Number(Y) / 100}`; } }, /^colour\.mvr\.ffffff\.Y$/);
+mutant('MVR colour written as x, Y, y', { hexToCie: (h) => { const [x, y, Y] = PRODUCT.hexToCie(h).split(','); return `${x},${Y},${y}`; } }, /^colour\.mvr\.ffffff\.y$/);
 
 // --- Tampered receipts ---------------------------------------------------------------------
 
@@ -143,6 +171,15 @@ test('time of impact treats the box as open: graze, corner, face stop and touchi
   assert.equal(refPlanTimeOfImpact({ x: -1, z: 0 }, { x: -1, z: 0 }, box), null, 'touching, moving away');
   assert.equal(refPlanTimeOfImpact({ x: -1, z: 0 }, { x: 1, z: 0 }, box), 0, 'touching, moving in');
   assert.equal(refPlanTimeOfImpact({ x: 0, z: 0 }, { x: 0, z: 0 }, box), 0, 'inside, not moving');
+});
+
+test('the colour reference reproduces published values', () => {
+  const near = (a: number, b: number, tol: number) => assert.ok(Math.abs(a - b) <= tol, `${a} vs ${b}`);
+  near(refSrgbDecode(0.5), 0.21404114, 1e-8);
+  // Luminance of the Rec.709 primaries, and D65 white.
+  near(refXyY([255, 0, 0])[2], 21.26, 0.005); near(refXyY([0, 255, 0])[2], 71.52, 0.005); near(refXyY([0, 0, 255])[2], 7.22, 0.005);
+  [0.3127, 0.329, 100].forEach((v, i) => near(refXyY([255, 255, 255])[i], v, 1e-12));
+  [0.64, 0.33].forEach((v, i) => near(refXyY([255, 0, 0])[i], v, 1e-12));
 });
 
 test('a wrong integrator is caught by its order, and an unmeasurable error is refused', () => {

@@ -48,7 +48,7 @@ import {
 import { useTheme } from "@/components/theme-provider";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
-import { formatStripeUnitAmount } from "@/lib/stripe-amount";
+import { PlanPricesNotice, usePlanPrices } from "@/components/billing/plan-prices";
 import { useShortcut } from "@/lib/shortcuts";
 import {
   BILLING_UNAVAILABLE_MESSAGE,
@@ -56,12 +56,11 @@ import {
   isBillingUnavailable,
   planAction,
   planActionMessage,
-  priceForTier,
+  planPriceText,
   runPlanAction,
   type BillingUser,
   type PlanAction,
   type PlanTier,
-  type StripeProduct,
 } from "@/lib/plan-checkout";
 import { ApiTokensPanel } from "@/components/live-link/api-tokens-panel";
 
@@ -199,8 +198,8 @@ export default function SettingsPage() {
   const { user, isLoading: authLoading } = useAuth();
   const billingUser = (user ?? null) as BillingUser | null;
   const currentPlan = currentTier(billingUser);
-  const products = useQuery<{ data: StripeProduct[] }>({ queryKey: ["/api/stripe/products"], retry: false });
-  const stripeProducts = products.data?.data ?? [];
+  const products = usePlanPrices();
+  const stripeProducts = products.products;
   const planMutation = useMutation({
     mutationFn: (action: PlanAction) => runPlanAction(action),
     onError: () =>
@@ -250,12 +249,11 @@ export default function SettingsPage() {
     });
   };
 
-  /** The price line for a plan: Stripe's monthly price, or "Free" for Concept without one. */
   const planPrice = (planId: PlanTier) => {
-    const price = priceForTier(stripeProducts, planId);
-    if (planId === "concept" && (!price || price.unit_amount === 0)) return "Free";
+    const price = planPriceText(stripeProducts, planId);
+    if (price === "Free") return price;
     if (products.isLoading) return "Loading price";
-    return price ? `${formatStripeUnitAmount(price.unit_amount, price.currency)}/mo` : "Price unavailable";
+    return price ? `${price}/mo` : "Price unavailable";
   };
   const planButton = (planId: PlanTier, action: PlanAction) => {
     switch (action.kind) {
@@ -301,11 +299,7 @@ export default function SettingsPage() {
                 <Shield className="h-5 w-5 text-muted-foreground" />
                 <Label className="text-base font-medium">Subscription Plans</Label>
               </div>
-              {isBillingUnavailable(products.error) && (
-                <p className="text-sm text-muted-foreground" role="status" data-testid="billing-unavailable">
-                  {BILLING_UNAVAILABLE_MESSAGE}
-                </p>
-              )}
+              <PlanPricesNotice prices={products} />
               
               <div className="grid gap-4">
                 {plans.map((plan) => {
@@ -373,11 +367,6 @@ export default function SettingsPage() {
                   );
                 })}
               </div>
-              {products.isError && (
-                <p className="text-sm text-muted-foreground" role="status">
-                  Prices could not be loaded from Stripe.
-                </p>
-              )}
             </div>
             
             <Separator />

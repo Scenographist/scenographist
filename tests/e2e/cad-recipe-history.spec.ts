@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { unzipSync, strFromU8 } from "fflate";
 import { expect, test } from "@playwright/test";
-import type { CadPartSpec } from "../../shared/cad-part";
+import { proposeCadPart, type CadPartSpec } from "../../shared/cad-part";
 import type { Scene } from "../../shared/scene";
 import type { SavedCadParams } from "../../shared/native-cad/saved";
 import { fixtureOwner } from "./fixture-auth";
@@ -67,6 +67,8 @@ test("Studio applies, reopens and restores a CAD recipe", async ({ page, context
 });
 
 test("downloads the STEP archive of a frozen drilled pair from Takes", async ({ page, context }, info) => {
+  test.slow();
+  await page.setViewportSize({ width: 1440, height: 900 });
   await fixtureOwner(context, "cad-step-take");
   const project = await (await context.request.post("/api/projects", {
     data: { title: "Drilled pair", category: "stage-design", chatType: "concept" },
@@ -91,10 +93,25 @@ test("downloads the STEP archive of a frozen drilled pair from Takes", async ({ 
   const frozen = await context.request.post(`/api/scenes/${scene.id}/takes`, { data: { name: "Drilled pair STEP" } });
   expect(frozen.status()).toBe(201);
   const take = await frozen.json();
-  await page.goto(`/studio/${scene.id}?take=${take.id}`);
+  async function openTakes() {
+    await page.goto(`/studio/${scene.id}`);
+    await page.getByRole("button", { name: /^Collapse dock/ }).press("Enter");
+    await page.getByRole("button", { name: /^Takes/ }).press("Enter");
+  }
+  await openTakes();
   const dialog = page.getByRole("dialog", { name: "Takes" });
   await expect(dialog).toBeVisible();
-  const action = dialog.getByRole("button", { name: "Download STEP package" });
+  const handoff = dialog.getByRole("region", { name: "STEP handoff" });
+  await expect(handoff).toContainText("2 CAD occurrences · 1 eligible definition");
+  await expect(handoff).toContainText("Independent readback · Unreviewed for this take");
+  await handoff.getByText("Source features", { exact: true }).press("Enter");
+  const capture = async (filename: string) => {
+    await handoff.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath(filename), animations: "disabled",
+      mask: [dialog.getByText(/@example\.test/)], maskColor: "#111416" });
+  };
+  await capture("step-desktop.png");
+  const action = handoff.getByRole("button", { name: "Download STEP package" });
   const event = page.waitForEvent("download");
   await action.press("Enter");
   const download = await event;
@@ -108,4 +125,23 @@ test("downloads the STEP archive of a frozen drilled pair from Takes", async ({ 
   expect(manifest.instances).toHaveLength(2);
   expect(manifest.definitions).toHaveLength(1);
   expect(strFromU8(archive["assembly.step"])).toContain("CYLINDRICAL_SURFACE");
+
+  const working: Scene = await (await context.request.get(`/api/scenes/${scene.id}`)).json();
+  const legacy = await context.request.post(`/api/scenes/${scene.id}/cad-parts/apply`, {
+    data: { operationId: "legacy-panel", baseRevision: working.revision, spec: proposeCadPart("panel width 20cm depth 10cm height 10cm"),
+      position: { x: 1, y: 0.05, z: 0 } },
+  });
+  expect(legacy.status(), await legacy.text()).toBe(200);
+  const mixed = await context.request.post(`/api/scenes/${scene.id}/takes`, { data: { name: "Mixed CAD recipes" } });
+  expect(mixed.status()).toBe(201);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openTakes();
+  await expect(handoff).toContainText("Custom panel");
+  await expect(handoff).toContainText("legacy CAD v1 requires the flat STEP export");
+  await expect(action).toBeDisabled();
+  await handoff.getByRole("button", { name: "View source for Custom panel" }).press("Enter");
+  await expect(handoff.locator("li[id]").filter({ hasText: "Custom panel" })).toBeFocused();
+  await capture("step-phone.png");
+  await dialog.getByRole("button", { name: /Take \d+ · Drilled pair STEP/ }).press("Enter");
+  await expect(action).toBeEnabled();
 });
