@@ -1,6 +1,8 @@
 # ChatGPT browser prompts: Scenographist dashboard settings
 
-These come from what `main` (6f24268) says is still pending and can only be done in a web dashboard. Each section is one prompt to paste into ChatGPT (agent or browser mode), and they're ordered from safe to consequential.
+> **Status, 23 December 2026:** prompt 3 is done, so skip it. Nothing else here was checked again after 20 December.
+
+These come from what `main` (6f24268) said on 20 December was still pending and can only be done in a web dashboard. Each section is one prompt to paste into ChatGPT (agent or browser mode), and they're ordered from safe to consequential.
 
 - **Prompts 1–2 only read.** Start with these.
 - **Prompts 3–7 change settings.** Run each only after you've made the decision it names. Some of them cost money or touch production.
@@ -68,9 +70,11 @@ Report back: a short list per numbered item, with exact names. Note anything tha
 
 ---
 
-## 3. GitHub: protect `main` (owner decision, approval needed)
+## 3. GitHub: protect `main` (done, do not run)
 
-Per `docs/ci.md` (lines ~298–359), `main` is currently unprotected. The proposal in the repo is below. **Rehearse on a test branch first**, as the repo asks.
+The ruleset "Protect main" (30242559) is active. Read through the GitHub API on 23 December 2026, it requires a pull request and the checks `ci-gate`, `design-coverage` and `experience-geometry` from GitHub Actions, and blocks deletion and force pushes. It does not require branches to be up to date before merging, which the prompt below asks for. That difference is an open owner decision. #457 stays open until the protected-merge rehearsals are verified.
+
+The original prompt is kept for reference only. Running it would create a second ruleset.
 
 ```text
 Task: create a GitHub repository ruleset on Scenographist/scenographist. Do the rehearsal first, then wait for my yes before the real one.
