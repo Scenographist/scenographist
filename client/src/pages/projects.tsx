@@ -173,10 +173,12 @@ export default function Projects() {
                 <SelectItem value="completed">Completed</SelectItem>
               </SelectContent>
             </Select>
-            <div className="flex border rounded-md">
+            <div role="group" aria-label="Project layout" className="flex border rounded-md">
               <Button
                 variant={viewMode === "grid" ? "secondary" : "ghost"}
                 size="icon"
+                aria-label="Grid view"
+                aria-pressed={viewMode === "grid"}
                 onClick={() => setViewMode("grid")}
                 data-testid="button-view-grid"
               >
@@ -185,6 +187,8 @@ export default function Projects() {
               <Button
                 variant={viewMode === "list" ? "secondary" : "ghost"}
                 size="icon"
+                aria-label="List view"
+                aria-pressed={viewMode === "list"}
                 onClick={() => setViewMode("list")}
                 data-testid="button-view-list"
               >
