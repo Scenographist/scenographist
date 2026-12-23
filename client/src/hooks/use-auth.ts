@@ -61,6 +61,8 @@ export function useAuth() {
     expired: !!user && error instanceof SessionExpiredError,
     /** The account could not be refreshed; what is shown was loaded earlier. */
     stale: !!user && !!error && !(error instanceof SessionExpiredError),
+    /** The first account check failed, which is not an answer that nobody is signed in. */
+    failed: !user && !!error,
     checking: isFetching,
     recheck,
     logout: logoutMutation.mutate,

@@ -247,7 +247,7 @@ function AuthenticatedApp() {
 }
 
 function AppContent() {
-  const { user, isLoading, isAuthenticated } = useAuth();
+  const { user, isLoading, isAuthenticated, failed, checking, recheck } = useAuth();
   const [headerActions, setHeaderActions] = useState<HeaderActions>({});
   const [location] = useLocation();
 
@@ -303,6 +303,23 @@ function AppContent() {
       <div className="min-h-screen flex items-center justify-center">
         <div className="animate-pulse text-muted-foreground">Loading...</div>
       </div>
+    );
+  }
+
+  // A failed check says nothing about who is signed in, so a deep link offers
+  // a retry in place instead of a sign-in form (#355). The public pages stay.
+  if (failed && location !== "/" && location !== "/login") {
+    return (
+      <main className="min-h-screen flex items-center justify-center p-6">
+        <div role="alert" className="max-w-md space-y-4" data-testid="account-check-failed">
+          <h1 className="font-serif text-2xl">Your account could not be checked</h1>
+          <p className="text-sm text-muted-foreground">You may still be signed in. Saved work is not affected.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button className="h-11" disabled={checking} onClick={recheck}>{checking ? "Checking…" : "Try again"}</Button>
+            <Button className="h-11" variant="outline" asChild><a href="/login">Sign in</a></Button>
+          </div>
+        </div>
+      </main>
     );
   }
 
