@@ -110,6 +110,8 @@ export class ArCalibrationFlow {
   get takeId() { return this.take; }
   get selected() { return [...this.picked]; }
   get calibration() { return this.cal; }
+  get draft() { return this.cal === this.committed ? null : this.cal; }
+  get committedCalibration() { return this.committed; }
   get declaration() { return this.declared; }
 
   /** Switch to another take: everything measured for the previous take is dropped. */
@@ -171,12 +173,13 @@ export class ArCalibrationFlow {
 
   /** Use the draft. An earlier calibration stays on record through `supersedes`. */
   commit() {
-    if (!this.cal) throw new Error("Calibrate before using the alignment");
     if (this.trackingNow === "lost") throw new Error("Tracking is lost; wait for it to return before using the alignment");
+    const draft = this.draft;
+    if (!draft) throw new Error("Calibrate again before using the alignment");
     if (this.alignment.state === "needs-realignment") this.realignments++;
-    if (this.committed?.id !== this.cal.id) { this.checkpoints = {}; this.orientationDeg = null; }
-    this.committed = this.cal;
-    this.alignment = markRealigned(this.alignment, this.cal);
+    this.checkpoints = {}; this.orientationDeg = null;
+    this.committed = draft;
+    this.alignment = markRealigned(this.alignment, draft);
     return this.status();
   }
 
@@ -191,6 +194,7 @@ export class ArCalibrationFlow {
   }
 
   tracking(event: "lost" | "restored" | "restarted") {
+    if (event === "restarted") this.cal = this.committed;
     if (event === "lost" || event === "restarted") { if (this.trackingNow !== "lost") this.losses++; this.trackingNow = event === "lost" ? "lost" : "tracking"; }
     else this.trackingNow = "tracking";
     this.alignment = onTracking(this.alignment, event);

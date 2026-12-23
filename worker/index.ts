@@ -31,6 +31,7 @@ import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
 import projectRoutes from "./routes/projects";
+import projectEstimateRoutes from "./routes/project-estimates";
 import messageRoutes from "./routes/messages";
 import taskRoutes from "./routes/tasks";
 import assetRoutes from "./routes/assets";
@@ -147,6 +148,7 @@ export function createApp(
   app.route("/", adminRoutes);
   app.route("/", fleetRoutes);
   app.route("/", projectRoutes);
+  app.route("/", projectEstimateRoutes);
   app.route("/", messageRoutes);
   app.route("/", taskRoutes);
   app.route("/", assetRoutes);

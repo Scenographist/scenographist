@@ -82,7 +82,11 @@ def check_ifc(root):
             "scheduleMetres": 2.2, "disposition": "exact-wall" if exact else "hold-opening-geometry"}
 
 
-def read_exact(paths):
+STOPS = ["visit-arrival", "visit-gallery-first", "visit-dwell", "visit-gallery-return"]
+ZONES = dict(zip(STOPS, ["zone-0", "zone-1", "zone-2", "zone-1"], strict=True))
+
+
+def read_exact(paths, stops=STOPS):
     out, routes = {}, []
     with TemporaryDirectory() as tmp:
         for kind, path in zip(("engine", "previs", "stage", "bim"), paths, strict=True):
@@ -91,8 +95,8 @@ def read_exact(paths):
                 entries = safe_entries(archive)
                 archive.extractall(root, members=entries)
             route = json.loads((root / "experience/plan.json").read_text())["routes"][0]
-            assert route["stopIds"] == ["visit-arrival", "visit-gallery-first", "visit-dwell", "visit-gallery-return"]
-            assert route["zoneIds"] == ["zone-0", "zone-1", "zone-2", "zone-1"]
+            assert route["stopIds"] == stops
+            assert route["zoneIds"] == [ZONES[stop] for stop in stops]
             routes.append(route)
             record = {"archiveSha256": sha256(Path(path).read_bytes()).hexdigest()}
             if kind == "previs":
@@ -147,8 +151,9 @@ if __name__ == "__main__":
     parser.add_argument("archives", nargs=4, help="engine, previs, stage and BIM ZIPs in order")
     parser.add_argument("--godot", help="optional readback from godot_readback.gd for the extracted engine GLBs")
     parser.add_argument("--blenderdmx", help="optional readback from blenderdmx_modes.py for the extracted MVR")
+    parser.add_argument("--stops", nargs=4, choices=STOPS, default=STOPS, help="expected visit order, when the revision reorders the route")
     args = parser.parse_args()
-    result = read_exact(args.archives)
+    result = read_exact(args.archives, args.stops)
     if args.godot:
         add_godot(result, args.godot)
     if args.blenderdmx:

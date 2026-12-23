@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { applyOps, operationSchema, type Scene, type SceneLog, type SceneOp } from "@shared/scene";
+import { carryMounted } from "@shared/lens/stage/mounting";
 import { apiRequest } from "./queryClient";
 import { errorStatus, serverReason } from "./request-reason";
 import { boundHistory, historyOps, objectSnapshot, type SceneHistory } from "./scene-history";
@@ -48,7 +49,10 @@ export interface OutboxState {
   saving: boolean;
 }
 interface Item {
+  /** What is sent: the edit and what follows from it on the scene it was made on. */
   ops: SceneOp[];
+  /** The edit as asked for, worked out again if it has to go onto a newer scene. */
+  asked: SceneOp[];
   owner: string | null;
   /** History before this edit, put back if it is refused. */
   history: SceneHistory | null;
@@ -168,13 +172,13 @@ export class SceneOutbox {
   }
   dismissRefused = () => { this.refused = null; this.emit(); };
 
-  edit(ops: SceneOp[]) { return this.admit(() => ops, "edit"); }
+  edit(ops: SceneOp[]) { return this.admit(() => ops, "edit", carryMounted); }
   /** Send a batch worked out from one exact revision, or refuse it if the scene has moved on or has unsaved edits. */
   editAt(revision: number, ops: SceneOp[]) {
     return this.admit((scene) => {
       if (scene.revision !== revision || this.items.length) throw new Error("The scene changed before this could be saved. Nothing was applied");
       return ops;
-    }, "edit");
+    }, "edit", carryMounted);
   }
   travel(direction: "undo" | "redo") {
     return this.admit((scene) => {
@@ -183,7 +187,7 @@ export class SceneOutbox {
     }, direction);
   }
 
-  private async admit(make: (scene: Scene) => SceneOp[], direction: "edit" | "undo" | "redo") {
+  private async admit(make: (scene: Scene) => SceneOp[], direction: "edit" | "undo" | "redo", complete = (_: Scene, ops: SceneOp[]) => ops) {
     // A redo is worked out from the scene its undo leaves, whether or not that
     // undo has been saved yet.
     await this.inOrder(async () => {
@@ -195,13 +199,15 @@ export class SceneOutbox {
       try {
         ops = make(scene);
         if (!ops.length) return;
+        const asked = ops;
+        ops = complete(scene, asked);
         const next = applyOps(scene, ops);
         const unchanged = JSON.stringify(next.objects) === JSON.stringify(scene.objects);
         // Enter then blur commits one field twice; the edit already waiting has it.
         if (this.items.length && unchanged && JSON.stringify(next.settings) === JSON.stringify(scene.settings)) return;
         if (!this.items.length) this.confirmed = scene;
         this.title = scene.title;
-        this.items.push({ ops, owner: this.account, history: this.history });
+        this.items.push({ ops, asked, owner: this.account, history: this.history });
         this.record(scene, ops, direction, unchanged);
         this.client.setQueryData(this.key, next);
       } catch (error) {
@@ -258,9 +264,15 @@ export class SceneOutbox {
       const conflict = this.conflict, scene = this.shown;
       if (!conflict || !scene || this.items.length) return;
       try {
-        const next = conflict.batches.reduce(applyOps, scene);
+        // Whatever the other revision hung on a bar follows it too.
+        let next = scene;
+        const items = conflict.batches.map((asked): Item => {
+          const ops = carryMounted(next, asked);
+          next = applyOps(next, ops);
+          return { ops, asked, owner: conflict.owner, history: null };
+        });
         this.confirmed = scene;
-        this.items = conflict.batches.map((ops) => ({ ops, owner: conflict.owner, history: null }));
+        this.items = items;
         this.conflict = null;
         this.history = null;
         this.verify = true;
@@ -387,7 +399,7 @@ export class SceneOutbox {
     this.report(message, true);
   }
   private meet(latest: Scene) {
-    this.conflict = { batches: [...(this.conflict?.batches ?? []), ...this.items.map((item) => item.ops)], owner: this.items[0].owner };
+    this.conflict = { batches: [...(this.conflict?.batches ?? []), ...this.items.map((item) => item.asked)], owner: this.items[0].owner };
     this.items = [];
     this.confirmed = null;
     this.history = null;

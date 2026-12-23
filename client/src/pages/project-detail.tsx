@@ -104,7 +104,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
-import { planAction, planActionMessage, runPlanAction, type BillingUser, type PlanAction, type StripeProduct } from "@/lib/plan-checkout";
+import { planAction, planActionMessage, runPlanAction, type BillingUser, type PlanAction } from "@/lib/plan-checkout";
+import { usePlanPrices } from "@/components/billing/plan-prices";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { categoryInfo, chatTypeInfo, styleOptions, materialOptions, lightingOptions, cameraOptions, colorPaletteOptions, densityOptions } from "@shared/schema";
 import { Download, Eye, Link as LinkIcon, Copy, Upload } from "lucide-react";
@@ -287,9 +288,7 @@ export default function ProjectDetail() {
   });
 
   const { user: billingUser } = useAuth();
-  const { data: stripeProducts } = useQuery<{ data: StripeProduct[] }>({
-    queryKey: ["/api/stripe/products"],
-  });
+  const { products: stripeProducts } = usePlanPrices();
 
   // Checkout for a free user, the billing portal for a paid subscriber.
   const checkoutMutation = useMutation({
@@ -795,6 +794,9 @@ export default function ProjectDetail() {
                 <DropdownMenuItem className="gap-3 cursor-pointer" data-testid="menu-review-links" onClick={openShare}>
                   <UserMinus className="h-4 w-4" />
                   <span>Manage review links</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link href={`/projects/${project.id}/estimates`}>Project estimates</Link>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem className="gap-3 cursor-pointer text-destructive" data-testid="menu-delete">
@@ -1387,7 +1389,7 @@ export default function ProjectDetail() {
                                 const action = planAction(
                                   (billingUser ?? null) as BillingUser | null,
                                   "production",
-                                  stripeProducts?.data ?? [],
+                                  stripeProducts,
                                 );
                                 const message = planActionMessage(action, "Production");
                                 if (message) {
