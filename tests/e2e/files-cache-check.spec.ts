@@ -13,7 +13,7 @@ test('saved project file rechecks ownership after a browser account switch', asy
   expect(created.status()).toBe(201);
   const project = await created.json() as { id: string };
   const upload = await context.request.post(`/api/projects/${project.id}/files`, {
-    data: Buffer.from('synthetic private photo'),
+    data: Buffer.from('\x89PNG\r\n\x1a\nsynthetic private photo', 'latin1'),
     headers: { 'Content-Type': 'image/png', 'X-Filename': 'private.png' },
   });
   expect(upload.status()).toBe(201);

@@ -18,6 +18,22 @@ export const WORKSPACE_TOOLS=[
   ['Render queue','A submitted job','Job status, failure reason and permitted retry/cancel','No job is started by opening Queue. Execution needs its configured capability and approved versioned quote.'],
   ['Review and Export','A saved take or frozen revision','Review link or a one-way handoff package','Link access, expiry and revocation apply. File validation is not receiving-tool interoperability.'],
 ] as const;
+/** The same help in the dialog and at /help. */
+export function WorkspaceHelpContent({onLeave}:{onLeave?:()=>void}){
+  return <>
+        <section className="space-y-2" aria-label="Free sample workflow">
+          <h2 className="font-serif text-xl">Plan a three-room exhibition · sample v1</h2>
+          <p className="text-sm">Open the sample, choose its project, then Parse explicit dimensions. Review every row and room, Preview and Draft blockout. The boxes are proxies; their supplied sizes are not surveyed geometry.</p>
+          <p className="text-sm">In Studio edit an opening and use Experience / Exhibition planning to draw a quiet route. Rehearse visible cues only when a playback score is saved. Save a take before sharing or handing off its frozen revision. Undo uses the existing editor history.</p>
+          <Button onClick={()=>{onLeave?.();openNewScene({newProject:{title:'Three-room exhibition',category:'stage-design'},brief:THREE_ROOM_BRIEF});}}>Open free three-room sample</Button>
+          <Link href="/guides" className="block underline underline-offset-4" onClick={() => onLeave?.()}>Read the exhibition revision guide</Link>
+          <p className="text-xs text-muted-foreground">Synthetic inputs only. Optional photos are references, not extracted measurements. No generation, upload or credits are requested by opening this sample.</p>
+        </section>
+        <dl className="text-sm space-y-4">{WORKSPACE_TOOLS.map(([name,inputs,outputs,availability])=><div key={name}>
+          <dt className="font-semibold">{name}</dt><dd>Inputs: {inputs}. Outputs: {outputs}. {availability}</dd>
+        </div>)}</dl>
+  </>;
+}
 export function WorkspaceHelp(){
   const [open,setOpen]=useState(false);
   const show=useCallback(()=>setOpen(true),[]);
@@ -29,17 +45,7 @@ export function WorkspaceHelp(){
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader><DialogTitle>From a brief to a first editable scene</DialogTitle>
           <DialogDescription>Purpose, inputs, outputs and availability · {WORKSPACE_HELP_VERSION}</DialogDescription></DialogHeader>
-        <section className="space-y-2" aria-label="Free sample workflow">
-          <h2 className="font-serif text-xl">Plan a three-room exhibition · sample v1</h2>
-          <p className="text-sm">Open the sample, choose its project, then Parse explicit dimensions. Review every row and room, Preview and Draft blockout. The boxes are proxies; their supplied sizes are not surveyed geometry.</p>
-          <p className="text-sm">In Studio edit an opening and use Experience / Exhibition planning to draw a quiet route. Rehearse visible cues only when a playback score is saved. Save a take before sharing or handing off its frozen revision. Undo uses the existing editor history.</p>
-          <Button onClick={()=>{setOpen(false);openNewScene({newProject:{title:'Three-room exhibition',category:'stage-design'},brief:THREE_ROOM_BRIEF});}}>Open free three-room sample</Button>
-          <Link href="/guides" className="block underline underline-offset-4" onClick={() => setOpen(false)}>Read the exhibition revision guide</Link>
-          <p className="text-xs text-muted-foreground">Synthetic inputs only. Optional photos are references, not extracted measurements. No generation, upload or credits are requested by opening this sample.</p>
-        </section>
-        <dl className="text-sm space-y-4">{WORKSPACE_TOOLS.map(([name,inputs,outputs,availability])=><div key={name}>
-          <dt className="font-semibold">{name}</dt><dd>Inputs: {inputs}. Outputs: {outputs}. {availability}</dd>
-        </div>)}</dl>
+        <WorkspaceHelpContent onLeave={()=>setOpen(false)}/>
       </DialogContent>
     </Dialog>
   </>;

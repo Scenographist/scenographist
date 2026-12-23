@@ -32,6 +32,7 @@ import { Button } from "@/components/ui/button";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
+import { HANG_DROP, mountProblems, rehangOps } from "@shared/lens/stage/mounting";
 import type { InspectorSectionProps, PanelProps } from "@/components/studio/mode-panels";
 import { Footprints, NumberField, PlanSvg, Section, addObject, download, pts, setSetting, slug, useOverlay, useView, selectedStroke } from "./common";
 
@@ -71,7 +72,7 @@ export function hangFixture(bar: SceneObject, offset: number, type: FixtureParam
     group: "lights",
     name: `${type} ${index}`,
     params,
-    position: { x: at.x, y: at.y - 0.25, z: at.z },
+    position: { x: at.x, y: at.y - HANG_DROP, z: at.z },
     size: { width: 0.3, depth: 0.3, height: 0.4 },
   });
 }
@@ -715,6 +716,26 @@ function PatchField({ label, value, disabled, onCommit }: { label: "Channel" | "
   );
 }
 
+/** What a bar carries, and a way to repair one whose fixtures were left behind. */
+export function LightingPositionInspector({ scene, object, onEdit, disabled }: InspectorSectionProps) {
+  const { hung, away, stale } = mountProblems(scene, object);
+  const n = hung.length, names = away.slice(0, 5).map((f) => f.name).join(", ");
+  return (
+    <div className="space-y-2 border-t pt-2 text-xs" data-testid="lighting-position-inspector">
+      <p className="text-[11px] uppercase tracking-wider">Lighting position</p>
+      <p>{n ? `Carries ${n} fixture${n === 1 ? "" : "s"}. ${n === 1 ? "It moves and turns" : "They move and turn"} with this bar; focus points stay where they are.` : "No fixtures hang here."}</p>
+      {(away.length > 0 || stale) && (
+        <div role="status" className="space-y-1 text-destructive">
+          {away.length > 0 && <p>{away.length} not where this bar holds {away.length === 1 ? "it" : "them"}: {names}{away.length > 5 ? ", …" : ""}</p>}
+          {stale && <p>The saved height or length disagrees with where the bar is drawn.</p>}
+          <Button size="sm" variant="outline" disabled={disabled} onClick={() => onEdit(rehangOps(scene, object))}>
+            {away.length ? "Put back on the bar" : "Correct the saved size"}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
 export function FixtureInspector({ scene, object, onEdit, disabled }: InspectorSectionProps) {
   const p = object.params as FixtureParams;
   const bars = scene.objects.filter((o) => o.kind === "lighting_position");
@@ -743,7 +764,7 @@ export function FixtureInspector({ scene, object, onEdit, disabled }: InspectorS
               const at = fixtureOnBar(bar, Math.min(p.offset, (bar.params as LightingPositionParams).length));
               onEdit([
                 { type: "set params", id: object.id, params: { ...p, positionId: bar.id } },
-                { type: "move", id: object.id, position: { x: at.x, y: at.y - 0.25, z: at.z } },
+                { type: "move", id: object.id, position: { x: at.x, y: at.y - HANG_DROP, z: at.z } },
               ]);
             }}
           >
