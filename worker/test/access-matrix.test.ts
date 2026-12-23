@@ -151,6 +151,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/tasks/:id": "owner",
   "PATCH /api/tasks/:id": "owner",
   "DELETE /api/tasks/:id": "owner",
+  "PUT /api/tasks/:id/active-sprint": "owner",
   "GET /api/sprints/:id": "owner",
   "DELETE /api/tokens/:id": "owner",
   "POST /api/live-links/proposals/:id/approve": "owner",
@@ -199,6 +200,7 @@ const ACCESS: Record<string, Access> = {
   "POST /api/scenes/:id/cad-parts/native-glb": "owner",
   "POST /api/scenes/:id/cad-parts/step": "owner",
   "POST /api/scenes/:id/cad-parts/apply": "owner",
+  "POST /api/scenes/:id/native-composition/preview": "owner",
   "GET /api/scenes/:id/cad-parts/:objectId/history": "owner",
   "POST /api/scenes/:id/calibrated-layout/preview": "owner",
   "POST /api/scenes/:id/calibrated-layout/apply": "owner",
@@ -241,6 +243,7 @@ const ACCESS: Record<string, Access> = {
   "POST /api/takes/:id/branch": "owner",
   "POST /api/takes/:id/approve": "owner",
   "GET /api/takes/:id/diff/:other": "owner",
+  "GET /api/takes/:id/components/:other": "owner",
   "POST /api/takes/:id/native-world/v1": "owner",
   "GET /api/takes/:id/native-world/v1": "owner",
   "GET /api/takes/:id/native-world/v1/compiled": "owner",
@@ -296,7 +299,7 @@ const HEX = "a".repeat(64);
 let alice: TestUser, bob: TestUser;
 type Ids = Awaited<ReturnType<typeof ownerFixture>>;
 let a: Ids;
-let mine: { project: string; scene: string; take: string; object: string };
+let mine: { project: string; scene: string; take: string; object: string; task: string };
 let queued: QueueBody[] = [];
 /** The second user's answer per owner route, compared with the owner's own below. */
 const refusals = new Map<string, string>();
@@ -415,7 +418,7 @@ async function ownerFixture(user: TestUser) {
     ).bind(id, user.id, project, scene.id, object, kind, MARK, status, key, JSON.stringify(key ? [key] : []),
       JSON.stringify({ kind, provider: "tripo", quality: "draft", userId: user.id, sceneId: scene.id, objectId: object, prompt: MARK }), time, time);
   await env.DB.batch([
-    env.DB.prepare("INSERT INTO sprints (id, user_id, name, start_date, end_date) VALUES ('sprint-a', ?, ?, '2026-01-01', '2026-01-14')").bind(user.id, MARK),
+    env.DB.prepare("INSERT INTO sprints (id, user_id, name, status, start_date, end_date) VALUES ('sprint-a', ?, ?, 'active', '2026-01-01', '2026-01-14')").bind(user.id, MARK),
     env.DB.prepare("UPDATE breakdowns SET status = 'failed' WHERE id = ?").bind(failedBreakdown.id),
     job("job-done", "object", "succeeded", "deck", mesh),
     job("job-failed", "object", "failed", "deck"),
@@ -493,6 +496,7 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     "PATCH /api/chats/:chatId": { title: "changed" },
     "POST /api/chats/:chatId/messages": { content: "changed" },
     "PATCH /api/tasks/:id": { title: "changed" },
+    "PUT /api/tasks/:id/active-sprint": { sprintId: f.sprint },
     "PATCH /api/breakdowns/:id": { header: { period: "changed", mood: "", palette: [], performerCount: 0 } },
     "PATCH /api/takes/:id": { name: "changed" },
     "PUT /api/scenes/:id": { baseRevision: revision, objects: [] },
@@ -503,6 +507,7 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     "POST /api/scenes/:id/materials/init": { baseRevision: revision },
     "POST /api/scenes/:id/materials/replace": { baseRevision: revision, from: "Oak", to: null },
     "POST /api/scenes/:id/catalogue/replace": { baseRevision: revision, objectIds: ["deck"], itemId: "item", dryRun: true },
+    "POST /api/scenes/:id/native-composition/preview": { baseRevision: revision, composition: { ...nativeWorld, revision: 1 } },
     "POST /api/scenes/:id/cad-parts/preview": { spec: cadBox },
     "POST /api/scenes/:id/cad-parts/step": { spec: cadBox },
     "POST /api/scenes/:id/cad-parts/native-preview": { spec: planar },
@@ -581,7 +586,8 @@ beforeAll(async () => {
   const scene = await createScene(bob, { title: "Second user" });
   expect((await edit(bob, scene.id, [{ type: "add", object: primitive("platform", "deck") }])).status).toBe(200);
   const take = await ok(await send(`/api/scenes/${scene.id}/takes`, json("POST", { name: "Second user" }), bob), "second take");
-  mine = { project: scene.projectId, scene: scene.id, take: take.id, object: "deck" };
+  const task = await ok(await send("/api/tasks", json("POST", { title: "mine" }), bob), "own task");
+  mine = { project: scene.projectId, scene: scene.id, take: take.id, object: "deck", task: task.id };
 });
 afterAll(() => vi.restoreAllMocks());
 
@@ -675,7 +681,8 @@ describe("another signed-in user", () => {
     for (const path of ["/api/projects", "/api/tasks", "/api/sprints", "/api/tokens", "/api/generate/jobs"])
       expect(JSON.stringify(await list(path, alice)), path).toContain(MARK);
     expect(await list("/api/projects", bob)).toHaveLength(1);
-    for (const path of ["/api/tasks", "/api/sprints", "/api/tokens", "/api/generate/jobs"])
+    expect(await list("/api/tasks", bob)).toMatchObject([{ id: mine.task }]);
+    for (const path of ["/api/sprints", "/api/tokens", "/api/generate/jobs"])
       expect(await list(path, bob), path).toEqual([]);
   });
 });
@@ -696,14 +703,19 @@ describe("another user's ids inside an own request", () => {
       [`${own}/cad-parts/${a.cadObject}/history`],
       [`/api/takes/${mine.take}/diff/${a.take}`],
       [`/api/takes/${a.take}/diff/${mine.take}`],
+      [`/api/takes/${mine.take}/components/${a.take}`],
+      [`/api/takes/${a.take}/components/${mine.take}`],
       [`${own}/viewpoints?takeId=${a.take}`],
       [`${own}/calibrated-layout/preview`, json("POST", footprint(a.file))],
     ];
+    const answered: string[] = [];
     for (const [path, init] of probes) {
       const res = await send(path, init, bob);
       expect(await leaks(res.clone()), path).toEqual([]);
-      expect(res.status === 200 ? await res.text() : "refused", path).toMatch(/^refused$|:\[\]|^\[\]$/);
+      if (res.status < 400 || res.status >= 500) answered.push(`${path.replace(own, "")}: ${await res.text()}`);
     }
+    // An object id means nothing outside its scene, so an unknown one has an empty history.
+    expect(answered).toEqual([`/cad-parts/${a.cadObject}/history: []`]);
     // Object ids are only unique within a scene: "deck" in this user's scene shows none of the owner's runs for "deck".
     for (const path of [`${own}/objects/deck/candidates`, `${own}/objects/deck/split/jobs`, `${own}/dress/jobs`, `${own}/worlds/deck/jobs`, `${own}/jobs`]) {
       const res = await send(path, {}, bob);
@@ -719,6 +731,7 @@ describe("another user's ids inside an own request", () => {
     const probes: [string, string, unknown][] = [
       ["POST", "/api/tasks", { title: "x", projectId: a.project }],
       ["POST", "/api/tasks", { title: "x", sprintId: a.sprint }],
+      ["PUT", `/api/tasks/${mine.task}/active-sprint`, { sprintId: a.sprint }],
       ["POST", "/api/tokens", { label: "x", clientKind: "other", sceneId: a.scene }],
       ["POST", "/api/tokens", { label: "x", clientKind: "other", projectId: a.project }],
       ["POST", "/api/generate", { prompt: "x", mode: "Image", projectId: a.project }],
@@ -746,8 +759,8 @@ describe("another user's ids inside an own request", () => {
     for (const [method, path, body] of probes) {
       const res = await send(path, json(method, body), bob);
       expect(await leaks(res.clone()), `${path} ${JSON.stringify(body)}`).toEqual([]);
-      if (res.status < 400) accepted.push(`${method} ${path} ${JSON.stringify(body)}: ${res.status} ${await res.text()}`);
-      else accepted.push(...(res.status === 503 ? [`${method} ${path}: 503 ${await res.text()}`] : []));
+      // A crash or an unavailable service is not a refusal.
+      if (res.status < 400 || res.status >= 500) accepted.push(`${method} ${path} ${JSON.stringify(body)}: ${res.status} ${await res.text()}`);
     }
     expect(accepted).toEqual([]);
     expect(await stored()).toEqual(before);
