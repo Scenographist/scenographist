@@ -56,12 +56,13 @@ function AvDiagram({ scene, setup, selected, onSelect, elevation }: { scene: Sce
   </svg>;
 }
 
-function ThrowSummary({ label, scene, setup, units, active, onEdit }: {
+function ThrowSummary({ label, scene, setup, units, active, unsaved, onEdit }: {
   label: string;
   scene: Scene;
   setup: Pick<ReturnType<typeof useAvSetup>, 'draft' | 'report' | 'saving'>;
   units: ReturnType<typeof useDisplayUnits>;
   active: boolean;
+  unsaved: boolean;
   onEdit: () => void;
 }) {
   const screen = scene.objects.find(object => object.id === setup.draft.screenObjectId)?.name;
@@ -71,7 +72,7 @@ function ThrowSummary({ label, scene, setup, units, active, onEdit }: {
   return <section aria-label={label} className="min-w-0 space-y-2 rounded border p-3">
     <h3 className="font-medium">{label}</h3>
     <p className="break-words">{screen ?? 'Screen missing'} · {lens ?? 'Lens missing'}</p>
-    <p className="text-muted-foreground">{setup.saving ? 'Saving' : setup.report?.source === 'saved' ? 'Saved setup' : 'Preview'}</p>
+    <p className="text-muted-foreground">{setup.saving || (unsaved && setup.report?.source === 'saved') ? 'Saving' : setup.report?.source === 'saved' ? 'Saved setup' : 'Preview'}</p>
     <p role="status">
       {min?.evidence === 'blocked' ? `Blocked: missing ${min.missing.map(id => AV_INPUT_LABELS[id].label).join(', ')}`
         : typeof min?.value === 'number' && typeof max?.value === 'number'
@@ -130,8 +131,8 @@ export function AvInspector({ scene, selected, onSelect, onEdit, disabled, unsav
       <details open={compareOpen} onToggle={event => setCompareOpen(event.currentTarget.open)}>
         <summary className="cursor-pointer py-2">Compare projection setups</summary>
         {compareOpen && <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <ThrowSummary label="Primary setup" scene={scene} setup={primary} units={units} active={!comparisonActive} onEdit={() => setEditComparison(false)} />
-          <ThrowSummary label="Comparison setup" scene={scene} setup={comparison} units={units} active={comparisonActive} onEdit={() => setEditComparison(true)} />
+          <ThrowSummary label="Primary setup" scene={scene} setup={primary} units={units} active={!comparisonActive} unsaved={!!unsaved} onEdit={() => setEditComparison(false)} />
+          <ThrowSummary label="Comparison setup" scene={scene} setup={comparison} units={units} active={comparisonActive} unsaved={!!unsaved} onEdit={() => setEditComparison(true)} />
         </div>}
       </details>
       {compareOpen && <h3 className="font-medium">{comparisonActive ? 'Editing comparison setup' : 'Editing primary setup'}</h3>}
