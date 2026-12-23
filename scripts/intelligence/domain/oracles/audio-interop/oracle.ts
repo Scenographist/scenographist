@@ -1,7 +1,7 @@
 // SCENO-INT-40 (#620): audio, temporal and spatial interoperability oracles.
 //
 // Audio-side scope only. glTF, USD, IFC and MVR conformance wait on #590,
-// #591, #593 and the #583 envelope, and are recorded as not run.
+// #591 and #593, and are recorded as not run.
 //
 //  - Sample synchronisation across 44.1, 48 and 96 kHz from integer ticks
 //    (shared/sound/timing.ts), against exact rational arithmetic.
@@ -204,9 +204,8 @@ export function buildAudioOracleReceipt(opts: { product?: Product; revision?: st
       { area: 'product-filter', reason: 'No filter, EQ or convolution exists in shared/sound or the client audio path; the biquad oracles check the reference library only.' },
       { area: 'browser-audio', reason: 'No Web Audio context runs here; scheduling in a browser is not measured.' },
       { area: 'physical-output', reason: 'No headphone, speaker or audio interface is used. Software only.' },
-      { area: 'gltf-usd-ifc-conformance', reason: 'Waits on #590 and #591 (Session 06) and the #583 envelope; no USD reader exists in the repository.' },
+      { area: 'gltf-usd-ifc-conformance', reason: 'Waits on #590 and #591 (Session 06); no USD reader exists in the repository.' },
       { area: 'mvr-receiver-audio', reason: 'MVR receiver evidence is #593; no receiving application places audio sources here.' },
-      { area: 'envelope-binding', reason: 'This payload is not yet written as a sceno.intelligence.domain-receipt/v1 record (#583).' },
     ],
   };
 }

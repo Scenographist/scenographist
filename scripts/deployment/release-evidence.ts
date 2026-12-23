@@ -1,7 +1,7 @@
 /** Offline receipt qualification. This module performs no network operations. */
 import { verifiedJsonMember, type TrustedEvidence, type VerifiedEvidenceOrigin } from "../intelligence/verified-member.mjs";
 import {
-  canonical, historyAt, identityReceipt, MODE, RECEIPT_SCHEMA, receiptDigest, validateReceipt,
+  canonical, historyAt, identityReceipt, KINDS, MODE, RECEIPT_SCHEMA, receiptDigest, validateReceipt,
   type HealthReceipt, type IdentityReceipt, type Receipt,
 } from "./receipt";
 
@@ -9,6 +9,8 @@ const SCHEMA = "sceno.intelligence.release-evidence/v1";
 const OBSERVATION = "sceno.intelligence.deployment-observation/v1";
 const SHA = /^[0-9a-f]{40}$/;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+const SHA256 = /^[0-9a-f]{64}$/;
+const TARGET = { staging: "preview", production: "production" } as const;
 
 type Environment = "staging" | "production";
 type Operation = "deploy" | "rollback";
@@ -46,6 +48,20 @@ function closed(value: unknown, fields: string[]): value is Record<string, unkno
     Object.keys(value).length === fields.length && fields.every((name) => Object.hasOwn(value, name));
 }
 
+/**
+ * The existing validator checks only the shared check/result shape here.
+ * Fixture provenance is never used for the observed output's classification.
+ */
+function validHealth(value: unknown, target: string, release: string): boolean {
+  return closed(value, ["outcome", "code", "checks", "releasePair"]) &&
+    validateReceipt(seal({ schema: RECEIPT_SCHEMA, mode: MODE, kind: "health", release, environment: target, origin: "loopback", ...value })).length === 0 &&
+    !(value.outcome === "passed" && value.releasePair === "incompatible");
+}
+
+const qualify = (health: Health): ObservedReleaseEvidence["qualification"] =>
+  health.outcome === "failed" ? "failed"
+    : health.releasePair === "compatible" && health.checks.hydration === "passed" ? "verified" : "inconclusive";
+
 const seal = <T extends Record<string, unknown>>(body: T) => ({ ...body, digest: receiptDigest(body) });
 
 /** A local receipt always remains simulated, even when it used production-like configuration. */
@@ -81,28 +97,65 @@ export function observedReleaseEvidence(
   if (!closed(document.build, ["buildId", "entry", "entrySha256"]) || canonical(document.build) !== canonical(trusted.build))
     throw new Error("deployment build mismatch");
   if (!closed(document.health, ["outcome", "code", "checks", "releasePair"])) throw new Error("invalid deployment health");
-  const target = trusted.environment === "staging" ? "preview" : "production";
+  const target = TARGET[trusted.environment];
   const history = historyAt(root, trusted.testedSha, target);
   if (history.commit !== trusted.testedSha) throw new Error("invalid tested release revision");
   if (trusted.fromCommit && historyAt(root, trusted.fromCommit, target).commit !== trusted.fromCommit) throw new Error("invalid previous release revision");
   const { commit, build, migrations, digest } = identityReceipt(history.commit, trusted.build, history);
 
-  // The existing validator checks only the shared check/result shape here.
-  // Fixture provenance is never used for the observed output's classification.
-  const healthCheck = seal({
-    schema: RECEIPT_SCHEMA, mode: MODE, kind: "health",
-    release: digest, environment: target, origin: "loopback", ...document.health,
-  });
-  if (validateReceipt(healthCheck).length ||
-    (document.health.outcome === "passed" && document.health.releasePair === "incompatible"))
-    throw new Error("invalid deployment health");
+  if (!validHealth(document.health, target, digest)) throw new Error("invalid deployment health");
   const health = document.health as Health;
-  const qualification = health.outcome === "failed" ? "failed" as const
-    : health.releasePair === "compatible" && health.checks.hydration === "passed" ? "verified" as const
-    : "inconclusive" as const;
+  const qualification = qualify(health);
   return seal({
     schema: SCHEMA, evidence: trusted.environment, qualification, target, operation: trusted.operation,
     deploymentId: trusted.deploymentId, observedAt: trusted.observedAt, fromCommit: trusted.fromCommit,
     identity: { commit, build, migrations }, health, provenance,
   } satisfies Omit<ObservedReleaseEvidence, "digest">);
+}
+
+const text = (pattern: RegExp, value: unknown): value is string => typeof value === "string" && pattern.test(value);
+
+/**
+ * Problem codes for a stored release-evidence document; empty when it is
+ * consistent. It recomputes the digest and the qualification, and refuses a
+ * simulation that carries observed fields or an observation that lost its
+ * provenance. It cannot tell an invented observation from a real one: for
+ * that, run observedReleaseEvidence() again on the artifact and trusted metadata.
+ */
+export function validateReleaseEvidence(value: unknown): string[] {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return ["not-an-object"];
+  const v = value as Record<string, unknown>;
+  const problems: string[] = [];
+  const need = (ok: boolean, code: string) => { if (!ok) problems.push(code); };
+  need(v.schema === SCHEMA, "schema");
+  need(text(SHA256, v.digest) && receiptDigest(v) === v.digest, "digest");
+  if (v.evidence === "simulated") {
+    need(closed(v, ["schema", "evidence", "qualification", "kind", "sourceReceipt", "digest"]), "fields");
+    need(v.qualification === "fixture-only", "qualification");
+    need((KINDS as readonly unknown[]).includes(v.kind), "kind");
+    need(text(SHA256, v.sourceReceipt), "source-receipt");
+    return problems;
+  }
+  if (v.evidence !== "staging" && v.evidence !== "production") return [...problems, "evidence"];
+  need(closed(v, ["schema", "evidence", "qualification", "target", "operation", "deploymentId", "observedAt", "fromCommit", "identity", "health", "provenance", "digest"]), "fields");
+  need(v.target === TARGET[v.evidence], "target");
+  need(text(ID, v.deploymentId), "deployment-id");
+  need(typeof v.observedAt === "string" && Number.isFinite(Date.parse(v.observedAt)) && new Date(v.observedAt).toISOString() === v.observedAt, "observed-at");
+  const identity = closed(v.identity, ["commit", "build", "migrations"]) ? v.identity : null;
+  const sealed = identity && seal({ schema: RECEIPT_SCHEMA, mode: MODE, kind: "identity", ...identity });
+  need(sealed !== null && validateReceipt(sealed).length === 0, "identity");
+  need(v.operation === "deploy" ? v.fromCommit === null
+    : v.operation === "rollback" && text(SHA, v.fromCommit) && v.fromCommit !== identity?.commit, "operation");
+  if (validHealth(v.health, TARGET[v.evidence], "0".repeat(64))) need(v.qualification === qualify(v.health as Health), "qualification");
+  else problems.push("health");
+  const p = v.provenance;
+  const workflow = closed(p, ["repository", "testedSha", "workflow", "artifact", "manifestDigest", "member", "memberDigest"]) &&
+    closed(p.workflow, ["path", "runId", "runAttempt", "job"]) && closed(p.artifact, ["name"]) ? p.workflow : null;
+  const from = p as Record<string, any>;
+  need(workflow !== null && text(/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/, from.repository) && from.testedSha === identity?.commit &&
+    text(/^\.github\/workflows\/[A-Za-z0-9._-]{1,100}\.ya?ml$/, workflow.path) && text(/^\d{1,20}$/, workflow.runId) &&
+    Number.isSafeInteger(workflow.runAttempt) && (workflow.runAttempt as number) >= 1 && text(/^[A-Za-z0-9_-]{1,100}$/, workflow.job) &&
+    text(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/, from.artifact.name) && text(/^(?!.*(?:^|\/)\.{0,2}(?:\/|$))[A-Za-z0-9._@+/-]{1,400}$/, from.member) &&
+    text(SHA256, from.manifestDigest) && text(SHA256, from.memberDigest), "provenance");
+  return problems;
 }

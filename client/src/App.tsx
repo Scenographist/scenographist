@@ -42,6 +42,7 @@ const Studio = lazyRoute(() => import("@/pages/studio"));
 const GalleryPage = import.meta.env.DEV ? lazy(() => import("@/pages/gallery")) : null;
 // Development-only #156 field-mode prototype; not shipped until #158 is signed off.
 const FieldModePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/field-mode-prototype")) : null;
+const HelpPage = lazyRoute(() => import("@/pages/help"));
 const GuidesPage = lazy(() => import("@/pages/guides"));
 const QueuePausePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/queue-pause-prototype")) : null;
 const ReviewPage = lazyRoute(() => import("@/pages/review"));
@@ -123,6 +124,9 @@ function Router() {
         <Route path="/apps" component={AppsPage} />
         <Route path="/files" component={FilesPage} />
         <Route path="/settings" component={SettingsPage} />
+        <Route path="/help">
+          <Suspense fallback={<p role="status" className="p-6 text-sm">Opening help…</p>}><HelpPage /></Suspense>
+        </Route>
         <Route path="/tasks" component={TasksPage} />
         <Route path="/voice" component={VoicePage} />
         <Route path="/draw" component={DrawPage} />
@@ -311,6 +315,8 @@ function AppContent() {
     // and every other path keep the existing sign-in form, so deep links still
     // land on login as before.
     if (location === "/") return <LandingPage />;
+    // Help without an account is the public guides, not a sign-in form.
+    if (/^\/help\/?$/.test(location)) return <Redirect to="/guides" replace />;
     return <LoginPage />;
   }
 
