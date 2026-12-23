@@ -68,6 +68,18 @@ interface PendingExport {
   missing: number;
 }
 export const MAX_ENQUEUE_ATTEMPTS = 240;
+/**
+ * Files this job has written, or is about to, that no saved row points to yet
+ * (#547). Kept until the job succeeds or the files are removed, so a cancel or
+ * a crash during the copy cannot leave them behind.
+ */
+const UNADMITTED_KEY = "unadmitted";
+interface UnadmittedOutputs {
+  jobId: string;
+  userId: string;
+  keys: string[];
+  attempts: number;
+}
 
 /** Backoff schedule in ms. Generation rarely finishes in under ~20s. */
 const POLL_SCHEDULE = [
@@ -183,8 +195,7 @@ export class GenerationJob implements DurableObject {
     // cancelled with a status_reason.
     if (url.pathname === "/cancel" && request.method === "POST") {
       const job = await this.state.storage.get<JobState>(STATE_KEY);
-      await this.state.storage.deleteAlarm();
-      await this.state.storage.deleteAll();
+      await this.endJob();
       if (job) {
         if (!job.taskId) {
           const row = await this.env.DB.prepare(
@@ -201,7 +212,8 @@ export class GenerationJob implements DurableObject {
 
     if (url.pathname === "/status") {
       const job = await this.state.storage.get<JobState>(STATE_KEY);
-      return Response.json({ job: job ?? null });
+      const unadmitted = await this.state.storage.get<UnadmittedOutputs>(UNADMITTED_KEY);
+      return Response.json({ job: job ?? null, ...(unadmitted ? { unadmitted: unadmitted.keys } : {}) });
     }
 
     return new Response("Not found", { status: 404 });
@@ -213,6 +225,7 @@ export class GenerationJob implements DurableObject {
     if (pendingExport) return this.recoverExport(pendingExport);
     const job = await this.state.storage.get<JobState>(STATE_KEY);
     if (!job) {
+      if (await this.state.storage.get(UNADMITTED_KEY)) return this.discardUnadmitted();
       const pending = await this.state.storage.get<PendingEnqueue>(ENQUEUE_KEY);
       if (pending) await this.recoverEnqueue(pending);
       return;
@@ -225,8 +238,7 @@ export class GenerationJob implements DurableObject {
       .first<{ status: string; cost_credits: number | null }>();
     if (!live || (live.status !== "queued" && live.status !== "running")) {
       await this.stopRemote(job);
-      await this.state.storage.deleteAlarm();
-      await this.state.storage.deleteAll();
+      await this.endJob();
       return;
     }
     if (job.stage === "submitting") {
@@ -538,6 +550,47 @@ export class GenerationJob implements DurableObject {
     );
   }
 
+  /** Forget the job but keep any owed file removal, with an alarm to do it. */
+  private async endJob(): Promise<void> {
+    const owed = await this.state.storage.get<UnadmittedOutputs>(UNADMITTED_KEY);
+    await this.state.storage.deleteAlarm();
+    await this.state.storage.deleteAll();
+    if (!owed) return;
+    await this.state.storage.put(UNADMITTED_KEY, owed);
+    await this.state.storage.setAlarm(Date.now() + ENQUEUE_DELAY);
+  }
+
+  /** Remove files the job's row never accepted. Deleting twice is harmless. */
+  private async discardUnadmitted(): Promise<void> {
+    const owed = await this.state.storage.get<UnadmittedOutputs>(UNADMITTED_KEY);
+    if (!owed) return;
+    try {
+      const row = await this.env.DB.prepare(
+        "SELECT status, r2_key, output_keys, thumbnail_key FROM generation_jobs WHERE id = ? AND user_id = ?",
+      )
+        .bind(owed.jobId, owed.userId)
+        .first<{ status: string; r2_key: string | null; output_keys: string | null; thumbnail_key: string | null }>();
+      if (row?.status === "queued" || row?.status === "running")
+        throw new Error("The job has not ended");
+      const admitted = new Set<string | null>([
+        row?.r2_key ?? null,
+        row?.thumbnail_key ?? null,
+        ...(JSON.parse(row?.output_keys ?? "[]") as string[]),
+      ]);
+      const late = owed.keys.filter((key) => !admitted.has(key));
+      if (late.length) await this.env.BUCKET.delete(late);
+      await this.state.storage.deleteAlarm();
+      await this.state.storage.deleteAll();
+    } catch (error) {
+      const attempts = owed.attempts + 1;
+      await this.state.storage.put(UNADMITTED_KEY, { ...owed, attempts });
+      if (attempts < MAX_ENQUEUE_ATTEMPTS)
+        await this.state.storage.setAlarm(Date.now() + ENQUEUE_DELAY);
+      // The record stays readable on /status once the budget is spent.
+      console.error(`Job ${owed.jobId} late file removal ${attempts < MAX_ENQUEUE_ATTEMPTS ? "deferred" : "stopped"}`);
+    }
+  }
+
   private async succeed(job: JobState, result: PollResult): Promise<void> {
     const adapter = findAdapter(job.kind, job.provider)!;
     const prefix =
@@ -554,6 +607,14 @@ export class GenerationJob implements DurableObject {
       bytes: {},
     };
     let settledHere = false;
+    // Recorded before each write, so an interruption still knows the file.
+    const unadmitted: string[] = [];
+    const claim = async (key: string) => {
+      unadmitted.push(key);
+      await this.state.storage.put(UNADMITTED_KEY, {
+        jobId: job.jobId, userId: job.userId, keys: unadmitted, attempts: 0,
+      } satisfies UnadmittedOutputs);
+    };
     const signal=AbortSignal.timeout(120_000);
     const remaining=()=>256*1024*1024-Object.values(stored.bytes).reduce((sum,n)=>sum+n,0);
     try {
@@ -589,6 +650,7 @@ export class GenerationJob implements DurableObject {
               "Output was not uploaded under this host job grant",
             );
           if (stored.keys.includes(output.storedKey)) continue;
+          await claim(output.storedKey);
           if(head.size>remaining())throw new Error("Provider job output exceeds budget");
           stored.bytes[output.storedKey] = head.size;
           stored.keys.push(output.storedKey);
@@ -596,6 +658,7 @@ export class GenerationJob implements DurableObject {
           continue;
         }
         if (stored.keys.includes(key)) continue;
+        await claim(key);
         if (output.body !== undefined) {
           if (
             typeof output.body !== "string" ||
@@ -633,6 +696,7 @@ export class GenerationJob implements DurableObject {
           const thumb = prefix.endsWith("/")
             ? `${prefix}thumbnail.png`
             : `${prefix}-thumbnail.png`;
+          await claim(thumb);
           await this.copy(result.thumbnailUrl, thumb, "png", job,{signal,maxBytes:Math.min(8*1024*1024,remaining())});
           stored.thumbnail = thumb;
         } catch (error) {
@@ -653,8 +717,9 @@ export class GenerationJob implements DurableObject {
         )
         .run();
       if (!settled.meta.changes) {
-        await this.state.storage.deleteAlarm();
-        await this.state.storage.deleteAll();
+        // A cancel or another ending won. The result is not published, so
+        // nothing may keep its files.
+        await this.discardUnadmitted();
         return;
       }
       settledHere = true;
@@ -664,6 +729,7 @@ export class GenerationJob implements DurableObject {
     } catch (error) {
       console.error(`Job ${job.jobId} store failed`);
       await this.fail(job, "Could not store the generated files", { settledHere });
+      await this.discardUnadmitted();
     }
   }
 
@@ -681,8 +747,7 @@ export class GenerationJob implements DurableObject {
     )
       .bind(reconciliation ? PROVIDER_OUTCOME_UNKNOWN : null, message, time, time, job.jobId, job.userId)
       .run();
-    await this.state.storage.deleteAlarm();
-    await this.state.storage.deleteAll();
+    await this.endJob();
     if (!failed.meta.changes) return;
     await this.notify(job, "failed", job.progress ?? 0, message);
     if (reconciliation) return;

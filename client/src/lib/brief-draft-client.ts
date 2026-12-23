@@ -39,20 +39,43 @@ export async function saveBriefDraft(
   mutationId: string = newMutationId(),
   fetcher: typeof fetch = fetch,
 ): Promise<SaveResult> {
+  return send(url(projectId), "PUT", { ...content, baseVersion, mutationId }, fetcher);
+}
+
+/**
+ * Settle two conflicting sources: confirm `keep` and dismiss `drop` in one
+ * write (#551). The scene is not changed. Retry an uncertain result with the
+ * same `mutationId`.
+ */
+export async function resolveReferenceConflict(
+  projectId: string,
+  baseVersion: number,
+  decision: { keep: string; drop: string; rationale: string },
+  mutationId: string = crypto.randomUUID(),
+  fetcher: typeof fetch = fetch,
+): Promise<SaveResult> {
+  return send(`${url(projectId)}/assertions`, "POST", { baseVersion, mutationId, change: { kind: "resolve", ...decision } }, fetcher);
+}
+
+async function send(
+  path: string, method: "PUT" | "POST", body: { mutationId: string } & Record<string, unknown>, fetcher: typeof fetch,
+): Promise<SaveResult> {
+  const { mutationId } = body;
   let res: Response;
   try {
-    res = await fetcher(url(projectId), {
-      method: "PUT",
+    res = await fetcher(path, {
+      method,
       credentials: "include",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...content, baseVersion, mutationId }),
+      body: JSON.stringify(body),
     });
   } catch (e) {
     return { kind: "uncertain", mutationId, error: e instanceof Error ? e.message : "Network error" };
   }
   const data = (await res.json().catch(() => null)) as any;
   if (res.ok && data?.draft) return { kind: "saved", draft: data.draft, replayed: !!data.replayed };
-  if (res.status === 409) return { kind: "conflict", current: data?.details?.draft ?? null };
+  // A 409 about the sources themselves carries no draft; only a version conflict does.
+  if (res.status === 409 && (method === "PUT" || data?.details?.draft)) return { kind: "conflict", current: data?.details?.draft ?? null };
   if (res.ok || res.status >= 500) return { kind: "uncertain", mutationId, error: data?.error ?? `HTTP ${res.status}` };
   return { kind: "refused", status: res.status, error: data?.error ?? `HTTP ${res.status}` };
 }

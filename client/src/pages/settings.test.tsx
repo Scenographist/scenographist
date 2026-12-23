@@ -6,7 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryClient } from "@/lib/queryClient";
 import { accountDisplayName, accountInitials } from "@/lib/account-identity";
 import { AccountIdentity } from "@/components/settings/account-identity";
-import { FILES_LAST_PROJECT, measuredBytes } from "@/components/settings/storage-usage";
+import { FILES_LAST_PROJECT } from "@/components/settings/storage-usage";
+import { measuredBytes } from "@/lib/file-totals";
+import { displayNameFor } from "@/components/app-shell-nav";
 import { formatBytes } from "@/pages/files";
 import App from "@/App";
 
@@ -74,6 +76,7 @@ describe("account identity", () => {
     ];
     for (const [user, name, initials] of cases) {
       expect(accountDisplayName(user)).toBe(name);
+      expect(displayNameFor(user)).toBe(name); // the sidebar and More
       expect(accountInitials(user)).toBe(initials);
     }
   });

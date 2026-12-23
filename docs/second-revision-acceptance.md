@@ -1,0 +1,39 @@
+# Second revision acceptance
+
+The editable exhibition extends the existing museum plan. It has three rooms, four ordered visits and a stable second gallery visit. The intended client change is one width edit on the display aperture. The independent reference volume is outer 3.00 × 2.00 × 0.10 m less a centred through aperture 2.00 × 1.50 m for A and 2.20 × 1.50 m for B. The expected volumes are 0.300 and 0.270 m³.
+
+The Chromium fixture uses local Wrangler, D1, R2, queues and the normal scene, take, review, and export APIs. It edits the aperture with the keyboard in Guided Studio, restores focus, switches to Advanced, undoes and redoes the edit, reloads, then plays the named return-visit light cue. The reviewer requests changes on B and later approves A through separate links. The editor proves that exactly one object's width changed and that A's take bytes, the route and the authored score stayed unchanged. Every package uses the same stored B. The test attaches its actual archives and a digest-only local receipt. The format checks and named software readbacks have distinct dispositions.
+
+```sh
+npm run test:e2e -- tests/e2e/second-revision.spec.ts
+npm run test:worker -- worker/test/venue-operations.test.ts worker/test/second-revision-evidence.test.ts worker/test/q1-acceptance.test.ts worker/test/takes.test.ts worker/test/export-take-identity.test.ts
+npm run check
+```
+
+Decode the named ZIP attachments from the JSON reporter into a clean directory. Use the pinned OpenUSD, IfcOpenShell, pymvr and pygdtf readers already used by the receiving lanes, then dispatch the exact visual and collision GLBs to the existing Godot readback. [Result and archive digests](receiving/2026-12-21-second-revision.json).
+
+```sh
+python scripts/receiving/read_second_revision.py engine-B.zip previs-B.zip stage-B.zip bim-B.zip
+```
+
+## Acceptance holds
+
+- Game receives the revised width in the display aperture node. The frame still appears as a blockout and its collision is a box. Gameplay traversal and Unity or Unreal acceptance remain open under the engine work and #148.
+- OpenUSD reads the exact camera pose, focus and identity. Editorial timeline, connected audio and desktop NLE acceptance depend on the Film lanes and their receiver tests.
+- The Stage archive uses flat MVR and one generic GDTF Dimmer. Software import evidence is scoped to fixture position and patch. The integrated light rehearsal has a visible cue label. The muted sound equivalent, nested and mounted comparisons, console and physical installation remain separate.
+- IFC4 on the tested baseline has a 12-face solid proxy and zero void relationships, even though the opening CSV says 2.20 m. Keep the architecture release held until the IFC opening work is available and the exact package is requalified. Carry forward #745 without treating draft evidence as part of this run.
+- Local bundle attribution and public remote availability are separate. The initial exact archives used a local build with unknown Worker release attribution. The public metadata probe did not yield a frontend/API pair. No hosted device, deployed release or venue is accepted.
+
+## Evidence register and independent grading
+
+The register matches every required shard against frontend, API, inputs, config, runtime, browser, receiver, evidence scope, oracle, authors, artifact admission and time window. An admitted retry can pass while retaining the first failed attempt. Unknown artifacts, omitted or skipped shards and stale releases remain held. The registry consumes admitted digests. Artifact transport, CI gates and promotion authority remain with the existing system.
+
+A separate grader receives 24 submissions and an already committed reviewer-owned key, after submissions are frozen. Twelve distinct fault families each require one expected detection and one valid equivalent. The public synthetic test exercises the grading protocol with known answers. A reviewer still needs to prepare and run the real blind suite. The 100 seeded completion orders exercise the scoped attachment logic for geometry, captions, emitters, renders and packages with wrong revision and wrong input controls. They test that contract in isolation. Re-run real orchestration and hosted performance under #487 with measured cold setup, queue delay, elapsed time, retained memory and billing before changing capacity.
+
+## Pilot preregistration draft
+
+Assign 12 studios, with six starting in their usual workflow and six in Scenographist. Balance industry and assignment difficulty before seeing results. Each assignment uses an independently graded A and revised B, including one difficult suggestion with the same material effect in both arms. The grader records exact package digests, receiver builds, accepted hard violations and the reason for disposition. All starts, incomplete and withdrawn assignments remain in the ledger. Separate active editing, waiting, review, repair and support, and collect corrections, inaccessible steps and misunderstood suggestions. Use pseudonymous IDs and keep any identity or consent records outside the ledger.
+
+Calculate the median paired active-time saving on pairs whose two independently reviewed packages qualify. Report complete, accepted and timed denominators separately, costs for all starts versus accepted results by industry, settled unrefunded purchases, distinct second projects within 60 days, purchase/return overlap and open follow-up windows. Proposed decision criteria are at least eight accepted timed pairs, median paired saving of at least 25%, zero accepted hard violations, four settled unrefunded purchases and three second projects. Unknown costs and missing observation windows remain unknown. Synthetic results always produce a hold. No population estimate follows from this cohort.
+
+Recruitment, participant recording, payments and production access require separate owner approval after the prerequisite access, device, release and exact receiver evidence are available. No participant has been enrolled in this work.

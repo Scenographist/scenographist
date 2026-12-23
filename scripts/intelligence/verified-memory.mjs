@@ -4,7 +4,7 @@ import { AdmissionError, effectiveRights } from './admission.mjs';
 import { compareGenerations, discoverGaps, progress, routeResearch, validateCurriculum } from './curriculum.mjs';
 import {
   LIMITS, SCHEMAS, buildGeneration, consolidate, digest, emptyStore, evaluateLongitudinal,
-  install, lineage, revoke, rollback, validateGeneration,
+  install, isRevoked, lineage, revoke, rollback, validateGeneration,
 } from './memory.mjs';
 import { recordDigest, validate } from './schemas.mjs';
 
@@ -55,7 +55,7 @@ export class VerifiedMemory {
     this.#admissionEpoch = authority.epoch();
     this.#store = install(this.#store, root.generation, {
       schema: SCHEMAS.decision, candidate: root.generation.digest, outcome: 'promote',
-    }).store;
+    }, []).store;
   }
 
   #admission(id) {
@@ -68,6 +68,7 @@ export class VerifiedMemory {
   }
 
   admit(qualification, admissionId) {
+    if (!this.#refresh()) return denied('stale-authority');
     const repair = qualification?.record;
     if (!hasOwnKeys(qualification, 'afterSha,beforeSha,digest,fingerprint,patchSha256,reason,record,regression,reproduction,schema,status') ||
         qualification.schema !== 'sceno.intelligence.repair-qualification/v1' ||
@@ -98,6 +99,7 @@ export class VerifiedMemory {
       evidence: { repair: repair.id, reviewer: 'reviewer:' + admission.reviewer.principal, receiptDigest: qualificationDigest },
     };
     const entry = { ...entryBody, id: digest(entryBody) };
+    if (isRevoked(this.#store, entry)) return denied('revoked-claim');
     if (!this.#entries.has(entry.id) && this.#entries.size >= LIMITS.entries) return denied('capacity');
     const current = this.#entries.get(entry.id);
     if (current && current.admissionId !== admissionId) return denied('admission-conflict');
@@ -107,7 +109,7 @@ export class VerifiedMemory {
 
   #eligible(id, purpose) {
     const item = this.#entries.get(id);
-    if (!item || Object.hasOwn(this.#store.revoked, id)) return false;
+    if (!item || isRevoked(this.#store, item.entry)) return false;
     const admission = this.#admission(item.admissionId);
     return approvedFor(admission, purpose) && recordDigest(admission) === item.admissionDigest;
   }
@@ -117,9 +119,9 @@ export class VerifiedMemory {
     if (!Number.isSafeInteger(epoch) || epoch < this.#admissionEpoch) return false;
     const active = this.#store.active;
     let changed = epoch !== this.#admissionEpoch;
-    for (const id of this.#entries.keys()) {
-      if (!Object.hasOwn(this.#store.revoked, id) && !this.#eligible(id, 'repair-guidance')) {
-        this.#store = revoke(this.#store, id, this.#store.epoch + 1, 'Admission changed').store;
+    for (const [id, { entry }] of this.#entries) {
+      if (!isRevoked(this.#store, entry) && !this.#eligible(id, 'repair-guidance')) {
+        this.#store = revoke(this.#store, entry, this.#store.epoch + 1, 'Admission changed').store;
         changed = true;
       }
     }
@@ -185,7 +187,7 @@ export class VerifiedMemory {
       candidate: generation, entries, tasks: this.#tasks, results, limits: this.#limits,
       references: [{ label: 'parent', digest: parent.digest, generation: parent }, { label: 'anchor', digest: anchor.digest, generation: anchor }],
     });
-    const installed = install(this.#store, generation, decision);
+    const installed = install(this.#store, generation, decision, entries);
     if (installed.problems.length) return { ...denied('not-promoted'), decision };
     this.#store = structuredClone(installed.store);
     this.#promotions.add(receiptDigest);

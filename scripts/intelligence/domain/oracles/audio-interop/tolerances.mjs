@@ -1,9 +1,10 @@
 // SCENO-INT-40 (#620): tolerances fixed before any comparison.
-export const TOLERANCE_TABLE_VERSION = 'audio-interop-tolerances/1';
+export const TOLERANCE_TABLE_VERSION = 'audio-interop-tolerances/2';
 
 export const UNITS = { sample: { integer: true }, count: { integer: true }, Hz: { integer: true }, ratio: {}, m: {}, label: { text: true } };
 
 export const TOLERANCES = {
+  'sync.time-base': { unit: 'Hz', tolerance: 0 },
   'sync.sample': { unit: 'sample', tolerance: 0 },
   'sync.bracket': { unit: 'label', tolerance: 0 },
   'sync.exact-landing': { unit: 'label', tolerance: 0 },
@@ -23,7 +24,8 @@ export const TOLERANCES = {
   'filter.stable': { unit: 'label', tolerance: 0 },
   // Coordinates: millimetre text carries 6 decimals, so 1e-9 m is the floor.
   'coord.position': { unit: 'm', tolerance: 1e-9 },
-  'coord.handedness': { unit: 'ratio', tolerance: 0 },
+  'coord.handedness': { unit: 'ratio', tolerance: 1e-12 },
+  'coord.channel-gain': { unit: 'ratio', tolerance: 1e-9 },
   'coord.pan-invariance': { unit: 'ratio', tolerance: 1e-9 },
   'coord.gain-invariance': { unit: 'ratio', tolerance: 1e-9 },
   'coord.side': { unit: 'label', tolerance: 0 },

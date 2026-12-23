@@ -12,12 +12,16 @@ No physical console, luminaire or DMX output is involved, and the receipt says s
 ```bash
 python -m pip install --require-hashes -r scripts/mvr/requirements.txt
 node --import tsx scripts/mvr/generate.ts test-results/mvr
-python -I scripts/intelligence/domain/mvr/collect.py test-results/mvr --out test-results/mvr-receipt.json
-node scripts/intelligence/domain/mvr/validate.mjs test-results/mvr-receipt.json --root .
+python -I scripts/intelligence/domain/mvr/collect.py test-results/mvr --out test-results/mvr-receipt.json --revision "$(git rev-parse HEAD)"
+node scripts/intelligence/domain/mvr/validate.mjs test-results/mvr-receipt.json --root . --archives test-results/mvr --sha <trusted commit>
 MVR_PYTHON=python node --test scripts/intelligence/domain/mvr/*.test.mjs
 ```
 
 All three are added to the existing `mvr-interop` CI job, which already installs the pinned parsers. Without them, the tests skip and say why.
+
+With `--root`, the check works out the digests, rig list, object and fixture counts, pinned parser versions and application records again from the files. It reads only the named files and never follows a symbolic link. `--archives` does the same for the generated MVR files. `--sha` requires the receipt and a clean checkout to be at the commit you trust; without it, the output says it is a local check.
+
+`verdict` covers the parser lane only, and `verdictScope` says so. `applicationOutcome` states separately whether the application records contain findings. It is currently `findings`.
 
 ## Lanes
 
@@ -30,7 +34,7 @@ The BlenderDMX record shows 56 `mismatch` and 25 `lost` rows, mostly position, o
 
 ## Adversarial controls
 
-Each control mutates one generated file, and `verify.py` must reject it. A control that is accepted fails the receipt.
+Each control mutates one generated file, and `verify.py` must reject it at the check the control was built to trip. A control that is accepted, or rejected for another reason such as an unrelated crash, fails the receipt.
 
 | Control | Breaks |
 |---|---|
@@ -43,10 +47,13 @@ Each control mutates one generated file, and `verify.py` must reject it. A contr
 | `gdtf-channel-count` | a profile mode loses a channel |
 | `path-entry` | an archive member with a directory component |
 | `orientation-loss`, `metres-as-millimetres`, `missing-group-childlist` | `verify.py`'s own `--self-test` controls, re-run |
+| `archive-*` (7) | synthetic archives that `preflight()` must refuse before the parsers open them: a compression bomb, the same nested in a GDTF, too many members, a duplicate name, a path that climbs out, a symbolic link, and XML that declares entities |
 
-**Finding fixed here:** `fixture-id-change` was accepted on main. `verify.py` checked `FixtureIDNumeric` and `UnitNumber` but not the `FixtureID` string, which is the value most receivers display. One assertion was added to `verify.py`. With it, all 11 controls are detected; without it, 10 of 11.
+Limits: 16 MiB per archive and member, 32 MiB inflated in total including nested GDTF files, 256 members, and a ratio of 200 above 64 kB. They protect this collector. `verify.py` on its own has no size limits.
 
-The validator also refuses tampered receipts (20 cases in the test):
+**Finding fixed here:** `fixture-id-change` was accepted on main. `verify.py` checked `FixtureIDNumeric` and `UnitNumber` but not the `FixtureID` string, which is the value most receivers display. One assertion was added to `verify.py`. With it, all 11 `verify.py` controls are detected; without it, 10 of 11.
+
+The validator also refuses tampered receipts (35 cases in the test):
 - **Receivers:** parser version drift, a physical receiver class, a missing parser, a receiver that is also the checker.
 - **Controls:** a control marked detected though `verify.py` accepted it, a dropped control, an undetected control under a pass verdict.
 - **Recounts and digests:** hidden mismatches (recounted from the record), dropped findings, altered record or checker digests, an escaping path.
@@ -61,13 +68,14 @@ Every receipt lists these, and the check refuses one that omits any:
 - **dmx-output:** no DMX, Art-Net or sACN was sent; the application records are local file imports.
 - **mvr-xchange:** MVR-xchange network exchange is not implemented or tested.
 - **application-rerun:** BlenderDMX is not re-run by this collector.
+- **envelope-binding:** not yet written as a `domain-receipt.v1` record.
 
 ## Coordination
 
 - **#475 (scheduled receiving apps: Godot, GDTF):** keeps its workflows. This receipt reads the records those runs commit.
 - **#482 (Blender mesh identity):** unrelated to MVR and not touched.
 
-The shared envelope is #583 (Session 01). This is the per-domain payload only.
+The shared envelope is #583 (Session 01); its schema is on main. This is the per-domain payload only.
 
 ## Failure handling and rollback
 

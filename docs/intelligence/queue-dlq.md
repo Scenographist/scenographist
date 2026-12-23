@@ -31,7 +31,8 @@ From the resource plan and the example config. Nothing here creates them.
 |---|---|---|
 | `INTEL_QUEUE` | `sceno-intel-processing`, producer and consumer | The outbox is sent here; the Worker's `queue()` handler consumes it. Batch size 10, batch timeout 5 s, `max_retries = 3`. |
 | (none) | `sceno-intel-processing-dlq` | `dead_letter_queue` of the consumer. 14-day retention, set when the queue is created. No consumer. |
-| `INTEL_DLQ_METRICS` | `sceno-intel-processing-dlq`, producer | `metrics()` only. Never `send` or `sendBatch`. |
+| `INTEL_DLQ_METRICS` | `sceno-intel-dlq-metrics`, service binding | `metrics()` only: the one method the metrics-only Worker answers. |
+| `INTEL_DLQ` (metrics-only Worker) | `sceno-intel-processing-dlq`, producer | `metrics()` only. The main Worker does not have this binding. |
 
 `MAX_RETRIES = 3` in `queue.ts` is tested against the plan and the example
 config. A message is delivered at most 4 times. Delivery 4 is the last.
@@ -130,7 +131,7 @@ to verified storage after this check, under the same rules.
 | Transient, delivery 4 | Ack | `queued -> dead-lettered`, `retries-exhausted` |
 | D1 error (read or write) | `retry` with backoff; after delivery 4 the platform moves it to the dead-letter queue | nothing (each write is one transaction) |
 | Poison: not a valid message, unknown batch, or a rejected batch | `retry`, no delay; the platform moves it to the dead-letter queue | nothing |
-| Kill switch engaged or unreadable, every delivery | `retry`, delay 43,200 s (12 h, the Queues maximum); after delivery 4 the platform moves it to the dead-letter queue | nothing: only the switch is read |
+| Kill switch engaged or unreadable, every delivery | `retry`, delay 43,200 s (12 h, our choice; Queues accepts up to 24 h); after delivery 4 the platform moves it to the dead-letter queue | nothing: only the switch is read |
 
 **D1 is the record of dead letters.** A dead-lettered batch is a lifecycle
 state with one `batch_dead_letters` row giving the reason. It is acked, so
@@ -314,11 +315,43 @@ The expiry alert:
   through Miniflare's own send_email binding, and a control without the
   header shows the alert left pending.
 
+### The metrics-only Worker
+
+Every queue binding can send: Cloudflare documents no metrics-only one. So
+the main Worker holds no binding on the dead-letter queue at all (owner
+decision of 2026-12-22 on #601). A second Worker,
+`intelligence-worker/dlq-metrics/index.ts` (`sceno-intel-dlq-metrics`, plan
+`metricsWorker`), alone holds the producer binding, `INTEL_DLQ`:
+
+- **What it offers.** One RPC method, `metrics()`, returning `backlogCount`,
+  `backlogBytes` and `oldestMessageTimestamp`, and nothing else the queue
+  reports. It has no `fetch`, `scheduled` or `queue` handler, no other
+  binding, no route and no public URL.
+- **What the main Worker holds.** `INTEL_DLQ_METRICS` is a service binding to
+  it. In workerd, `send`, `sendBatch`, `env` and `ctx` through that binding
+  are all refused ("does not implement the method"), and `fetch` fails. The
+  same test sends through a direct producer binding, as the control.
+- **How it is guarded.** `METRICS_WORKER_SHA256` pins the whole file, as
+  `INDEX_SHA256` pins the main entry. It must be the only code in its
+  directory, import only `cloudflare:workers`, and never be imported or named
+  by `src/`.
+- **Kill switch.** It does not read the switch. Its one caller is the exempt
+  dead-letter check, and it changes nothing.
+- **Failure.** If the queue or the Worker fails, the call fails, so the
+  dead-letter check fails and is recorded. An unreachable queue is never
+  reported as empty.
+- **Deployment order.** It is deployed first, because the main Worker's
+  service binding names it. To roll back, deploy the main Worker without the
+  binding before removing it.
+
+This also closes R5-PROTO-1: a hook on a method that `INTEL_QUEUE` shares
+with another queue binding cannot reach the dead-letter queue, because no
+such binding exists in the main Worker's isolate.
+
 ### The metrics-only binding
 
-The plan forbids send calls on `INTEL_DLQ_METRICS`. At run time the binding
-is a queue producer and has `send`, so types and the static check are the
-only protection. Five layers:
+The static rules on `INTEL_DLQ_METRICS` predate that Worker and stay as a
+second layer. They keep the main Worker's use to the one call. Five layers:
 
 1. **Type.** `DlqMetricsBinding` is a brand with no methods, like
    `KeysBinding`. tsc refuses `send`, `sendBatch` and even `metrics()` on
@@ -621,23 +654,23 @@ steps. The run then throws, so the platform records a failure.
   last delivery goes to the dead-letter queue. That is the Queues behaviour
   documented for `max_retries`, and it is not checked against a live queue
   here.
-- **The dead-letter binding can send.** It is a queue producer of the same
-  runtime class as `INTEL_QUEUE`. Code holding `INTEL_QUEUE` could hook a
-  method the two share through their prototype, and so reach the
-  dead-letter binding without naming it (fifth review, R5-PROTO-1, not
-  checked in workerd). The prototype bans above are a backstop, not a
-  proof: fourteen review rounds each found a nearby gap. The structural fix is to give the Worker no send-capable binding
-  on the dead-letter queue, and read its backlog another way (the queue
-  metrics API, or a separate metrics-only Worker). That changes the plan's
-  "no API token, no new secret", so it is an owner decision.
+- **The metrics-only Worker can send.** Its binding is still a queue
+  producer; Cloudflare offers nothing narrower. What stands in the way is that
+  it is one pinned file, with no input from a request or a message. The
+  main Worker cannot send through it.
+- **The main Worker's own access is not proved in an account.** The
+  isolation is tested in local workerd. Whoever deploys the stack must still
+  give the main Worker no queue binding on the dead-letter queue; the plan
+  checker checks the example files, not an account.
 - **The approval guard is lexical** (see Owner-approved replay). Until the
   owner chooses the structural fix, code review is the remaining guard
   against Worker code that forges an approval.
 - **Live behaviour not exercised.**
   - The emulation does not reproduce the batching, the visibility timeouts
     or the delay limits of a real queue.
-  - The 43,200 s maximum delay and the 14-day maximum retention come from
-    the Queues documentation and have not been measured.
+  - The 24-hour (86,400 s) maximum delay and the 14-day maximum retention
+    come from the Queues documentation and have not been measured. The
+    local queue always reports a backlog of 0.
   - Nothing has been run against a real queue.
 - **The Worker does not yet load in workerd as bundled.** `schemas.mjs`
   reads its schema files with `node:fs` when a batch is validated, and
@@ -682,7 +715,7 @@ npx tsc -p tsconfig.intelligence-worker.json
 ```
 
 `test/workerd.test.ts` starts workerd through Miniflare, a dependency of
-wrangler, four times, for about 40 s in all. It uses local D1, R2, queue and
+wrangler, several times. It uses local D1, R2, queue and
 send_email emulation only: no network, account or provider. The emulated
 send_email binding writes the message to a local `.eml` file; nothing is
 sent.

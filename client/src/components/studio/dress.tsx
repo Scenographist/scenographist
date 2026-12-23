@@ -476,7 +476,12 @@ export function DressControls({
                 <>
                   <button
                     className="underline"
-                    onClick={() => action.mutate({ path: `/api/jobs/${job.id}/choose` })}
+                    onClick={() =>
+                      action.mutate(
+                        { path: `/api/jobs/${job.id}/choose`, body: { baseRevision: scene.revision } },
+                        { onError: (e) => setError(e.message), onSuccess: () => setError("") },
+                      )
+                    }
                   >
                     Choose
                   </button>{" "}

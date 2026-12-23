@@ -1,5 +1,6 @@
 import { SOURCE_FRAME } from '../export/take-publication';
 import type { SceneMaterial } from '../scene';
+import { normalizeFrozenCameraLighting } from './camera-lighting';
 import { composeNativeWorld, type NativeComposition } from './composition';
 import { nativeArtifacts } from './glb';
 import { canonicalNativeJson, nativeDigest, NATIVE_EVALUATOR, type Vec3 } from './recipe';
@@ -19,7 +20,12 @@ function ordered<T extends { id: string }>(rows: T[]) {
   return [...rows].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
-export async function buildFrozenNativeTake(source: NativeTakeSource, raw: unknown, materials: SceneMaterial[]) {
+export async function buildFrozenNativeTake(
+  source: NativeTakeSource,
+  raw: unknown,
+  materials: SceneMaterial[],
+  options: { cameraLighting?: unknown } = {},
+) {
   const { world } = composeNativeWorld(raw);
   if (!world.instances.some(instance => instance.definitionId !== null)) throw new Error('The frozen composition has no native geometry');
   const composition: NativeComposition = { ...world, definitions: ordered(world.definitions), instances: ordered(world.instances) };
@@ -44,6 +50,7 @@ export async function buildFrozenNativeTake(source: NativeTakeSource, raw: unkno
   const palette = ordered(materials.filter(material => used.has(material.id)));
   const known = new Set(palette.map(material => material.id));
   if (Array.from(used).some(id => id !== null && !known.has(id))) throw new Error('The frozen composition has an unresolved material override');
+  const cameraLighting = normalizeFrozenCameraLighting(options.cameraLighting);
   const manifest = {
     contract: NATIVE_TAKE_CONTRACT,
     scope: 'native-composition' as const,
@@ -53,6 +60,7 @@ export async function buildFrozenNativeTake(source: NativeTakeSource, raw: unkno
     composition,
     materials: palette,
     definitions,
+    ...(cameraLighting ? { cameraLighting } : {}),
   };
   const bytes = encode(manifest);
   return { manifest, bytes, digest: await nativeDigest(bytes), files };
@@ -73,7 +81,9 @@ export async function compileFrozenNativeTake(
   expectedDigest: string,
   read: (sha256: string) => Promise<Uint8Array | null>,
 ) {
-  const sealed = await buildFrozenNativeTake(manifest.source, manifest.composition, manifest.materials);
+  const sealed = await buildFrozenNativeTake(manifest.source, manifest.composition, manifest.materials, {
+    cameraLighting: manifest.cameraLighting,
+  });
   if (sealed.digest !== expectedDigest || await nativeDigest(encode(manifest)) !== expectedDigest) {
     throw new Error('Native take manifest does not match its frozen digest or evaluator');
   }
@@ -119,6 +129,7 @@ export async function compileFrozenNativeTake(
     source: manifest.source,
     materials: sealed.manifest.materials,
     definitions: sealed.manifest.definitions,
+    ...(sealed.manifest.cameraLighting ? { cameraLighting: sealed.manifest.cameraLighting } : {}),
     instances,
   };
   const bytes = encode(compiled);
