@@ -220,9 +220,20 @@ export function unionInside(
     ),
   );
 }
-/** Boundary-inclusive full polygon containment; vertices alone fail for concave venues. */
+/**
+ * Boundary-inclusive full polygon containment; vertices alone fail for concave venues.
+ * An overhang within PLAN_EPSILON_M does not count: a turned box flush with an edge leaves rounding slivers outside it.
+ */
 export function polygonWithin(inner: PlanPolygon, outer: PlanPolygon) {
-  return (
-    polygonClipping.difference(asPolygon(inner), asPolygon(outer)).length === 0
-  );
+  return polygonClipping
+    .difference(asPolygon(inner), asPolygon(outer))
+    .every(([ring, ...holes]) => {
+      const points = ring.map(([x, z]) => ({ x, z }));
+      const perimeter = polygonEdges(points).reduce((n, [a, b]) => n + distance(a, b), 0);
+      // Both are needed: a filled notch has every corner on the edge, and a long sliver can have one corner off it.
+      return (
+        multiArea([[ring, ...holes]]) <= (PLAN_EPSILON_M * perimeter) / 2 &&
+        points.every((p) => pointLocation(p, outer) !== "outside")
+      );
+    });
 }
