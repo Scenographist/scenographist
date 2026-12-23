@@ -9,6 +9,8 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { EnvelopeError, domainEnvelopes } from '../../domain-envelopes.mjs';
+import { validate } from '../../schemas.mjs';
 import { APP_RECORDS, CHECKER_FILES, REQUIRED_CONTROLS, validateMvrReceipt } from './validate.mjs';
 
 const ROOT = resolve(import.meta.dirname, '../../../..');
@@ -149,4 +151,21 @@ print(collect.judge('unknown-mode', KeyError('unrelated')))`);
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /ArchiveRefused: compression-ratio/);
   assert.match(run.stdout, /\(False, 'rejected for another reason: KeyError/);
+});
+
+test('shared envelope: one valid mvr record, bound to the archives, with no receiver claimed', opt, () => {
+  const r = { ...receipt(), revision: 'a'.repeat(40) };
+  const bind = (doc, extra = {}) => domainEnvelopes(Buffer.from(JSON.stringify(doc)), { testedSha: 'a'.repeat(40), measuredAt: '2026-12-23T12:00:00Z', archives, ...extra });
+  const refused = (code) => (e) => e instanceof EnvelopeError && e.code === code;
+  const [doc, ...rest] = bind(r);
+  assert.equal(rest.length, 0);
+  assert.deepEqual(validate('domain-receipt', doc), []);
+  assert.deepEqual([doc.domain, doc.check, doc.outcome, doc.receiver, doc.environment.kind], ['mvr', 'mvr.parser-readback', 'passed', null, 'software']);
+  assert.equal(doc.measurements.length, 5 + REQUIRED_CONTROLS.length);
+  assert.equal(doc.inputs.filter((i) => i.role === 'archive').length, 5);
+  assert.throws(() => bind(r, { archives: undefined }), refused('MISSING_INPUT'));
+  assert.throws(() => bind(r, { testedSha: 'b'.repeat(40) }), refused('REVISION_MISMATCH'));
+  const altered = structuredClone(r);
+  altered.parserRows[0].mvrSha256 = '0'.repeat(64);
+  assert.throws(() => bind(altered), refused('INVALID_PAYLOAD'));
 });
