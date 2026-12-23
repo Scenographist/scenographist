@@ -21,7 +21,8 @@
 // Refuses (throws SpatialReceiptError) when the inputs do not describe each
 // other: a route report made from other source or layout bytes than the files
 // on disk, routes that are not the authored ones, duplicate fixtures or
-// routes, unsafe names, or malformed JSON or CSV.
+// routes, a built fixture with routes that the report leaves out, unsafe
+// names, or malformed JSON or CSV.
 //
 // Usage:
 //   node scripts/intelligence/spatial-receipts.mjs <experience-geometry-dir> --route-report <file>
@@ -29,7 +30,7 @@
 // --source defaults to tests/fixtures/experience. Exit 0: every receipt passed.
 // 1: a receipt failed or is incomplete. 2: refused, or bad arguments.
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { arch, platform } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -185,6 +186,31 @@ function readRouteReport(bytes) {
 }
 
 /**
+ * Refuses when a built fixture has visitor routes, in its authored source or
+ * its layout, but no entry in the report: it would get no receipt at all.
+ */
+function requireEveryFixture(root, sourceRoot, fixtures) {
+  let entries;
+  try {
+    entries = readdirSync(root, { withFileTypes: true });
+  } catch {
+    refuse('MISSING_INPUT', 'the experience geometry directory is not readable');
+  }
+  const names = entries.filter((e) => e.isDirectory() && FIXTURE.test(e.name) && !fixtures.has(e.name)).map((e) => e.name);
+  for (const fixture of names.sort()) {
+    const label = `${fixture}/exhibition-layout.json`;
+    const layout = parseJson(readBytes(join(root, fixture, 'exhibition-layout.json'), label), label);
+    const source = `${fixture.slice('authored-'.length)}.json`;
+    // A fixture built in code (authored-material-assembly) has no authored source file.
+    const authored = existsSync(join(sourceRoot, source))
+      ? parseJson(readBytes(join(sourceRoot, source), `${SOURCE_LABEL}/${source}`), `${SOURCE_LABEL}/${source}`)
+      : null;
+    if ([layout?.routes, authored?.plan?.routes].some((routes) => Array.isArray(routes) && routes.length > 0))
+      refuse('MISSING_INPUT', `the route report has no route from ${fixture}`);
+  }
+}
+
+/**
  * `spatial.experience-routes` receipts, one per fixture in the route report.
  * @param {{ root: string, sourceRoot: string, routeReport: string, testedSha: string, measuredAt: string, repository?: string, run?: object | null, environment?: object }} options
  */
@@ -196,6 +222,7 @@ export function routeReceipts(options) {
   const reportBytes = readBytes(options.routeReport, 'route report');
   const { report, fixtures } = readRouteReport(reportBytes);
   if (fixtures.size === 0) refuse('MISSING_INPUT', 'the route report lists no routes');
+  requireEveryFixture(root, sourceRoot, fixtures);
   const oracle = { name: 'check-experience-geometry', version: `sha256-${report.checkerSha256.slice(0, 16)}`, independent: true };
 
   return [...fixtures.keys()].sort().map((fixture) => {
