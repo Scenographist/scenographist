@@ -28,9 +28,9 @@
           "id": "generation.prompt.meshy",
           "area": "generation",
           "label": "3D generation from a prompt",
-          "state": "available",
-          "reason": "ok",
-          "message": "3D generation from a prompt is available.",
+          "state": "disabled",
+          "reason": "price_missing",
+          "message": "3D generation from a prompt is not offered yet.",
           "since": null
         },
         {
@@ -77,6 +77,15 @@
           "reason": "terms_unconfirmed",
           "message": "Image to layout is not offered yet.",
           "since": "2026-12-07"
+        },
+        {
+          "id": "generation.image",
+          "area": "generation",
+          "label": "Image generation from a message",
+          "state": "disabled",
+          "reason": "price_missing",
+          "message": "Image generation from a message is not offered yet.",
+          "since": null
         },
         {
           "id": "generation.video",
@@ -152,9 +161,9 @@
           "id": "generation.prompt.meshy",
           "area": "generation",
           "label": "3D generation from a prompt",
-          "state": "unconfigured",
-          "reason": "setting_missing",
-          "message": "3D generation from a prompt is not set up here yet.",
+          "state": "disabled",
+          "reason": "price_missing",
+          "message": "3D generation from a prompt is not offered yet.",
           "since": null
         },
         {
@@ -201,6 +210,15 @@
           "reason": "terms_unconfirmed",
           "message": "Image to layout is not offered yet.",
           "since": "2026-12-07"
+        },
+        {
+          "id": "generation.image",
+          "area": "generation",
+          "label": "Image generation from a message",
+          "state": "disabled",
+          "reason": "price_missing",
+          "message": "Image generation from a message is not offered yet.",
+          "since": null
         },
         {
           "id": "generation.video",
@@ -276,9 +294,9 @@
           "id": "generation.prompt.meshy",
           "area": "generation",
           "label": "3D generation from a prompt",
-          "state": "available",
-          "reason": "ok",
-          "message": "3D generation from a prompt is available.",
+          "state": "disabled",
+          "reason": "price_missing",
+          "message": "3D generation from a prompt is not offered yet.",
           "since": null
         },
         {
@@ -325,6 +343,15 @@
           "reason": "terms_unconfirmed",
           "message": "Image to layout is not offered yet.",
           "since": "2026-12-07"
+        },
+        {
+          "id": "generation.image",
+          "area": "generation",
+          "label": "Image generation from a message",
+          "state": "disabled",
+          "reason": "price_missing",
+          "message": "Image generation from a message is not offered yet.",
+          "since": null
         },
         {
           "id": "generation.video",

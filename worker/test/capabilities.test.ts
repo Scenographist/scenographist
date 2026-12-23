@@ -63,7 +63,7 @@ describe("evaluation per environment", () => {
     expect(states("development")).toMatchObject({
       "billing.checkout": "unconfigured:setting_missing",
       "billing.webhook": "unconfigured:setting_missing",
-      "generation.prompt.meshy": "available:ok",
+      "generation.object.meshy": "available:ok",
       "generation.object.tripo": "available:ok",
       "generation.world.worldlabs": "unconfigured:setting_missing",
       "sign-in.google": "available:ok",
@@ -72,13 +72,13 @@ describe("evaluation per environment", () => {
     expect(states("staging")).toMatchObject({
       "billing.checkout": "available:ok",
       "billing.webhook": "available:ok",
-      "generation.prompt.meshy": "unconfigured:setting_missing",
+      "generation.object.meshy": "unconfigured:setting_missing",
       "generation.world.worldlabs": "available:ok",
       "sign-in.google": "unconfigured:setting_missing",
     });
     expect(states("production")).toMatchObject({
       "billing.checkout": "unconfigured:setting_missing",
-      "generation.prompt.meshy": "available:ok",
+      "generation.object.meshy": "available:ok",
       "sign-in.x": "available:ok",
     });
     // Product decisions hold in every environment, configured or not.
@@ -86,6 +86,9 @@ describe("evaluation per environment", () => {
       expect(states(name)).toMatchObject({
         "generation.image_layout.sam3d": "disabled:terms_unconfirmed",
         "generation.video": "disabled:not_offered",
+        // No approved price (#838), so neither is offered whatever is configured.
+        "generation.image": "disabled:price_missing",
+        "generation.prompt.meshy": "disabled:price_missing",
         "analysis.reference-images": "disabled:terms_unconfirmed",
         // The binding is present; the configured text model is retired (assistanceModels.ts).
         "analysis.breakdown": "disabled:runtime_not_permitted",
@@ -124,14 +127,14 @@ describe("evaluation per environment", () => {
     });
     const failing = [run("failed", 1), run("failed", 4), run("failed", 9), run("succeeded", 20)];
     const caps = byId(evaluateCapabilities(envFor("production"), failing, AT).capabilities);
-    expect(caps["generation.prompt.meshy"]).toMatchObject({
+    expect(caps["generation.object.meshy"]).toMatchObject({
       state: "unavailable",
       reason: "provider_failing",
       since: run("failed", 9).finishedAt,
-      message: "3D generation from a prompt is temporarily unavailable. Try again later.",
+      message: "Object generation (Meshy) is temporarily unavailable. Try again later.",
     });
     // Unconfigured wins over failing: the setting is the thing to fix.
-    expect(byId(evaluateCapabilities(envFor("staging"), failing, AT).capabilities)["generation.prompt.meshy"].state).toBe("unconfigured");
+    expect(byId(evaluateCapabilities(envFor("staging"), failing, AT).capabilities)["generation.object.meshy"].state).toBe("unconfigured");
     // A success among the last three, too few runs, or old failures: still available.
     expect(failingProviders([run("failed", 1), run("succeeded", 2), run("failed", 3)], AT.getTime()).size).toBe(0);
     expect(failingProviders([run("failed", 1), run("failed", 2)], AT.getTime()).size).toBe(0);
@@ -189,9 +192,9 @@ describe("responses", () => {
     );
     const text = await res.text();
     const body = JSON.parse(text) as { capabilities: { id: string; state: string; since: string }[] };
-    expect(body.capabilities.find((c) => c.id === "generation.prompt.meshy")).toMatchObject({ state: "unavailable", since: finished });
+    expect(body.capabilities.find((c) => c.id === "generation.object.meshy")).toMatchObject({ state: "unavailable", since: finished });
     for (const leak of [user.id, "synthetic prompt text", "synthetic provider error", "job_cap_"]) expect(text).not.toContain(leak);
-    // Still informational: the route itself is unchanged (the test env has no Meshy key, so it says so).
+    // 3D from a prompt has no approved price, so the route refuses it.
     const generate = await requestAs(user, "/api/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -220,7 +223,7 @@ describe("route refusals carry the inventory's capability and reason", () => {
       ["staging", "/api/auth/google", {}, "sign-in.google", "Google sign-in is not configured"],
       ["development", "/api/auth/twitter", {}, "sign-in.x", "X sign-in is not configured"],
       ["staging", "/api/animate", { method: "POST" }, "generation.video", ""],
-      ["staging", "/api/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "3D", prompt: "a chair" }) }, "generation.prompt.meshy", "3D generation is not configured"],
+      ["staging", "/api/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "3D", prompt: "a chair" }) }, "generation.prompt.meshy", "3D generation from a prompt is not offered yet. Nothing was sent or charged."],
     ];
     for (const [name, path, init, capability, message] of cases) {
       const res = await call(name, path, init, user.cookie);
@@ -313,7 +316,7 @@ describe("admin overview: environment readiness section", () => {
 
     const { finished, user } = await insertRuns("failed", 3);
     const failing = await capSection("production", all);
-    expect(byId(failing.data!.capabilities)["generation.prompt.meshy"]).toMatchObject({ state: "unavailable", reason: "provider_failing", since: finished });
+    expect(byId(failing.data!.capabilities)["generation.object.meshy"]).toMatchObject({ state: "unavailable", reason: "provider_failing", since: finished });
     expect(failing.status).toBe("degraded");
     expect(failing.reason).toMatch(/provider failing/);
     expect(failing.sourceAsOf).toBe(finished);
