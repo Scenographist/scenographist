@@ -2,6 +2,14 @@
 
 In Studio, open Parametric CAD in the scene Inspector to enter an explicitly dimensioned part. Preview before applying it. Select a CAD part to edit its recipe or restore an earlier revision. Restoring a later recipe redoes the geometry change.
 
+## Sketch a planar profile
+
+Choose **Planar profile** in **Parametric CAD** to start from the notched panel, or select a saved v2 part to open its sketch. Edit the outer vertices with U and V coordinates in millimetres. The drawing follows the selected row and marks crossing edges with a dashed line. The numbered edge message is available without the drawing. **Add vertex** and **Remove vertex** open the loop, and **Close profile** adds the final edge back to the first vertex.
+
+Use **Extrusion and pockets** to edit the thickness and existing pocket depths. The workplane and inner outlines carry forward from the recipe. Preview evaluates the draft, and Apply saves an accepted preview. If a preview fails, the saved solid remains available and the draft stays editable. **Reset sketch draft** returns to the saved dimensions, and **Recipe history** can restore a prior solid.
+
+On a keyboard, Tab through vertex coordinates and use Enter on the profile actions and the extrusion disclosure. Touch users can use the same controls. In Chromium, a crossing outline and a 110 mm pocket on a 100 mm panel both preserved the saved 0.178 m³ solid. A 25 mm pocket saved at 0.181 m³ with the same workplane, profile and feature IDs. Restoring the earlier revision recovered the original recipe. [Desktop crossing edges](evidence/planar-cad-sketch/desktop.png) · [Phone pocket refusal](evidence/planar-cad-sketch/phone.png)
+
 ## Compare an opening on the canvas
 
 Select the frame in perspective or from the Outliner, then choose **Edit opening**. This action is available for a saved rectangular V1 body with one named, enclosed, through-depth rectangular cut. Enter a width in the scene's units or add a unit suffix such as `2200 mm`. The focus order is the width field, **Preview opening**, **Apply opening** once enabled, then **Cancel**. Cancel and a successful save return focus to **Edit opening**.
