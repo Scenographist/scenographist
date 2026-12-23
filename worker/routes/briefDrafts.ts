@@ -13,7 +13,7 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
-  briefReferenceEdit, referenceConflicts, supersedeReference,
+  briefReferenceEdit, referenceConflicts, supersedeReference, withHistory,
   type BriefReferenceAssertion, type BriefReferenceLocator,
 } from "../../shared/brief-reference-evidence";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
@@ -200,6 +200,20 @@ async function evidenceSource(
   return locator.fileId;
 }
 
+/** A source can be confirmed only while current, able to set its value, and not at odds with a confirmed one. */
+async function assertConfirmable(
+  env: Env, userId: string, projectId: string, brief: string,
+  assertion: BriefReferenceAssertion, others: BriefReferenceAssertion[],
+) {
+  const digest = await evidenceSource(env, userId, projectId, brief, assertion.locator);
+  if (digest !== assertion.digest) throw new ApiError(409, "Reference has changed. Bind the current source before confirming.");
+  if (assertion.intent.role === "dimension"
+    && (assertion.intent.metresPerUnit === null || assertion.locator.kind === "image"))
+    throw badRequest("A photo or an unknown scale cannot establish a dimension");
+  const conflicts = referenceConflicts([{ ...assertion, status: "confirmed" }, ...others.filter(a => a.status === "confirmed")]);
+  if (conflicts.length) throw new ApiError(409, "This conflicts with a confirmed dimension", conflicts);
+}
+
 const evidencePath = "/api/projects/:id/brief-draft/assertions";
 drafts.use(evidencePath, bodyLimit({ maxSize: 8192 }));
 drafts.post(evidencePath, async c => {
@@ -249,19 +263,23 @@ drafts.post(evidencePath, async c => {
     const index = assertions.findIndex(a => a.id === change.id);
     if (index < 0) throw notFound("Reference assertion not found");
     const assertion = assertions[index];
-    if (change.decision === "confirm") {
-      const digest = await evidenceSource(c.env, userId, projectId, stored.brief, assertion.locator);
-      if (digest !== assertion.digest) throw new ApiError(409, "Reference has changed. Bind the current source before confirming.");
-      if (assertion.intent.role === "dimension"
-        && (assertion.intent.metresPerUnit === null || assertion.locator.kind === "image"))
-        throw badRequest("A photo or an unknown scale cannot establish a dimension");
-      const candidate = { ...assertion, status: "confirmed" as const };
-      const conflicts = referenceConflicts([candidate, ...assertions.filter(a => a.id !== change.id && a.status === "confirmed")]);
-      if (conflicts.length) throw new ApiError(409, "This conflicts with a confirmed dimension", conflicts);
-    }
+    if (change.decision === "confirm")
+      await assertConfirmable(c.env, userId, projectId, stored.brief, assertion, assertions.filter(a => a.id !== change.id));
     assertions[index] = { ...assertion, rationale: change.rationale,
       confidence: change.decision === "confirm" ? "designer-attested" : assertion.confidence,
       status: change.decision === "confirm" ? "confirmed" : "dismissed" };
+  } else if (change.kind === "resolve") {
+    const conflicting = referenceConflicts(assertions).some(({ assertions: pair }) =>
+      pair.includes(change.keep) && pair.includes(change.drop) && change.keep !== change.drop);
+    if (!conflicting) throw new ApiError(409, "These two sources no longer conflict. Review the current draft.");
+    const keep = assertions.find(a => a.id === change.keep)!;
+    await assertConfirmable(c.env, userId, projectId, stored.brief, keep,
+      assertions.filter(a => a.id !== change.keep && a.id !== change.drop));
+    // Both sides keep their earlier status and rationale in their history.
+    assertions = assertions.map(a => a.id === change.keep
+      ? { ...a, previous: withHistory(a), status: "confirmed", confidence: "designer-attested", rationale: change.rationale }
+      : a.id === change.drop
+        ? { ...a, previous: withHistory(a), status: "dismissed", rationale: change.rationale } : a);
   }
   const next: StoredDraft = { ...stored, version: revision, base: body.baseVersion,
     mutationId: body.mutationId, evidenceMutation: mutation, updatedAt: now(), assertions };

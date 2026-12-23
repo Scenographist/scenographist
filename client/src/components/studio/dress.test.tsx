@@ -236,3 +236,18 @@ it("prices Regenerate before it can run and disables it with 'price unavailable'
   const regenerate = (await screen.findByRole("button", { name: "Regenerate · price unavailable" })) as HTMLButtonElement;
   expect(regenerate.disabled).toBe(true);
 });
+
+it("Choose sends the scene revision being compared, and shows a refusal without marking the result chosen (#547)", async () => {
+  const done = job("a", "Bar counter", { assetKey: "users/u/a.glb" });
+  const calls = serve((url) => {
+    if (url.endsWith("/choose")) return Response.json({ error: "The scene changed since you compared these results." }, { status: 409 });
+    if (url.endsWith("/candidates")) return Response.json([done]);
+    return undefined;
+  });
+  wrap(<DressControls scene={scene} object={scene.objects[0]} />);
+  const choose = await screen.findByRole("button", { name: "Choose" });
+  fireEvent.click(choose);
+  expect((await screen.findByRole("alert")).textContent).toContain("The scene changed since you compared these results.");
+  expect(calls.find((c) => c.url.endsWith("/choose"))!.body).toEqual({ baseRevision: 2 });
+  expect(choose.closest("figure")!.className).not.toContain("border-primary");
+});

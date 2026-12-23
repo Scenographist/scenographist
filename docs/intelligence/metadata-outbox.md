@@ -294,6 +294,11 @@ batch ever ingested:
 1. Roll the Worker back to the #599 version. Otherwise every ingest fails on
    the missing tables and answers 503.
 2. Export the 0002 tables if their rows are needed.
+   Roll back 0004 first ([evidence-storage.md](evidence-storage.md)). Its view
+   honours recorded revocations, and re-applying 0002 would replace it with
+   the older one. While 0004 is applied, the 0002 script fails at its first
+   statement (`evidence_revocations already exists`) and changes nothing. If 0004 cannot be rolled back
+   because revocations are recorded, 0002 stays too.
 3. Run `intelligence-worker/rollback/0002_metadata_outbox.down.sql`. It drops
    the seven 0002 tables with their indexes and triggers, the view, and the
    three triggers 0002 put on `ingestion_batches`. The 0001 tables and rows

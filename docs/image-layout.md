@@ -80,6 +80,11 @@ Use the offline calculator and hardware acceptance record in
 - `gpu/sam3d/test_*.py` are CPU tests with the model faked.
 
 ### Blocked on the owner
+
+> **Historical notice (22 December 2026, #440).** These steps are superseded. Decision D1
+> in the register of #439 rules out hosted model, CAD and generation services. Do not set
+> up RunPod Serverless or its secrets. #31 moves this work to the Scenographist-operated
+> node agent (#388), and third-party weights wait for decision D6.
 - Accept the gated checkpoints on Hugging Face.
 - Choose and pay for the GPU host (RunPod Serverless is recommended; see docs/providers.md, "GPU hosts").
 - Build and deploy the image.

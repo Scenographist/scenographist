@@ -42,6 +42,7 @@ import { FilterBar } from "@/components/ui/filter-bar";
 import { formatDistanceToNow } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
 import type { Project } from "@shared/schema";
+import { measuredBytes } from "@/lib/file-totals";
 import type { ProjectFile } from "@shared/files";
 import { uploadProjectFile, ProjectFileUploadError, PROJECT_FILE_PICKER_ACCEPT } from "@/lib/project-file-upload";
 export { uploadContentType } from "@/lib/project-file-upload";
@@ -203,7 +204,15 @@ export default function FilesPage() {
   );
   const filterLabel = FILTERS.find((f) => f.value === filterType)?.label ?? "All";
   const narrowed = filterType !== "all" || searchQuery.trim() !== "";
-  const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+  // #355: a total is shown only when it was measured. Loading, a failed first
+  // read and malformed sizes say so; none of them reads as "0 files · 0 B".
+  const totalBytes = measuredBytes(filesQuery.data);
+  const summary = projectsQuery.isError && !projectsQuery.data ? "Your projects could not be loaded"
+    : projectsQuery.isLoading ? "Checking your projects…"
+    : !project ? "No project chosen"
+    : filesQuery.isError && !filesQuery.data ? "File total unavailable"
+    : !filesQuery.data ? "Reading files…"
+    : `${files.length} ${files.length === 1 ? "file" : "files"} · ${totalBytes === null ? "total size unavailable" : formatBytes(totalBytes)}`;
 
   // A project's first listing may still be in flight after an upload commits,
   // and it may have read the bucket before the commit. Invalidation alone joins
@@ -552,9 +561,23 @@ export default function FilesPage() {
             <div className="flex items-center gap-2 py-2 border-b text-sm text-muted-foreground" data-testid="files-summary">
               <HardDrive className="h-4 w-4" />
               <span>
-                {project ? `${files.length} ${files.length === 1 ? "file" : "files"} · ${formatBytes(totalBytes)}` : "No project chosen"}
+                {summary}
               </span>
             </div>
+            {project && filesQuery.data && filesQuery.dataUpdatedAt > 0 && (
+              // The same reading and time Settings → Storage usage shows.
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                <p data-testid="files-freshness">
+                  Last successful reading <time dateTime={new Date(filesQuery.dataUpdatedAt).toISOString()}>{new Date(filesQuery.dataUpdatedAt).toLocaleString()}</time>
+                </p>
+                <Button type="button" variant="outline" size="sm" aria-disabled={filesQuery.isFetching} onClick={() => { if (!filesQuery.isFetching) void filesQuery.refetch(); }}>
+                  Refresh files
+                </Button>
+              </div>
+            )}
+            {project && filesQuery.isError && filesQuery.data && (
+              <p role="alert" className="text-sm">Files could not be refreshed. The list and total here are from the last successful reading and may be out of date.</p>
+            )}
             {project && filesQuery.isSuccess && files.length > 0 && narrowed && (
               // Status in words, never colour alone: what the filter and search leave.
               <p className="font-mono text-xs text-muted-foreground" role="status" data-testid="files-result-count">
@@ -577,7 +600,14 @@ export default function FilesPage() {
                 <Skeleton className="h-14 w-full" />
                 <Skeleton className="h-14 w-full" />
               </div>
-            ) : filesQuery.isError ? (
+            ) : projectsQuery.isError && !projectsQuery.data ? (
+              <div className="py-12 text-center space-y-3" role="alert">
+                <p className="font-medium">Your projects could not be loaded</p>
+                <Button variant="outline" className="rounded-full" onClick={() => projectsQuery.refetch()}>
+                  Try again
+                </Button>
+              </div>
+            ) : filesQuery.isError && !filesQuery.data ? (
               <div className="py-12 text-center space-y-3" role="alert">
                 <p className="font-medium">Files could not be loaded</p>
                 <Button variant="outline" className="rounded-full" onClick={() => filesQuery.refetch()}>

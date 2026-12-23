@@ -17,7 +17,7 @@ import { sha256Hex } from './verify.ts';
 
 /** Resource plan queues[0].maxRetries: a message is delivered at most 1 + MAX_RETRIES times. */
 export const MAX_RETRIES = 3;
-/** The longest retry delay Cloudflare Queues accepts (12 hours). */
+/** The longest retry delay used here: 12 hours, our choice. Cloudflare Queues accepts up to 24 hours (86,400 s). */
 export const MAX_DELAY_SECONDS = 43_200;
 /** At most this many messages per sendBatch (the Queues limit is 100). */
 export const DISPATCH_LIMIT = 100;
@@ -51,11 +51,13 @@ export interface DlqMetrics {
 
 declare const dlqMetricsBinding: unique symbol;
 /**
- * INTEL_DLQ_METRICS as the Worker's Env declares it: a producer binding on
- * the dead-letter queue (resource plan: metrics-only, sendCalls forbidden).
- * At run time it has send and sendBatch, so the type is all that stands in
- * the way: like KeysBinding it has no methods, so tsc refuses metrics(),
- * send and sendBatch on it alike, and only readDlqMetrics accepts it. The
+ * INTEL_DLQ_METRICS as the Worker's Env declares it: a service binding to
+ * the metrics-only Worker (../dlq-metrics/index.ts), which alone holds a
+ * producer on the dead-letter queue (resource plan metricsWorker). At run
+ * time metrics() is the one RPC method it answers; send and sendBatch do not
+ * exist on it. The type keeps the use as narrow as the plan declares it:
+ * like KeysBinding it has no methods, so tsc refuses metrics(), send and
+ * sendBatch on it alike, and only readDlqMetrics accepts it. The
  * static check in test/binding-check.ts limits where it and send are named,
  * refuses the any type, `arguments` and Reflect in src/, and pins
  * readDlqMetrics's body.
