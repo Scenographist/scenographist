@@ -319,7 +319,7 @@ async function ok<T = { id: string }>(res: Response, label: string): Promise<T> 
   if (res.status >= 300) throw new Error(`${label}: ${res.status} ${await res.text()}`);
   return (await res.json()) as T;
 }
-const upload = (user: TestUser, project: string, bytes: Uint8Array, type = "image/png", name = `${MARK}.png`) =>
+const upload = (user: TestUser, project: string, bytes: Uint8Array, type = bytes === PNG ? "image/png" : "application/octet-stream", name = `${MARK}.png`) =>
   send(`/api/projects/${project}/files`, { method: "POST", headers: { "Content-Type": type, "X-Filename": name }, body: bytes }, user);
 async function runQueue() {
   const messages = queued.splice(0).map((body, i) => ({

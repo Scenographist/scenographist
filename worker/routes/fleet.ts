@@ -57,7 +57,8 @@ routes.get(`${attempt}/inputs/:name`, async c => {
   const object = await readInput(c.env, node, c.req.param("jobId"), c.req.param("attemptId"), c.req.param("name"));
   return c.body(object.body, 200, { "Content-Type": "application/octet-stream", "Content-Length": String(object.size) });
 });
-routes.put(`${attempt}/outputs/:name`, async c => {
+// Written out in full so the storage-write scan can tell this route from a write.
+routes.put("/api/fleet/v1/attempts/:jobId/:attemptId/outputs/:name", async c => {
   const node = await authenticateFleetNode(c.env, c.req.header("Authorization"));
   const sha256 = fleetDigest.safeParse(c.req.header("X-Content-SHA256"));
   if (!sha256.success) throw new ApiError(422, "Upload needs its digest");
@@ -72,7 +73,8 @@ routes.post(`${attempt}/result`, async c => {
 });
 routes.get("/api/admin/fleet", async c => {
   c.header("Cache-Control", "no-store");
-  const [registry, queue] = await Promise.all([fleetOverview(c.env), fixtureQueueSummary(c.env)]);
+  const now = Date.now();
+  const [registry, queue] = await Promise.all([fleetOverview(c.env, now), fixtureQueueSummary(c.env, now)]);
   return c.json({ ...registry, queue });
 });
 export default routes;

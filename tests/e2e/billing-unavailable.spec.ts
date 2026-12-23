@@ -8,14 +8,19 @@ test('unconfigured landing and Settings explain payment refusal without checkout
   const checkout: string[] = [];
   page.on('request', request => { if (request.url().includes('/api/stripe/checkout')) checkout.push(request.method()); });
   await page.goto('/');
-  await expect(page.getByText(unavailable, { exact: true })).toBeVisible();
+  await expect(page.getByTestId('billing-unavailable')).toContainText(unavailable);
   const plans = page.getByRole('region', { name: 'Choose your creative tier' });
   for (const name of ['Studio', 'Production']) {
     const plan = plans.getByTestId(`plan-${name.toLowerCase()}`);
-    await expect(plan.getByRole('link')).toHaveAttribute('href', `/login?next=checkout&tier=${name.toLowerCase()}`);
+    await expect(plan.getByRole('link')).toHaveCount(0);
     await expect(plan.getByText('Price unavailable', { exact: true })).toBeVisible();
   }
-  await plans.getByTestId('plan-studio').getByRole('link').click();
+  await expect(plans.getByTestId('plan-concept').getByRole('link')).toHaveAttribute('href', '/login');
+  // Retry asks again; billing is still off.
+  await page.getByTestId('button-retry-prices').press('Enter');
+  await expect(page.getByTestId('button-retry-prices')).toHaveText('Try loading prices again');
+  // An old link or bookmark still carries the plan: sign-in keeps it, checkout refuses it.
+  await page.goto('/login?next=checkout&tier=studio');
   await expect(page.getByTestId('text-plan-intent')).toContainText('Studio checkout');
   await fixtureOwner(context, 'billing-unavailable');
   await page.goto('/dashboard');
@@ -38,10 +43,15 @@ test('unconfigured plan controls send no checkout request on pointer or keyboard
   const checkout: string[] = [];
   page.on('request', request => { if (request.url().includes('/api/stripe/checkout')) checkout.push(request.method()); });
   await page.goto('/');
-  const studio = page.getByRole('region', { name: 'Choose your creative tier' }).getByTestId('plan-studio').getByRole('link');
-  await studio.focus();
-  await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(/\/login\?next=checkout&tier=studio$/);
+  const plans = page.getByRole('region', { name: 'Choose your creative tier' });
+  await expect(page.getByTestId('billing-unavailable')).toContainText(unavailable);
+  await plans.getByTestId('plan-studio').click();
+  await expect(page).toHaveURL(/\/$/);
+  // By keyboard, the only plan that can be started is the free one.
+  await page.getByTestId('button-retry-prices').focus();
+  await page.keyboard.press('Tab');
+  await expect(plans.getByTestId('plan-concept').getByRole('link')).toBeFocused();
+  await page.goto('/login?next=checkout&tier=studio');
   await expect(page.getByTestId('text-plan-intent')).toContainText('Studio checkout');
 
   await fixtureOwner(context, 'billing-unavailable');

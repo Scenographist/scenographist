@@ -6,6 +6,13 @@ const LEASE_MS = 30_000;
 const FIXTURE_GLOBAL_CAP = 20;
 const pending = "status IN ('queued','leased')";
 export const validCredential = "n.id = ? AND n.environment = ? AND n.credential_version = ? AND n.credential_digest = ? AND n.credential_expires_ms > ? AND n.desired_state <> 'revoked'";
+const readyNode = `n.desired_state='active' AND n.last_seen_ms > ?
+  AND (n.tenant_id IS NULL OR n.tenant_id=j.tenant_id)`;
+const compatibleSlot = `json_extract(slot.value,'$.vramBytes') >= j.minimum_vram
+  AND EXISTS (SELECT 1 FROM json_each(slot.value,'$.runtimeDigests') WHERE value=j.runtime_digest)
+  AND EXISTS (SELECT 1 FROM json_each(slot.value,'$.recipeDigests') WHERE value=j.recipe_digest)`;
+const freeNode = `NOT EXISTS (SELECT 1 FROM fleet_fixture_jobs busy
+  WHERE busy.node_id=n.id AND busy.status='leased' AND busy.deadline_ms > ?)`;
 
 export function credential(node: FleetIdentity, now: number) {
   return [node.id, node.environment, node.credential_version, node.credential_digest, now] as const;
@@ -72,19 +79,15 @@ export async function claimFixtureLease(env: Env, node: FleetIdentity, now = Dat
            FROM fleet_nodes n JOIN fleet_pools p ON p.environment=n.environment AND p.id=n.pool_id
            JOIN fleet_fixture_jobs j ON j.environment=n.environment AND j.pool_id=n.pool_id
            JOIN json_each(n.slots) slot
-          WHERE ${validCredential} AND n.desired_state='active' AND n.last_seen_ms > ?
+          WHERE ${validCredential} AND ${readyNode}
             AND p.dispatch_enabled=1 AND j.status='queued' AND j.slots_required=1
-            AND (n.tenant_id IS NULL OR n.tenant_id=j.tenant_id)
-            AND json_extract(slot.value,'$.vramBytes') >= j.minimum_vram
-            AND EXISTS (SELECT 1 FROM json_each(slot.value,'$.runtimeDigests') WHERE value=j.runtime_digest)
-            AND EXISTS (SELECT 1 FROM json_each(slot.value,'$.recipeDigests') WHERE value=j.recipe_digest)
-            AND NOT EXISTS (SELECT 1 FROM fleet_fixture_jobs busy WHERE busy.node_id=n.id AND busy.status='leased')
+            AND ${compatibleSlot} AND ${freeNode}
           ORDER BY j.queued_ms, j.id, slot_id LIMIT 1)
        UPDATE fleet_fixture_jobs
           SET status='leased',attempt_id=?,attempt_number=attempt_number+1,
               node_id=?,slot_id=(SELECT slot_id FROM candidate),leased_ms=?,deadline_ms=?,finished_ms=NULL
         WHERE id=(SELECT job_id FROM candidate) AND status='queued'`,
-    ).bind(...credential(node, now), now - FRESHNESS_MS, crypto.randomUUID(), node.id, now, now + LEASE_MS),
+    ).bind(...credential(node, now), now - FRESHNESS_MS, now, crypto.randomUUID(), node.id, now, now + LEASE_MS),
     // Returning the same active assignment makes a lost claim reply replayable.
     env.DB.prepare(
       `SELECT j.id,j.attempt_id,j.attempt_number,j.slot_id,j.deadline_ms,j.manifest_digest,j.recipe_digest,j.runtime_digest,j.request_id
@@ -143,15 +146,49 @@ export async function cancelFixtureJob(env: Env, tenantId: string, jobId: string
 export async function fixtureQueueSummary(env: Env, now = Date.now()) {
   requireLocalFleet(env);
   const row = await env.DB.prepare(
-    `SELECT count(*) AS queued, min(queued_ms) AS oldest,
-       count(CASE WHEN slots_required > 1 THEN 1 END) AS multipleSlotsRequired
-       FROM fleet_fixture_jobs WHERE environment = ? AND status = 'queued'`,
-  ).bind(env.ENVIRONMENT).first<{ queued: number; oldest: number | null; multipleSlotsRequired: number }>();
+    `WITH queued AS MATERIALIZED (
+       SELECT j.*, p.dispatch_enabled FROM fleet_fixture_jobs j
+       JOIN fleet_pools p ON p.environment=j.environment AND p.id=j.pool_id
+       WHERE j.environment=? AND j.status='queued'
+     ), capacity AS MATERIALIZED (
+       SELECT j.id, (${compatibleSlot}) AS compatible, (${freeNode}) AS free
+       FROM queued j
+       JOIN fleet_nodes n ON n.environment=j.environment AND n.pool_id=j.pool_id
+       LEFT JOIN json_each(n.slots) slot ON true
+       WHERE j.slots_required=1 AND j.dispatch_enabled=1
+         AND ${readyNode} AND n.credential_expires_ms > ?
+     ), classified AS (
+       SELECT j.queued_ms, CASE
+         WHEN j.slots_required > 1 THEN 'multipleSlotsRequired'
+         WHEN j.dispatch_enabled=0 THEN 'poolPaused'
+         WHEN NOT EXISTS (SELECT 1 FROM capacity c WHERE c.id=j.id) THEN 'noReadyNode'
+         WHEN NOT EXISTS (SELECT 1 FROM capacity c WHERE c.id=j.id AND c.compatible) THEN 'noCompatibleGpu'
+         WHEN NOT EXISTS (SELECT 1 FROM capacity c WHERE c.id=j.id AND c.compatible AND c.free) THEN 'compatibleNodesBusy'
+         ELSE 'ready'
+       END AS reason FROM queued j
+     )
+     SELECT count(*) AS queued, min(queued_ms) AS oldest,
+       count(CASE WHEN reason='multipleSlotsRequired' THEN 1 END) AS multipleSlotsRequired,
+       count(CASE WHEN reason='poolPaused' THEN 1 END) AS poolPaused,
+       count(CASE WHEN reason='noReadyNode' THEN 1 END) AS noReadyNode,
+       count(CASE WHEN reason='noCompatibleGpu' THEN 1 END) AS noCompatibleGpu,
+       count(CASE WHEN reason='compatibleNodesBusy' THEN 1 END) AS compatibleNodesBusy,
+       count(CASE WHEN reason='ready' THEN 1 END) AS ready
+     FROM classified`,
+  ).bind(env.ENVIRONMENT, now, now - FRESHNESS_MS, now).first<{
+    queued: number; oldest: number | null; multipleSlotsRequired: number;
+    poolPaused: number; noReadyNode: number; noCompatibleGpu: number; compatibleNodesBusy: number; ready: number;
+  }>();
   if (!row) throw new ApiError(503, "Fleet fixture queue unavailable");
   return {
     scope: "local-fixture",
     queued: row.queued,
     oldestWaitMs: row.oldest === null ? null : Math.max(0, now - row.oldest),
     multipleSlotsRequired: row.multipleSlotsRequired,
+    waitingReasons: {
+      poolPaused: row.poolPaused, noReadyNode: row.noReadyNode,
+      noCompatibleGpu: row.noCompatibleGpu, compatibleNodesBusy: row.compatibleNodesBusy,
+    },
+    ready: row.ready,
   };
 }
