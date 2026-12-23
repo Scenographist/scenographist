@@ -54,7 +54,7 @@ export const CASES = [
     [gate, 'unintended skips fail the gate', 'missing and unknown jobs fail the gate', 'ci.yml: the gate needs every other job, and the table names exactly those jobs'],
     ['scripts/intelligence/controlled-exec.test.mjs',
       'patch verification denials: digest, independence, policy paths, oracle paths, symlinks, wrong base',
-      'submission: only a passing receipt with an unexpired human approval of the exact digests is ready'],
+      'submission is an inert handoff and requires distinct isolated verification and trusted owner approval'],
   ] },
 ];
 

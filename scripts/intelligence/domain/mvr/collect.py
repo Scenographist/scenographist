@@ -390,7 +390,6 @@ def build(directory, revision=None):
             {'area': 'dmx-output', 'reason': 'No DMX, Art-Net or sACN output was sent; the application records are local file imports only.'},
             {'area': 'mvr-xchange', 'reason': 'MVR-xchange network exchange is not implemented or tested.'},
             {'area': 'application-rerun', 'reason': 'BlenderDMX is not re-run by this collector; its committed dated records are read and recounted. The receiving-blender CI job re-runs it.'},
-            {'area': 'envelope-binding', 'reason': 'This payload is not yet written as a sceno.intelligence.domain-receipt/v1 record (#583).'},
         ],
     }
 

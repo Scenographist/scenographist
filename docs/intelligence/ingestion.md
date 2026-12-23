@@ -50,6 +50,7 @@ where the table says so.
 | 409 | `replayed-nonce` | This key already used this nonce. | Re-sign with a new nonce. If the earlier attempt may have succeeded, the retry answers `duplicate`. |
 | 413 | `body-too-large` | Over 1 MiB, by `Content-Length` or while reading. The rest of the body is not read. Method and path are answered first. | Split the batch. |
 | 422 | `invalid-batch` | The body is not strict JSONL, is empty, holds secret residue, or a record fails its schema. Extra: `batchId`, `kind`, `state: "rejected"`, `problems`. | Fix the producer. Re-posting the same body answers the same. |
+| 422 | `untrusted-decision` | An `admission` or `generation` record does not carry a valid signature of its own reviewer. Extra: `batchId`, `kind`, `problems` (the first bad record). Nothing is stored. | Sign the record again with an active reviewer key. The same body may be accepted later, once its key is registered. |
 | 500 | `invalid-configuration` | The key registry or the matrix config is invalid. | Wait for the owner. |
 | 503 | `nonce-store-unavailable` | The nonce claim failed. | Retry with a new nonce. |
 | 503 | `kill-switch-engaged` | The kill switch is engaged (or its row is missing) and the kind is not `kill-switch`, when read or when the batch row is written. | Wait for the owner to release it. |
@@ -64,6 +65,31 @@ from the record's own keys (an unknown field, a redaction marker in a
 structured field, a malformed string); those keys are input text, so the path
 stops before them. A `secret-residue` problem has an empty path for the same
 reason. No input text is echoed, in the response or in the batch row.
+
+## Signed decisions
+
+The request signature proves who sent a batch, not who decided what is in it.
+For `admission` and `generation`, every record's own Ed25519 signature is
+also checked (`decisions.ts`, #615) before anything is stored:
+
+| Code | Refused because |
+|---|---|
+| `principal-role-mismatch` | The producer or the reviewer of an admission holds a key registered under another role, for example a producer that is a reviewer key. Pending records are checked too. |
+| `unknown-key` | The signing key is not registered. |
+| `key-not-reviewer` | The signing key is not a reviewer's. |
+| `revoked-key` | The signing key is revoked. |
+| `bad-signature` | The signature does not match the record. |
+
+A `pending-review` record is unsigned and grants nothing.
+
+These are the rules of `verifyAdmission` ([admission.md](admission.md)), with
+one difference. A revocation signed by a reviewer key that was itself revoked
+since is still accepted, because it only takes rights away and refusing it would
+leave the approval standing. An active reviewer key must still send it.
+
+The check uses the key registry as it is when the batch arrives. Records stored
+earlier are not checked again when a key is revoked. The local collector does
+check each decision on every use ([generation-sync.md](generation-sync.md)).
 
 ## Order of work
 
@@ -82,6 +108,8 @@ reason. No input text is echoed, in the response or in the batch row.
    `receivedAt` and `contract`.
 7. Parse strictly, check every record for secret residue (#587) and validate
    it (#583).
+   A valid `admission` or `generation` batch must also pass the check in
+   "Signed decisions". If it does not, step 6 and step 8 are skipped.
 8. Insert the batch row, `validated` or `rejected`, once. For every kind but
    `kill-switch` the insert is conditional on the switch being released at
    that moment, so an engage that lands after step 4 still stops the batch
