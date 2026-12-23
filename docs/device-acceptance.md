@@ -103,6 +103,10 @@ Software checks now have their own command and CI budget, described in
 physical record. The original80 device/design obligations remain pending
 until a named operator records them on actual equipment.
 
+No workflow or deployment script runs `check:device:release`: the owner runs it
+on each claim before a release says anything about a physical device, and makes
+no such claim if it exits with anything but 0.
+
 The private input to `check:device:release` uses
 `schema:"scenographist.device-release-claim/v1"`. For `kind:"device"`, supply
 full tested `commit`, `releasedAt`, `deviceClass` and the complete existing

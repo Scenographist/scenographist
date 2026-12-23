@@ -6,6 +6,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {checkReleaseClaim} from './release-gate';
+// @ts-expect-error Existing ESM test fixture has no declaration file.
+import {physical} from './record-fixture.mjs';
 const commit='a'.repeat(40),releasedAt='2026-12-15T00:00:00Z';
 const device=(record:unknown)=>({schema:'scenographist.device-release-claim/v1',kind:'device',commit,releasedAt,deviceClass:'phone',record});
 test('missing, draft and historical/emulated records cannot support release claims',()=>{
@@ -16,6 +18,21 @@ test('missing, draft and historical/emulated records cannot support release clai
   assert.ok(result.reasonCodes.includes('not-physical-device-evidence'));assert.ok(result.reasonCodes.includes('wrong-build-commit'));
   const relabelled=structuredClone(old);relabelled.device.physical=true;relabelled.build.commit=commit;relabelled.recordedAt=releasedAt;
   assert.ok(checkReleaseClaim(device(relabelled)).reasonCodes.includes('device-record-invalid-or-incomplete'));
+});
+test('a complete record passes the preflight without authorizing anything, and each missing part refuses it',()=>{
+  // Synthetic: this shows the preflight can accept, not that any device was tested.
+  const claim=(change:(r:any)=>void=()=>{},over={})=>{const record=physical();record.build.commit=commit;record.recordedAt='2026-12-16T00:00:00Z';change(record);return {...device(record),...over};};
+  assert.deepEqual(checkReleaseClaim(claim()),{eligibleForOwnerReview:true,component:'phone',reasonCodes:[],releaseAuthorized:false,listeningPassInferred:false});
+  const refused:[any,string][]=[
+    [claim(r=>{r.device.physical=false;}),'not-physical-device-evidence'],
+    [claim(()=>{},{deviceClass:'tablet'}),'wrong-device-class'],
+    [claim(()=>{},{commit:'b'.repeat(40)}),'wrong-build-commit'],
+    [claim(r=>{r.recordedAt='2026-12-14T00:00:00Z';}),'record-predates-release'],
+    [claim(r=>{r.operatorRole='automated fixture';}),'synthetic-or-automated-record'],
+    [claim(r=>{r.collected.pop();r.collected.shift();}),'device-record-invalid-or-incomplete'],
+    [claim(r=>{r.briefToReview[0].status='blocked';}),'device-workflow-not-complete'],
+  ];
+  for(const [c,code] of refused){const v=checkReleaseClaim(c);assert.equal(v.eligibleForOwnerReview,false,code);assert.ok(v.reasonCodes.includes(code),`${code}: ${v.reasonCodes}`);}
 });
 test('an absent A/V device or listening observation refuses even a labelled receiver',()=>{
   const takeId='synthetic-take',takeDigest='b'.repeat(64),claim={schema:'scenographist.device-release-claim/v1',kind:'av',
