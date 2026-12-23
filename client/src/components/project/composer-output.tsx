@@ -23,6 +23,7 @@ export const COMPOSER_OUTPUTS: { id: ComposerOutput; label: string; icon: Compon
   { id: "3d", label: "3D", icon: Cuboid },
   { id: "cad", label: "CAD", icon: FileCode },
 ];
+export const isComposerOutput = (value: unknown): value is ComposerOutput => COMPOSER_OUTPUTS.some((o) => o.id === value);
 export const outputLabel = (output: ComposerOutput) => COMPOSER_OUTPUTS.find((o) => o.id === output)!.label;
 
 /** `credits` is the approved price of one output; without it nothing is sent. */

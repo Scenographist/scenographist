@@ -122,10 +122,52 @@ test('a priced image is confirmed once, can be declined, and a changed price ask
   expect(sent).toHaveLength(1);
 });
 
-test('text handed over from Draw or Voice waits in the composer', async ({ page }) => {
-  const { project, sent } = await open(page, 'Generate a rendered image based on my attached sketch.');
+test('Cancel stops a send whose price check is still running', async ({ page }) => {
+  const { project, sent } = await open(page);
+  await declareImage(page, () => 3);
   await page.goto(`/projects/${project.id}`);
-  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue('Generate a rendered image based on my attached sketch.');
+  const message = page.getByRole('textbox', { name: 'Message' }), confirm = page.getByRole('alertdialog', { name: 'Make 1 image?' });
+  await message.fill('A ring truss over an empty stage');
+  await message.press('Enter');
+  await expect(confirm).toBeVisible();
+  let release = () => {}, asked = 0;
+  const held = new Promise<void>(done => { release = done; });
+  await page.route('**/api/capabilities', async route => { asked++; await held; await route.fallback(); });
+  await confirm.getByRole('button', { name: 'Use 3 credits' }).click();
+  await expect.poll(() => asked).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect(confirm).toHaveCount(0);
+  const answered = page.waitForResponse('**/api/capabilities');
+  release();
+  await answered;
   await page.waitForTimeout(500);
+  expect(sent).toEqual([]);
+  await expect(confirm).toHaveCount(0);
+  await expect(message).toHaveValue('A ring truss over an empty stage');
+
+  // The next confirmation still works, once.
+  await message.press('Enter');
+  await confirm.getByRole('button', { name: 'Use 3 credits' }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  await expect(message).toHaveValue('');
+  await page.reload();
+  await expect(message).toHaveValue('');
+});
+
+test('text handed over from Draw or Voice waits in the composer and survives a reload', async ({ page }) => {
+  const { project, sent } = await open(page, 'Generate a CAD file based on my attached sketch.');
+  await page.addInitScript(key => { if (!sessionStorage.getItem('asked')) { sessionStorage.setItem('asked', '1'); sessionStorage.setItem(key, 'cad'); } }, `project_${project.id}_initial_output`);
+  await page.goto(`/projects/${project.id}`);
+  const message = page.getByRole('textbox', { name: 'Message' }), cad = page.getByRole('radiogroup', { name: 'Output' }).getByRole('radio', { name: 'CAD' });
+  await expect(message).toHaveValue('Generate a CAD file based on my attached sketch.');
+  await expect(cad).toBeChecked();
+  await message.press('End');
+  await message.pressSequentially(' With two stairs.');
+  await page.reload();
+  await expect(message).toHaveValue('Generate a CAD file based on my attached sketch. With two stairs.');
+  await expect(cad).toBeChecked();
+  await message.fill('');
+  await page.reload();
+  await expect(message).toHaveValue('');
   expect(sent).toEqual([]);
 });

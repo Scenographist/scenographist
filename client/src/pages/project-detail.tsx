@@ -142,7 +142,7 @@ const chatTypeIcons: Record<ChatType, React.ComponentType<{ className?: string }
 
 import { useAppContext } from "@/App";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
-import { OutputChoice, OutputConfirm, OutputStatus, outputLabel, useOutputGate, type ComposerOutput } from "@/components/project/composer-output";
+import { OutputChoice, OutputConfirm, OutputStatus, outputLabel, isComposerOutput, useOutputGate, type ComposerOutput } from "@/components/project/composer-output";
 
 export default function ProjectDetail() {
   const [, params] = useRoute("/projects/:id");
@@ -165,6 +165,7 @@ export default function ProjectDetail() {
   const { gate, recheck } = useOutputGate(output);
   const [confirmPrice, setConfirmPrice] = useState<number | null>(null);
   const submitting = useRef(false);
+  const attempt = useRef(0);
   const [pendingAttachments, setPendingAttachments] = useState<FileAttachment[]>([]);
   
   // Lightbox state
@@ -347,14 +348,30 @@ export default function ProjectDetail() {
   }, [pendingMessage, selectedChatId, createChatMutation.isPending]);
 
   // Draw and Voice hand their text over here. It waits in the composer: a
-  // message that asks for an output is sent only by a person (#838).
+  // message that asks for an output is sent only by a person (#838). The text
+  // stays stored until it is sent or cleared, so a reload cannot lose it.
+  const draftKey = `project_${projectId}_initial_prompt`, draftOutputKey = `project_${projectId}_initial_output`;
+  const draftHeld = useRef(false);
   useEffect(() => {
-    const key = `project_${projectId}_initial_prompt`;
-    const stored = projectId && sessionStorage.getItem(key);
+    const stored = projectId && sessionStorage.getItem(draftKey);
     if (!stored) return;
-    sessionStorage.removeItem(key);
     setMessage((current) => current || stored);
+    const asked = sessionStorage.getItem(draftOutputKey);
+    if (isComposerOutput(asked)) setOutput(asked);
   }, [projectId]);
+  useEffect(() => {
+    if (!message && !draftHeld.current) return; // nothing typed or loaded yet
+    draftHeld.current = !!message;
+    try {
+      if (message) {
+        sessionStorage.setItem(draftKey, message);
+        sessionStorage.setItem(draftOutputKey, output);
+      } else {
+        sessionStorage.removeItem(draftKey);
+        sessionStorage.removeItem(draftOutputKey);
+      }
+    } catch { /* Storage is full or off: the text is still in the composer. */ }
+  }, [message, output]);
 
   // Voice recording setup
   useEffect(() => {
@@ -499,17 +516,20 @@ export default function ProjectDetail() {
     });
   };
   
+  // Text not sent yet stays above what a result button adds.
+  const addToMessage = (text: string) => setMessage((current) => current.trim() ? `${current.trimEnd()}\n\n${text}` : text);
+
   // Refining is a new image, so it goes through the composer and its price (#838).
   const handleReiterateOutput = (source: { prompt: string }) => {
     setOutput("image");
-    setMessage(`${source.prompt}\n\nChanges: `);
+    addToMessage(`${source.prompt}\n\nChanges: `);
     textareaRef.current?.focus();
   };
   
   const handleCreateCADOutput = (output: { prompt: string }) => {
     const cadPrompt = `Create a CAD model based on: ${output.prompt}`;
     setOutput("cad");
-    setMessage(cadPrompt);
+    addToMessage(cadPrompt);
     textareaRef.current?.focus();
   };
   
@@ -624,12 +644,21 @@ export default function ProjectDetail() {
   const handleSubmit = () => {
     if (canSend) setConfirmPrice(gate.credits);
   };
+  useEffect(() => () => { attempt.current += 1; }, []);
+  // Cancel also stops a confirmation whose price check is still running.
+  const cancelSend = () => {
+    attempt.current += 1;
+    submitting.current = false;
+    setConfirmPrice(null);
+  };
   const confirmSend = async () => {
     if (submitting.current || confirmPrice === null) return;
     submitting.current = true;
+    const mine = ++attempt.current;
     try {
       // The price or the availability may have changed while the dialog was open.
       const now = await recheck();
+      if (mine !== attempt.current) return;
       if (!now.ok) {
         setConfirmPrice(null);
         toast({ title: "Not sent", description: `${now.reason} Nothing was used.`, variant: "destructive" });
@@ -641,7 +670,7 @@ export default function ProjectDetail() {
         dispatch();
       }
     } finally {
-      submitting.current = false;
+      if (mine === attempt.current) submitting.current = false;
     }
   };
 
@@ -1731,7 +1760,7 @@ export default function ProjectDetail() {
               <div className="mt-2">
                 <OutputStatus id="composer-output" output={output} gate={gate} onFreeScene={() => openNewScene({ projectId: project.id, brief: message.trim() || undefined })} />
               </div>
-              <OutputConfirm output={output} price={confirmPrice} onCancel={() => setConfirmPrice(null)} onConfirm={() => void confirmSend()}
+              <OutputConfirm output={output} price={confirmPrice} onCancel={cancelSend} onConfirm={() => void confirmSend()}
                 returnFocus={() => textareaRef.current?.focus()} />
               <p className="text-[10px] text-muted-foreground text-center mt-2 font-medium tracking-tight">
                 AI-powered scenography for set design, architecture, and film visualization
