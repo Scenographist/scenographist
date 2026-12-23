@@ -304,7 +304,7 @@ describe("Q1 receipt review (#404 tasks 1–10)", () => {
     expect(matrixMarkdown(m)).toContain("owner decision pending");
     expect(matrixMarkdown(m)).not.toMatch(/· accepted$/m);
     // A record cannot vote itself an owner approval past a known loss.
-    const loss = record("game", { knownLosses: ["baked lights"], checks: [{ name: "owner approval", expected: "yes", observed: "yes", pass: true }] });
+    const loss = record("game", { knownLosses: [{ note: "baked lights", packageDigest: "c".repeat(64) }], checks: [{ name: "owner approval", expected: "yes", observed: "yes", pass: true }] });
     const row = evaluateTarget(expectA, "game", [loss]);
     expect(row).toMatchObject({ status: "partial", nextAction: expect.stringContaining("Decide") });
   });
@@ -389,8 +389,29 @@ describe("Q1 evidence rules (#150 81–99)", () => {
   });
 
   it("known losses make a pass partial and are listed", () => {
-    const row = evaluateTarget(expectA, "cad-installer", [record("cad-installer", { knownLosses: ["object names lost in STEP"] })]);
+    const row = evaluateTarget(expectA, "cad-installer", [record("cad-installer", { knownLosses: [{ note: "object names lost in STEP", packageDigest: "c".repeat(64) }] })]);
     expect(row).toMatchObject({ status: "partial", notes: ["known loss: object names lost in STEP"] });
+  });
+
+  it("a package loss note must name the package that was read", () => {
+    const read = "c".repeat(64), other = "e".repeat(64);
+    for (const t of PACKAGE_TARGETS) {
+      const status = (knownLosses: EvidenceRecord["knownLosses"]) => evaluateTarget(expectA, t, [record(t, { knownLosses })]);
+      expect(status([{ note: "solid wall", packageDigest: other }])).toMatchObject({
+        status: "fail", firstMismatch: `receiver-${t}: loss note "solid wall" describes package ${other}, not ${read}`,
+      });
+      for (const unnamed of ["solid wall", { note: "solid wall" }])
+        expect(status([unnamed])).toMatchObject({ status: "fail", firstMismatch: `receiver-${t}: loss note "solid wall" does not name the package it describes` });
+      // One matching note does not cover for a second that describes another file.
+      expect(status([{ note: "names lost", packageDigest: read }, { note: "solid wall", packageDigest: other }]).status).toBe("fail");
+      // The two digest spellings used in receipts are the same package.
+      expect(status([{ note: "solid wall", packageDigest: `sha256:${read.toUpperCase()}` }])).toMatchObject({ status: "partial", notes: ["known loss: solid wall"] });
+    }
+  });
+
+  it("targets without a package keep plain loss notes, but a named package must still match", () => {
+    expect(evaluateTarget(expectA, "sound", [record("sound", { knownLosses: ["no reverberation"], packageDigest: undefined })])).toMatchObject({ status: "partial", notes: ["known loss: no reverberation"] });
+    expect(evaluateTarget(expectA, "sound", [record("sound", { knownLosses: [{ note: "clipped", packageDigest: "e".repeat(64) }], packageDigest: undefined })]).status).toBe("fail");
   });
 
   it("renders a local matrix of passed, failed and pending targets", () => {

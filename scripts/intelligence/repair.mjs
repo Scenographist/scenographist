@@ -3,7 +3,7 @@
 //
 // Input: test-events/v1 documents (SCENO-INT-04, #641): one at the commit
 // where a failure was seen, one at the commit that claims to repair it.
-// Output: repair/v1 records. A record binds
+// Output: repair-assessment/v1 records (advisory). A record binds
 //
 //   - a normalized failure fingerprint (suite, test file, assertion ID,
 //     failure class: no message, stack, duration, commit or run in it, so the
@@ -29,10 +29,11 @@
 // Deleting, renaming or skipping the failing test is never a repair: the
 // assertion must be present and passed at the after commit.
 //
-// The schema is provisional: SCENO-INT-03 (#583) owns the closed schemas;
-// validateRepair() is the closed check until that lands. The test-events
-// input is checked only for the fields read here; its full validation is
-// validateTestEvents() in #641.
+// This is not the shared repair/v1 record of #583 (schemas.mjs), which only
+// repair-qualification.mjs writes, from trusted CI artifacts. An assessment
+// reads loose files, so it has its own schema name and validateRepair() is its
+// closed check. The test-events input is checked only for the fields read
+// here; its full validation is validateTestEvents() in test-events.mjs.
 //
 // Usage:
 //   node scripts/intelligence/repair.mjs fingerprints <events.json> [out.json]
@@ -44,7 +45,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { exactCommit, gitEvidence } from './evidence-git.mjs';
 
-export const SCHEMA = 'sceno.intelligence.repair/v1';
+export const SCHEMA = 'sceno.intelligence.repair-assessment/v1';
 export const EVENTS_SCHEMA = 'sceno.intelligence.test-events/v1';
 export const FAILURE_CLASSES = ['assertion-failure', 'setup-failure'];
 export const STATUSES = ['verified', 'rejected', 'unverified'];

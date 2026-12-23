@@ -16,6 +16,7 @@ import { StatusLabel } from "@/components/ui/status-label";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { fileUnits } from "@shared/export/file-units";
 import { omittedObjects } from "@shared/export/omitted";
+import { SupportSummary } from "@/components/support-summary";
 import { apiRequest } from "@/lib/queryClient";
 import { LiveLinkTab } from "./live-link-tab";
 import { PackageReadinessPanel, isReadiness, sourceLabel } from "./package-readiness";
@@ -39,6 +40,8 @@ class ExpiredFilesError extends Error {}
 class StaleZipError extends Error {}
 /** What the dialog can say about a ZIP once the browser has it: started, never finished. */
 type ZipStarted = { packageId: string; source: string };
+const ENGINE_COLLISION_PATH = "engine/collision.glb";
+const NO_ENGINE_COLLISION = "No collision meshes. Add level colliders in the receiver before testing walking, ramps or walls.";
 
 /** "Writing N of M files" (N already written) while running; "M of M files written" once done. */
 export function progressLine(status: PackageStatus) {
@@ -286,6 +289,8 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
 
   const pack = PACKS.find((p) => p.kind === kind)!;
   const planFiles = plan.data?.files ?? null;
+  const collisionPlanned = planFiles?.some((file) => file.path === ENGINE_COLLISION_PATH);
+  const engineName = ENGINES.find((engine) => engine.value === target)!.label;
   const blocking = blockingReason({
     planError: plan.isError ? (plan.error as Error).message : null,
     files: plan.isError ? null : planFiles ? planFiles.length : null,
@@ -392,9 +397,12 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                       <>
                         <span aria-hidden>! </span>1 · {blocking}
                         {plan.isError && (
-                          <Button variant="outline" size="sm" className="ml-2 min-h-11 sm:min-h-8" disabled={plan.isFetching} onClick={() => void plan.refetch()}>
-                            Retry planning
-                          </Button>
+                          <div className="mt-2 space-y-2">
+                            <Button variant="outline" size="sm" className="min-h-11 sm:min-h-8" disabled={plan.isFetching} onClick={() => void plan.refetch()}>
+                              Retry planning
+                            </Button>
+                            <SupportSummary step="export-plan" error={plan.error} />
+                          </div>
                         )}
                       </>
                     ) : planFiles ? (
@@ -412,6 +420,19 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                   </dd>
                 </dl>
 
+                {kind === "engine" && (
+                  <section aria-label="Engine collision" className="space-y-1 rounded-sm border px-3 py-2 text-xs">
+                    <p className="font-medium">{engineName} · Collision</p>
+                    <p role="status" data-testid="export-collision-plan">
+                      {packOptions.collision === false || collisionPlanned === false
+                        ? NO_ENGINE_COLLISION
+                        : collisionPlanned
+                          ? "Collision meshes planned. After import, check spawn, ramp travel and wall blocking."
+                          : plan.isError ? "Collision plan unavailable." : "Checking whether the package includes collision meshes…"}
+                    </p>
+                  </section>
+                )}
+
                 <details className="group rounded-sm border text-xs" data-testid="export-check-files">
                   <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 px-3 font-mono sm:min-h-9">
                     <span>Check files</span>
@@ -424,6 +445,11 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                       Drawing labels follow display units ({units === "imperial" ? "feet and inches" : "metres"}). Exchange geometry keeps its declared units: MVR/STEP mm, USD cm, GLB/IFC/DXF metres; CSV column headers state their units.
                     </p>
                     <p className="text-muted-foreground">{pack.title}: {pack.description}</p>
+                    {kind === "engine" && target === "godot4" && collisionPlanned && (
+                      <p className="text-muted-foreground">
+                        In Godot, place scene.glb and collision.glb together at the same origin. Keep Nodes › Use Name Suffixes enabled. With suffixes disabled, the collision file imports as meshes without physics bodies.
+                      </p>
+                    )}
                     {plan.isLoading && <p className="text-muted-foreground">Planning files…</p>}
                     {plan.data && (
                       <>
@@ -638,6 +664,13 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                   </p>
                 )}
                 {status.data && <DeliveryStates status={status.data} scene={scene} />}
+                {packageKind === "engine" && status.data?.status === "succeeded" && status.data.files.length > 0 && (
+                  <p className="rounded-sm border px-3 py-2 text-xs" data-testid="export-collision-delivery">
+                    {status.data.files.some((file) => file.path === ENGINE_COLLISION_PATH)
+                      ? "Collision meshes included. Verify gameplay in the receiving engine."
+                      : NO_ENGINE_COLLISION}
+                  </p>
+                )}
                 <ul className="font-mono text-xs space-y-0.5">
                   {status.data?.files.map((f) => {
                     const expired = expiredPaths.has(f.path);
@@ -706,7 +739,7 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
               </div>
             )}
             {create.isError && (
-              <p className="text-sm text-destructive" role="alert">{(create.error as Error).message}</p>
+              <div className="space-y-2"><p className="text-sm text-destructive" role="alert">{(create.error as Error).message}</p><SupportSummary step="export-create" error={create.error} /></div>
             )}
           </TabsContent>
           <TabsContent value="live">
@@ -790,7 +823,7 @@ function PackOptionsFields({
     <fieldset className="flex flex-wrap gap-x-4 gap-y-2 text-sm" aria-label="Package options" data-testid="export-options">
       {keys.map((key) =>
         key === "collision" ? (
-          <label key={key} className="flex items-center gap-2">
+          <label key={key} className="flex min-h-11 items-center gap-2 sm:min-h-8">
             <input
               type="checkbox"
               checked={value.collision !== false}

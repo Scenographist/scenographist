@@ -24,6 +24,7 @@ import {
   type ExampleInput,
 } from "../../shared/corpus/example";
 import { buildManifest, DATASET_VERSION, generateVariants, MANIFEST_SCHEMA, sha256Hex } from "../../shared/corpus/corpus";
+import { applyCorpusWithdrawal } from "../../shared/corpus/withdrawal";
 
 const SEED = "corpus-conformance-1";
 const parse = (e: ExampleInput) => exampleSchema.parse(e);
@@ -255,5 +256,93 @@ describe("variant rights at manifest admission", () => {
     const result = await buildManifest([variant, revised], SEED);
     expect(result.excluded).toEqual([]);
     expect(result.entries.find((entry) => entry.id === variant.id)?.trainingEligible).toBe(false);
+  });
+});
+
+describe("source withdrawal and checkpoint impact", () => {
+  const source = parse(venueMissingClearance);
+  const borrower = parse({ ...clone(exhibitBlockedRoute), derivedFrom: [source.familyId] });
+  const downstream = parse({ ...clone(filmPinnedSources), derivedFrom: [borrower.familyId] });
+  const variant = generateVariants(borrower, 1, 7)[0];
+  const independent = parse(venueUnknownClearance);
+  const examples = [source, borrower, downstream, variant, independent];
+  const fingerprint = source.references[0].fingerprint;
+
+  async function snapshot() {
+    const seed = "withdrawal-test-1";
+    const prior = await buildManifest(examples, seed);
+    expect(prior.entries.find((entry) => entry.id === borrower.id)).toMatchObject({ split: "train", trainingEligible: true });
+    return {
+      schema: "scenographist.corpus-withdrawal-request/v1",
+      priorManifestDigest: prior.digest,
+      seed, heldOutFamilies: [], previouslyWithdrawn: [], withdrawn: [fingerprint],
+      checkpoints: [
+        { id: "independent", trainingEntries: [], parents: [] },
+        { id: "fine-tune", trainingEntries: [], parents: ["base"] },
+        { id: "base", trainingEntries: [borrower.id], parents: [] },
+      ],
+    };
+  }
+
+  it("removes transitive borrowers and variants and reports affected checkpoint lineage", async () => {
+    const request = await snapshot();
+    const { manifest, report } = await applyCorpusWithdrawal(examples, request);
+    expect(manifest.entries.map((entry) => entry.id)).toEqual([independent.id]);
+    expect(report).toMatchObject({
+      priorManifestDigest: request.priorManifestDigest,
+      nextManifestDigest: manifest.digest,
+      withdrawnFingerprints: [fingerprint],
+      checkpointsReviewed: 3,
+      affectedCheckpoints: [
+        { id: "base", withdrawnTrainingEntries: [borrower.id], affectedParents: [] },
+        { id: "fine-tune", withdrawnTrainingEntries: [], affectedParents: ["base"] },
+      ],
+    });
+    expect(new Set(report.removedEntries.map((entry) => entry.id))).toEqual(new Set([source.id, borrower.id, variant.id, downstream.id]));
+    expect(await applyCorpusWithdrawal([...examples].reverse(), { ...request, checkpoints: [...request.checkpoints].reverse() }))
+      .toEqual({ manifest, report });
+  });
+
+  it("carries the previous withdrawal into a second snapshot", async () => {
+    const request = await snapshot();
+    const first = await applyCorpusWithdrawal(examples, request);
+    const next = await applyCorpusWithdrawal(examples, {
+      ...request, priorManifestDigest: first.manifest.digest, previouslyWithdrawn: [fingerprint],
+      withdrawn: [independent.references[0].fingerprint], checkpoints: [],
+    });
+    expect(next.manifest.entries).toEqual([]);
+    expect(next.report.removedEntries.map((entry) => entry.id)).toEqual([independent.id]);
+    expect(next.report.withdrawnFingerprints).toHaveLength(2);
+  });
+
+  it("treats permission revocation as source-wide even if another example still records a grant", async () => {
+    const revoked = clone(source);
+    revoked.references[0].permission.status = "revoked";
+    const staleGrant = clone(independent);
+    staleGrant.references.push(source.references[0]);
+    const manifest = await buildManifest([revoked, staleGrant, borrower], SEED);
+    expect(manifest.entries).toEqual([]);
+    expect(manifest.excluded).toContainEqual({ id: staleGrant.id, reason: "cites a revoked source" });
+    expect(manifest.excluded).toContainEqual({ id: borrower.id, reason: `borrows from withdrawn family ${source.familyId}` });
+  });
+
+  it("keeps a held-out connection through a withdrawn source", async () => {
+    const bridge = clone(source);
+    bridge.derivedFrom = ["external-heldout-family"];
+    bridge.references.push(independent.references[0]);
+    const manifest = await buildManifest([bridge, independent], SEED, [fingerprint], bridge.derivedFrom);
+    expect(manifest.entries).toEqual([]);
+    expect(manifest.excluded).toContainEqual({ id: independent.id, reason: "shares a split group with held-out family external-heldout-family" });
+  });
+
+  it("refuses a mismatched snapshot, unusable training entries and broken parent lineage", async () => {
+    const request = await snapshot();
+    await expect(applyCorpusWithdrawal(examples, { ...request, priorManifestDigest: "0".repeat(64) })).rejects.toThrow(/manifest digest/);
+    const checkpoints = [{ id: "base", trainingEntries: ["absent"], parents: [] }];
+    await expect(applyCorpusWithdrawal(examples, { ...request, checkpoints })).rejects.toThrow(/eligible training split/);
+    await expect(applyCorpusWithdrawal(examples, { ...request, checkpoints: [{ id: "base", trainingEntries: [], parents: ["missing"] }] }))
+      .rejects.toThrow(/Invalid parent lineage/);
+    await expect(applyCorpusWithdrawal(examples, { ...request, checkpoints: [{ id: "base", trainingEntries: [], parents: ["base"] }] }))
+      .rejects.toThrow(/cycle/);
   });
 });

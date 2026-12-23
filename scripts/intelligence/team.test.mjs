@@ -20,7 +20,7 @@ const evals = () => load('evaluations.json');
 const BASE = '9f0cde63ad632c58d2c03a0cfa8896b4de8438ce';
 const HEAD = '1111111111111111111111111111111111111111';
 const task = () => ({
-  schema: TASK_SCHEMA, id: 'doorway', baseSha: BASE, domains: [],
+  schema: TASK_SCHEMA, id: 'doorway', baseSha: BASE, taskClass: 'routine', domains: [],
   paths: ['worker/auth/session.ts', 'shared/sound/portal.ts', 'shared/lens/experience/geometry.ts'],
   actions: ['read_repo', 'run_tests', 'propose_patch'],
 });

@@ -12,8 +12,8 @@ import { fileURLToPath } from 'node:url';
 import { committedMatrix } from './authority.mjs';
 import { checkSchema, validate } from './json-schema.mjs';
 import {
-  DAILY_CRON_INTERVAL_DAYS, ERROR_CODES, EXAMPLE_PATH, FINDING_CODES, MATRIX_PATH, MAX_DLQ_RETENTION_DAYS, MAX_KEY_CACHE_SECONDS, MAX_RETRIES, OWNER_ALERT_PLACEHOLDER, PLAN_CONTRACT, PLAN_PATH, PLAN_SCHEMA_ID, PLAN_SCHEMA_PATH, PRICE_SOURCE_DIR, PRODUCTION_SOURCES,
-  checkCommittedPlan, checkPlan, checkPlanInTree, expectedExamplePairs, findWranglerConfigs, isBoundedCron, isDailyCron, isRepositoryPath, isSafePlaceholder, isUtcTime,
+  DAILY_CRON_INTERVAL_DAYS, ERROR_CODES, EXAMPLE_PATH, FINDING_CODES, MATRIX_PATH, METRICS_EXAMPLE_PATH, MAX_DLQ_RETENTION_DAYS, MAX_KEY_CACHE_SECONDS, MAX_RETRIES, OWNER_ALERT_PLACEHOLDER, PLAN_CONTRACT, PLAN_PATH, PLAN_SCHEMA_ID, PLAN_SCHEMA_PATH, PRICE_SOURCE_DIR, PRODUCTION_SOURCES,
+  checkCommittedPlan, checkPlan, checkPlanInTree, expectedExamplePairs, expectedMetricsExamplePairs, findWranglerConfigs, isBoundedCron, isDailyCron, isRepositoryPath, isSafePlaceholder, isUtcTime,
   ResourcePlanError, readDotenvKeys, readEnvInterface, readProductionSources, readWranglerEntries, readWranglerPairs, run,
 } from './resource-plan.mjs';
 
@@ -26,6 +26,7 @@ const plan = json(join(root, PLAN_PATH));
 const matrix = committedMatrix();
 const production = readProductionSources(readText, PRODUCTION_SOURCES);
 const exampleSource = readText(EXAMPLE_PATH);
+const metricsExampleSource = readText(METRICS_EXAMPLE_PATH);
 const exists = (path) => existsSync(join(root, path));
 /** Fixture cases may cite the synthetic price file; cases with checkerDefaults use the checker's own price directory. */
 const FIXTURE_PRICE_DIR = 'scripts/intelligence/fixtures/int-18/';
@@ -111,7 +112,7 @@ test('the committed plan provisions nothing: every step is not-approved, the cei
   const { costs } = checkCommittedPlan(root);
   assert.deepEqual(costs, {
     currency: 'USD', ceiling: 0, estimatedTotal: 0, estimatedResources: [],
-    unknownResources: ['access', 'd1-keys', 'd1-metadata', 'dlq-processing', 'owner-alert', 'queue-processing', 'r2-objects', 'r2-quarantine', 'worker'],
+    unknownResources: ['access', 'd1-keys', 'd1-metadata', 'dlq-processing', 'owner-alert', 'queue-processing', 'r2-objects', 'r2-quarantine', 'worker', 'worker-dlq-metrics'],
   });
   // No price is invented: every line is unknown, and every assumption is labelled as one.
   for (const line of plan.budget.lines) {
@@ -146,6 +147,9 @@ test('the public key registry, the kill switch request, the dead-letter retentio
   const [dlq] = plan.deadLetterQueues;
   assert.deepEqual([dlq.consumer, dlq.replay, dlq.messageRetentionDays, dlq.retentionSetAt], ['none', 'owner-approval', MAX_DLQ_RETENTION_DAYS, 'provisioning']);
   assert.deepEqual([dlq.metricsBinding.binding, dlq.metricsBinding.use, dlq.metricsBinding.sendCalls, dlq.metricsBinding.enforcedBy], ['INTEL_DLQ_METRICS', 'metrics-only', 'forbidden', 601]);
+  // The ingestion Worker reaches the metrics through a service binding; only the metrics Worker holds a producer on the queue (owner decision, #601).
+  assert.deepEqual([dlq.metricsBinding.kind, dlq.metricsBinding.service, dlq.metricsBinding.producerBinding], ['service', plan.metricsWorker.name, 'INTEL_DLQ']);
+  assert.deepEqual([plan.metricsWorker.workersDev, plan.metricsWorker.previewUrls, plan.metricsWorker.routes, plan.metricsWorker.owningIssue], [false, false, [], 601]);
   assert.deepEqual([dlq.monitoring.cron, dlq.monitoring.statusTable, dlq.monitoring.expiryWarningDays, dlq.monitoring.alert], ['17 3 * * *', 'dlq_status', 10, 'owner-alert']);
   // Owner alert: a placeholder address for good, codes and counts only, and its own not-approved provision step.
   assert.equal(plan.ownerAlert.destinationAddress, OWNER_ALERT_PLACEHOLDER);
@@ -287,7 +291,7 @@ for (const r of productionEdits.positive) {
 }
 
 test('regression: the command line exits 2 (not 0 with no finding, not 1) on a production wrangler.toml it cannot read', () => {
-  const files = [PLAN_PATH, PLAN_SCHEMA_PATH, MATRIX_PATH, EXAMPLE_PATH, ...PRODUCTION_SOURCES];
+  const files = [PLAN_PATH, PLAN_SCHEMA_PATH, MATRIX_PATH, EXAMPLE_PATH, METRICS_EXAMPLE_PATH, ...PRODUCTION_SOURCES];
   for (const r of [...productionEdits.adversarial, ...productionEdits.positive]) {
     const tmp = mkdtempSync(join(tmpdir(), 'int18-'));
     try {
@@ -393,10 +397,12 @@ test('the example file matches the plan exactly and holds only placeholders', ()
   assert.deepEqual(pairs.find((p) => p.key === 'routes').value, []);
   assert.equal(pairs.find((p) => p.key === 'preview_urls').value, false);
   assert.ok(expectedExamplePairs(plan).includes('[queues.consumers] dead_letter_queue="sceno-intel-processing-dlq", max_batch_size=10, max_batch_timeout=5, max_retries=3, queue="sceno-intel-processing"'));
-  assert.ok(expectedExamplePairs(plan).includes('[queues.producers] binding="INTEL_DLQ_METRICS", queue="sceno-intel-processing-dlq"'));
+  assert.ok(expectedExamplePairs(plan).includes('[services] binding="INTEL_DLQ_METRICS", service="sceno-intel-dlq-metrics"'));
+  // No producer binding of the ingestion Worker names the dead-letter queue.
+  assert.deepEqual(expectedExamplePairs(plan).filter((e) => e.startsWith('[queues.producers]')), ['[queues.producers] binding="INTEL_QUEUE", queue="sceno-intel-processing"']);
   assert.ok(expectedExamplePairs(plan).includes(`[send_email] destination_address=${JSON.stringify(OWNER_ALERT_PLACEHOLDER)}, name="INTEL_OWNER_ALERT"`));
   assert.equal(pairs.find((p) => p.key === 'destination_address').value, OWNER_ALERT_PLACEHOLDER);
-  assert.deepEqual(readWranglerEntries(exampleSource, EXAMPLE_PATH).map((e) => e.table), ['', 'triggers', 'd1_databases', 'd1_databases', 'r2_buckets', 'r2_buckets', 'queues.producers', 'queues.producers', 'queues.consumers', 'send_email']);
+  assert.deepEqual(readWranglerEntries(exampleSource, EXAMPLE_PATH).map((e) => e.table), ['', 'triggers', 'd1_databases', 'd1_databases', 'r2_buckets', 'r2_buckets', 'queues.producers', 'services', 'queues.consumers', 'send_email']);
   assert.deepEqual(checkPlan(plan, { production, matrix, exampleSource, exists }).findings, []);
 });
 
@@ -408,6 +414,43 @@ for (const e of exampleEdits.cases) {
   });
 }
 
+test("the metrics Worker's example file matches the plan exactly: one producer binding, no other resource, and nothing deployable", () => {
+  assert.ok(existsSync(join(root, plan.metricsWorker.main)), plan.metricsWorker.main);
+  assert.deepEqual(expectedMetricsExamplePairs(plan), [
+    '[] account_id="REPLACE_WITH_INTELLIGENCE_ACCOUNT_ID", main="intelligence-worker/dlq-metrics/index.ts", name="sceno-intel-dlq-metrics", preview_urls=false, workers_dev=false',
+    '[queues.producers] binding="INTEL_DLQ", queue="sceno-intel-processing-dlq"',
+  ]);
+  const check = (source) => codes(checkPlan(plan, { production, matrix, exampleSource, metricsExampleSource: source, exists }));
+  assert.deepEqual(check(metricsExampleSource), []);
+  const edited = (find, to) => {
+    assert.ok(metricsExampleSource.includes(find), find);
+    return check(metricsExampleSource.replace(find, to));
+  };
+  assert.deepEqual(edited('queue = "sceno-intel-processing-dlq"', 'queue = "sceno-intel-processing"'), ['example-config-drift']);
+  assert.deepEqual(edited('binding = "INTEL_DLQ"', 'binding = "INTEL_DLQ_METRICS"'), ['example-config-drift']);
+  assert.deepEqual(edited('workers_dev = false', 'workers_dev = true'), ['example-config-drift']);
+  assert.deepEqual(edited('routes = []', 'routes = ["metrics.example.invalid/*"]'), ['example-config-drift']);
+  assert.deepEqual(edited('REPLACE_WITH_INTELLIGENCE_ACCOUNT_ID"\nworkers', '0123456789abcdef0123456789abcdef"\nworkers'), ['example-config-drift', 'placeholder-real-looking']);
+  for (const extra of [
+    '[[d1_databases]]\nbinding = "INTEL_DB"\ndatabase_name = "sceno-intel-metadata"\n',
+    '[[queues.consumers]]\nqueue = "sceno-intel-processing-dlq"\n',
+    '[[services]]\nbinding = "INTEL_BACK"\nservice = "sceno-intel-ingest"\n',
+    '[triggers]\ncrons = ["17 3 * * *"]\n',
+    '[vars]\nINTEL_NOTE = "x"\n',
+  ]) assert.deepEqual(check(`${metricsExampleSource}\n${extra}`), ['example-config-drift'], extra);
+  // The tree check reads this file too: without it the check stops.
+  const dir = mkdtempSync(join(tmpdir(), 'int18-'));
+  try {
+    for (const path of [MATRIX_PATH, EXAMPLE_PATH, ...PRODUCTION_SOURCES]) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), readText(path));
+    }
+    assert.throws(() => checkPlanInTree(plan, dir), (error) => error.code === 'EXAMPLE_UNREADABLE' && error.message.includes(METRICS_EXAMPLE_PATH));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 /** The exact lines that may name the #599 Worker directory: its local tests and its type check, nothing that builds or deploys. */
 const MAY_NAME_INTELLIGENCE_WORKER = new Set([
   '.github/workflows/ci.yml: - run: npm run test:intelligence-worker',
@@ -417,7 +460,8 @@ const MAY_NAME_INTELLIGENCE_WORKER = new Set([
 
 test('nothing deploys or reads the example: wrangler does not find it by name and no workflow, package script or deployment script names it', () => {
   assert.equal(plan.exampleConfig, EXAMPLE_PATH);
-  assert.doesNotMatch(EXAMPLE_PATH, /(^|\/)wrangler\.(toml|json|jsonc)$/);
+  assert.equal(plan.metricsWorker.exampleConfig, METRICS_EXAMPLE_PATH);
+  for (const path of [EXAMPLE_PATH, METRICS_EXAMPLE_PATH]) assert.doesNotMatch(path, /(^|\/)wrangler\.(toml|json|jsonc)$/);
   const files = [
     ...readdirSync(join(root, '.github/workflows')).map((f) => `.github/workflows/${f}`),
     ...readdirSync(join(root, 'scripts/deployment')).map((f) => `scripts/deployment/${f}`),
@@ -442,9 +486,9 @@ test('the production sources and the example file are fixed in the checker, and 
   assert.deepEqual([...PRODUCTION_SOURCES], ['wrangler.toml', 'cloudflare-pages/wrangler.toml', 'worker/env.ts', '.dev.vars.example']);
   assert.deepEqual(plan.productionSources, [...PRODUCTION_SOURCES]);
   assert.equal(plan.exampleConfig, EXAMPLE_PATH);
-  // The search also finds the example file (its name starts with wrangler); it is the one fixed non-production config.
-  assert.deepEqual(findWranglerConfigs(root), ['cloudflare-pages/wrangler.toml', EXAMPLE_PATH, 'wrangler.toml']);
-  for (const path of findWranglerConfigs(root)) assert.ok(PRODUCTION_SOURCES.includes(path) || path === EXAMPLE_PATH, path);
+  // The search also finds the example file (its name starts with wrangler); it and the metrics Worker's are the two fixed non-production configs.
+  assert.deepEqual(findWranglerConfigs(root), ['cloudflare-pages/wrangler.toml', METRICS_EXAMPLE_PATH, EXAMPLE_PATH, 'wrangler.toml']);
+  for (const path of findWranglerConfigs(root)) assert.ok(PRODUCTION_SOURCES.includes(path) || path === EXAMPLE_PATH || path === METRICS_EXAMPLE_PATH, path);
 });
 
 test('the config search finds every wrangler.toml, .json and .jsonc and skips node_modules, dist, dot directories and the fixtures', () => {

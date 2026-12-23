@@ -10,6 +10,7 @@
 // Product functions are passed in, so tests can substitute wrong versions.
 //
 // Usage: node --import tsx scripts/intelligence/domain/oracles/render-sim/oracle.ts [--out file]
+//        node --import tsx scripts/intelligence/domain/oracles/render-sim/oracle.ts --verify file --sha <trusted commit>
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -23,14 +24,15 @@ import {
   refFloorPoint, refFloorRadiance, refPlanTimeOfImpact, refProject, refRectPixels, refStratifiedFraction,
 } from './reference.mjs';
 import { REQUIRED_NOT_RUN, TOLERANCES, TOLERANCE_TABLE_VERSION } from './tolerances.mjs';
-import { verdictOf } from './validate.mjs';
+import { validateOracleReceipt, verdictOf } from './validate.mjs';
+import { compareReplay } from '../../replay.mjs';
 
 export const SCHEMA = 'scenographist.render-sim-oracle/1';
 export const ROOT = resolve(import.meta.dirname, '../../../../..');
 const DIR = 'scripts/intelligence/domain/oracles/render-sim';
 
 export const SUBJECT_FILES = ['native/render/raster.ts', 'native/render/math.ts', 'shared/lens/games/collision.ts', 'shared/lens/geometry.ts', 'shared/scene.ts'];
-export const CHECKER_FILES = [`${DIR}/oracle.ts`, `${DIR}/reference.mjs`, `${DIR}/tolerances.mjs`, `${DIR}/validate.mjs`];
+export const CHECKER_FILES = [`${DIR}/oracle.ts`, `${DIR}/reference.mjs`, `${DIR}/tolerances.mjs`, `${DIR}/validate.mjs`, 'scripts/intelligence/domain/replay.mjs'];
 
 export interface Product {
   rasterize: typeof raster.rasterize;
@@ -142,6 +144,14 @@ function caseList(p: Product) {
       () => (p.rasterize(scene(wall(X2, 9, -9, 9, 2, 0, 0), [WHITE]), FRONT, { width: S, height: S, samples: 16, seed }).linear[(32 * S + 10) * 3] - bg) / (1 - bg));
   }
 
+  // One seed cannot show a biased or ignored jitter: average the in-stratum edge over many seeds on a small image.
+  add('coverage.stratified-mean', 'coverage.stratified-mean', { edgePx: 2.4, samples: 16, seeds: 256 }, 0.6, () => {
+    const N = 8, sc = scene(wall((2.4 - N / 2) / (N / 4), 9, -9, 9, 2, 0, 0), [WHITE]);
+    let sum = 0;
+    for (let seed = 1; seed <= 256; seed++) sum += (p.rasterize(sc, FRONT, { width: N, height: N, samples: 16, seed }).linear[(4 * N + 2) * 3] - bg) / (1 - bg);
+    return sum / 256;
+  });
+
   // Furnace: a view filled by unlit white is exactly 1 everywhere; ambient-only grey is albedo x ambient.
   add('furnace.unlit-white', 'furnace.unlit-max-error', { samples: 16 }, 0, () => {
     const r = p.rasterize(scene(wall(-9, 9, -9, 9, 2, 0, 0), [WHITE]), FRONT, { width: S, height: S, samples: 16, seed: 3 });
@@ -181,8 +191,10 @@ function caseList(p: Product) {
 
   // Simulation library: convergence order and exact energy behaviour on a closed-form oscillator.
   const osc = oscillator(2), s0 = { x: 1, v: 0 };
-  for (const [name, n] of [['explicit-euler', 256], ['semi-implicit-euler', 256], ['rk4', 32]] as const)
-    add(`sim.order.${name}`, 'sim.order', { omega: 2, T: 2, n }, EXPECTED_ORDER[name], () => observedOrder(INTEGRATORS[name], osc, s0, 2, n).order);
+  // Three end times and two step counts, so an order cannot come from one lucky point.
+  for (const [name, ns] of [['explicit-euler', [512, 1024]], ['semi-implicit-euler', [512, 1024]], ['rk4', [64, 128]]] as const)
+    for (const T of [1, 2, 3.7]) for (const n of ns)
+      add(`sim.order.${name}.T${T}.n${n}`, 'sim.order', { omega: 2, T, n }, EXPECTED_ORDER[name], () => observedOrder(INTEGRATORS[name], osc, s0, T, n).order);
   {
     const w = 2, dt = 0.05, n = 200;
     add('sim.energy.explicit-euler-growth', 'sim.energy-ratio', { omega: w, dt, n }, (1 + w * w * dt * dt) ** n, () => {
@@ -210,6 +222,20 @@ function caseList(p: Product) {
       const r = p.stepCapsule(start, d, [wallC], M);
       return r === start ? 'refused' : 'accepted';
     });
+  }
+  {
+    // Grazing: walking along the wall's side in exact contact is not a hit; overlapping by 1 mm is.
+    const side = box('side', 'box', 2, 1.5, -2, 2, 3, 2), r = 0.5, m = { ...M, capsuleRadius: r }; // interior x 1..3, z -3..-1
+    const open = { minX: 1 - r, maxX: 3 + r, minZ: -3 - r, maxZ: -1 + r };
+    for (const [name, x] of [['graze', 0.5], ['overlap-1mm', 0.501]] as const) {
+      const start = { x, y: 0, z: 0 }, d = { x: 0, z: -2 };
+      add(`collision.side.${name}`, 'collision.outcome', { x, dz: -2 }, refPlanTimeOfImpact(start, d, open) === null ? 'accepted' : 'refused',
+        () => (p.stepCapsule(start, d, [side], m) === start ? 'refused' : 'accepted'));
+    }
+    // Stopping exactly on the front face (z -0.5 is contact) is accepted.
+    const start = { x: 2, y: 0, z: 0 }, d = { x: 0, z: -0.5 };
+    add('collision.stop-on-face', 'collision.outcome', { dz: -0.5 }, refPlanTimeOfImpact(start, d, open) === null ? 'accepted' : 'refused',
+      () => (p.stepCapsule(start, d, [side], m) === start ? 'refused' : 'accepted'));
   }
   {
     // From touching the wall's near face, the smallest accepted step lands beyond it: thickness + 2 x radius.
@@ -289,6 +315,7 @@ export function buildOracleReceipt(opts: { product?: Product; revision?: string;
       { area: 'physics-integrator', reason: 'The product has no general integrator; the integrator oracles check the library itself and wait for a product binding.' },
       { area: 'continuous-collision', reason: 'stepCapsule is discrete by design; the tunnelling threshold is measured and reported as a finding, not fixed here.' },
       { area: 'physical-device', reason: 'No GPU or other hardware is used. CPU reference only.' },
+      { area: 'envelope-binding', reason: 'This payload is not yet written as a sceno.intelligence.domain-receipt/v1 record (#583).' },
     ],
   };
 }
@@ -297,14 +324,36 @@ export { REQUIRED_NOT_RUN };
 
 const git = (args: string[]) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
 
+/** The checkout this runs in: its commit, and any judged or checking file that differs from it. */
+export function checkoutState() {
+  const dirty = git(['status', '--porcelain', '--', ...SUBJECT_FILES, ...CHECKER_FILES]).split('\n').filter(Boolean).map((l) => l.replace(/^\s*\S+\s+/, ''));
+  return { revision: git(['rev-parse', 'HEAD']), dirtyFiles: dirty };
+}
+
+/** Full check: well formed, passing, and identical to a rebuild from this checkout at the commit the caller trusts. */
+export function verifyReceipt(doc: unknown, trustedRevision: string, state = checkoutState(), fresh = buildOracleReceipt(state)) {
+  const problems: { code: string; where: string }[] = validateOracleReceipt(doc);
+  if (state.revision !== trustedRevision) problems.push({ code: 'checkout-not-trusted-revision', where: state.revision });
+  problems.push(...compareReplay(doc, fresh, trustedRevision));
+  if ((doc as { verdict?: unknown })?.verdict !== 'pass') problems.push({ code: 'not-passing', where: 'verdict' });
+  return problems;
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const outAt = process.argv.indexOf('--out');
-  const dirty = git(['status', '--porcelain', '--', ...SUBJECT_FILES, ...CHECKER_FILES]).split('\n').filter(Boolean).map((l) => l.slice(3));
-  const receipt = buildOracleReceipt({ revision: git(['rev-parse', 'HEAD']), dirtyFiles: dirty });
-  const text = `${JSON.stringify(receipt, null, 2)}\n`;
-  if (outAt > 0) {
-    writeFileSync(process.argv[outAt + 1], text);
-    console.log(`${relative(process.cwd(), process.argv[outAt + 1])}: ${receipt.verdict} ${receipt.summary.passed}/${receipt.summary.total}`);
-  } else process.stdout.write(text);
-  process.exitCode = receipt.verdict === 'pass' ? 0 : 1;
+  const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
+  const outFile = arg('--out'), verifyFile = arg('--verify');
+  if (verifyFile) {
+    const problems = verifyReceipt(JSON.parse(readFileSync(verifyFile, 'utf8')), arg('--sha') ?? '');
+    for (const q of problems.slice(0, 20)) console.log(`${q.code} ${q.where}`);
+    console.log(`${verifyFile}: ${problems.length ? `refused (${problems.length} problems)` : 'verified by replay'}`);
+    process.exitCode = problems.length ? 1 : 0;
+  } else {
+    const receipt = buildOracleReceipt(checkoutState());
+    const text = `${JSON.stringify(receipt, null, 2)}\n`;
+    if (outFile) {
+      writeFileSync(outFile, text);
+      console.log(`${relative(process.cwd(), outFile)}: ${receipt.verdict} ${receipt.summary.passed}/${receipt.summary.total}`);
+    } else process.stdout.write(text);
+    process.exitCode = receipt.verdict === 'pass' ? 0 : 1;
+  }
 }

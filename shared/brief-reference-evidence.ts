@@ -45,6 +45,9 @@ export const briefReferenceEdit = z.object({
     z.object({ kind: z.literal("replace-file"), oldFileId: referenceDigest, newFileId: referenceDigest }).strict(),
     z.object({ kind: z.literal("review"), id, decision: z.enum(["confirm", "dismiss"]),
       rationale: z.string().trim().min(1).max(300) }).strict(),
+    // One decision on a conflict: confirm `keep` and dismiss `drop` together.
+    z.object({ kind: z.literal("resolve"), keep: id, drop: id,
+      rationale: z.string().trim().min(1).max(300) }).strict(),
   ]),
 }).strict();
 
@@ -59,12 +62,17 @@ export function referenceConflicts(assertions: BriefReferenceAssertion[]) {
   }));
 }
 
+/** The assertion's bounded history with its present source and decision added. */
+export function withHistory(assertion: BriefReferenceAssertion) {
+  const { draftRevision, rationale, status, digest, locator, intent } = assertion;
+  return [...(assertion.previous ?? []).slice(-3),
+    { digest, draftRevision, status, ...(rationale ? { rationale } : {}), locator, intent }];
+}
+
 export function supersedeReference(assertion: BriefReferenceAssertion, locator: BriefReferenceLocator, digest: string, revision: number): BriefReferenceAssertion {
-  const { draftRevision, rationale, status, digest: oldDigest } = assertion;
   return { ...assertion, locator, digest, draftRevision: revision, status: "needs-review",
     confidence: "unverified", rationale: undefined,
     intent: assertion.intent.role === "dimension" ? { ...assertion.intent, metresPerUnit: null } : assertion.intent,
-    previous: [...(assertion.previous ?? []).slice(-3),
-      { digest: oldDigest, draftRevision, status, ...(rationale ? { rationale } : {}), locator: assertion.locator, intent: assertion.intent }],
+    previous: withHistory(assertion),
   };
 }

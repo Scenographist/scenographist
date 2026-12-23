@@ -145,8 +145,8 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
     <section aria-labelledby={`${ids}-heading`} data-testid="guided-object-list"
       // Desktop: a compact panel over the scene's left edge, so the scene keeps
       // most of the screen (#5); phone: a short strip under the canvas.
-      className={cn("flex min-h-0 flex-col gap-1.5 p-2 text-xs", hidden && "hidden",
-        mobile ? "max-h-[20vh] shrink-0 overflow-y-auto border-t bg-background" : "absolute left-2 top-12 z-20 max-h-[calc(100%-7.5rem)] w-60 rounded-md border bg-background/90")}>
+      className={cn("flex min-h-0 flex-col text-xs", hidden && "hidden",
+        mobile ? "max-h-[calc(20vh-0.75rem)] shrink-0 gap-1 overflow-y-auto border-t bg-background px-2 py-1" : "gap-1.5 p-2 absolute left-2 top-12 z-20 max-h-[calc(100%-7.5rem)] w-60 rounded-md border bg-background/90")}>
       <div className="flex items-center gap-2">
         <h2 id={`${ids}-heading`} className="font-serif text-lg leading-none">Objects</h2>
         <span className="text-muted-foreground">{objects.length}{mobile ? "" : " · scene order"}</span>

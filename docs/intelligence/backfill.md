@@ -54,7 +54,8 @@ The fields:
    - Going back, a page that starts below the anchor follows on from the page above only if the list held the same number of runs when each was read. Arrivals there create an overlap, so only deletions can open a gap, and deletions lower the count.
    - Page 1 is always taken whole, so a new attempt of a recent run (a re-run) is seen. Attempts already collected are skipped without a request.
 5. **Back into older history**, while the walk is not complete: from the page that holds the oldest anchor, every run older than it, page by page. The walk is `complete` at the end of the list.
-6. **Collect attempts.** A completed run's attempts 1 to `run_attempt` are collected, oldest first. A run not yet completed goes to the pending list. For each attempt the checkpoint does not have as `collected` (each tried at most once per invocation):
+6. **Recheck older runs for new attempts**, once the walk was already complete when the invocation started. What is left of `--pages` re-reads the list from page 2 down and takes any attempt the checkpoint does not have. See [Re-runs of older runs](#re-runs-of-older-runs).
+7. **Collect attempts.** A completed run's attempts 1 to `run_attempt` are collected, oldest first. A run not yet completed goes to the pending list. For each attempt the checkpoint does not have as `collected` (each tried at most once per invocation):
    - `collectRun` (#595) fetches and checks the attempt.
    - `writeCollection` writes the whole attempt or nothing.
    - Only then is the checkpoint updated and written atomically: temporary file, fsync, rename, directory fsync.
@@ -70,11 +71,17 @@ The attempt directory is written before the checkpoint entry. A crash between
 the two leaves a complete attempt on disk with no entry. The next invocation
 sees the directory before fetching anything and reads that attempt's
 `_run.json`. Recovery needs all of these:
-- its schema, repository, run and attempt match, and it lists its artifacts;
+- its schema, repository, run and attempt match, and it lists its artifacts,
+  each with a known outcome;
 - each artifact it lists, other than a refused one, has a `record.json` with
-  the same schema, repository, run, attempt, ID, name and outcome;
-- every file that record marks as stored is there, under a plain relative
-  path, with its `storedSha256`.
+  the same schema, repository, run, attempt, ID, name and outcome. The ID must
+  be the one `eventId` gives. A record from before #596 has no ID in either
+  file, and is still accepted;
+- every member path in that record passes `safePath` (#587), and every file it
+  marks as stored is there with its `storedSha256`;
+- nothing on the way is a symbolic link, from the run directory down to each
+  file, and no file is over the #587 limits (64 MiB for a record, 256 MiB for a
+  stored member). A larger file is not read.
 
 Then the attempt is marked `collected`, with the artifact count from that
 record, and reported as `recovered`. Otherwise, for example after an
@@ -129,6 +136,31 @@ An expected artifact that only another attempt uploaded is `missing`
 unparseable, nothing is left out, and the manifest's `runAttempt` (#586) is
 what binds an artifact to its attempt.
 
+### Re-runs of older runs
+
+A run can be re-run after newer runs have pushed it off page 1. Its new
+attempt changes nothing about its place in the list, so the walk alone would
+never see it. The recheck finds it by reading the older pages again:
+
+- It uses only the pages the walk left over from `--pages`. With `--pages 1`
+  it runs only when page 1 had no new run.
+- The place reached is kept in `recheck.json` in the store:
+  `{"schema":"sceno.intelligence.backfill-recheck/v1","repository":"owner/name","workflow":null,"nextRank":1400}`.
+  `nextRank` is the rank of the next run to read, or `null` for a new pass
+  from page 2. An invocation makes at most one pass.
+- The file marks nothing as collected. If it is missing, damaged or from
+  another repository or workflow, the pass starts again. The checkpoint
+  format is unchanged, and an older version of the script ignores this file.
+- A re-run still in progress goes to the pending list, and is collected by ID
+  once it completes.
+- Attempts already collected cost no request, and are counted in `skipped`.
+
+A new attempt is therefore found within one full pass: at the default of 10
+pages, about one invocation per 1,000 runs of history. Artifacts expire, so
+run the backfill often enough for a pass to finish within their retention.
+Until then the attempt is not reported as missing; the summary does not say
+how far a pass has got.
+
 ## Checkpoint
 
 ```json
@@ -169,6 +201,7 @@ failures. There is no token and no network.
 | Crash between write and checkpoint recovered with no download, count from `_run.json`; a concurrent writer recovered | recovery and race tests |
 | Foreign store, wrong schema, run or attempt, or no artifact list is `store-mismatch`; an empty claim is removed and collected, a non-empty directory kept | mismatch and claim tests |
 | A partly restored attempt (a `record.json` or stored file missing or changed, a record for another outcome or attempt, an artifact name that is a path) is `store-mismatch` and left intact; repaired, it is recovered | partial-restore test |
+| A symbolic link anywhere in the attempt, even to matching content, an unknown outcome, a wrong event ID, a member list that is not a list, an unsafe member path or an oversized file is `store-mismatch`; a record from before event IDs is recovered | recovery tests |
 | `503`/`429`/`502` retried with backoff; `404` and malformed lists not retried | retry tests |
 | Retries exhausted are recorded, retried by key on later invocations, and given up after 5 | retry tests |
 | `403` rate limits, `retry-after` and `x-ratelimit-reset` honoured; long waits stop the invocation with the walk unmoved; storage still rate-limiting after the last retry stops too, without a failed entry | rate-limit tests |
@@ -180,6 +213,7 @@ failures. There is no token and no network.
 | Runs arriving between two forward page reads (also with the oldest deleted, so the count does not change), or deleted between two backward ones: none skipped; page 1 read again rather than reused once the list has changed | Session 04 repro tests |
 | A run waiting forever is pending, the walk completes, and it is taken once it finishes; a vanished or misreported one becomes a failed entry; a transient error keeps it; a long rate limit stops; the list is bounded | pending tests |
 | Ranks put each read on the anchor's page (history and forward); a one-page list takes one request | rank test |
+| A re-run of a run behind page 1 is collected, across invocations with a small page budget; one in progress becomes pending; a damaged or foreign `recheck.json` starts the pass again; a rate limit keeps the place | recheck tests |
 | A `total_count` 100 too high: every run still taken, the walk completes | count test |
 | A listing that never reaches the anchor stops after 5 extra reads | bound test |
 | Two artifacts with one name refused; artifacts kept from attempt 1 by "re-run failed jobs" not claimed by attempt 2 | attribution tests |

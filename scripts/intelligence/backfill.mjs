@@ -21,19 +21,24 @@
 //     tries it again; a rate limit longer than a minute stops the invocation;
 //   - expired or permanently gone artifacts are stored as missing receipts
 //     and are never a pass;
-//   - a re-run attempt is its own directory, beside the earlier ones.
+//   - a re-run attempt is its own directory, beside the earlier ones;
+//   - once the walk is complete, pages left over from the budget re-read older
+//     history for runs re-run since they were passed. The place reached is
+//     kept in its own file, so a full pass can take several invocations.
 //
 // Every collected artifact has an idempotent ID (eventId in collector.mjs).
 
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, mkdirSync, openSync, writeSync, fsyncSync, closeSync, renameSync, rmSync, rmdirSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, mkdirSync, openSync, writeSync, fsyncSync, closeSync, renameSync, rmSync, rmdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BoundedInputError, decodeUtf8, parseJson } from './bounded-input.mjs';
-import { ARTIFACT_NAME, CollectorError, SCHEMA as COLLECTION_SCHEMA, collectRun, writeCollection, isTransient, makeTransport } from './collector.mjs';
+import { BoundedInputError, LIMITS as INPUT_LIMITS, decodeUtf8, parseJson, safePath } from './bounded-input.mjs';
+import { ARTIFACT_NAME, CollectorError, SCHEMA as COLLECTION_SCHEMA, OUTCOMES, collectRun, eventId, writeCollection, isTransient, makeTransport } from './collector.mjs';
 
 export const SCHEMA = 'sceno.intelligence.backfill-checkpoint/v1';
 export const CHECKPOINT_FILE = 'checkpoint.json';
+export const RECHECK_SCHEMA = 'sceno.intelligence.backfill-recheck/v1';
+export const RECHECK_FILE = 'recheck.json';
 
 export const LIMITS = Object.freeze({
   pages: 10, // run-list pages of 100 taken per invocation
@@ -170,13 +175,17 @@ function canonicalCheckpoint(c) {
 export function writeCheckpoint(outDir, c) {
   const problems = validateCheckpoint(c, c?.repository);
   if (problems.length) fail(problems.includes('too many entries') ? 'checkpoint-full' : 'checkpoint-invalid', problems[0]);
+  writeDurably(outDir, CHECKPOINT_FILE, canonicalCheckpoint(c));
+}
+
+function writeDurably(outDir, file, text) {
   mkdirSync(outDir, { recursive: true, mode: 0o700 });
-  const path = join(outDir, CHECKPOINT_FILE);
-  const tmp = join(outDir, `.${CHECKPOINT_FILE}.${randomBytes(6).toString('hex')}.tmp`);
+  const path = join(outDir, file);
+  const tmp = join(outDir, `.${file}.${randomBytes(6).toString('hex')}.tmp`);
   try {
     const fd = openSync(tmp, 'wx', 0o600);
     try {
-      writeSync(fd, canonicalCheckpoint(c));
+      writeSync(fd, text);
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -196,6 +205,26 @@ export function writeCheckpoint(outDir, c) {
     if (dfd !== undefined) closeSync(dfd);
   }
 }
+
+// ---------------------------------------------------------------- recheck position
+
+/**
+ * The rank (1 = oldest) of the next run to recheck, or null to start again
+ * from the newest. It only says where to resume reading: it marks nothing as
+ * collected, so a missing, damaged or foreign file safely means "start again".
+ */
+export function readRecheck(outDir, repository, workflow = null) {
+  try {
+    const c = parseJson(decodeUtf8(readFileSync(join(outDir, RECHECK_FILE))));
+    const ok = fieldsOf(c) === 'nextRank,repository,schema,workflow' && c.schema === RECHECK_SCHEMA && c.repository === repository && c.workflow === workflow;
+    return ok && Number.isSafeInteger(c.nextRank) && c.nextRank >= 1 ? c.nextRank : null;
+  } catch {
+    return null;
+  }
+}
+
+const writeRecheck = (outDir, repository, workflow, nextRank) =>
+  writeDurably(outDir, RECHECK_FILE, JSON.stringify({ schema: RECHECK_SCHEMA, repository, workflow, nextRank }) + '\n');
 
 // ---------------------------------------------------------------- runs
 
@@ -248,9 +277,21 @@ async function withRetries(fn, retries, sleep) {
 
 // ---------------------------------------------------------------- backfill
 
-const readStored = (path) => parseJson(decodeUtf8(readFileSync(path)));
-const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
-const isRelPath = (p) => typeof p === 'string' && p.split('/').every((part) => part !== '' && part !== '.' && part !== '..');
+/**
+ * The bytes of one regular file inside a stored attempt, at most maxBytes, or
+ * null. Every directory on the way and the file itself are checked with lstat,
+ * so a symbolic link is never followed out of the store.
+ */
+function readStored(dir, segments, maxBytes) {
+  let path = dir;
+  for (const segment of segments.slice(0, -1)) {
+    path = join(path, segment);
+    if (!lstatSync(path).isDirectory()) return null;
+  }
+  path = join(path, segments.at(-1));
+  const stat = lstatSync(path);
+  return stat.isFile() && stat.size <= maxBytes ? readFileSync(path) : null;
+}
 
 /**
  * The stored attempt's run record, when it is this repository, run and
@@ -262,20 +303,25 @@ const isRelPath = (p) => typeof p === 'string' && p.split('/').every((part) => p
 function storedRunRecord(outDir, repository, runId, attempt) {
   try {
     const dir = join(outDir, runId, String(attempt));
-    const r = readStored(join(dir, '_run.json'));
-    const ok = r?.schema === COLLECTION_SCHEMA && r.repository === repository && r.run?.id === runId && r.run?.attempt === attempt && Array.isArray(r.artifacts);
-    if (!ok) return null;
+    if (!lstatSync(join(outDir, runId)).isDirectory() || !lstatSync(dir).isDirectory()) return null;
+    // A null from readStored throws, here and in the hash below, which is null too.
+    const load = (...segments) => parseJson(decodeUtf8(readStored(dir, segments, INPUT_LIMITS.streamBytes)));
+    const isThis = (r) => r?.schema === COLLECTION_SCHEMA && r.repository === repository && r.run?.id === runId && r.run?.attempt === attempt;
+    const r = load('_run.json');
+    if (!isThis(r) || !Array.isArray(r.artifacts)) return null;
     for (const a of r.artifacts) {
-      if (a?.outcome === 'refused') continue;
-      if (!ARTIFACT_NAME.test(a?.name ?? '')) return null;
-      const rec = readStored(join(dir, a.name, 'record.json'));
-      const same = rec?.schema === COLLECTION_SCHEMA && rec.repository === repository && rec.run?.id === runId && rec.run?.attempt === attempt;
-      if (!same || rec.id !== a.id || rec.artifact?.name !== a.name || rec.outcome !== a.outcome) return null;
-      // (A members value that is not a list throws below, which is null too.)
+      if (!OUTCOMES.includes(a?.outcome)) return null;
+      if (a.outcome === 'refused') continue;
+      if (!ARTIFACT_NAME.test(a.name ?? '')) return null;
+      // Records written before #596 have no ID, in either file.
+      if (a.id !== undefined && a.id !== eventId(repository, runId, attempt, a.name)) return null;
+      const rec = load(a.name, 'record.json');
+      if (!isThis(rec) || rec.id !== a.id || rec.artifact?.name !== a.name || rec.outcome !== a.outcome || !Array.isArray(rec.members)) return null;
       for (const m of rec.members) {
-        if (typeof m?.stored !== 'boolean') return null;
+        if (!safePath(m?.path) || typeof m.stored !== 'boolean') return null;
         if (!m.stored) continue;
-        if (!isRelPath(m.path) || sha256(readFileSync(join(dir, a.name, 'files', m.path))) !== m.storedSha256) return null;
+        const bytes = readStored(dir, [a.name, 'files', ...m.path.split('/')], INPUT_LIMITS.zipEntryBytes);
+        if (createHash('sha256').update(bytes).digest('hex') !== m.storedSha256) return null;
       }
     }
     return r;
@@ -291,7 +337,8 @@ function storedRunRecord(outDir, repository, runId, attempt) {
  *   outDir      the store; checkpoint.json lives at its root
  *   workflow    optional workflow file name (ci.yml) to limit the walk; fixed per store
  *   pages       run-list pages taken this invocation (default 10), plus at
- *               most 5 read only to find where the walk stopped
+ *               most 5 read only to find where the walk stopped. Once the
+ *               walk is complete, what is left rechecks older runs
  *   expectFor   optional (runId, attempt) => expect map for collectRun
  *   retries     extra tries for transient failures (default 3)
  *   sleep       ms => Promise, for backoff (tests pass a recorder)
@@ -309,6 +356,7 @@ export async function backfill(opts) {
 
   const checkpoint = readCheckpoint(outDir, repository, workflow ?? null);
   const walk = checkpoint.walk;
+  const wasComplete = walk.done;
   const pending = new Set(checkpoint.pending);
   const summary = { collected: [], recovered: [], skipped: 0, failed: [], gaveUp: 0, tooManyAttempts: [], pending: 0, complete: walk.done, stopped: null };
   const save = () => {
@@ -528,6 +576,25 @@ export async function backfill(opts) {
       save();
       before = { page, lastId: body.runs.at(-1).id, total: body.total };
       page++;
+    }
+
+    // 5. Recheck: new attempts of runs behind page 1. Skipped in the
+    // invocation that completes the walk, which has just read those pages.
+    // Arrivals only push runs further down, so the rank never lands past a
+    // run not yet rechecked. A run that deletions move past a read is seen by
+    // the next pass, which starts from page 2 again.
+    if (wasComplete && total > 100) {
+      const rank = readRecheck(outDir, repository, workflow ?? null);
+      for (let at = rank === null ? 2 : Math.max(2, pageOf(total, rank)); canRead(); at++) {
+        const body = await readPage(at);
+        counted(true);
+        if (!(await take(body.runs))) return finish();
+        save(); // a re-run still in progress is now pending
+        const next = body.total - at * 100;
+        const last = body.runs.length < 100 || next < 1;
+        writeRecheck(outDir, repository, workflow ?? null, last ? null : next);
+        if (last) break;
+      }
     }
   } catch (e) {
     if (e instanceof RateLimitStop) {
