@@ -76,9 +76,16 @@ Removing any one rule from the plan made the rehearsal fail (11 of 11 tried).
 
 ## Known gaps
 
-- **Nothing records withdrawals or highest revisions outside the backup today.**
-  Without them the plan holds. A real restore must first read them from the damaged
-  database, or they need a durable record of their own. That is a product decision.
+- **No withdrawal history is kept outside the database today**, so the plan holds.
+  A real restore would first have to read it from the damaged database. Keeping a
+  record elsewhere is a product decision.
+- **The highest revision is only partly recorded elsewhere.** Each scene's
+  coordinator keeps a copy of its latest scene, which a database restore does not
+  touch. That copy is best effort: a failed write is only logged, and deleting the
+  scene clears it. It is a lead, not proof.
+- **D1 Time Travel restores the whole database in place**, not one project, and does
+  not touch R2. A deleted file returns only if R2 is also restored from a copy. The
+  rehearsal restores both.
 - **Subscriptions and Stripe events** go back with D1 and must be reconciled with Stripe.
 - **Runs started after the backup** have no restored row, so their cost is missing
   from usage figures. Take it from the provider's own records.
