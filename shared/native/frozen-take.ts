@@ -1,4 +1,6 @@
 import { SOURCE_FRAME } from '../export/take-publication';
+import { emptyScore48, versionedScoreSchema } from '../playback/score48';
+import { TICKS_PER_SECOND } from '../playback/ticks';
 import type { SceneMaterial } from '../scene';
 import { normalizeFrozenCameraLighting } from './camera-lighting';
 import { composeNativeWorld, type NativeComposition } from './composition';
@@ -20,12 +22,27 @@ function ordered<T extends { id: string }>(rows: T[]) {
   return [...rows].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
+function parseFrozenScore(raw: unknown) {
+  const parsed = versionedScoreSchema.safeParse(raw);
+  if (parsed.success) return parsed.data;
+  throw new Error('Invalid or unsupported frozen playback score');
+}
+
+interface FrozenScoreFile {
+  version: 1 | 2;
+  ticksPerSecond: number;
+  sha256: string;
+  byteLength: number;
+  mediaType: 'application/json';
+}
+
 export async function buildFrozenNativeTake(
   source: NativeTakeSource,
   raw: unknown,
   materials: SceneMaterial[],
-  options: { cameraLighting?: unknown } = {},
+  options: { cameraLighting?: unknown; score?: unknown } = {},
 ) {
+  const score = options.score == null ? undefined : parseFrozenScore(options.score);
   const { world } = composeNativeWorld(raw);
   if (!world.instances.some(instance => instance.definitionId !== null)) throw new Error('The frozen composition has no native geometry');
   const composition: NativeComposition = { ...world, definitions: ordered(world.definitions), instances: ordered(world.instances) };
@@ -50,6 +67,17 @@ export async function buildFrozenNativeTake(
   const palette = ordered(materials.filter(material => used.has(material.id)));
   const known = new Set(palette.map(material => material.id));
   if (Array.from(used).some(id => id !== null && !known.has(id))) throw new Error('The frozen composition has an unresolved material override');
+  let scoreFile: FrozenScoreFile | undefined;
+  if (score) {
+    const bytes = encode(score);
+    const sha256 = await nativeDigest(bytes);
+    files.set(sha256, bytes);
+    scoreFile = {
+      version: score.version,
+      ticksPerSecond: score.version === 2 ? score.ticksPerSecond : TICKS_PER_SECOND,
+      sha256, byteLength: bytes.byteLength, mediaType: 'application/json',
+    };
+  }
   const cameraLighting = normalizeFrozenCameraLighting(options.cameraLighting);
   const manifest = {
     contract: NATIVE_TAKE_CONTRACT,
@@ -61,12 +89,33 @@ export async function buildFrozenNativeTake(
     materials: palette,
     definitions,
     ...(cameraLighting ? { cameraLighting } : {}),
+    ...(scoreFile && { score: scoreFile }),
   };
   const bytes = encode(manifest);
-  return { manifest, bytes, digest: await nativeDigest(bytes), files };
+  return { manifest, bytes, digest: await nativeDigest(bytes), files, score };
 }
 
 export type FrozenNativeManifest = Awaited<ReturnType<typeof buildFrozenNativeTake>>['manifest'];
+
+/** Historical manifests lack a score reference. Supply a virtual empty score on read. */
+export async function readFrozenNativeScore(
+  manifest: FrozenNativeManifest,
+  read: (sha256: string) => Promise<Uint8Array | null>,
+) {
+  if (!manifest.score) return emptyScore48();
+  const file = manifest.score;
+  const bytes = await read(file.sha256);
+  if (!bytes || bytes.byteLength !== file.byteLength || await nativeDigest(bytes) !== file.sha256) {
+    throw new Error('Frozen playback score is missing or corrupt');
+  }
+  const score = parseFrozenScore(JSON.parse(new TextDecoder().decode(bytes)));
+  if (score.version !== file.version ||
+      (score.version === 2 ? score.ticksPerSecond : TICKS_PER_SECOND) !== file.ticksPerSecond ||
+      await nativeDigest(encode(score)) !== file.sha256) {
+    throw new Error('Frozen playback score does not match its manifest');
+  }
+  return score;
+}
 
 export function nativeWorldPoint(matrix: number[], [x, y, z]: Vec3): Vec3 {
   return [0, 1, 2].map(i => matrix[i] * x + matrix[4 + i] * y + matrix[8 + i] * z + matrix[12 + i]) as Vec3;
@@ -81,13 +130,16 @@ export async function compileFrozenNativeTake(
   expectedDigest: string,
   read: (sha256: string) => Promise<Uint8Array | null>,
 ) {
+  const score = manifest.score ? await readFrozenNativeScore(manifest, read) : undefined;
   const sealed = await buildFrozenNativeTake(manifest.source, manifest.composition, manifest.materials, {
     cameraLighting: manifest.cameraLighting,
+    score,
   });
   if (sealed.digest !== expectedDigest || await nativeDigest(encode(manifest)) !== expectedDigest) {
     throw new Error('Native take manifest does not match its frozen digest or evaluator');
   }
   for (const [hash, expected] of Array.from(sealed.files)) {
+    if (hash === manifest.score?.sha256) continue;
     const stored = await read(hash);
     if (!stored || stored.byteLength !== expected.byteLength || await nativeDigest(stored) !== hash) {
       throw new Error(`Frozen input is missing or corrupt: ${hash}`);
@@ -131,6 +183,7 @@ export async function compileFrozenNativeTake(
     definitions: sealed.manifest.definitions,
     ...(sealed.manifest.cameraLighting ? { cameraLighting: sealed.manifest.cameraLighting } : {}),
     instances,
+    ...(sealed.manifest.score && { score: sealed.manifest.score }),
   };
   const bytes = encode(compiled);
   return { compiled, bytes, digest: await nativeDigest(bytes) };

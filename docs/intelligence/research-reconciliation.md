@@ -27,7 +27,7 @@ Licence and rights text stays attached to the historical source as a claim. The 
 
 ## L0–L5 working tracker
 
-This tracker maps L0–L5 to the phases in the local implementation-readiness roadmap v5. Status reflects repository evidence and the private readback above. The numbering is a tracking convention; it does not approve a promotion or pilot.
+This tracker maps L0–L5 to the phases in the local implementation-readiness roadmap v5. Status reflects repository evidence and the private readback above. The numbering is a tracking convention; it does not approve a promotion or pilot. The owner's qualification thresholds use the same labels with other meanings: see [qualification-levels.md](qualification-levels.md).
 
 | Level | Phase | Evidence and remaining gate |
 | --- | --- | --- |

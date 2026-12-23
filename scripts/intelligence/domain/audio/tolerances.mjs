@@ -47,4 +47,4 @@ export const TOLERANCES = Object.freeze({
 });
 
 /** Areas the receipt must always list as not run on this kind of evidence. */
-export const REQUIRED_NOT_RUN = Object.freeze(['browser-audio', 'headphone-or-speaker', 'room-acoustics', 'filter', 'envelope-binding']);
+export const REQUIRED_NOT_RUN = Object.freeze(['browser-audio', 'headphone-or-speaker', 'room-acoustics', 'filter']);

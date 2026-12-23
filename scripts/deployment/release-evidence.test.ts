@@ -5,8 +5,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { observedReleaseEvidence, simulatedReleaseEvidence, type TrustedDeployment } from "./release-evidence";
-import { canonical, historyAt, identityReceipt, type HealthReceipt } from "./receipt";
+import { observedReleaseEvidence, simulatedReleaseEvidence, validateReleaseEvidence, type TrustedDeployment } from "./release-evidence";
+import { canonical, historyAt, identityReceipt, receiptDigest, type HealthReceipt } from "./receipt";
 
 const REPO = "Scenographist/scenographist";
 const WHEN = "2026-12-20T12:00:00.000Z";
@@ -128,4 +128,37 @@ test("records rollback to the named Git revision and keeps static or unhealthy c
     checks: { ...HEALTH.checks, deepLink: false, hydration: "not-run" } } });
   assert.equal(observedReleaseEvidence(r.root, failed.input, failed.trusted).qualification, "failed");
   assert.throws(() => observedReleaseEvidence(r.root, w.input, { ...w.trusted, fromCommit: r.before }), /trusted deployment identity/);
+});
+
+test("a stored document is refused when it is relabelled, upgraded or stripped, even with a fresh digest", (t) => {
+  const r = history(t);
+  const simulated = simulatedReleaseEvidence(identityReceipt(r.after, BUILD, historyAt(r.root, r.after)));
+  const { input, trusted } = witness(r.after, {}, { health: { ...HEALTH, checks: { ...HEALTH.checks, hydration: "not-run" } } });
+  const staging = observedReleaseEvidence(r.root, input, trusted);
+  const back = witness(r.before, { operation: "rollback", fromCommit: r.after });
+  const rollback = observedReleaseEvidence(r.root, back.input, back.trusted);
+  for (const ok of [simulated, staging, rollback]) assert.deepEqual(validateReleaseEvidence(JSON.parse(JSON.stringify(ok))), []);
+
+  const reseal = (doc: object, patch: object) => { const d = { ...doc, ...patch } as Record<string, unknown>; return { ...d, digest: receiptDigest(d) }; };
+  const without = (doc: object, field: string) => { const { [field]: _gone, ...rest } = doc as Record<string, unknown>; return reseal(rest, {}); };
+  const cases: [string, unknown, string][] = [
+    ["simulation called staging", reseal(simulated, { evidence: "staging" }), "fields"],
+    ["simulation called verified", reseal(simulated, { qualification: "verified" }), "qualification"],
+    ["simulation with an environment", reseal(simulated, { target: "production" }), "fields"],
+    ["staging called production", reseal(staging, { evidence: "production" }), "target"],
+    ["inconclusive called verified", reseal(staging, { qualification: "verified" }), "qualification"],
+    ["observation without provenance", without(staging, "provenance"), "provenance"],
+    ["provenance of another commit", reseal(staging, { provenance: { ...staging.provenance, testedSha: r.before } }), "provenance"],
+    ["member outside the artifact", reseal(staging, { provenance: { ...staging.provenance, member: "a/../../b.json" } }), "provenance"],
+    ["free text as the job name", reseal(staging, { provenance: { ...staging.provenance, workflow: { ...staging.provenance.workflow, job: "a <b>job</b>" } } }), "provenance"],
+    ["deploy that names an earlier commit", reseal(staging, { fromCommit: r.before }), "operation"],
+    ["rollback to the same commit", reseal(rollback, { fromCommit: r.before }), "operation"],
+    ["health with a false check that passed", reseal(staging, { health: { ...staging.health, checks: { ...staging.health.checks, spa: false } } }), "health"],
+    ["incompatible release that passed", reseal(staging, { health: { ...staging.health, releasePair: "incompatible" } }), "health"],
+    ["unknown environment", reseal(staging, { evidence: "preview" }), "evidence"],
+    ["extra field", reseal(staging, { note: "x" }), "fields"],
+    ["old digest", { ...staging, deploymentId: "other" }, "digest"],
+    ["list", [], "not-an-object"],
+  ];
+  for (const [name, doc, code] of cases) assert.ok(validateReleaseEvidence(doc).includes(code), `${name}: ${validateReleaseEvidence(doc)}`);
 });
