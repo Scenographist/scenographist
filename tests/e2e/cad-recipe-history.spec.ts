@@ -48,6 +48,7 @@ test("Studio applies, reopens and restores a CAD recipe", async ({ page, context
   await expect(page.getByRole("region", { name: "CAD recipe history" })).toContainText(`Revision ${firstRevision + 1}`);
   await page.reload();
   await page.getByRole("button", { name: "Custom panel", exact: true }).click();
+  await page.getByText("CAD details", { exact: true }).press("Enter");
   const json = page.getByLabel("CAD recipe JSON");
   await expect(json).toHaveValue(/opening/);
   await page.getByRole("button", { name: `Restore CAD revision ${firstRevision}` }).press("Enter");

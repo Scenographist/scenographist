@@ -14,6 +14,12 @@
 - **Deliverable 2 (#31): SAM 3D Objects on our own GPU worker.** See "SAM 3D host" below.
 - Client: `FromImage` (client/src/components/studio/from-image.tsx), registered as a Blockout panel by `registerFromImagePanel()`. It reads the estimate route for the cost line and shows the 503 as a failed state saying nothing was run or charged.
 
+## Offline scale anchor (#31)
+
+`POST /api/scenes/:id/calibrated-layout/preview` accepts an owned project photo, a calibrated camera, and floor outlines. Supply `scale` with an anchor ID, two `points` in photo pixels, and the known floor distance `distanceM` in metres. Both points must be visible on the same floor plane. The fitter projects them onto that plane, then divides the known distance by the span in camera units. The preview reports the derived `fit.metresPerUnit`. Existing callers can still supply `metresPerUnit` directly.
+
+Use `scale: null` when scale is unknown. Points outside the photo, rays that miss the floor, coincident points, and scales outside the supported range produce a refusal without an Apply digest. Height remains a separate estimate. A valid preview can be applied with the same calibration, selected object IDs, preview digest and scene revision. Editing the anchor requires a fresh preview. Saved geometry retains its visual-only provenance and includes the source photo's file ID in its notes.
+
 ## SAM 3D host (#31)
 
 ### Pieces
@@ -74,6 +80,11 @@ Use the offline calculator and hardware acceptance record in
 - `gpu/sam3d/test_*.py` are CPU tests with the model faked.
 
 ### Blocked on the owner
+
+> **Historical notice (22 December 2026, #440).** These steps are superseded. Decision D1
+> in the register of #439 rules out hosted model, CAD and generation services. Do not set
+> up RunPod Serverless or its secrets. #31 moves this work to the Scenographist-operated
+> node agent (#388), and third-party weights wait for decision D6.
 - Accept the gated checkpoints on Hugging Face.
 - Choose and pay for the GPU host (RunPod Serverless is recommended; see docs/providers.md, "GPU hosts").
 - Build and deploy the image.

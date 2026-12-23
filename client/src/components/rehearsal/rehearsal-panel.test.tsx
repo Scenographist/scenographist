@@ -57,11 +57,13 @@ describe("#386 first rehearsal (fixture journey, not a user result)", () => {
     expect(play.getAttribute("aria-disabled")).toBeNull();
     fireEvent.click(play);
     frames(3);
-    expect(screen.getByTestId("rehearsal-status").textContent).toBe("Holding for Go at Fade at stop 2 (Room B)");
-    press(screen.getByRole("button", { name: "Go" }), "g");
-    expect(screen.getByTestId("rehearsal-message").textContent).toBe("Fired cue-stop-b-1");
-    frames(120);
+    expect(screen.getByTestId("rehearsal-status").textContent).toContain("Holding for Go at Fade at stop 2 (Room B)");
+    expect(screen.getByTestId("rehearsal-captions").textContent).toBe("");
+    expect(screen.queryByRole("button", { name: "Go" })).toBeNull();
     openDetails();
+    press(screen.getByRole("button", { name: "Go" }), "g");
+    expect(screen.getByTestId("rehearsal-captions").textContent).toBe("Last fired · Fade at stop 2 (Room B) · Visit · stop 2 · Room B");
+    frames(120);
     expect(screen.getByTestId("rehearsal-levels").textContent).toBe("light-b intensity 1.00");
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(automated.errors).toEqual([]);
@@ -190,10 +192,10 @@ describe("#386 review continuity", () => {
     fireEvent.change(screen.getByRole("slider", { name: "Scrub playhead" }), { target: { value: String(25 * 6) } });
     expect(screen.getByTestId("rehearsal-playhead").textContent).toBe("Playhead 00:00:06:00");
     expect(screen.getByTestId("rehearsal-status").textContent).toBe("Paused at 00:00:06:00");
-    expect(screen.queryByText(/Fired/)).toBeNull();
+    expect(screen.getByTestId("rehearsal-captions").textContent).toBe("");
     // The manual cue scrubbed past is still waiting for Go.
     fireEvent.click(button("Go"));
-    expect(screen.getByTestId("rehearsal-message").textContent).toBe("Fired cue-stop-b-1");
+    expect(screen.getByTestId("rehearsal-captions").textContent).toContain("Last fired · Fade at stop 2 (Room B)");
   });
 
   it("validates loop start and end, and ignores the Go shortcut while typing", () => {

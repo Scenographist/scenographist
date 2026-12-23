@@ -74,4 +74,14 @@ jobs:
             exit 2
           fi
       - name: Read back fixtures and mode changes
-        run: bash scripts/receiving/run_gdtf_modes.sh "$RUNNER_TEMP/gdtf-result"
+        run: |
+          result=0
+          bash scripts/receiving/run_gdtf_modes.sh "$RUNNER_TEMP/gdtf-result" || result=$?
+          if [ "$result" -eq 2 ]; then
+            echo 'BlenderDMX receiver unavailable: the pinned application could not run.' >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$result" -ne 0 ]; then
+            echo 'BlenderDMX receiver ran and failed the readback.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf 'BlenderDMX receiver passed at %s.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$result"
