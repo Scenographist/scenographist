@@ -235,7 +235,10 @@ test('a persisted backup verifies metadata, content addresses and pending quaran
   assert.throws(() => readLocalBackup(dir, bundle.manifestDigest), /digest mismatch/);
 });
 
-test('a restore is refused when a revocation was accepted while 0004 was rolled back, so the ledger misses it', async () => {
+for (const [name, deeper] of [
+  ['so the ledger misses it', []],
+  ['even if 0002 was then rolled back and its record deleted', ['0003_queue_dlq', '0002_metadata_outbox']],
+] as const) test(`a restore is refused when a revocation was accepted while 0004 was rolled back, ${name}`, async () => {
   const r = rig();
   const { sqlite } = r.env.INTEL_DB;
   await decideEvidence(r, 'approved');
@@ -245,7 +248,9 @@ test('a restore is refused when a revocation was accepted while 0004 was rolled 
   const input = { backup: bundle, trustedManifestDigest: bundle.manifestDigest, currentRevocations: sqlite, restoredAt: RESTORED_AT };
   restoreLocalBackup(input).close();
 
-  sqlite.exec(read('intelligence-worker/rollback/0004_evidence_revocations.down.sql'));
+  const undone = ['0005_signed_replays', '0004_evidence_revocations'];
+  const rollBack = (file: string) => sqlite.exec(read(`intelligence-worker/rollback/${file}.down.sql`));
+  undone.forEach(rollBack);
   // What the Worker from before 0004 writes for a revocation: the record, and no ledger row.
   const revoked = JSON.parse(read('scripts/intelligence/fixtures/int-03/admission/golden-revoked.json'));
   const batchId = 'c'.repeat(64);
@@ -253,7 +258,8 @@ test('a restore is refused when a revocation was accepted while 0004 was rolled 
     batchId, kind: 'admission', state: 'validated', recordCount: 1, problems: '[]', keyId: 'reviewer-k1', identity: 'reviewer',
     nonce: 'nonce-before-0004-fixture', receivedAt: AT, quarantineKey: quarantineKey('admission', batchId), revokedSubjects: [],
   }, [recordRow('admission', revoked, 1, recordDigest(revoked))], { requireReleased: true }), true);
-  sqlite.exec(read('intelligence-worker/migrations/0004_evidence_revocations.sql'));
+  deeper.forEach(rollBack);
+  for (const file of [...undone, ...deeper].reverse()) sqlite.exec(read(`intelligence-worker/migrations/${file}.sql`));
 
   assert.equal((sqlite.prepare('SELECT count(*) AS n FROM evidence_revocations').get() as { n: number }).n, 0);
   assert.throws(() => restoreLocalBackup(input), /revocation ledger is incomplete/);
