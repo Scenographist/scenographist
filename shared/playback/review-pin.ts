@@ -4,13 +4,22 @@
  * `POST /api/review/:token/comments` with a `stopId` (or an object plus
  * anchor), de-duplicated by an `Idempotency-Key`.
  *
- * The review protocol has no cue or tick field, and this adapter does not add
- * one. It anchors the comment to the cue's journey stop and carries the
- * playback position in one readable reference line. Structured cue/tick fields
- * are the review owner's decision (see docs/playback.md).
+ * This legacy adapter anchors the comment to a journey stop and carries playback
+ * position in a readable reference line. New Review forms submit a structured
+ * cue anchor with independent tick and rate readback.
  */
 import { formatTimecode, reopenPin, type PinReopen, type PlaybackPin } from "./authoring";
 import type { Score } from "./score";
+import type { FrameRate } from "./ticks";
+
+/** Structured readback for a cue comment written against a pinned review take. */
+export interface ReviewCueAnchor {
+  takeId: string;
+  sceneRevision: number;
+  cueId: string;
+  tick: number;
+  frameRate: FrameRate;
+}
 
 const REF = /^Playback: take ([A-Za-z0-9._:/-]+) · cue ([A-Za-z0-9._:/-]+|none) · tick (\d+)(?: \([0-9:;]+\))?$/m;
 
