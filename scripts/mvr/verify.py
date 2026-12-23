@@ -73,6 +73,48 @@ def read_zip(source, root):
         assert not info.flag_bits & 1, 'encrypted'
     return archive
 
+# Written out here rather than read from the exporter: every attribute a profile's behaviour or claims depend on.
+CHANNEL = {'DMXBreak': '1', 'Highlight': 'None'}
+LOGICAL = {'Snap': 'No', 'Master': 'None', 'MibFade': '0', 'DMXChangeTimeLimit': '0'}
+FUNCTION = {'OriginalAttribute': '', 'DMXFrom': '0/1', 'Default': '0/1', 'RealFade': '0', 'RealAcceleration': '0'}
+# Tag and name of each geometry, outermost first. A nested part is placed by its Position, so none may have one.
+GEOMETRIES = [('Geometry', 'Body'), ('Beam', 'Beam')]
+MOVING_GEOMETRIES = [('Geometry', 'Body'), ('Axis', 'Yoke'), ('Axis', 'Head'), ('Beam', 'Beam')]
+
+def check_profile(description, kind, beam_angle):
+    """The profile holds the values a generic one may hold, and no attribute beyond them."""
+    moving = kind == 'moving head'
+    fixture = description.find('./FixtureType')
+    label = PROFILES[kind][0].replace('_', ' ')
+    expected = {'Name': PROFILES[kind][0], 'ShortName': label, 'LongName': label, 'Manufacturer': 'Scenographist',
+        'Description': f'Generic {kind} profile written by Scenographist', 'Thumbnail': '', 'RefFT': '', 'CanHaveChildren': 'No'}
+    assert {k: v for k, v in fixture.attrib.items() if k != 'FixtureTypeID'} == expected, ('profile text', dict(fixture.attrib))
+    physical = fixture.find('PhysicalDescriptions')
+    assert physical is not None and len(physical) == 0, ('physical description', 'a generic profile has none')
+    for channel in description.iter('DMXChannel'):
+        assert {k: v for k, v in channel.attrib.items() if k not in ('Offset', 'Geometry', 'InitialFunction')} == CHANNEL, ('channel settings', dict(channel.attrib))
+        assert [n.tag for n in channel] == ['LogicalChannel'], ('channel settings', 'one logical channel')
+        logical = channel[0]
+        assert {k: v for k, v in logical.attrib.items() if k != 'Attribute'} == LOGICAL, ('channel settings', dict(logical.attrib))
+        assert [n.tag for n in logical] == ['ChannelFunction'], ('channel settings', 'one channel function')
+        function = logical[0]
+        assert {k: v for k, v in function.attrib.items() if k not in ('Name', 'Attribute', 'PhysicalFrom', 'PhysicalTo')} == FUNCTION, ('channel settings', dict(function.attrib))
+        assert len(function) == 0, ('channel settings', 'no channel sets')
+    # Depth first, so the order also gives the nesting: each part holds the next.
+    parts, level = [], fixture.find('Geometries')
+    while len(level):
+        assert len(level) == 1, ('geometry', 'one part inside each')
+        level = level[0]
+        parts.append(level)
+    assert [(n.tag, n.get('Name')) for n in parts] == (MOVING_GEOMETRIES if moving else GEOMETRIES), ('geometry', kind)
+    for part in parts[:-1]:
+        assert set(part.attrib) == {'Name', 'Model'}, ('geometry', dict(part.attrib))
+    # LampType is the exporter's placeholder, not a measured fact about a real fixture.
+    values = {k: v for k, v in parts[-1].attrib.items() if k not in ('Name', 'Model', 'BeamType', 'BeamAngle')}
+    assert values.keys() == {'FieldAngle', 'LampType'}, ('beam values', values)
+    assert float(values['FieldAngle']) == beam_angle, ('beam values', values)
+    assert values['LampType'] == ('LED' if moving else 'Discharge'), ('beam values', values)
+
 def verify(path, rig):
     scene = rig['scene']
     source = {o['id']: o for o in scene['objects']}
@@ -178,6 +220,7 @@ def verify(path, rig):
                 assert float(beam.get('BeamAngle')) == p['beamAngle']
                 assert beam.get('BeamType') == beam_type, ('beam type', sid)
                 assert beam.get('LuminousFlux') is None, 'photometric value on a generic profile'
+                check_profile(description, p['type'], p['beamAngle'])
                 assert [(m.length, m.width, m.height) for m in profile.models] == [(0.3,0.3,0.4)] # metres, not MVR mm
                 checked_profiles.add(node.gdtf_spec)
             if node.child_list:
@@ -236,6 +279,15 @@ def pan_range(root):
     for function in root.findall(".//ChannelFunction[@Attribute='Pan']"):
         function.set('PhysicalTo', '1')
 
+def edit_every(tag, name, value):
+    def edit(root):
+        for node in root.iter(tag):
+            node.set(name, value)
+    return edit
+
+def physical_description(root):
+    ET.SubElement(root.find('.//PhysicalDescriptions'), 'Emitters')
+
 BEAM = './/Beam'
 # Edits to the scene file, and to every GDTF profile that has what they change. verify() must refuse each one.
 SCENE_EDITS = {
@@ -256,6 +308,18 @@ PROFILE_EDITS = {
     'real-manufacturer': ('concert', edit_attribute('./FixtureType', 'Manufacturer', 'Acme Lighting'), 'profile'),
     'invented-flux': ('concert', edit_attribute(BEAM, 'LuminousFlux', '20000'), 'photometric'),
     'wrong-beam-type': ('concert', edit_attribute(BEAM, 'BeamType', 'Wash'), 'beam type'),
+    'channel-on-another-break': ('concert', edit_every('DMXChannel', 'DMXBreak', '2'), 'channel settings'),
+    'half-range-unused': ('concert', edit_every('ChannelFunction', 'DMXFrom', '128/1'), 'channel settings'),
+    'starts-at-full': ('concert', edit_every('ChannelFunction', 'Default', '255/1'), 'channel settings'),
+    'beam-moved': ('concert', edit_attribute(BEAM, 'Position', '{1,0,0,0}{0,1,0,0}{0,0,1,1}{0,0,0,1}'), 'beam values'),
+    'yoke-moved': ('concert', edit_every('Axis', 'Position', '{1,0,0,0}{0,1,0,0}{0,0,1,1}{0,0,0,1}'), 'geometry'),
+    'wrong-field-angle': ('concert', edit_attribute(BEAM, 'FieldAngle', '170'), 'beam values'),
+    'invented-beam-radius': ('concert', edit_attribute(BEAM, 'BeamRadius', '0.2'), 'beam values'),
+    'invented-colour-temperature': ('concert', edit_attribute(BEAM, 'ColorTemperature', '3200'), 'beam values'),
+    'invented-power': ('concert', edit_attribute(BEAM, 'PowerConsumption', '1000'), 'beam values'),
+    'wrong-lamp-type': ('concert', edit_attribute(BEAM, 'LampType', 'Tungsten'), 'beam values'),
+    'certified-description': ('concert', edit_attribute('./FixtureType', 'Description', 'Certified fixture'), 'profile text'),
+    'physical-description': ('concert', physical_description, 'physical description'),
 }
 
 def edited_file_check(path, rig, kind):
