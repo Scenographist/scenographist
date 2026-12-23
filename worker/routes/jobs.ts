@@ -12,6 +12,7 @@ import { tableColumns } from "../lib/schema-probe";
 import { ApiError, notFound } from "../lib/errors";
 import { JOB_STATUSES } from "../../shared/dress";
 import { cancelJob, DEFAULT_CANCEL_REASON } from "../services/jobs";
+import { requiresReconciliation } from "../lib/job-reconciliation";
 
 /** #9's retryJob: new row from request_json, superseded_by on the old row, one queue message. */
 export type RetryJob = (env: Env, userId: string, jobId: string) => Promise<{ id: string }>;
@@ -117,13 +118,14 @@ export function createJobRoutes(services: JobServices = {}) {
       progress: row.progress ?? null,
       durationMs: duration(row),
       cost: row.cost_credits ?? null,
-      retryCost: RETRYABLE.has(row.status) && services.estimate ? await services.estimate(env, row) : null,
+      retryCost: RETRYABLE.has(row.status) && !requiresReconciliation(row) && services.estimate ? await services.estimate(env, row) : null,
       superseded: !!row.superseded_by,
       supersededBy: row.superseded_by ?? null,
       error: row.error,
       createdAt: row.created_at,
       triangleCount: row.triangle_count ?? null,
       ...(STOPPED.has(row.status) ? { reason: row.status_reason ?? null } : {}),
+      ...(requiresReconciliation(row) ? { reconciliationRequired: true as const } : {}),
     };
   }
   async function groups(env: Env, userId: string, filters: z.infer<typeof filterSchema>): Promise<JobTree> {
@@ -271,6 +273,7 @@ export function createJobRoutes(services: JobServices = {}) {
     }
     const body: JobDetail = {
       id: row.id,
+      ...(requiresReconciliation(row) ? { reconciliationRequired: true as const } : {}),
       request,
       timeline: [
         { label: "Created", at: row.created_at },

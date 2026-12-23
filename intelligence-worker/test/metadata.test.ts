@@ -24,7 +24,7 @@ import {
   type RecordRow,
 } from '../src/metadata.ts';
 import { emulatedD1, emulatedR2, migrationsSql, MIGRATIONS, read, type EmulatedD1 } from './emulation.ts';
-import { body, count, golden, KILL_SWITCH, OTHER_EVENTS, rig, TEST_EVENTS } from './rig.ts';
+import { body, count, golden, KILL_SWITCH, OTHER_EVENTS, rig, signedDecision, TEST_EVENTS } from './rig.ts';
 
 const fixture = (kind: string, name: string) => JSON.parse(read(`scripts/intelligence/fixtures/int-03/${kind}/${name}.json`)) as Record<string, unknown>;
 // node:sqlite rows have a null prototype: copied to plain objects for deepEqual.
@@ -119,7 +119,7 @@ test('a two-record batch has two record ids; a rejected batch has a lifecycle ro
 
 test('provenance and rights: an admission keeps its id and rights; a manifest its workflow run; a kill switch is never queued', async () => {
   const r = rig();
-  const admission = fixture('admission', 'golden-approved');
+  const admission = signedDecision(r, 'admission/golden-approved.json');
   const a = await body(await r.post({ key: 'reviewer-k1', kind: 'admission', body: JSON.stringify(admission) + '\n' }));
   assert.equal(a.state, 'validated', JSON.stringify(a));
   const db = r.env.INTEL_DB;
@@ -130,7 +130,7 @@ test('provenance and rights: an admission keeps its id and rights; a manifest it
   const current = () => one(db, 'SELECT * FROM admission_rights_current WHERE admission_id = ?', admission.id as string);
   assert.deepEqual(current(), { admission_id: admission.id, version: 2, state: 'approved', retrieval: 'granted', evaluation: 'granted', repair_guidance: 'granted', training: 'denied' });
   // The revocation of the same admission: its row grants nothing, and the current rights of the id are denied.
-  const revoked = fixture('admission', 'golden-revoked');
+  const revoked = signedDecision(r, 'admission/golden-revoked.json');
   assert.equal((await body(await r.post({ key: 'reviewer-k1', kind: 'admission', body: JSON.stringify(revoked) + '\n' }))).state, 'validated');
   assert.deepEqual(one(db, "SELECT rights_retrieval, rights_evaluation, rights_repair, rights_training FROM ingestion_records WHERE record_state = 'revoked'"), {
     rights_retrieval: 'denied', rights_evaluation: 'denied', rights_repair: 'denied', rights_training: 'denied',
@@ -230,7 +230,7 @@ test('state machine: only the closed transitions, one step at a time, each one a
   assert.equal(await step('queued', 1, 'dead-lettered'), true);
   // A replay needs the owner's approval of this dead letter (0003, #601).
   await assert.rejects(step('dead-lettered', 2, 'queued'), /owner approval/);
-  exec(db, "INSERT INTO dlq_replays (batch_id, kind, seq, approved_by, approved_at, reason) VALUES (?, ?, 2, 'owner', '2027-01-15T09:00:00.000Z', 'test')", b.batchId, b.kind);
+  exec(db, "INSERT INTO dlq_replays (batch_id, kind, seq, approved_by, approved_at, reason, signature) VALUES (?, ?, 2, 'owner', '2027-01-15T09:00:00.000Z', 'test', ?)", b.batchId, b.kind, 'A'.repeat(86));
   assert.equal(await step('dead-lettered', 2, 'queued'), true, 'replay');
   assert.equal(await step('queued', 3, 'processed'), true);
   await assert.rejects(step('processed', 4, 'queued'), /not a transition/);

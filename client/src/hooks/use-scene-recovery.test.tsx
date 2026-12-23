@@ -5,6 +5,7 @@ import { applyOps, type Scene, type SceneLog, type SceneObject, type SceneOp } f
 import { getQueryFn } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
 import { sceneOutboxes } from "@/lib/scene-outbox";
+import "@shared/lens/stage/schema";
 import { useScene } from "./use-scene";
 
 const box: SceneObject = { id: "box", parentId: null, name: "Box", group: "set", role: "platform", kind: "box", params: {}, position: { x: 0, y: 0.5, z: 0 }, size: { width: 1, depth: 1, height: 1 }, rotation: { x: 0, y: 0, z: 0 }, status: "blockout", asset: null, material: null, notes: null, visible: true, locked: false, provenance: "exact" };
@@ -343,4 +344,46 @@ it("never words a failure as raw JSON or the browser's own text", () => {
   expect(serverReason('503: {"message":"Try later"}')).toBe("Try later");
   expect(serverReason("502: <html></html>")).toBe("Scenographist is not answering right now.");
   expect(serverReason("Failed to fetch")).toBe("Scenographist could not be reached. Check your connection.");
+});
+
+// #847: a bar's height and fixtures go with it, in one edit.
+const lx: SceneObject = { ...box, id: "lx1", name: "LX 1", group: "lights", role: "", kind: "lighting_position", params: { type: "bar", label: "LX1", length: 12, height: 6 }, position: { x: 0, y: 6, z: 0 }, size: { width: 12, depth: 0.1, height: 0.1 } };
+const hung = (id: string, offset: number, over: Partial<SceneObject> = {}): SceneObject => ({ ...box, id, name: id, group: "lights", role: "", kind: "fixture", params: { type: "profile", mode: "1ch", channel: offset, universe: 1, address: offset, colour: "#ffffff", purpose: "", positionId: "lx1", offset, focus: { x: 0, y: 0, z: 0 }, beamAngle: 26 }, position: { x: offset - 6, y: 5.75, z: 0 }, ...over });
+const heights = (scene?: Scene) => Object.fromEntries(scene!.objects.filter((o) => o.id !== "box").map((o) => [o.id, o.position.y]));
+const lowerBar: SceneOp[] = [{ type: "move", id: "lx1", position: { x: 0, y: 3, z: 0 } }];
+const hang = (...objects: SceneObject[]) => { server.scene = { ...server.scene, objects: [box, lx, ...objects] }; client.setQueryData(["/api/scenes", "s"], server.scene); };
+
+it("sends a bar move with its height and fixtures in one batch, and one undo reverses it", async () => {
+  hang(hung("a", 1), hung("b", 2));
+  const { result } = open(), before = server.scene.objects;
+  await act(() => result.current.edit(lowerBar));
+  expect(server.posts).toHaveLength(1);
+  expect(heights(server.scene)).toEqual({ lx1: 3, a: 2.75, b: 2.75 });
+  expect(server.scene.objects[1].params).toMatchObject({ height: 3 });
+  await act(() => result.current.undo());
+  expect(server.posts).toHaveLength(2);
+  expect(server.scene.objects).toEqual(before);
+});
+
+it("carries a fixture somebody else hung meanwhile when a bar move is saved over their revision", async () => {
+  hang(hung("a", 1));
+  const { result } = open();
+  server.mode = "offline";
+  await act(() => result.current.edit(lowerBar));
+  const { provenance: _p, ...theirs } = hung("theirs", 5);
+  server.commit([{ type: "add", object: theirs }], "user-b");
+  server.mode = "ok";
+  await back();
+  await waitFor(() => expect(result.current.conflict).not.toBeNull());
+  await act(() => result.current.resolveConflict());
+  expect(heights(server.scene)).toEqual({ lx1: 3, a: 2.75, theirs: 2.75 });
+});
+
+it("sends nothing when a fixture on the bar is locked, and says which", async () => {
+  hang(hung("a", 1), hung("b", 2, { locked: true }));
+  const { result } = open();
+  await act(() => result.current.edit(lowerBar));
+  expect(server.posts).toHaveLength(0);
+  expect(heights(result.current.data)).toEqual({ lx1: 6, a: 5.75, b: 5.75 });
+  expect(result.current.refused).toMatchObject({ message: "LX 1 was not moved: b hangs on it and is locked", ops: lowerBar });
 });

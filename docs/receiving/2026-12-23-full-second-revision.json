@@ -1,0 +1,133 @@
+{
+  "version": 1,
+  "fixture": "museum-full-second-revision/1",
+  "baseline": "6a23bf2da69f6c47c258d653609350bf5d2e8c6d",
+  "scope": "synthetic-local-unreleased",
+  "local": {
+    "scope": "local",
+    "a": {
+      "revision": 2,
+      "digest": "857daa11f9bed34cea3bc79a7bc396e9be6bd359cd4cc625c1df12c3c37eb5d2",
+      "frame": 24,
+      "sample": 48000,
+      "emitter": {
+        "x": 5,
+        "y": 0.75,
+        "z": -3
+      }
+    },
+    "b": {
+      "revision": 7,
+      "digest": "82e27773ba46b8887a9d566d148476e4c505517bf6f1e6c4c5772b51ec90c3ea",
+      "frame": 48,
+      "sample": 96000,
+      "emitter": {
+        "x": 4,
+        "y": 0.75,
+        "z": -3
+      },
+      "stopIds": [
+        "visit-arrival",
+        "visit-dwell",
+        "visit-gallery-first",
+        "visit-gallery-return"
+      ]
+    },
+    "packages": [
+      {
+        "kind": "engine",
+        "sha256": "3d6edc150873bb9bab4ef85f1f6c22718fed8490c21db6f61d583984bc7a6039",
+        "cue": false,
+        "emitter": false
+      },
+      {
+        "kind": "previs",
+        "sha256": "5b4ff729e7dcc2672401aab88f2cf24968e6a3ab7550e4ef4aab395db60b0a8b",
+        "cue": false,
+        "emitter": false
+      },
+      {
+        "kind": "stage",
+        "sha256": "9dc267139ce83eb9a93f7a06a66d78eb99da3901f444ac2b9f5aafae864dbfcd",
+        "cue": false,
+        "emitter": false
+      },
+      {
+        "kind": "bim",
+        "sha256": "e6b6f6b161bb1cdb89ad88b5a401c62059c95f9d83ce652ac32f5c443a3ff01a",
+        "cue": false,
+        "emitter": false
+      }
+    ]
+  },
+  "receivers": {
+    "engine": {
+      "archiveSha256": "3d6edc150873bb9bab4ef85f1f6c22718fed8490c21db6f61d583984bc7a6039",
+      "glbSha256": "545ae6219b91fe96d27d001a01e85d45489f854191c34e1487feffd5b32e0955",
+      "disposition": "run-engine-receiver"
+    },
+    "previs": {
+      "archiveSha256": "5b4ff729e7dcc2672401aab88f2cf24968e6a3ab7550e4ef4aab395db60b0a8b",
+      "receiver": "OpenUSD",
+      "build": [
+        0,
+        26,
+        11
+      ],
+      "cameraM": [
+        0.0,
+        1.5,
+        5.0
+      ],
+      "focusM": 3,
+      "disposition": "camera-readback"
+    },
+    "stage": {
+      "archiveSha256": "9dc267139ce83eb9a93f7a06a66d78eb99da3901f444ac2b9f5aafae864dbfcd",
+      "receiver": "pymvr + pygdtf",
+      "build": [
+        "1.0.7",
+        "1.4.5"
+      ],
+      "fixture": "08DF264A-80DD-5C72-B269-32E1F7F4D67F",
+      "mode": "Dimmer",
+      "address": 1,
+      "disposition": "structure-and-patch-readback"
+    },
+    "bim": {
+      "archiveSha256": "e6b6f6b161bb1cdb89ad88b5a401c62059c95f9d83ce652ac32f5c443a3ff01a",
+      "receiver": "IfcOpenShell",
+      "build": "0.9.0",
+      "wallType": "IfcBuildingElementProxy",
+      "wallFaces": 12,
+      "wallM3": 0.6000000000000001,
+      "voidRelationships": 0,
+      "scheduleMetres": 2.2,
+      "disposition": "hold-opening-geometry"
+    }
+  },
+  "speakerReadback": {
+    "openusdCm": [
+      400,
+      50,
+      -300
+    ],
+    "glbM": [
+      4,
+      0.5,
+      -3
+    ],
+    "ifcZUpM": [
+      4,
+      3,
+      0
+    ]
+  },
+  "notRun": [
+    "Godot",
+    "BlenderDMX",
+    "deployed release",
+    "physical device",
+    "audible playback"
+  ]
+}

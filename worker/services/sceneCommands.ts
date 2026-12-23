@@ -13,6 +13,7 @@ import { id, now, objectId as newObjectId } from "../lib/ids";
 import { assistanceModelDecision } from "./assistanceModels";
 import { gatewayOptions } from "./generation";
 import { readScene, createTake } from "./takes";
+import { carryMounted } from "../../shared/lens/stage/mounting";
 import { writeScene, sceneRequest } from "./scene";
 import { candidateCredits, candidateProvider, dressableObject, newCandidate } from "./dress";
 import { quoteJob } from "./jobs";
@@ -239,8 +240,11 @@ export function planCommands(
         objectIds: [opId],
       });
     let next: Scene;
+    let along = 0;
     try {
-      next = applyOps(scene, [op]);
+      const full = carryMounted(scene, [op]);
+      along = new Set(full.slice(1).flatMap((o) => ("id" in o && o.id !== opId ? [o.id] : []))).size;
+      next = applyOps(scene, full);
     } catch (e) {
       if (e instanceof SceneValidationError) return blocked(opId, object?.name ?? opId, e.violations[0]);
       return blocked(opId, object?.name ?? opId, {
@@ -268,7 +272,7 @@ export function planCommands(
       changes,
       credits: 0,
       free: true,
-      summary: rowSummary({ tool: tool.name, objectName, changes, credits: 0 }),
+      summary: rowSummary({ tool: tool.name, objectName: along ? `${objectName} with ${along} fixture${along === 1 ? "" : "s"}` : objectName, changes, credits: 0 }),
     });
   });
   return { rows, discarded };
@@ -553,7 +557,7 @@ export async function applyCommand(
       blocked.map((b) => b.violation ?? { code: "invalid-operation", message: b.reason, objectIds: [b.objectId] }),
     );
   const operations = rows.filter((r): r is OperationRow => r.kind === "operation");
-  const ops = operations.flatMap((r) => (r.op ? [r.op] : []));
+  const ops = carryMounted(scene, operations.flatMap((r) => (r.op ? [r.op] : [])));
   const regenerate = operations.filter((r) => !r.op);
   // Refuse before any write when a provider is not configured.
   for (const r of regenerate) {
@@ -654,6 +658,9 @@ const opTarget = (op: SceneOp) => (op.type === "add" ? op.object.id : "id" in op
 
 /** Object fields a command can change. */
 const COMMAND_FIELDS = ["position", "size", "rotation", "material"] as const;
+/** A bar's height and length go with its transform (#847). */
+const commandFields = (object: SceneObject) =>
+  object.kind === "lighting_position" ? [...COMMAND_FIELDS, "params" as const] : COMMAND_FIELDS;
 
 /**
  * The operations that undo a batch: each field it changed goes back to its
@@ -687,7 +694,7 @@ export function inverseOps(before: Scene, applied: Scene, current: Scene, batch:
       if (c) conflict();
       else adds.push({ type: "add", object: object as SceneObjectInput });
     } else {
-      const changed = COMMAND_FIELDS.filter((field) => canonicalJson(a[field]) !== canonicalJson(b[field]));
+      const changed = commandFields(a).filter((field) => canonicalJson(a[field]) !== canonicalJson(b[field]));
       if (!changed.length) continue;
       if (!c || changed.some((field) => canonicalJson(c[field]) !== canonicalJson(b[field]))) {
         conflict();
@@ -696,6 +703,7 @@ export function inverseOps(before: Scene, applied: Scene, current: Scene, batch:
       if (changed.includes("position")) edits.push({ type: "move", id, position: a.position });
       if (changed.includes("size")) edits.push({ type: "resize", id, size: a.size });
       if (changed.includes("rotation")) edits.push({ type: "rotate", id, rotation: a.rotation });
+      if (changed.includes("params")) edits.push({ type: "set params", id, params: a.params });
       if (changed.includes("material")) edits.push({ type: "set material", id, material: a.material });
     }
   }

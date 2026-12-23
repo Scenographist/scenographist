@@ -18,10 +18,13 @@ import { relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as raster from '../../../../../native/render/raster';
 import type { ResolvedScene, Triangle } from '../../../../../native/render/scene';
+import { displayByte } from '../../../../../native/render/color';
+import { hexToCie } from '../../../../../shared/export/mvr';
+import { linearColor } from '../../../../../shared/materials';
 import * as collision from '../../../../../shared/lens/games/collision';
 import {
   EXPECTED_ORDER, INTEGRATORS, oscillator, observedOrder,
-  refFloorPoint, refFloorRadiance, refPlanTimeOfImpact, refProject, refRectPixels, refStratifiedFraction,
+  refFloorPoint, refFloorRadiance, refPlanTimeOfImpact, refProject, refRectPixels, refSrgbDecode, refStratifiedFraction, refXyY,
 } from './reference.mjs';
 import { REQUIRED_NOT_RUN, TOLERANCES, TOLERANCE_TABLE_VERSION } from './tolerances.mjs';
 import { validateOracleReceipt, verdictOf } from './validate.mjs';
@@ -31,7 +34,7 @@ export const SCHEMA = 'scenographist.render-sim-oracle/1';
 export const ROOT = resolve(import.meta.dirname, '../../../../..');
 const DIR = 'scripts/intelligence/domain/oracles/render-sim';
 
-export const SUBJECT_FILES = ['native/render/raster.ts', 'native/render/math.ts', 'shared/lens/games/collision.ts', 'shared/lens/geometry.ts', 'shared/scene.ts'];
+export const SUBJECT_FILES = ['native/render/raster.ts', 'native/render/math.ts', 'native/render/color.ts', 'shared/export/mvr.ts', 'shared/materials.ts', 'shared/lens/games/collision.ts', 'shared/lens/geometry.ts', 'shared/scene.ts'];
 export const CHECKER_FILES = [`${DIR}/oracle.ts`, `${DIR}/reference.mjs`, `${DIR}/tolerances.mjs`, `${DIR}/validate.mjs`, 'scripts/intelligence/domain/replay.mjs'];
 
 export interface Product {
@@ -39,8 +42,11 @@ export interface Product {
   projectPoint: typeof raster.projectPoint;
   stepCapsule: typeof collision.stepCapsule;
   surfaceHeight: typeof collision.surfaceHeight;
+  displayByte: typeof displayByte;
+  linearColor: typeof linearColor;
+  hexToCie: typeof hexToCie;
 }
-export const PRODUCT: Product = { rasterize: raster.rasterize, projectPoint: raster.projectPoint, stepCapsule: collision.stepCapsule, surfaceHeight: collision.surfaceHeight };
+export const PRODUCT: Product = { rasterize: raster.rasterize, projectPoint: raster.projectPoint, stepCapsule: collision.stepCapsule, surfaceHeight: collision.surfaceHeight, displayByte, linearColor, hexToCie };
 
 type Vec3 = [number, number, number];
 type Value = number | string;
@@ -214,7 +220,7 @@ function caseList(p: Product) {
     ({ objectId: id, shape, position: { x, y, z }, rotation: { x: 0, y: 0, z: 0 }, size: { width, height, depth }, visualOnly: false });
   const wallC = box('wall', 'box', 0, 1.5, -2, 4, 3, 0.2);
   const expanded = { minX: -2 - M.capsuleRadius, maxX: 2 + M.capsuleRadius, minZ: -2.1 - M.capsuleRadius, maxZ: -1.9 + M.capsuleRadius };
-  for (const dz of [-1.5, -1.7, -1.6]) {
+  for (const dz of [-1.5, -1.7, -1.6, -2.5, -10]) {
     const start = { x: 0, y: 0, z: 0 }, d = { x: 0, z: dz };
     const toi = refPlanTimeOfImpact(start, d, expanded);
     const exp = toi === null || toi >= 1 ? 'accepted' : 'refused';
@@ -237,16 +243,32 @@ function caseList(p: Product) {
     add('collision.stop-on-face', 'collision.outcome', { dz: -0.5 }, refPlanTimeOfImpact(start, d, open) === null ? 'accepted' : 'refused',
       () => (p.stepCapsule(start, d, [side], m) === start ? 'refused' : 'accepted'));
   }
-  {
-    // From touching the wall's near face, the smallest accepted step lands beyond it: thickness + 2 x radius.
-    const start = { x: 0, y: 0, z: -1.9 + M.capsuleRadius };
-    add('collision.tunnel-threshold', 'collision.tunnel-threshold', { thickness: 0.2, radius: M.capsuleRadius }, 0.2 + 2 * M.capsuleRadius, () => {
-      let lo = 0.01, hi = 20;
-      if (p.stepCapsule(start, { x: 0, z: -lo }, [wallC], M) !== start) return lo;
-      for (let i = 0; i < 80; i++) { const mid = (lo + hi) / 2; if (p.stepCapsule(start, { x: 0, z: -mid }, [wallC], M) === start) lo = mid; else hi = mid; }
-      return hi;
-    });
+  // Long and fast moves (100 m/s in a capped 0.1 s frame is 10 m): the whole path counts, not only its end.
+  for (const [name, thickness, radius, x, dx, dz] of [
+    ['touching-0.9m', 0.2, 0.35, 0, 0, -0.9], ['thin-1mm', 0.001, 0.35, 0, 0, -10], ['thin-1mm-narrow', 0.001, 0.001, 0, 0, -10],
+    ['diagonal-hit', 0.2, 0.35, -1, 6, -8], ['diagonal-end-clip', 0.2, 0.35, 2.2, 0.5, -4], ['diagonal-miss', 0.2, 0.35, 2, 6, -8], ['beside', 0.2, 0.35, 2.36, 0, -10],
+  ] as const) {
+    const near = -1.9, start = { x, y: 0, z: name === 'touching-0.9m' ? near + radius : 0 }, d = { x: dx, z: dz };
+    const open = { minX: -2 - radius, maxX: 2 + radius, minZ: near - thickness - radius, maxZ: near + radius };
+    add(`collision.sweep.${name}`, 'collision.outcome', { thickness, radius, x, z: start.z, dx, dz }, refPlanTimeOfImpact(start, d, open) === null ? 'accepted' : 'refused',
+      () => (p.stepCapsule(start, d, [box('wall', 'box', 0, 1.5, near - thickness / 2, 4, 3, thickness)], { ...M, capsuleRadius: radius }) === start ? 'refused' : 'accepted'));
   }
+  // Step-size sensitivity: the same walk in 1, 7 or 60 equal steps ends at the same closed-form height.
+  const flight = [0, 1, 2, 3, 4].map((i) => box(`tread-${i}`, 'box', 0, 0.1 * (i + 1), -2 - i, 2, 0.2 * (i + 1), 1));
+  const slope = box('ramp', 'wedge', 0, 0.5, 0, 2, 1, 4);
+  for (const n of [1, 7, 60]) {
+    const go = (start: { x: number; y: number; z: number }, dz: number, list: ReturnType<typeof box>[]) => {
+      let s = start; for (let i = 0; i < n; i++) s = p.stepCapsule(s, { x: 0, z: dz / n }, list, M);
+      return Math.abs(s.z - (start.z + dz)) < 1e-9 ? s.y : Number.NaN;
+    };
+    add(`collision.steps.stair.n${n}`, 'collision.ground-height', { n, rise: 0.2, treads: 5 }, 1, () => go({ x: 0, y: 0, z: 0 }, -6, flight));
+    // From the floor in front of the low edge (z -2) to z 1: height (1 + 2) / 4.
+    add(`collision.steps.ramp-up.n${n}`, 'collision.ground-height', { n, from: -3, to: 1 }, 0.75, () => go({ x: 0, y: 0, z: -3 }, 4, [slope]));
+  }
+  add('collision.ramp-high-end', 'collision.outcome', { from: 3, dz: -2 }, 'refused', () => {
+    const s = { x: 0, y: 0, z: 3 };
+    return p.stepCapsule(s, { x: 0, z: -2 }, [slope], M) === s ? 'refused' : 'accepted';
+  });
   add('collision.step-up', 'collision.ground-height', { top: 0.2, stepHeight: M.stepHeight }, 0.2,
     () => p.stepCapsule({ x: 0, y: 0, z: 0 }, { x: 0, z: -1 }, [box('kerb', 'box', 0, 0.1, -1, 2, 0.2, 2)], M).y);
   add('collision.too-tall', 'collision.outcome', { top: 0.5, stepHeight: M.stepHeight }, 'refused', () => {
@@ -257,12 +279,48 @@ function caseList(p: Product) {
     // Ramp 4 m deep rising 1 m along local +Z, centred at the origin: height = (z + 2) / 4.
     add(`collision.ramp.z${z}`, 'collision.ground-height', { z }, (z + 2) / 4, () => p.surfaceHeight(box('ramp', 'wedge', 0, 0.5, 0, 2, 1, 4), 0, z) ?? Number.NaN);
   }
+
+  // Colour: every 8-bit sRGB value decoded, every display code at both sides of its rounding threshold.
+  const hex = (...rgb: number[]) => `#${rgb.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+  add('colour.decode-all-codes', 'colour.decode-max-error', { codes: 256 }, 0, () => {
+    let worst = 0;
+    for (let v = 0; v < 256; v++) p.linearColor(hex(v, 255 - v, (v * 7) % 256)).forEach((c, i) => {
+      worst = Math.max(worst, Math.abs(c - refSrgbDecode([v, 255 - v, (v * 7) % 256][i] / 255)));
+    });
+    return worst;
+  });
+  add('colour.display-thresholds', 'colour.wrong-codes', { thresholds: 255, offset: 1e-9 }, 0, () => {
+    let wrong = 0;
+    for (let n = 0; n < 255; n++) {
+      const edge = refSrgbDecode((n + 0.5) / 255);
+      if (p.displayByte(edge - 1e-9) !== n) wrong++;
+      if (p.displayByte(edge + 1e-9) !== n + 1) wrong++;
+    }
+    return wrong;
+  });
+  // The view clamps; it has no tone curve.
+  for (const [linear, code] of [[-0.5, 0], [0, 0], [1, 255], [4, 255]]) add(`colour.display-clamp.${linear}`, 'colour.display-code', { linear }, code, () => p.displayByte(linear));
+  // A pixel half covered by white in front of black is 0.5 in light, code 188. Averaging encoded samples would give 128.
+  add('colour.average-then-encode', 'colour.display-code', { coverage: 0.5, samples: 16 }, 188, () => {
+    const pair = [...wall(0.53125, 9, -9, 9, 2, 0, 0), ...wall(-9, 9, -9, 9, 3, 1, 1)]; // edge at x = 40.5 px
+    const r = p.rasterize(scene(pair, [WHITE, { base: [0, 0, 0], unlit: true }]), FRONT, { width: S, height: S, samples: 16, seed: 1 });
+    return p.displayByte(r.linear[(32 * S + 40) * 3]);
+  });
+  // MVR fixture colour: white, black, primaries, a lamp colour, a dark colour and one with three different channels.
+  for (const rgb of [[255, 255, 255], [0, 0, 0], [255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 204, 136], [3, 2, 9], [18, 171, 86]]) {
+    const e = refXyY(rgb), id = hex(...rgb).slice(1);
+    const actual = (i: number) => () => Number(p.hexToCie(hex(...rgb)).split(',')[i]);
+    const inputs = { r: rgb[0], g: rgb[1], b: rgb[2] };
+    add(`colour.mvr.${id}.x`, 'colour.chromaticity', inputs, e[0], actual(0));
+    add(`colour.mvr.${id}.y`, 'colour.chromaticity', inputs, e[1], actual(1));
+    add(`colour.mvr.${id}.Y`, 'colour.luminance', inputs, e[2], actual(2));
+  }
   return out;
 }
 
 export interface Finding { id: string; severity: 'info' | 'low' | 'medium'; statement: string }
-/** Derived from the measurements, not asserted: the tunnelling threshold against the schema's speed limits. */
-function findingsOf(ms: Measurement[], p: Product): Finding[] {
+/** Derived by probing the product, not asserted. */
+function findingsOf(p: Product): Finding[] {
   const out: Finding[] = [];
   // Probe: a rectangle whose four edges all lie on pixel centres. Inclusive coverage alone cannot decide
   // those pixels; a top-left rule would. Count rows and columns that come out partly covered.
@@ -277,16 +335,7 @@ function findingsOf(ms: Measurement[], p: Product): Finding[] {
         'Shared edges show no cracks (fill.* cases). Matters only if a GPU renderer is compared pixel-exact on centre-aligned edges; the visual tolerance band absorbs it.',
     });
   } catch { /* the measurements already record a throwing rasterizer */ }
-  const t = ms.find((m) => m.id === 'collision.tunnel-threshold');
-  if (!t || t.verdict !== 'pass') return out;
-  const perFrameDefault = 6 * 0.1, perFrameMax = 100 * 0.1, r = 0.35;
-  return [...out, {
-    id: 'discrete-collision-tunnelling',
-    severity: 'low',
-    statement: `stepCapsule tests only the destination, so a step of at least wall thickness + 2 x radius passes through the wall (measured ${t.actual} m for a 0.2 m wall). ` +
-      `The walk loop caps a frame at 0.1 s: the default 6 m/s moves at most ${perFrameDefault.toFixed(1)} m, below the ${(2 * r).toFixed(1)} m floor of any threshold, so default settings cannot tunnel. ` +
-      `The schema allows runSpeed up to 100 m/s (${perFrameMax} m a frame), which passes through any wall thinner than ${(perFrameMax - 2 * r).toFixed(2)} m.`,
-  }];
+  return out;
 }
 
 const sha256 = (path: string) => createHash('sha256').update(readFileSync(resolve(ROOT, path))).digest('hex');
@@ -306,16 +355,15 @@ export function buildOracleReceipt(opts: { product?: Product; revision?: string;
     deviceClass: 'cpu-reference',
     evidenceKind: 'fixture',
     measurements,
-    findings: findingsOf(measurements, opts.product ?? PRODUCT),
+    findings: findingsOf(opts.product ?? PRODUCT),
     summary: { total: measurements.length, passed: measurements.length - failed, failed },
     verdict: failed === 0 ? 'pass' : 'fail',
     notRun: [
       { area: 'gpu-renderer', reason: 'GPU_RENDERERS in native/render/backend.ts is empty at this revision; only the CPU reference renders.' },
       { area: 'shader-validation', reason: 'No shader source exists in the repository to compile or validate.' },
       { area: 'physics-integrator', reason: 'The product has no general integrator; the integrator oracles check the library itself and wait for a product binding.' },
-      { area: 'continuous-collision', reason: 'stepCapsule is discrete by design; the tunnelling threshold is measured and reported as a finding, not fixed here.' },
       { area: 'physical-device', reason: 'No GPU or other hardware is used. CPU reference only.' },
-      { area: 'envelope-binding', reason: 'This payload is not yet written as a sceno.intelligence.domain-receipt/v1 record (#583).' },
+      { area: 'envelope-binding', reason: 'sceno.intelligence.domain-receipt/v1 has no domain for rendering or simulation results, and adding one is a new schema version (#583).' },
     ],
   };
 }

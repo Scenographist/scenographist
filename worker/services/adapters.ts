@@ -7,6 +7,7 @@
  *
  * #12, #22, #23, #24 and #20 each add one job kind and one adapter here.
  */
+import { assertExecution, executionRefused, HOSTED_OFF } from "./executionPolicy";
 import type { Env } from "../env";
 import type { Quality } from "../../shared/dress";
 import { serviceUnavailable, capabilityRefused } from "../lib/errors";
@@ -153,6 +154,7 @@ export function allAdapters() {
 }
 /** What is missing for an adapter to run on this deployment, or null. */
 export function adapterProblem(env: Env, adapter: ProviderAdapter): string | null {
+  if (executionRefused(env, adapter.provider)) return HOSTED_OFF;
   const missing = [adapter.secret, adapter.endpoint, adapter.hostAccess ? "PUBLIC_ORIGIN" : undefined, adapter.hostAccess ? "SESSION_SECRET" : undefined].filter(
     (name): name is string => !!name && !(env as unknown as Record<string, string | undefined>)[name],
   );
@@ -167,6 +169,7 @@ export function requireAdapter(env: Env, kind: string, provider: string) {
   const adapter = findAdapter(kind, provider);
   if (!adapter)
     throw serviceUnavailable(`No ${kind} adapter for provider ${provider}`);
+  assertExecution(env, provider, `generation.${kind}.${provider}`);
   const problem = adapterProblem(env, adapter);
   if (problem) throw capabilityRefused(problem, `generation.${kind}.${provider}`, "setting_missing");
   return { adapter, secret: env[adapter.secret] as string };

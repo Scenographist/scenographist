@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
-import { admissionId, recordDigest } from '../../scripts/intelligence/schemas.mjs';
+import { recordDigest } from '../../scripts/intelligence/schemas.mjs';
 import worker, { runQueue } from '../src/index.ts';
 import { pendingOutbox } from '../src/metadata.ts';
 import { evidenceKey, readVerifiedRecord, reportRetention, RETENTION_CRON, writeEvidence } from '../src/objects.ts';
@@ -12,7 +12,7 @@ import { quarantineKey } from '../src/stores.ts';
 import { sha256Hex } from '../src/verify.ts';
 import { captureLocalBackup, readLocalBackup, restoreLocalBackup, writeLocalBackup } from '../local/recovery.ts';
 import { emulatedD1, emulatedR2 } from './emulation.ts';
-import { golden, rig, TEST_EVENTS, OTHER_EVENTS } from './rig.ts';
+import { rig, signedDecision, TEST_EVENTS, OTHER_EVENTS } from './rig.ts';
 
 const SHA = 'b'.repeat(40);
 const AT = '2026-12-19T00:00:00.000Z';
@@ -39,9 +39,7 @@ async function seedEvidence(r: ReturnType<typeof rig>) {
 }
 
 async function decideEvidence(r: ReturnType<typeof rig>, state: 'approved' | 'revoked') {
-  const admission = JSON.parse(golden(`admission/golden-${state}.json`));
-  admission.subject = { kind: ref.kind, digest: ref.digest };
-  admission.id = admissionId(admission);
+  const admission = signedDecision(r, `admission/golden-${state}.json`, { edit: (doc) => { doc.subject = { kind: ref.kind, digest: ref.digest }; } });
   const response = await r.post({ key: 'reviewer-k1', kind: 'admission', body: JSON.stringify(admission) + '\n' });
   assert.equal(response.status, 202);
   return admission.id;

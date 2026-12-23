@@ -74,7 +74,7 @@ the TypeScript writer. `receiver` is `null`.
 | `UNEXPECTED_FIXTURE`, `DUPLICATE_FIXTURE` | A reported route that is not authored, or one reported twice |
 | `UNSAFE_PATH` | A fixture, source or route name outside its pattern (no `/`, no `..`) |
 | `MALFORMED_REPORT`, `NON_FINITE` | Not JSON (including `NaN`), another report schema or tolerance, a schedule without the route columns, an unterminated CSV quote, or a non-finite value |
-| `MISSING_INPUT` | A file is absent, or the report lists no routes |
+| `MISSING_INPUT` | A file is absent, the report lists no routes, or it has no route from a built fixture that has visitor routes |
 
 ## Fixtures
 
@@ -94,8 +94,10 @@ can catch the change:
 - swapped routes;
 - a route dropped from the layout.
 
-A route the checker did not report makes the receipt incomplete. Every refusal
-is exercised.
+A route the checker did not report makes the receipt incomplete. If the report
+leaves out every route of a built fixture, the whole run is refused,
+because that fixture would otherwise get no receipt. Every refusal is
+exercised.
 
 ## Opening schedule
 
