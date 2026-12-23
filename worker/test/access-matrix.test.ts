@@ -938,5 +938,5 @@ describe("the owner, with the same requests", () => {
       if (got === refusals.get(route) || /^(401|403|500)/.test(got)) wrong.push(`${route}: ${got}`);
     }
     expect(wrong).toEqual([]);
-  });
+  }, 20_000); // Replays every owner route (~2.5 s alone); a loaded CI runner has reached the 5 s default.
 });
