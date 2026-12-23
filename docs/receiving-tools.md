@@ -390,6 +390,12 @@ The checker now also rejects a walk through the jamb it overlaps, a drop that si
 
 `run_godot.sh` now prints "not run … This is not a pass" and exits 2 in two cases: when `GODOT` names no binary (it used to exit 127 with no message) and when the binary is another version. An output path containing spaces gives the same record.
 
+`run_gdtf_modes.sh` and `run_blenderdmx.sh` follow the same rule (#475): exit 2 and
+"not run … This is not a pass" when Python cannot import `bpy` or BlenderDMX cannot
+be fetched. A BlenderDMX checkout at the wrong commit is a failure (exit 1). The first
+hosted run of the weekly schedule passed both jobs on 22 December 2026
+([run 51051830675](https://github.com/Scenographist/scenographist/actions/runs/51051830675)).
+
 ### 2026-12-11: Godot 4.7.2, engine pack collision (#377) ([`receiving/2026-12-11-godot.json`](receiving/2026-12-11-godot.json))
 
 Godot 4.7.2 is the official Linux x86_64 build, run headless with default import settings (`nodes/use_name_suffixes=true`).

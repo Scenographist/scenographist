@@ -55,9 +55,12 @@ only the interface.
 - **Transient failures.** A dropped download restarts that input from byte 0
   with a fresh digest. Uploads are attempt-scoped and retried in place. A lost
   completion reply is retried with the same body, and the final is stored in
-  restart state before it is sent, so a restart after upload resends that
-  completion instead of rendering again. Multipart resume for large outputs
-  waits for F2's upload grants (#381).
+  restart state before it is sent. If retries run out, the completion remains
+  on disk for the next start. Startup replays it before claiming work and
+  clears it once the control plane acknowledges it or reports that the lease
+  expired or the attempt is no longer current. If the replay is also
+  unavailable, startup fails and leaves the record for another restart.
+  Multipart resume for large outputs waits for F2's upload grants (#381).
 
 - **Disposable cloud host (#415).** An optional `host` block marks a rented
   VM (`class: 'cloud-ephemeral'`): display name, region, `expiresAt`,

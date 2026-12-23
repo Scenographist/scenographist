@@ -109,6 +109,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Recorded licence evidence matches the packages just installed (#441). Offline.
+      - run: node scripts/ci/dependency-policy.mjs installed
       - run: node --test scripts/e2e-diagnostics.test.mjs
       - run: node --import tsx --test scripts/e2e-registration-pacing.test.mjs
       - run: node --test scripts/device/evidence.test.mjs
