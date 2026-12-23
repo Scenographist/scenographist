@@ -33,6 +33,7 @@ import { formatArea, formatLength } from "@/lib/units";
 import type { RefusedEdit } from "@/hooks/use-scene";
 import { Viewport, type CameraPose, type PlanDraw, type ViewportExtras, type ViewportTool } from "./viewport";
 import {useExperienceTools} from '@/components/experience/experience-tools';
+import { hasNativeGeometry, NativeStarters } from "./native-starters";
 import { AvInspector } from '@/components/experience/av-inspector';
 import { experienceOf, reorderExperienceStops } from '@shared/lens/experience/saved';
 import { avOf } from '@shared/lens/experience/av-scene';
@@ -265,6 +266,7 @@ export function BlockoutWorkspace({
               </kbd>
             </Button>
           ))}
+          <NativeStarters scene={scene} disabled={disabled || experience.drawing} onEdit={onEdit} refused={refused} />
           {drawKind && (
             // #137: a keyboard route to the pointer drag. It places the tool's
             // default size at the plan centre and selects it for the inspector.
@@ -285,7 +287,7 @@ export function BlockoutWorkspace({
           )}
         </div>
   );
-  const empty = elementCount(scene.objects) === 0;
+  const empty = elementCount(scene.objects) === 0 && !hasNativeGeometry(scene);
   return (
     // Always scrolls: content taller than this box (a wrapped footer at narrow
     // widths, the experience panel) must not spill under the command rail,

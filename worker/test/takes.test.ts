@@ -9,8 +9,7 @@ import {
   summarise,
   takeLimitViolation,
   takesSettings,
-  type Take,
-} from "../../shared/takes";
+  type Take, workingSceneDiffers } from "../../shared/takes";
 import type { Scene, SceneObject } from "../../shared/scene";
 
 let user: TestUser, other: TestUser, scene: Scene;
@@ -117,6 +116,66 @@ describe("restore, approve and rename", () => {
     expect(await jobCount()).toBe(0);
   });
 
+  it("restores the current take over a changed scene, and again without a further change (#846)", async () => {
+    await edit(user, scene.id, [{ type: "add", object: truss() }]);
+    const saved = await save();
+    const snapshot = ((await (await requestAs(user, `/api/takes/${saved.id}`)).json()) as Take).snapshot!;
+    // Saving moved Current, which is not a difference.
+    expect(workingSceneDiffers(snapshot, await getScene(user, scene.id))).toBe(false);
+    await edit(user, scene.id, [
+      { type: "resize", id: "truss", size: { width: 8, depth: 6, height: 0.4 } },
+      { type: "add", object: primitive("column", "col", { position: { x: -8, y: 1.5, z: 0 } }) },
+    ]);
+    const live = await getScene(user, scene.id);
+    expect(workingSceneDiffers(snapshot, live)).toBe(true);
+    const restore = (body: unknown) => requestAs(user, `/api/takes/${saved.id}/restore`, json("POST", body));
+    for (const baseRevision of [live.revision, undefined]) {
+      expect((await restore(baseRevision === undefined ? {} : { baseRevision })).status).toBe(200);
+      const after = await getScene(user, scene.id);
+      expect(after.objects.map((o) => [o.id, o.size.width])).toEqual([["truss", 6]]);
+      expect(workingSceneDiffers(snapshot, after)).toBe(false);
+      expect(takesSettings(after).currentTakeId).toBe(saved.id);
+    }
+    // The saved take itself is never written.
+    expect(((await (await requestAs(user, `/api/takes/${saved.id}`)).json()) as Take).snapshot).toEqual(snapshot);
+    expect(await jobCount()).toBe(0);
+  });
+
+  it("a restore chosen for an older revision is refused and changes nothing", async () => {
+    await edit(user, scene.id, [{ type: "add", object: truss() }]);
+    const saved = await save();
+    await edit(user, scene.id, [{ type: "move", id: "truss", position: { x: 1, y: 9, z: 0 } }]);
+    const seen = await getScene(user, scene.id);
+    await edit(user, scene.id, [{ type: "move", id: "truss", position: { x: 2, y: 9, z: 0 } }]);
+    const before = await getScene(user, scene.id);
+    const res = await requestAs(user, `/api/takes/${saved.id}/restore`, json("POST", { baseRevision: seen.revision }));
+    expect(res.status).toBe(409);
+    expect(await getScene(user, scene.id)).toEqual(before);
+    expect((await requestAs(user, `/api/takes/${saved.id}/restore`, json("POST", { baseRevision: -1 }))).status).toBe(400);
+  });
+
+  it("the current take of a scene with a changed locked object is refused with the violation", async () => {
+    await edit(user, scene.id, [{ type: "add", object: truss() }]);
+    const saved = await save();
+    await edit(user, scene.id, [{ type: "move", id: "truss", position: { x: 1, y: 9, z: 0 } }]);
+    await edit(user, scene.id, [{ type: "set locked", id: "truss", locked: true }]);
+    const before = await getScene(user, scene.id);
+    const res = await requestAs(user, `/api/takes/${saved.id}/restore`, json("POST", { baseRevision: before.revision }));
+    expect(res.status).toBe(422);
+    expect(((await res.json()) as { details: { code: string }[] }).details[0].code).toBe("object-locked");
+    expect(await getScene(user, scene.id)).toEqual(before);
+  });
+
+  it("saving the working scene moves the revision by one, which the restore after it relies on", async () => {
+    const [first] = (await list()).body!.takes;
+    await edit(user, scene.id, [{ type: "add", object: truss() }]);
+    const kept = await save();
+    const res = await requestAs(user, `/api/takes/${first.id}/restore`, json("POST", { baseRevision: kept.sceneRevision + 1 }));
+    expect(res.status).toBe(200);
+    expect((await getScene(user, scene.id)).objects).toEqual([]);
+    expect((await list()).body!.takes.find((t) => t.current)!.id).toBe(first.id);
+  });
+
   it("a refused restore leaves Current unchanged and returns the typed violation", async () => {
     const [first] = (await list()).body!.takes;
     await edit(user, scene.id, [{ type: "add", object: { ...truss(), locked: true } }]);
@@ -211,6 +270,23 @@ describe("pure take modules", () => {
     // A swap with an unchanged box reports no size change.
     expect(d.filter((x) => x.objectId === "swapped").map((x) => x.kind)).toEqual(["swapped"]);
     expect(diffScenes(a, { objects: a.objects.map((o) => ({ ...o, position: { ...o.position, x: 0.01 } })) })).toEqual([]);
+  });
+
+  it("workingSceneDiffers sees what the listed differences leave out, and not what a restore cannot write", () => {
+    const a = { objects: [object("one"), object("two")], bounds: { width: 10, depth: 10, height: 5 }, settings: { x: { b: 1, a: 2 } } };
+    const same = {
+      objects: [object("two", { provenance: "visual only" }), object("one")],
+      bounds: { height: 5, depth: 10, width: 10 },
+      settings: { takes: { currentTakeId: "t" }, x: { a: 2, b: 1 } },
+    };
+    expect(workingSceneDiffers(a, same)).toBe(false);
+    const tiny = { ...a, objects: [object("one", { position: { ...object("one").position, x: object("one").position.x + 0.01 } }), object("two")] };
+    expect(diffScenes(a, tiny)).toEqual([]);
+    expect(workingSceneDiffers(a, tiny)).toBe(true);
+    expect(workingSceneDiffers(a, { ...a, objects: [object("one", { notes: "check" }), object("two")] })).toBe(true);
+    expect(workingSceneDiffers(a, { ...a, settings: { x: { a: 3, b: 1 } } })).toBe(true);
+    expect(workingSceneDiffers(a, { ...a, bounds: { ...a.bounds, width: 11 } })).toBe(true);
+    expect(workingSceneDiffers(a, { ...a, objects: [object("one")] })).toBe(true);
   });
 
   it("summarises a 1.5 m drop without a model call", () => {

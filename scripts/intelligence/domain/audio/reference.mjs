@@ -7,9 +7,13 @@
 // interpolation loops, an explicit sum of contributions instead of a block
 // renderer). Hand-stated values in cases.mjs check the reference itself.
 
+/** BigInt division truncates toward zero, so it is a floor only for non-negative input: refuse anything else. */
+const natural = (v, name) => { const n = BigInt(v); if (n < 0n) throw new RangeError(`${name} must be non-negative`); return n; };
+const positive = (v, name) => { const n = BigInt(v); if (n <= 0n) throw new RangeError(`${name} must be positive`); return n; };
+
 /** Exact floor(tick · rate / tps) by quotient and remainder, so no term exceeds tps · rate. */
 export function refTickToSample(tick, tps, rate) {
-  const t = BigInt(tick), T = BigInt(tps), R = BigInt(rate);
+  const t = natural(tick, 'tick'), T = positive(tps, 'tps'), R = positive(rate, 'rate');
   const whole = t / T; // complete seconds
   const rest = t % T; // ticks into the current second
   return whole * R + (rest * R) / T;
@@ -17,7 +21,7 @@ export function refTickToSample(tick, tps, rate) {
 
 /** Smallest tick whose sample is at or after `sample`: ceil(sample · tps / rate). */
 export function refSampleToTick(sample, tps, rate) {
-  const s = BigInt(sample), T = BigInt(tps), R = BigInt(rate);
+  const s = natural(sample, 'sample'), T = positive(tps, 'tps'), R = positive(rate, 'rate');
   const whole = s / R;
   const rest = s % R;
   const n = rest * T;
@@ -26,7 +30,7 @@ export function refSampleToTick(sample, tps, rate) {
 
 /** Frame index containing a tick at a rational rate num/den frames per second. */
 export function refTickToFrame(tick, tps, num, den) {
-  return (BigInt(tick) * BigInt(num)) / (BigInt(tps) * BigInt(den));
+  return (natural(tick, 'tick') * positive(num, 'num')) / (positive(tps, 'tps') * positive(den, 'den'));
 }
 
 /** Linear ramp value: the straight line through (t0, a) and (t1, b), held outside. */
@@ -67,8 +71,12 @@ export const refDbToGain = (db) => 10 ** (db / 20);
  * Pan of a source for a listener in a right-handed Y-up frame looking along
  * `forward`, with right = forward × up. Pan is the sine of the azimuth on the
  * listener's horizontal plane; a source with no horizontal offset is centred.
+ * `forward` and `up` must be unit length and perpendicular: anything else is refused.
  */
 export function refSpatial(listener, forward, up, source, model) {
+  const d3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  if (!(Math.abs(d3(forward, forward) - 1) <= 1e-9 && Math.abs(d3(up, up) - 1) <= 1e-9 && Math.abs(d3(forward, up)) <= 1e-9))
+    throw new RangeError('forward and up must be unit length and perpendicular');
   const rel = [0, 1, 2].map((i) => source[i] - listener[i]);
   const right = [
     forward[1] * up[2] - forward[2] * up[1],
@@ -103,4 +111,18 @@ export function refImpulseRender({ frames, blockSize, sources, gainsAt }) {
       out.set(i, [prev[0] + amp * g.left, prev[1] + amp * g.right]);
     }
   return out;
+}
+
+/**
+ * Amplitude and phase of a cosine at f Hz, by correlating x[from, from + count)
+ * with a cosine and a sine whose time origin is sample 0. Exact for whole cycles.
+ */
+export function refTone(x, f, rate, from, count) {
+  let c = 0, s = 0;
+  for (let i = from; i < from + count; i++) {
+    const w = (2 * Math.PI * f * i) / rate;
+    c += x[i] * Math.cos(w);
+    s -= x[i] * Math.sin(w);
+  }
+  return { amplitude: (2 * Math.hypot(c, s)) / count, phase: Math.atan2(s, c) };
 }

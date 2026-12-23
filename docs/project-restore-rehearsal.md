@@ -1,0 +1,117 @@
+# Restoring a project without bringing back deleted media or old access (#548)
+
+**Status: rehearsed locally on synthetic data. No staging or live restore has been
+run, and nothing here authorizes one.** The staging steps are in
+[staging-restore-handoff.md](staging-restore-handoff.md); the byte-for-byte restore
+drill is in [recovery-drills.md](recovery-drills.md).
+
+A backup is older than the project it replaces. Copying it back also brings back
+files, scenes, review links and tokens that were removed since, and runs that were
+already paid for. The control test shows all of that happening with a plain restore.
+It also shows the least visible problem: a scene restored to *different* content
+with the *same* revision number accepts an edit made against the old content.
+
+## How a restore reopens
+
+Everything happens while the restored copy is closed to people, tools and queues.
+
+1. **Decide.** `prepareIsolatedRestore` (`scripts/drills/recovery-fence.ts`) needs
+   the backup manifest, the withdrawal history kept *outside* the backup with no
+   gap since the backup was taken, fresh evidence, and three different people: one
+   prepares, one validates, one approves reopening. Otherwise the restore is held.
+   A project withdrawn after the backup is never restored.
+2. **Plan.** `planReopen` (`scripts/drills/recovery-reopen.ts`) turns that into
+   statements and object deletes. It holds, naming what is missing, if the highest
+   issued revision is unknown or a kept file is absent or has other bytes.
+3. **Apply.** Run the statements in one D1 batch, then the object deletes.
+4. **Read back.** `reopenProblems` compares the stores with the plan. Open only
+   when it returns nothing. After an interruption, start again from the backup in
+   an empty target; a second plan on a changed copy is held.
+
+| What | What the plan does |
+| --- | --- |
+| Scenes | Numbered one above the highest revision ever issued. The Worker's normal 409 then refuses every older editor. Content is unchanged. |
+| Brief draft | The same, by draft version. A draft discarded since the backup stays discarded. |
+| Deleted files and scenes | Removed again. Any object the manifest does not list is removed too. |
+| Revoked review links and tokens | Revoked again. |
+| Sessions, sign-in codes, connector refresh tokens | All removed. Signing out leaves no withdrawal record, so none is trusted. Everyone signs in again. |
+| Unfinished generation jobs | `blocked`, which cannot be retried, until someone looks up the outcome at the provider. A job proven never sent becomes `interrupted`, which its owner can retry. |
+| Unfinished exports | Failed and cancelled. No provider is involved; export again. |
+
+The Worker itself is not changed.
+
+## Results, 23 December 2026
+
+`npx vitest run worker/test/restore-rehearsal.test.ts` on base `f07f69b2`. The backup
+is taken at revision 9 and the live project goes on to 12.
+
+| | Restored to 9 | Restored to different content numbered 12 |
+| --- | --- | --- |
+| Reopened at revision | 13 | 13 |
+| Edits based on 9, 10, 11 or 12 | refused (409) | refused (409) |
+| Edit held by an open editor | intact; accepted once based on 13 | the same |
+| Deleted file, deleted scene | 404 | 404 |
+| Revoked review link, revoked token | 410, 401 | 410, 401 |
+| Every old queue message again, then old job alarms | no provider call, no file, no change in recorded cost | the same |
+| Take saved before the backup | reads the same | reads the same |
+| Lost since the backup | 3 scene edits, 1 uploaded file, 1 draft save | the same |
+| Jobs left for a person to resolve | 2 | 2 |
+| D1 restored / R2 restored / verified, ms | 9 / 15 / 51 | 9 / 13 / 44 |
+
+The times are a few rows and small files in local emulation. **They say nothing about
+how long a real restore takes.** Coordinators are not restored: they keep their
+storage, as after an in-place restore, and their old alarms were run.
+
+Removing any one rule from the plan made the rehearsal fail (11 of 11 tried).
+
+## Not run
+
+| Acceptance item | State |
+| --- | --- |
+| Isolated staging restore with real D1, R2, queues and coordinators | **Not run.** Needs an approved staging target and an owner. |
+| Tabletop: operator unavailable, credentials replaced | **Not run.** Needs people; script below. The offline check only shows that a missing or doubled role holds the restore. |
+| Rollback floor and owner per store | **Not assigned.** The owner fills in the table below. |
+| Browser editor rejoining after a restore | **Not run here.** The server's refusal and an open socket are covered. |
+| Credit wallet reservations (#360) | **Not covered.** No wallet is funded. Recorded job cost is checked. |
+
+## Known gaps
+
+- **No withdrawal history is kept outside the database today**, so the plan holds.
+  A real restore would first have to read it from the damaged database. Keeping a
+  record elsewhere is a product decision.
+- **The highest revision is only partly recorded elsewhere.** Each scene's
+  coordinator keeps a copy of its latest scene, which a database restore does not
+  touch. That copy is best effort: a failed write is only logged, and deleting the
+  scene clears it. It is a lead, not proof.
+- **D1 Time Travel restores the whole database in place**, not one project, and does
+  not touch R2. A deleted file returns only if R2 is also restored from a copy. The
+  rehearsal restores both.
+- **Subscriptions and Stripe events** go back with D1 and must be reconciled with Stripe.
+- **Runs started after the backup** have no restored row, so their cost is missing
+  from usage figures. Take it from the provider's own records.
+- **A review comment, decision or export made after the backup** is lost and is not counted.
+- **An editor's open connection** outlives its deleted session until the Worker restarts.
+  Its old edits are refused, but restart the Worker before opening.
+- **Accounts and admin grants** are outside this plan. Check them by hand.
+
+## Tabletop script
+
+Three people, 45 minutes, no real credentials. Write down what happened, not what should have.
+
+1. The person who approves reopening cannot be reached. Who takes over, and who confirms
+   they did not also prepare or validate?
+2. The deployment token is suspected stolen. Who replaces it, in what order, and what stops
+   working meanwhile? Is the old one proven dead before the restore continues?
+3. The withdrawal history has a gap of one entry. Who may decide what it was? The restore
+   stays held until then.
+4. Two jobs are `blocked`. Who looks them up at the provider, and who tells the customer?
+
+| Store | Oldest backup we would accept | Oldest Worker version that reads it | Owner |
+| --- | --- | --- | --- |
+| D1 | to be decided | to be decided | to be assigned |
+| R2 | to be decided | to be decided | to be assigned |
+| Coordinators and queues | not restored | to be decided | to be assigned |
+
+## Rollback
+
+The code is a planning module and tests; nothing calls it at runtime. Revert the commit.

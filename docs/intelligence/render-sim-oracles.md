@@ -15,6 +15,22 @@ closed: pinned tolerances, recomputed verdicts and summary, digests of the
 product files and of the checker, `deviceClass: cpu-reference`,
 `evidenceKind: fixture` and the required not-run areas.
 
+## Two levels of check
+
+`validate.mjs` checks that a receipt is well formed and agrees with itself. That is not
+evidence: a receipt with one invented case that agrees with itself also passes. To use a
+receipt as evidence, replay it from a clean checkout of the commit you trust:
+
+```bash
+node --import tsx scripts/intelligence/domain/oracles/render-sim/oracle.ts --verify render-sim-oracle.json --sha <trusted commit>
+```
+
+This rebuilds the receipt and refuses any difference in the cases, inputs, expected and
+actual values, file digests, findings or not-run list. It also refuses a missing or different
+commit, uncommitted changes and a failing verdict. Floating-point values may differ by
+1e-12 between machines. A match shows that the receipt describes this source, not who
+made it: signing belongs to #584 and #586.
+
 ## What is checked
 
 | Area | Product code | Oracle | Tolerance |
@@ -23,18 +39,22 @@ product files and of the checker, `deviceClass: cpu-reference`,
 | Coverage | `rasterize` ids | pixel-centre count of rectangles with edges on whole or quarter pixels | exact |
 | Fill rule | `rasterize` ids | diagonal and shared edge through pixel centres: no crack, no gap | exact |
 | Depth | `rasterize` ids | nearer wins in either order; an exact tie keeps the first submitted | exact |
-| Antialiasing | `rasterize` linear | edge on a stratum boundary covers exactly 3/4 of 16 samples for any seed; inside a stratum, within 1/n | 1e-6; 0.25 |
+| Antialiasing | `rasterize` linear | edge on a stratum boundary covers exactly 3/4 of 16 samples for any seed; inside a stratum, within 1/n for one seed, and the mean over 256 seeds matches the area, so a biased or ignored jitter fails | 1e-6; 0.25; 0.015 |
 | Furnace | `rasterize` linear | unlit white is exactly 1; ambient-only is albedo x ambient | 0; 1e-6 |
 | Lambert and energy | `rasterize` linear | floor under a point light, per pixel; inverse square (h vs 2h is 4x); pi x radiance / irradiance = albedo | 1e-5 |
-| Integrators | none in product | observed order of explicit Euler, semi-implicit Euler, RK4 on x'' = -w^2 x; explicit Euler energy grows by exactly (1 + w^2 dt^2)^n; semi-implicit keeps its modified energy | 0.1; 1e-9 |
-| Walk collision | `shared/lens/games/collision.ts` | swept time of impact (slab method) against the expanded box; step-up height; ramp height; tunnelling threshold | exact labels; 1e-12 m; 1e-9 m |
+| Integrators | none in product | observed order of explicit Euler, semi-implicit Euler, RK4 on x'' = -w^2 x, from position and velocity together, at three end times and two step counts; explicit Euler energy grows by exactly (1 + w^2 dt^2)^n; semi-implicit keeps its modified energy | 0.1; 1e-9 |
+| Walk collision | `shared/lens/games/collision.ts` | swept time of impact (slab method) against the expanded box; step-up height; ramp height; tunnelling threshold; grazing a side or stopping on a face is not a hit | exact labels; 1e-12 m; 1e-9 m |
 
 `reference.mjs` imports nothing, and a test enforces that. The product
-functions are injected, and fourteen deliberately wrong products are each
+functions are injected, and sixteen deliberately wrong products are each
 caught (aspect ignored, no culling, a dropped triangle, a reversed tie rule,
 ignored samples, wrong exposure or ambient, intensity off by pi, distance not
 squared, a throwing rasterizer, collision ignored, radius ignored, step height
-ignored, ramp reversed). Twenty-three tampered receipts are refused.
+ignored, ramp reversed, jitter seed ignored, touching counted as a hit). Twenty-three tampered receipts are refused.
+
+The time-of-impact reference treats the box as open: contact means entering its
+interior. Degenerate cameras, a light on the shaded point and a system with no
+energy are refused rather than given a number.
 
 ## Findings (measured, not fixed here)
 
@@ -56,14 +76,14 @@ ignored, ramp reversed). Twenty-three tampered receipts are refused.
 `gpu-renderer` (`GPU_RENDERERS` is empty), `shader-validation` (no shader
 source in the repository), `physics-integrator` (the product has none; the
 integrator oracles check the library and wait for a binding),
-`continuous-collision` (stepCapsule is discrete by design) and
-`physical-device`. These are fixture results on the CPU reference, not
+`continuous-collision` (stepCapsule is discrete by design),
+`physical-device` and `envelope-binding`. These are fixture results on the CPU reference, not
 acceptance.
 
 ## Shared contracts
 
-The payload binds to the SCENO-INT-03 envelope (#583, Session 01) as
-discriminator `oracle-render` once its schema lands. Axis conversions between
+The SCENO-INT-03 envelope schema (#583, Session 01) is now on main. It has no
+domain for oracle results, so this payload is not bound to it until that is agreed. Axis conversions between
 Y-up metres and Z-up millimetres belong to Session 06's geometry oracles
 (#618) and are not repeated here.
 

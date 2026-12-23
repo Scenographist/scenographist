@@ -282,7 +282,8 @@ export function readHistoryBase(
   if (!/^[A-Za-z0-9][A-Za-z0-9._/~^-]{0,199}$/.test(ref)) throw new Error();
   const configPath = projectRelative(root, config);
   const git = (args: string[]) =>
-    execFileSync("git", ["-C", root, ...args], {
+    execFileSync("git", ["-C", root, "-c", "protocol.allow=never", ...args], {
+      env: { ...process.env, GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" },
       maxBuffer: 8 * 1024 * 1024,
       stdio: ["ignore", "pipe", "ignore"],
     });
