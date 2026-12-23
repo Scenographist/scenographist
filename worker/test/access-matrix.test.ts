@@ -246,6 +246,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/takes/:id/components/:other": "owner",
   "POST /api/takes/:id/native-world/v1": "owner",
   "GET /api/takes/:id/native-world/v1": "owner",
+  "GET /api/takes/:id/native-world/v1/score": "owner",
   "GET /api/takes/:id/native-world/v1/compiled": "owner",
   "GET /api/takes/:id/native-world/v1/cells": "owner",
   "GET /api/takes/:id/native-world/v1/files/:digest": "owner",
