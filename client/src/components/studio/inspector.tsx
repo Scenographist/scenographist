@@ -8,6 +8,7 @@ import { WorldInspector } from "./world-inspector";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { LengthInput } from "@/components/ui/length-input";
 import { Input } from "@/components/ui/input";
+import { serverReason } from "@/lib/request-reason";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { GenerateControls } from "./generate-controls";
 import { blockoutKinds, blockoutSettings } from "@shared/scene";
@@ -260,7 +261,7 @@ export function Inspector({
       <section className="border-t pt-3 text-xs">
         <h3 className="mb-2">History</h3>
         {history.isLoading && <p>Loading history…</p>}
-        {history.error && <p role="alert">{history.error.message}</p>}
+        {history.error && <p role="alert">{serverReason(history.error.message)}</p>}
         {history.data?.length === 0 && (
           <p className="text-muted-foreground">No accepted operations.</p>
         )}
@@ -345,7 +346,7 @@ export function SceneSummary({ scene, children }: { scene: Scene; children?: Rea
       <section className="border-t pt-3" aria-label="Scene history">
         <h3 className="mb-2">Scene history</h3>
         {history.isLoading && <p role="status">Loading history…</p>}
-        {history.error && <p role="alert">History unavailable · {history.error.message}</p>}
+        {history.error && <p role="alert">History unavailable · {serverReason(history.error.message)}</p>}
         {history.data?.length === 0 && (
           <p className="text-muted-foreground">No accepted operations yet.</p>
         )}

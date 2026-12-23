@@ -43,7 +43,8 @@ it("explains a failed scene load with Retry, All scenes and New empty scene", ()
   render(<SceneLoadFailed error={new Error("502: Storage unavailable")} onRetry={onRetry} onNewScene={onNewScene} />);
   const heading = screen.getByRole("heading", { name: "Scene could not be opened" });
   expect(document.activeElement).toBe(heading);
-  expect(screen.getByText("502: Storage unavailable")).toBeTruthy();
+  expect(screen.getByText("Storage unavailable")).toBeTruthy();
+  expect(screen.queryByText(/502/)).toBeNull();
   expect(screen.getByText("Nothing was changed. Retrying usually works.")).toBeTruthy();
   expect(screen.getByRole("link", { name: "All scenes" }).getAttribute("href")).toBe("/studio");
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -56,6 +57,12 @@ it("keeps 'Scene not found' for a 404 and disables Retry while retrying", () => 
   render(<SceneLoadFailed error={new Error("404: Not found")} onRetry={vi.fn()} onNewScene={vi.fn()} retrying />);
   expect(screen.getByRole("heading", { name: "Scene not found" })).toBeTruthy();
   expect((screen.getByRole("button", { name: "Retrying…" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("says that held edits are kept when the scene is not open to this account", () => {
+  render(<SceneLoadFailed error={new Error("404: Not found")} onRetry={vi.fn()} onNewScene={vi.fn()} unsaved />);
+  expect(screen.getByRole("heading", { name: "Scene not open to this account" })).toBeTruthy();
+  expect(screen.getByText(/not saved yet are kept on this page\. Sign back in/)).toBeTruthy();
 });
 
 it("shows a rolled-back edit over the viewport with the server reason", () => {

@@ -1,0 +1,14 @@
+{
+  "provenance": {
+    "source": "owner-export",
+    "exportedBy": "repository owner",
+    "exportedAt": "2026-12-22T15:21:03Z",
+    "method": "GitHub web settings, read by browser assistant; no rulesets and no classic branch protection, so each candidate of #457 is listed as not required"
+  },
+  "branch": "main",
+  "requiredChecks": [
+    { "check": "ci-gate", "required": false, "mechanism": "none" },
+    { "check": "design-coverage", "required": false, "mechanism": "none" },
+    { "check": "experience-geometry", "required": false, "mechanism": "none" }
+  ]
+}

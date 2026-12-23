@@ -70,6 +70,20 @@ node --test scripts/intelligence/resource-plan.test.mjs
 node --import tsx --test intelligence-worker/test/recovery.test.ts
 ```
 
+## Rollback
+
 Rollback the Worker code with the switch engaged and keep migration 0004 and
 the terminal revocation ledger. Retain verified objects and recovery evidence
 for an owner decision. [Owner commissioning checklist](owner-commissioning.md).
+
+`intelligence-worker/rollback/0004_evidence_revocations.down.sql` removes
+migration 0004 only while no revocation is recorded. Otherwise its first
+statement fails (`evidence_revocations is append-only`) and nothing changes.
+The 0002 rollback refuses to run while 0004 is applied. Without these checks, rolling back and
+re-applying 0002 brought back a rights view that ignores the ledger, so an
+approval restored from an export read as current after it had been revoked.
+Run each script as one transaction, or stop at the first error.
+
+```bash
+node --import tsx --test intelligence-worker/test/rollback.test.ts
+```

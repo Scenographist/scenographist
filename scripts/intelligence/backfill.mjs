@@ -21,7 +21,10 @@
 //     tries it again; a rate limit longer than a minute stops the invocation;
 //   - expired or permanently gone artifacts are stored as missing receipts
 //     and are never a pass;
-//   - a re-run attempt is its own directory, beside the earlier ones.
+//   - a re-run attempt is its own directory, beside the earlier ones;
+//   - once the walk is complete, pages left over from the budget re-read older
+//     history for runs re-run since they were passed. The place reached is
+//     kept in its own file, so a full pass can take several invocations.
 //
 // Every collected artifact has an idempotent ID (eventId in collector.mjs).
 
@@ -34,6 +37,8 @@ import { ARTIFACT_NAME, CollectorError, SCHEMA as COLLECTION_SCHEMA, OUTCOMES, c
 
 export const SCHEMA = 'sceno.intelligence.backfill-checkpoint/v1';
 export const CHECKPOINT_FILE = 'checkpoint.json';
+export const RECHECK_SCHEMA = 'sceno.intelligence.backfill-recheck/v1';
+export const RECHECK_FILE = 'recheck.json';
 
 export const LIMITS = Object.freeze({
   pages: 10, // run-list pages of 100 taken per invocation
@@ -170,13 +175,17 @@ function canonicalCheckpoint(c) {
 export function writeCheckpoint(outDir, c) {
   const problems = validateCheckpoint(c, c?.repository);
   if (problems.length) fail(problems.includes('too many entries') ? 'checkpoint-full' : 'checkpoint-invalid', problems[0]);
+  writeDurably(outDir, CHECKPOINT_FILE, canonicalCheckpoint(c));
+}
+
+function writeDurably(outDir, file, text) {
   mkdirSync(outDir, { recursive: true, mode: 0o700 });
-  const path = join(outDir, CHECKPOINT_FILE);
-  const tmp = join(outDir, `.${CHECKPOINT_FILE}.${randomBytes(6).toString('hex')}.tmp`);
+  const path = join(outDir, file);
+  const tmp = join(outDir, `.${file}.${randomBytes(6).toString('hex')}.tmp`);
   try {
     const fd = openSync(tmp, 'wx', 0o600);
     try {
-      writeSync(fd, canonicalCheckpoint(c));
+      writeSync(fd, text);
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -196,6 +205,26 @@ export function writeCheckpoint(outDir, c) {
     if (dfd !== undefined) closeSync(dfd);
   }
 }
+
+// ---------------------------------------------------------------- recheck position
+
+/**
+ * The rank (1 = oldest) of the next run to recheck, or null to start again
+ * from the newest. It only says where to resume reading: it marks nothing as
+ * collected, so a missing, damaged or foreign file safely means "start again".
+ */
+export function readRecheck(outDir, repository, workflow = null) {
+  try {
+    const c = parseJson(decodeUtf8(readFileSync(join(outDir, RECHECK_FILE))));
+    const ok = fieldsOf(c) === 'nextRank,repository,schema,workflow' && c.schema === RECHECK_SCHEMA && c.repository === repository && c.workflow === workflow;
+    return ok && Number.isSafeInteger(c.nextRank) && c.nextRank >= 1 ? c.nextRank : null;
+  } catch {
+    return null;
+  }
+}
+
+const writeRecheck = (outDir, repository, workflow, nextRank) =>
+  writeDurably(outDir, RECHECK_FILE, JSON.stringify({ schema: RECHECK_SCHEMA, repository, workflow, nextRank }) + '\n');
 
 // ---------------------------------------------------------------- runs
 
@@ -308,7 +337,8 @@ function storedRunRecord(outDir, repository, runId, attempt) {
  *   outDir      the store; checkpoint.json lives at its root
  *   workflow    optional workflow file name (ci.yml) to limit the walk; fixed per store
  *   pages       run-list pages taken this invocation (default 10), plus at
- *               most 5 read only to find where the walk stopped
+ *               most 5 read only to find where the walk stopped. Once the
+ *               walk is complete, what is left rechecks older runs
  *   expectFor   optional (runId, attempt) => expect map for collectRun
  *   retries     extra tries for transient failures (default 3)
  *   sleep       ms => Promise, for backoff (tests pass a recorder)
@@ -326,6 +356,7 @@ export async function backfill(opts) {
 
   const checkpoint = readCheckpoint(outDir, repository, workflow ?? null);
   const walk = checkpoint.walk;
+  const wasComplete = walk.done;
   const pending = new Set(checkpoint.pending);
   const summary = { collected: [], recovered: [], skipped: 0, failed: [], gaveUp: 0, tooManyAttempts: [], pending: 0, complete: walk.done, stopped: null };
   const save = () => {
@@ -545,6 +576,25 @@ export async function backfill(opts) {
       save();
       before = { page, lastId: body.runs.at(-1).id, total: body.total };
       page++;
+    }
+
+    // 5. Recheck: new attempts of runs behind page 1. Skipped in the
+    // invocation that completes the walk, which has just read those pages.
+    // Arrivals only push runs further down, so the rank never lands past a
+    // run not yet rechecked. A run that deletions move past a read is seen by
+    // the next pass, which starts from page 2 again.
+    if (wasComplete && total > 100) {
+      const rank = readRecheck(outDir, repository, workflow ?? null);
+      for (let at = rank === null ? 2 : Math.max(2, pageOf(total, rank)); canRead(); at++) {
+        const body = await readPage(at);
+        counted(true);
+        if (!(await take(body.runs))) return finish();
+        save(); // a re-run still in progress is now pending
+        const next = body.total - at * 100;
+        const last = body.runs.length < 100 || next < 1;
+        writeRecheck(outDir, repository, workflow ?? null, last ? null : next);
+        if (last) break;
+      }
     }
   } catch (e) {
     if (e instanceof RateLimitStop) {

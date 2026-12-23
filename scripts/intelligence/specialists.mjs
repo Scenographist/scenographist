@@ -2,9 +2,9 @@
 // independent review. Offline contracts and checks only: nothing here runs a
 // model, calls a network, reads a secret, pushes, merges or deploys.
 //
-// Inputs are data: a roles document, evaluation results (the port SCENO-INT-29,
-// #609, will fill; fixtures stand in until then), a task and a review. Every
-// output is a deterministic record naming the inputs' digests.
+// Inputs are data: a roles document, evaluation results (scorecards.mjs builds
+// them from #609's sealed scores), a task and a review. Every output is a
+// deterministic record naming the inputs' digests.
 //
 // Schemas are provisional until SCENO-INT-03 (#583). Until then the validate*
 // functions below are the closed checks: unknown fields are refused.
@@ -13,9 +13,9 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 export const ROLES_SCHEMA = 'sceno.intelligence.specialist-roles/v1';
-export const EVALUATIONS_SCHEMA = 'sceno.intelligence.role-evaluations/v1';
-export const TASK_SCHEMA = 'sceno.intelligence.task/v1';
-export const ROUTE_SCHEMA = 'sceno.intelligence.route-decision/v1';
+export const EVALUATIONS_SCHEMA = 'sceno.intelligence.role-evaluations/v2';
+export const TASK_SCHEMA = 'sceno.intelligence.task/v2';
+export const ROUTE_SCHEMA = 'sceno.intelligence.route-decision/v2';
 export const REVIEW_SCHEMA = 'sceno.intelligence.review/v1';
 export const REVIEW_CHECK_SCHEMA = 'sceno.intelligence.review-check/v1';
 
@@ -40,8 +40,21 @@ export const FORBIDDEN_ACTIONS = Object.freeze([
   'merge', 'deploy', 'spend', 'provision', 'read_secret', 'network', 'train', 'acquire_model', 'push', 'open_pr', 'post_comment', 'close_issue', 'approve_pr', 'edit_ci_gate',
 ]);
 
-/** Default routing policy. Every field is recorded in each decision. */
-export const DEFAULT_POLICY = Object.freeze({ minTrials: 20, minLowerBound: 0.7, tieMargin: 0.02, z: 1.96 });
+/**
+ * The implementation proposal's L3 pass rates, by class of work. These are
+ * observed rates (passes / trials); the Wilson floor below applies as well.
+ */
+export const CLASS_BARS = Object.freeze({
+  routine: 0.9, 'isolated-feature': 0.85, ci: 0.85, numerical: 0.85, 'cross-file': 0.8, security: 1, provenance: 1,
+});
+export const TASK_CLASSES = Object.freeze(Object.keys(CLASS_BARS));
+
+/**
+ * Default routing policy. Every field is recorded in each decision.
+ * `maxInterventionRate` is the owner's number and is not set: until it is,
+ * routing records interventions without judging them and no scorecard can meet L3.
+ */
+export const DEFAULT_POLICY = Object.freeze({ minTrials: 20, minLowerBound: 0.7, tieMargin: 0.02, z: 1.96, classBars: CLASS_BARS, maxInterventionRate: null });
 
 const SHA = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -149,25 +162,56 @@ export function validateRoles(doc) {
 
 // ---- evaluations (the #609 port) -------------------------------------------
 
-const EVAL_FIELDS = ['roleId', 'roleVersion', 'suiteId', 'suiteDigest', 'startingSha', 'model', 'runtime', 'seed', 'budget', 'trials', 'passes', 'scorerId', 'contamination'];
+const EVAL_FIELDS = ['roleId', 'roleVersion', 'taskClass', 'suiteId', 'suiteDigest', 'planDigest', 'runDigest', 'oracleDigest', 'startingSha', 'model', 'runtime', 'seed', 'budget', 'trials', 'passes', 'interventions', 'producedBy', 'scorerId', 'contamination'];
+const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+const count = (n) => Number.isSafeInteger(n) && n >= 0;
+const hasExactly = (v, keys) => isObject(v) && Object.keys(v).length === keys.length && keys.every((k) => Object.hasOwn(v, k));
 
 /** Problems in an evaluations document; empty when valid. */
 export function validateEvaluations(doc) {
   const out = [];
-  if (!doc || typeof doc !== 'object') return [problem('not-object', 'evaluations')];
+  if (!isObject(doc)) return [problem('not-object', 'evaluations')];
   unknownKeys(doc, ['schema', 'results'], 'evaluations', out);
   if (doc.schema !== EVALUATIONS_SCHEMA) out.push(problem('schema', `expected ${EVALUATIONS_SCHEMA}`));
   if (!Array.isArray(doc.results)) return [...out, problem('results', 'results must be an array')];
+  const runs = new Set();
   for (const [i, e] of doc.results.entries()) {
     const at = `results[${i}]`;
+    if (!isObject(e)) { out.push(problem('not-object', at)); continue; }
     unknownKeys(e, EVAL_FIELDS, at, out);
     if (!ID.test(e.roleId ?? '') || !Number.isSafeInteger(e.roleVersion)) out.push(problem('role', at));
+    if (!TASK_CLASSES.includes(e.taskClass)) out.push(problem('task-class', `${at}: ${e.taskClass}`));
+    if (typeof e.suiteId !== 'string' || !e.suiteId) out.push(problem('suite-id', at));
     if (!HEX64.test(e.suiteDigest ?? '')) out.push(problem('suite-digest', at));
+    for (const k of ['planDigest', 'runDigest', 'oracleDigest']) if (!HEX64.test(e[k] ?? '')) out.push(problem('provenance', `${at}.${k}`));
     if (!SHA.test(e.startingSha ?? '')) out.push(problem('starting-sha', at));
-    if (!Number.isSafeInteger(e.trials) || !Number.isSafeInteger(e.passes) || e.trials < 0 || e.passes < 0 || e.passes > e.trials) out.push(problem('counts', at));
+    if (!hasExactly(e.model, ['id', 'digest', 'generation']) || typeof e.model.id !== 'string' || !e.model.id || !HEX64.test(e.model.digest ?? '') || !(e.model.generation === null || (typeof e.model.generation === 'string' && e.model.generation))) out.push(problem('model', at));
+    if (!hasExactly(e.runtime, ['name', 'version']) || !Object.values(e.runtime).every((v) => typeof v === 'string' && v)) out.push(problem('runtime', at));
+    if (!count(e.seed)) out.push(problem('seed', at));
+    if (!hasExactly(e.budget, ['maxOutputTokens', 'maxWallMs', 'maxToolCalls']) || !Object.values(e.budget).every(count)) out.push(problem('budget', at));
+    if (!count(e.trials) || !count(e.passes) || e.passes > e.trials) out.push(problem('counts', at));
+    if (!count(e.interventions) || e.interventions > e.trials) out.push(problem('interventions', at));
     if (!['clean', 'suspected'].includes(e.contamination)) out.push(problem('contamination', at));
+    if (typeof e.producedBy !== 'string' || !e.producedBy) out.push(problem('producer', at));
     if (typeof e.scorerId !== 'string' || !e.scorerId) out.push(problem('scorer', at));
+    const key = canonical([e.roleId, e.roleVersion, e.taskClass, e.runDigest]);
+    if (runs.has(key)) out.push(problem('duplicate-result', at));
+    runs.add(key);
   }
+  return out;
+}
+
+/** Problems in a policy. A missing bar must refuse, never read as "no bar". */
+export function validatePolicy(p) {
+  if (!isObject(p)) return [problem('policy', 'not an object')];
+  const out = [];
+  unknownKeys(p, Object.keys(DEFAULT_POLICY), 'policy', out);
+  const rate = (v) => Number.isFinite(v) && v >= 0 && v <= 1;
+  if (!Number.isSafeInteger(p.minTrials) || p.minTrials < 1) out.push(problem('policy', 'minTrials'));
+  for (const k of ['minLowerBound', 'tieMargin']) if (!rate(p[k])) out.push(problem('policy', k));
+  if (!Number.isFinite(p.z) || p.z <= 0) out.push(problem('policy', 'z'));
+  if (!hasExactly(p.classBars, TASK_CLASSES) || !Object.values(p.classBars).every(rate)) out.push(problem('policy', 'classBars needs a rate for every task class'));
+  if (p.maxInterventionRate !== null && !rate(p.maxInterventionRate)) out.push(problem('policy', 'maxInterventionRate must be null (not set) or a rate'));
   return out;
 }
 
@@ -177,10 +221,11 @@ export function validateEvaluations(doc) {
 export function validateTask(task) {
   const out = [];
   if (!task || typeof task !== 'object') return [problem('not-object', 'task')];
-  unknownKeys(task, ['schema', 'id', 'baseSha', 'paths', 'domains', 'actions'], 'task', out);
+  unknownKeys(task, ['schema', 'id', 'baseSha', 'taskClass', 'paths', 'domains', 'actions'], 'task', out);
   if (task.schema !== TASK_SCHEMA) out.push(problem('schema', `expected ${TASK_SCHEMA}`));
   if (!ID.test(task.id ?? '')) out.push(problem('id', 'task.id'));
   if (!SHA.test(task.baseSha ?? '')) out.push(problem('base-sha', 'task.baseSha must be a 40-hex commit'));
+  if (!TASK_CLASSES.includes(task.taskClass)) out.push(problem('task-class', `task.taskClass must be one of ${TASK_CLASSES.join(', ')}`));
   if (!Array.isArray(task.paths) || task.paths.length === 0) out.push(problem('paths', 'task.paths'));
   else for (const p of task.paths) if (!safePath(p)) out.push(problem('unsafe-path', String(p)));
   if (!Array.isArray(task.domains) || task.domains.some((d) => !DOMAINS.includes(d))) out.push(problem('domains', 'task.domains'));
@@ -188,26 +233,52 @@ export function validateTask(task) {
   return out;
 }
 
-/** The best usable measurement of one role, or why there is none. */
-function measure(role, evaluations, policy) {
+/**
+ * One role's measurement for one class of work, or why it does not qualify.
+ * Every usable result must clear every bar, and the lowest is the one
+ * reported: repeating a run until one passes does not help.
+ */
+export function measure(role, taskClass, evaluations, policy) {
+  const no = (code, detail, worst) => ({ ok: false, code, detail: `${role.id} (${taskClass}): ${detail}`, worst });
   const all = evaluations.results.filter((e) => e.roleId === role.id);
-  if (!all.length) return { ok: false, code: 'unmeasured', detail: `${role.id} has no evaluation` };
+  if (!all.length) return no('unmeasured', 'no evaluation');
   const current = all.filter((e) => e.roleVersion === role.version);
-  if (!current.length) return { ok: false, code: 'stale-evaluation', detail: `${role.id} v${role.version} has evaluations only for other versions` };
-  const clean = current.filter((e) => e.contamination === 'clean');
-  if (!clean.length) return { ok: false, code: 'contaminated', detail: `${role.id}: every evaluation is suspected of contamination` };
-  const independent = clean.filter((e) => e.scorerId !== role.id);
-  if (!independent.length) return { ok: false, code: 'self-scored', detail: `${role.id} scored itself` };
+  if (!current.length) return no('stale-evaluation', `v${role.version} has evaluations only for other versions`);
+  const inClass = current.filter((e) => e.taskClass === taskClass);
+  if (!inClass.length) return no('unmeasured-class', 'no evaluation for this class of work');
+  const clean = inClass.filter((e) => e.contamination === 'clean');
+  if (!clean.length) return no('contaminated', 'every evaluation is suspected of contamination');
+  const independent = clean.filter((e) => e.scorerId !== role.id && e.scorerId !== e.producedBy);
+  if (!independent.length) return no('self-scored', 'scored by itself or by its own runner');
   const enough = independent.filter((e) => e.trials >= policy.minTrials);
-  if (!enough.length) return { ok: false, code: 'too-few-trials', detail: `${role.id}: fewer than ${policy.minTrials} trials` };
-  const scored = enough
+  if (!enough.length) return no('too-few-trials', `fewer than ${policy.minTrials} trials`);
+  const worst = enough
     .map((e) => ({ e, lower: wilsonLower(e.passes, e.trials, policy.z) }))
-    .sort((a, b) => b.lower - a.lower || (a.e.suiteDigest < b.e.suiteDigest ? -1 : 1));
-  const best = scored[0];
-  if (best.lower < policy.minLowerBound)
-    return { ok: false, code: 'below-threshold', detail: `${role.id}: lower bound ${best.lower.toFixed(4)} < ${policy.minLowerBound}`, best };
-  return { ok: true, best };
+    .sort((a, b) => a.lower - b.lower || (a.e.runDigest < b.e.runDigest ? -1 : 1))[0];
+  if (new Set(enough.map((e) => canonical(e.budget))).size > 1) return no('budget-mismatch', 'evaluations ran under different budgets', worst);
+  if (worst.lower < policy.minLowerBound) return no('below-threshold', `lower bound ${worst.lower.toFixed(4)} < ${policy.minLowerBound}`, worst);
+  const bar = policy.classBars[taskClass];
+  const low = enough.find((e) => e.passes / e.trials < bar);
+  if (low) return no('below-class-bar', `${low.passes}/${low.trials} is under the ${bar} bar`, worst);
+  if (policy.maxInterventionRate !== null) {
+    const helped = enough.find((e) => e.interventions / e.trials > policy.maxInterventionRate);
+    if (helped) return no('too-many-interventions', `${helped.interventions}/${helped.trials} needed a person, limit ${policy.maxInterventionRate}`, worst);
+  }
+  return { ok: true, worst };
 }
+
+/** The classes a role must be measured in: the task's own, plus security where the security role must review a path. */
+export function requiredClasses(task, roles) {
+  const guarded = roles.filter((r) => r.domain === 'security').flatMap((r) => r.mustReview ?? []);
+  const sensitive = task.paths.some((p) => guarded.some((g) => globMatcher(g)(p)));
+  return Array.from(new Set([task.taskClass, ...(sensitive ? ['security'] : [])]));
+}
+
+/** One evaluation as cited by a decision or a scorecard. */
+export const cite = ({ e, lower }) => ({
+  taskClass: e.taskClass, suiteId: e.suiteId, suiteDigest: e.suiteDigest, planDigest: e.planDigest, runDigest: e.runDigest, startingSha: e.startingSha, scorerId: e.scorerId, budget: e.budget,
+  trials: e.trials, passes: e.passes, interventions: e.interventions, lowerBound: Number(lower.toFixed(6)),
+});
 
 /**
  * Routes one task to one specialist role, or abstains with reasons.
@@ -215,7 +286,7 @@ function measure(role, evaluations, policy) {
  * that needs decomposition (#611), goes to a person.
  */
 export function route(task, rolesDoc, evaluations, policy = DEFAULT_POLICY) {
-  const invalid = [...validateTask(task), ...validateRoles(rolesDoc), ...validateEvaluations(evaluations)];
+  const invalid = [...validateTask(task), ...validateRoles(rolesDoc), ...validateEvaluations(evaluations), ...validatePolicy(policy)];
   const base = {
     schema: ROUTE_SCHEMA,
     taskId: task?.id ?? null,
@@ -249,22 +320,31 @@ export function route(task, rolesDoc, evaluations, policy = DEFAULT_POLICY) {
     return abstain([{ code: 'needs-decomposition', detail: `no single role owns every path with every action; owners: ${spanning.join(', ')}` }]);
   }
 
-  const measured = candidates.map((r) => ({ role: r, m: measure(r, evaluations, policy) }));
-  const qualified = measured.filter((x) => x.m.ok).sort((a, b) => b.m.best.lower - a.m.best.lower || (a.role.id < b.role.id ? -1 : 1));
-  if (!qualified.length) return abstain(measured.map((x) => ({ code: x.m.code, detail: x.m.detail })));
-  if (qualified.length > 1 && qualified[0].m.best.lower - qualified[1].m.best.lower < policy.tieMargin)
+  const classes = requiredClasses(task, roles);
+  const measured = candidates.map((role) => {
+    const each = classes.map((c) => measure(role, c, evaluations, policy));
+    return { role, ok: each.every((m) => m.ok), each, lower: each[0].worst?.lower ?? 0 };
+  });
+  const qualified = measured.filter((x) => x.ok).sort((a, b) => b.lower - a.lower || (a.role.id < b.role.id ? -1 : 1));
+  if (!qualified.length) return abstain(measured.flatMap((x) => x.each.filter((m) => !m.ok).map((m) => ({ code: m.code, detail: m.detail }))));
+  // Roles are only comparable when they were measured with the same budget, including the ones that fell short.
+  for (const [i, c] of classes.entries()) {
+    const rivals = measured.filter((x) => x.each[i].worst);
+    if (new Set(rivals.map((x) => canonical(x.each[i].worst.e.budget))).size > 1)
+      return abstain([{ code: 'budget-mismatch', detail: `${rivals.map((x) => x.role.id).join(' and ')} were measured under different ${c} budgets` }]);
+  }
+  if (qualified.length > 1 && qualified[0].lower - qualified[1].lower < policy.tieMargin)
     return abstain([{ code: 'ambiguous', detail: `${qualified[0].role.id} and ${qualified[1].role.id} are within ${policy.tieMargin}` }]);
 
-  const { role, m } = qualified[0];
+  const { role, each } = qualified[0];
   const required = requiredReviewers(task, role, roles);
   if (!required.length) return abstain([{ code: 'no-independent-reviewer', detail: `${role.id} has no reviewer able to check this task` }]);
-  const e = m.best.e;
   return {
     ...base,
     decision: 'route',
     roleId: role.id,
     roleVersion: role.version,
-    evidence: { suiteId: e.suiteId, suiteDigest: e.suiteDigest, startingSha: e.startingSha, scorerId: e.scorerId, trials: e.trials, passes: e.passes, lowerBound: Number(m.best.lower.toFixed(6)) },
+    evidence: each.map((m) => cite(m.worst)),
     requiredReviewers: required,
     reasons: [],
   };
