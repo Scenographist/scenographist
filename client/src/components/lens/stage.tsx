@@ -13,7 +13,6 @@ import {
   type StageSettings,
 } from "@shared/lens/stage/schema";
 import {
-  absoluteAddress,
   beamPool,
   fixtureOnBar,
   patchTable,
@@ -25,7 +24,7 @@ import {
   type SeatResult,
   type SightlineResult,
 } from "@shared/lens/stage/sightlines";
-import { modeChannels, patchProblems, rigMvr } from "@shared/export/mvr";
+import { modeChannels, occupiedPatch, patchProblems, rigMvr } from "@shared/export/mvr";
 import { stagePlanPdf, stageSectionPdf } from "@shared/export/plans";
 import { Button } from "@/components/ui/button";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
@@ -40,11 +39,12 @@ const fixtureDefaults: Record<FixtureParams["type"], { beamAngle: number; colour
   wash: { beamAngle: 50, colour: "#ffffff", mode: "1ch" },
   "moving head": { beamAngle: 18, colour: "#e0f2fe", mode: "3ch" },
 };
-/** Next free DMX address after the last patched fixture in universe 1 onwards. */
-export function nextPatch(fixtures: FixtureParams[]) {
+/** Next free DMX address after every slot in use, with room for `footprint` channels in one universe. */
+export function nextPatch(fixtures: FixtureParams[], footprint = 1) {
   let end = 0;
-  for (const f of fixtures) end = Math.max(end, absoluteAddress(f) + modeChannels(f.type).length - 1);
-  const next = end + 1;
+  for (const f of fixtures) for (const s of occupiedPatch(f)) end = Math.max(end, (s.universe - 1) * 512 + s.slot);
+  const room = 512 - (end % 512);
+  const next = end + 1 + (room < footprint ? room : 0);
   return {
     channel: fixtures.reduce((m, f) => Math.max(m, f.channel), 0) + 1,
     universe: Math.floor((next - 1) / 512) + 1,
@@ -57,7 +57,7 @@ export function hangFixture(bar: SceneObject, offset: number, type: FixtureParam
   const params: FixtureParams = {
     type,
     mode: d.mode,
-    ...nextPatch(existing),
+    ...nextPatch(existing, modeChannels(type).length),
     colour: d.colour,
     purpose: "",
     positionId: bar.id,
