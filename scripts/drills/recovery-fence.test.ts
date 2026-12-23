@@ -41,3 +41,13 @@ test("holds reopening on missing withdrawals, stale telemetry, mismatched bytes 
   for (const candidate of cases) assert.deepEqual(prepareIsolatedRestore(backup, candidate, backup.sceneDigest, 10), { state: "held" });
   assert.deepEqual(prepareIsolatedRestore(backup, authority, "a".repeat(64), 10), { state: "held" });
 });
+
+test("holds a withdrawn project and names scenes deleted after the backup", () => {
+  const backup = { projectId: "fixture", historyThrough: 2, revision: 9, sceneDigest: "b".repeat(64), media: [], grants: [] };
+  const withdraw = (target: "scene" | "project", id: string) => prepareIsolatedRestore(backup, {
+    ...authority, historyThrough: 3, withdrawals: [{ sequence: 3, projectId: "fixture", target, id }],
+  }, backup.sceneDigest, 10);
+  assert.deepEqual(withdraw("project", "fixture"), { state: "held" });
+  const scene = withdraw("scene", "deleted-scene");
+  assert.deepEqual(scene.state === "verified" && scene.deletedScenes, ["deleted-scene"]);
+});
