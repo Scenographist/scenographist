@@ -10,11 +10,13 @@
 import { glbJson, glbParts } from "../shared/glb-parts";
 import type { Env } from "./env";
 import type { Quality } from "../shared/dress";
+import { executionRefused, HOSTED_OFF } from "./services/executionPolicy";
 import { adapterConfig, adapterProblem, findAdapter, type StartInput } from "./services/adapters";
 import { hostAccess } from "./lib/hostUrls";
 import type { ProviderId } from "./services/providers";
 import { quoteJob } from "./services/jobs";
 import { SubmissionBusy, SubmissionUnknown } from "./lib/providerHttp";
+import { PROVIDER_OUTCOME_UNKNOWN } from "./lib/job-reconciliation";
 import { assertJobSource } from "./services/jobSource";
 import { ApiError } from "./lib/errors";
 import { handleExportMessage, type ExportMessage } from "./services/export/handler";
@@ -276,6 +278,20 @@ export async function startJob(
   const provider = job.provider;
   if (!provider || provider !== row.provider || kind !== row.kind) return "skipped";
 
+  if (executionRefused(env, provider)) {
+    // Decided before the cap and the retry budget, so a redelivered or
+    // replayed message ends here. A row with no recorded start keeps no quote.
+    const time = new Date().toISOString();
+    await env.DB.prepare(
+      `UPDATE generation_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ?,
+         cost_credits = CASE WHEN started_at IS NULL AND provider_job_id IS NULL THEN NULL ELSE cost_credits END
+       WHERE id = ? AND user_id = ? AND status = 'queued'`,
+    )
+      .bind(HOSTED_OFF, time, time, job.jobId, job.userId)
+      .run();
+    return "skipped";
+  }
+
   const running = await env.DB.prepare(
     "SELECT COUNT(*) AS n FROM generation_jobs WHERE user_id = ? AND status = 'running'",
   )
@@ -419,9 +435,10 @@ export async function startJob(
           ? error
           : new SubmissionUnknown();
       await env.DB.prepare(
-        "UPDATE generation_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'running' AND provider_job_id IS NULL",
+        "UPDATE generation_jobs SET status = 'failed', status_reason = ?, error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'running' AND provider_job_id IS NULL",
       )
         .bind(
+          PROVIDER_OUTCOME_UNKNOWN,
           failure.message,
           new Date().toISOString(),
           new Date().toISOString(),
@@ -449,17 +466,19 @@ export async function startJob(
     .run();
 
   if (!started.meta.changes) {
-    // Cancel may have arrived while /run was in flight. The provider accepted
-    // the task, so record it on the cancelled row (its quote is kept) for
-    // reconciliation, then ask the provider to stop it, best effort.
-    await env.DB.prepare(
-      "UPDATE generation_jobs SET provider = ?, provider_job_id = ?, started_at = ?, updated_at = ? WHERE id = ? AND status = 'cancelled' AND provider_job_id IS NULL",
+    // Keep a late task ID for reconciliation. Only an explicit cancellation
+    // can trigger provider cancellation after the job has stopped. Layout and
+    // split cancels still record that stop as failed with error "Cancelled".
+    const stopped = await env.DB.prepare(
+      `UPDATE generation_jobs SET provider_job_id = ?, started_at = COALESCE(started_at, ?), updated_at = ?
+       WHERE id = ? AND user_id = ? AND provider = ? AND provider_job_id IS NULL
+       AND (status = 'cancelled' OR (status = 'failed' AND (error = 'Cancelled' OR status_reason = ?)))
+       RETURNING status, error`,
     )
-      .bind(provider, task.taskId, time, time, job.jobId)
-      .run();
-    await adapter
-      .cancel?.(key, task, adapterConfig(env, adapter))
-      .catch(() => undefined);
+      .bind(task.taskId, time, time, job.jobId, job.userId, provider, PROVIDER_OUTCOME_UNKNOWN)
+      .first<{ status: string; error: string | null }>();
+    if (stopped && (stopped.status === "cancelled" || stopped.error === "Cancelled"))
+      await adapter.cancel?.(key, task, adapterConfig(env, adapter)).catch(() => undefined);
     return "skipped";
   }
 
