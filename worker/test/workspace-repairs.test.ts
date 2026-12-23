@@ -75,6 +75,12 @@ describe("alternatives to a blocked edit", () => {
     const tight = scene([box("a", 0), box("b", 0, 3)], [wide("b", 0.5), apart("clear", "a", "b", 4)], 6);
     expect(workspaceHelp(tight, moveX("1 m"))).toMatchObject({ state: "conflict", requirements: ["Keep a and b apart"] });
   });
+  it("says there is no room when the side asked for lies outside the boundary", () => {
+    // b's centre is at the left limit for a 1 m box, so nothing fits further left.
+    const edge = scene([box("a", 0), box("b", -11.5)], []);
+    const left: WorkspaceAction = { kind: "relative", target: "a", reference: "b", direction: "left", observer: "facing-negative-z", quantity: quantity("1 m") };
+    expect(workspaceHelp(edge, left)).toEqual({ state: "no-room" });
+  });
   it("names a requirement this value cannot affect", () => {
     const elsewhere = scene([box("a", 0), box("b", 4), box("c", 5, 3)], [apart("clear", "a", "b", 3), apart("bc", "b", "c", 9)]);
     expect(workspaceHelp(elsewhere, moveX("-2 m"))).toMatchObject({ state: "conflict", requirements: ["Keep b and c apart"] });
