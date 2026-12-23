@@ -115,7 +115,8 @@ describe("through the API", () => {
   const mvrCentres = (s: Scene) => {
     const xml = strFromU8(unzipSync(rigMvr(s, { hierarchy: "flat" }))["GeneralSceneDescription.xml"]);
     return Object.fromEntries(Array.from(xml.matchAll(/<Fixture name="([^"]+)"[^>]*>\s*<Matrix>([^<]+)<\/Matrix>/g), (m) => {
-      const [x, y, z] = m[2].split("}{").at(-1)!.replace("}", "").split(",").map(Number);
+      const origin = Array.from(m[2].matchAll(/\{([^}]+)\}/g), (g) => g[1]).at(-1)!;
+      const [x, y, z] = origin.split(",").map(Number);
       // MVR is Z up in millimetres: (x, -z, y).
       return [m[1], { x: x / 1000, y: z / 1000, z: -y / 1000 }];
     }));

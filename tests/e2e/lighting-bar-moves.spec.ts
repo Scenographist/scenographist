@@ -7,7 +7,8 @@ const HEIGHT = 'Position Y';
 const centres = (bytes: Uint8Array) => {
   const xml = strFromU8(unzipSync(bytes)['GeneralSceneDescription.xml']);
   return Array.from(xml.matchAll(/<Fixture name="([^"]+)"[^>]*>\s*<Matrix>([^<]+)<\/Matrix>/g), m => {
-    const [x, y, z] = m[2].split('}{').at(-1)!.replace('}', '').split(',').map(Number);
+    const origin = Array.from(m[2].matchAll(/\{([^}]+)\}/g), g => g[1]).at(-1)!;
+    const [x, y, z] = origin.split(',').map(Number);
     return { name: m[1], x: x / 1000, y: z / 1000, z: -y / 1000 };
   });
 };
