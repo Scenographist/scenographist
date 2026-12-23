@@ -339,7 +339,6 @@ export function buildAudioReceipt(opts: BuildOptions = {}) {
       { area: 'headphone-or-speaker', reason: 'No physical output device is used. Software device only.' },
       { area: 'room-acoustics', reason: 'shared/sound/listener.ts declares room acoustics unmeasured (ROOM_ACOUSTICS).' },
       { area: 'filter', reason: 'No filter, EQ or convolution exists in shared/sound or the client audio path at this revision, so there is nothing to compare.' },
-      { area: 'envelope-binding', reason: 'This payload is not yet written as a sceno.intelligence.domain-receipt/v1 record (#583).' },
     ],
   };
 }

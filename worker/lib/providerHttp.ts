@@ -1,4 +1,5 @@
 import { ApiError } from "./errors";
+import { SUBMISSION_UNKNOWN } from "./job-reconciliation";
 
 export const PROVIDER_REQUEST_MS = 20_000;
 export const MAX_PROVIDER_JSON_BYTES = 1024 * 1024;
@@ -10,10 +11,7 @@ export class SubmissionBusy extends ApiError {
 }
 export class SubmissionUnknown extends ApiError {
   constructor() {
-    super(
-      409,
-      "Submission outcome is unknown; inspect the provider before retrying.",
-    );
+    super(409, SUBMISSION_UNKNOWN);
   }
 }
 

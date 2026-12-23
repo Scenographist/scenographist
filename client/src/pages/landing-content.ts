@@ -105,11 +105,11 @@ export const SHOWCASE: ReadonlyArray<ShowcaseItem> = [
   },
 ];
 
-export const DOCS_URL = "https://docs.scenographist.com";
+/** The public guide index in this app (#550); it needs no account. */
+export const DOCS_URL = "/guides";
 
 export const FOOTER_LINKS: ReadonlyArray<{ label: string; href: string }> = [
   { label: "About", href: "https://scenographist.com/about" },
-  { label: "Docs", href: DOCS_URL },
   { label: "Support", href: "https://scenographist.com/support" },
   { label: "Terms", href: "https://scenographist.com/tos" },
   { label: "Privacy", href: "https://scenographist.com/privacy-policy" },
