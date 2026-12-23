@@ -23,3 +23,11 @@ The scene stores the recipe, evaluated cubic metres, stable feature identities a
 `GET /api/scenes/:id/cad-parts/:objectId/history` returns the latest 30 applied receipts. To restore a recipe, send its `restoreOperationId` and object ID with a fresh operation ID and current scene revision. The restore appends a receipt, preserving the original record.
 
 Select the take and choose Download STEP package in Studio. `GET /api/takes/:id/native-cad/step` returns the frozen V2 or V3 assembly, its recipe and a manifest tracing the take, revision, occurrences, source feature IDs and digests. The STEP file declares millimetres. The manifest preserves the source scene frame in metres. Repeated instances share part definitions. The legacy V1 stateless STEP route remains available separately. The handoff is unreviewed and requires downstream validation for its intended use.
+
+## Edit a round through-hole
+
+Open **Parametric CAD** in the Studio inspector and choose **Round through-hole**. The diameter and centre fields use millimetres. U and V are coordinates on the plate's saved support plane. **Plate and display mesh** reveals the plate dimensions, maximum chord error and circle-segment budget. The preview stays in the inspector and reports the analytic diameter and minimum edge clearance separately from the display segments, triangle count and chord error.
+
+Tab from **CAD input** through diameter, centre U, centre V and the disclosure, then to **Preview CAD** and **Apply CAD**. The fields and buttons also accept touch. Preview evaluates the draft and **Apply CAD** writes the accepted recipe. A tangent or out-of-bounds bore leaves the saved solid visible and disables **Apply CAD**. **Cancel hole draft** clears the rejected dimensions and returns focus to **Preview CAD**. Reopening the object shows the saved analytic dimensions and chord-error budget.
+
+The offset plate fixture reports a 200 mm diameter and 100 mm minimum edge clearance at both tolerances. A 1 mm chord-error budget produces 23 circle segments and 200 triangles. A 0.1 mm budget produces 71 segments and 584 triangles. [Desktop preview](evidence/analytic-hole-editor/desktop.png) · [Phone tangent refusal](evidence/analytic-hole-editor/phone.png)

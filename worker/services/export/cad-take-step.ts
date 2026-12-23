@@ -1,5 +1,6 @@
 import { strToU8, zipSync } from 'fflate';
-import { CAD_KIND, savedCadParamsSchema } from '../../../shared/native-cad/saved';
+import { CAD_KIND } from '../../../shared/native-cad/saved';
+import { FROZEN_STEP_MAX_DEFINITIONS, FROZEN_STEP_MAX_OCCURRENCES, stepPartEligibility } from '../../../shared/native-cad/step-handoff';
 import { canonicalJson, sha256Hex } from '../../../shared/export/take-publication';
 import type { Scene, SceneObject } from '../../../shared/scene';
 import { ApiError } from '../../lib/errors';
@@ -34,19 +35,19 @@ export async function frozenCadStep(env: Env, userId: string, takeId: string) {
   const parts = scene.objects.filter(object => object.kind === CAD_KIND && object.visible)
     .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   if (!parts.length) throw new ApiError(422, 'The take has no visible applied CAD parts');
-  if (parts.length > 63) throw new ApiError(422, 'The take exceeds the native STEP occurrence budget');
+  if (parts.length > FROZEN_STEP_MAX_OCCURRENCES) throw new ApiError(422, 'The take exceeds the native STEP occurrence budget');
   const ancestorIds = new Set<string>();
   for (const part of parts) {
     let parent = part.parentId;
     const visited = new Set([part.id]);
     while (parent !== null) {
-      if (visited.has(parent) || !objects.has(parent)) throw new ApiError(422, 'The frozen CAD assembly has invalid ancestry');
+      if (visited.has(parent) || !objects.has(parent)) throw new ApiError(422, `The frozen CAD assembly has invalid ancestry for ${part.name}`);
       visited.add(parent);
       ancestorIds.add(parent);
       parent = objects.get(parent)!.parentId;
     }
   }
-  if (parts.length + ancestorIds.size > 63) throw new ApiError(422, 'The take exceeds the native STEP hierarchy budget');
+  if (parts.length + ancestorIds.size > FROZEN_STEP_MAX_OCCURRENCES) throw new ApiError(422, 'The take exceeds the native STEP hierarchy budget');
   const root = 'frozen-cad-assembly';
   const labels = new Map<string, string>();
   for (const id of Array.from(ancestorIds).sort()) labels.set(id, `g-${(await sha256Hex(id)).slice(0, 62)}`);
@@ -63,9 +64,10 @@ export async function frozenCadStep(env: Env, userId: string, takeId: string) {
   const definitions = new Map<string, NativeStepInput['definitions'][number]>();
   const instances = [];
   for (const object of parts) {
-    const params = savedCadParamsSchema.parse(object.params);
-    if (params.recipe.version === 1) throw new ApiError(422, `${object.name} uses legacy CAD v1; use the legacy flat STEP export for that recipe`);
-    if (params.provenance !== 'authored' || await sha256Hex(canonicalJson(params.recipe)) !== params.recipeSha256) {
+    const eligibility = stepPartEligibility(object.params);
+    if (!eligibility.eligible) throw new ApiError(eligibility.status, `${object.name}: ${eligibility.reason}`);
+    const { params } = eligibility;
+    if (await sha256Hex(canonicalJson(params.recipe)) !== params.recipeSha256) {
       throw new ApiError(409, `The frozen CAD recipe for ${object.name} is unverified or mismatched`);
     }
     const id = `d-${params.recipeSha256.slice(0, 62)}`;
@@ -85,7 +87,7 @@ export async function frozenCadStep(env: Env, userId: string, takeId: string) {
       definitionId: id, operationId: params.operationId, recipeSha256: params.recipeSha256,
       displayMeshSha256: params.meshSha256, featureIds: params.featureIds });
   }
-  if (definitions.size > 32) throw new ApiError(422, 'The take exceeds the native STEP definition budget');
+  if (definitions.size > FROZEN_STEP_MAX_DEFINITIONS) throw new ApiError(422, 'The take exceeds the native STEP definition budget');
   const input: NativeStepInput = {
     version: 1, units: 'm', frame: 'right-handed-Y-up', id: take.id,
     revision: take.scene_revision, name: scene.title.slice(0, 120), definitions: Array.from(definitions.values()), nodes,

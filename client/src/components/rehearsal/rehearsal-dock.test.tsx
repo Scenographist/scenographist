@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Scene } from "@shared/scene";
 import { emptyScore, PLAYBACK_SETTINGS_KEY, type Score } from "@shared/playback/score";
+import { emptyScore48 } from "@shared/playback/score48";
 import { addStopFade } from "@shared/playback/authoring";
 import type { ScoreIo } from "@shared/playback/persist";
 import { seconds } from "@shared/playback/ticks";
@@ -126,5 +127,17 @@ describe("#386 rehearsal on a project's scene (isolated adapter)", () => {
     expect(alert.textContent).toBe("Another tab saved a score first. Your version is kept here as a draft; reload to see theirs, then reapply your change.");
     expect(document.activeElement).toBe(button("Save score"));
     expect(button("Save score").getAttribute("aria-disabled")).toBe("false");
+  });
+
+  it("keeps the v1 draft if a newer scene revision stores a v2 score", async () => {
+    const scene = threeRoomScene();
+    fetchSpy.mockResolvedValueOnce(new Response(null, { status: 409 }))
+      .mockResolvedValueOnce(Response.json(withScore({ ...scene, revision: scene.revision + 1 }, emptyScore48())));
+    render(<RehearsalDock scene={scene} clock={clock} storage={null} />);
+    fireEvent.click(button("Add light fade"));
+    await act(async () => { fireEvent.click(button("Save score")); });
+    expect(screen.getByRole("alert").textContent).toBe("The saved score now uses version 2. Your changes are kept here as a draft.");
+    expect(button("Save score").getAttribute("aria-disabled")).toBe("false");
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 });
