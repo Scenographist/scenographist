@@ -1,0 +1,3192 @@
+{
+ "schema": "scenographist.workload-matrix/v1",
+ "environment": "local",
+ "revision": "6c59e21a5dd7ae2df01ed5a798ad80a84d6b110a",
+ "uncommittedChanges": false,
+ "build": {
+  "node": "v22.23.5",
+  "workerd": "1.20260815.1",
+  "wrangler": "4.171.1",
+  "vitest": "4.1.12"
+ },
+ "collectedAt": "2026-12-22T15:55:20.561Z",
+ "projects": [
+  {
+   "size": "small",
+   "objects": 10,
+   "sceneBytes": 3986,
+   "peakSubrequestsPerInvocation": 42,
+   "usage": {
+    "d1Statements": 858,
+    "d1RowsRead": 2160,
+    "d1RowsWritten": 558,
+    "d1Ms": 84,
+    "r2Reads": 19,
+    "r2Writes": 50,
+    "r2BytesWritten": 217273,
+    "queueSends": 67,
+    "coordinatorCalls": 17,
+    "recoveryCalls": 14,
+    "subrequests": 855
+   },
+   "metrics": {
+    "elapsedMs": 2226,
+    "subrequests": 855,
+    "d1Rows": 2718,
+    "d1LatencyMs": 84,
+    "r2Bytes": 217273,
+    "r2Operations": 69,
+    "retries": 4,
+    "coordinatorBacklog": 10,
+    "egressBytes": 82996,
+    "workerCpuMs": null,
+    "queueAgeMs": null,
+    "browserFrameMs": null,
+    "browserPeakMemoryMiB": null
+   },
+   "scenarios": {
+    "normal": {
+     "requested": 4,
+     "accepted": 4,
+     "archiveBytes": {
+      "previs": 11467,
+      "stage": 13941,
+      "engine": 14739,
+      "bim": 28897
+     },
+     "retries": 0,
+     "peakQueuedMessages": 5,
+     "elapsedMs": 505
+    },
+    "burst": {
+     "requested": 6,
+     "accepted": 4,
+     "refused": 2,
+     "retries": 0,
+     "peakQueuedMessages": 19,
+     "elapsedMs": 558
+    },
+    "backlog": {
+     "requested": 5,
+     "accepted": 4,
+     "refused": 1,
+     "concurrentEdits": 10,
+     "editsAccepted": 1,
+     "coordinatorBacklog": 10,
+     "editD1Rows": 107,
+     "retries": 4,
+     "peakQueuedMessages": 19,
+     "elapsedMs": 708
+    },
+    "interrupted": {
+     "requested": 2,
+     "accepted": 1,
+     "interrupted": 1,
+     "filesKeptAfterCancel": 1,
+     "filesPlanned": 4,
+     "retries": 0,
+     "peakQueuedMessages": 5,
+     "elapsedMs": 296
+    }
+   },
+   "attempts": [
+    {
+     "id": "normal-previs",
+     "scenario": "normal",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 65
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 184
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 328230
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 8
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 11467
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "normal-stage",
+     "scenario": "normal",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 66
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 194
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 402510
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 8
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 13941
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "normal-engine",
+     "scenario": "normal",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 57
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 168
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 429870
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 6
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 14739
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "normal-bim",
+     "scenario": "normal",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 65
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 197
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 851430
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 8
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 28897
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "burst-refused-4",
+     "scenario": "burst",
+     "outcome": "rejected",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 7
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 25
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 0
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 0
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "burst-refused-5",
+     "scenario": "burst",
+     "outcome": "rejected",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 8
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 28
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 0
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 0
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "burst-0",
+     "scenario": "burst",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 57
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 182
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 328230
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 4
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "burst-1",
+     "scenario": "burst",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 58
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 189
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 402510
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 4
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "burst-2",
+     "scenario": "burst",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 50
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 166
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 429870
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 3
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "burst-3",
+     "scenario": "burst",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 57
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 196
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 851430
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 4
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "backlog-refused",
+     "scenario": "backlog",
+     "outcome": "rejected",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 8
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 32
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 0
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 0
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "backlog-0",
+     "scenario": "backlog",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 66
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 207
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 328230
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 4
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "backlog-1",
+     "scenario": "backlog",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 67
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 214
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 402510
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 4
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "backlog-2",
+     "scenario": "backlog",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 59
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 189
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 429870
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 3
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "backlog-3",
+     "scenario": "backlog",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 66
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 221
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 851430
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 4
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "interrupted-cancelled",
+     "scenario": "interrupted",
+     "outcome": "interrupted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 33
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 108
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 79230
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 1
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "interrupted-again",
+     "scenario": "interrupted",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 66
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 218
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 402840
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 8
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 13952
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    }
+   ],
+   "cost": {
+    "fixture": "synthetic-small",
+    "environment": "local",
+    "tariffVersion": "cloudflare-list-2026-12-22",
+    "tariffKind": "dated-tariff",
+    "evidence": "observed",
+    "requested": 17,
+    "started": 14,
+    "accepted": 13,
+    "knownOperatingUsd": "0.00303501819",
+    "knownRefundsUsd": "0",
+    "knownUnsuccessfulUsd": "0.00019757923",
+    "unpriced": [
+     {
+      "attempt": "normal-previs",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "normal-previs",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "normal-previs",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "normal-stage",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "normal-stage",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "normal-stage",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "normal-engine",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "normal-engine",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "normal-engine",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "normal-bim",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "normal-bim",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "normal-bim",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "burst-refused-4",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "burst-refused-4",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "burst-refused-4",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "burst-refused-5",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "burst-refused-5",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "burst-refused-5",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "burst-0",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "burst-0",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "burst-0",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "burst-1",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "burst-1",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "burst-1",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "burst-2",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "burst-2",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "burst-2",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "burst-3",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "burst-3",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "burst-3",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "backlog-refused",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "backlog-refused",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "backlog-refused",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "backlog-0",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "backlog-0",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "backlog-0",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "backlog-1",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "backlog-1",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "backlog-1",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "backlog-2",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "backlog-2",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "backlog-2",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "backlog-3",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "backlog-3",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "backlog-3",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "interrupted-cancelled",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "interrupted-cancelled",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "interrupted-cancelled",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "interrupted-again",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "interrupted-again",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "interrupted-again",
+      "unit": "support-minute"
+     }
+    ],
+    "cashImpactPerStartedUsd": null,
+    "cashImpactPerAcceptedUsd": null,
+    "unmeasured": [
+     "browserFrameMs",
+     "browserPeakMemoryMiB",
+     "workerCpuMs",
+     "queueAgeMs"
+    ]
+   }
+  },
+  {
+   "size": "typical",
+   "objects": 100,
+   "sceneBytes": 37506,
+   "peakSubrequestsPerInvocation": 42,
+   "usage": {
+    "d1Statements": 858,
+    "d1RowsRead": 2140,
+    "d1RowsWritten": 558,
+    "d1Ms": 81,
+    "r2Reads": 19,
+    "r2Writes": 50,
+    "r2BytesWritten": 1683660,
+    "queueSends": 67,
+    "coordinatorCalls": 17,
+    "recoveryCalls": 14,
+    "subrequests": 855
+   },
+   "metrics": {
+    "elapsedMs": 2150,
+    "subrequests": 855,
+    "d1Rows": 2698,
+    "d1LatencyMs": 81,
+    "r2Bytes": 1683660,
+    "r2Operations": 69,
+    "retries": 4,
+    "coordinatorBacklog": 10,
+    "egressBytes": 613381,
+    "workerCpuMs": null,
+    "queueAgeMs": null,
+    "browserFrameMs": null,
+    "browserPeakMemoryMiB": null
+   },
+   "scenarios": {
+    "normal": {
+     "requested": 4,
+     "accepted": 4,
+     "archiveBytes": {
+      "previs": 82655,
+      "stage": 79114,
+      "engine": 109408,
+      "bim": 263082
+     },
+     "retries": 0,
+     "peakQueuedMessages": 5,
+     "elapsedMs": 558
+    },
+    "burst": {
+     "requested": 6,
+     "accepted": 4,
+     "refused": 2,
+     "retries": 0,
+     "peakQueuedMessages": 19,
+     "elapsedMs": 658
+    },
+    "backlog": {
+     "requested": 5,
+     "accepted": 4,
+     "refused": 1,
+     "concurrentEdits": 10,
+     "editsAccepted": 1,
+     "coordinatorBacklog": 10,
+     "editD1Rows": 99,
+     "retries": 4,
+     "peakQueuedMessages": 19,
+     "elapsedMs": 576
+    },
+    "interrupted": {
+     "requested": 2,
+     "accepted": 1,
+     "interrupted": 1,
+     "filesKeptAfterCancel": 1,
+     "filesPlanned": 4,
+     "retries": 0,
+     "peakQueuedMessages": 5,
+     "elapsedMs": 235
+    }
+   },
+   "attempts": [
+    {
+     "id": "normal-previs",
+     "scenario": "normal",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 65
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 184
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 2463870
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 8
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 82655
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "normal-stage",
+     "scenario": "normal",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 66
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 187
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 2357700
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 8
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 79114
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "normal-engine",
+     "scenario": "normal",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 57
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 168
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 3269940
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 6
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 109408
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "normal-bim",
+     "scenario": "normal",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 65
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 190
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 7876980
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 8
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 263082
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "burst-refused-4",
+     "scenario": "burst",
+     "outcome": "rejected",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 7
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 25
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 0
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 0
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "burst-refused-5",
+     "scenario": "burst",
+     "outcome": "rejected",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 8
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 28
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 0
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 0
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "burst-0",
+     "scenario": "burst",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 57
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 176
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 2463870
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 4
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "burst-1",
+     "scenario": "burst",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 58
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 189
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 2357700
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 4
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "burst-2",
+     "scenario": "burst",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 50
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 166
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 3269940
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 3
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "burst-3",
+     "scenario": "burst",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 57
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 196
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 7876980
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 4
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "backlog-refused",
+     "scenario": "backlog",
+     "outcome": "rejected",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 8
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 32
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 0
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 0
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "backlog-0",
+     "scenario": "backlog",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 66
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 207
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 2463870
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 4
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "backlog-1",
+     "scenario": "backlog",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 67
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 214
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 2357700
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 4
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "backlog-2",
+     "scenario": "backlog",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 59
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 189
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 3269940
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 3
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "backlog-3",
+     "scenario": "backlog",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 66
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 221
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 7876980
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 4
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "interrupted-cancelled",
+     "scenario": "interrupted",
+     "outcome": "interrupted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 33
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 108
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 246390
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 1
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "interrupted-again",
+     "scenario": "interrupted",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 66
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 218
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 2357940
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 8
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 79122
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    }
+   ],
+   "cost": {
+    "fixture": "synthetic-typical",
+    "environment": "local",
+    "tariffVersion": "cloudflare-list-2026-12-22",
+    "tariffKind": "dated-tariff",
+    "evidence": "observed",
+    "requested": 17,
+    "started": 14,
+    "accepted": 13,
+    "knownOperatingUsd": "0.0030590098",
+    "knownRefundsUsd": "0",
+    "knownUnsuccessfulUsd": "0.00019774639",
+    "unpriced": [
+     {
+      "attempt": "normal-previs",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "normal-previs",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "normal-previs",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "normal-stage",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "normal-stage",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "normal-stage",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "normal-engine",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "normal-engine",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "normal-engine",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "normal-bim",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "normal-bim",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "normal-bim",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "burst-refused-4",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "burst-refused-4",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "burst-refused-4",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "burst-refused-5",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "burst-refused-5",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "burst-refused-5",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "burst-0",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "burst-0",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "burst-0",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "burst-1",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "burst-1",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "burst-1",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "burst-2",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "burst-2",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "burst-2",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "burst-3",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "burst-3",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "burst-3",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "backlog-refused",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "backlog-refused",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "backlog-refused",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "backlog-0",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "backlog-0",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "backlog-0",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "backlog-1",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "backlog-1",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "backlog-1",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "backlog-2",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "backlog-2",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "backlog-2",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "backlog-3",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "backlog-3",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "backlog-3",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "interrupted-cancelled",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "interrupted-cancelled",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "interrupted-cancelled",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "interrupted-again",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "interrupted-again",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "interrupted-again",
+      "unit": "support-minute"
+     }
+    ],
+    "cashImpactPerStartedUsd": null,
+    "cashImpactPerAcceptedUsd": null,
+    "unmeasured": [
+     "browserFrameMs",
+     "browserPeakMemoryMiB",
+     "workerCpuMs",
+     "queueAgeMs"
+    ]
+   }
+  },
+  {
+   "size": "large",
+   "objects": 500,
+   "sceneBytes": 190979,
+   "peakSubrequestsPerInvocation": 42,
+   "usage": {
+    "d1Statements": 858,
+    "d1RowsRead": 2154,
+    "d1RowsWritten": 558,
+    "d1Ms": 130,
+    "r2Reads": 19,
+    "r2Writes": 50,
+    "r2BytesWritten": 8313044,
+    "queueSends": 67,
+    "coordinatorCalls": 17,
+    "recoveryCalls": 14,
+    "subrequests": 855
+   },
+   "metrics": {
+    "elapsedMs": 5129,
+    "subrequests": 855,
+    "d1Rows": 2712,
+    "d1LatencyMs": 130,
+    "r2Bytes": 8313044,
+    "r2Operations": 69,
+    "retries": 4,
+    "coordinatorBacklog": 10,
+    "egressBytes": 3011882,
+    "workerCpuMs": null,
+    "queueAgeMs": null,
+    "browserFrameMs": null,
+    "browserPeakMemoryMiB": null
+   },
+   "scenarios": {
+    "normal": {
+     "requested": 4,
+     "accepted": 4,
+     "archiveBytes": {
+      "previs": 398473,
+      "stage": 373905,
+      "engine": 544097,
+      "bim": 1321494
+     },
+     "retries": 0,
+     "peakQueuedMessages": 5,
+     "elapsedMs": 1088
+    },
+    "burst": {
+     "requested": 6,
+     "accepted": 4,
+     "refused": 2,
+     "retries": 0,
+     "peakQueuedMessages": 19,
+     "elapsedMs": 1319
+    },
+    "backlog": {
+     "requested": 5,
+     "accepted": 4,
+     "refused": 1,
+     "concurrentEdits": 10,
+     "editsAccepted": 1,
+     "coordinatorBacklog": 10,
+     "editD1Rows": 99,
+     "retries": 4,
+     "peakQueuedMessages": 19,
+     "elapsedMs": 1652
+    },
+    "interrupted": {
+     "requested": 2,
+     "accepted": 1,
+     "interrupted": 1,
+     "filesKeptAfterCancel": 1,
+     "filesPlanned": 4,
+     "retries": 0,
+     "peakQueuedMessages": 5,
+     "elapsedMs": 831
+    }
+   },
+   "attempts": [
+    {
+     "id": "normal-previs",
+     "scenario": "normal",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 65
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 184
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 11938410
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 8
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 398473
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "normal-stage",
+     "scenario": "normal",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 66
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 194
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 11201430
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 8
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 373905
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "normal-engine",
+     "scenario": "normal",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 57
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 162
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 16310610
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 6
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 544097
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "normal-bim",
+     "scenario": "normal",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 65
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 197
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 39629340
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 8
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 1321494
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "burst-refused-4",
+     "scenario": "burst",
+     "outcome": "rejected",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 7
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 25
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 0
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 0
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "burst-refused-5",
+     "scenario": "burst",
+     "outcome": "rejected",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 8
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 28
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 0
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 0
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "burst-0",
+     "scenario": "burst",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 57
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 182
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 11938410
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 4
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "burst-1",
+     "scenario": "burst",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 58
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 189
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 11201430
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 4
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "burst-2",
+     "scenario": "burst",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 50
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 166
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 16310610
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 3
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "burst-3",
+     "scenario": "burst",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 57
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 196
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 39629340
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 4
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "backlog-refused",
+     "scenario": "backlog",
+     "outcome": "rejected",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 8
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 32
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 0
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 0
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "backlog-0",
+     "scenario": "backlog",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 66
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 207
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 11938410
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 4
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "backlog-1",
+     "scenario": "backlog",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 67
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 214
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 11201430
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 4
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "backlog-2",
+     "scenario": "backlog",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 59
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 189
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 16310610
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 3
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "backlog-3",
+     "scenario": "backlog",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 66
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 221
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 39629340
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 4
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "interrupted-cancelled",
+     "scenario": "interrupted",
+     "outcome": "interrupted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 33
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 108
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 950280
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 1
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 0
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    },
+    {
+     "id": "interrupted-again",
+     "scenario": "interrupted",
+     "outcome": "accepted",
+     "usage": [
+      {
+       "unit": "worker-cpu-ms",
+       "quantity": null
+      },
+      {
+       "unit": "worker-subrequest",
+       "quantity": 66
+      },
+      {
+       "unit": "d1-row",
+       "quantity": 218
+      },
+      {
+       "unit": "r2-byte-day",
+       "quantity": 11201670
+      },
+      {
+       "unit": "r2-operation",
+       "quantity": 8
+      },
+      {
+       "unit": "egress-byte",
+       "quantity": 373913
+      },
+      {
+       "unit": "repair-minute",
+       "quantity": null
+      },
+      {
+       "unit": "support-minute",
+       "quantity": null
+      },
+      {
+       "unit": "refund-cent",
+       "quantity": 0
+      }
+     ]
+    }
+   ],
+   "cost": {
+    "fixture": "synthetic-large",
+    "environment": "local",
+    "tariffVersion": "cloudflare-list-2026-12-22",
+    "tariffKind": "dated-tariff",
+    "evidence": "observed",
+    "requested": 17,
+    "started": 14,
+    "accepted": 13,
+    "knownOperatingUsd": "0.00327189132",
+    "knownRefundsUsd": "0",
+    "knownUnsuccessfulUsd": "0.00019845028",
+    "unpriced": [
+     {
+      "attempt": "normal-previs",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "normal-previs",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "normal-previs",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "normal-stage",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "normal-stage",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "normal-stage",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "normal-engine",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "normal-engine",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "normal-engine",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "normal-bim",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "normal-bim",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "normal-bim",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "burst-refused-4",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "burst-refused-4",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "burst-refused-4",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "burst-refused-5",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "burst-refused-5",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "burst-refused-5",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "burst-0",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "burst-0",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "burst-0",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "burst-1",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "burst-1",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "burst-1",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "burst-2",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "burst-2",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "burst-2",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "burst-3",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "burst-3",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "burst-3",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "backlog-refused",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "backlog-refused",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "backlog-refused",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "backlog-0",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "backlog-0",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "backlog-0",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "backlog-1",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "backlog-1",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "backlog-1",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "backlog-2",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "backlog-2",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "backlog-2",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "backlog-3",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "backlog-3",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "backlog-3",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "interrupted-cancelled",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "interrupted-cancelled",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "interrupted-cancelled",
+      "unit": "support-minute"
+     },
+     {
+      "attempt": "interrupted-again",
+      "unit": "worker-cpu-ms"
+     },
+     {
+      "attempt": "interrupted-again",
+      "unit": "repair-minute"
+     },
+     {
+      "attempt": "interrupted-again",
+      "unit": "support-minute"
+     }
+    ],
+    "cashImpactPerStartedUsd": null,
+    "cashImpactPerAcceptedUsd": null,
+    "unmeasured": [
+     "browserFrameMs",
+     "browserPeakMemoryMiB",
+     "workerCpuMs",
+     "queueAgeMs"
+    ]
+   }
+  }
+ ],
+ "browser": {
+  "browser": "Chromium 158.0.8127.88",
+  "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+  "logicalCpus": 4,
+  "viewport": "1440x900",
+  "sampleMs": 8000,
+  "projects": [
+   {
+    "size": "small",
+    "objects": 10,
+    "readyMs": 2208,
+    "triangles": 332,
+    "viewPixels": "703x582",
+    "cameraAnglesSeen": 11,
+    "studioFpsLowest": 60,
+    "frames": 480,
+    "frameMsMedian": 16.7,
+    "frameMsP95": 16.7,
+    "frameMsMax": 16.8,
+    "peakJsHeapMiB": 25.2,
+    "pageErrors": 0
+   },
+   {
+    "size": "typical",
+    "objects": 100,
+    "readyMs": 2069,
+    "triangles": 1412,
+    "viewPixels": "703x582",
+    "cameraAnglesSeen": 11,
+    "studioFpsLowest": 60,
+    "frames": 480,
+    "frameMsMedian": 16.7,
+    "frameMsP95": 16.7,
+    "frameMsMax": 16.8,
+    "peakJsHeapMiB": 33.2,
+    "pageErrors": 0
+   },
+   {
+    "size": "large",
+    "objects": 500,
+    "readyMs": 2069,
+    "triangles": 6212,
+    "viewPixels": "703x582",
+    "cameraAnglesSeen": 8,
+    "studioFpsLowest": 35,
+    "frames": 395,
+    "frameMsMedian": 16.7,
+    "frameMsP95": 33.4,
+    "frameMsMax": 50,
+    "peakJsHeapMiB": 82.2,
+    "pageErrors": 0
+   }
+  ],
+  "notMeasured": [
+   "GPU memory",
+   "total process memory",
+   "a physical device",
+   "the previews of imported or generated meshes"
+  ]
+ }
+}
