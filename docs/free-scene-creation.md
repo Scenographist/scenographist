@@ -18,6 +18,20 @@ without defining a bounded client replay window first.
 The New scene sheet stores an unacknowledged body in sessionStorage under the
 signed-in user's ID before dispatch. Reopening offers recovery of that original
 request. Acknowledgement clears it and invalidates project/scene queries.
+`GET /api/scene-creations/:requestId` (#543) reads the caller's own receipt and
+writes nothing: `saved` with the scene's id, project and current title,
+`deleted` when that scene has been removed since, or 404 when no creation with
+that id has committed (including another account's id and an interrupted batch).
+After a reload, Scenes, Projects and the New scene sheet ask it about a stored
+request. A saved answer clears the request and offers the scene; 404 or no
+answer keeps it as not confirmed. A matching title is never used as evidence.
+
+The reply to a creation decides what happens to the stored request: 401 and 429
+are answered before the request is read and can pass later, so it is kept; any
+other 4xx except 408 and 425 cannot pass, so it is dropped and the form keeps
+the choices, after the lookup above when an earlier attempt is still unknown or
+the answer is 409; 5xx or no reply stays not confirmed.
+
 Closing before the Create action does not send a write. Closing after dispatch
 cannot revoke an already committed creation; its outcome is recovered instead.
 Changing an explicit discipline applies to both new and existing projects.

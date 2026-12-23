@@ -19,6 +19,7 @@ import {
   type TakeDifference,
 } from "@shared/takes";
 import { apiRequest } from "@/lib/queryClient";
+import { serverReason as reasonText } from "@/lib/request-reason";
 import { registerShortcut } from "@/lib/shortcuts";
 import { useDialogReturnFocus } from "@/hooks/use-dialog-return-focus";
 import { formatLength } from "@/lib/units";
@@ -425,17 +426,8 @@ const noun: Record<ActionKind, string> = {
   rename: "Rename",
 };
 
-/** "422: {"error":"…"}" from apiRequest → the server's reason. */
-export function serverReason(e: Error) {
-  const text = e.message.replace(/^\d{3}:\s*/, "");
-  try {
-    const body = JSON.parse(text) as { error?: unknown };
-    if (typeof body.error === "string" && body.error) return body.error;
-  } catch {
-    // Not JSON: keep the plain text.
-  }
-  return text || "request failed";
-}
+/** The server's reason from an apiRequest error, never raw transport text. */
+export const serverReason = (e: Error) => reasonText(e.message);
 
 export function TakesPanel({
   scene,

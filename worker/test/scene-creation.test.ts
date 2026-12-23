@@ -70,3 +70,41 @@ it('a free sample creates its measured rooms in the same single operation, repla
   expect(await count('projects')).toBe(1); expect(await count('scenes')).toBe(1);
   expect((await create({...input(), sample: 'unknown'})).status).toBe(400);
 });
+const lookUp = (requestId: string, owner = user) => requestAs(owner, `/api/scene-creations/${requestId}`);
+it('says whether a request committed: its scene, deleted since, or nothing, and writes nothing', async () => {
+  const body = input();
+  expect((await lookUp(body.requestId)).status).toBe(404);
+  const scene = await (await create(body)).json() as Scene;
+  const stored = async () => [await count('scene_creations'), await count('projects'), await count('scenes'), await count('takes')];
+  const before = await stored();
+  const found = await lookUp(body.requestId);
+  expect(found.headers.get('cache-control')).toContain('no-store');
+  expect(await found.json()).toEqual({ state: 'saved', scene: { id: scene.id, projectId: scene.projectId, title: 'My scene' } });
+  // A scene with the same title from another request is never taken for this one.
+  const twin = input();
+  expect((await lookUp(twin.requestId)).status).toBe(404);
+  expect(await stored()).toEqual(before);
+  expect((await requestAs(user, `/api/scenes/${scene.id}`, { method: 'DELETE' })).status).toBe(204);
+  expect(await (await lookUp(body.requestId)).json()).toEqual({ state: 'deleted' });
+});
+it('gives another account and a signed-out caller nothing about a request', async () => {
+  const body = input(); const scene = await (await create(body)).json() as Scene;
+  const other = await registerUser('other-lookup@example.test');
+  const refused = await lookUp(body.requestId, other);
+  expect(refused.status).toBe(404);
+  const text = await refused.text();
+  expect(text).not.toContain(scene.id); expect(text).not.toContain('My scene');
+  // The same answer as for a request that never existed.
+  expect((JSON.parse(text) as { error: string }).error).toBe((await (await lookUp(crypto.randomUUID(), other)).json() as { error: string }).error);
+  expect((await request(`/api/scene-creations/${body.requestId}`)).status).toBe(401);
+});
+it('does not call an interrupted, uncommitted creation saved', async () => {
+  const body = input();
+  await env.DB.prepare("CREATE TRIGGER fail_lookup_scene BEFORE INSERT ON scenes BEGIN SELECT RAISE(ABORT, 'simulated scene write interruption'); END").run();
+  try { expect((await create(body)).status).toBe(500); }
+  finally { await env.DB.prepare('DROP TRIGGER fail_lookup_scene').run(); }
+  expect(await count('scene_creations')).toBe(1);
+  expect((await lookUp(body.requestId)).status).toBe(404);
+  const scene = await (await create(body)).json() as Scene;
+  expect(await (await lookUp(body.requestId)).json()).toMatchObject({ state: 'saved', scene: { id: scene.id } });
+});

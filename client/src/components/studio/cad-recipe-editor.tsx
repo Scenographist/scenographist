@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { apiRequest } from "@/lib/queryClient";
+import { serverReason } from "@/lib/request-reason";
 import type { CadApplyInput, CadApplyReceipt, SavedCadParams } from "@shared/native-cad/saved";
 import type { SceneObject } from "@shared/scene";
 import { CadOpeningEditor, editableCadOpening, type CadOpeningPreview } from "./cad-opening-editor";
@@ -51,7 +52,7 @@ export function CadRecipeEditor({ sceneId, revision, objectId, object, saved, ac
     try {
       return await action();
     } catch (error) {
-      setError(error instanceof Error ? error.message : "CAD request failed");
+      setError(error instanceof Error ? serverReason(error.message) : "CAD request failed");
     } finally {
       running.current = false;
       setBusy(false);

@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/select";
 import { categoryInfo, chatTypeInfo } from "@shared/schema";
 import type { Project, ProjectCategory, ProjectStatus, ChatType } from "@shared/schema";
+import { CreationNotice } from "@/components/new-scene/creation-notice";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { useShortcut } from "@/lib/shortcuts";
 
@@ -134,6 +135,7 @@ export default function Projects() {
             <kbd className="ml-1 text-xs opacity-70" aria-hidden>N</kbd>
           </Button>
         </div>
+        <CreationNotice />
 
         <div className="flex flex-col sm:flex-row gap-4">
           <div className="relative flex-1">

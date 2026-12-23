@@ -7,6 +7,7 @@ import { CostLine } from "@/components/ui/cost-line";
 import { disciplineSchema, type Discipline } from "@shared/scene";
 import { FREE_SAMPLES, type FreeSample, type SceneCreation } from "@shared/scene-creation";
 import type { Project } from "@shared/schema";
+import type { CreationCheck } from "@/lib/free-scene-recovery";
 import { cn } from "@/lib/utils";
 
 /** Value of the destination control for a project created with the scene. */
@@ -211,6 +212,9 @@ export function CreationPanel(props: {
   );
 }
 
+/** The last attempt: `lost` while a scene may exist, `status` when the server turned it away. */
+export interface CreationFailure { at: Date; lost: boolean; status?: number }
+
 /**
  * A creation that sent but has no acknowledgement (#353). The choices are
  * kept, and Retry resends the same request id, so it can never make two.
@@ -218,7 +222,9 @@ export function CreationPanel(props: {
 export function InterruptedCreation(props: {
   request: SceneCreation;
   projects: Project[] | undefined;
-  failure: { at: Date; lost: boolean } | null;
+  failure: CreationFailure | null;
+  /** Whether the server has a saved scene for a request found on opening (#543). */
+  check?: CreationCheck;
   failures: number;
   busy: boolean;
   error: string;
@@ -238,9 +244,18 @@ export function InterruptedCreation(props: {
         <span aria-hidden>▲ </span>
         {props.failure?.lost === false
           ? `Not created · refused ${clock(props.failure.at)}`
-          : `Not confirmed · ${props.failure ? `connection lost ${clock(props.failure.at)}` : "the last attempt had no reply"}`}
+          : `Not confirmed · ${props.failure
+            ? props.failure.status ? `last attempt refused ${clock(props.failure.at)}` : `connection lost ${clock(props.failure.at)}`
+            : props.busy ? "asking Scenographist…"
+              : props.check === "checking" ? "checking whether it was saved…"
+              : props.check === "none" ? "no saved scene was found" : "whether it was saved could not be checked"}`}
       </p>
-      <p>Retry sends the same request once, so it cannot make two. If the reply was lost after saving, retry opens that scene. No credits are used.</p>
+      <p>
+        {props.failure?.lost === false
+          ? "Retry sends the same choices again. No credits are used."
+          : "Retry sends the same request once, so it cannot make two. If the reply was lost after saving, retry opens that scene. No credits are used."}
+        {props.failure?.status === 401 && <>{" "}<a href="/login" target="_blank" rel="noopener" className="underline inline-flex min-h-11 sm:min-h-0 items-center">Sign in in a new tab</a></>}
+      </p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border p-3">
         <dt className="text-muted-foreground">Start from</dt>
         <dd>{request.sample ? `Try a sample · ${FREE_SAMPLES[request.sample].label}` : "Start blank"} · Free</dd>

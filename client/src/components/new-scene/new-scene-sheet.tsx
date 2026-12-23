@@ -29,8 +29,11 @@ import { useDebouncedCallback } from "@/hooks/use-debounce";
 import { useShortcut } from "@/lib/shortcuts";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { useFreeSceneRecovery } from "@/lib/free-scene-recovery";
-import { FREE_SAMPLES, sceneCreationSchema } from "@shared/scene-creation";
+import { lookUpCreation, useCreationCheck, useCreationSheetOpen, useFreeSceneRecovery } from "@/lib/free-scene-recovery";
+import { errorStatus, serverReason } from "@/lib/request-reason";
+import { RecoveredCreationRow } from "./creation-notice";
+import type { CreationFailure } from "./creation-panel";
+import { FREE_SAMPLES, sceneCreationSchema, type SceneCreation } from "@shared/scene-creation";
 import {
   breakdownSummary,
   REFERENCE_IMAGE_TYPES, MAX_REFERENCE_IMAGE_BYTES, MAX_REFERENCE_TOTAL_BYTES,
@@ -84,14 +87,21 @@ export function failedBreakdownId(message: string): string | null {
   }
 }
 /** The readable part of an API error ("502: {json}" → its error text). */
-export function errorText(message: string): string {
-  const body = message.replace(/^\d{3}:\s*/, "");
-  try {
-    const parsed = JSON.parse(body) as { error?: unknown };
-    return typeof parsed.error === "string" ? parsed.error : message;
-  } catch {
-    return message;
-  }
+export const errorText = serverReason;
+/** Answers that may pass later with the same request: signed out, too many requests. */
+const waits = (status?: number) => status === 401 || status === 429;
+/** The server answered no, and the same request would get the same answer. 408
+ * and 425 say nothing certain about an earlier arrival, so they stay unknown. */
+const refusedForGood = (status?: number) =>
+  status !== undefined && status >= 400 && status < 500 && !waits(status) && status !== 408 && status !== 425;
+/** Why a creation was refused, in plain words. */
+function refusal(status: number | undefined, message: string): string {
+  if (status === 401) return "Your session has ended. Sign in again, then retry. Your choices are kept.";
+  if (status === 429) return "Too many requests. Wait a minute, then retry. Your choices are kept.";
+  if (status === 403) return "Scenographist does not allow this account to create the scene. Nothing was created. Your choices are kept.";
+  if (status === 404) return "The project for this scene was not found; it may have been deleted. Nothing was created. Choose another destination.";
+  if (status === 409) return "This did not match the request already sent. Nothing was created. Your choices are kept; create again.";
+  return `${serverReason(message).replace(/[.\s]+$/, "")}. Nothing was created. Your choices are kept.`;
 }
 export interface NewSceneInput {
   projectId?: string;
@@ -174,6 +184,7 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
             create or confirm.
           </SheetDescription>
         </SheetHeader>
+        <RecoveredCreationRow onOpen={() => setInput(null)} />
         {input && input.accountId===accountId &&
           (children ?? (
             <BreakdownFlow key={input.id} initial={input.value}
@@ -201,7 +212,14 @@ function BreakdownFlow({
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const {creationKey,pendingCreation,setPendingCreation,isCreationOwner}=useFreeSceneRecovery();
+  const {pendingCreation,setPendingCreation,isCreationOwner,settleCreation}=useFreeSceneRecovery();
+  useCreationSheetOpen();
+  // #543: a request found unconfirmed when the sheet opens is looked up once;
+  // after that, Retry in this sheet is what settles it.
+  const [checkStored, setCheckStored] = useState(!!pendingCreation);
+  const creationCheck = useCreationCheck(checkStored);
+  // The request this sheet's own form made: its choices are still in the form.
+  const formRequest = useRef<string | null>(null);
   const [newProjectTitle, setNewProjectTitle] = useState(initial.newProject?.title ?? "My first project");
   const units = useDisplayUnits();
   const { user } = useAuth();
@@ -228,7 +246,10 @@ function BreakdownFlow({
   const [sceneName, setSceneName] = useState(initial.start && initial.start !== "blank" ? FREE_SAMPLES[initial.start].label : "Scene 1");
   const sceneNameTouched = useRef(false);
   const [failures, setFailures] = useState(0);
-  const [failure, setFailure] = useState<{ at: Date; lost: boolean } | null>(null);
+  const [failure, setFailure] = useState<CreationFailure | null>(null);
+  // Set once a creation may have added or lost a project: the destination then
+  // waits for the fresh list, so a second project is never proposed by mistake.
+  const [projectsMoved, setProjectsMoved] = useState(false);
   const [projectId, setProjectId] = useState(
       initial.projectId ?? NEW_PROJECT,
     ),
@@ -397,7 +418,7 @@ function BreakdownFlow({
     try {
       id = await ensureProject();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not create the project");
+      setError(e instanceof Error ? serverReason(e.message) : "Could not create the project");
       setStep(0);
       setBusy(false);
       return;
@@ -476,7 +497,7 @@ function BreakdownFlow({
       setBreakdown(draft); setStep(1); setProjectId(draft.projectId);
     } catch (error) {
       if (error instanceof FreeDraftError && !error.uncertain) { sessionStorage.removeItem(freeRequestKey); setFreeRequest(null); }
-      if (mounted.current && isCurrent()) setError(error instanceof Error ? error.message : "Could not start a free draft");
+      if (mounted.current && isCurrent()) setError(error instanceof Error ? serverReason(error.message) : "Could not start a free draft");
     } finally { if (mounted.current) setBusy(false); }
   };
   useEffect(() => {
@@ -523,7 +544,7 @@ function BreakdownFlow({
       apiRequest("GET", `/api/breakdowns/${breakdown.id}`)
         .then((r) => r.json())
         .then(setBreakdown)
-        .catch((e) => setError(e.message));
+        .catch((e) => setError(serverReason(e.message)));
     }, 1200);
     return () => clearInterval(timer);
   }, [breakdown?.id, breakdown?.status]);
@@ -574,6 +595,26 @@ function BreakdownFlow({
   });
   // One guard for click, Enter and a rapid double submit: one request at a time.
   const sending = useRef(false);
+  const refreshProjects = () => {
+    setProjectsMoved(true);
+    void queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
+  };
+  /** Put a refused request's choices back in the form when this form did not make it. */
+  const restoreChoices = (request: SceneCreation, projectExists: boolean) => {
+    if (formRequest.current !== request.requestId && modeRef.current === "create") {
+      sceneNameTouched.current = true;
+      setSceneName(request.title);
+      setDiscipline(request.discipline);
+      setCreationStart(request.sample ?? "blank");
+      setFixed(true);
+      setDimensions(request.bounds);
+      destinationTouched.current = true;
+      setProjectId(request.project.kind === "new" ? NEW_PROJECT : request.project.id);
+      if (request.project.kind === "new") setNewProjectTitle(request.project.title);
+    }
+    // Its new project was saved with it: the list offers that one, not a second.
+    if (projectExists && request.project.kind === "new") destinationTouched.current = false;
+  };
   /**
    * The one free creation operation (#353): Projects, Scenes, Studio and the
    * Brief footer all send POST /api/scenes/create. The request is stored
@@ -589,6 +630,11 @@ function BreakdownFlow({
     sending.current = true;
     setBusy(true);
     setError("");
+    setCheckStored(false);
+    // An earlier attempt of this request had no certain answer: a refusal now
+    // is only about this one.
+    const unknownBefore = !!pendingCreation && failure?.lost !== false;
+    let sent = false;
     try {
       const spatial = projects.find(project => project.id === destinationId)?.spatialConstraints;
       const venue = boundsSchema.safeParse({width:spatial?.width,depth:spatial?.depth,height:spatial?.height});
@@ -605,25 +651,47 @@ function BreakdownFlow({
       });
       // Persist before dispatch. Closing the sheet or losing its acknowledgement
       // must retry the same operation, including its original inputs.
-      sessionStorage.setItem(creationKey, JSON.stringify(request));
+      if (!pendingCreation) formRequest.current = request.requestId;
       setPendingCreation(request);
+      sent = true;
       let res: Response;
       try {
         res = await apiRequest("POST", "/api/scenes/create", request);
       } catch (e) {
-        // A refusal the server answered for certain (4xx other than a lost
-        // reply) never committed: drop the stored request and keep the
-        // choices in the form, instead of offering a retry that cannot pass.
-        const status = e instanceof Error ? Number(/^(\d{3}):/.exec(e.message)?.[1]) : NaN;
-        if (status === 400 || status === 422) {
-          sessionStorage.removeItem(creationKey);
-          setPendingCreation(null);
+        // A refusal the server answered for certain never committed: drop the
+        // stored request and keep the choices in the form, instead of offering
+        // a retry that cannot pass. An earlier attempt may still have
+        // committed, and a 409 means this request is on record: ask first.
+        const status = errorStatus(e);
+        if (refusedForGood(status)) {
+          const outcome = unknownBefore || status === 409
+            ? await lookUpCreation(request.requestId).catch(() => null)
+            : { state: "none" as const };
+          if (outcome?.state === "saved") {
+            settleCreation(outcome, request);
+            if (isCreationOwner() && mounted.current) { setFailures(0); setFailure(null); refreshProjects(); }
+            return;
+          }
+          if (outcome) {
+            setPendingCreation(null);
+            if (!isCreationOwner() || !mounted.current) return;
+            restoreChoices(request, outcome.state === "deleted");
+            if (status === 404 || status === 409) refreshProjects();
+            // The form is back, so the next attempt starts a fresh sequence.
+            setFailures(0);
+            setFailure(null);
+            setError(outcome.state === "deleted"
+              ? "This scene was saved earlier and has been deleted since. Your choices are kept; create again to start a new scene."
+              : refusal(status, (e as Error).message));
+            return;
+          }
         }
         throw e;
       }
       const scene = (await res.json()) as Scene;
-      sessionStorage.removeItem(creationKey);
-      setPendingCreation(null);
+      if (!isCreationOwner() || (mounted.current && isCurrent())) setPendingCreation(null);
+      // The sheet was closed before the reply: the page behind it says so.
+      else settleCreation({ state: "saved", scene: { id: scene.id, projectId: scene.projectId, title: scene.title ?? request.title } }, request);
       if (!isCreationOwner()) return;
       void queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
       void queryClient.invalidateQueries({ queryKey: [`/api/projects/${scene.projectId}/scenes`] });
@@ -632,24 +700,26 @@ function BreakdownFlow({
       onClose();
     } catch (e) {
       if (!mounted.current) return;
-      const reason = e instanceof Error ? errorText(e.message) : "Could not create scene";
-      const status = e instanceof Error ? Number(/^(\d{3}):/.exec(e.message)?.[1]) : NaN;
-      if (status === 400 || status === 422) {
-        // A certain refusal cleared the stored request; the form is back, so
-        // the next attempt starts a fresh Retry once / Create again sequence.
-        setFailures(0);
-        setFailure(null);
-        setError(reason);
+      if (!sent) {
+        setError("These choices could not be sent. Check the names and the scene size, then create again. Nothing was created.");
+        return;
+      }
+      const reason = e instanceof Error ? serverReason(e.message) : "Could not create scene";
+      const status = errorStatus(e);
+      if (waits(status)) {
+        // Turned away before the request was read. It can pass later as it is,
+        // so this does not use up Retry once.
+        setFailure({ at: new Date(), lost: unknownBefore, status });
+        setError(refusal(status, reason));
         return;
       }
       // No reply, or a 5xx (a gateway can answer after the Worker committed):
-      // the scene may exist, so only a 4xx counts as "not created".
-      const lost = !(status >= 400 && status < 500);
+      // the scene may exist.
       setFailures(n => n + 1);
-      setFailure({ at: new Date(), lost });
-      setError(lost
-        ? `Creation was not acknowledged. Retry the same request to recover its scene. ${reason}`
-        : reason);
+      setFailure({ at: new Date(), lost: true });
+      setError(refusedForGood(status)
+        ? `This request was refused: ${reason} Whether an earlier attempt was saved is still not known.`
+        : `Creation was not acknowledged. Retry the same request to recover its scene. ${reason}`);
     } finally {
       sending.current = false;
       if (mounted.current) setBusy(false);
@@ -687,7 +757,7 @@ function BreakdownFlow({
         setReferences((values) => [...values, receipt.key]);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Upload failed");
+      setError(e instanceof Error ? serverReason(e.message) : "Upload failed");
     } finally {
       setUploading(false);
     }
@@ -741,13 +811,30 @@ function BreakdownFlow({
       ),
     });
   };
-  if (pendingCreation) return (
+  /** Leave the unconfirmed request behind. If it did save a scene, name it. */
+  const startOver = async () => {
+    if (!pendingCreation || sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    const outcome = await lookUpCreation(pendingCreation.requestId).catch(() => null);
+    sending.current = false;
+    if (outcome?.state === "saved") settleCreation(outcome, pendingCreation);
+    else setPendingCreation(null);
+    if (!mounted.current) return;
+    setBusy(false); setError(""); setFailures(0); setFailure(null);
+    refreshProjects();
+  };
+  // While the form's own first request is on its way the form stays, busy: it
+  // is not unconfirmed until the reply is known to be missing.
+  const firstReplyDue = busy && !failure && formRequest.current === pendingCreation?.requestId;
+  if (pendingCreation && !firstReplyDue) return (
     <InterruptedCreation request={pendingCreation} projects={projectsQuery.data} failure={failure} failures={failures}
-      busy={busy} error={error} onRetry={() => void empty()}
-      onStartOver={() => {sessionStorage.removeItem(creationKey);setPendingCreation(null);setError("");setFailures(0);setFailure(null);void queryClient.invalidateQueries({queryKey:["/api/projects"]});}} />
+      check={creationCheck} busy={busy} error={error} onRetry={() => void empty()} onStartOver={() => void startOver()} />
   );
   if (mode === "create") {
-    const destination: DestinationState = projectsQuery.data
+    const destination: DestinationState = projectsMoved && projectsQuery.fetchStatus !== "idle"
+      ? { state: "loading" }
+      : projectsQuery.data && !(projectsMoved && projectsQuery.isError)
       ? projectsQuery.data.length ? { state: "chosen", projects: projectsQuery.data } : { state: "empty" }
       : projectsQuery.isError
         ? { state: "failed", retry: () => void projectsQuery.refetch(), retrying: projectsQuery.isFetching }

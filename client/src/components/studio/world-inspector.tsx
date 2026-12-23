@@ -27,6 +27,7 @@ import { Switch } from "@/components/ui/switch";
 import { CostLine } from "@/components/ui/cost-line";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { apiRequest } from "@/lib/queryClient";
+import { serverReason } from "@/lib/request-reason";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 
@@ -46,15 +47,7 @@ const SOURCES: { id: WorldSource; label: string }[] = [
 const LIMIT_MB = MAX_SPLAT_BYTES / 1024 / 1024;
 
 /** The readable part of an API error ("503: {json}" → its error text). */
-function errorText(message: string): string {
-  const body = message.replace(/^\d{3}:\s*/, "");
-  try {
-    const parsed = JSON.parse(body) as { error?: unknown };
-    return typeof parsed.error === "string" ? parsed.error : message;
-  } catch {
-    return message;
-  }
-}
+const errorText = serverReason;
 
 /** Common files that are not splats, with the reason and the next step. */
 const NOT_A_SPLAT: { exts: string[]; reason: string }[] = [
@@ -168,7 +161,7 @@ export function WorldInspector({
       if (typeof body.key !== "string" || !body.key) throw new Error("Upload returned no asset key; retry the image");
       setReferenceKey(body.key);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Image upload failed; retry the image");
+      setMessage(error instanceof Error ? serverReason(error.message) : "Image upload failed; retry the image");
     }
   }
 

@@ -17,6 +17,7 @@ import {
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import { objectBox } from "@shared/scene";
 import { apiRequest } from "@/lib/queryClient";
+import { serverReason } from "@/lib/request-reason";
 import { formatLength } from "@/lib/units";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -289,7 +290,7 @@ export function DressControls({
           ...(reference ? { referenceKey: reference } : {}),
         },
       },
-      { onError: (e) => setError(e.message), onSuccess: () => setError("") },
+      { onError: (e) => setError(serverReason(e.message)), onSuccess: () => setError("") },
     );
   const upload = async (file: File) => {
     setUploading(true);
@@ -306,7 +307,7 @@ export function DressControls({
       if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
       setReference((await res.json()).key);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Upload failed");
+      setError(e instanceof Error ? serverReason(e.message) : "Upload failed");
     } finally {
       setUploading(false);
     }
@@ -348,7 +349,7 @@ export function DressControls({
               onClick={() =>
                 action.mutate(
                   { path: `/api/jobs/${failed.id}/retry` },
-                  { onError: (e) => setError(e.message), onSuccess: () => setError("") },
+                  { onError: (e) => setError(serverReason(e.message)), onSuccess: () => setError("") },
                 )
               }
             >
@@ -478,7 +479,7 @@ export function DressControls({
                     onClick={() =>
                       action.mutate(
                         { path: `/api/jobs/${job.id}/choose`, body: { baseRevision: scene.revision } },
-                        { onError: (e) => setError(e.message), onSuccess: () => setError("") },
+                        { onError: (e) => setError(serverReason(e.message)), onSuccess: () => setError("") },
                       )
                     }
                   >
@@ -755,7 +756,7 @@ export function DressAllSheet({
                   setBatch((b) => [...b, ...result.jobs.map((j) => j.id)]);
                   setError("");
                 },
-                onError: (e) => setError(e.message),
+                onError: (e) => setError(serverReason(e.message)),
               },
             )
           }

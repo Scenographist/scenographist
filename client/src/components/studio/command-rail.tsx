@@ -8,6 +8,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import * as THREE from "three";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
+import { serverReason } from "@/lib/request-reason";
 import { registerShortcut, useShortcuts } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 import { Button } from "@/components/ui/button";
@@ -157,7 +158,7 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
     },
     onError: (e: Error, { body, seq }) => {
       if (seq !== latest.current) return;
-      setError(e.message);
+      setError(serverReason(e.message));
       setFailed(body);
     },
   });
@@ -176,7 +177,7 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
         predicate: (q) => typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith(`/api/scenes`),
       });
     },
-    onError: (e: Error) => setError(e.message),
+    onError: (e: Error) => setError(serverReason(e.message)),
   });
 
   const send = (body: ProposeBody) => {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
+import { serverReason } from "@/lib/request-reason";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -93,7 +94,7 @@ export function ViewpointEditor({
       setState("idle");
     } catch (e) {
       setState("failed");
-      setError(e instanceof Error ? e.message : "Could not save the stops");
+      setError(e instanceof Error ? serverReason(e.message) : "Could not save the stops");
     }
   }
   const go = (s: { id: string; position: Vec3; target: Vec3 }, i: number) =>

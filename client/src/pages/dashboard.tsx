@@ -5,6 +5,7 @@
 // and usage fold into Scene options. This page creates no scene itself.
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { Link } from "wouter";
+import { useId } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Check, Paperclip, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -18,6 +19,9 @@ import type { BriefDraft, DraftReference } from "@shared/brief-draft";
 import { SceneCard } from "@/components/dashboard/scene-card";
 import { openNewScene, type BreakdownPrice } from "@/components/new-scene/new-scene-sheet";
 import { SAMPLE, type CreationStart } from "@/components/new-scene/creation-panel";
+import { CreationNotice } from "@/components/new-scene/creation-notice";
+import { useFreeSceneRecovery } from "@/lib/free-scene-recovery";
+import { serverReason } from "@/lib/request-reason";
 import { FREE_SAMPLES } from "@shared/scene-creation";
 import { formatLength } from "@/lib/units";
 import { useToast } from "@/hooks/use-toast";
@@ -113,7 +117,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
         setReferences((r) => [...r, { key, name: f.name, ref: { kind: "asset", key }, projectId: existingProject }]);
       }
     } catch (e) {
-      toast({ title: "Upload failed", description: e instanceof Error ? e.message : String(e), variant: "destructive" });
+      toast({ title: "Upload failed", description: serverReason(e instanceof Error ? e.message : String(e)), variant: "destructive" });
     } finally {
       setUploading(false);
     }
@@ -400,7 +404,7 @@ export function NeedsYouStrip({ data, error }: { data?: NeedsYou; error: Error |
       </div>
     );
   };
-  if (error) return <p role="alert" className="text-sm text-destructive">Needs you: {error.message}</p>;
+  if (error) return <p role="alert" className="text-sm text-destructive">Needs you: {serverReason(error.message)}</p>;
   return (
     <section aria-label="Needs you" className="space-y-2">
       <h2 className="text-xs uppercase tracking-wider text-muted-foreground">Needs you</h2>
@@ -498,7 +502,7 @@ function UsagePanel({ data, error }: { data?: UsageResponse; error: Error | null
     <section aria-label="Usage" className="border rounded-md p-4 space-y-2">
       <h2 className="text-xs uppercase tracking-wider text-muted-foreground">Cost per scene</h2>
       {error ? (
-        <p role="alert" className="text-sm text-destructive">{error.message}</p>
+        <p role="alert" className="text-sm text-destructive">{serverReason(error.message)}</p>
       ) : !data ? (
         <Skeleton className="h-16 w-full" />
       ) : (
@@ -562,15 +566,25 @@ const savedLabel = (iso: string) => (Number.isNaN(Date.parse(iso)) ? "Saved" : `
 const RECENT = 4;
 const touch = "h-11 sm:h-9";
 
-/** The scene's real footprint, drawn to scale with its two plan dimensions. */
+/** The scene's real footprint and its objects seen from above, drawn to scale with two plan dimensions. */
 function FootprintPreview({ scene }: { scene: DashboardScene }) {
   const { width, depth } = scene.footprint;
   const scale = 100 / Math.max(width, depth, 0.001);
   const w = Math.max(width * scale, 4),
     d = Math.max(depth * scale, 4);
+  const clip = useId();
+  const plan = scene.plan ?? [];
   return (
     <figure className="border rounded-md p-3 bg-muted/20 shrink-0 w-full sm:w-56" data-testid="resume-preview">
       <svg viewBox="-14 -14 128 128" className="w-full h-36 sm:h-40" role="img" aria-label={`Plan footprint ${formatLength(width)} by ${formatLength(depth)}`}>
+        {plan.length > 0 && (
+          <g clipPath={`url(#${clip})`} fill="currentColor" fillOpacity={0.15} stroke="currentColor" strokeWidth={0.75} className="text-foreground">
+            <clipPath id={clip}><rect x={(100 - w) / 2} y={(100 - d) / 2} width={w} height={d} /></clipPath>
+            {plan.map((corners, i) => (
+              <polygon key={i} points={corners.map(([x, z]) => `${50 + x * scale},${50 + z * scale}`).join(" ")} />
+            ))}
+          </g>
+        )}
         <rect x={(100 - w) / 2} y={(100 - d) / 2} width={w} height={d} fill="none" stroke="currentColor" strokeWidth={1} className="text-muted-foreground" />
         <text x={50} y={(100 - d) / 2 - 4} textAnchor="middle" fontSize={8} fill="currentColor" className="font-mono text-muted-foreground">{formatLength(width)}</text>
         <text x={(100 - w) / 2 - 4} y={50} textAnchor="middle" fontSize={8} fill="currentColor" className="font-mono text-muted-foreground" transform={`rotate(-90 ${(100 - w) / 2 - 4} 50)`}>{formatLength(depth)}</text>
@@ -793,6 +807,7 @@ export default function Dashboard() {
   const sorted = useMemo(() => bySavedTime(scenes.data ?? []), [scenes.data]);
   const latest = sorted[0];
   const accountId = useAuth().user?.id ?? null;
+  const unconfirmed = !!useFreeSceneRecovery().pendingCreation;
   useEffect(() => {
     if (latest) rememberLastScene(accountId, latest);
   }, [latest, accountId]);
@@ -901,7 +916,7 @@ export default function Dashboard() {
     : scenes.error
       ? "List not loaded"
       : firstRun
-        ? "No scenes yet · nothing unsaved"
+        ? unconfirmed ? "No scenes yet · one not confirmed" : "No scenes yet · nothing unsaved"
         : `${scenes.data?.length ?? 0} ${scenes.data?.length === 1 ? "scene" : "scenes"}${latest ? ` · last ${savedLabel(latest.updatedAt).toLowerCase()}` : ""}`;
   return (
     <div className="flex-1 overflow-auto">
@@ -910,6 +925,7 @@ export default function Dashboard() {
           <h1 className="font-serif text-3xl">Scenes</h1>
           <p className="text-xs font-mono text-muted-foreground" data-testid="scenes-status">{status}</p>
         </header>
+        <CreationNotice />
         <div className={firstRun ? "grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]" : undefined} data-testid={firstRun ? "first-run" : undefined}>
           <div className="space-y-4 min-w-0">
             {scenes.isLoading ? (
@@ -922,7 +938,7 @@ export default function Dashboard() {
                   <StatusLabel intent="error"><X className="h-3 w-3" aria-hidden /> Scenes did not load</StatusLabel>
                   <span className="text-sm">No scene was deleted. Retry reloads the list in place.</span>
                 </p>
-                <p className="text-xs font-mono text-muted-foreground">{scenes.error.message}</p>
+                <p className="text-xs font-mono text-muted-foreground">{serverReason(scenes.error.message)}</p>
                 <div className="flex flex-wrap items-center gap-2">
                   <Button variant="outline" className={touch} onClick={() => void scenes.refetch()} aria-keyshortcuts="R">
                     Retry <kbd aria-hidden className="ml-2 text-xs">R</kbd>
