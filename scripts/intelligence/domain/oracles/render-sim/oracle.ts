@@ -363,7 +363,7 @@ export function buildOracleReceipt(opts: { product?: Product; revision?: string;
       { area: 'shader-validation', reason: 'No shader source exists in the repository to compile or validate.' },
       { area: 'physics-integrator', reason: 'The product has no general integrator; the integrator oracles check the library itself and wait for a product binding.' },
       { area: 'physical-device', reason: 'No GPU or other hardware is used. CPU reference only.' },
-      { area: 'envelope-binding', reason: 'This payload is not yet written as a sceno.intelligence.domain-receipt/v1 record (#583).' },
+      { area: 'envelope-binding', reason: 'sceno.intelligence.domain-receipt/v1 has no domain for rendering or simulation results, and adding one is a new schema version (#583).' },
     ],
   };
 }
