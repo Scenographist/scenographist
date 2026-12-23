@@ -99,6 +99,11 @@ path while adding the host submission guard. It targets main.
 
 ## External checks retained
 
+> **Historical notice (22 December 2026, #440).** The RunPod endpoint, its secrets and
+> provider enablement are superseded. Decision D1 in the register of #439 rules out hosted
+> model, CAD and generation services. #31 continues on the Scenographist-operated node
+> agent (#388), and third-party weights wait for decision D6.
+
 Owner acceptance/access for both gated checkpoints; Linux/CUDA build with a
 complete approved GPU lock; authorized GPU reconstruction and benchmark;
 owner-approved rate/price, RunPod endpoint and secrets; provider enablement.

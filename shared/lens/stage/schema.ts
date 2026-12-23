@@ -58,13 +58,15 @@ const authoredDmx = z.object({
     issue("DMX breaks must match the authored channels");
   if (new Set(value.channels.map(c => c.attribute)).size !== value.channels.length) issue("Repeated fixture attribute");
 });
+/** Highest channel, universe and DMX address a fixture may be patched to; each starts at 1. */
+export const PATCH_LIMITS = { channel: 99999, universe: 32767, address: 512 } as const;
 export const fixtureParamsSchema = z
   .object({
     type: z.enum(fixtureTypes),
     mode: z.string().min(1).max(60),
-    channel: z.number().int().positive().max(99999),
-    universe: z.number().int().positive().max(32767),
-    address: z.number().int().min(1).max(512),
+    channel: z.number().int().positive().max(PATCH_LIMITS.channel),
+    universe: z.number().int().positive().max(PATCH_LIMITS.universe),
+    address: z.number().int().min(1).max(PATCH_LIMITS.address),
     colour: z.string().regex(/^#[0-9a-fA-F]{6}$/),
     purpose: z.string().max(200),
     positionId: z.string().max(100).nullable(),

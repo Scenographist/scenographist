@@ -6,9 +6,9 @@
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const unit = (a) => { const l = Math.hypot(a[0], a[1], a[2]); return [a[0] / l, a[1] / l, a[2] / l]; };
+const unit = (a) => { const l = Math.hypot(a[0], a[1], a[2]); if (!(l > 1e-9)) throw new RangeError('degenerate direction'); return [a[0] / l, a[1] / l, a[2] / l]; };
 
-/** Pinhole camera with world up +Y. Returns [x px, y px down, depth] or null behind the near plane. */
+/** Pinhole camera with world up +Y; a zero-length view or one along the up axis is refused. Returns [x px, y px down, depth] or null behind the near plane. */
 export function refProject(cam, W, H, p) {
   const f = unit(sub(cam.target, cam.position));
   const r = unit(cross(f, [0, 1, 0]));
@@ -32,7 +32,8 @@ export function refFloorPoint(cam, W, H, px, py) {
 
 /** Radiance of a Lambert point on a horizontal floor under one point light (candela), per the declared model. */
 export function refFloorRadiance({ albedo, ambient, exposure, light, point }) {
-  const L = sub(light.position, point), d2 = dot(L, L), d = Math.sqrt(d2), cos = L[1] / d;
+  const L = sub(light.position, point), d2 = dot(L, L), d = Math.sqrt(d2); if (!(d2 > 0)) throw new RangeError('light on the shaded point');
+  const cos = L[1] / d;
   const e = cos > 0 ? (light.intensityCd * cos) / d2 / Math.PI : 0;
   return (albedo * ambient + albedo * light.color * e) * exposure;
 }
@@ -54,6 +55,7 @@ export function refStratifiedFraction(e, n) {
 
 /** Harmonic oscillator x'' = -w² x. */
 export const oscillator = (w) => ({
+  w,
   accel: (x) => -w * w * x,
   exact: (x0, v0, t) => ({ x: x0 * Math.cos(w * t) + (v0 / w) * Math.sin(w * t), v: -x0 * w * Math.sin(w * t) + v0 * Math.cos(w * t) }),
   energy: (x, v) => 0.5 * v * v + 0.5 * w * w * x * x,
@@ -78,22 +80,32 @@ export function integrate(step, accel, s0, T, n) {
   return s;
 }
 
-/** Observed order from global error at n and 2n steps. */
+/** Distance between two states in phase space, with velocity scaled by w to the units of position. */
+const stateError = (s, ex, w) => Math.hypot(s.x - ex.x, (s.v - ex.v) / w);
+
+/**
+ * Observed order from the global phase-space error at n and 2n steps. Position
+ * alone can be accurate by luck where its error crosses zero, so both position
+ * and velocity count. Refuses errors too small or not finite to give an order.
+ */
 export function observedOrder(step, sys, s0, T, n) {
   const ex = sys.exact(s0.x, s0.v, T);
-  const e1 = Math.abs(integrate(step, sys.accel, s0, T, n).x - ex.x);
-  const e2 = Math.abs(integrate(step, sys.accel, s0, T, 2 * n).x - ex.x);
+  const e1 = stateError(integrate(step, sys.accel, s0, T, n), ex, sys.w), e2 = stateError(integrate(step, sys.accel, s0, T, 2 * n), ex, sys.w);
+  if (!(Number.isFinite(e1) && Number.isFinite(e2) && e1 > 1e-12 && e2 > 1e-12)) throw new RangeError('error is not measurable');
   return { order: Math.log2(e1 / e2), e1, e2 };
 }
 
 /** Largest |E - E0| / E0 over a run. */
 export function energyDrift(step, sys, s0, dt, n) {
-  const E0 = sys.energy(s0.x, s0.v); let s = s0, worst = 0;
+  const E0 = sys.energy(s0.x, s0.v); if (!(E0 > 0)) throw new RangeError('no energy to compare with');
+  let s = s0, worst = 0;
   for (let i = 0; i < n; i++) { s = step(s, dt, sys.accel); worst = Math.max(worst, Math.abs(sys.energy(s.x, s.v) - E0) / E0); }
   return worst;
 }
 
-/** Time of impact of a point moving p + t·d (t in [0,1]) against an axis-aligned box in the X/Z plan (slab method). Null if no hit. */
+/** Time of impact of a point moving p + t·d (t in [0,1]) against an axis-aligned box in the X/Z plan (slab method).
+ * The box is open: contact means entering its interior, as in the walk code. Grazing an edge or
+ * corner, or stopping exactly on a face, is not a hit (null). Starting inside is a hit at 0. */
 export function refPlanTimeOfImpact(p, d, box) {
   let t0 = 0, t1 = 1;
   for (const [o, v, lo, hi] of [[p.x, d.x, box.minX, box.maxX], [p.z, d.z, box.minZ, box.maxZ]]) {

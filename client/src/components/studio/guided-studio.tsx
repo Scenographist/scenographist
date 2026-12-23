@@ -23,7 +23,7 @@ import { GuidedObjectList, type ObjectListHandle } from "./guided-object-list";
 
 export type GuidedView = "perspective" | "plan";
 
-interface History { pending: boolean; canUndo: boolean; canRedo: boolean; undo: () => Promise<void>; redo: () => Promise<void> }
+interface History { pending: boolean; canUndo: boolean; canRedo: boolean; undo: () => Promise<void>; redo: () => Promise<void>; unsaved?: string | null }
 
 export interface GuidedTools {
   onRehearse: () => void;
@@ -48,15 +48,22 @@ type Direction = (typeof directions)[number]["id"];
  * from a control the person has moved to in the meantime. */
 const focusIsFree = () => !document.activeElement || document.activeElement === document.body;
 
-export function GuidedSaveState({ pending, connection, refused, compact = false }: { pending: boolean; connection: string; refused?: string; compact?: boolean }) {
+export function GuidedSaveState({ pending, connection, refused, unsaved, compact = false, inline = false }: { pending: boolean; connection: string; refused?: string; unsaved?: string | null; compact?: boolean; inline?: boolean }) {
   // Status is text plus a mark, never colour alone. Compact (Field's slim
   // header, #156) shows a short word; the full wording stays its title.
-  const label = (full: string, short: string) => compact ? <span title={full}>{short}</span> : full;
-  if (pending) return <StatusLabel role="status" intent="working" data-testid="guided-save-state"><span aria-hidden>◌</span>Saving…</StatusLabel>;
-  if (refused) return <StatusLabel role="status" intent="error" data-testid="guided-save-state"><span aria-hidden>✕</span>{label("Last edit not saved · rolled back", "Not saved · rolled back")}</StatusLabel>;
+  // Inline (Guided's phone header, #5) is the same short word without a box,
+  // with the full wording for screen readers.
+  const label = (full: string, short: string) => inline ? <><span aria-hidden title={full}>{short}</span><span className="sr-only">{full}</span></>
+    : compact ? <span title={full}>{short}</span> : full;
+  const className = inline ? "relative shrink-0 border-0 bg-transparent p-0" : undefined;
+  // The status bar says why, and what to do about it.
+  const kept = "Your last changes are kept on this page and are not saved yet";
+  if (unsaved) return <StatusLabel role="status" className={className} intent="warning" data-testid="guided-save-state"><span aria-hidden>!</span>{inline ? label(kept, "Not saved yet") : <span title={kept}>Not saved yet</span>}</StatusLabel>;
+  if (pending) return <StatusLabel role="status" className={className} intent="working" data-testid="guided-save-state"><span aria-hidden>◌</span>Saving…</StatusLabel>;
+  if (refused) return <StatusLabel role="status" className={className} intent="error" data-testid="guided-save-state"><span aria-hidden>✕</span>{label("Last edit not saved · rolled back", inline ? "Not saved" : "Not saved · rolled back")}</StatusLabel>;
   if (connection !== "live")
-    return <StatusLabel role="status" intent="warning" data-testid="guided-save-state"><span aria-hidden>↻</span>{connection === "connecting" ? "Connecting…" : label("Reconnecting · checking for saved changes", "Reconnecting…")}</StatusLabel>;
-  return <StatusLabel role="status" data-testid="guided-save-state"><span aria-hidden>✓</span>{label("All changes saved", "Saved")}</StatusLabel>;
+    return <StatusLabel role="status" className={className} intent="warning" data-testid="guided-save-state"><span aria-hidden>↻</span>{connection === "connecting" ? "Connecting…" : label("Reconnecting · checking for saved changes", "Reconnecting…")}</StatusLabel>;
+  return <StatusLabel role="status" className={className} data-testid="guided-save-state"><span aria-hidden>✓</span>{label("All changes saved", "Saved")}</StatusLabel>;
 }
 
 export function WorkspaceSwitch({ value, onChange, guidedRef, advancedRef, className }: {
@@ -134,9 +141,13 @@ export function GuidedStudio({
   // A new selection opens its size and move panel; Close keeps the selection.
   // A row chosen by arrow keys leaves the panel closed until Enter (#137).
   const quietId = useRef<string | null>(null);
+  // The first add on a phone: its panel stays closed, also when Undo then Redo
+  // brings the object back, until something else is selected (#5).
+  const firstAdd = useRef<string | null>(null);
   useEffect(() => {
-    setPanelOpen(!!object && quietId.current !== object.id);
+    setPanelOpen(!!object && quietId.current !== object.id && firstAdd.current !== object.id);
     quietId.current = null;
+    if (!(selected.length === 1 && selected[0] === firstAdd.current)) firstAdd.current = null;
     setPlacing(false);
     setApplied(null);
   }, [object?.id]);
@@ -233,7 +244,12 @@ export function GuidedStudio({
       if (disabled) return;
       const op = drawToOp(scene, { kind: "platform", x0: -1, z0: -0.5, x1: 1, z1: 0.5 });
       onEdit([op]);
-      if (op.type === "add") setSelected([op.object.id]);
+      if (op.type === "add") {
+        // On a phone the size sheet covers most of the scene, so the first
+        // object stays in view, selected; Adjust opens the sheet (#5).
+        if (mobile) firstAdd.current = op.object.id;
+        setSelected([op.object.id]);
+      }
       return;
     }
     onNext(next);
@@ -255,6 +271,17 @@ export function GuidedStudio({
   useShortcut({ id: "studio-guided-nudge-right", label: "Guided: move the selection right 0.1 m", key: "", run: nudgeRight, enabled: canPlace });
   useShortcut({ id: "studio-guided-nudge-back", label: "Guided: move the selection back 0.1 m", key: "", run: nudgeBack, enabled: canPlace });
   useShortcut({ id: "studio-guided-nudge-forward", label: "Guided: move the selection forward 0.1 m", key: "", run: nudgeForward, enabled: canPlace });
+  const details = `${scene.discipline} · ${objects.length} ${objects.length === 1 ? "object" : "objects"} · revision ${scene.revision}${edited.size ? ` · ${edited.size} edited this visit` : ""}`;
+  const viewSwitch = (
+    <div role="group" aria-label="View" className="inline-flex shrink-0 rounded-md border bg-background/90">
+      {(["plan", "perspective"] as const).map((value) => (
+        <Button key={value} size="sm" type="button" variant={view === value ? "secondary" : "ghost"} aria-pressed={view === value}
+          aria-keyshortcuts="Shift+X" className={mobile ? "min-h-11 min-w-11" : undefined} onClick={() => onViewChange(value)}>
+          {value === "plan" ? "Plan" : "3D"}
+        </Button>
+      ))}
+    </div>
+  );
   return (
     <section
       aria-label="Guided Studio"
@@ -265,15 +292,38 @@ export function GuidedStudio({
         event.preventDefault();
       }}
     >
-      {/* On a phone the header is one line: the scene name (truncated) and the
-          saved state, as the phone design retains them. A wrapped second or
-          third line, which a longer state or revision would cause, took the
-          model's height below its share (#5). The details stay for AT. */}
-      <header className={cn("flex min-w-0 items-center gap-x-3 gap-y-1 border-b px-3 py-1.5", mobile ? "flex-nowrap" : "flex-wrap")}>
-        <h1 className={cn("min-w-0 truncate font-serif text-xl leading-tight", mobile && "flex-1")} title={mobile ? scene.title : undefined}>{scene.title}</h1>
-        <span className={mobile ? "sr-only" : "text-[11px] text-muted-foreground"}>{scene.discipline} · {objects.length} {objects.length === 1 ? "object" : "objects"} · revision {scene.revision}{edited.size ? ` · ${edited.size} edited this visit` : ""}</span>
-        <span className={mobile ? "shrink-0" : "ml-auto"}><GuidedSaveState pending={history.pending} connection={connection} refused={refusedMessage} /></span>
-      </header>
+      {/* On a phone the header holds what would otherwise be painted over the
+          scene (#5: 55% of the screen clear at 390 × 844): the scene name, one
+          line of saved state and selection, and Plan/3D. Its height is fixed,
+          so no state or name takes height from the model. The details stay
+          for AT. */}
+      {mobile ? (
+        <header className="flex min-w-0 items-center gap-2 border-b px-3">
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate font-serif text-lg leading-6" title={scene.title}>{scene.title}</h1>
+            <span className="sr-only">{details}</span>
+            <div className="flex h-4 min-w-0 items-center gap-1.5 text-[11px] leading-4">
+              <GuidedSaveState inline pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} />
+              <p role="status" data-testid="guided-selection-bar" className={cn("relative min-w-0 truncate", panelOpen && object && "hidden")}>
+                <span aria-hidden className="text-muted-foreground">· </span>
+                {object ? (<>
+                  <span className="text-muted-foreground">Selected</span>{" "}
+                  <span className="text-primary">{object.name}</span>
+                  {/* The selected row under the scene shows the status in words. */}
+                  <span className="sr-only"> {object.status}</span>
+                </>) : selected.length > 1 ? `${selected.length} selected · edit in Advanced` : objects.length ? "Nothing selected" : "Empty scene"}
+              </p>
+            </div>
+          </div>
+          {viewSwitch}
+        </header>
+      ) : (
+        <header className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1.5">
+          <h1 className="min-w-0 truncate font-serif text-xl leading-tight">{scene.title}</h1>
+          <span className="text-[11px] text-muted-foreground">{details}</span>
+          <span className="ml-auto"><GuidedSaveState pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} /></span>
+        </header>
+      )}
       <p className="sr-only" role="status" aria-live="polite" data-testid="guided-announcer" key={announcement.key}>{announcement.text}</p>
       <div className="flex min-h-0 flex-1 flex-col">
       <div className="relative min-h-0 flex-1" data-testid="guided-scene">
@@ -308,14 +358,7 @@ export function GuidedStudio({
           hidden={panelOpen && !!object}
           onSelect={selectFromList} onOpen={openFromList} announce={announce} />}
         <div role="toolbar" aria-label="Scene controls" className="absolute left-2 top-2 z-20 flex flex-wrap items-center gap-1">
-          <div role="group" aria-label="View" className="inline-flex rounded-md border bg-background/90">
-            {(["plan", "perspective"] as const).map((value) => (
-              <Button key={value} size="sm" type="button" variant={view === value ? "secondary" : "ghost"} aria-pressed={view === value}
-                aria-keyshortcuts="Shift+X" className={mobile ? "min-h-11" : undefined} onClick={() => onViewChange(value)}>
-                {value === "plan" ? "Plan" : "3D"}
-              </Button>
-            ))}
-          </div>
+          {!mobile && viewSwitch}
           {!mobile && <span className="inline-flex rounded-md border bg-background/90"><SceneHistoryControls history={history} /></span>}
           <WorkspaceSwitch value="guided" onChange={onWorkspace} guidedRef={guidedRef} className={mobile ? "[&>button]:min-h-11" : undefined} />
           {!mobile && (
@@ -441,8 +484,7 @@ export function GuidedStudio({
           </aside>
         )}
         {placeKeyAvailable && <PlaceShortcut run={startPlacing} enabled={canPlace} />}
-        <div className={cn("absolute bottom-2 left-2 z-20 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-2 rounded-md border bg-background/90 px-2 py-1 text-xs",
-          mobile && panelOpen && object && "hidden")} data-testid="guided-selection-bar">
+        {!mobile && <div className="absolute bottom-2 left-2 z-20 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-2 rounded-md border bg-background/90 px-2 py-1 text-xs" data-testid="guided-selection-bar">
           <p role="status" className="flex items-center gap-1.5">
             {object ? (<>
               <span className="text-muted-foreground">Selected</span>{" "}
@@ -451,26 +493,24 @@ export function GuidedStudio({
             </>) : selected.length > 1 ? `${selected.length} selected · adjust them together in Advanced`
               : objects.length ? `Nothing selected · click an object or pick it in the list` : "Empty scene · place a platform to start"}
           </p>
-          {object && !panelOpen && !mobile && (
+          {object && !panelOpen && (
             <Button ref={adjustButton} size="sm" variant="outline" type="button" aria-keyshortcuts="Shift+I" onClick={openPanel}>Adjust</Button>
           )}
-          {!mobile && (
-            <span className="flex items-center gap-2">
-              <span className="text-muted-foreground">Next</span>
-              <Button size="sm" type="button" aria-keyshortcuts="Shift+N" title={next.reason} onClick={runNext}>{next.label}</Button>
-            </span>
-          )}
-        </div>
+          <span className="flex items-center gap-2">
+            <span className="text-muted-foreground">Next</span>
+            <Button size="sm" type="button" aria-keyshortcuts="Shift+N" title={next.reason} onClick={runNext}>{next.label}</Button>
+          </span>
+        </div>}
       </div>
       {mobile && <GuidedObjectList ref={list} scene={scene} objects={objects} selected={selected} edited={edited} mobile
         onSelect={selectFromList} onOpen={openFromList} announce={announce} />}
       </div>
       {mobile && (
-        <nav aria-label="Guided actions" className="grid shrink-0 grid-cols-4 gap-1 border-t p-1 [&_button]:min-h-11 [&_button]:w-full">
+        <nav aria-label="Guided actions" className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_minmax(0,1.2fr)] gap-1 border-t p-1 [&_button]:min-h-11 [&_button]:w-full [&_button]:min-w-11 [&_button]:whitespace-normal [&_button]:px-2">
           <Button ref={adjustButton} size="sm" variant="outline" type="button" disabled={!object} onClick={openPanel}>Adjust</Button>
           <span className="flex [&>span]:flex [&>span]:w-full"><SceneHistoryControls history={history} /></span>
           <Button ref={toolsButton} size="sm" variant="outline" type="button" aria-expanded={toolsOpen} aria-controls={`${ids}-tools`} onClick={toggleTools}>Scene tools</Button>
-          <Button size="sm" type="button" title={next.reason} onClick={runNext} className="whitespace-normal">{next.label}</Button>
+          <Button size="sm" type="button" title={next.reason} onClick={runNext}>{next.label}</Button>
         </nav>
       )}
     </section>

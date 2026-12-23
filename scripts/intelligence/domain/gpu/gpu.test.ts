@@ -1,13 +1,12 @@
 // SCENO-INT-14 (#594). Run: node --import tsx --test scripts/intelligence/domain/gpu/*.test.ts
 // Positive: a real CPU reference still, compared with the existing comparator,
-// gives a receipt that claims visual parity and nothing about a GPU.
+// gives an accepted comparison; as a fixture it claims nothing.
 // Adversarial: device names that hide a CPU or software path, GPU claims from
 // CPU runs, physical claims from fixtures, loosened thresholds and tampered
 // records are all refused. No GPU, driver or rented hardware is used.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
 import { KERNELS, selectBackend, type BackendSelection, type DeviceProbe } from '../../../../native/render/backend';
 import { compareStills, DEFAULT_TOLERANCES, type ComparisonRecord } from '../../../../native/render/compare';
 import { displayByte } from '../../../../native/render/color';
@@ -16,12 +15,11 @@ import { renderStill } from '../../../../native/render/still';
 import { fixtureTake } from '../../../../native/render/testing/fixture';
 import { buildGpuVisualReceipt, type GpuVisualReceipt, type RenderOutput } from './receipt';
 import { classifyDevice } from './classify.mjs';
-import { KERNEL_IDS, validateGpuVisualReceipt } from './validate.mjs';
-import { VISUAL_TOLERANCES } from './tolerances.mjs';
+import { verifyGpuVisualReceipt } from './verify';
+import { KERNEL_IDS, realTimestamp, validateGpuVisualReceipt } from './validate.mjs';
+import { REQUIRED_NOT_RUN, VISUAL_TOLERANCES } from './tolerances.mjs';
 
 const REV = '9f0cde63ad632c58d2c03a0cfa8896b4de8438ce';
-const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0 && spawnSync('ffprobe', ['-version']).status === 0;
-const needsFfmpeg = { skip: hasFfmpeg ? false : 'ffmpeg/ffprobe not installed: the independent decode in native/render/compare.ts cannot run' } as const;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 const codes = (doc: unknown) => validateGpuVisualReceipt(doc).map((p: { code: string }) => p.code);
@@ -36,6 +34,7 @@ function comparison(values = [1, 0, 0.5], o: { candidate?: string; take?: string
   const side = (s: string) => ({ sha256: s, takeDigest: o.take ?? TAKE, camera: 'cam-1@1', width: 320, height: 180, backend: 'x', evidence: 'x' });
   return { schema: 'scenographist.still-comparison/1', status: metrics.every((m) => m.pass) ? 'accepted' : 'rejected', blockers: [], reference: side(REF), candidate: side(o.candidate ?? OUT), decoder: 'synthetic', tolerances: { ...DEFAULT_TOLERANCES }, sampleSet: null, metrics, review: { state: 'pending' } };
 }
+const PROVENANCE = { runner: 'r', runId: '1', collectedAt: '2026-12-19T10:00:00Z', collector: 'c', authorisedBy: 'a' };
 const gpuOutput: RenderOutput = { renderer: 'synthetic-renderer', backendKind: 'gpu', profile: 'preview', width: 320, height: 180, frames: 1, takeDigest: TAKE, camera: 'cam-1@1', sha256: OUT };
 const gpuSelection = (adapter: string, device: string, driver: string | null) =>
   selectBackend('gpu', { probe: probe(adapter, device, driver), allowCpuFallback: false, gpuRenderers: ['synthetic-renderer'] });
@@ -48,7 +47,7 @@ test('pinned thresholds and kernels equal native/render, so drift is caught', ()
   assert.deepEqual(KERNEL_IDS, KERNELS.map((k) => k.id));
 });
 
-test('positive (real render): a CPU reference still compared with itself claims visual parity and no GPU', needsFfmpeg, async () => {
+test('positive (real render): a CPU reference still compared with itself is accepted, claims nothing, and is recomputed from its bytes', async () => {
   const take = fixtureTake();
   const still = (seed: number) => renderStill(take.bundle, { takeDigest: take.digest, cameraId: 'cam-1', profile: 'preview', seed }, 'pinned-reference');
   const ref = still(7), cand = still(7);
@@ -65,29 +64,53 @@ test('positive (real render): a CPU reference still compared with itself claims 
   assert.equal(r.comparison?.status, 'accepted');
   assert.equal(r.execution.fallback, true);
   assert.equal(r.device.deviceClass, 'cpu-reference');
-  assert.deepEqual(r.claims, { gpuExecution: false, visualParity: true, softwareDeviceEvidence: false, physicalDeviceEvidence: false });
+  assert.deepEqual(r.claims, { gpuExecution: false, visualParity: false, softwareDeviceEvidence: false, physicalDeviceReported: false, physicalDeviceEvidence: false });
+  const trusted = { revision: REV, reference: ref.png, referenceMeta: ref.metadata, candidate: cand.png, candidateMeta: cand.metadata, expectedTakeDigest: take.digest, background: bg };
+  const verify = (doc: unknown, t = trusted) => verifyGpuVisualReceipt(doc, t).map((p) => p.code);
+  assert.deepEqual(verify(r), []);
+  // An invented but in-range, passing metric is invisible to the closed check and caught here.
+  const t = clone(r);
+  t.comparison!.metrics[2].value = 1.25;
+  assert.deepEqual(validateGpuVisualReceipt(t), []);
+  assert.ok(verify(t).includes('metric-mismatch'));
+  const other = renderStill(take.bundle, { takeDigest: take.digest, cameraId: 'cam-1', profile: 'preview', seed: 8 }, 'pinned-reference');
+  assert.ok(verify(r, { ...trusted, candidate: other.png, candidateMeta: other.metadata }).includes('image-mismatch'));
+  assert.ok(verify(r, { ...trusted, revision: 'b'.repeat(40) }).includes('revision-mismatch'));
+  assert.ok(verify({ ...r, revision: null }).includes('revision-mismatch'));
+  const u = clone(r);
+  u.checker[0].sha256 = '0'.repeat(64);
+  assert.ok(verify(u).includes('checker-mismatch'));
   assert.match(r.execution.reason ?? '', /no GPU renderer/);
 });
 
-test('positive (synthetic): a GPU-labelled fixture on named hardware is GPU execution, never physical evidence', async () => {
+test('positive (synthetic): a GPU-labelled fixture on named hardware claims nothing at all', async () => {
   const r = await gpuReceipt('NVIDIA', 'NVIDIA L4', '550.54.15');
   assert.deepEqual(validateGpuVisualReceipt(r), []);
   assert.equal(r.device.deviceClass, 'physical');
-  assert.deepEqual(r.claims, { gpuExecution: true, visualParity: true, softwareDeviceEvidence: false, physicalDeviceEvidence: false });
+  assert.equal(r.comparison?.status, 'accepted');
+  assert.deepEqual(r.claims, { gpuExecution: false, visualParity: false, softwareDeviceEvidence: false, physicalDeviceReported: false, physicalDeviceEvidence: false });
   assert.ok(r.notRun.some((n) => n.area === 'physical-gpu-execution'));
 });
 
-test('positive (synthetic): a software Vulkan device gives software-device evidence only', async () => {
-  const r = await gpuReceipt('Mesa', 'llvmpipe (LLVM 17.0.6, 256 bits)', 'Mesa 24.0.5');
+test('positive (synthetic): an observed software Vulkan device gives software-device evidence only', async () => {
+  const r = await gpuReceipt('Mesa', 'llvmpipe (LLVM 17.0.6, 256 bits)', 'Mesa 24.0.5', { observation: 'observed', provenance: PROVENANCE });
   assert.deepEqual(validateGpuVisualReceipt(r), []);
-  assert.deepEqual(r.claims, { gpuExecution: true, visualParity: true, softwareDeviceEvidence: true, physicalDeviceEvidence: false });
+  assert.deepEqual(r.claims, { gpuExecution: true, visualParity: true, softwareDeviceEvidence: true, physicalDeviceReported: false, physicalDeviceEvidence: false });
 });
 
-test('the observed path requires complete provenance, and only then can a physical claim stand', async () => {
+test('an observed run on a physical name is only ever reported, and still lists every area as not run', async () => {
   const provenance = { runner: 'authorised-gpu-runner', runId: 'run-1', collectedAt: '2026-12-19T10:00:00Z', collector: 'scripts/intelligence/domain/gpu', authorisedBy: 'owner approval reference' };
   const r = await gpuReceipt('NVIDIA', 'NVIDIA L4', '550.54.15', { observation: 'observed', provenance });
   assert.deepEqual(validateGpuVisualReceipt(r), []);
-  assert.equal(r.claims.physicalDeviceEvidence, true);
+  assert.equal(r.claims.physicalDeviceReported, true);
+  assert.equal(r.claims.physicalDeviceEvidence, false, 'names and provenance strings are not attestation');
+  assert.deepEqual(r.notRun.map((n) => n.area).sort(), [...REQUIRED_NOT_RUN].sort());
+  const emptied = clone(r);
+  emptied.notRun = [];
+  assert.equal(codes(emptied).filter((c) => c === 'missing-not-run').length, REQUIRED_NOT_RUN.length);
+  const claimed = clone(r);
+  (claimed.claims as Record<string, boolean>).physicalDeviceEvidence = true;
+  assert.ok(codes(claimed).includes('claim-mismatch'));
   assert.equal(r.releaseAuthorized, false);
   const t = clone(r);
   t.provenance!.authorisedBy = '';
@@ -129,7 +152,7 @@ test('adversarial: GPU-labelled runs on CPU or software names never claim physic
     assert.equal(r.claims.physicalDeviceEvidence, false, device);
     assert.deepEqual(validateGpuVisualReceipt(r), [], device);
     const t = clone(r);
-    t.claims.physicalDeviceEvidence = true;
+    t.claims.physicalDeviceReported = true;
     assert.ok(codes(t).includes('claim-mismatch'), device);
     const u = clone(r);
     u.device.deviceClass = 'physical';
@@ -161,6 +184,12 @@ test('a failing comparison is a valid receipt that claims no parity', async () =
   assert.equal(r.claims.visualParity, false);
 });
 
+test('timestamps must be real dates and times with a zone', () => {
+  for (const ok of ['2026-12-19T10:00:00Z', '2024-02-29T23:59:59.5+05:30']) assert.equal(realTimestamp(ok), true, ok);
+  for (const bad of ['2026-02-30T10:00:00Z', '2026-02-29T10:00:00Z', '2026-13-01T10:00:00Z', '2026-12-19T24:00:00Z', '2026-12-19T10:60:00Z', '2026-12-19T10:00:00', '2026-12-19T10:00:00+99:00', '', null])
+    assert.equal(realTimestamp(bad), false, String(bad));
+});
+
 const tamper: Record<string, [(r: GpuVisualReceipt) => void, string]> = {
   'loosened threshold in the record': [(r) => { r.comparison!.tolerances.silhouetteIoU = 0.9; }, 'tolerance-changed'],
   'loosened threshold on a metric': [(r) => { r.comparison!.metrics[2].tolerance = 10; }, 'tolerance-changed'],
@@ -168,15 +197,21 @@ const tamper: Record<string, [(r: GpuVisualReceipt) => void, string]> = {
   'accepted over a failing metric': [(r) => { const m = r.comparison!.metrics[1]; m.value = 0.5; m.pass = false; }, 'status-mismatch'],
   'metric removed': [(r) => { r.comparison!.metrics.pop(); }, 'metric-set'],
   'non-finite metric': [(r) => { r.comparison!.metrics[2].value = Number.NaN; r.comparison!.metrics[2].pass = false; r.comparison!.status = 'rejected'; r.claims.visualParity = false; }, 'non-finite-metric'],
+  'overlap above 1': [(r) => { r.comparison!.metrics[0].value = 2; }, 'metric-range'],
+  'negative disagreement': [(r) => { r.comparison!.metrics[1].value = -1; }, 'metric-range'],
+  'negative colour error': [(r) => { r.comparison!.metrics[2].value = -5; }, 'metric-range'],
+  'colour error above 255': [(r) => { const m = r.comparison!.metrics[2]; m.value = 256; m.pass = false; r.comparison!.status = 'rejected'; }, 'metric-range'],
+  'fixture claims GPU execution': [(r) => { r.claims.gpuExecution = true; }, 'claim-mismatch'],
+  'fixture claims visual parity': [(r) => { r.claims.visualParity = true; }, 'claim-mismatch'],
   'candidate is not the workload output': [(r) => { r.comparison!.candidateSha256 = REF; }, 'candidate-not-workload-output'],
   'comparison from another take': [(r) => { r.comparison!.referenceTakeDigest = sha('other'); }, 'take-digest-mismatch'],
   'blocked with metrics': [(r) => { r.comparison!.blockers = ['camera differs']; }, 'status-mismatch'],
-  'parity claimed over a rejection': [(r) => { r.comparison!.metrics[0].value = 0.5; r.comparison!.metrics[0].pass = false; r.comparison!.status = 'rejected'; }, 'claim-mismatch'],
+  'parity claimed over a rejection': [(r) => { r.comparison!.metrics[0].value = 0.5; r.comparison!.metrics[0].pass = false; r.comparison!.status = 'rejected'; r.claims.visualParity = true; }, 'claim-mismatch'],
   'kernel dropped': [(r) => { r.workload.kernels = r.workload.kernels.slice(1); }, 'kernel-set'],
   'kernel invented': [(r) => { (r.workload.kernels as string[]).push('ray-trace'); }, 'kernel-set'],
   'fixture carries provenance': [(r) => { (r as Record<string, unknown>).provenance = { runner: 'x' }; }, 'fixture-with-provenance'],
   'observed without provenance': [(r) => { (r as Record<string, unknown>).observation = 'observed'; }, 'not-object'],
-  'physical claimed from a fixture': [(r) => { r.claims.physicalDeviceEvidence = true; }, 'claim-mismatch'],
+  'physical claimed from a fixture': [(r) => { r.claims.physicalDeviceReported = true; }, 'claim-mismatch'],
   'release authorised': [(r) => { (r as Record<string, unknown>).releaseAuthorized = true; }, 'release-authorised'],
   'device not marked self-reported': [(r) => { (r.device as Record<string, unknown>).selfReported = false; }, 'device-not-self-reported'],
   'renamed device after classification': [(r) => { r.device.device = 'llvmpipe'; }, 'device-class-mismatch'],

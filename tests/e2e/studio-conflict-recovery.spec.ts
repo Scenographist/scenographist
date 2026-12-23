@@ -159,8 +159,7 @@ test('while a save is pending the inspector cannot take a second commit, then ac
     await route.continue();
   });
   await commit(page, 'position x', '2');
-  // The hook drops an edit made while another is in flight; the inspector
-  // prevents that by disabling every field until the save settles.
+  // The inspector disables every field until the save settles.
   await expect(page.getByText('Saving…', { exact: true })).toBeVisible();
   await expect(page.getByLabel('size width', { exact: true })).toBeDisabled();
   await expect(page.getByLabel('rotation y', { exact: true })).toBeDisabled();

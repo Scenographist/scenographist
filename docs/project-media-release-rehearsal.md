@@ -17,3 +17,5 @@ The staging port writes bounded bytes to a private quarantine namespace with an 
 | Release approval and loss of operator | Incident lead | A distinct approver and fresh evidence are required. The exercise does not use real operator credentials. |
 
 Run `npm run test:worker -- worker/test/project-media-policy.test.ts` and `node --import tsx --test scripts/drills/recovery-fence.test.ts`. These tests use no live resources. The checks describe when a plan can reopen. They do not apply a backup, rotate credentials, serve files or dispatch jobs. A staging rehearsal still needs verified D1/R2 consistency, durable independent withdrawal history, a real queue fence and the assigned operators.
+
+The fence is applied to a restored copy, and exercised against the real Worker, in [project-restore-rehearsal.md](project-restore-rehearsal.md).

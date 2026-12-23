@@ -8,7 +8,9 @@ import { z } from "zod";
 import type { AppEnv } from "../env";
 import { parseBody } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
-import { ownedScene } from "../services/scene";
+import { ownedScene, sceneRequest } from "../services/scene";
+import { workspaceApproval, workspacePreviewInput } from "../../shared/workspace-edit";
+import { bodyLimit } from "hono/body-limit";
 import {
   applyCommand,
   defaultCommandModel,
@@ -33,6 +35,19 @@ const body = async (c: { req: { json: () => Promise<unknown> } }) =>
 export function createCommandRoutes(model: CommandModel = defaultCommandModel) {
   const commands = new Hono<AppEnv>();
   commands.use("/api/scenes/:id/commands/propose", rateLimit("RL_GENERATION"));
+  const workspace = "/api/scenes/:id/workspace-edit";
+  commands.use(`${workspace}/*`, bodyLimit({ maxSize: 4096 }));
+  commands.post(`${workspace}/preview`, async c => sceneRequest(
+    c.env, c.get("userId"), c.req.param("id"), "/workspace-edit/preview", "POST",
+    await parseBody(await c.req.json().catch(() => null), workspacePreviewInput),
+  ));
+  for (const action of ["apply", "cancel", "undo"] as const) {
+    commands.post(`${workspace}/${action}`, async c => sceneRequest(
+      c.env, c.get("userId"), c.req.param("id"), `/workspace-edit/${action}`, "POST",
+      await parseBody(await c.req.json().catch(() => null), workspaceApproval),
+    ));
+  }
+
 
   commands.post("/api/scenes/:id/commands/propose", async (c) => {
     const input = await parseBody(await c.req.json().catch(() => null), proposeSchema);

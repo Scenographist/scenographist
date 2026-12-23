@@ -5,7 +5,7 @@
 // native/render/compare.ts. It records hardware, backend, driver and workload,
 // classifies the device from its reported names (classify.mjs), and derives
 // the only claims the record supports. A CPU or software run can never claim
-// GPU hardware evidence, and a fixture can never claim a physical device.
+// GPU hardware evidence, and a fixture can never claim anything.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -20,6 +20,8 @@ export const CHECKER_FILES = [
   'scripts/intelligence/domain/gpu/classify.mjs',
   'scripts/intelligence/domain/gpu/tolerances.mjs',
   'scripts/intelligence/domain/gpu/validate.mjs',
+  'scripts/intelligence/domain/gpu/verify.ts',
+  'native/render/compare.ts',
 ];
 const sha256 = (path: string) => createHash('sha256').update(readFileSync(resolve(ROOT, path))).digest('hex');
 
@@ -80,10 +82,15 @@ export function buildGpuVisualReceipt(o: BuildOptions) {
   };
   const claims = claimsOf({ execution, deviceClass, observation: o.observation, comparisonStatus: comparison ? comparison.status : 'not-run' });
   const notRun = [
-    { area: 'physical-gpu-execution', reason: 'GPU_RENDERERS is empty on this revision: no accelerated renderer exists, so no render ran on a GPU.' },
+    { area: 'physical-gpu-execution', reason: claims.gpuExecution
+      ? 'The run reports a GPU, but nothing in this record proves it. See device-attestation.'
+      : 'No observed GPU run is recorded here. GPU_RENDERERS is empty on this revision.' },
     { area: 'shader-validation', reason: 'No shader or GPU kernel source exists in native/render to validate.' },
     { area: 'driver-compatibility', reason: 'No driver was exercised; any driver string is a probe self-report.' },
-    { area: 'vram-and-timing', reason: 'Peak VRAM and GPU timings need a GPU run on authorised hardware (#479, #415).' },
+    { area: 'vram-and-timing', reason: 'Peak VRAM and GPU timings need a GPU run on authorised hardware (#479, #415), against a stable workload budget (#477).' },
+    { area: 'localised-error', reason: 'The colour metric is a mean over the interior, so a small patch with a large error can pass. A maximum or tile limit needs calibrated baselines (#477).' },
+    { area: 'device-attestation', reason: 'Device names and provenance are text supplied with the run. No signature or attestation is checked (#584, #586).' },
+    { area: 'envelope-binding', reason: 'This payload is not yet written as a sceno.intelligence.domain-receipt/v1 record (#583).' },
   ];
   if (!comparison) notRun.push({ area: 'visual-comparison', reason: 'No comparison record was supplied for this output.' });
   return {
@@ -110,7 +117,7 @@ export function buildGpuVisualReceipt(o: BuildOptions) {
     comparison,
     claims,
     releaseAuthorized: false as const,
-    notRun: claims.physicalDeviceEvidence ? [] : notRun,
+    notRun,
   };
 }
 export type GpuVisualReceipt = ReturnType<typeof buildGpuVisualReceipt>;
