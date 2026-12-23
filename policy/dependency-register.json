@@ -129,6 +129,72 @@
       "source": "https://github.com/actions/dependency-review-action",
       "status": "unverified",
       "note": "Pinned CI client consumes GitHub advisory data. Terms and D10c review pending."
+    },
+    {
+      "id": "backend-spike crates",
+      "version": "Cargo.lock 5d3ad8781bea",
+      "class": "SELF-HOST",
+      "runsIn": "backend spike, local only",
+      "license": "MIT AND Apache-2.0 AND ISC AND Zlib AND Unicode-3.0",
+      "source": "https://crates.io/",
+      "status": "unverified",
+      "reviewIssue": "#444",
+      "note": "All crates of both candidates, pinned by checksum in scripts/backend-spike/Cargo.lock. Unicode-3.0 (unicode-ident, build time) is not on the approved list. Licence texts not yet read."
+    },
+    {
+      "id": "wgpu",
+      "version": "31.0.1",
+      "class": "SELF-HOST",
+      "runsIn": "backend spike, local only",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/gfx-rs/wgpu",
+      "status": "unverified",
+      "reviewIssue": "#444",
+      "note": "Candidate A of #444."
+    },
+    {
+      "id": "ash",
+      "version": "0.38.0+1.3.281",
+      "class": "SELF-HOST",
+      "runsIn": "backend spike, local only",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/ash-rs/ash",
+      "status": "unverified",
+      "reviewIssue": "#444",
+      "note": "Candidate B of #444."
+    },
+    {
+      "id": "naga",
+      "version": "31.0.1",
+      "class": "SELF-HOST",
+      "runsIn": "backend spike, local only",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://github.com/gfx-rs/wgpu/tree/trunk/naga",
+      "status": "unverified",
+      "reviewIssue": "#444",
+      "note": "Shader translation for both candidates of #444."
+    },
+    {
+      "id": "SwiftShader",
+      "version": "prebuilt in Chrome for Testing 158.0.8127.88",
+      "class": "SELF-HOST",
+      "runsIn": "backend spike, local only",
+      "license": "Apache-2.0",
+      "source": "https://github.com/google/swiftshader",
+      "status": "unverified",
+      "reviewIssue": "#444",
+      "note": "Software Vulkan device. Prebuilt; source revision and bundled licences not established."
+    },
+    {
+      "id": "Vulkan loader",
+      "version": "prebuilt in Chrome for Testing 158.0.8127.88",
+      "class": "SELF-HOST",
+      "runsIn": "backend spike, local only",
+      "license": "Apache-2.0",
+      "source": "https://github.com/KhronosGroup/Vulkan-Loader",
+      "status": "unverified",
+      "reviewIssue": "#444",
+      "note": "libvulkan.so.1. Prebuilt; source revision not established."
     }
   ],
   "lockEvidence": [

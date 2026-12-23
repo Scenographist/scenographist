@@ -46,7 +46,9 @@ CREATE TABLE dlq_replays (
   approved_by  TEXT    NOT NULL CHECK (approved_by = 'owner'),
   -- An ISO 8601 UTC time that exists: YYYY-MM-DDTHH:MM:SS, optional fraction, Z.
   approved_at  TEXT    NOT NULL CHECK (
-                 approved_at GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]*Z'
+                 -- Two patterns: D1 refuses a GLOB pattern longer than 50 bytes.
+                 substr(approved_at, 1, 10) GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'
+                 AND substr(approved_at, 11) GLOB 'T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]*Z'
                  AND (length(approved_at) = 20 OR (length(approved_at) BETWEEN 22 AND 30 AND substr(approved_at, 20, 1) = '.'
                       AND substr(approved_at, 21, length(approved_at) - 21) NOT GLOB '*[^0-9]*'))
                  AND strftime('%Y-%m-%dT%H:%M:%S', approved_at) IS substr(approved_at, 1, 19)),
