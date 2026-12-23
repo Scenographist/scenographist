@@ -18,6 +18,23 @@ The client build enters through Vite and the Worker through `wrangler.toml`. On 
 
 The npm lockfile also includes development and Express dependencies. Its package counts describe the lock, and actual shipped contents need resolved bundle inventories. The GPU container has separate Python requirements and a CPU lock. The register records the npm advisory client, GitHub dependency review, receiver tools, Spark and legacy FFmpeg candidates. Feed terms, package-level receiver declarations, dataset and weight rights, and the actual #447 node bundle still need evidence. Spark's publisher repository names World Labs Technologies, Inc. and publishes MIT terms. The exact locked package and D29 stay open. [Spark publisher licence](https://github.com/sparkjsdev/spark/blob/main/LICENSE) · [npm audit feed](https://docs.npmjs.com/cli/v11/commands/npm-audit/)
 
+## Execution policy
+
+`worker/services/executionPolicy.ts` decides whether a job may leave Scenographist's own machines. The variable `EXECUTION_POLICY` controls it. Unset or `hosted-legacy` keeps today's behaviour. `first-party-only`, or any value not recognised, refuses every provider, because none is approved as first-party yet. **No committed configuration sets it:** the date, what people see and the treatment of credits are decision D23.
+
+| Entry | With hosted work refused | Test in `worker/test/execution-policy.test.ts` |
+| --- | --- | --- |
+| Image, 3D, CAD, iterate, dress, dress several, world, split, image to layout, brief breakdown, command rail | 503 before a job, quote or message exists | each request, with every provider key set |
+| Chat | The message is saved and answered with the refusal; no model runs | same |
+| Queue: first delivery, last attempt, dead-letter replay | Job ends as failed, its quote is removed, the message is acknowledged | three delivery counts, each delivered twice |
+| Retry and regenerate | 503; the ended job is unchanged | both actions |
+| Poll of a job the provider had accepted | Job ends with "inspect the provider before retrying"; task id and quote are kept | alarm, then a late alarm and a late delivery |
+| Cancel | Cancelled here; no provider call | accepted job |
+
+Every case counts outbound `fetch` and Workers AI calls and expects none; the submission cases also expect no job, queue message or credit reservation. Control cases run a sample of the same paths with the policy off and expect a call or a job. These are local tests with synthetic keys. They say nothing about a deployed environment.
+
+Still open for the cutover: D23 itself, the old Express server, which this policy does not cover, and marking a job stopped while running for provider reconciliation once [#787](https://github.com/Scenographist/scenographist/pull/787) lands.
+
 ## Checks
 
 `node scripts/ci/dependency-policy.mjs ci HEAD^1` compares unresolved npm paths, versions, integrity and licence declarations. The owner approved the list of accepted licences on 22 December 2026 ([record](https://github.com/Scenographist/scenographist/issues/441#issuecomment-7968671689)): 0BSD, Apache-2.0, BlueOak-1.0.0, BSD-2-Clause, BSD-3-Clause, CC0-1.0, ISC, MIT, Unlicense and Zlib. CI refuses a new unresolved entry or expansion of the base register's known findings. The runtime quarantine scan reports changed bytes and newly detected references in the configured runtime paths. It is a static candidate and currently reports findings without gating runtime changes.
@@ -42,3 +59,19 @@ On 22 December 2026 the 872 lockfile packages split as 729 on the lockfile licen
 | #443 | D2a, D2b and D3 remain owner gates for account, rental and raw-service eligibility. | Use the unfilled criteria and execution-location templates for an owner review. |
 
 Source of record for these decision IDs is [#439](https://github.com/Scenographist/scenographist/issues/439) and the program tracker is [#150](https://github.com/Scenographist/scenographist/issues/150).
+
+## Uncertain generation outcomes
+
+A lost submission response, interrupted submission watchdog, or interrupted
+poll that may have started another paid stage leaves the job in `failed` with
+the `provider-outcome-unknown` reason. Job reads expose
+`reconciliationRequired` for these records and for historical rows with the
+known interruption messages. The original job, recorded credit estimate, task
+reference and existing output keys remain available to the owner.
+
+Queue redelivery skips these jobs. Individual Retry, scene-wide Retry and
+regeneration from the uncertain request cannot create a continuation. The
+render queue leaves the existing record and outputs visible. A late submission
+response can attach the task ID to the original failed record for reconciliation.
+It cannot restart the poller or cancel the accepted task automatically. This
+control applies to ambiguous outcomes independently of the provider cutover.

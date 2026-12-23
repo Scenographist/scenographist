@@ -122,7 +122,7 @@ export function emulatedR2(): EmulatedR2 {
 }
 
 /** Every INTEL_DB migration, in order, as wrangler applies them. */
-export const MIGRATIONS = ['0001_ingestion.sql', '0002_metadata_outbox.sql', '0003_queue_dlq.sql', '0004_evidence_revocations.sql'];
+export const MIGRATIONS = ['0001_ingestion.sql', '0002_metadata_outbox.sql', '0003_queue_dlq.sql', '0004_evidence_revocations.sql', '0005_signed_replays.sql'];
 export const migrationsSql = (upTo = MIGRATIONS.length) => MIGRATIONS.slice(0, upTo).map((m) => read(`intelligence-worker/migrations/${m}`)).join('\n');
 
 /** Fresh INTEL_DB (every migration) and INTEL_KEYS (keys-schema.sql). */

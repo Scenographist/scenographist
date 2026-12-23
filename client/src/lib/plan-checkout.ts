@@ -10,6 +10,7 @@
  */
 import { isMonthlyPlanPrice } from "@shared/billing-sale";
 import { apiRequest } from "@/lib/queryClient";
+import { formatStripeUnitAmount } from "@/lib/stripe-amount";
 
 export type PlanTier = "concept" | "studio" | "production";
 export type PaidTier = Exclude<PlanTier, "concept">;
@@ -82,6 +83,21 @@ export function priceForTier(products: StripeProduct[], tier: PlanTier): StripeP
   return (price as StripePrice | undefined) ?? null;
 }
 
+/** How long a loaded price list is used before it is read again. */
+export const PLAN_PRICES_FRESH_MS = 5 * 60 * 1000;
+
+/**
+ * The monthly price every page shows for a plan, or null when it has none.
+ * Concept is free when Stripe lists no price for it, or lists zero. A price that
+ * is listed but unusable is reported as missing, not as free.
+ */
+export function planPriceText(products: StripeProduct[], tier: PlanTier): string | null {
+  const price = priceForTier(products, tier);
+  if (tier === "concept" && (price ? price.unit_amount === 0 : !productForTier(products, tier)?.prices.some((p) => p.active)))
+    return "Free";
+  return price ? formatStripeUnitAmount(price.unit_amount, price.currency) : null;
+}
+
 export type PlanAction =
   /** Already on this plan. */
   | { kind: "current" }
@@ -104,7 +120,8 @@ export function planAction(user: BillingUser | null | undefined, tier: PlanTier,
   if (isCheckoutPending()) return { kind: "pending" };
   // A free user choosing Concept is already on it (handled above).
   const price = priceForTier(products, tier);
-  return price ? { kind: "checkout", priceId: price.id } : { kind: "unavailable" };
+  // Never sell a price the pages cannot show.
+  return price && planPriceText(products, tier) ? { kind: "checkout", priceId: price.id } : { kind: "unavailable" };
 }
 
 /** Leaving for a Stripe page; an object so tests can observe it. */

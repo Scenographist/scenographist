@@ -1,0 +1,61 @@
+import { useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
+import {
+  BILLING_UNAVAILABLE_MESSAGE,
+  PLAN_PRICES_FRESH_MS,
+  isBillingUnavailable,
+  type StripeProduct,
+} from "@/lib/plan-checkout";
+
+/**
+ * The plan catalogue, for every page that shows or sells a plan (#132).
+ * `products` is empty unless the latest read succeeded: after a failed refresh
+ * the earlier prices are not shown and cannot start a checkout.
+ */
+export function usePlanPrices() {
+  const query = useQuery<{ data: StripeProduct[] }>({
+    queryKey: ["/api/stripe/products"],
+    retry: false,
+    staleTime: PLAN_PRICES_FRESH_MS,
+    // The app default never refreshes; a tab left open must not keep old prices.
+    refetchOnWindowFocus: true,
+  });
+  return {
+    products: query.isSuccess ? (query.data?.data ?? []) : [],
+    isLoading: query.isLoading,
+    isError: query.isError,
+    error: query.error,
+    /** True when the prices loaded. */
+    retry: async () => (await query.refetch()).isSuccess,
+  };
+}
+export type PlanPrices = ReturnType<typeof usePlanPrices>;
+
+/** Why there are no prices, with a way to try again and the free plan as the alternative. */
+export function PlanPricesNotice({ prices, className = "" }: { prices: PlanPrices; className?: string }) {
+  const status = useRef<HTMLDivElement>(null);
+  const [state, setState] = useState<"idle" | "retrying" | "loaded">("idle");
+  const notSetUp = isBillingUnavailable(prices.error);
+  const retry = async () => {
+    setState("retrying");
+    const loaded = await prices.retry();
+    setState(loaded ? "loaded" : "idle");
+    // The button goes away with the problem; keep keyboard focus here.
+    if (loaded) status.current?.focus();
+  };
+  return (
+    <div className={className}>
+      <div ref={status} tabIndex={-1} role="status" className="text-sm text-muted-foreground outline-none" data-testid={prices.isError && notSetUp ? "billing-unavailable" : "plan-prices-status"}>
+        {prices.isError
+          ? `${notSetUp ? BILLING_UNAVAILABLE_MESSAGE : "Prices could not be loaded, so paid plans cannot be bought right now."} The free Concept plan still works.`
+          : state === "loaded" && "Prices loaded."}
+      </div>
+      {prices.isError && (
+        <Button type="button" variant="outline" className="mt-2 min-h-11" aria-disabled={state === "retrying"} onClick={() => state !== "retrying" && void retry()} data-testid="button-retry-prices">
+          {state === "retrying" ? "Loading prices…" : "Try loading prices again"}
+        </Button>
+      )}
+    </div>
+  );
+}

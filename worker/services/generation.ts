@@ -7,6 +7,7 @@
  * implementation returned multi-megabyte base64 data URLs inline, which were
  * then stored verbatim in the message row.
  */
+import { executionRefused, HOSTED_OFF } from "./executionPolicy";
 import type { Context } from "hono";
 import type { AppEnv } from "../env";
 import type { AIOutput, Project } from "@shared/schema";
@@ -78,6 +79,7 @@ export function gatewayOptions(c: { env: AppEnv["Bindings"] }) {
  * or an outage should degrade the result, not fail the user's message.
  */
 export async function refinePrompt(c: Context<AppEnv>, prompt: string): Promise<string> {
+  if (executionRefused(c.env, "workersai")) return prompt;
   try {
     const response = (await c.env.AI.run(
       TEXT_MODEL,
@@ -139,6 +141,7 @@ export async function generateImage(
   c: Context<AppEnv>,
   options: GenerationOptions,
 ): Promise<GenerationResult> {
+  if (executionRefused(c.env, "workersai")) return { success: false, error: HOSTED_OFF, retryable: false };
   const refinedPrompt = await refinePrompt(c, buildCombinedPrompt(options));
 
   try {
