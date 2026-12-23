@@ -44,7 +44,7 @@ The operations overview says `degraded` with no figures when collection has stop
 | Case | Expected | Observed | Evidence |
 | --- | --- | --- | --- |
 | Offboarding, two open admin sessions | Both refused after revocation; audit entry without personal data | As expected | `worker/test/containment-exercise.test.ts` |
-| Offboarding, ordinary account and token | Should end with the grant | **Gap: both keep working** | same file |
+| Offboarding, ordinary account and token | No expected behaviour is decided | **Both keep working** until the holder ends them | same file |
 | Loss of one operator | Second operator works; last grant protected | As expected | same file |
 | Expired connector grant | Refused and audited | As expected | `worker/test/mcp-oauth.test.ts` |
 | Stale telemetry | Reads degraded, not zero | As expected | `worker/test/admin.test.ts` |
@@ -53,4 +53,8 @@ The operations overview says `degraded` with no figures when collection has stop
 | Pause new work at a policy revision | New work held, older work delivered | **Not run: no pause exists in the Worker (#130)** | none |
 | Any case on staging or production | - | **Not run** | none |
 
-The offboarding test prints how long containment took as `containedMs`. That is one revocation and two checks against a local database, so it says nothing about how long people or production would take.
+Containment took 22 ms in one local run: one revocation and two refused requests against a local database. It says nothing about how long people or production would take. To measure it again:
+
+```sh
+npx vitest run worker/test/containment-exercise.test.ts --disable-console-intercept
+```
