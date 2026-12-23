@@ -169,6 +169,13 @@ export class SceneOutbox {
   dismissRefused = () => { this.refused = null; this.emit(); };
 
   edit(ops: SceneOp[]) { return this.admit(() => ops, "edit"); }
+  /** Send a batch worked out from one exact revision, or refuse it if the scene has moved on or has unsaved edits. */
+  editAt(revision: number, ops: SceneOp[]) {
+    return this.admit((scene) => {
+      if (scene.revision !== revision || this.items.length) throw new Error("The scene changed before this could be saved. Nothing was applied");
+      return ops;
+    }, "edit");
+  }
   travel(direction: "undo" | "redo") {
     return this.admit((scene) => {
       const target = (direction === "undo" ? this.history?.past : this.history?.future)?.at(-1);

@@ -25,15 +25,21 @@ const returned = z.object({
   objects: z.array(row).max(1000),
 }).strict();
 
+type Vector = z.infer<typeof vectorSchema>;
 type Field = keyof z.infer<typeof properties>;
 const fields = ["name", "position_m", "rotation_deg", "materialId"] as const;
 const approvalSchema = z.object({
   revision: z.number().int().nonnegative().safe(),
   returnDigest: digest,
   changes: z.array(z.object({ id, field: z.enum(fields) }).strict()).max(4000),
+  /** Returned rows whose identity was lost, given to a sent object by a person. `row` is the index in the return. */
+  mappings: z.array(z.object({ row: z.number().int().nonnegative(), id }).strict()).max(1000).default([]),
 }).strict();
+export type ReturnMapping = { row: number; id: string };
+export type ExternalReturnField = Field;
 type State = "ready" | "unchanged" | "keep_local" | "conflict" | "hold";
-type Finding = { occurrenceId: string | null; field?: Field; state: State; reason: string; before?: unknown; current?: unknown; returned?: unknown };
+export type ExternalReturnFinding = Finding;
+type Finding = { /** Index in the return; null for a sent object the return does not mention. */ row: number | null; occurrenceId: string | null; field?: Field; state: State; reason: string; before?: unknown; current?: unknown; returned?: unknown };
 type Change = { id: string; field: Field; forward: SceneOp; reverse: SceneOp };
 
 function edit(o: Scene["objects"][number], field: Field, value: NonNullable<z.infer<typeof properties>[Field]> | null): [SceneOp, SceneOp] {
@@ -46,8 +52,22 @@ function edit(o: Scene["objects"][number], field: Field, value: NonNullable<z.in
 }
 const equal = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b);
 
-/** Computes a preview against the authenticated sent digest and the current scene. It never writes. */
-export async function compareExternalReturn(rawSent: unknown, trustedSentDigest: string, current: Scene, rawReturn: unknown) {
+/**
+ * The returned value, with each axis that only carries 32-bit float noise put back to the scene's own number.
+ * glTF and Blender store poses in 32 bits: 0.45 m returns as 0.44999998807907104. Reading that as an edit
+ * would write noise and hold untouched objects as conflicts. Positions match within 1 µm, or 4 parts in
+ * 10 million if larger; angles within 0.0001°.
+ */
+function settle<T>(field: Field, value: T, scene: unknown): T {
+  if ((field !== "position_m" && field !== "rotation_deg") || !value || !scene) return value;
+  const a = value as unknown as Vector, b = scene as Vector;
+  const axis = (k: keyof Vector) => Math.abs(a[k] - b[k]) <= (field === "position_m" ? Math.max(1e-6, Math.abs(b[k]) * 4e-7) : 1e-4) ? b[k] : a[k];
+  return { x: axis("x"), y: axis("y"), z: axis("z") } as unknown as T;
+}
+
+/** Computes a preview against the authenticated sent digest and the current scene. It never writes.
+ * `mappings` can only name an object for a row that lost its identity; it never moves a row that has one. */
+export async function compareExternalReturn(rawSent: unknown, trustedSentDigest: string, current: Scene, rawReturn: unknown, mappings: ReturnMapping[] = []) {
   const sent = publicationManifestSchema.parse(rawSent);
   const delivery = returned.parse(rawReturn);
   const sealed = await sealPublication(sent);
@@ -60,14 +80,21 @@ export async function compareExternalReturn(rawSent: unknown, trustedSentDigest:
   if (base.size !== sent.objects.length) throw new Error("Duplicate identity in sent take");
   const live = new Map(current.objects.map(o => [o.id, o]));
   const palette = new Set((paletteOf(current)?.materials ?? []).map(m => m.id));
+  const mapped = new Map(mappings.map(m => [m.row, m.id]));
+  if (mapped.size !== mappings.length) throw new Error("A returned row can be mapped once");
+  const lost = (item: z.infer<typeof row>) => !item.sourceId || !item.occurrenceId || item.sourceId !== item.occurrenceId || !base.has(item.occurrenceId);
+  for (const [index, target] of Array.from(mapped)) {
+    if (!delivery.objects[index] || !lost(delivery.objects[index]) || !base.has(target)) throw new Error("Only a returned row with a lost identity can be mapped to a sent object");
+  }
+  const rows = delivery.objects.map((item, index) => mapped.has(index) ? { ...item, sourceId: mapped.get(index)!, occurrenceId: mapped.get(index)! } : item);
   const counts = new Map<string, number>();
   const sourceCounts = new Map<string, number>();
-  for (const item of delivery.objects) {
+  for (const item of rows) {
     if (item.occurrenceId) counts.set(item.occurrenceId, (counts.get(item.occurrenceId) ?? 0) + 1);
     if (item.sourceId) sourceCounts.set(item.sourceId, (sourceCounts.get(item.sourceId) ?? 0) + 1);
   }
   const findings: Finding[] = [], changes: Change[] = [];
-  for (const item of delivery.objects) {
+  for (const [index, item] of Array.from(rows.entries())) {
     const occurrenceId = item.occurrenceId;
     const before = occurrenceId && base.get(occurrenceId);
     const now = occurrenceId && live.get(occurrenceId);
@@ -80,16 +107,16 @@ export async function compareExternalReturn(rawSent: unknown, trustedSentDigest:
         || now.asset !== before.assetRef ? "unsupported_identity"
       : item.action === "delete" ? "explicit_deletion_requires_separate_review" : null;
     if (reason || !before || !now || !occurrenceId) {
-      findings.push({ occurrenceId, state: "hold", reason: reason ?? "unmapped_identity" });
+      findings.push({ row: index, occurrenceId, state: "hold", reason: reason ?? "unmapped_identity" });
       continue;
     }
     const liveValues = { name: now.name, position_m: now.position, rotation_deg: now.rotation, materialId: surfaceMaterial(current, now)?.id ?? null };
     for (const field of fields) {
-      const value = item.properties[field];
-      if (value === undefined) continue;
+      if (item.properties[field] === undefined) continue;
       const original = before[field], currentValue = liveValues[field];
-      const result = { occurrenceId, field, before: original, current: currentValue, returned: value };
-      if (equal(value, currentValue)) findings.push({ ...result, state: "unchanged", reason: "already_matches" });
+      const value = settle(field, item.properties[field], original);
+      const result = { row: index, occurrenceId, field, before: original, current: currentValue, returned: value };
+      if (equal(settle(field, value, currentValue), currentValue)) findings.push({ ...result, state: "unchanged", reason: "already_matches" });
       else if (equal(value, original)) findings.push({ ...result, state: "keep_local", reason: "only_current_changed" });
       else if (!equal(original, currentValue)) findings.push({ ...result, state: "conflict", reason: "both_changed" });
       else if (field === "materialId" && (typeof value === "string" ? !palette.has(value) : now.parentId !== null)) {
@@ -107,7 +134,7 @@ export async function compareExternalReturn(rawSent: unknown, trustedSentDigest:
     }
   }
   for (const o of sent.objects) {
-    if (!counts.has(o.id)) findings.push({ occurrenceId: o.id, state: "hold", reason: "omitted_from_return" });
+    if (!counts.has(o.id)) findings.push({ row: null, occurrenceId: o.id, state: "hold", reason: "omitted_from_return" });
   }
   return { sentDigest: sealed.digest, returnDigest: await sha256Hex(canonicalJson(delivery)), sceneId: current.id,
     revision: current.revision, findings, changes };
@@ -119,7 +146,7 @@ export type ExternalReturnPreview = Awaited<ReturnType<typeof compareExternalRet
 export async function prepareExternalReturn(rawSent: unknown, trustedSentDigest: string, current: Scene, rawReturn: unknown,
   rawApproval: unknown) {
   const approval = approvalSchema.parse(rawApproval);
-  const view = await compareExternalReturn(rawSent, trustedSentDigest, current, rawReturn);
+  const view = await compareExternalReturn(rawSent, trustedSentDigest, current, rawReturn, approval.mappings);
   if (view.revision !== approval.revision || view.returnDigest !== approval.returnDigest) throw new Error("External approval is stale");
   const keys = approval.changes.map(k => canonicalJson([k.id, k.field]));
   const selected = view.changes.filter(c => keys.includes(canonicalJson([c.id, c.field])));

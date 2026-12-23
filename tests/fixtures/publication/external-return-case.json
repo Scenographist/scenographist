@@ -1,0 +1,323 @@
+{
+  "publication": {
+    "publicationId": "pub_3ca0e5414b966c601a052cae",
+    "digest": "3ca0e5414b966c601a052cae7ceac9e986d840032d16d7fffa5008e7d8455309",
+    "manifest": {
+      "contract": "scenographist.take-publication/v1",
+      "source": {
+        "system": "scenographist-take",
+        "projectId": "prj_synthetic_venue",
+        "sceneId": "scn_synthetic_stage",
+        "takeId": "take_synthetic_rotated_scaled",
+        "takeNumber": 3,
+        "takeName": "Take 3, rotated and scaled chair, two materials",
+        "sceneRevision": 9,
+        "frozenAt": "2026-12-09T11:30:00.000Z"
+      },
+      "publisher": {
+        "service": "scenographist",
+        "endpoint": "scenographist-export"
+      },
+      "frame": {
+        "units": "metres",
+        "upAxis": "Y",
+        "handedness": "right",
+        "rotation": {
+          "units": "degrees",
+          "order": "XYZ"
+        },
+        "size": "extents"
+      },
+      "objects": [
+        {
+          "id": "obj_chair",
+          "name": "Bench",
+          "kind": "box",
+          "fidelity": "exact",
+          "position_m": {
+            "x": 1.5,
+            "y": 0.45,
+            "z": -2
+          },
+          "rotation_deg": {
+            "x": 0,
+            "y": 30,
+            "z": 10
+          },
+          "size_m": {
+            "width": 0.9,
+            "height": 0.9,
+            "depth": 1.2
+          },
+          "materialId": "mat_oak",
+          "layoutNode": 0,
+          "assetRef": null
+        },
+        {
+          "id": "obj_plinth",
+          "name": "Bench",
+          "kind": "box",
+          "fidelity": "exact",
+          "position_m": {
+            "x": -3,
+            "y": 0.25,
+            "z": 1
+          },
+          "rotation_deg": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "size_m": {
+            "width": 2,
+            "height": 0.5,
+            "depth": 1
+          },
+          "materialId": "mat_steel",
+          "layoutNode": 1,
+          "assetRef": null
+        },
+        {
+          "id": "obj_statue",
+          "name": "Generated statue",
+          "kind": "box",
+          "fidelity": "visual_only",
+          "position_m": {
+            "x": -3,
+            "y": 1.4,
+            "z": 1
+          },
+          "rotation_deg": {
+            "x": 0,
+            "y": -45,
+            "z": 0
+          },
+          "size_m": {
+            "width": 0.6,
+            "height": 1.8,
+            "depth": 0.6
+          },
+          "materialId": "mat_steel",
+          "layoutNode": 2,
+          "assetRef": "assets/synthetic/statue.glb"
+        }
+      ],
+      "materials": [
+        {
+          "id": "mat_oak",
+          "name": "Oak veneer",
+          "color": "#a0703c",
+          "roughness": 0.6,
+          "metalness": 0
+        },
+        {
+          "id": "mat_steel",
+          "name": "Brushed steel",
+          "color": "#9aa0a6",
+          "roughness": 0.35,
+          "metalness": 1
+        }
+      ],
+      "files": [
+        {
+          "path": "engine/scene.glb",
+          "writer": "glb-engine",
+          "fidelity": "visual_only",
+          "bytes": 3376,
+          "sha256": "fb4c82167bd578071310e34c4820db1308bd7134bf21b2738096e8c9b91c7843"
+        },
+        {
+          "path": "materials.json",
+          "writer": "scene-materials",
+          "fidelity": "visual_only",
+          "bytes": 2129,
+          "sha256": "5158d6cdd49e00d49458bcecf2c2f964b356686b90284d62c27a45b277e5d813"
+        }
+      ]
+    }
+  },
+  "current": {
+    "id": "scn_synthetic_stage",
+    "projectId": "prj_synthetic_venue",
+    "title": "Synthetic stage",
+    "discipline": "stage",
+    "bounds": {
+      "width": 20,
+      "depth": 15,
+      "height": 8
+    },
+    "revision": 10,
+    "settings": {
+      "parts-materials": {
+        "locked": false,
+        "materials": [
+          {
+            "id": "mat_oak",
+            "name": "Oak veneer",
+            "color": "#a0703c",
+            "roughness": 0.6,
+            "metalness": 0
+          },
+          {
+            "id": "mat_steel",
+            "name": "Brushed steel",
+            "color": "#9aa0a6",
+            "roughness": 0.35,
+            "metalness": 1
+          }
+        ]
+      }
+    },
+    "objects": [
+      {
+        "id": "obj_chair",
+        "parentId": null,
+        "name": "Bench",
+        "group": "props",
+        "role": "",
+        "kind": "box",
+        "params": {},
+        "position": {
+          "x": 2.5,
+          "y": 0.45,
+          "z": -2
+        },
+        "size": {
+          "width": 0.9,
+          "depth": 1.2,
+          "height": 0.9
+        },
+        "rotation": {
+          "x": 0,
+          "y": 30,
+          "z": 10
+        },
+        "status": "draft",
+        "asset": null,
+        "material": "mat_steel",
+        "notes": null,
+        "visible": true,
+        "locked": false,
+        "provenance": "exact"
+      },
+      {
+        "id": "obj_plinth",
+        "parentId": null,
+        "name": "Bench",
+        "group": "set",
+        "role": "",
+        "kind": "box",
+        "params": {},
+        "position": {
+          "x": -3,
+          "y": 0.25,
+          "z": 1
+        },
+        "size": {
+          "width": 2,
+          "depth": 1,
+          "height": 0.5
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "status": "final",
+        "asset": null,
+        "material": "mat_steel",
+        "notes": null,
+        "visible": true,
+        "locked": false,
+        "provenance": "exact"
+      },
+      {
+        "id": "obj_statue",
+        "parentId": null,
+        "name": "Generated statue",
+        "group": "props",
+        "role": "",
+        "kind": "box",
+        "params": {},
+        "position": {
+          "x": -3,
+          "y": 1.4,
+          "z": 1
+        },
+        "size": {
+          "width": 0.6,
+          "depth": 0.6,
+          "height": 1.8
+        },
+        "rotation": {
+          "x": 0,
+          "y": -45,
+          "z": 0
+        },
+        "status": "draft",
+        "asset": "assets/synthetic/statue.glb",
+        "material": "mat_steel",
+        "notes": null,
+        "visible": true,
+        "locked": false,
+        "provenance": "visual only"
+      },
+      {
+        "id": "obj_hidden",
+        "parentId": null,
+        "name": "Hidden work light",
+        "group": "set",
+        "role": "",
+        "kind": "box",
+        "params": {},
+        "position": {
+          "x": 0,
+          "y": 3,
+          "z": 0
+        },
+        "size": {
+          "width": 0.2,
+          "depth": 0.2,
+          "height": 0.2
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "status": "blockout",
+        "asset": null,
+        "material": null,
+        "notes": null,
+        "visible": false,
+        "locked": false,
+        "provenance": "exact"
+      }
+    ]
+  },
+  "returned": {
+    "format": "scenographist.external-return/1",
+    "sentDigest": "3ca0e5414b966c601a052cae7ceac9e986d840032d16d7fffa5008e7d8455309",
+    "mode": "editable",
+    "frame": "metres-y-up-right-xyz",
+    "objects": [
+      {
+        "sourceId": "obj_chair",
+        "occurrenceId": "obj_chair",
+        "action": "observe",
+        "properties": {
+          "name": "Bench local"
+        }
+      },
+      {
+        "sourceId": "obj_plinth",
+        "occurrenceId": "obj_plinth",
+        "action": "observe",
+        "properties": {
+          "name": "Bench returned",
+          "materialId": "mat_oak"
+        }
+      }
+    ]
+  }
+}
