@@ -50,6 +50,15 @@ ordered shot list.
   end, at the camera's height and rotation, and stores both poses with a
   sampled path, drawn on the plan. "Preview start", "Preview end" and the
   slider look through the camera along the move.
+- "Try an orbit" turns the shot's camera around a chosen object and previews it
+  on the plan and through the camera. Nothing is written until **Save to shot**,
+  which stores an ordinary dolly that older builds read, and changes only that
+  shot's path. **Undo orbit** puts the previous path back while the shot still holds
+  the orbit; Studio's own Undo covers objects, not shots. The preview lists the loop seam, how much of the path keeps each
+  continuity mark's centre in frame, the timed and manual cues inside the shot's
+  frame range, and what is not covered. The pivot itself is kept only in the
+  downloaded record. Rolled cameras are refused, easing and hidden marks are not
+  checked, and USD, model and plan exports still carry the camera's set position.
 - The camera Inspector sets height, pan, tilt and roll as ordinary move and
   rotate operations.
 - **LED wall check.** Rays through the frame are intersected with the wall's
