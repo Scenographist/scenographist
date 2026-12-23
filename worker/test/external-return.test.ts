@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { compareExternalReturn, prepareExternalReturn } from "../../shared/export/external-return";
 import { publicationManifestSchema, sealPublication, sha256Hex } from "../../shared/export/take-publication";
-import { applyOps } from "../../shared/scene";
+import { assertMountsCarried, isSeated } from "../../shared/lens/stage/mounting";
+import { applyOps, type Scene, type SceneObject } from "../../shared/scene";
+import { obj } from "./lens-helpers";
 import { externalReturnFixture } from "../../tests/fixtures/publication/external-return";
 import saved from "../../tests/fixtures/publication/external-return-case.json";
 
@@ -97,6 +99,55 @@ describe("offline external return", () => {
     expect(view.changes.map(c => c.field)).toEqual(["position_m"]);
     expect(applyOps(original, [view.changes[0].forward]).objects[0].position).toEqual({ ...chair.position, x });
     expect(applyOps(applyOps(original, [view.changes[0].forward]), [view.changes[0].reverse])).toEqual(original);
+  });
+
+  it("takes the fixtures on a returned bar along in the same batch, and back again", async () => {
+    const { current: base, publication, returned } = await externalReturnFixture();
+    const hung = (id: string, offset: number, over: Partial<SceneObject> = {}) => obj(id, { kind: "fixture", group: "lights", name: id,
+      params: { type: "profile", mode: "1ch", channel: 1, universe: 1, address: 1, colour: "#ffffff", purpose: "Front", positionId: "lx1", offset, focus: { x: 1, y: 0, z: 2 }, beamAngle: 26 },
+      position: { x: -6 + offset, y: 5.75, z: -2.5 }, size: { width: 0.3, depth: 0.3, height: 0.4 }, ...over });
+    const bar = obj("lx1", { kind: "lighting_position", group: "lights", name: "LX 1", params: { type: "bar", label: "LX1", length: 12, height: 6 },
+      position: { x: 0, y: 6, z: -2.5 }, size: { width: 12, depth: 0.1, height: 0.1 } });
+    const scene = (...fixtures: SceneObject[]): Scene => ({ ...base, objects: [...base.objects, bar, ...fixtures] });
+    const [entry] = publication.manifest.objects;
+    const sent = await sealPublication(publicationManifestSchema.parse({ ...publication.manifest, objects: [...publication.manifest.objects,
+      ...scene(hung("spot", 1), hung("wash", 3)).objects.slice(base.objects.length).map((o, i) => ({ ...entry, id: o.id, name: o.name, kind: o.kind, position_m: o.position,
+        rotation_deg: o.rotation, size_m: o.size, materialId: null, layoutNode: publication.manifest.objects.length + i }))] }));
+    const observe = (id: string, properties: object) => ({ action: "observe" as const, sourceId: id, occurrenceId: id, properties });
+    const prepare = async (current: Scene, objects: ReturnType<typeof observe>[]) => {
+      const file = { ...returned, sentDigest: sent.digest, objects };
+      const view = await compareExternalReturn(sent.manifest, sent.digest, current, file);
+      return prepareExternalReturn(sent.manifest, sent.digest, current, file, { revision: view.revision, returnDigest: view.returnDigest,
+        changes: view.changes.map(({ id, field }) => ({ id, field })) });
+    };
+    const lowered = observe("lx1", { position_m: { x: 1, y: 4, z: -2.5 }, rotation_deg: { x: 0, y: 90, z: 0 } });
+    const current = scene(hung("spot", 1), hung("wash", 3));
+    const at = (s: Scene, id: string) => s.objects.find(o => o.id === id)!;
+
+    const batch = await prepare(current, [lowered]);
+    const after = applyOps(current, batch.ops);
+    expect(new Set(batch.follow.map(op => "id" in op && op.id))).toEqual(new Set(["lx1", "spot", "wash"]));
+    // The bar's left end is now at z = -2.5 + 6, and the fixtures keep 1 m and 3 m from it.
+    for (const [id, z] of [["spot", 2.5], ["wash", 0.5]] as const) {
+      expect(at(after, id).position.x).toBeCloseTo(1, 9);
+      expect(at(after, id).position.y).toBeCloseTo(3.75, 9);
+      expect(at(after, id).position.z).toBeCloseTo(z, 9);
+      expect(isSeated(at(after, "lx1"), at(after, id))).toBe(true);
+    }
+    expect(at(after, "lx1").params).toMatchObject({ height: 4, length: 12 });
+    // The server accepts both directions, and the way back is exact.
+    expect(() => assertMountsCarried(current, after, batch.ops)).not.toThrow();
+    const back = applyOps(after, batch.compensation);
+    expect(back).toEqual(current);
+    expect(() => assertMountsCarried(after, back, batch.compensation)).not.toThrow();
+
+    // A fixture the return moved itself goes where the return says.
+    const own = await prepare(current, [observe("lx1", { position_m: { x: 0, y: 4, z: -2.5 } }), observe("spot", { position_m: { x: -4, y: 3.7, z: -2.5 } })]);
+    expect(at(applyOps(current, own.ops), "spot").position).toEqual({ x: -4, y: 3.7, z: -2.5 });
+    expect(own.follow.some(op => op.type === "move" && op.id === "spot")).toBe(false);
+
+    await expect(prepare(scene(hung("spot", 1), hung("wash", 3, { locked: true })), [lowered])).rejects.toThrow("wash hangs on it and is locked");
+    expect((await prepare(current, [observe("lx1", { name: "LX 1 renamed" })])).follow).toEqual([]);
   });
 
   it("lets a person match a lost row to a sent object, and nothing else", async () => {

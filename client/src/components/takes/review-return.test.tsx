@@ -1,18 +1,22 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { applyOps, type Scene, type SceneOp } from "@shared/scene";
+import { publicationManifestSchema, sealPublication } from "@shared/export/take-publication";
+import { applyOps, type Scene, type SceneObject, type SceneOp } from "@shared/scene";
 import type { Take } from "@shared/takes";
 import saved from "../../../../tests/fixtures/publication/external-return-case.json";
+import "@shared/registrations";
 import { sceneOutboxes } from "@/lib/scene-outbox";
 import { ReviewReturn } from "./review-return";
 
 const take = { id: "t1", number: 1, name: "Sent" } as Take;
-const fx = { ...saved, current: saved.current as unknown as Scene };
+const plain = { ...saved, current: saved.current as unknown as Scene };
+let fx = plain;
 let server: Scene, client: QueryClient;
 let batches: { baseRevision: number; ops: SceneOp[] }[], published: boolean, refuse: string | null, lose: boolean;
 
 beforeEach(() => {
+  fx = plain;
   server = structuredClone(fx.current);
   batches = [];
   published = true;
@@ -189,4 +193,43 @@ it("sends nothing when the scene moved on, or another edit is waiting, after the
   await box.editAt(server.revision, ops);
   expect(batches).toHaveLength(1);
   expect(box.snapshot()).toMatchObject({ count: 1, refused: { message: expect.stringContaining("Nothing was applied") } });
+});
+
+/** The saved case with a lighting bar and one fixture hung on it. */
+async function withBar(over: Partial<SceneObject> = {}) {
+  const like = plain.current.objects[0], entry = saved.publication.manifest.objects[0];
+  const bar = { ...like, id: "lx1", name: "LX 1", kind: "lighting_position", group: "lights", material: null, params: { type: "bar", label: "LX1", length: 12, height: 6 },
+    position: { x: 0, y: 6, z: -2.5 }, rotation: { x: 0, y: 0, z: 0 }, size: { width: 12, depth: 0.1, height: 0.1 } } as unknown as SceneObject;
+  const spot = { ...bar, id: "spot", name: "Front spot", kind: "fixture", position: { x: -5, y: 5.75, z: -2.5 }, size: { width: 0.3, depth: 0.3, height: 0.4 },
+    params: { type: "profile", mode: "1ch", channel: 1, universe: 1, address: 1, colour: "#ffffff", purpose: "Front", positionId: "lx1", offset: 1, focus: { x: 1, y: 0, z: 2 }, beamAngle: 26 }, ...over } as unknown as SceneObject;
+  const objects = [...saved.publication.manifest.objects, ...[bar, spot].map((o, i) => ({ ...entry, id: o.id, name: o.name, kind: o.kind,
+    position_m: o.position, rotation_deg: o.rotation, size_m: o.size, materialId: null, layoutNode: saved.publication.manifest.objects.length + i }))];
+  const publication = await sealPublication(publicationManifestSchema.parse({ ...saved.publication.manifest, objects }));
+  const current = { ...plain.current, objects: [...plain.current.objects, bar, spot] };
+  fx = { ...plain, publication, current, returned: { ...plain.returned, sentDigest: publication.digest, objects: [row("lx1", { position_m: { x: 0, y: 4, z: -2.5 } })] } } as unknown as typeof plain;
+  server = structuredClone(current);
+  await setup();
+  fireEvent.click(await screen.findByRole("button", { name: "Accept all 1" }));
+}
+
+it("names what a returned lighting bar takes along, saves it as one edit and undoes it whole", async () => {
+  await withBar();
+  const before = structuredClone(server);
+  expect(screen.getByText(/^Moves with its lighting bar/).textContent).toContain("Front spot.");
+  fireEvent.click(button("Apply 1 to the scene"));
+  await screen.findByText(/^Applied 1 change as scene revision/);
+  expect(batches).toHaveLength(1);
+  const at = (id: string) => server.objects.find((o) => o.id === id)!;
+  expect(at("lx1")).toMatchObject({ position: { y: 4 }, params: { height: 4 } });
+  expect(at("spot").position).toEqual({ x: -5, y: 3.75, z: -2.5 });
+  fireEvent.click(await screen.findByRole("button", { name: "Undo these changes" }));
+  await screen.findByText(/^Undone/);
+  expect(server.objects).toEqual(before.objects);
+});
+
+it("says why a returned lighting bar cannot move when a fixture on it is locked", async () => {
+  await withBar({ locked: true });
+  expect(button("Apply 1 to the scene").disabled).toBe(true);
+  expect(screen.getByText(/Front spot hangs on it and is locked/)).toBeTruthy();
+  expect(batches).toEqual([]);
 });

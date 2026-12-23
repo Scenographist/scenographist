@@ -1,4 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
+import "../shared/registrations";
 import { sceneSchema } from "../shared/scene";
 import { compareExternalReturn, prepareExternalReturn } from "../shared/export/external-return";
 

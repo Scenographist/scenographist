@@ -26,6 +26,7 @@ In **Takes**, open **Review return…** on the published take and choose the ret
 - Objects left out of the return are kept. An explicit deletion is shown and is not carried out.
 - A row with a lost ID can be matched by hand, and the match can be removed again.
 - **Apply** sends the accepted values as one edit at the revision they were compared with. If the scene has moved on, nothing is applied and the comparison is redone. A lost reply is settled by Studio's edit queue, so the batch is never applied twice.
+- When an accepted value moves a lighting bar, its saved height and the fixtures hung on it follow in the same edit, as they do in Studio. The panel names those fixtures before **Apply**. If the bar cannot take them along, for example because one is locked, **Apply** is off and the reason is shown.
 - **Undo these changes** steps that one edit back. It is offered only while no newer edit exists.
 
 To roll this screen back, revert its commit. It adds no stored data, migration or route: accepted edits are ordinary scene revisions, and published packages are never written.

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { surfaceMaterial } from "../materials";
+import { carryMounted } from "../lens/stage/mounting";
 import { applyOps, paletteOf, vectorSchema, type Scene, type SceneOp } from "../scene";
 import { canonicalJson, publicationManifestSchema, sealPublication, sha256Hex, SOURCE_FRAME } from "./take-publication";
 
@@ -140,6 +141,22 @@ export async function compareExternalReturn(rawSent: unknown, trustedSentDigest:
     revision: current.revision, findings, changes };
 }
 
+/** The accepted edits, and what a moved lighting bar takes along (#847). Throws when the bar cannot take it. */
+export function returnedOps(current: Scene, accepted: Change[]): { ops: SceneOp[]; follow: SceneOp[] } {
+  const asked = accepted.map(c => c.forward), ops = carryMounted(current, asked);
+  return { ops, follow: ops.slice(asked.length) };
+}
+/** Put back what an accepted edit took along. */
+function unfollow(current: Scene, follow: SceneOp[]): SceneOp[] {
+  return follow.map((op): SceneOp => {
+    const was = "id" in op ? current.objects.find(o => o.id === op.id) : undefined;
+    if (was && op.type === "move") return { type: "move", id: was.id, position: was.position };
+    if (was && op.type === "rotate") return { type: "rotate", id: was.id, rotation: was.rotation };
+    if (was && op.type === "set params") return { type: "set params", id: was.id, params: was.params };
+    throw new Error("This change cannot be prepared with a way back");
+  });
+}
+
 export type ExternalReturnPreview = Awaited<ReturnType<typeof compareExternalReturn>>;
 
 /** Recomputes from authoritative inputs, checks the exact approved revision/digest, and prepares one reversible batch. */
@@ -151,10 +168,10 @@ export async function prepareExternalReturn(rawSent: unknown, trustedSentDigest:
   const keys = approval.changes.map(k => canonicalJson([k.id, k.field]));
   const selected = view.changes.filter(c => keys.includes(canonicalJson([c.id, c.field])));
   if (keys.length !== selected.length) throw new Error("Approval contains an ambiguous or unavailable change");
-  const ops = selected.map(c => c.forward);
-  const compensation = selected.map(c => c.reverse).reverse();
+  const { ops, follow } = returnedOps(current, selected);
+  const compensation = [...unfollow(current, follow), ...selected.map(c => c.reverse).reverse()];
   // Reject interacting edits unless both the forward and compensating batches pass existing scene rules.
   const changed = applyOps(current, ops);
   applyOps(changed, compensation);
-  return { baseRevision: view.revision, ops, compensation, compensationBaseRevision: view.revision + Number(ops.length > 0), returnDigest: view.returnDigest, sentDigest: view.sentDigest };
+  return { baseRevision: view.revision, ops, follow, compensation, compensationBaseRevision: view.revision + Number(ops.length > 0), returnDigest: view.returnDigest, sentDigest: view.sentDigest };
 }

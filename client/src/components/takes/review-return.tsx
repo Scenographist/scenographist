@@ -14,6 +14,7 @@ import { ZodError } from "zod";
 import {
   compareExternalReturn,
   prepareExternalReturn,
+  returnedOps,
   type ExternalReturnField,
   type ExternalReturnFinding,
   type ExternalReturnPreview,
@@ -177,11 +178,22 @@ export function ReviewReturn({ take, scene, onClose }: { take: Take; scene: Scen
       else next.delete(key);
       return next;
     });
+  // What a moved lighting bar takes along was not in the return, so it is named before Apply.
+  const along = useMemo(() => {
+    try {
+      const { follow } = returnedOps(scene, (view?.changes ?? []).filter((c) => accepted.has(keyOf(c.id, c.field))));
+      const ids = new Set(follow.flatMap((op) => (op.type === "move" || op.type === "rotate" ? [op.id] : [])));
+      return { names: scene.objects.filter((o) => ids.has(o.id)).map((o) => o.name), refused: "" };
+    } catch (error) {
+      return { names: [], refused: `${returnProblem(error).replace(/\.$/, "")}.` };
+    }
+  }, [scene, view, accepted]);
   const waiting = edits.count > 0 || !!edits.conflict;
   const why = waiting ? "Another edit is still being saved. Wait for it, or settle it in Studio."
     : view && view.revision !== scene.revision ? "Comparing with the latest scene."
     : accepted.size > MAX_CHANGES ? `One edit can hold ${MAX_CHANGES} changes. Accept fewer.`
-    : !accepted.size ? "Accept at least one returned value first." : "";
+    : !accepted.size ? "Accept at least one returned value first."
+    : along.refused;
 
   const apply = async () => {
     if (!view || !sent.data || !file || why || busy) return;
@@ -199,7 +211,7 @@ export function ReviewReturn({ take, scene, onClose }: { take: Take; scene: Scen
       if (after.refused) throw new Error(after.refused.message);
       if (after.conflict) throw new Error("The scene changed while this was being saved. Studio shows both versions");
       if (after.count) throw new Error("Not saved yet. Studio keeps trying and will say when it is done");
-      setApplied({ count: batch.ops.length, revision: batch.compensationBaseRevision });
+      setApplied({ count: batch.ops.length - batch.follow.length, revision: batch.compensationBaseRevision });
       setProblem("");
       setAccepted(new Set());
     } catch (error) {
@@ -391,6 +403,9 @@ export function ReviewReturn({ take, scene, onClose }: { take: Take; scene: Scen
                 </p>
               )}
             </details>
+          )}
+          {along.names.length > 0 && (
+            <p role="status">Moves with its lighting bar, though not changed in the return: {along.names.join(", ")}.</p>
           )}
           {ready.length > 0 && why && <p id={whyId} className="text-muted-foreground">{why}</p>}
         </>
