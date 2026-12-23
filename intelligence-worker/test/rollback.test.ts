@@ -11,7 +11,7 @@ const M2 = '0002_metadata_outbox';
 const M3 = '0003_queue_dlq';
 const M4 = '0004_evidence_revocations';
 const plain = (rows: unknown[]) => rows.map((x) => ({ ...(x as object) }));
-const schemaOf = (db: EmulatedD1) =>
+const schemaOf = (db: EmulatedD1): Record<string, unknown>[] =>
   plain(db.sqlite.prepare("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").all());
 
 const BATCH = 'a'.repeat(64);
@@ -35,6 +35,20 @@ test('0002 cannot be rolled back under 0004: it fails before dropping anything, 
   // Rolling back 0003 first does not lift the check.
   db.sqlite.exec(down(M3));
   assert.throws(() => db.sqlite.exec(down(M2)), /evidence_revocations already exists/);
+});
+
+test('0002 cannot be rolled back under 0003: re-applying it would drop the rule that a dead letter needs an approval', () => {
+  const db = emulatedD1(migrationsSql());
+  db.sqlite.exec(down(M4));
+  const before = schemaOf(db);
+  assert.ok(before.some((x) => x.name === 'batch_lifecycle_replay_approved' && x.tbl_name === 'batch_lifecycle'));
+  for (let i = 0; i < 2; i++) {
+    assert.throws(() => db.sqlite.exec(down(M2)), /dlq_replays already exists/);
+    assert.deepEqual(schemaOf(db), before);
+  }
+  db.sqlite.exec(down(M3));
+  db.sqlite.exec(down(M2));
+  assert.deepEqual(schemaOf(db), schemaOf(emulatedD1(migrationsSql(1))));
 });
 
 test('0004 cannot be rolled back once a revocation is recorded: the ledger and its view stay', () => {

@@ -6,12 +6,12 @@ import { test } from 'node:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { admissionId, recordDigest } from '../../scripts/intelligence/schemas.mjs';
 import worker, { runQueue } from '../src/index.ts';
-import { pendingOutbox } from '../src/metadata.ts';
+import { pendingOutbox, recordBatch, recordRow } from '../src/metadata.ts';
 import { evidenceKey, readVerifiedRecord, reportRetention, RETENTION_CRON, writeEvidence } from '../src/objects.ts';
 import { quarantineKey } from '../src/stores.ts';
 import { sha256Hex } from '../src/verify.ts';
 import { captureLocalBackup, readLocalBackup, restoreLocalBackup, writeLocalBackup } from '../local/recovery.ts';
-import { emulatedD1, emulatedR2 } from './emulation.ts';
+import { emulatedD1, emulatedR2, read } from './emulation.ts';
 import { golden, rig, TEST_EVENTS, OTHER_EVENTS } from './rig.ts';
 
 const SHA = 'b'.repeat(40);
@@ -234,4 +234,28 @@ test('a persisted backup verifies metadata, content addresses and pending quaran
   assert.throws(() => readLocalBackup(dir, '0'.repeat(64)), /trusted digest/);
   writeFileSync(join(dir, 'verified', `${processed.batchId}.jsonl`), 'corrupted payload');
   assert.throws(() => readLocalBackup(dir, bundle.manifestDigest), /digest mismatch/);
+});
+
+test('a restore is refused when a revocation was accepted while 0004 was rolled back, so the ledger misses it', async () => {
+  const r = rig();
+  const { sqlite } = r.env.INTEL_DB;
+  await decideEvidence(r, 'approved');
+  const bundle = await captureLocalBackup({
+    database: sqlite, quarantine: r.env.INTEL_QUARANTINE, verified: r.env.INTEL_OBJECTS, testedSha: SHA, createdAt: AT,
+  });
+  const input = { backup: bundle, trustedManifestDigest: bundle.manifestDigest, currentRevocations: sqlite, restoredAt: RESTORED_AT };
+  restoreLocalBackup(input).close();
+
+  sqlite.exec(read('intelligence-worker/rollback/0004_evidence_revocations.down.sql'));
+  // What the Worker from before 0004 writes for a revocation: the record, and no ledger row.
+  const revoked = JSON.parse(golden('admission/golden-revoked.json'));
+  const batchId = 'c'.repeat(64);
+  assert.equal(await recordBatch(r.env.INTEL_DB, {
+    batchId, kind: 'admission', state: 'validated', recordCount: 1, problems: '[]', keyId: 'reviewer-k1', identity: 'reviewer',
+    nonce: 'nonce-before-0004-fixture', receivedAt: AT, quarantineKey: quarantineKey('admission', batchId), revokedSubjects: [],
+  }, [recordRow('admission', revoked, 1, recordDigest(revoked))], { requireReleased: true }), true);
+  sqlite.exec(read('intelligence-worker/migrations/0004_evidence_revocations.sql'));
+
+  assert.equal((sqlite.prepare('SELECT count(*) AS n FROM evidence_revocations').get() as { n: number }).n, 0);
+  assert.throws(() => restoreLocalBackup(input), /revocation ledger is incomplete/);
 });

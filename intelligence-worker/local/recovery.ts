@@ -244,6 +244,12 @@ export function readLocalBackup(dir: string, trustedDigest: string): BackupBundl
 function revocations(db: DatabaseSync): Revocation[] {
   const rows = db.prepare('SELECT * FROM evidence_revocations ORDER BY batch_id, line LIMIT ?').all(MAX_REVOCATIONS + 1) as Revocation[];
   if (rows.length > MAX_REVOCATIONS) throw new Error('revocation overlay exceeds local cap');
+  // A revocation accepted while 0004 was rolled back is recorded but not in the ledger, so an older backup would not learn of it.
+  const unlisted = db.prepare(
+    "SELECT 1 FROM ingestion_records r WHERE r.kind = 'admission' AND r.record_state = 'revoked' " +
+    'AND NOT EXISTS (SELECT 1 FROM evidence_revocations v WHERE v.batch_id = r.batch_id AND v.line = r.line) LIMIT 1',
+  ).get();
+  if (unlisted) throw new Error('revocation ledger is incomplete');
   return rows;
 }
 
