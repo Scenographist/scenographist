@@ -30,15 +30,16 @@ it("charges only a current accepted terminal job with observed usage, once", asy
   expect(refused.status).toBe(409);
 });
 
-it("releases never-started cancellation but holds a job whose provider submission is uncertain", async () => {
+it("requires cancellation evidence even when the provider ID and start time are absent", async () => {
   await resetDatabase();
   const user = await registerUser("cancel-accounting@example.test");
-  await env.DB.prepare("INSERT INTO workspace_credit_wallets VALUES (?, 8000000)").bind(user.id).run();
+  await env.DB.prepare("INSERT INTO workspace_credit_wallets VALUES (?, 12000000)").bind(user.id).run();
   await env.DB.batch([
     env.DB.prepare("INSERT INTO generation_jobs (id,user_id,kind,prompt,status) VALUES ('queued', ?, 'dress', 'Fixture', 'queued')").bind(user.id),
-    env.DB.prepare("INSERT INTO generation_jobs (id,user_id,kind,prompt,status,started_at) VALUES ('running', ?, 'dress', 'Fixture', 'running', ?)").bind(user.id, terminalAt),
+    env.DB.prepare("INSERT INTO generation_jobs (id,user_id,kind,prompt,status) VALUES ('running', ?, 'dress', 'Fixture', 'running')").bind(user.id),
+    env.DB.prepare("INSERT INTO generation_jobs (id,user_id,kind,prompt,status,finished_at) VALUES ('historical', ?, 'dress', 'Fixture', 'cancelled', ?)").bind(user.id, terminalAt),
   ]);
-  for (const id of ["queued", "running"]) {
+  for (const id of ["queued", "running", "historical"]) {
     expect(await reserveWorkspaceCredits(env.DB, user.id, id, quote)).toBe("reserved");
     const res = await requestAs(user, `/api/jobs/${id}/cancel`, json("POST", {}));
     expect(res.status).toBe(200);
@@ -48,7 +49,7 @@ it("releases never-started cancellation but holds a job whose provider submissio
     })).toBe(id === "queued" ? "settled" : "stale-evidence");
     expect(await reconcileWorkspaceJob(env.DB, user.id, id, "late-accepted", quote, { ...accepted, finishedAt: row!.finished_at })).not.toBe("settled");
   }
-  expect(await workspaceCreditBalance(env.DB, user.id)).toEqual({ available: 4_000_000, reserved: 4_000_000, spent: 0 });
+  expect(await workspaceCreditBalance(env.DB, user.id)).toEqual({ available: 4_000_000, reserved: 8_000_000, spent: 0 });
 });
 
 const units = ["worker-cpu-ms", "worker-subrequest", "d1-row", "r2-byte-day", "r2-operation", "egress-byte",
