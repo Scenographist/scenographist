@@ -1341,14 +1341,14 @@ function BreakdownFlow({
           </div>
         </>
       )}
-      <footer className="border-t pt-4 flex flex-col sm:flex-row gap-3 sm:justify-between sm:items-center">
+      <div className="border-t pt-4 flex flex-col sm:flex-row gap-3 sm:justify-between sm:items-center">
         <span className="text-muted-foreground">
           No model call for an empty scene
         </span>
         <Button variant="outline" disabled={busy || (!pendingCreation && invalidSizes.length > 0)} onClick={() => void empty()}>
           Create empty scene
         </Button>
-      </footer>
+      </div>
     </div>
   );
 }

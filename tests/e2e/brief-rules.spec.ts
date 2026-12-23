@@ -50,7 +50,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await size.press('Tab');
     await expect(size).toHaveAttribute('aria-invalid', 'true');
     await expect.poll(() => sheet.evaluate(el => el.getAnimations({ subtree: true }).every(a => a.playState === 'finished'))).toBe(true);
-    expect((await new AxeBuilder({ page }).include('[role="dialog"]').analyze()).violations.map(v => v.id)).toEqual([]);
+    expect((await new AxeBuilder({ page }).include('[role="dialog"]').analyze()).violations.map(v => `${v.id}: ${v.nodes.map(n => n.html).join(' ')}`)).toEqual([]);
     await size.fill('6 m');
     await expect(empty).toBeEnabled();
     expect(posts).toEqual([]);
