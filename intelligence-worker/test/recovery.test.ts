@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { read } from './emulation.ts';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { admissionId, recordDigest } from '../../scripts/intelligence/schemas.mjs';
 import worker, { runQueue } from '../src/index.ts';
@@ -11,7 +12,7 @@ import { evidenceKey, readVerifiedRecord, reportRetention, RETENTION_CRON, write
 import { quarantineKey } from '../src/stores.ts';
 import { sha256Hex } from '../src/verify.ts';
 import { captureLocalBackup, readLocalBackup, restoreLocalBackup, writeLocalBackup } from '../local/recovery.ts';
-import { emulatedD1, emulatedR2, read } from './emulation.ts';
+import { emulatedD1, emulatedR2 } from './emulation.ts';
 import { golden, rig, TEST_EVENTS, OTHER_EVENTS } from './rig.ts';
 
 const SHA = 'b'.repeat(40);
@@ -248,7 +249,7 @@ test('a restore is refused when a revocation was accepted while 0004 was rolled 
 
   sqlite.exec(read('intelligence-worker/rollback/0004_evidence_revocations.down.sql'));
   // What the Worker from before 0004 writes for a revocation: the record, and no ledger row.
-  const revoked = JSON.parse(golden('admission/golden-revoked.json'));
+  const revoked = JSON.parse(read('scripts/intelligence/fixtures/int-03/admission/golden-revoked.json'));
   const batchId = 'c'.repeat(64);
   assert.equal(await recordBatch(r.env.INTEL_DB, {
     batchId, kind: 'admission', state: 'validated', recordCount: 1, problems: '[]', keyId: 'reviewer-k1', identity: 'reviewer',
