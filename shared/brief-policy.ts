@@ -6,8 +6,20 @@
  */
 export const MIN_BRIEF_WORDS = 12;
 
+/** Scripts written without spaces, and roughly how many characters make a word. A fixed
+ * estimate, so the browser and the server always agree (Intl.Segmenter differs by version). */
+const UNSPACED = [
+  [new RegExp("[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}]+", "gu"), 2],
+  [new RegExp("[\\p{Script=Thai}\\p{Script=Lao}\\p{Script=Khmer}\\p{Script=Myanmar}]+", "gu"), 4],
+] as const;
+
 export function countWords(text: string): number {
-  return (text.trim().match(/\S+/g) ?? []).length;
+  let rest = text, words = 0;
+  for (const [script, perWord] of UNSPACED)
+    rest = rest.replace(script, run => { words += Math.ceil(Array.from(run).length / perWord); return " "; });
+  // What is left between two such runs counts only if it holds a letter or a digit, not "，".
+  const spaced = rest === text ? /\S+/g : new RegExp("\\S*[\\p{L}\\p{N}]\\S*", "gu");
+  return words + (rest.match(spaced) ?? []).length;
 }
 
 export const briefLongEnough = (text: string) => countWords(text) >= MIN_BRIEF_WORDS;
