@@ -94,6 +94,8 @@ jobs:
       # SCENO-INT-13 (#593): receipt with parser and application receivers kept apart; extra negative controls.
       - run: python -I scripts/intelligence/domain/mvr/collect.py test-results/mvr --out test-results/mvr-receipt.json --revision "$(git rev-parse HEAD)"
       - run: node scripts/intelligence/domain/mvr/validate.mjs test-results/mvr-receipt.json --root . --archives test-results/mvr --sha "$(git rev-parse HEAD)"
+      # The same receipt as a shared domain-receipt record (#583). Exits non-zero unless it passed.
+      - run: node scripts/intelligence/domain-envelopes.mjs test-results/mvr-receipt.json --archives test-results/mvr --out test-results/domain-receipts --tested-sha "$(git rev-parse HEAD)"
       - run: MVR_PYTHON=python node --test scripts/intelligence/domain/mvr/*.test.mjs
   validate:
     runs-on: ubuntu-latest
@@ -139,6 +141,15 @@ jobs:
       - run: node --import tsx --test scripts/intelligence/domain/oracles/render-sim/*.test.ts
       # #620 audio interoperability oracles: integer time, offline render and MVR axes; no audio device.
       - run: node --import tsx --test scripts/intelligence/domain/oracles/audio-interop/*.test.ts
+      # #592, #620: build, replay, then write both audio payloads as shared domain-receipt records (#583).
+      - run: |
+          sha="$(git rev-parse HEAD)" d=scripts/intelligence/domain
+          mkdir -p test-results/domain-payloads
+          node --import tsx $d/audio/receipt.ts --out test-results/domain-payloads/audio.json
+          node --import tsx $d/audio/receipt.ts --verify test-results/domain-payloads/audio.json --sha "$sha"
+          node --import tsx $d/oracles/audio-interop/oracle.ts --out test-results/domain-payloads/audio-interop.json
+          node --import tsx $d/oracles/audio-interop/oracle.ts --verify test-results/domain-payloads/audio-interop.json --sha "$sha"
+          for p in audio audio-interop; do node scripts/intelligence/domain-envelopes.mjs "test-results/domain-payloads/$p.json" --out test-results/domain-receipts --tested-sha "$sha"; done
       - run: node --import tsx scripts/export-fixtures.ts test-results/export-validation
       - run: node scripts/export-validation/gltf.mjs test-results/export-validation
       # SCENO-INT-10 (#590): one domain receipt per GLB from the report above (not uploaded: the artifact allows *report.json only). Exits non-zero unless every receipt passed.

@@ -83,7 +83,8 @@ acceptance.
 ## Shared contracts
 
 The SCENO-INT-03 envelope schema (#583, Session 01) is now on main. It has no
-domain for oracle results, so this payload is not bound to it until that is agreed. Axis conversions between
+domain for rendering or simulation results, and adding one is a new schema version, so this
+payload is not bound to it until #583's owner agrees one. Axis conversions between
 Y-up metres and Z-up millimetres belong to Session 06's geometry oracles
 (#618) and are not repeated here.
 
