@@ -12,6 +12,7 @@ import {
   Lock,
   LogOut,
   MoreHorizontal,
+  PenLine,
   PenTool,
   Settings,
   Sparkles,
@@ -301,14 +302,18 @@ function MoreLink({ href, testId, children, onPick, current }: { href: string; t
 
 /**
  * More (#149): the one disclosure for Apps, Draw, Voice, Jobs, Files, Tasks
- * and the account (settings, local clock, sign out).
+ * and the account (settings, local clock, sign out). On phones it also starts
+ * with New scene, because a page's own actions take its place in the top bar.
  */
 export function MoreMenu() {
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const toNewScene = useRef(false);
   const [location, navigate] = useLocation();
   const { user } = useAuth();
   useShortcut({ id: "shell-more", label: "Open More: apps, draw, voice, jobs, account", key: "", run: useCallback(() => setOpen(true), []), group: "Shell" });
-  // Every destination in More is also a palette command.
+  // Every destination in More is also a palette command. New scene already has
+  // one: Workspace: First project (G F) opens the same /projects/new flow.
   useEffect(() => {
     const offs = [
       ...MORE_ITEMS.map((item) =>
@@ -325,24 +330,67 @@ export function MoreMenu() {
     return () => offs.forEach((off) => off());
   }, [navigate]);
   const close = () => setOpen(false);
+  // The sheet returns focus to whatever had it when it opened. This row is
+  // gone by then, so hand focus to More first, and do not let the closing
+  // panel take it back from the sheet.
+  const pickNewScene = () => {
+    toNewScene.current = true;
+    trigger.current?.focus();
+    close();
+  };
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
+          ref={trigger}
           type="button"
           variant="outline"
-          aria-label="More: apps, draw, voice, jobs, account"
           aria-controls={open ? "more-panel" : undefined}
           data-testid="button-more"
           className="h-11 w-11 md:h-8 md:w-8 shrink-0 p-0"
         >
           <MoreHorizontal className="h-4 w-4" aria-hidden />
+          {/* The name lists what the panel holds at this width. */}
+          <span className="sr-only">
+            More: <span className="md:hidden">new scene, </span>apps, draw, voice, jobs, account
+          </span>
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" aria-label="More" id="more-panel" className="w-[min(20rem,calc(100vw-2rem))] p-1.5" data-testid="more-menu">
+      <PopoverContent
+        align="end"
+        aria-label="More"
+        id="more-panel"
+        // Short phones: the panel stops at the screen edge and scrolls.
+        collisionPadding={8}
+        className="max-h-[var(--radix-popover-content-available-height)] w-[min(20rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain p-1.5"
+        data-testid="more-menu"
+        // Radix skips links when it picks the first focus, which would land on
+        // Sign out. Start on the first row shown at this width instead.
+        onOpenAutoFocus={(e) => {
+          const rows = (e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>("nav a");
+          for (const row of Array.from(rows)) {
+            row.focus();
+            if (document.activeElement === row) return e.preventDefault();
+          }
+        }}
+        onCloseAutoFocus={(e) => {
+          if (toNewScene.current) e.preventDefault();
+          toNewScene.current = false;
+        }}
+      >
         <nav aria-label="More">
           <ul className="flex flex-col gap-0.5">
+            {/* Phones only: from md up New scene is always in the top bar. */}
+            <li className="md:hidden">
+              <MoreLink href="/projects/new" testId="menu-new-scene" onPick={pickNewScene}>
+                <span className="flex items-center gap-2">
+                  <PenLine className="h-4 w-4 text-muted-foreground" aria-hidden />
+                  New scene
+                </span>
+                <span className="text-[11px] text-muted-foreground">Blank, sample or brief</span>
+              </MoreLink>
+            </li>
             {MORE_ITEMS.map((item) => (
               <li key={item.id}>
                 <MoreLink href={item.href} testId={item.testId} onPick={close} current={location === item.href}>
