@@ -1,11 +1,12 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Candidate } from "@shared/xr/ar-flow";
+import { observationPrefix, readArObservations } from "@/lib/ar-observations";
 import { vec, type Vec3 } from "@shared/xr/space";
 import { ArCalibrationPanel, type ArSensors } from "./ar-calibration-panel";
 import { MockSession, MockXr } from "../../../../tests/fixtures/xr/mock-xr";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); localStorage.clear(); });
 const prov = { method: "total-station" as const, by: "fixture surveyor", at: "2026-12-11T09:00:00Z" };
 const cand = (id: string, label: string, x: number, extra: Partial<Candidate> = {}): Candidate =>
   ({ id, label, take: vec(x, 0, 0), site: vec(x + 2, 0, 3), unit: "m", provenance: prov, verified: true, accuracy: 0.002, ...extra });
@@ -88,6 +89,7 @@ describe("#385 AR calibration panel (mocked XR and tracking; no camera)", () => 
     expect(text("ar-status")).toBe("Stale: Tracking was lost. Last alignment cal-1 is shown for reference only.");
     rerender(<ArCalibrationPanel {...props} tracking="tracking" />);
     expect(text("ar-status")).toBe("Stale: Tracking was lost. Tracking is back; realign before relying on positions (last alignment cal-1).");
+    expect(screen.queryByRole("button", { name: "Use this alignment" })).toBeNull();
     fireEvent.click(button("Realign"));
     fireEvent.click(button("Cancel"));
     expect(text("ar-status")).toContain("Stale"); // cancelling the realignment draft keeps the stale state
@@ -96,7 +98,40 @@ describe("#385 AR calibration panel (mocked XR and tracking; no camera)", () => 
     expect(text("ar-status")).toBe("Aligned to take take-a by calibration cal-3");
     fireEvent.click(button("Reset alignment on this device"));
     expect(text("ar-status")).toBe("Not aligned: the 2D plan and take are shown without site placement");
-    expect(screen.getByText("Calibrations are kept on this device as observations. Take take-a is not changed.")).toBeTruthy();
+    expect(screen.getByText(/Take take-a · frozen geometry/)).toBeTruthy();
+  });
+
+  it("archives committed records for one take without restoring a saved record as active alignment", async () => {
+    const props = { takeId: "take-a", candidates: CANDS, sensors: sensors(), xr: new MockXr() };
+    const { rerender, unmount } = render(<ArCalibrationPanel {...props} />);
+    fireEvent.click(screen.getByText("Calibration observations"));
+    await act(async () => { fireEvent.click(button("Open AR")); });
+    pick("Stage-left pin"); pick("Stage-right pin");
+    fireEvent.click(button("Calibrate"));
+    expect((button("Save observation") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(button("Use this alignment"));
+    fireEvent.click(button("Save observation"));
+    fireEvent.click(button("Save observation"));
+    expect(readArObservations(localStorage, "take-a").records).toMatchObject([{
+      id: "cal-1", takeId: "take-a", mode: "1:1", frame: "site-floor/y-up/m",
+      transform: { translation: { x: 2, y: 0, z: 3 } }, residuals: { baselineLengthM: 0 },
+    }]);
+    rerender(<ArCalibrationPanel {...props} tracking="lost" />);
+    expect((button("Save observation") as HTMLButtonElement).disabled).toBe(true);
+    unmount();
+
+    const written = localStorage.getItem(`${observationPrefix("take-a")}cal-1`)!;
+    expect(JSON.parse(written)).toMatchObject({ format: "scenographist.ar-observation/1", qualification: "reference-only" });
+    localStorage.setItem(`${observationPrefix("take-b")}cal-1`, written);
+    const view = render(<ArCalibrationPanel {...props} xr={new MockXr({ refuse: true })} />);
+    fireEvent.click(screen.getByText("Calibration observations"));
+    await act(async () => { fireEvent.click(button("Open AR")); });
+    expect(text("ar-plan")).toMatch(/showing the 2D plan/);
+    expect(text("ar-status")).toMatch(/^Not aligned/);
+    expect(screen.getByRole("list", { name: "Saved calibration observations" }).textContent).toContain("cal-1 · 1:1 scale · Reference only");
+    view.rerender(<ArCalibrationPanel {...props} takeId="take-b" />);
+    expect(screen.queryByRole("list", { name: "Saved calibration observations" })).toBeNull();
+    expect(screen.getByText("Some saved observations could not be read.")).toBeTruthy();
   });
 
   it("refuses a tilted floor with a retry instruction and returns focus to Calibrate", async () => {

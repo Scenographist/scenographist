@@ -249,7 +249,7 @@ export default function LandingPage({ signedIn = false }: { signedIn?: boolean }
           <a href="#plans" className={`text-muted-foreground hover:text-primary ${focusRing}`}>
             Plans
           </a>
-          <a href={DOCS_URL} target="_blank" rel="noopener noreferrer" className={`text-muted-foreground hover:text-primary ${focusRing}`}>
+          <a href={DOCS_URL} className={`text-muted-foreground hover:text-primary ${focusRing}`}>
             Docs
           </a>
         </nav>
@@ -322,7 +322,7 @@ export default function LandingPage({ signedIn = false }: { signedIn?: boolean }
             <span className="font-semibold">scenographist</span>
           </div>
           <nav aria-label="Footer" className="flex flex-wrap gap-x-[22px] gap-y-2">
-            <a href="/guides" className={`text-muted-foreground hover:text-primary ${focusRing}`}>Guides</a>
+            <a href={DOCS_URL} className={`text-muted-foreground hover:text-primary ${focusRing}`}>Docs</a>
             {FOOTER_LINKS.map((l) => (
               <a key={l.label} href={l.href} target="_blank" rel="noopener noreferrer" className={`text-muted-foreground hover:text-primary ${focusRing}`}>
                 {l.label}

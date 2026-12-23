@@ -31,4 +31,4 @@ export const TOLERANCES = {
   'coord.side': { unit: 'label', tolerance: 0 },
 };
 
-export const REQUIRED_NOT_RUN = ['product-filter', 'browser-audio', 'physical-output', 'gltf-usd-ifc-conformance', 'mvr-receiver-audio', 'envelope-binding'];
+export const REQUIRED_NOT_RUN = ['product-filter', 'browser-audio', 'physical-output', 'gltf-usd-ifc-conformance', 'mvr-receiver-audio'];
