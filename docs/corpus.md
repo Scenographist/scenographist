@@ -38,10 +38,28 @@ G2's composition document (#379, S03) is not published yet. When it is, recipe r
 - **Splits.** Each family is assigned to train, validation or test (70/15/15) using SHA-256 of `seed:group`. Families that share any source fingerprint, or that are linked by `derivedFrom`, form one group, so a source never crosses splits.
 - **Held-out families.** `buildManifest` takes the held-out family IDs. Any example whose group contains one is excluded with the reason `shares a split group with held-out family …`, along with its variants.
 - **Variants.** Variants are produced by native `move` and `resize` operations on unlocked, non-camera objects. Shifts are bounded at ±0.5 m and sizes at ±10%. A variant that breaks `validateScene` or a hard constraint is dropped, not repaired. Variants inherit their parent's family, and so its split. Judgments and edits do not transfer to variants.
-- **Revocation.** Revoking a fingerprint excludes every example that cites it and every descendant of those examples. A variant whose parent is absent is never admitted.
+- **Revocation.** Revoking a fingerprint excludes every example that cites it, including records that still show a grant. Withdrawal follows `parentId` and borrowed recipes through `derivedFrom`. Keep withdrawn source links when assigning split groups so withdrawal preserves held-out isolation.
 - **Reproducibility.** The manifest records the dataset version (`DATASET_VERSION`, now `corpus-2026-12-12.1`), its seed, the generator version (`native-variants/1`) and a SHA-256 digest over canonical JSON. The result does not depend on input order. Parents are handled before variants by ancestor depth, then by ID.
 - **Counts.** `counts` gives entries per split and per domain, variants, training-eligible entries and exclusions.
 - **Authored fixtures.** These are six authored examples. The Dec 12 additions are an exhibition whose route a plinth blocks until the recorded edit moves it, a film set whose source fingerprints are pinned (`PINNED_FILM_SOURCES`), and a venue whose required clearance is unknown. The stairwell's shot list is scoped to evaluation only, so it gets no variants and is not training-eligible. Conformance tests are in `worker/test/corpus-conformance.test.ts`.
+
+## Withdrawal reports
+
+Run the reporter against the archived example array used to build the prior manifest, including original variants and source and family links. Use the prior manifest digest from the published snapshot and supply that build's seed, held-out family IDs and earlier withdrawn fingerprints. Add the new fingerprints and the checkpoint inventory to a `scenographist.corpus-withdrawal-request/v1` JSON file.
+
+| Request field | Value |
+| --- | --- |
+| `schema` | `scenographist.corpus-withdrawal-request/v1` |
+| `priorManifestDigest` | Published SHA-256 digest of the prior manifest |
+| `seed`, `heldOutFamilies`, `previouslyWithdrawn` | Inputs that reproduce the prior manifest |
+| `withdrawn` | Array of newly withdrawn source fingerprints |
+| `checkpoints` | Array of records with `id`, `trainingEntries` and `parents`. Training entry IDs refer to the prior manifest's eligible training split. Parents refer to other IDs in this inventory. |
+
+```bash
+node --import tsx script/report-corpus-withdrawal.ts archived-examples.json request.json > withdrawal.json
+```
+
+The output contains the replacement manifest and a digest-bearing report. The report lists entries removed from the prior manifest and every supplied checkpoint affected by its own training inputs or by a parent. Run it for each historical snapshot with its matching inventory and retain `report.withdrawnFingerprints` as the cumulative blocklist for later builds. Keep the withdrawn source and family links available to the build when later inputs still borrow from those families. Checkpoint coverage depends on the supplied inventory. The command operates offline and leaves checkpoint storage untouched.
 
 ## Evaluation
 

@@ -4,10 +4,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { PRODUCT, ROOT, buildAudioOracleReceipt, type Product, type AudioOracleReceipt } from './oracle';
+import { PRODUCT, ROOT, buildAudioOracleReceipt, verifyReceipt, type Product, type AudioOracleReceipt } from './oracle';
 import { validateAudioOracleReceipt, verdictOf } from './validate.mjs';
 import { REQUIRED_NOT_RUN, TOLERANCES } from './tolerances.mjs';
-import { det3, refBracketed, refCommonGridHz, refExact, refLowpass, refMagnitude, refPoleRadius } from './reference.mjs';
+import { det3, refBracketed, refCommonGridHz, refExact, refLowpass, refMagnitude, refPoleRadius, refSample } from './reference.mjs';
 
 const base = buildAudioOracleReceipt();
 const clone = (): AudioOracleReceipt => JSON.parse(JSON.stringify(base));
@@ -59,6 +59,11 @@ mutant('renderer is not linear (soft clip)', { renderOffline: (o) => PRODUCT.ren
 mutant('MVR conversion mirrors left and right', { mvrTransform: (f, par) => { const m = PRODUCT.mvrTransform(f, par); m[3][0] = -m[3][0]; return m; }, mvrMatrix: (f) => PRODUCT.mvrMatrix({ ...f, position: { ...f.position, x: -f.position.x } }) }, /^coord\.side\./);
 mutant('MVR conversion swaps Y and Z without the sign', { mvrMatrix: (f) => PRODUCT.mvrMatrix({ ...f, position: { x: f.position.x, y: f.position.y, z: -f.position.z } }) }, /^coord\.(round-trip|pan|side)\./);
 mutant('MVR text rounded to whole millimetres', { mvrMatrix: (f) => PRODUCT.mvrMatrix({ ...f, position: { x: Math.round(f.position.x * 1000) / 1000 + 4e-4, y: f.position.y, z: f.position.z } }) }, /^coord\.round-trip\./);
+mutant('spatialiser gain and pan both wrong the same way everywhere', { spatialise: (l, s, m) => { const r = PRODUCT.spatialise(l, s, m); return { ...r, gain: r.gain / 2, pan: r.pan / 2 }; } }, /^coord\.(gain|pan)\./);
+mutant('spatialiser swaps channels but reports the right pan', { spatialise: (l, s, m) => { const r = PRODUCT.spatialise(l, s, m); return { ...r, left: r.right, right: r.left }; } }, /^coord\.(left|right)\./);
+mutant('right channel wrong only', { renderOffline: (o) => { const r = PRODUCT.renderOffline(o); return { ...r, right: r.right.map((v, i) => (i === 10 ? v * v : v)) }; } }, /^dsp\.linearity$/);
+mutant('sample 127 dropped at the block edge', { renderOffline: (o) => { const r = PRODUCT.renderOffline(o); r.left[127] = 0; return r; } }, /^dsp\.delta\.122\.left$/);
+mutant('product axis map is a mirror', { mvrTransform: (f, par) => { const m = PRODUCT.mvrTransform(f, par); m[3][1] = -m[3][1]; return m; } }, /^coord\.product-determinant$/);
 mutant('MVR text unreadable', { parseMatrix: () => null }, /^coord\.round-trip\./);
 mutant('spatialiser pans the wrong way', { spatialise: (l, s, m) => { const r = PRODUCT.spatialise(l, s, m); return { ...r, pan: -r.pan }; } }, /^coord\.side\./);
 
@@ -93,6 +98,7 @@ tamper('bad finding', (r) => { r.findings = [{ id: 'x', severity: 'critical', st
 // --- Reference self-checks -----------------------------------------------------------------
 
 test('exact bracketing and grids', () => {
+  assert.throws(() => refSample(-1, 240_000, 44100), RangeError);
   assert.equal(refCommonGridHz([44100, 48000, 96000]), 300);
   assert.equal(refCommonGridHz([48000, 96000]), 48000);
   assert.ok(refBracketed(1837, 29_400_000, 705_600_000, 44100)); // frame 1 at 24 fps sits half a sample after 1837
@@ -118,4 +124,45 @@ test('verdictOf', () => {
   assert.equal(verdictOf({ unit: 'sample', expected: 2, actual: 2.5, tolerance: 0 }), 'fail');
   assert.equal(verdictOf({ unit: 'label', expected: 'left', actual: 'right', tolerance: 0 }), 'fail');
   assert.equal(verdictOf({ unit: 'm', expected: 1, actual: Number.POSITIVE_INFINITY, tolerance: 1 }), 'fail');
+});
+
+// --- Replay: a well-formed receipt is not evidence until it matches a rebuild ------------------
+
+const SHA = 'a'.repeat(40), CLEAN = { revision: SHA, dirtyFiles: [] as string[] };
+// One rebuild is shared; the cases change only copies of it.
+const FRESH = buildAudioOracleReceipt(CLEAN);
+const evidence = (): any => JSON.parse(JSON.stringify(FRESH));
+const replayCodes = (r: unknown, sha = SHA, state = CLEAN) => verifyReceipt(r, sha, state, { ...FRESH, ...state }).map((p) => p.code);
+
+test('replay: a receipt from the trusted clean commit is verified', () => assert.deepEqual(replayCodes(evidence()), []));
+
+test('replay: one invented case that agrees with itself is well formed but refused', () => {
+  const r = evidence();
+  r.measurements = [{ ...r.measurements[0], id: 'made.up', expected: 7, actual: 7, verdict: 'pass' }];
+  r.summary = { total: 1, passed: 1, failed: 0 };
+  assert.deepEqual(validateAudioOracleReceipt(r), [], 'the closed check alone cannot see this');
+  const c = replayCodes(r);
+  assert.ok(c.includes('missing-case') && c.includes('unknown-case'));
+});
+
+const forged: Record<string, [(r: any) => void, string]> = {
+  'a case dropped': [(r) => { r.measurements.pop(); r.summary.total--; r.summary.passed--; }, 'missing-case'],
+  'expected and actual changed together': [(r) => { const m = r.measurements.find((x: any) => x.unit === 'ratio'); m.expected += 1; m.actual += 1; }, 'case-mismatch'],
+  'inputs changed': [(r) => { r.measurements[1].inputs = { other: 1 }; }, 'case-mismatch'],
+  'well-formed but wrong digest': [(r) => { r.subject[0].sha256 = '0'.repeat(64); }, 'replay-mismatch'],
+  'a subject file left out': [(r) => { r.subject.pop(); }, 'replay-mismatch'],
+  'not-run reason rewritten': [(r) => { r.notRun[0].reason = 'was run and passed, trust me'; }, 'replay-mismatch'],
+  'null revision': [(r) => { r.revision = null; }, 'revision-mismatch'],
+  'another revision': [(r) => { r.revision = 'b'.repeat(40); }, 'revision-mismatch'],
+  'dirty tree': [(r) => { r.dirtyFiles = ['x.ts']; }, 'dirty-evidence'],
+};
+for (const [name, [edit, code]] of Object.entries(forged))
+  test(`replay: ${name} is refused (${code})`, () => { const r = evidence(); edit(r); assert.ok(replayCodes(r).includes(code), replayCodes(r).join(', ')); });
+
+test('replay: no trusted commit, a different checkout, a dirty checkout or a failing receipt is refused', () => {
+  assert.ok(replayCodes(evidence(), '').includes('untrusted-revision'));
+  assert.ok(replayCodes(evidence(), SHA, { revision: 'c'.repeat(40), dirtyFiles: [] }).includes('checkout-not-trusted-revision'));
+  assert.ok(replayCodes(evidence(), SHA, { revision: SHA, dirtyFiles: ['x.ts'] }).includes('dirty-checkout'));
+  const r = evidence(); r.verdict = 'fail';
+  assert.ok(replayCodes(r).includes('not-passing'));
 });

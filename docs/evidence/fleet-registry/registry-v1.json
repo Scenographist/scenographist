@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "environment": "test",
+  "asOf": "2026-12-22T13:00:45.000Z",
+  "pools": [
+    { "id": "dedicated", "site_class": "dedicated", "dispatch_enabled": 0 },
+    { "id": "studio", "site_class": "studio", "dispatch_enabled": 0 }
+  ],
+  "nodes": [
+    {
+      "id": "fixture-dedicated",
+      "pool": "dedicated",
+      "agentBuild": "fixture-1",
+      "lastSeen": "2026-12-22T13:00:00.000Z",
+      "status": "draining",
+      "desiredState": "draining",
+      "heartbeatStatus": "stale",
+      "credentialStatus": "valid",
+      "slots": [
+        {
+          "id": "slot-0",
+          "deviceId": "gpu-0",
+          "vramBytes": 17179869184,
+          "runtimeDigests": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+          "recipeDigests": ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+        }
+      ]
+    },
+    {
+      "id": "fixture-studio",
+      "pool": "studio",
+      "agentBuild": "fixture-1",
+      "lastSeen": "2026-12-22T13:00:41.000Z",
+      "status": "online",
+      "desiredState": "active",
+      "heartbeatStatus": "fresh",
+      "credentialStatus": "valid",
+      "slots": [
+        {
+          "id": "slot-0",
+          "deviceId": "gpu-0",
+          "vramBytes": 17179869184,
+          "runtimeDigests": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+          "recipeDigests": ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+        }
+      ]
+    }
+  ],
+  "partial": false
+}

@@ -54,7 +54,7 @@
   ],
   "scenarios": [
     {
-      "name": "promote: candidate at least as good as parent and anchor on fresh tasks",
+      "name": "promote: a fresh task newly passes and nothing regresses",
       "candidate": "g2",
       "references": [
         "g1"
@@ -62,8 +62,8 @@
       "results": {
         "g1": {
           "task-open-01": [
-            true,
-            0.8
+            false,
+            0.4
           ],
           "task-open-02": [
             true,
@@ -405,8 +405,8 @@
       "results": {
         "g2": {
           "task-open-01": [
-            true,
-            0.9
+            false,
+            0.45
           ],
           "task-open-02": [
             true,
@@ -785,7 +785,445 @@
       "expect": {
         "outcome": "hold",
         "codes": [
-          "no-gain"
+          "no-gain",
+          "no-improvement"
+        ]
+      }
+    },
+    {
+      "name": "hold: higher scores but no fresh task newly passes",
+      "candidate": "g2",
+      "references": [
+        "g1"
+      ],
+      "results": {
+        "g1": {
+          "task-open-01": [
+            true,
+            0.8
+          ],
+          "task-open-02": [
+            true,
+            0.8
+          ],
+          "task-open-03": [
+            true,
+            0.8
+          ],
+          "task-open-04": [
+            true,
+            0.8
+          ],
+          "task-path-01": [
+            true,
+            0.8
+          ],
+          "task-path-02": [
+            true,
+            0.8
+          ],
+          "task-path-03": [
+            true,
+            0.8
+          ],
+          "task-path-04": [
+            true,
+            0.8
+          ],
+          "task-route-01": [
+            true,
+            0.8
+          ],
+          "task-old-01": [
+            true,
+            0.8
+          ]
+        },
+        "g2": {
+          "task-open-01": [
+            true,
+            0.9
+          ],
+          "task-open-02": [
+            true,
+            0.9
+          ],
+          "task-open-03": [
+            true,
+            0.9
+          ],
+          "task-open-04": [
+            true,
+            0.9
+          ],
+          "task-path-01": [
+            true,
+            0.9
+          ],
+          "task-path-02": [
+            true,
+            0.9
+          ],
+          "task-path-03": [
+            true,
+            0.9
+          ],
+          "task-path-04": [
+            true,
+            0.9
+          ],
+          "task-route-01": [
+            true,
+            0.9
+          ],
+          "task-old-01": [
+            true,
+            0.9
+          ]
+        }
+      },
+      "expect": {
+        "outcome": "hold",
+        "codes": [
+          "no-improvement"
+        ]
+      }
+    },
+    {
+      "name": "hold: every task fails before and after",
+      "candidate": "g2",
+      "references": [
+        "g1"
+      ],
+      "results": {
+        "g1": {
+          "task-open-01": [
+            false,
+            0
+          ],
+          "task-open-02": [
+            false,
+            0
+          ],
+          "task-open-03": [
+            false,
+            0
+          ],
+          "task-open-04": [
+            false,
+            0
+          ],
+          "task-path-01": [
+            false,
+            0
+          ],
+          "task-path-02": [
+            false,
+            0
+          ],
+          "task-path-03": [
+            false,
+            0
+          ],
+          "task-path-04": [
+            false,
+            0
+          ],
+          "task-route-01": [
+            false,
+            0
+          ],
+          "task-old-01": [
+            false,
+            0
+          ]
+        },
+        "g2": {
+          "task-open-01": [
+            false,
+            0
+          ],
+          "task-open-02": [
+            false,
+            0
+          ],
+          "task-open-03": [
+            false,
+            0
+          ],
+          "task-open-04": [
+            false,
+            0
+          ],
+          "task-path-01": [
+            false,
+            0
+          ],
+          "task-path-02": [
+            false,
+            0
+          ],
+          "task-path-03": [
+            false,
+            0
+          ],
+          "task-path-04": [
+            false,
+            0
+          ],
+          "task-route-01": [
+            false,
+            0
+          ],
+          "task-old-01": [
+            false,
+            0
+          ]
+        }
+      },
+      "expect": {
+        "outcome": "hold",
+        "codes": [
+          "no-improvement"
+        ]
+      }
+    },
+    {
+      "name": "promote: repairs a parent that fell behind the anchor",
+      "candidate": "g3",
+      "references": [
+        "g2",
+        "g1"
+      ],
+      "results": {
+        "g1": {
+          "task-open-01": [
+            true,
+            0.9
+          ],
+          "task-open-02": [
+            true,
+            0.9
+          ],
+          "task-open-03": [
+            true,
+            0.9
+          ],
+          "task-open-04": [
+            true,
+            0.9
+          ],
+          "task-path-01": [
+            true,
+            0.9
+          ],
+          "task-path-02": [
+            true,
+            0.9
+          ],
+          "task-path-03": [
+            true,
+            0.9
+          ],
+          "task-path-04": [
+            true,
+            0.9
+          ],
+          "task-route-01": [
+            true,
+            0.9
+          ],
+          "task-old-01": [
+            true,
+            0.9
+          ]
+        },
+        "g2": {
+          "task-open-01": [
+            true,
+            0.9
+          ],
+          "task-open-02": [
+            true,
+            0.9
+          ],
+          "task-open-03": [
+            true,
+            0.9
+          ],
+          "task-open-04": [
+            true,
+            0.9
+          ],
+          "task-path-01": [
+            false,
+            0.2
+          ],
+          "task-path-02": [
+            true,
+            0.9
+          ],
+          "task-path-03": [
+            true,
+            0.9
+          ],
+          "task-path-04": [
+            true,
+            0.9
+          ],
+          "task-route-01": [
+            true,
+            0.9
+          ],
+          "task-old-01": [
+            true,
+            0.9
+          ]
+        },
+        "g3": {
+          "task-open-01": [
+            true,
+            0.9
+          ],
+          "task-open-02": [
+            true,
+            0.9
+          ],
+          "task-open-03": [
+            true,
+            0.9
+          ],
+          "task-open-04": [
+            true,
+            0.9
+          ],
+          "task-path-01": [
+            true,
+            0.9
+          ],
+          "task-path-02": [
+            true,
+            0.9
+          ],
+          "task-path-03": [
+            true,
+            0.9
+          ],
+          "task-path-04": [
+            true,
+            0.9
+          ],
+          "task-route-01": [
+            true,
+            0.9
+          ],
+          "task-old-01": [
+            true,
+            0.9
+          ]
+        }
+      },
+      "expect": {
+        "outcome": "promote",
+        "codes": []
+      }
+    },
+    {
+      "name": "hold: the parent is not among the references",
+      "candidate": "g3",
+      "references": [
+        "g1"
+      ],
+      "results": {
+        "g1": {
+          "task-open-01": [
+            true,
+            0.9
+          ],
+          "task-open-02": [
+            true,
+            0.9
+          ],
+          "task-open-03": [
+            true,
+            0.9
+          ],
+          "task-open-04": [
+            true,
+            0.9
+          ],
+          "task-path-01": [
+            false,
+            0.2
+          ],
+          "task-path-02": [
+            true,
+            0.9
+          ],
+          "task-path-03": [
+            true,
+            0.9
+          ],
+          "task-path-04": [
+            true,
+            0.9
+          ],
+          "task-route-01": [
+            true,
+            0.9
+          ],
+          "task-old-01": [
+            true,
+            0.9
+          ]
+        },
+        "g3": {
+          "task-open-01": [
+            true,
+            0.9
+          ],
+          "task-open-02": [
+            true,
+            0.9
+          ],
+          "task-open-03": [
+            true,
+            0.9
+          ],
+          "task-open-04": [
+            true,
+            0.9
+          ],
+          "task-path-01": [
+            true,
+            0.9
+          ],
+          "task-path-02": [
+            true,
+            0.9
+          ],
+          "task-path-03": [
+            true,
+            0.9
+          ],
+          "task-path-04": [
+            true,
+            0.9
+          ],
+          "task-route-01": [
+            true,
+            0.9
+          ],
+          "task-old-01": [
+            true,
+            0.9
+          ]
+        }
+      },
+      "expect": {
+        "outcome": "hold",
+        "codes": [
+          "no-parent"
         ]
       }
     }
