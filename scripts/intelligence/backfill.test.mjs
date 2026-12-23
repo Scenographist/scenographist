@@ -18,14 +18,14 @@ test('a checkpoint that does not fit on the disk is an error, and the last good 
   const dir = mkdtempSync(join(tmpdir(), 'backfill-full-'));
   try {
     const code = `process.on('SIGXFSZ', () => {});
-      const { writeCheckpoint, emptyCheckpoint } = await import(${JSON.stringify(new URL('./backfill.mjs', import.meta.url).href)});
+      const { writeCheckpoint, emptyCheckpoint } = await import(process.env.MODULE);
       const c = emptyCheckpoint('a/b');
       const entry = { state: 'collected', tries: 1, artifacts: 1 };
       c.attempts['1/1'] = entry;
-      writeCheckpoint(${JSON.stringify(dir)}, c);
+      writeCheckpoint(process.env.AT, c);
       for (let i = 2; i < 4000; i++) c.attempts[i + '/1'] = entry;
-      try { writeCheckpoint(${JSON.stringify(dir)}, c); console.log('no error'); } catch (e) { console.log(e.code); }`;
-    const r = spawnSync('sh', ['-c', 'ulimit -f 128; exec "$0" --input-type=module -e "$1"', process.execPath, code], { encoding: 'utf8' });
+      try { writeCheckpoint(process.env.AT, c); console.log('no error'); } catch (e) { console.log(e.code); }`;
+    const r = spawnSync('sh', ['-c', 'ulimit -f 128; exec "$NODE" --input-type=module -'], { encoding: 'utf8', input: code, env: { NODE: process.execPath, MODULE: new URL('./backfill.mjs', import.meta.url).href, AT: dir } });
     assert.equal(r.stdout, 'EFBIG\n', r.stderr);
     assert.deepEqual(Object.keys(readCheckpoint(dir, 'a/b').attempts), ['1/1']);
   } finally {
