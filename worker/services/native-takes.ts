@@ -1,4 +1,5 @@
 import { paletteOf, type Scene } from '../../shared/scene';
+import { snapshotCameraLighting } from '../../shared/native/camera-lighting';
 import { NATIVE_COMPOSITION_KEY } from '../../shared/native/composition';
 import { buildFrozenNativeTake, compileFrozenNativeTake, NATIVE_TAKE_CONTRACT, type FrozenNativeManifest } from '../../shared/native/frozen-take';
 import { nativeDigest } from '../../shared/native/recipe';
@@ -54,7 +55,9 @@ export async function sealNativeTake(env: Env, userId: string, takeId: string) {
   if (raw === undefined) throw new ApiError(422, 'This take has no saved native composition');
   let result: Awaited<ReturnType<typeof buildFrozenNativeTake>>;
   try {
-    result = await buildFrozenNativeTake(context.source, raw, paletteOf(context.snapshot)?.materials ?? []);
+    result = await buildFrozenNativeTake(context.source, raw, paletteOf(context.snapshot)?.materials ?? [], {
+      cameraLighting: snapshotCameraLighting(context.snapshot.objects),
+    });
   } catch (error) {
     throw new ApiError(422, error instanceof Error ? error.message : 'Invalid frozen native composition');
   }

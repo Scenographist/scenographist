@@ -1,9 +1,10 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { localD1 } from './admin-fixture';
 
 // #356: the Scrum view's states. Scenographist cannot create a sprint (only
-// GET /api/sprints exists), so sprints are mocked at the network edge.
-// Tasks are real rows in the local Worker's D1. Synthetic data only.
+// GET /api/sprints exists). The lookup-state fixtures mock those reads, and
+// the assignment case seeds a sprint in the disposable local D1.
 test.use({ screenshot: 'off', trace: 'off', viewport: { width: 1440, height: 900 } });
 
 const sprint = (over: Record<string, unknown> = {}) => ({
@@ -105,20 +106,22 @@ test('a failed lookup says so, retries once per activation, and keeps the Kanban
   expect(calls - before).toBe(1);
 });
 
-test('Kanban to Scrum after a move: only this sprint\'s tasks, long name at phone landscape', async ({ page, context }) => {
+test('assigns a real backlog task by keyboard and preserves its project and status after reload', async ({ page, context }) => {
+  test.setTimeout(120_000);
   await fixtureOwner(context, 'tasks-scrum-transition');
   const long = 'Synthetic get-in and focus session for the second-act revolve with extended rigging notes';
-  let inSprint = '';
-  await page.route('**/api/sprints', route => json(route, [sprint({ name: long })]));
-  await page.route('**/api/tasks', async route => {
-    if (route.request().method() !== 'GET') return route.fallback();
-    const response = await route.fetch();
-    const rows = (await response.json()) as Array<Record<string, unknown>>;
-    return json(route, rows.map(t => (t.id === inSprint ? { ...t, sprintId: 'sprint-synthetic-1' } : t)));
-  });
+  const title = 'Synthetic rigging task';
+  const account = await context.request.get('/api/auth/user');
+  expect(account.status()).toBe(200);
+  const { id: ownerId } = await account.json() as { id: string };
+  const sprintId = `scrum-e2e-${crypto.randomUUID()}`;
   await page.goto('/tasks');
-  inSprint = await newTask(page, `Synthetic sprint task ${Date.now()}`);
+  const inSprint = await newTask(page, title);
   const outside = await newTask(page, `Synthetic outside task ${Date.now()}`);
+  const project = await context.request.post('/api/projects', { data: { title: 'Synthetic rigging project', category: 'stage-design', chatType: 'concept' } });
+  expect(project.status()).toBe(201);
+  const { id: projectId } = await project.json() as { id: string };
+  expect((await context.request.patch(`/api/tasks/${inSprint}`, { data: { projectId } })).status()).toBe(200);
   // Keyboard path, which works with or without the #359 menu fix.
   const moved = page.waitForResponse(r => r.request().method() === 'PATCH' && new URL(r.url()).pathname === `/api/tasks/${inSprint}`);
   await page.getByTestId(`button-task-menu-${inSprint}`).focus();
@@ -127,15 +130,32 @@ test('Kanban to Scrum after a move: only this sprint\'s tasks, long name at phon
   await page.keyboard.press('Enter');
   expect((await moved).status()).toBe(200);
 
+  const sql = (value: string) => `'${value.replaceAll("'", "''")}'`;
+  await localD1(`INSERT INTO sprints (id, user_id, name, start_date, end_date, status)
+    VALUES (${[sprintId, ownerId, long, '2026-12-01', '2026-12-31', 'active'].map(sql).join(', ')})`);
+
   await page.setViewportSize({ width: 667, height: 375 });
   await page.reload();
   await scrumTab(page).click();
   await expect(page.getByText(long)).toBeVisible();
+  await expect(page.getByTestId(`card-backlog-task-${inSprint}`)).toBeVisible();
+  const action = page.getByRole('button', { name: `Add to sprint (${title})` });
+  const added = page.waitForResponse(r => r.request().method() === 'PUT' && new URL(r.url()).pathname === `/api/tasks/${inSprint}/active-sprint`);
+  await action.focus();
+  await page.keyboard.press('Enter');
+  expect((await added).status()).toBe(200);
   await expect(page.getByTestId(`card-sprint-task-${inSprint}`)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Sprint Backlog' })).toBeFocused();
   await expect(page.getByTestId(`card-sprint-task-${outside}`)).toHaveCount(0);
   await expect(page.getByTestId(`card-backlog-task-${outside}`)).toBeVisible();
   await expect(page.getByTestId(`card-backlog-task-${inSprint}`)).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(667);
   const name = (await page.getByText(long).boundingBox())!;
   expect(name.x + name.width).toBeLessThanOrEqual(667);
+
+  await page.reload();
+  await scrumTab(page).click();
+  await expect(page.getByTestId(`card-sprint-task-${inSprint}`)).toBeVisible();
+  await expect(page.getByTestId(`card-backlog-task-${outside}`)).toBeVisible();
+  expect(await (await context.request.get(`/api/tasks/${inSprint}`)).json()).toMatchObject({ sprintId, projectId, status: 'done' });
 });

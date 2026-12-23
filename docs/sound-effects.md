@@ -1,5 +1,9 @@
 # Optional ambience and effects (#393)
 
+> **Historical notice (22 December 2026, #440).** "Owned nodes", "owned hardware" and
+> "owned GPU" on this page mean machines that Scenographist operates, including rented
+> ones.
+
 These are the contracts for generating short nonmusical ambience loops and one-shots on owned nodes. **This is off by default, and nothing here generates sound.** The module is the request boundary, the quote and retry rules, and the checks a returned result must pass. All of it is pure TypeScript, tested against local stand-ins.
 
 Manual sound placement (#387) never depends on this module. People can always author cues and supply their own recordings.

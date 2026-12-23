@@ -142,6 +142,18 @@ Endpoints:
 The flat job list (`GET /api/generate/jobs`) now includes `sceneId` and
 `sceneTitle` when jobs carry a scene.
 
+### Late files and Choose (#547)
+
+- If a job is cancelled or fails while its files are being copied, the files
+  are removed. The job's Durable Object lists each file before writing it and
+  retries the removal every minute, up to 240 times. `/status` on that object
+  lists files still owed. Files named by the job's row are never removed.
+- Choose sends the scene revision being compared. If the scene has moved on, or
+  a newer attempt replaced the result, it answers 409 and the scene is
+  unchanged. Choosing a result that is already on the object writes nothing.
+- Rolling back the Worker is safe: stored jobs and scenes keep their format. A
+  removal still owed at that point is not retried by the older Worker.
+
 ### Stopped statuses and Cancel (#159)
 
 Migration `0014_job_cancel_statuses.sql` widens the `generation_jobs.status`

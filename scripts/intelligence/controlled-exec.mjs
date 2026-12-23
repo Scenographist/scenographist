@@ -23,10 +23,11 @@
 // CI24 qualification (SCENO-INT-17, #597) is not implemented here.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { canonical, digest } from './sealed-eval.mjs';
+import { runStrictCommand } from './isolated-command.mjs';
 
 export const SCHEMA = 'sceno.intelligence.controlled-exec/v1';
 export const LIMITS = { file: 1_048_576, path: 512, depth: 32, output: 262_144, patch: 4_194_304, timeoutMs: 600_000, approvalDays: 7, listEntries: 1000 };
@@ -113,10 +114,11 @@ export function runIsolated(argv, { cwd, timeoutMs, network, home, isolation = n
  * A broker for one sandbox root. `handle(request)` returns
  * { allowed: true, result } or { allowed: false, reason }; both are audited.
  */
-export function createBroker({ root, policy, identity, clock = () => new Date().toISOString(), isolation }) {
+export function createBroker({ root, policy, identity, clock = () => new Date().toISOString(), isolation, publicFiles = [], trustedFixtureCommands = false }) {
   const problems = validatePolicy(policy);
   if (problems.length) throw new Error(problems.join('; '));
   if (!ID.test(identity ?? '')) throw new Error('broker identity');
+  root = realpathSync(root);
   const deny = [...ALWAYS_DENY, ...policy.deny];
   const home = mkdtempSync(join(tmpdir(), 'int36-home-'));
   const log = [];
@@ -140,6 +142,10 @@ export function createBroker({ root, policy, identity, clock = () => new Date().
     if (matches(deny, path)) return `${path} is denied by policy`;
     if (mode === 'write' && !matches(policy.write, path)) return `${path} is not writable under this policy`;
     if (symlinkOnPath(path)) return `${path} passes through a symlink`;
+    if (mode === 'write') {
+      const stat = lstatSync(join(root, path), { throwIfNoEntry: false });
+      if (stat && (!stat.isFile() || stat.nlink !== 1)) return 'existing file is outside the writable regular-file policy';
+    }
     return null;
   };
   const tools = {
@@ -148,7 +154,7 @@ export function createBroker({ root, policy, identity, clock = () => new Date().
       if (bad) return { deny: bad };
       const abs = join(root, path);
       const st = lstatSync(abs, { throwIfNoEntry: false });
-      if (!st?.isFile()) return { deny: `${path} is not a regular file` };
+      if (!st?.isFile() || st.nlink !== 1) return { deny: `${path} is not a regular file` };
       if (st.size > LIMITS.file) return { deny: `${path} is larger than ${LIMITS.file} bytes` };
       return { result: readFileSync(abs, 'utf8'), args: { path } };
     },
@@ -172,9 +178,13 @@ export function createBroker({ root, policy, identity, clock = () => new Date().
     run({ command }) {
       const c = policy.commands[command];
       if (!Object.hasOwn(policy.commands, command) || !c) return { deny: `command ${command} is not in the policy` };
-      const r = runIsolated(c.argv, { cwd: root, timeoutMs: c.timeoutMs, network: policy.network, home, isolation });
+      if (!trustedFixtureCommands && (!Array.isArray(publicFiles) || publicFiles.some((path) => check(path, 'read'))))
+        return { deny: 'unsafe public command input' };
+      const r = trustedFixtureCommands
+        ? runIsolated(c.argv, { cwd: root, timeoutMs: c.timeoutMs, network: policy.network, home, isolation })
+        : runStrictCommand(c.argv, { root, files: publicFiles, timeoutMs: c.timeoutMs });
       if (r.refused) return { deny: r.refused };
-      return { result: r, args: { command, exitCode: r.exitCode, timedOut: r.timedOut, network: r.network, outputSha256: sha256(r.stdout + r.stderr) } };
+      return { result: r, args: { command, exitCode: r.exitCode, timedOut: r.timedOut, network: r.network ?? r.isolation.network, outputSha256: sha256(Buffer.concat([Buffer.from(r.stdout), Buffer.from(r.stderr)])) } };
     },
   };
   const SHAPES = { read: ['path'], write: ['path', 'content'], list: ['path'], run: ['command'] };
@@ -210,8 +220,8 @@ export function verifyAudit(log) {
 // ---- Git, without user configuration or hooks --------------------------------
 
 function git(cwd, args, input, home) {
-  const env = { PATH: '/usr/bin:/bin', HOME: home ?? tmpdir(), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0', LANG: 'C' };
-  const r = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'diff.external=', ...args], { cwd, env, input, maxBuffer: LIMITS.patch * 2 });
+  const env = { PATH: '/usr/bin:/bin', HOME: home ?? tmpdir(), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', LANG: 'C' };
+  const r = spawnSync('git', ['-c', 'protocol.allow=never', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'diff.external=', ...args], { cwd, env, input, maxBuffer: LIMITS.patch * 2 });
   return { status: r.status, out: r.stdout ?? Buffer.alloc(0), err: (r.stderr ?? Buffer.alloc(0)).toString('utf8') };
 }
 const gitOk = (cwd, args, input) => {
@@ -222,7 +232,8 @@ const gitOk = (cwd, args, input) => {
 
 /** A temporary worktree pinned to a commit, detached unless a new agent branch is requested. */
 export function worktreeAt(repo, sha, { branch } = {}) {
-  if (!SHA.test(sha ?? '')) throw new Error('start SHA must be a full 40-hex commit');
+  if (!SHA.test(sha ?? '') || gitOk(repo, ['cat-file', '-t', sha]).toString().trim() !== 'commit')
+    throw new Error('start SHA must be a full 40-hex commit');
   if (branch !== undefined && !/^agent\/[a-z0-9/._-]{1,194}$/.test(branch)) throw new Error('invalid agent branch');
   const dir = mkdtempSync(join(tmpdir(), 'int36-wt-'));
   try {
@@ -264,12 +275,13 @@ export function patchFiles(workdir, bytes) {
  * Verify exact patch bytes against a sealed oracle in a fresh worktree at the start SHA.
  * Returns a receipt; outcome is pass, fail, timeout or refused (with the reason).
  */
-export function verifyPatch({ repo, startSha, patch, expectedDigest, producedBy, verifiedBy, oracle, policy, isolation }) {
+export function verifyPatch({ repo, startSha, patch, expectedDigest, producedBy, verifiedBy, oracle, policy, isolation, trustedFixture = false }) {
   const refuse = (reason, extra = {}) => ({
     schema: SCHEMA, kind: 'verification', startSha, patchDigest: HEX64.test(expectedDigest ?? '') ? expectedDigest : null, producedBy, verifiedBy,
     outcome: 'refused', reason, patchFiles: [], resultTree: null, oracleDigest: oracle ? digest(oracle) : null, command: oracle?.command ?? null,
     exitCode: null, network: null, outputSha256: null, ...extra,
   });
+  if (!trustedFixture) return refuse('legacy in-worktree verification is limited to trusted fixtures');
   if (!ID.test(producedBy ?? '') || !ID.test(verifiedBy ?? '')) return refuse('producer and verifier identities are required');
   if (producedBy === verifiedBy) return refuse('the verifier produced this patch; verification must be independent');
   if (!Buffer.isBuffer(patch) || patch.length === 0 || patch.length > LIMITS.patch) return refuse('patch bytes are missing or over the limit');
@@ -312,43 +324,86 @@ export function verifyPatch({ repo, startSha, patch, expectedDigest, producedBy,
   } finally { wt.remove(); }
 }
 
-// ---- Human-approved submission --------------------------------------------------
+// ---- Independent sealed verification -----------------------------------------
 
-/**
- * A submission is ready only for a passing receipt and an unexpired approval
- * by a human who is neither the producer nor the verifier, naming this exact
- * patch digest and receipt digest. Returns the commands for that person to run.
- */
-export function submissionRequest({ receipt, approval, branch, title, now }) {
+/** Patch verification with a separate hash-only oracle and no host fallback. */
+export function verifySealedPatch({ repo, startSha, patch, expectedDigest, producedBy, verifiedBy, oracle, policy, command, publicFiles }) {
+  const schema = 'sceno.intelligence.isolated-verification/v1';
+  const refused = (reason) => ({ schema, outcome: 'refused', reason });
+  if (!ID.test(producedBy ?? '') || !ID.test(verifiedBy ?? '') || producedBy === verifiedBy)
+    return refused('independent producer and verifier are required');
+  if (!Buffer.isBuffer(patch) || !patch.length || patch.length > LIMITS.patch || sha256(patch) !== expectedDigest)
+    return refused('patch bytes do not match the expected digest or size limit');
+  if (!oracle || Object.keys(oracle).length !== 1 || typeof oracle.outputSha256 !== 'string' ||
+    !HEX64.test(oracle.outputSha256) || oracle.outputSha256 === sha256(Buffer.alloc(0)))
+    return refused('private oracle must commit to nonempty correct output');
+  if (validatePolicy(policy).length || !Object.hasOwn(policy.commands, command))
+    return refused('verification policy or command invalid');
+  const deny = [...ALWAYS_DENY, ...policy.deny];
+  if (!Array.isArray(publicFiles) || publicFiles.some((path) => pathProblem(path) || matches(deny, path)))
+    return refused('unsafe public command input');
+  let worktree;
+  try {
+    worktree = worktreeAt(repo, startSha);
+    const listed = patchFiles(worktree.dir, patch);
+    if (listed.error || listed.special || !listed.files.length ||
+      listed.files.some((file) => pathProblem(file) || matches(deny, file) || !matches(policy.write, file)))
+      return refused('patch is outside the permitted edit scope');
+    const visible = new Set(publicFiles);
+    if (listed.files.some((file) => !visible.has(file))) return refused('patch includes an unobserved file');
+    gitOk(worktree.dir, ['apply', '--index', '--whitespace=nowarn', '-'], patch);
+    const actual = gitOk(worktree.dir, ['diff', '--cached', '--name-only', '--no-renames', '-z', '--']).toString('utf8')
+      .split('\0').filter(Boolean).sort();
+    if (canonical(actual) !== canonical(listed.files)) return refused('applied patch paths do not match its inventory');
+    const resultTree = gitOk(worktree.dir, ['write-tree']).toString('utf8').trim();
+    const c = policy.commands[command];
+    const observed = runStrictCommand(c.argv, { root: worktree.dir, files: publicFiles, timeoutMs: c.timeoutMs });
+    if (observed.refused) return refused(observed.refused);
+    const outputSha256 = sha256(observed.stdout);
+    return {
+      schema, outcome: observed.exitCode === 0 && outputSha256 === oracle.outputSha256 ? 'pass' : 'fail',
+      startSha, patchDigest: expectedDigest, resultTree, producedBy, verifiedBy,
+      patchFiles: listed.files, oracleDigest: digest(oracle), policyDigest: digest(policy),
+      outputSha256, projectionDigest: observed.projectionDigest, isolation: observed.isolation,
+    };
+  } catch {
+    return refused('could not verify the pinned patch');
+  } finally {
+    worktree?.remove();
+  }
+}
+
+// ---- Human-approved submission handoff ---------------------------------------
+
+/** Prepare inert owner-review data using independently pinned receipt and approval metadata. */
+export function submissionRequest({ receipt, approval, trusted, branch, title, now }) {
   const problems = [];
-  if (receipt?.kind !== 'verification' || receipt.outcome !== 'pass') problems.push('only a passing verification can be submitted');
+  if (receipt?.schema !== 'sceno.intelligence.isolated-verification/v1' || receipt.outcome !== 'pass' ||
+    receipt.isolation?.filesystem !== 'read-only-projection' || receipt.isolation.network !== 'namespace' ||
+    !SHA.test(receipt.startSha ?? '') || !SHA.test(receipt.resultTree ?? '') || !HEX64.test(receipt.patchDigest ?? '') ||
+    !['oracleDigest', 'policyDigest', 'outputSha256', 'projectionDigest'].every((key) => HEX64.test(receipt[key] ?? '')) ||
+    !ID.test(receipt.producedBy ?? '') || !ID.test(receipt.verifiedBy ?? '') || receipt.producedBy === receipt.verifiedBy)
+    problems.push('passing independent isolated verification is required');
   const a = approval ?? {};
-  const keys = ['schema', 'kind', 'approver', 'role', 'patchDigest', 'receiptDigest', 'approvedAt', 'expiresAt'];
-  if (Object.keys(a).length !== keys.length || !keys.every((k) => k in a) || a.schema !== SCHEMA || a.kind !== 'approval') problems.push('approval: fields are not exactly the approval/v1 fields');
-  if (a.role !== 'human') problems.push('approval must come from a human');
-  if (!ID.test(a.approver ?? '') || a.approver === receipt?.producedBy || a.approver === receipt?.verifiedBy) problems.push('the approver must be a person other than the producer and the verifier');
-  if (a.patchDigest !== receipt?.patchDigest) problems.push('the approval names a different patch');
-  if (receipt && a.receiptDigest !== digest(receipt)) problems.push('the approval names a different verification receipt');
+  const keys = ['schema', 'approver', 'role', 'patchDigest', 'receiptDigest', 'approvedAt', 'expiresAt', 'branch', 'title'];
+  if (Object.keys(a).length !== keys.length || !keys.every((k) => Object.hasOwn(a, k)) ||
+    a.schema !== 'sceno.intelligence.submission-approval/v2') problems.push('closed approval is required');
+  if (a.role !== 'human' || !ID.test(a.approver ?? '') || a.approver === receipt?.producedBy || a.approver === receipt?.verifiedBy)
+    problems.push('an independent human approver is required');
+  if (!trusted || trusted.approver !== a.approver || trusted.approvalDigest !== digest(a) ||
+    !receipt || trusted.receiptDigest !== digest(receipt) || a.receiptDigest !== trusted.receiptDigest)
+    problems.push('separately trusted approval and verification digests are required');
+  if (a.patchDigest !== receipt?.patchDigest || a.branch !== branch || a.title !== title)
+    problems.push('approval does not cover the exact patch, branch and title');
   const at = Date.parse(a.approvedAt), until = Date.parse(a.expiresAt), t = Date.parse(now);
-  if (!(at <= t && t < until)) problems.push('the approval is not valid at this time');
-  if (until - at > LIMITS.approvalDays * 86_400_000) problems.push(`an approval may last at most ${LIMITS.approvalDays} days`);
-  if (!BRANCH.test(branch ?? '')) problems.push('branch must be agent/<name>, never main or an existing human branch');
-  if (typeof title !== 'string' || title.length < 1 || title.length > 120 || /[\n`$]/.test(title)) problems.push('title');
+  if (!(at <= t && t < until && until - at <= LIMITS.approvalDays * 86_400_000)) problems.push('approval is expired or invalid');
+  if (!BRANCH.test(branch ?? '') || typeof title !== 'string' || title.length < 1 || title.length > 120 || /[\x00-\x1f\x7f]/.test(title))
+    problems.push('invalid handoff branch or title');
   if (problems.length) return { ready: false, problems };
-  const patchFile = `${receipt.patchDigest}.patch`;
-  return {
-    ready: true, problems: [],
-    // The person runs these after checking the patch file's digest; nothing here is executed.
-    commands: [
-      `sha256sum ${patchFile}  # must print ${receipt.patchDigest}`,
-      `git worktree add -b ${branch} ../${branch.replace('/', '-')} ${receipt.startSha}`,
-      `git -C ../${branch.replace('/', '-')} apply --index ${patchFile}`,
-      `git -C ../${branch.replace('/', '-')} write-tree  # must print ${receipt.resultTree}`,
-      `git -C ../${branch.replace('/', '-')} commit -m ${JSON.stringify(title)}`,
-      `git -C ../${branch.replace('/', '-')} push -u origin ${branch}`,
-    ],
-    binding: { patchDigest: receipt.patchDigest, receiptDigest: digest(receipt), approver: a.approver, expiresAt: a.expiresAt },
-  };
+  return { ready: true, problems: [], binding: {
+    patchDigest: receipt.patchDigest, receiptDigest: trusted.receiptDigest, approver: a.approver,
+    expiresAt: a.expiresAt, startSha: receipt.startSha, resultTree: receipt.resultTree, branch, title,
+  } };
 }
 
 export { canonical };
