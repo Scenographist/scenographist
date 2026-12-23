@@ -171,11 +171,13 @@ export function inspectIfc(scene: Scene) {
   return { objects, geometries };
 }
 export const IFC_SITE_NOTICE = "IFC includes the explicit projected datum and supported rectangular opening relationships. Other geometry may use proxies. This is coordination evidence and does not certify site survey or regulatory compliance.";
-export function ifcWarnings(scene: Scene, qualifiedOpenings?: ReadonlyMap<string, string>) {
-  const { objects, geometries } = inspectIfc(scene);
+export const IFC_WALL_NOTICE = "IFC writes authored walls as IfcWall, with rectangular openings cut by IfcOpeningElement. Other objects are generic building-element proxies with limited authored parametric geometry. No door or window leaf, material layers, georeferencing, engineering verification or complete BIM classification is supplied.";
+type Inspected = ReturnType<typeof inspectIfc>;
+export function ifcWarnings(scene: Scene, qualifiedOpenings?: ReadonlyMap<string, string>, bodies?: Inspected & { notice: string }) {
+  const { objects, geometries } = bodies ?? inspectIfc(scene);
   const qualified = new Set(qualifiedOpenings ? [...Array.from(qualifiedOpenings.keys()), ...Array.from(qualifiedOpenings.values())] : []);
   return [
-    qualifiedOpenings ? IFC_SITE_NOTICE : IFC_NOTICE,
+    bodies?.notice ?? (qualifiedOpenings ? IFC_SITE_NOTICE : IFC_NOTICE),
     ...(objects.some(
       (o) => Array.from(surfaceMaterial(scene, o)?.name ?? "").length > 255,
     )
@@ -202,8 +204,8 @@ export function ifcWarnings(scene: Scene, qualifiedOpenings?: ReadonlyMap<string
 }
 
 /** File fidelity describes geometry, independently of its generic BIM class. */
-export function ifcFidelity(scene: Scene): "exact" | "visual_only" {
-  return Array.from(inspectIfc(scene).geometries.values()).every(
+export function ifcFidelity(scene: Scene, geometries = inspectIfc(scene).geometries): "exact" | "visual_only" {
+  return Array.from(geometries.values()).every(
     (g) => g.kind !== "proxy",
   )
     ? "exact"

@@ -12,7 +12,8 @@ import { contributorsFor, type ExportContext, type PackKind, type PlannedFile } 
 import { builtInWriters, EXPORT_TARGETS, type ExportTarget } from "./targets";
 import { drawnObjects } from "./geometry";
 import { ifcWarnings } from "./ifc-geometry";
-import { inspectSiteOpenings } from "./ifc-site";
+import { cutsOpenings, ifcBodies, inspectSiteOpenings, type IfcOptions } from "./ifc-site";
+import { ifcNotice } from "./ifc";
 import { mvrWarnings } from "../../../shared/export/mvr";
 import { gamesSettings, verifiedLodKeys } from "../../../shared/lens/games/schema";
 import { packOptions } from "./options";
@@ -100,7 +101,11 @@ export function planPackage(
   }
   if (files.some((f) => f.writer === "stage-mvr")) warnings.push(...mvrWarnings(scene));
   warnings.push(...worldPlacementWarnings(scene, files));
-  if(files.some(f=>f.writer==='ifc'))warnings.push(...ifcWarnings(scene, packOptions(options).ifcSite ? inspectSiteOpenings(scene) : undefined));
+  if(files.some(f=>f.writer==='ifc')){
+    const ifc = extras.ifc as IfcOptions | undefined, site = packOptions(options).ifcSite;
+    warnings.push(...ifcWarnings(scene, site ? inspectSiteOpenings(scene) : undefined,
+      cutsOpenings(ifc?.profile) ? { ...ifcBodies(scene, ifc), notice: ifcNotice(ifc!) } : undefined));
+  }
   if(scene.objects.some(o=>effectiveMaterialKey(scene,o)!==null)) warnings.push(SOURCE_MATERIAL_WARNING);
   const blockout = blockoutWarning(scene,kind);
   if (blockout) warnings.push(blockout);

@@ -11,9 +11,12 @@ import {
   toZUp,
   type Vec3,
 } from "./geometry";
-import { inspectIfc, IfcValidationError, IFC_NOTICE, IFC_SITE_NOTICE } from "./ifc-geometry";
+import { IfcValidationError, IFC_NOTICE, IFC_SITE_NOTICE, IFC_WALL_NOTICE } from "./ifc-geometry";
 import { scheduleRows } from "../../../shared/lens/arch/schedule";
-import { ifcSiteSchema, inspectSiteOpenings, type IfcSite } from "./ifc-site";
+import { cutsOpenings, ifcBodies, ifcSiteSchema, type IfcOptions, type IfcSite } from "./ifc-site";
+
+export const ifcNotice = ({ site, profile }: IfcOptions) =>
+  site ? IFC_SITE_NOTICE : cutsOpenings(profile) ? IFC_WALL_NOTICE : IFC_NOTICE;
 
 const GUID_CHARS =
   "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
@@ -61,14 +64,14 @@ const real = (v: number) => {
 const pt = (v: Vec3) => `(${v.map(real).join(",")})`;
 
 /** Logical CSV records (header is record 1), source IDs and IFC identities. */
-export function writeIfcScheduleMap(scene: Scene) {
+export function writeIfcScheduleMap(scene: Scene, profile?: number) {
   return JSON.stringify(
     {
       schemaVersion: 1,
       sceneId: scene.id,
       revision: scene.revision,
       units: "metres",
-      notice: IFC_NOTICE,
+      notice: ifcNotice({ profile }),
       rows: scheduleRows(drawnObjects(scene)).map((row, index) => ({
         csvRecord: index + 2,
         key: row.key,
@@ -91,14 +94,13 @@ export function writeIfc(
   scene: Scene,
   timestamp = new Date().toISOString(),
   rawSite?: IfcSite,
+  profile?: number,
 ): string {
   if (!Number.isFinite(Date.parse(timestamp)))
     throw new IfcValidationError("IFC timestamp must be valid");
-  const { objects, geometries } = inspectIfc(scene);
   const siteDatum = rawSite === undefined ? null : ifcSiteSchema.parse(rawSite);
-  const openings = siteDatum ? inspectSiteOpenings(scene) : new Map<string, string>();
-  const walls = new Set(openings.values());
-  openings.forEach((wall, child) => { geometries.set(wall, { kind: "box" }); geometries.set(child, { kind: "box" }); });
+  const options = { site: siteDatum ?? undefined, profile };
+  const { objects, geometries, openings, walls } = ifcBodies(scene, options);
   const schedules = new Map(
     scheduleRows(objects).flatMap((row) =>
       row.objectIds.map((id) => [id, row.key] as const),
@@ -277,7 +279,7 @@ export function writeIfc(
         "BimSemantics",
         type === "IFCBUILDINGELEMENTPROXY" ? "generic building-element proxy; no complete BIM classification" : "authored rectangular wall/opening exchange",
       ),
-      textProperty("ExportNotice", geometry.warning ?? (siteDatum ? IFC_SITE_NOTICE : IFC_NOTICE)),
+      textProperty("ExportNotice", geometry.warning ?? ifcNotice(options)),
       ...(o.parentId ? [textProperty("SourceParentId", o.parentId)] : []),
       ...(o.asset ? [textProperty("SourceAsset", o.asset)] : []),
       ...(schedules.has(o.id)

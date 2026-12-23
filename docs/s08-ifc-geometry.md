@@ -14,7 +14,7 @@ Supported authored geometry now includes:
 
 A source GLB or visual-only provenance always produces a labelled bounding-box proxy. Unsupported kinds (including scale figures and massing volumes), malformed/oversized stair definitions and walls with unsupported opening cuts also remain explicit proxies. The source provenance is retained independently from `GeometryRepresentation`. The IFC file’s geometric fidelity is `visual_only` whenever any body is a proxy, even when a source object was authored with `exact` provenance.
 
-All products retain `IfcBuildingElementProxy`: no unsupported wall/slab/stair classification, structural connection, host/void/fill semantics, material grade or complete BIM model is invented. The earlier `ViewDefinition [ReferenceView]` header claim is removed; schema validation does not constitute MVD certification.
+Since 23 December 2026, new exports write authored walls as `IfcWall` with real opening voids ([IFC site exchange](ifc-site-exchange.md)); the rest of this record describes the earlier profile. In that profile all products retain `IfcBuildingElementProxy`: no unsupported wall/slab/stair classification, structural connection, host/void/fill semantics, material grade or complete BIM model is invented. The earlier `ViewDefinition [ReferenceView]` header claim is removed; schema validation does not constitute MVD certification.
 
 ## Coordinates, identity and hierarchy
 
