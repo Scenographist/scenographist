@@ -18,6 +18,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import type { ReactNode } from "react";
 import { inspectorSection, type StudioMode } from "./mode-panels";
 import { dressSettings } from "@shared/dress";
+import { PlanCalibration } from "@/components/experience/plan-calibration";
 export function Inspector({
   scene,
   object,
@@ -79,6 +80,7 @@ export function Inspector({
       <SceneSummary scene={scene}>
         <CadRecipeEditor key={scene.id} sceneId={scene.id} revision={scene.revision}
           disabled={disabled || blockoutSettings(scene).structureLocked} onSelect={onSelect} />
+        <PlanCalibration scene={scene} onEdit={onEdit} disabled={disabled} />
       </SceneSummary>
     );
   if (object.kind === "part")

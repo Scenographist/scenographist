@@ -1,3 +1,4 @@
+import { hasNativeGeometry } from "@/components/studio/native-starters";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useAuth } from "@/hooks/use-auth";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -740,7 +741,7 @@ export default function Studio() {
           explode={explode}
           onDoubleSelect={setIsolated}
         />
-        {scene.objects.length === 0 && mode !== "Blockout" && (
+        {scene.objects.length === 0 && !hasNativeGeometry(scene) && mode !== "Blockout" && (
           <p className="absolute top-5 left-5 right-5 p-3 bg-background/90 text-xs pointer-events-none">
             Empty scene · switch to Blockout (1) to draw primitives, or use + New
             scene to break down a brief.
