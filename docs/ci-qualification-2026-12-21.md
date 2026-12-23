@@ -19,6 +19,24 @@ To activate the rule after the full and prose trials, the repository owner can u
 
 Keep Draw input, Experience Studio and Review walkthrough advisory. GitHub can leave a path-filtered required workflow pending. Keep merge queue disabled until every required workflow handles `merge_group`. For rollback, disable the new ruleset and confirm the active rule list again. CODEX-11 used only read-only settings calls. This ruleset has not been activated or exercised against an actual merge. [Required-check troubleshooting](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
 
+**Owner check on 2026-12-22.** In the signed-in settings pages, the owner's browser session found no rulesets and no classic branch protection. The check selector offered all three exact names with GitHub Actions as the source. A ruleset named `main-required-checks` was filled in but **not created**. It has these settings:
+
+- Active, with an empty bypass list, on the default branch;
+- a pull request required, with 0 approvals;
+- the three checks above, with "up to date" off;
+- force pushes blocked and deletions restricted;
+- no merge queue and no path-filtered checks.
+
+**Superseded the same day.** The GitHub API shows an active repository ruleset, `Protect main` (ID 30242559), created at 2026-12-22T17:45:15Z. Read at 21:02 UTC, its rules for `main` are:
+
+- the three checks above required, each from GitHub Actions (app 15368);
+- a pull request required, with 0 approvals;
+- force pushes blocked, deletions restricted and an empty bypass list;
+- "up to date" **on**, where the prepared settings had it off. After each merge, every other open pull request must take in `main` and pass the checks again;
+- `require_extra_approval_for_unattributed_changes` on, which was not in the prepared settings. Its effect on merges here has not been tested.
+
+The live protected-merge exercise is still open: a failing check, an interrupted check and a documentation-only pull request have not been tried against this ruleset.
+
 ## Specialist contribution · #465
 
 For each lane, take its newest 25 terminal `pull_request` attempts available at 01:19 UTC. Pair to terminal primary CI by head repository, branch, SHA and nearest dispatch within five minutes. Use the earliest failed step's completion time for a failed attempt. Compare specialist browser failures with the full browser execution step when both exist. Retain cancellations in the population and exclude post-cancellation diagnostics from failure lead time. Checkout durations include only completed successful checkout steps. P95 uses nearest rank.

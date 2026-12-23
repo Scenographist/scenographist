@@ -152,6 +152,27 @@ tasks.patch("/api/tasks/:id", async (c) => {
   return c.json(toTask(row));
 });
 
+// The Scrum backlog adds an unassigned task to the owner's active sprint.
+// Keep the checks in the write so a stale board cannot replace an assignment.
+tasks.put("/api/tasks/:id/active-sprint", async (c) => {
+  const userId = c.get("userId");
+  const id = c.req.param("id");
+  const { sprintId } = await parseBody(await c.req.json().catch(() => null),
+    z.object({ sprintId: z.string().min(1).max(100) }).strict());
+  const row = await c.env.DB.prepare(`
+    UPDATE tasks SET updated_at = CASE WHEN sprint_id IS NULL THEN ? ELSE updated_at END, sprint_id = ?
+    WHERE id = ? AND user_id = ? AND (sprint_id IS NULL OR sprint_id = ?)
+      AND EXISTS (SELECT 1 FROM sprints WHERE id = ? AND user_id = ? AND status = 'active')
+    RETURNING *
+  `).bind(now(), sprintId, id, userId, sprintId, sprintId, userId).first<TaskRow>();
+  if (row) return c.json(toTask(row));
+
+  const task = await c.env.DB.prepare("SELECT id FROM tasks WHERE id = ? AND user_id = ?")
+    .bind(id, userId).first();
+  if (!task) throw notFound("Task not found");
+  throw new ApiError(409, "The sprint is unavailable or this task is already assigned to another sprint.");
+});
+
 tasks.delete("/api/tasks/:id", async (c) => {
   const result = await c.env.DB.prepare("DELETE FROM tasks WHERE id = ? AND user_id = ?")
     .bind(c.req.param("id"), c.get("userId"))

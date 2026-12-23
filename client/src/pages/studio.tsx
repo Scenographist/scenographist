@@ -48,6 +48,7 @@ import {
 } from "@/components/ui/sheet";
 import { useShortcut } from "@/lib/shortcuts";
 import { blockoutSettings, type Scene, type SceneOp } from "@shared/scene";
+import { CAD_KIND } from "@shared/native-cad/saved";
 import { BlockoutWorkspace } from "@/components/studio/blockout";
 import { experienceOf } from "@shared/lens/experience/saved";
 import { usePlanFirstDock } from "@/components/experience/plan-first-dock";
@@ -62,9 +63,12 @@ import {
   useSceneJobs,
 } from "@/components/studio/dress";
 import { apiRequest } from "@/lib/queryClient";
+import { serverReason } from "@/lib/request-reason";
 import {
   DressEmptyNote,
+  EditConflictBanner,
   RefusedEditBanner,
+  sceneGone,
   SceneLoadFailed,
 } from "@/components/studio/studio-states";
 import { rejectedPrimitive } from "@/components/studio/blockout";
@@ -537,11 +541,12 @@ export default function Studio() {
         Loading scene…
       </div>
     );
-  if (query.error || !scene)
+  if (!scene || sceneGone(query.error))
     return (
       <SceneLoadFailed
         error={query.error}
         retrying={query.isFetching}
+        unsaved={!!query.unsaved}
         onRetry={() => void query.refetch()}
         onNewScene={() => openNewScene({ projectId })}
       />
@@ -691,6 +696,8 @@ export default function Studio() {
           onSelect={choose}
           onEdit={edit}
           disabled={query.pending}
+          unsaved={!!query.unsaved}
+          unsavedReason={query.unsavedReason}
           assetUrl={resolveAsset}
           onDress={() => changeMode("Dress")}
           estimate={<DressEstimateLine scene={scene} />}
@@ -858,12 +865,12 @@ export default function Studio() {
           </Button>
         ))}
         <SceneHistoryControls history={query} />
-        {id && query.connection !== "live" && (
+        {id && (query.unsaved || query.connection !== "live") && (
           <span role="status" className="ml-auto text-xs text-muted-foreground">
-            {query.connection === "connecting" ? "Connecting…" : "Reconnecting · checking for saved changes…"}
+            {query.unsaved ? "Not saved yet" : query.connection === "connecting" ? "Connecting…" : "Reconnecting · checking for saved changes…"}
           </span>
         )}
-        {query.pending && (
+        {query.pending && !query.unsaved && (
           <span role="status" className="ml-auto text-xs">
             Saving…
           </span>
@@ -907,22 +914,27 @@ export default function Studio() {
                   onOpenMaterials={openMaterials}
                   onDressMode={toDressMode}
                 />
-              ) : mobilePanel === "Inspector" ? (
-                <Inspector
-                  scene={scene}
-                  generate={generate}
-                  object={selectedObject}
-                  selection={selection}
-                  mode={mode}
-                  onSelect={setSelected}
-                  onIsolate={canIsolate ? setIsolated : undefined}
-                  onEdit={(ops) => void query.edit(ops)}
-                  disabled={query.pending}
-                />
-              ) : (
+              ) : mobilePanel === "Viewport" ? (
                 <div className="flex flex-col h-full overflow-y-auto" role="region" aria-label="Viewport and mode controls" tabIndex={0}>
                   {centre}
                   {panelArea}
+                </div>
+              ) : null}
+              {/* A selected CAD part keeps its comparison while the phone shows the viewport. */}
+              {(mobilePanel === "Inspector" || selectedObject?.kind === CAD_KIND) && (
+                <div className="h-full" hidden={mobilePanel !== "Inspector"}>
+                  <Inspector
+                    active={mobilePanel === "Inspector"}
+                    scene={scene}
+                    generate={generate}
+                    object={selectedObject}
+                    selection={selection}
+                    mode={mode}
+                    onSelect={setSelected}
+                    onIsolate={canIsolate ? setIsolated : undefined}
+                    onEdit={(ops) => void query.edit(ops)}
+                    disabled={query.pending}
+                  />
                 </div>
               )}
             </div>
@@ -998,7 +1010,7 @@ export default function Studio() {
           </Button>
         </div>
         {dockOpen && (
-          <div ref={dockContents} role="region" aria-label={`${dock} dock contents`} tabIndex={0} className="max-h-44 overflow-auto border-t focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+          <div ref={dockContents} role="region" aria-label={`${dock} dock contents`} tabIndex={0} className={`${dock === "Rehearsal" ? "max-h-[min(55dvh,36rem)]" : "max-h-44"} overflow-auto border-t focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring`}>
             {dock === "Console" ? (
               <StudioConsole rows={consoleRows} />
             ) : dock === "Viewpoints" ? (
@@ -1019,7 +1031,7 @@ export default function Studio() {
               <RehearsalDock scene={scene} />
             ) : dock === "Outputs" ? (
               jobs.error ? (
-                <p role="alert">{jobs.error.message}</p>
+                <p role="alert">{serverReason(jobs.error.message)}</p>
               ) : (
                 <StudioOutputs rows={jobs.data ?? []} />
               )
@@ -1032,6 +1044,8 @@ export default function Studio() {
         )}
       </div>
       </>}</>}
+      <EditConflictBanner scene={scene} conflict={query.conflict} busy={query.pending || !!query.unsaved}
+        onSave={() => void query.resolveConflict()} onKeep={query.dismissConflict} />
       <PendingWalk sceneId={scene.id} requested={walkRequested} onDone={walkDone} />
       <TakesPanel
         scene={scene}

@@ -132,6 +132,10 @@
     {
       "name": "0032_fleet_fixture_leases.sql",
       "sha256": "ad9ec66260ffad2b553951ea89ff31d622bdbc8706ce900ae7d1fae0ade627e1"
+    },
+    {
+      "name": "0034_generation_cancellation_evidence.sql",
+      "sha256": "5a3e4079b75c19514c151ea34599962c72d3428ec867c9474aebb7825b8750d6"
     }
   ],
   "durableObjects": [

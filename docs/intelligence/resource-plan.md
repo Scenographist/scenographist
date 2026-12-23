@@ -23,12 +23,13 @@ database, bucket, queue, binding, secret or id with it. All names start with
 | Plan id | Kind | Name | Binding | Authority resource | Issue |
 |---|---|---|---|---|---|
 | `worker` | Worker | `sceno-intel-ingest` | – | `ingestion-endpoint` | #599 |
+| `worker-dlq-metrics` | Worker, no public URL | `sceno-intel-dlq-metrics` | `INTEL_DLQ_METRICS` (service binding of `worker`) | `dlq` | #601 |
 | `d1-metadata` | D1 | `sceno-intel-metadata` | `INTEL_DB` (read-write) | `metadata-store` | #600 |
 | `d1-keys` | D1 | `sceno-intel-keys` | `INTEL_KEYS` (read-only, SELECT only) | `public-key-registry` | #599 |
 | `r2-objects` | R2, private | `sceno-intel-objects` | `INTEL_OBJECTS` | `object-store` | #602 |
 | `r2-quarantine` | R2, private | `sceno-intel-quarantine` | `INTEL_QUARANTINE` | `quarantine` | #599 |
 | `queue-processing` | Queue | `sceno-intel-processing` | `INTEL_QUEUE` | `queue` | #601 |
-| `dlq-processing` | Dead-letter queue | `sceno-intel-processing-dlq` | `INTEL_DLQ_METRICS` (metrics only) | `dlq` | #601 |
+| `dlq-processing` | Dead-letter queue | `sceno-intel-processing-dlq` | `INTEL_DLQ` (only in `worker-dlq-metrics`, metrics only) | `dlq` | #601 |
 | `owner-alert` | Email send binding | – | `INTEL_OWNER_ALERT` | – | #601 |
 | `access` | Access application | `sceno-intel-access` | – | – | #599 |
 
@@ -36,12 +37,12 @@ The public key registry is the only table of `sceno-intel-keys`
 (`ingestion_public_keys`, authority resource `public-key-registry`).
 
 **Account.** Unknown. Which Cloudflare account holds the stack is an owner
-decision. A separate account from production is preferred. The plan holds the
-placeholder `REPLACE_WITH_INTELLIGENCE_ACCOUNT_ID`.
+decision. A separate account from production is preferred; none existed on
+2026-12-22. The plan holds the placeholder `REPLACE_WITH_INTELLIGENCE_ACCOUNT_ID`.
 
 **Worker.** No `workers.dev` URL, no preview URLs, no routes. Its only way in is
 the Access application. Its entry file `intelligence-worker/src/index.ts` is
-proposed by #599 and does not exist yet.
+from #599. It is tested locally and never deployed from the repository.
 
 **Queue.** At most 3 retries (the checker allows at most 10), batches of 10, 5
 second batch timeout. Failed messages go to `sceno-intel-processing-dlq`.
@@ -56,15 +57,19 @@ older than the queue's retention is deleted, so:
   plan; the Free plan keeps queue messages 24 hours. The owner confirms the
   plan before approving `provision-queues`. See
   [Queues limits](https://developers.cloudflare.com/queues/platform/limits/).
-- **Metrics binding `INTEL_DLQ_METRICS`.** A producer binding on the
-  dead-letter queue used only for `metrics()`, which gives `backlogCount`,
-  `backlogBytes` and `oldestMessageTimestamp`
+- **Metrics-only Worker** (`metricsWorker`, owner decision of 2026-12-22).
+  Every queue binding can send, and there is no metrics-only one
   ([Queues JavaScript APIs](https://developers.cloudflare.com/queues/configuration/javascript-apis/)).
-  Code never calls `send` or `sendBatch` on it; messages reach the
-  dead-letter queue only through the processing consumer's
-  `dead_letter_queue`. #601 enforces this with a static test that fails if
-  any source file calls `send` or `sendBatch` on `INTEL_DLQ_METRICS`. No API
-  token, no new secret and no new egress are needed.
+  So a second Worker, `sceno-intel-dlq-metrics`, alone holds the producer
+  binding `INTEL_DLQ`, and answers one RPC method, `metrics()`:
+  `backlogCount`, `backlogBytes` and `oldestMessageTimestamp`. The ingestion
+  Worker reaches it through the service binding `INTEL_DLQ_METRICS` and holds
+  nothing that can send to the dead-letter queue. The checker refuses a
+  producer there (`dlq-metrics-binding-invalid`). Messages reach that queue
+  only through the processing consumer's `dead_letter_queue`. It has no
+  route, public URL, cron, secret or API token, and it is deployed before the
+  ingestion Worker, whose service binding names it. See
+  [queue-dlq.md](queue-dlq.md).
 - **Daily status.** Its own daily cron (`17 3 * * *`) writes the depth, bytes and
   oldest message's age, with the time it recorded them, to the `dlq_status`
   row in `sceno-intel-metadata`, which the owner reads. Messages older than
@@ -188,21 +193,26 @@ only declares them.
 
 ## Cost review
 
-**Nothing is priced.** The repository records no price for Workers requests,
-D1, R2, Queues, Cron Triggers or Access. `docs/pricing-catalog.md` covers
-Workers AI models only, which this stack does not use. So every budget line is
-`unknown`, with the reason. No price was invented.
+**Prices are recorded, but no line is estimated.** The owner read the provider's
+pages on 2026-12-22:
+[prices/cloudflare-2026-12-22.md](prices/cloudflare-2026-12-22.md). At the
+assumed volumes the baseline is about 5.03 USD a month before tax, on an
+otherwise unused Workers Paid account, with several costs not counted. Every
+budget line stays `unknown` because the account is not chosen and the ceiling
+is 0: an estimate above 0 would exceed it. The amounts go in with the owner's
+`set-budget` approval.
 
 | Resource | Status | Assumed volume (an assumption, not a measurement) |
 |---|---|---|
 | `worker` | unknown | 2,000 requests a day |
+| `worker-dlq-metrics` | unknown | 1 call a day, over the service binding |
 | `d1-metadata` | unknown | 1 GB stored; 50,000 rows written a day |
 | `d1-keys` | unknown | about 10 key rows, read at most once a minute per isolate |
 | `r2-objects` | unknown | 10 GB stored |
 | `r2-quarantine` | unknown | 2 GB stored |
 | `queue-processing` | unknown | 5,000 messages a day |
 | `dlq-processing` | unknown | 10 messages a day |
-| `owner-alert` | unknown | at most 2 messages a day (documented as free to a verified address; no price record committed) |
+| `owner-alert` | unknown | at most 2 messages a day (free to a verified address) |
 | `access` | unknown | the owner and two service tokens |
 
 **Ceiling.** 0 USD a month, status `placeholder`. No spending is approved. The
@@ -215,7 +225,7 @@ owner's record (`owner-value-without-approval`).
 ceiling. Today the sum is 0 and the ceiling is 0. Every `unknown` line must be
 listed in `budget.unknownResources`. An `estimate` must cite a committed price
 record under `docs/intelligence/prices/`; otherwise `estimate-basis-missing`.
-No such record exists today, so no estimate can be accepted. Any other file,
+Any other file,
 including the synthetic test prices in `scripts/intelligence/fixtures/int-18/`,
 is refused. Only the tests point the checker at the fixture directory.
 
@@ -335,7 +345,7 @@ added to the list, with a test, before the check passes again.
 | `key-registry-writable-binding` | The registry's database is bound other than read-only, its read-only binding names no SELECT-only enforcement and testing issue, it also holds another authority resource, another plan database shares its name or id, a read-write binding declares a read-only enforcement, or a database maps to `public-key-registry` without being the registry's. |
 | `key-registry-cache-unbounded` | `maxCacheSeconds` is not a whole number from 1 to 60 (and to the matrix's `maxRegistryCacheSeconds`). |
 | `dlq-retention-invalid` | A dead-letter queue's `messageRetentionDays` is not a whole number from 1 to 14. |
-| `dlq-metrics-binding-invalid` | A dead-letter queue has no metrics binding, the binding is not `metrics-only` with `send` and `sendBatch` forbidden, it reuses a queue's producer binding, or the dead-letter queue is also declared as a queue a writer sends to. |
+| `dlq-metrics-binding-invalid` | A dead-letter queue has no metrics binding, the binding is a producer instead of a service binding to the plan's `metricsWorker`, it is not `metrics-only` with `send` and `sendBatch` forbidden, it reuses a queue's producer binding, or the dead-letter queue is also declared as a queue a writer sends to. |
 | `dlq-unmonitored` | No daily status: `monitoring` is missing; its cron is not in the plan or is not daily (read conservatively: a fixed minute and hour, then `* * *`); its D1 database is not in the plan; it does not record the depth, the oldest message's age and `recorded-at`; `expiryWarningDays` is below 1, or the warning plus the 1-day cron interval is not below the retention; or it does not alert the owner alert. |
 | `owner-alert-invalid` | No owner alert; `addressVariables` is not exactly `INTEL_ALERT_FROM` and `INTEL_ALERT_TO`; it may send to other recipients or carry payloads; it is not used for the dead-letter warning and the kill switch; or the dead-letter warning may be sent more than once a day. In the example file: a `[[send_email]]` entry without `destination_address`, or with `allowed_destination_addresses` or `allowed_sender_addresses`. |
 | `secret-value-present` | A field or string looks like a secret value. |
@@ -364,13 +374,18 @@ deploy:
 
 - `account_id`, both `database_id` values and the owner alert's
   `destination_address` are placeholders;
-- `main` names a file that does not exist yet;
+- nothing in the repository builds or deploys the Worker that `main` names;
 - no `workers.dev`, no preview URLs, no routes, no environment tables.
 
-It also declares the dead-letter metrics binding (`[[queues.producers]]`
-`INTEL_DLQ_METRICS` on `sceno-intel-processing-dlq`) and the owner alert
+It also declares the dead-letter metrics binding (`[[services]]`
+`INTEL_DLQ_METRICS` on `sceno-intel-dlq-metrics`) and the owner alert
 (`[[send_email]]` `INTEL_OWNER_ALERT`). The 14-day dead-letter retention has
 no Wrangler key; it is a provisioning setting, recorded in the plan only.
+
+`deployment/intelligence/wrangler.intelligence-dlq-metrics.example.toml` is the
+metrics Worker's own file: its top level and one `[[queues.producers]]` entry.
+It is checked the same way, at its own fixed path (`METRICS_EXAMPLE_PATH`), and
+what follows holds for both files.
 
 Wrangler finds only `wrangler.toml`, `wrangler.json` or `wrangler.jsonc` by
 default. The checker's config search does find this file by its name and
@@ -379,6 +394,13 @@ this file; a test checks that. The deployment tests in `scripts/deployment/`
 read the root `wrangler.toml` only and do not enumerate other Wrangler files.
 `deployment/` already holds committed examples (`intent.example.json`); local
 intents and secrets files there are ignored by Git.
+
+The checker compares the plan with the example file. A separate test,
+`scripts/intelligence/resource-plan-worker.test.mjs`, compares both with the
+Worker's source: the entry file and migrations directory exist, the `Env`
+interface declares exactly the plan's bindings and address variables, and the
+crons the code handles are exactly the plan's. It reads the source as text and
+runs none of it. A binding or cron added on one side only fails the test.
 
 ## Failure handling
 
@@ -401,8 +423,9 @@ intents and secrets files there are ignored by Git.
 
 ## Limitations
 
-- Prices, the account, the hostname, plans, quotas and billing settings are
-  unknown. They are not in the repository and were not looked up.
+- The account, the hostname, and the chosen account's plan, quotas and billing
+  settings are unknown. Prices are a dated reading by the owner that the
+  checker does not verify.
 - The checker compares names and ids found in the repository. It cannot see
   resources that exist in an account but are not declared here.
 - Value detection is a heuristic. It finds long key-like strings in secret
@@ -419,7 +442,7 @@ intents and secrets files there are ignored by Git.
   writes one row and sends one alert, nothing else) is for #601 to implement
   and test. The row carries the time it was recorded, so a stale row (the
   check failing) is visible.
-- The metrics-only use of `INTEL_DLQ_METRICS`, the 60-second registry cache,
+- The metrics Worker's isolation, the 60-second registry cache,
   the switch read order and the alert content are declared here; #599 and
   #601 implement and test them.
 - Cron bounds allow at most one run an hour per trigger and at most 4 triggers.

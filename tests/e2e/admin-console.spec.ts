@@ -151,7 +151,7 @@ test("Fleet separates unavailable and observed fixture data and stays keyboard a
   await expect(page.getByRole("table", { name: "Fleet nodes" })).toBeVisible();
   await expect(page.getByText("draining", { exact: true })).toBeVisible();
   await expect(page.getByText("Dispatch paused", { exact: false })).toBeVisible();
-  await expect(page.getByText("16 GiB", { exact: true })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Fleet nodes" }).getByText("16 GiB", { exact: true })).toBeVisible();
   await expect(page.getByText("Not reported", { exact: true })).toHaveCount(2);
   const before = calls;
   await page.getByRole("button", { name: "Refresh fleet" }).press("Enter");
