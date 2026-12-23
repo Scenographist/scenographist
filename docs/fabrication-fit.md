@@ -17,3 +17,15 @@ With the optional rig fixture supplied, the same receiver also verified the nest
 A separate local read with cadquery-ocp 7.9.3.1.1 through STEPCAF/XDE matched independently calculated volume, total surface area and centroids. The reader refused the deliberate wrong-unit, swapped-parent-axis, flattened-hierarchy and recipe-digest controls. It also read the supplemental notched panel and oblique cylinder. The test-only CAD reader ran through `python scripts/native-cad/verify-assembly.py <rig-out> --self-test --report <receipt>`. [OCP fixture receipt](native-cad/fabrication-ocp-rig-readback.json)
 
 A separate read opened the actual ZIP downloaded in the Studio frozen-take browser test. Pass the downloaded ZIP as the third positional argument after the plate and rig directories. FreeCAD opened both analytic occurrences at 196,858.407346 mm³ each, found their 20 mm cylinders and preserved their 300 mm spacing. The receipt stores the archive, STEP and snapshot digests, synthetic scene revision 3 and source feature IDs.
+
+## Fit check in Studio
+
+Select a saved CAD part in Advanced Studio and open **Fit check** in the Inspector (#571). The part's size comes from its CAD recipe. The operator enters the sheet, and optionally tolerances, joint, turning space, tool access and density. The panel calls the endpoint above, so the rules are the same.
+
+- The result names the first conflict in working order: sheet, joint, route in, fastener. Every other conflict stays listed.
+- Each group is labelled Measured, Assumed or Missing. Anything assumed or missing reads **Verify on site**. **Fits on paper** needs every group measured.
+- A half-filled group is an error, so it cannot drop out of the check unnoticed.
+- A recipe that makes several pieces is refused, because their shared box is not one part.
+- **Print checklist** prints expected sizes with blank columns for a second operator. It states that the physical result is pending.
+
+Nothing is written to the scene. Entries are kept in the browser tab only and are lost when it closes. The joint, route and tool are described in words; only the sheet is drawn. No physical part has been measured with this checklist.
