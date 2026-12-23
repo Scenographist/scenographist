@@ -18,16 +18,17 @@ export function useIsMobile(breakpoint = MOBILE_BREAKPOINT) {
   return !!isMobile
 }
 
-/** A window too short for stacked toolbars, such as a phone held sideways. */
-export function useIsShort(height = 500) {
-  const [short, setShort] = React.useState(() => window.innerHeight < height)
+/** True while the window is under `px` in that direction. */
+export function useWindowUnder(side: "width" | "height", px: number) {
+  const read = () => (side === "width" ? window.innerWidth : window.innerHeight) < px
+  const [under, setUnder] = React.useState(read)
 
   React.useEffect(() => {
-    const onChange = () => setShort(window.innerHeight < height)
+    const onChange = () => setUnder(read())
     onChange()
     window.addEventListener("resize", onChange)
     return () => window.removeEventListener("resize", onChange)
-  }, [height])
+  }, [side, px])
 
-  return short
+  return under
 }

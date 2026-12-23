@@ -27,7 +27,7 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
 import { Button } from "@/components/ui/button";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { useWindowUnder } from "@/hooks/use-mobile";
 import { Switch } from "@/components/ui/switch";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatArea, formatLength } from "@/lib/units";
@@ -137,6 +137,8 @@ export function BlockoutWorkspace({
   onNewScene,
   goTo,
   onCamera,
+  view: sharedView,
+  onView,
 }: {
   scene: Scene;
   selected: string[];
@@ -160,12 +162,16 @@ export function BlockoutWorkspace({
    * between Guided and Advanced (#5). */
   goTo?: CameraPose & { key: string };
   onCamera?: (pose: CameraPose) => void;
+  /** The one view shown where there is no room for both (#156). */
+  view?: "plan" | "perspective";
+  onView?: (view: "plan" | "perspective") => void;
 }) {
   const [drawKind, setDrawKind] = useState<BlockoutKind | null>(null);
   const panelId = useId();
   // #156: below this width two canvases are slivers, so one shows at a time.
-  const single = useIsMobile(1200);
-  const [view, setView] = useState<"plan" | "perspective">("plan");
+  const single = useWindowUnder("width", 1200);
+  const ownView = useState<"plan" | "perspective">("plan");
+  const view = sharedView ?? ownView[0], setView = onView ?? ownView[1];
   // A canvas that comes back opens at the camera it was left at, unless a
   // viewpoint was chosen meanwhile.
   const left = useRef<{ pose: CameraPose; at?: string }>();
@@ -208,11 +214,13 @@ export function BlockoutWorkspace({
     route.beats = [...(route.beats ?? []).filter(existing => existing.stopId !== beat.stopId), beat];
     await experience.save(next);
   };
+  const viewNow = useRef(view);
+  viewNow.current = view;
   useEffect(() => {
     if (!single) return;
     return registerShortcut({ id: "blockout-view", label: "Blockout: switch Plan / 3D", key: "shift+x",
-      run: () => { cancelPlanning.current(); setDrawKind(null); setView((v) => (v === "plan" ? "perspective" : "plan")); } });
-  }, [single]);
+      run: () => { cancelPlanning.current(); setDrawKind(null); setView(viewNow.current === "plan" ? "perspective" : "plan"); } });
+  }, [single, setView]);
   useEffect(() => { if (drawKind) setView("plan"); }, [drawKind]); // drawing happens in the plan
   useEffect(() => { if (drawKind && objectToolsDetails.current) objectToolsDetails.current.open = true; }, [drawKind, !!plan]);
   const cancelPlanning=useRef(experience.cancelDrawing);cancelPlanning.current=experience.cancelDrawing;

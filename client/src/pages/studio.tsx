@@ -1,5 +1,5 @@
 import { hasNativeGeometry } from "@/components/studio/native-starters";
-import { useIsMobile, useIsShort } from "@/hooks/use-mobile";
+import { useIsMobile, useWindowUnder } from "@/hooks/use-mobile";
 import { useAuth } from "@/hooks/use-auth";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useRoute, useSearch } from "wouter";
@@ -97,7 +97,7 @@ export default function Studio() {
     client = useQueryClient();
   const mobile = useIsMobile(1024),
     // #156: a phone on its side has no height for stacked toolbars.
-    short = useIsShort() && mobile,
+    short = useWindowUnder("height", 500) && mobile,
     [mobilePanel, setMobilePanel] = useState("Viewport");
   const [selected, setSelected] = useState<string[]>([]),
     [mode, setMode] = useState<StudioMode>("Blockout"),
@@ -126,6 +126,8 @@ export default function Studio() {
   useEffect(()=>{ if(requestedWorkspace) setWorkspace(requestedWorkspace); },[requestedWorkspace, id]);
   const guided=workspace==='guided';
   const [guidedView,setGuidedView]=useState<GuidedView>("perspective");
+  // Kept here so a trip through Field mode returns to the same Blockout view.
+  const [blockoutView,setBlockoutView]=useState<GuidedView>("plan");
   const guidedButton=useRef<HTMLButtonElement>(null);
   const modeRef=useRef(mode);
   modeRef.current=mode;
@@ -737,6 +739,8 @@ export default function Studio() {
           onNewScene={() => openNewScene({ projectId: scene.projectId })}
           goTo={goTo}
           onCamera={(p) => (pose.current = p)}
+          view={blockoutView}
+          onView={setBlockoutView}
         />
         </div>
       ) : (
