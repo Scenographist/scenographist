@@ -46,6 +46,6 @@ On the second baseline: #150 and the #372 draft (Dec 12) withdraw hosted inferen
 **Open:**
 
 - No corpus beyond the three seeds.
-- No recorded Workers AI baseline (#400 and #412).
+- No second baseline. The Workers AI one is withdrawn, and its replacement is decision D6 in #439.
 - No training run, no reviewers.
-- G2 (#379) and T1 (#397) are not merged.
+- Not connected to the intent-scoring benchmark in `docs/intent-scoring.md`, which came later and has its own candidate format.
