@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { queryClient } from "@/lib/queryClient";
 import { markCheckoutPending, rememberPlanIntent, stripeRedirect } from "@/lib/plan-checkout";
@@ -248,4 +248,39 @@ it("Settings says payment is unavailable and does not post a checkout when billi
   expect((screen.getByTestId("text-plan-price-studio")).textContent).toContain("Price unavailable");
   expect(posts).toEqual([]);
   expect(go).not.toHaveBeenCalled();
+});
+
+it("Settings withdraws earlier prices when a refresh fails, then recovers on retry", async () => {
+  window.history.replaceState(null, "", "/settings");
+  serve(user("concept"));
+  render(<App />);
+  const studio = () => screen.getByTestId("button-plan-studio") as HTMLButtonElement;
+  await waitFor(() => expect(studio().disabled).toBe(false));
+  billingOff = true;
+  await act(async () => void (await queryClient.refetchQueries({ queryKey: ["/api/stripe/products"] })));
+  await waitFor(() => expect(studio().disabled).toBe(true));
+  expect(screen.getByTestId("text-plan-price-studio").textContent).toBe("Price unavailable");
+  expect(screen.getByTestId("text-plan-price-concept").textContent).toBe("Free");
+  billingOff = false;
+  fireEvent.click(screen.getByTestId("button-retry-prices"));
+  await waitFor(() => expect(studio().disabled).toBe(false));
+  expect(posts).toEqual([]);
+});
+
+it.each([
+  ["reads the prices again when they are older than five minutes", 5 * 60 * 1000 + 1, false],
+  ["uses prices loaded a moment ago", 1000, true],
+])("a plan picked before sign-in %s", async (_name, age, opens) => {
+  rememberPlanIntent("studio");
+  window.history.replaceState(null, "", "/dashboard");
+  serve(user("concept"));
+  // Loaded earlier in this tab; billing has since been switched off.
+  queryClient.setQueryData(["/api/stripe/products"], products, { updatedAt: Date.now() - age });
+  billingOff = true;
+  render(<App />);
+  if (opens) await waitFor(() => expect(go).toHaveBeenCalled());
+  else {
+    expect(await screen.findByText(/Payment is unavailable/)).toBeTruthy();
+    expect(posts).toEqual([]);
+  }
 });

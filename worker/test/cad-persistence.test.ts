@@ -135,6 +135,20 @@ it('binds the STEP archive to an owned frozen take and deduplicates a repeated d
   }))).status).toBe(200);
   const replay = await requestAs(owner, download);
   expect(new Uint8Array(await replay.arrayBuffer())).toEqual(bytes);
+
+  const edited = await getScene(owner, scene.id);
+  const legacy = await requestAs(owner, apply, json('POST', {
+    operationId: 'legacy-for-handoff', baseRevision: edited.revision,
+    spec: proposeCadPart('panel width 20cm depth 10cm height 10cm'), position: { x: 1, y: 0.05, z: 0 },
+  }));
+  expect(legacy.status).toBe(200);
+  const mixed = await requestAs(owner, `/api/scenes/${scene.id}/takes`, json('POST', { name: 'Mixed CAD' }));
+  expect(mixed.status).toBe(201);
+  const mixedId = ((await mixed.json()) as { id: string }).id;
+  const refused = await requestAs(owner, `/api/takes/${mixedId}/native-cad/step`);
+  expect(refused.status).toBe(422);
+  expect(await refused.json()).toMatchObject({ error: 'Custom panel: legacy CAD v1 requires the flat STEP export' });
+  expect(new Uint8Array(await (await requestAs(owner, download)).arrayBuffer())).toEqual(bytes);
 });
 
 it('keeps project CAD meshes for history and clears them on owner project deletion', async () => {

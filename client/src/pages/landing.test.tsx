@@ -56,7 +56,7 @@ it.each([
   ['huf', 1045, 'HUF\u00a010.45'],
   ['twd', 80045, 'NT$800.45'],
   ['usd', 1950, '$19.50'],
-  ['usd', 0, '$0'],
+  ['usd', 0, 'Free'],
   ['usd', Number.MAX_SAFE_INTEGER, '$90,071,992,547,409.91'],
 ] as const)('displays the supplied %s minor-unit amount %s exactly', (currency, unit_amount, expected) => {
   const fixture = products({ concept: { prices: [{ ...products().data[0].prices[1], currency, unit_amount }] } }).data;
@@ -108,6 +108,9 @@ it("shows the landing to anonymous visitors at /", async () => {
   expect(screen.getByRole("link", { name: "Skip to content" }).getAttribute("href")).toBe("#main");
   expect(screen.getByRole("main")).toBeTruthy();
   const footer = screen.getByRole("navigation", { name: "Footer" });
+  // Docs opens the guide index in this app (#550), from the header and the footer.
+  const docs = screen.getAllByRole("link", { name: "Docs" });
+  expect(docs.map((link) => link.getAttribute("href"))).toEqual(["/guides", "/guides"]);
   expect(within(footer).getByRole("link", { name: "Terms" }).getAttribute("href")).toBe("https://scenographist.com/tos");
   expect(within(footer).getByRole("link", { name: "Privacy" }).getAttribute("href")).toBe("https://scenographist.com/privacy-policy");
 });
@@ -182,9 +185,16 @@ it("shows skeleton plan cards while prices load", async () => {
 it("shows Price unavailable when billing is not configured", async () => {
   serve({ "/api/stripe/products": { status: 503, body: { error: "Billing is not configured" } } });
   withClient(<LandingPage />);
-  const concept = await screen.findByTestId("plan-concept");
-  expect(within(concept).getByText("Price unavailable")).toBeTruthy();
-  expect(screen.getByText(/Payment is unavailable: billing is not set up yet/)).toBeTruthy();
+  expect(await screen.findByText(/Payment is unavailable: billing is not set up yet/)).toBeTruthy();
+  const concept = screen.getByTestId("plan-concept");
+  expect(within(concept).getByText("Free")).toBeTruthy();
+  expect(within(concept).getByRole("link", { name: "Choose Concept" }).getAttribute("href")).toBe("/login");
+  for (const tier of ["studio", "production"]) {
+    const plan = screen.getByTestId(`plan-${tier}`);
+    expect(within(plan).getByText("Price unavailable")).toBeTruthy();
+    expect(within(plan).getByText("Cannot be bought right now")).toBeTruthy();
+    expect(within(plan).queryByRole("link")).toBeNull();
+  }
   expect(screen.queryByText(/Prices could not be loaded/)).toBeNull();
 });
 
@@ -193,6 +203,22 @@ it("keeps the generic notice when prices fail for another reason", async () => {
   withClient(<LandingPage />);
   expect(await screen.findByText(/Prices could not be loaded/)).toBeTruthy();
   expect(screen.queryByText(/Payment is unavailable/)).toBeNull();
+});
+
+it("offers paid plans again after a retry loads the prices, and keeps keyboard focus", async () => {
+  let up = false;
+  serve({ "/api/stripe/products": async () => up ? Response.json(products()) : Response.json({ error: "boom" }, { status: 502 }) });
+  withClient(<LandingPage />);
+  const retry = await screen.findByTestId("button-retry-prices");
+  retry.focus();
+  await act(async () => retry.click());
+  expect(within(screen.getByTestId("plan-studio")).queryByRole("link")).toBeNull();
+  expect(screen.getByTestId("button-retry-prices").textContent).toBe("Try loading prices again");
+  up = true;
+  await act(async () => screen.getByTestId("button-retry-prices").click());
+  await waitFor(() => expect(within(screen.getByTestId("plan-studio")).getByRole("link").getAttribute("href")).toBe("/login?next=checkout&tier=studio"));
+  expect(screen.queryByTestId("button-retry-prices")).toBeNull();
+  expect(document.activeElement?.textContent).toBe("Prices loaded.");
 });
 
 it("shows Price unavailable for a tier with no active monthly price", () => {

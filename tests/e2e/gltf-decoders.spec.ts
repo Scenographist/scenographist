@@ -149,7 +149,15 @@ test('retains measured boxes for invalid and disguised OBJ GLBs and recovers wit
   const corrupt = Buffer.from(valid); corrupt.writeUInt32LE(corrupt.length + 4, 8);
   const wrongVersion = Buffer.from(valid); wrongVersion.writeUInt32LE(1, 4);
   const invalid = [Buffer.from('v 0 0 0\nv 1 0 0\nf 1 2 3\n'), Buffer.from('not a GLB'), valid.subarray(0, 22), corrupt, wrongVersion];
-  const keys = await Promise.all(invalid.map((data) => upload(context, data)));
+  // Upload refuses all of these (#363). Files stored before that check can still be broken, so serve them from stored keys.
+  for (const data of invalid)
+    expect((await context.request.post('/api/assets', { data, headers: { 'Content-Type': 'model/gltf-binary' } })).status()).toBe(415);
+  const served = new Set<string>();
+  const keys = await Promise.all(invalid.map(async (body) => {
+    const key = await upload(context, valid);
+    await page.route(`**/api/assets/${key}`, (route) => { served.add(key); return route.fulfill({ body, contentType: 'model/gltf-binary' }); });
+    return key;
+  }));
   await assign(context, target.id, keys[0]);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -161,6 +169,7 @@ test('retains measured boxes for invalid and disguised OBJ GLBs and recovers wit
     await expect(page.getByText(/Box retained/)).toBeVisible();
     await expect(page.getByLabel('Selection height')).toHaveText('2.0 m');
   }
+  expect([...served].sort()).toEqual([...keys].sort());
   await assign(context, target.id, await upload(context, valid));
   await expect.poll(async () => Number((await page.getByLabel('Scene viewport').getByText(/fps/).first().textContent())?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? 0)).toBeGreaterThan(300);
   await expect(page.getByText(/Box retained/)).toHaveCount(0);

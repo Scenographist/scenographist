@@ -69,7 +69,6 @@ Every receipt lists these areas, whatever it claims, and the check refuses one t
 - **vram-and-timing:** needs authorised hardware, under #479 and #415.
 - **localised-error:** the colour metric is a mean, so a small patch with a large error can pass. A tile or maximum limit needs calibrated baselines (#477).
 - **device-attestation:** names and provenance are text; nothing signs them.
-- **envelope-binding:** not yet written as a `domain-receipt.v1` record.
 - **visual-comparison:** listed when no comparison was supplied.
 
 The observed runs in the tests are synthetic. They exercise the validator's observed path. They are not evidence that anything ran on a GPU.
@@ -80,7 +79,7 @@ The observed runs in the tests are synthetic. They exercise the validator's obse
 - **#478 (device runs):** see the note above.
 - **#479 (GPU runner):** needs authorised hardware and spend approval; nothing here runs on a GPU.
 
-The shared envelope is #583 (Session 01); its schema is on main. This is the per-domain payload only. Session 07's needs are posted on #583.
+The shared envelope is #583 (Session 01); [domain-envelopes.md](domain-envelopes.md) writes an observed CPU or software run as a `gpu.still-comparison` record. No such run exists yet, and a physical one is refused until something attests the device.
 
 ## Failure handling and rollback
 
