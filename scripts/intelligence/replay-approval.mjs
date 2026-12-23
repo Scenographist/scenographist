@@ -21,8 +21,13 @@ import { Writable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /** Must equal APPROVAL_SCHEME in intelligence-worker/src/approvals.ts; a test compares the two. */
-export const APPROVAL_SCHEME = 'sceno.intelligence.dlq-replay-approval/v1';
-export const MIN_PASSPHRASE = 12;
+export const APPROVAL_SCHEME = 'sceno.intelligence.dlq-replay-approval/v2';
+/** Must equal APPROVAL_DATABASE in approvals.ts; the same test compares the two. */
+export const APPROVAL_DATABASE = 'sceno-intel-metadata';
+/** Long, because the encrypted file's key derivation is cheap to attack offline (PBKDF2, 2,048 rounds: node:crypto offers no choice). */
+export const MIN_PASSPHRASE = 20;
+/** Must equal APPROVAL_MAX_AGE_SECONDS in approvals.ts; a test compares the two. */
+export const APPROVAL_DAYS = 7;
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 const KEY_MODULE = 'intelligence-worker/src/approvals.ts';
@@ -33,7 +38,7 @@ const refuse = (message) => {
 };
 
 /** The text the owner signs. The same as approvalText() in the Worker. */
-export const approvalText = (a) => JSON.stringify([APPROVAL_SCHEME, a.batchId, a.kind, a.seq, a.approvedAt, a.reason]);
+export const approvalText = (a) => JSON.stringify([APPROVAL_SCHEME, APPROVAL_DATABASE, a.batchId, a.kind, a.seq, a.approvedAt, a.reason]);
 
 /** Refuses what the table or the Worker would refuse, and anything that could make the printed SQL unclear. */
 export function checkFields(a) {
@@ -80,7 +85,7 @@ function keyPath(file) {
   if (!existsSync(dirname(path))) refuse(`the folder of ${path} does not exist`);
   const real = existsSync(path) ? realpathSync(path) : join(realpathSync(dirname(path)), basename(path));
   const inside = relative(realpathSync(repoRoot), real);
-  if (inside === '' || (!inside.startsWith('..') && !isAbsolute(inside))) refuse('the private key never goes in the repository; choose a file outside it');
+  if (inside === '' || (inside !== '..' && !/^\.\.[\\/]/.test(inside) && !isAbsolute(inside))) refuse('the private key never goes in the repository; choose a file outside it');
   return real;
 }
 
@@ -150,7 +155,7 @@ export async function run(argv, { ask = askTerminal, note = (t) => process.stder
   }
   if (command === 'public') return `${publicText(privateKey)}\n`;
   if (publicText(privateKey) !== pinned()) refuse('this is not the key the Worker pins; the Worker would refuse the approval');
-  note(['Replay this dead letter:', `  batch   ${approval.batchId}`, `  kind    ${approval.kind}`, `  seq     ${approval.seq}`, `  reason  ${approval.reason}`, `  time    ${approval.approvedAt}`].join('\n'));
+  note(['Replay this dead letter:', `  batch   ${approval.batchId}`, `  kind    ${approval.kind}`, `  seq     ${approval.seq}`, `  reason  ${approval.reason}`, `  time    ${approval.approvedAt} (valid for ${APPROVAL_DAYS} days)`].join('\n'));
   if ((await ask('Type "approve" to sign: ')) !== 'approve') refuse('not signed');
   const signature = signApproval(privateKey, approval);
   note('Signed. Run this in the D1 console of sceno-intel-metadata:');

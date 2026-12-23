@@ -76,11 +76,11 @@ test('keygen, public and sign: an encrypted key outside the repository, and SQL 
 test('keygen refuses a weak or mistyped passphrase, and any path that ends inside the repository', () => withDir(async (dir) => {
   const quiet = { note: () => {} };
   const key = join(dir, 'k.pem');
-  await assert.rejects(run(['keygen', '--key', key], { ask: answers('short').ask, ...quiet }), /at least 12/);
+  await assert.rejects(run(['keygen', '--key', key], { ask: answers('short').ask, ...quiet }), /at least 20/);
   await assert.rejects(run(['keygen', '--key', key], { ask: answers(PASS, `${PASS}!`).ask, ...quiet }), /differ/);
   assert.equal(existsSync(key), false);
   symlinkSync(join(root, 'docs'), join(dir, 'link'));
-  for (const path of [join(root, 'owner.pem'), join(root, 'docs', 'owner.pem'), join(dir, 'link', 'owner.pem')])
+  for (const path of [join(root, 'owner.pem'), join(root, 'docs', 'owner.pem'), join(root, '..owner.pem'), join(root, '...', '..', 'owner.pem'), join(dir, 'link', 'owner.pem')])
     await assert.rejects(run(['keygen', '--key', path], { ask: answers().ask, ...quiet }), /never goes in the repository/, path);
   await assert.rejects(run(['keygen', '--key', join(dir, 'none', 'k.pem')], { ask: answers().ask, ...quiet }), /does not exist/);
   // An unencrypted key is refused.

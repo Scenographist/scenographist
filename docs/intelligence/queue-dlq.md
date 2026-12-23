@@ -192,13 +192,32 @@ never swept. A batch is swept only if all of these hold:
 - no approved replay of its current dead letter is waiting to be sent (an
   earlier send failed, and the dispatcher still owes it). Only an approval
   for the dead letter just before the current `queued` event counts
-  (`r.seq = l.seq - 1`), and only while unsent or sent within the bound. An
+  (`r.seq = l.seq - 1`), and only if it was sent within the bound, or is
+  unsent and was signed within the bound. An unsent approval that has
+  expired no longer keeps its batch `queued`: the sweep dead-letters the
+  batch at a new `seq`, and the owner approves that one. An
   old approval that was never sent, because its batch moved on, does not
   keep a later stuck batch from being swept (second review of #674,
   finding 3).
 
 The sweep runs before the dispatch in the daily run. It dead-letters at
 most 1,000 batches a run, oldest first.
+
+### Migration 0003 was edited after it merged
+
+D1 refuses a `GLOB` pattern longer than 50 bytes, so 0003 as first merged
+fails there. It was corrected in place. Wrangler records migrations by name
+and never applies one again, so a database that already lists
+`0003_queue_dlq.sql` does not get the correction. Before the first deploy, the
+owner checks each intelligence database:
+
+```sql
+SELECT name FROM d1_migrations WHERE name = '0003_queue_dlq.sql';
+```
+
+No row: nothing to do. A row: compare `SELECT sql FROM sqlite_master WHERE name
+= 'dlq_replays'` with the file. If they differ, export the table, follow
+"Rollback" below for 0005 and 0003, and apply the migrations again.
 
 ## Owner-approved replay
 
@@ -220,8 +239,10 @@ until the owner sets one.
    node scripts/intelligence/replay-approval.mjs keygen --key ~/sceno-replay-owner.pem
    ```
 
-   It asks for a passphrase, writes the private key encrypted (AES-256, file
+   It asks for a passphrase of at least 20 characters, writes the private key encrypted (AES-256, file
    mode 0600) and prints the public key. Keep the file offline and backed up.
+   Use a long random passphrase: the file's key derivation (PBKDF2, 2,048
+   rounds, fixed by `node:crypto`) slows a guesser very little.
 2. In a reviewed pull request, set `OWNER_APPROVAL_PUBLIC_KEY` to the public
    key and update `APPROVALS_SHA256` in `test/binding-check.ts`. The tests
    that expect no key (`queue.test.ts`, `replay-approval.test.mjs`) change
@@ -261,11 +282,17 @@ If the Worker refuses the approval, sign again with `--correct`. It prints an
 Ed25519 over the UTF-8 text of this JSON array, without spaces:
 
 ```json
-["sceno.intelligence.dlq-replay-approval/v1", "<batch id>", "<kind>", <seq>, "<approved_at>", "<reason>"]
+["sceno.intelligence.dlq-replay-approval/v2", "sceno-intel-metadata", "<batch id>", "<kind>", <seq>, "<approved_at>", "<reason>"]
 ```
 
 The first item names the purpose, so a signature made for anything else does
-not count. `seq` names one dead letter of one batch, so an approval cannot be
+not count. The second names the database (`APPROVAL_DATABASE`). It is a
+constant in the reviewed source, not read from Cloudflare: two deployments of
+the same source would accept the same approval, so a second environment needs
+its own value. The Worker accepts an approval for 7 days from `approved_at`,
+and at most 5 minutes before it. A signature that was replaced by a correction
+is still a valid signature for those 7 days: whoever can write the table could
+put the old values back until then. `seq` names one dead letter of one batch, so an approval cannot be
 used for another. A test compares the script's text with the Worker's.
 
 ### What the table refuses
@@ -305,6 +332,8 @@ id, kind, seq and reason:
 | `no-approval-key` | No key is pinned. |
 | `unsigned` | The row is older than migration 0005 and has no signature. |
 | `bad-signature` | Not signed by the pinned key over exactly these values. |
+| `expired` | Signed more than 7 days ago. Sign again with `--correct`. |
+| `not-yet-valid` | Dated more than 5 minutes ahead. Check the signing computer's clock. |
 
 Refused approvals do not hold back valid ones: one run reads up to 1,000
 approvals (`MAX_APPROVALS_READ`), oldest first, until it has enough valid
@@ -350,7 +379,15 @@ The next dispatch, after a post or in the daily run, sends the replay:
 3. `sent_at` is set.
 
 If the send fails, the batch stays `queued` at `seq + 1`, and the next run
-sends it.
+sends it, for as long as the approval is valid.
+
+The batch moves once and `sent_at` is set once, but the message itself can be
+sent more than once: by two dispatches that overlap, or after a crash between
+steps 2 and 3. The consumer then processes it once, as for any message. Each
+overlapping run counts it in its own `replayed` number. If the batch is
+processed before a crashed run could set `sent_at`, the approval stays without
+one, so `sent_at IS NULL` does not prove that nothing was sent; the batch's
+events do.
 
 An approval whose batch has moved on is never read: the query selects only
 approvals for a batch dead-lettered at the approved `seq`, or queued at

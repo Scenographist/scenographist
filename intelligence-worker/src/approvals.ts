@@ -18,8 +18,15 @@ import { base64urlDecode } from './verify.ts';
  */
 export const OWNER_APPROVAL_PUBLIC_KEY: string | null = null;
 
+/** An approval counts for 7 days from its signed time: a restored old row, or one the owner has forgotten, replays nothing. */
+export const APPROVAL_MAX_AGE_SECONDS = 7 * 86_400;
+/** How far ahead the owner's clock may be. */
+export const APPROVAL_CLOCK_SKEW_SECONDS = 300;
+
 /** Names what is signed, so a signature made for anything else never counts as an approval. */
-export const APPROVAL_SCHEME = 'sceno.intelligence.dlq-replay-approval/v1';
+export const APPROVAL_SCHEME = 'sceno.intelligence.dlq-replay-approval/v2';
+/** The database the approval is for (INTEL_DB in the resource plan). A second database with its own name needs its own value here, and then its own approvals. */
+export const APPROVAL_DATABASE = 'sceno-intel-metadata';
 
 export interface ReplayApproval {
   batchId: string;
@@ -29,15 +36,15 @@ export interface ReplayApproval {
   reason: string;
 }
 
-export type ApprovalRefusal = 'no-approval-key' | 'unsigned' | 'bad-signature';
+export type ApprovalRefusal = 'no-approval-key' | 'unsigned' | 'bad-signature' | 'expired' | 'not-yet-valid';
 
 /** The text the owner signs. A JSON array: no value can run into the next one, whatever it contains. */
 export function approvalText(a: ReplayApproval): string {
-  return JSON.stringify([APPROVAL_SCHEME, a.batchId, a.kind, a.seq, a.approvedAt, a.reason]);
+  return JSON.stringify([APPROVAL_SCHEME, APPROVAL_DATABASE, a.batchId, a.kind, a.seq, a.approvedAt, a.reason]);
 }
 
-/** Why an approval does not count, or null when the owner's key signed exactly these values. Never throws. */
-export async function checkApproval(publicKey: string | null, a: ReplayApproval, signature: string | null): Promise<ApprovalRefusal | null> {
+/** Why an approval does not count, or null when the owner's key signed exactly these values within the last 7 days. `now` is in seconds. Never throws. */
+export async function checkApproval(publicKey: string | null, a: ReplayApproval, signature: string | null, now: number): Promise<ApprovalRefusal | null> {
   if (publicKey === null) return 'no-approval-key';
   if (signature === null) return 'unsigned';
   try {
@@ -45,7 +52,11 @@ export async function checkApproval(publicKey: string | null, a: ReplayApproval,
     if (!bytes || bytes.length !== 64) return 'bad-signature';
     const key = await crypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'Ed25519', x: publicKey }, { name: 'Ed25519' }, false, ['verify']);
     const valid = await crypto.subtle.verify({ name: 'Ed25519' }, key, bytes as Uint8Array<ArrayBuffer>, new TextEncoder().encode(approvalText(a)));
-    return valid ? null : 'bad-signature';
+    if (!valid) return 'bad-signature';
+    const age = now - Date.parse(a.approvedAt) / 1000;
+    if (age < -APPROVAL_CLOCK_SKEW_SECONDS) return 'not-yet-valid';
+    // Written so that a time that is not a number is refused.
+    return age <= APPROVAL_MAX_AGE_SECONDS ? null : 'expired';
   } catch {
     return 'bad-signature';
   }

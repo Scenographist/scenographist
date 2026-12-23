@@ -346,7 +346,8 @@ export default { async fetch(request, env) {
   const [r] = results;
   const a = { batchId: r.batch_id, kind: r.kind, seq: r.seq, approvedAt: r.approved_at, reason: r.reason };
   const key = await request.text();
-  return Response.json([await checkApproval(key, a, r.signature), await checkApproval(key, { ...a, seq: r.seq + 2 }, r.signature), await checkApproval(key, a, 'A'.repeat(86)), await checkApproval(null, a, r.signature)]);
+  const now = Date.now() / 1000;
+  return Response.json([await checkApproval(key, a, r.signature, now), await checkApproval(key, { ...a, seq: r.seq + 2 }, r.signature, now), await checkApproval(key, a, 'A'.repeat(86), now), await checkApproval(null, a, r.signature, now), await checkApproval(key, a, r.signature, now + 8 * 86_400)]);
 } };`;
   const res = await build({ stdin: { contents: probe, resolveDir: repo, loader: 'ts' }, bundle: true, format: 'esm', platform: 'neutral', write: false });
   const mf = new Miniflare(convertV4MiniflareOptions({ workers: [{ name: 'probe', modules: true, script: res.outputFiles[0].text, compatibilityDate: '2026-08-01', d1Databases: ['INTEL_DB'] }] } as never));
@@ -360,9 +361,9 @@ export default { async fetch(request, env) {
     const a = { batchId: id, kind: 'test-events', seq: 2, approvedAt: new Date().toISOString(), reason: `the owner's "note" \\ é` };
     await db.prepare(approvalSql({ ...a, reason: 'mistyped' }, 'B'.repeat(86))).run();
     const check = async () => (await mf.dispatchFetch('https://probe.invalid/', { method: 'POST', body: encodePublicKey(pair.publicKey) })).json();
-    assert.deepEqual(await check(), ['bad-signature', 'bad-signature', 'bad-signature', 'no-approval-key']);
+    assert.deepEqual(await check(), ['bad-signature', 'bad-signature', 'bad-signature', 'no-approval-key', 'bad-signature']);
     await db.prepare(approvalSql(a, signApproval(pair.privateKey, a), { correct: true })).run();
-    assert.deepEqual(await check(), [null, 'bad-signature', 'bad-signature', 'no-approval-key']);
+    assert.deepEqual(await check(), [null, 'bad-signature', 'bad-signature', 'no-approval-key', 'expired']);
     await assert.rejects(db.prepare("INSERT INTO dlq_replays (batch_id, kind, seq, approved_by, approved_at, reason) VALUES (?, 'manifest', 2, 'owner', ?, 'r')").bind(id, a.approvedAt).run(), /carries the owner's signature/);
     for (const st of statements(read('intelligence-worker/rollback/0005_signed_replays.down.sql'))) await db.prepare(st).run();
     assert.deepEqual((await db.prepare("SELECT name FROM pragma_table_info('dlq_replays') WHERE name = 'signature'").all()).results, []);

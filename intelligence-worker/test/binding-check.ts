@@ -66,7 +66,7 @@ export const indexDigest = (text: string) => createHash('sha256').update(without
  */
 export const METRICS_WORKER_SHA256 = '286552582739b2cace173da561f11657c0a0cbd035f6e88e96521427c9f8b09c';
 /** The owner's replay approval key and the check that uses it (approvals.ts), pinned the same way: a new key is a reviewed change. */
-export const APPROVALS_SHA256 = '83d8f09cc8f29e5fbca25acaebdb48fba79ebeedc6b7970059d78ee51356b5aa';
+export const APPROVALS_SHA256 = 'cfb12a32f9d55c86475e7b493ae542887cffefddeb6190e91f588ea76d86d134';
 export const LOCKDOWN_SHA256 = '56baba0b4a708fecaaaa1cf81bb9d597b31b2354e8534fcc46a08e72c1b0e472';
 const LOCKDOWN_IMPORT = "import './lockdown.ts';";
 
@@ -662,7 +662,7 @@ export const APPROVAL_SQL: Record<string, string> = {
     "SELECT r.batch_id, r.kind, r.seq, r.approved_at, r.reason, r.signature, l.state, l.seq AS lseq, o.payload FROM dlq_replays r JOIN batch_lifecycle l ON l.batch_id = r.batch_id AND l.kind = r.kind JOIN outbox o ON o.batch_id = r.batch_id AND o.kind = r.kind WHERE r.sent_at IS NULL AND ((l.state = 'dead-lettered' AND l.seq = r.seq) OR (l.state = 'queued' AND l.seq = r.seq + 1)) ORDER BY r.approved_at, r.batch_id, r.kind LIMIT ?1 OFFSET ?2",
   APPROVAL_SENT_SQL: 'UPDATE dlq_replays SET sent_at = ?4 WHERE batch_id = ?1 AND kind = ?2 AND seq = ?3 AND sent_at IS NULL',
   STUCK_SQL:
-    "SELECT l.batch_id, l.kind, l.seq FROM batch_lifecycle l WHERE l.state = 'queued' AND l.updated_at < ?1 AND NOT EXISTS (SELECT 1 FROM dlq_replays r WHERE r.batch_id = l.batch_id AND r.kind = l.kind AND r.seq = l.seq - 1 AND (r.sent_at IS NULL OR r.sent_at >= ?1)) ORDER BY l.updated_at LIMIT ?2",
+    "SELECT l.batch_id, l.kind, l.seq FROM batch_lifecycle l WHERE l.state = 'queued' AND l.updated_at < ?1 AND NOT EXISTS (SELECT 1 FROM dlq_replays r WHERE r.batch_id = l.batch_id AND r.kind = l.kind AND r.seq = l.seq - 1 AND (r.sent_at >= ?1 OR (r.sent_at IS NULL AND r.approved_at >= ?1 AND r.approved_at <= ?3))) ORDER BY l.updated_at LIMIT ?2",
 };
 
 /** Identifiers and regular expression literals: a name can reach a string through `.name`, `Object.keys` or `.source` (R4-SCAN-1). */

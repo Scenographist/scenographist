@@ -31,8 +31,8 @@ import {
   type ConsumerDeps,
   type ProcessOutcome,
 } from '../src/queue.ts';
-import { APPROVAL_SCHEME, approvalText, checkApproval, OWNER_APPROVAL_PUBLIC_KEY } from '../src/approvals.ts';
-import { approvalText as signedText, APPROVAL_SCHEME as SIGNED_SCHEME, signApproval } from '../../scripts/intelligence/replay-approval.mjs';
+import { APPROVAL_CLOCK_SKEW_SECONDS, APPROVAL_DATABASE, APPROVAL_MAX_AGE_SECONDS, APPROVAL_SCHEME, approvalText, checkApproval, OWNER_APPROVAL_PUBLIC_KEY } from '../src/approvals.ts';
+import { APPROVAL_DATABASE as SIGNED_DATABASE, APPROVAL_DAYS, approvalText as signedText, APPROVAL_SCHEME as SIGNED_SCHEME, signApproval } from '../../scripts/intelligence/replay-approval.mjs';
 import { APPROVAL_SQL, bindingFindings as checkBindings, entryClosure, graphFindings, indexDigest, LOCKDOWN_SHA256, METRICS_WORKER_SHA256, moduleSpecifiers, withoutComments } from './binding-check.ts';
 /** The probes below run with the index.ts digest off, so each rule is shown to catch its mutant alone; the real files are checked with it on. */
 const bindingFindings = (name: string, text: string) => checkBindings(name, text, { pinIndex: false });
@@ -75,7 +75,7 @@ const deadLetters = (r: Rig, batchId: string) => rows(r.env.INTEL_DB, 'SELECT se
 const engage = (r: Rig) => void exec(r.env.INTEL_DB, "UPDATE kill_switch SET engaged = 1, changed_by = 'owner' WHERE id = 1");
 /** An approval row, signed by OWNER over its own values unless a signature is given. */
 const approve = (r: Rig, batchId: string, seq: number, over: { by?: string; reason?: string; at?: string; signature?: string | null } = {}) => {
-  const a = { batchId, kind: KIND, seq, approvedAt: over.at ?? '2027-01-15T09:00:00.000Z', reason: over.reason ?? 'object restored' };
+  const a = { batchId, kind: KIND, seq, approvedAt: over.at ?? '2027-01-15T07:00:00.000Z', reason: over.reason ?? 'object restored' };
   const signature = over.signature === undefined ? sign(null, Buffer.from(approvalText(a)), OWNER.privateKey).toString('base64url') : over.signature;
   return exec(r.env.INTEL_DB, 'INSERT INTO dlq_replays (batch_id, kind, seq, approved_by, approved_at, reason, signature) VALUES (?, ?, ?, ?, ?, ?, ?)', batchId, KIND, seq, over.by ?? 'owner', a.approvedAt, a.reason, signature);
 };
@@ -453,7 +453,7 @@ test('stale approvals do not starve newer ones: only approvals for a current dea
     stale.push(id);
   }
   const fresh = await deadLettered(r, bodies[2]);
-  approve(r, fresh, 2, { at: '2027-01-15T09:00:00.000Z' });
+  approve(r, fresh, 2, { at: '2027-01-15T07:00:00.000Z' });
   const sent = r.env.INTEL_QUEUE.sent.length;
   assert.deepEqual(await dispatch(r, 1), { dispatched: 0, replayed: 1, failed: 0, skipped: null }, 'the newer approval is read despite two older stale ones');
   assert.equal((r.env.INTEL_QUEUE.sent[sent] as { batchId: string }).batchId, fresh);
@@ -464,19 +464,24 @@ test('signed approvals: only the owner key over exactly these values replays; an
   // The script the owner signs with and the Worker agree on every byte of what is signed.
   const a = { batchId: 'ab'.repeat(32), kind: KIND, seq: 2, approvedAt: '2027-01-15T09:00:00.000Z', reason: 'the owner\'s "note" \\ é' };
   assert.equal(SIGNED_SCHEME, APPROVAL_SCHEME);
+  assert.equal(SIGNED_DATABASE, APPROVAL_DATABASE);
+  // The database the plan binds as INTEL_DB.
+  assert.match(read('deployment/intelligence/wrangler.intelligence.example.toml'), new RegExp(`binding = "INTEL_DB"\\ndatabase_name = "${APPROVAL_DATABASE}"`));
   assert.equal(signedText(a), approvalText(a));
-  assert.equal(approvalText({ ...a, reason: 'x' }), `["sceno.intelligence.dlq-replay-approval/v1","${a.batchId}","test-events",2,"2027-01-15T09:00:00.000Z","x"]`);
+  assert.equal(approvalText({ ...a, reason: 'x' }), `["sceno.intelligence.dlq-replay-approval/v2","sceno-intel-metadata","${a.batchId}","test-events",2,"2027-01-15T09:00:00.000Z","x"]`);
   const good = signApproval(OWNER.privateKey, a);
-  assert.equal(await checkApproval(approvalKey, a, good), null);
+  const signedAt = Date.parse(a.approvedAt) / 1000;
+  assert.equal(await checkApproval(approvalKey, a, good, signedAt), null);
   // Every signed field, the key and the form of the signature count.
-  for (const over of [{ batchId: 'cd'.repeat(32) }, { kind: 'manifest' }, { seq: 4 }, { approvedAt: '2027-01-15T09:00:00.001Z' }, { reason: 'other' }]) assert.equal(await checkApproval(approvalKey, { ...a, ...over }, good), 'bad-signature', JSON.stringify(over));
+  for (const over of [{ batchId: 'cd'.repeat(32) }, { kind: 'manifest' }, { seq: 4 }, { approvedAt: '2027-01-15T09:00:00.001Z' }, { reason: 'other' }]) assert.equal(await checkApproval(approvalKey, { ...a, ...over }, good, signedAt), 'bad-signature', JSON.stringify(over));
   const other = generateKeyPairSync('ed25519');
-  assert.equal(await checkApproval(encodePublicKey(other.publicKey), a, good), 'bad-signature');
-  assert.equal(await checkApproval(approvalKey, a, sign(null, Buffer.from(JSON.stringify(['other-scheme/v1', a.batchId, a.kind, a.seq, a.approvedAt, a.reason])), OWNER.privateKey).toString('base64url')), 'bad-signature', 'signed for another purpose');
-  for (const bad of ['', 'A'.repeat(86), good.slice(1), `${good}A`, `${good}==`, good.replace(/^./, '*')]) assert.equal(await checkApproval(approvalKey, a, bad), 'bad-signature', bad);
-  assert.equal(await checkApproval(approvalKey, a, null), 'unsigned');
-  assert.equal(await checkApproval(null, a, good), 'no-approval-key');
-  for (const key of ['', 'x', 'A'.repeat(42)]) assert.equal(await checkApproval(key, a, good), 'bad-signature', 'an unusable key refuses');
+  assert.equal(await checkApproval(encodePublicKey(other.publicKey), a, good, signedAt), 'bad-signature');
+  assert.equal(await checkApproval(approvalKey, a, sign(null, Buffer.from(JSON.stringify(['other-scheme/v1', APPROVAL_DATABASE, a.batchId, a.kind, a.seq, a.approvedAt, a.reason])), OWNER.privateKey).toString('base64url'), signedAt), 'bad-signature', 'signed for another purpose');
+  assert.equal(await checkApproval(approvalKey, a, sign(null, Buffer.from(JSON.stringify([APPROVAL_SCHEME, 'another-database', a.batchId, a.kind, a.seq, a.approvedAt, a.reason])), OWNER.privateKey).toString('base64url'), signedAt), 'bad-signature', 'signed for another database');
+  for (const bad of ['', 'A'.repeat(86), good.slice(1), `${good}A`, `${good}==`, good.replace(/^./, '*')]) assert.equal(await checkApproval(approvalKey, a, bad, signedAt), 'bad-signature', bad);
+  assert.equal(await checkApproval(approvalKey, a, null, signedAt), 'unsigned');
+  assert.equal(await checkApproval(null, a, good, signedAt), 'no-approval-key');
+  for (const key of ['', 'x', 'A'.repeat(42)]) assert.equal(await checkApproval(key, a, good, signedAt), 'bad-signature', 'an unusable key refuses');
 
   // The repository sets no key, so the Worker as committed replays nothing, however well signed.
   assert.equal(OWNER_APPROVAL_PUBLIC_KEY, null);
@@ -493,7 +498,7 @@ test('signed approvals: only the owner key over exactly these values replays; an
 
   // The owner corrects it in place; the row cannot be replaced or deleted, so this is the only way on.
   const correct = (reason: string, by = OWNER) => {
-    const c = { batchId: id, kind: KIND, seq: 2, approvedAt: '2027-01-15T10:00:00.000Z', reason };
+    const c = { batchId: id, kind: KIND, seq: 2, approvedAt: '2027-01-15T07:30:00.000Z', reason };
     return exec(r.env.INTEL_DB, 'UPDATE dlq_replays SET approved_at = ?, reason = ?, signature = ? WHERE batch_id = ? AND kind = ? AND seq = 2 AND sent_at IS NULL', c.approvedAt, reason, signApproval(by.privateKey, c), id, KIND);
   };
   correct('forged', other);
@@ -508,6 +513,59 @@ test('signed approvals: only the owner key over exactly these values replays; an
   assert.equal((r.env.INTEL_QUEUE.sent[sent] as { batchId: string }).batchId, id);
   assert.deepEqual(lifecycle(r, id), { state: 'queued', seq: 3 });
   assert.throws(() => correct('again') && exec(r.env.INTEL_DB, 'UPDATE dlq_replays SET signature = ?', 'B'.repeat(86)), /nothing changes after it/, 'a sent approval is final');
+});
+
+test('signed approvals: an approval counts from its signed time for 7 days, and a time that is not one never does', async () => {
+  assert.equal(APPROVAL_MAX_AGE_SECONDS, APPROVAL_DAYS * 86_400, 'the script tells the owner the same');
+  const at = '2027-01-15T09:00:00.000Z';
+  const signedAt = Date.parse(at) / 1000;
+  const check = (now: number, approvedAt = at) => {
+    const a = { batchId: 'ab'.repeat(32), kind: KIND, seq: 2, approvedAt, reason: 'r' };
+    return checkApproval(approvalKey, a, sign(null, Buffer.from(approvalText(a)), OWNER.privateKey).toString('base64url'), now);
+  };
+  assert.equal(await check(signedAt + APPROVAL_MAX_AGE_SECONDS), null);
+  assert.equal(await check(signedAt + APPROVAL_MAX_AGE_SECONDS + 1), 'expired');
+  assert.equal(await check(signedAt - APPROVAL_CLOCK_SKEW_SECONDS), null);
+  assert.equal(await check(signedAt - APPROVAL_CLOCK_SKEW_SECONDS - 1), 'not-yet-valid');
+  assert.equal(await check(signedAt, 'never'), 'expired');
+  assert.equal(await check(Number.NaN), 'expired');
+
+  // A withdrawn approval put back by someone who can write the table is refused once it is old.
+  const r = rig();
+  const id = await deadLettered(r);
+  approve(r, id, 2, { at: new Date((r.clock.now - APPROVAL_MAX_AGE_SECONDS - 1) * 1000).toISOString() });
+  assert.equal((await dispatch(r)).replayed, 0);
+  assert.equal(r.logs.find((l) => l.event === 'replay-approvals-refused')?.reason, 'expired');
+  assert.deepEqual(lifecycle(r, id), { state: 'dead-lettered', seq: 2 });
+});
+
+test('signed approvals: a batch that is already queued is not sent again without a valid signature, and is swept later', async () => {
+  const r = rig();
+  const id = await deadLettered(r);
+  // Someone who can write the database: a row nobody signed, and the step the trigger then allows.
+  approve(r, id, 2, { signature: 'A'.repeat(86) });
+  const at = new Date(r.clock.now * 1000).toISOString();
+  assert.ok(await transitionBatch(r.env.INTEL_DB, { batchId: id, kind: KIND, from: 'dead-lettered', seq: 2, to: 'queued', at }));
+  const sent = r.env.INTEL_QUEUE.sent.length;
+  assert.equal((await dispatch(r)).replayed, 0);
+  assert.equal((await dispatch(r, 10, null)).replayed, 0);
+  assert.equal(r.env.INTEL_QUEUE.sent.length, sent);
+  assert.deepEqual(r.logs.filter((l) => l.event === 'replay-approvals-refused').map((l) => l.reason), ['bad-signature', 'no-approval-key']);
+  // It does not stay queued for good: the sweep makes it a dead letter the owner can approve again.
+  assert.equal(await sweepStuckQueued(r.env.INTEL_DB, { now: r.clock.now + STUCK_QUEUED_SECONDS + 1, limit: 10 }), 1);
+  assert.deepEqual(lifecycle(r, id), { state: 'dead-lettered', seq: 4 });
+});
+
+test('overlapping dispatchers may send one approval twice; it is processed once', async () => {
+  const r = rig();
+  const id = await deadLettered(r);
+  approve(r, id, 2);
+  const sent = r.env.INTEL_QUEUE.sent.length;
+  await Promise.all([dispatch(r), dispatch(r), dispatch(r)]);
+  assert.ok(r.env.INTEL_QUEUE.sent.length > sent);
+  assert.equal(one(r.env.INTEL_DB, 'SELECT count(*) AS n FROM dlq_replays WHERE sent_at IS NOT NULL')!.n, 1);
+  assert.deepEqual(lifecycle(r, id), { state: 'queued', seq: 3 }, 'moved once');
+  assert.equal((await dispatch(r)).replayed, 0, 'and never again after it is recorded');
 });
 
 test('signed approvals: the table needs a well-formed signature, and a correction cannot move an approval or mark it sent', async () => {
@@ -540,12 +598,12 @@ test('refused approvals do not hold back a valid one: reading goes past them, pa
         const copy = Object.fromEntries(Object.entries(row).map(([k, v]) => [k, typeof v === 'string' ? v.replaceAll(last, other) : v])) as Record<string, string | number | null>;
         exec(db, `INSERT INTO ${t} (${Object.keys(copy).join(', ')}) VALUES (${Object.keys(copy).map(() => '?').join(', ')})`, ...Object.values(copy));
       }
-      approve(r, other, 2, { at: '2027-01-15T08:00:00.000Z', signature: 'A'.repeat(86) });
+      approve(r, other, 2, { at: '2027-01-15T06:00:00.000Z', signature: 'A'.repeat(86) });
     }
   };
   for (const t of ['batch_lifecycle', 'outbox', 'ingestion_batches']) for (const g of rows(db, "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ?", t)) db.sqlite.exec(`DROP TRIGGER ${g.name}`);
   refusedRows(0, 250);
-  approve(r, id, 2, { at: '2027-01-15T09:00:00.000Z' });
+  approve(r, id, 2, { at: '2027-01-15T07:00:00.000Z' });
   r.logs.length = 0;
   assert.equal((await dispatch(r, 1)).replayed, 1, 'the valid approval behind 250 refused ones');
   const lines = r.logs.filter((l) => l.event === 'replay-approvals-refused');
@@ -553,7 +611,7 @@ test('refused approvals do not hold back a valid one: reading goes past them, pa
 
   // The bound: with MAX_APPROVALS_READ refused ones ahead, the next valid one waits for the owner to correct them.
   refusedRows(250, MAX_APPROVALS_READ);
-  approve(r, last, 2, { at: '2027-01-15T09:00:00.000Z' });
+  approve(r, last, 2, { at: '2027-01-15T07:00:00.000Z' });
   assert.equal((await dispatch(r, 1)).replayed, 0);
 });
 
@@ -561,8 +619,8 @@ test('one run replays at most `limit` valid approvals, oldest first; the next ru
   const r = rig();
   const older = await deadLettered(r);
   const newer = await deadLettered(r, OTHER_EVENTS);
-  approve(r, newer, 2, { at: '2027-01-15T10:00:00.000Z' });
-  approve(r, older, 2, { at: '2027-01-15T09:00:00.000Z' });
+  approve(r, newer, 2, { at: '2027-01-15T07:30:00.000Z' });
+  approve(r, older, 2, { at: '2027-01-15T07:00:00.000Z' });
   assert.equal((await dispatch(r, 1)).replayed, 1);
   assert.deepEqual([lifecycle(r, older), lifecycle(r, newer)], [{ state: 'queued', seq: 3 }, { state: 'dead-lettered', seq: 2 }]);
   assert.equal((await dispatch(r, 1)).replayed, 1);
@@ -617,7 +675,25 @@ test('the stuck-queued sweep dead-letters only batches whose message outlived th
   assert.deepEqual(lifecycle(r2, id), { state: 'queued', seq: 3 });
   const replayQueuedAt = Date.parse(one(r2.env.INTEL_DB, 'SELECT updated_at FROM batch_lifecycle WHERE batch_id = ?', id)!.updated_at as string) / 1000;
   const later = replayQueuedAt + STUCK_QUEUED_SECONDS + 86_400;
-  assert.equal(await sweepStuckQueued(r2.env.INTEL_DB, { now: later, limit: 10 }), 0, 'unsent approval: the dispatcher still owes the send');
+  // Past the bound its approval has expired, so nothing would send it: swept. In a copy, since the rest needs it queued.
+  const expired = rig();
+  const expiredId = await deadLettered(expired);
+  approve(expired, expiredId, 2);
+  expired.env.INTEL_QUEUE.down = true;
+  await dispatch(expired);
+  assert.equal(await sweepStuckQueued(expired.env.INTEL_DB, { now: later, limit: 10 }), 1, 'an expired approval holds nothing back');
+  const ahead = rig();
+  const aheadId = await deadLettered(ahead);
+  approve(ahead, aheadId, 2, { at: '2099-01-01T00:00:00.000Z' });
+  await transitionBatch(ahead.env.INTEL_DB, { batchId: aheadId, kind: KIND, from: 'dead-lettered', seq: 2, to: 'queued', at: new Date(replayQueuedAt * 1000).toISOString() });
+  assert.equal(await sweepStuckQueued(ahead.env.INTEL_DB, { now: later, limit: 10 }), 1, 'nor does one dated in the future');
+  // Signed again before the sweep: the dispatcher owes the send.
+  const resign = (now: number) => {
+    const c = { batchId: id, kind: KIND, seq: 2, approvedAt: new Date(now * 1000).toISOString(), reason: 'signed again' };
+    exec(r2.env.INTEL_DB, 'UPDATE dlq_replays SET approved_at = ?, reason = ?, signature = ? WHERE batch_id = ?', c.approvedAt, c.reason, signApproval(OWNER.privateKey, c), id);
+  };
+  resign(later);
+  assert.equal(await sweepStuckQueued(r2.env.INTEL_DB, { now: later, limit: 10 }), 0, 'signed again: the dispatcher still owes the send');
   r2.env.INTEL_QUEUE.down = false;
   assert.equal((await dispatchOutbox(r2.env.INTEL_DB, r2.env.INTEL_QUEUE, { now: later, limit: 10, log: () => {}, approvalKey })).replayed, 1);
   assert.equal(await sweepStuckQueued(r2.env.INTEL_DB, { now: later + 60, limit: 10 }), 0, 'sent just now');
@@ -629,7 +705,7 @@ test('the stuck-queued sweep dead-letters only batches whose message outlived th
   approve(r3, id3, 2);
   await transitionBatch(r3.env.INTEL_DB, { batchId: id3, kind: KIND, from: 'dead-lettered', seq: 2, to: 'queued', at: '2027-01-15T10:00:00.000Z' });
   await deadLetter(r3.env.INTEL_DB, { batchId: id3, kind: KIND, seq: 3, reason: 'object-missing', attempts: 1, at: '2027-01-15T11:00:00.000Z' });
-  approve(r3, id3, 4, { at: '2027-01-15T12:00:00.000Z' });
+  approve(r3, id3, 4, { at: '2027-01-15T07:30:00.000Z' });
   assert.equal((await dispatch(r3)).replayed, 1, 'the seq 4 approval is sent; seq 2 stays unsent and stale');
   assert.deepEqual(rows(r3.env.INTEL_DB, 'SELECT seq, sent_at IS NULL AS unsent FROM dlq_replays ORDER BY seq'), [{ seq: 2, unsent: 1 }, { seq: 4, unsent: 0 }]);
   const sentAt = Date.parse(one(r3.env.INTEL_DB, 'SELECT sent_at FROM dlq_replays WHERE seq = 4')!.sent_at as string) / 1000;
@@ -969,7 +1045,7 @@ test('static: the owner approval key and its check are pinned, and only tests re
   assert.deepEqual(checkBindings('approvals.ts', text), []);
   const set = text.replace("OWNER_APPROVAL_PUBLIC_KEY: string | null = null", `OWNER_APPROVAL_PUBLIC_KEY: string | null = '${'A'.repeat(43)}'`);
   assert.notEqual(set, text);
-  for (const mutant of [set, text.replace("return valid ? null : 'bad-signature';", 'return null;'), text.replace("if (publicKey === null) return 'no-approval-key';", '')]) {
+  for (const mutant of [set, text.replace("if (!valid) return 'bad-signature';", ''), text.replace(": 'expired';", ': null;'), text.replace("if (publicKey === null) return 'no-approval-key';", '')]) {
     assert.notEqual(mutant, text);
     assert.deepEqual(checkBindings('approvals.ts', mutant), ['approvals.ts: differs from the reviewed approval check (update APPROVALS_SHA256 only with a review)']);
   }
@@ -1492,7 +1568,7 @@ test('rollback: the 0005 down script returns INTEL_DB to the 0004 schema exactly
   assert.equal((await dispatch(r)).replayed, 0);
   assert.equal(r.logs.at(-1)!.reason, 'unsigned');
   assert.throws(() => exec(db, "UPDATE dlq_replays SET sent_at = 'z'"), /may be corrected/, 'an unsigned approval is never marked sent');
-  exec(db, 'UPDATE dlq_replays SET signature = ?', signApproval(OWNER.privateKey, { batchId: id, kind: KIND, seq: 2, approvedAt: '2027-01-15T09:00:00.000Z', reason: 'object restored' }));
+  exec(db, 'UPDATE dlq_replays SET signature = ?', signApproval(OWNER.privateKey, { batchId: id, kind: KIND, seq: 2, approvedAt: '2027-01-15T07:00:00.000Z', reason: 'object restored' }));
   assert.equal((await dispatch(r)).replayed, 1);
   assert.match(down, /DELETE FROM d1_migrations WHERE name = '0005_signed_replays\.sql'/);
 });

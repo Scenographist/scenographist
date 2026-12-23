@@ -316,7 +316,7 @@ const APPROVALS_SQL =
   'SELECT r.batch_id, r.kind, r.seq, r.approved_at, r.reason, r.signature, l.state, l.seq AS lseq, o.payload FROM dlq_replays r JOIN batch_lifecycle l ON l.batch_id = r.batch_id AND l.kind = r.kind JOIN outbox o ON o.batch_id = r.batch_id AND o.kind = r.kind WHERE r.sent_at IS NULL AND ((l.state = \'dead-lettered\' AND l.seq = r.seq) OR (l.state = \'queued\' AND l.seq = r.seq + 1)) ORDER BY r.approved_at, r.batch_id, r.kind LIMIT ?1 OFFSET ?2';
 const APPROVAL_SENT_SQL = 'UPDATE dlq_replays SET sent_at = ?4 WHERE batch_id = ?1 AND kind = ?2 AND seq = ?3 AND sent_at IS NULL';
 const STUCK_SQL =
-  'SELECT l.batch_id, l.kind, l.seq FROM batch_lifecycle l WHERE l.state = \'queued\' AND l.updated_at < ?1 AND NOT EXISTS (SELECT 1 FROM dlq_replays r WHERE r.batch_id = l.batch_id AND r.kind = l.kind AND r.seq = l.seq - 1 AND (r.sent_at IS NULL OR r.sent_at >= ?1)) ORDER BY l.updated_at LIMIT ?2';
+  'SELECT l.batch_id, l.kind, l.seq FROM batch_lifecycle l WHERE l.state = \'queued\' AND l.updated_at < ?1 AND NOT EXISTS (SELECT 1 FROM dlq_replays r WHERE r.batch_id = l.batch_id AND r.kind = l.kind AND r.seq = l.seq - 1 AND (r.sent_at >= ?1 OR (r.sent_at IS NULL AND r.approved_at >= ?1 AND r.approved_at <= ?3))) ORDER BY l.updated_at LIMIT ?2';
 
 /**
  * Sends undispatched outbox messages and approved replays to INTEL_QUEUE,
@@ -328,8 +328,8 @@ const STUCK_SQL =
  *   - Outbox: dispatched_at set once, attempts + 1, and the batch moves
  *     validated -> queued (no change if the consumer already moved it).
  *   - Replay: an owner approval for the batch's current dead letter, signed
- *     by the owner's key (approvals.ts). One that is unsigned or whose
- *     signature does not match is skipped, logged and left for the owner to
+ *     by the owner's key within the last 7 days (approvals.ts). Any other,
+ *     including one for a batch already queued by an earlier run, is skipped, logged and left for the owner to
  *     correct; with no key set, every one is. Otherwise the batch moves
  *     dead-lettered -> queued before the send (the migration refuses that
  *     step without an approval); the approval's sent_at is set after it. If
@@ -360,7 +360,7 @@ export async function dispatchOutbox(db: D1Batchable, producer: QueueProducer, p
     for (const r of page) {
       if (approved.length === limit) break;
       // The signature first: nothing moves on an approval the owner did not sign.
-      const refusal = await checkApproval(approvalKey, { batchId: r.batch_id, kind: r.kind, seq: r.seq, approvedAt: r.approved_at, reason: r.reason }, r.signature);
+      const refusal = await checkApproval(approvalKey, { batchId: r.batch_id, kind: r.kind, seq: r.seq, approvedAt: r.approved_at, reason: r.reason }, r.signature, p.now);
       if (refusal !== null) {
         refused++;
         firstRefused ??= { reason: refusal, batchId: r.batch_id, kind: r.kind, seq: r.seq };
@@ -407,16 +407,17 @@ export async function dispatchOutbox(db: D1Batchable, producer: QueueProducer, p
 /**
  * Dead-letters batches whose message can no longer be in any queue: queued
  * longer ago than STUCK_QUEUED_SECONDS, with no replay sent since then and
- * none waiting to be sent (every delivery failed to reach D1, the message
- * went to the dead-letter queue, or it expired). At most `limit` per run,
- * oldest first.
+ * none the dispatcher could still send (every delivery failed to reach D1,
+ * the message went to the dead-letter queue, or it expired). An unsent
+ * approval older than the bound, or dated ahead of now, is refused by
+ * approvals.ts and holds nothing back. At most `limit` per run, oldest first.
  */
 export async function sweepStuckQueued(db: D1Batchable, p: { now: number; limit: number }): Promise<number> {
   const cutoff = new Date((p.now - STUCK_QUEUED_SECONDS) * 1000).toISOString();
   const at = new Date(p.now * 1000).toISOString();
   const { results } = await db
     .prepare(STUCK_SQL)
-    .bind(cutoff, p.limit)
+    .bind(cutoff, p.limit, at)
     .all<{ batch_id: string; kind: string; seq: number }>();
   let n = 0;
   for (const r of results ?? []) if (await deadLetter(db, { batchId: r.batch_id, kind: r.kind, seq: r.seq, reason: 'stuck-queued', attempts: 0, at })) n++;
