@@ -219,8 +219,10 @@ describe("super admin access", () => {
     const google = await makeSuperAdmin(password, "sub-admin");
 
     expect((await requestAs(google, "/api/admin/overview")).status).toBe(200);
+    expect((await requestAs(google, "/api/admin/fleet")).status).toBe(200);
     // The same account, signed in with its password.
     expect((await requestAs(password, "/api/admin/overview")).status).toBe(403);
+    expect((await requestAs(password, "/api/admin/fleet")).status).toBe(403);
     const again = await request(
       "/api/auth/login",
       json("POST", { email: "admin@example.test", password: "test-password-123" }),

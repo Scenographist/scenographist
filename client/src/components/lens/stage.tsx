@@ -1,8 +1,9 @@
 import { formatLength } from "@/lib/units";
 // Stage lens (#16): sightlines and a light plot, in Light mode.
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type ComponentProps } from "react";
 import type { SceneObject } from "@shared/scene";
 import {
+  PATCH_LIMITS,
   fixtureTypes,
   stageSettings,
   type FixtureParams,
@@ -72,6 +73,58 @@ export function hangFixture(bar: SceneObject, offset: number, type: FixtureParam
     position: { x: at.x, y: at.y - 0.25, z: at.z },
     size: { width: 0.3, depth: 0.3, height: 0.4 },
   });
+}
+
+type Parsed<T> = { ok: true; value: T } | { ok: false; reason: string };
+
+/** "universe.address" as typed in the patch, against the ranges the scene accepts. */
+export function parsePatchAddress(text: string): Parsed<{ universe: number; address: number }> {
+  const m = /^(\d+)\.(\d+)$/.exec(text.trim());
+  if (!m) return { ok: false, reason: "use universe.address, for example 1.001" };
+  const universe = Number(m[1]), address = Number(m[2]);
+  if (universe < 1 || universe > PATCH_LIMITS.universe) return { ok: false, reason: `universes run from 1 to ${PATCH_LIMITS.universe}` };
+  if (address < 1 || address > PATCH_LIMITS.address) return { ok: false, reason: `addresses run from 1 to ${PATCH_LIMITS.address}` };
+  if (m[2].length > 3) return { ok: false, reason: "use universe.address, for example 1.001" };
+  return { ok: true, value: { universe, address } };
+}
+/** One whole number of the patch: a channel, a universe or an address. */
+export function parsePatchNumber(text: string, what: keyof typeof PATCH_LIMITS): Parsed<number> {
+  const value = Number(text);
+  if (/^\d+$/.test(text.trim()) && value >= 1 && value <= PATCH_LIMITS[what]) return { ok: true, value };
+  return { ok: false, reason: `use a whole number from 1 to ${PATCH_LIMITS[what]}` };
+}
+
+/** What was typed and why it was refused; the saved value is read when the message is shown. */
+interface Refusal { typed: string; reason: string }
+const refusalText = (r: Refusal, saved: string | number) =>
+  `${r.typed.trim() ? `“${r.typed.trim()}”` : "An empty value"} was not saved: ${r.reason}. Still ${saved}.`;
+
+/**
+ * A patch input that never keeps showing a value the scene does not hold. Blur
+ * or Enter commits what was typed; a refused value goes back to the saved one
+ * and reports why, so exports and the patch on screen always agree (#848).
+ */
+function PatchInput<T>({ value, parse, onCommit, onRefusal, ...input }: {
+  value: string | number;
+  parse: (text: string) => Parsed<T>;
+  onCommit: (value: T) => void;
+  onRefusal: (refusal: Refusal | null) => void;
+} & Omit<ComponentProps<"input">, "value" | "onChange" | "onBlur" | "onKeyDown">) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft === null) return;
+    setDraft(null);
+    if (draft === String(value)) return;
+    const parsed = parse(draft);
+    if (parsed.ok) onCommit(parsed.value);
+    else onRefusal({ typed: draft, reason: parsed.reason });
+  };
+  return (
+    <input {...input} value={draft ?? value}
+      onChange={(e) => { setDraft(e.target.value); onRefusal(null); }}
+      onBlur={commit}
+      onKeyDown={(e) => { if (e.key === "Enter") commit(); }} />
+  );
 }
 
 type StageExport = "ground plan" | "section" | "rig MVR" | "flat rig MVR";
@@ -161,6 +214,7 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
   const fixtures = scene.objects.filter((o) => o.kind === "fixture");
   const params = fixtures.map((f) => f.params as FixtureParams);
   const patch = patchTable(scene.objects);
+  const [refusals, setRefusals] = useState<Record<string, Refusal | null>>({});
   const problems = patchProblems(scene.objects);
   const selectedBar = bars.find((b) => selected.includes(b.id)) ?? bars[0];
   // Beam cones in the viewport for the selected fixtures (pools on the floor).
@@ -285,22 +339,24 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
                 const rowProblems = problems.filter((x) => x.id === r.id);
                 const bad = (field: "channel" | "address") => rowProblems.some((x) => x.field === field);
                 const messageId = `patch-problem-${r.id}`;
+                const refusal = (field: "channel" | "address") => refusals[`${r.id}:${field}`];
+                const refuse = (field: "channel" | "address") => (value: Refusal | null) => setRefusals((all) => ({ ...all, [`${r.id}:${field}`]: value }));
+                const refusalId = (field: "channel" | "address") => `patch-refusal-${field}-${r.id}`;
+                const describedBy = (field: "channel" | "address") =>
+                  [refusal(field) && refusalId(field), bad(field) && messageId].filter(Boolean).join(" ") || undefined;
                 return (
                   <Fragment key={r.id}>
                   <tr className={selected.includes(r.id) ? "bg-primary/10 text-primary" : ""} onClick={() => onSelect(r.id, false)}>
                     <td>
-                      <input key={r.channel} aria-label={`Channel of ${r.fixture}`} aria-invalid={bad("channel") || undefined} aria-describedby={bad("channel") ? messageId : undefined} className={`${cell} w-10${bad("channel") ? " text-destructive border-destructive" : ""}`} defaultValue={r.channel} disabled={disabled}
-                        onBlur={(e) => { const v = Number(e.target.value); if (Number.isInteger(v) && v > 0 && v !== fp.channel) set({ channel: v }); }} />
+                      <PatchInput aria-label={`Channel of ${r.fixture}`} aria-invalid={bad("channel") || undefined} aria-describedby={describedBy("channel")} className={`${cell} w-10${bad("channel") ? " text-destructive border-destructive" : ""}`} value={r.channel} disabled={disabled}
+                        parse={(text) => parsePatchNumber(text, "channel")} onRefusal={refuse("channel")}
+                        onCommit={(channel) => { if (channel !== fp.channel) set({ channel }); }} />
                     </td>
                     <td>{r.fixture}</td><td>{r.type}</td><td>{r.position}</td>
                     <td>
-                      <input key={r.address} aria-label={`DMX address of ${r.fixture}`} aria-invalid={bad("address") || undefined} aria-describedby={bad("address") ? messageId : undefined} className={`${cell} w-14${bad("address") ? " text-destructive border-destructive" : ""}`} defaultValue={r.address} disabled={disabled}
-                        onBlur={(e) => {
-                          const m = /^(\d+)\.(\d{1,3})$/.exec(e.target.value.trim());
-                          if (!m) return;
-                          const universe = Number(m[1]), address = Number(m[2]);
-                          if (universe >= 1 && address >= 1 && address <= 512 && (universe !== fp.universe || address !== fp.address)) set({ universe, address });
-                        }} />
+                      <PatchInput aria-label={`DMX address of ${r.fixture}`} aria-invalid={bad("address") || undefined} aria-describedby={describedBy("address")} className={`${cell} w-14${bad("address") ? " text-destructive border-destructive" : ""}`} value={r.address} disabled={disabled}
+                        parse={parsePatchAddress} onRefusal={refuse("address")}
+                        onCommit={(next) => { if (next.universe !== fp.universe || next.address !== fp.address) set(next); }} />
                     </td>
                     <td>
                       <input key={r.colour} type="color" aria-label={`Colour of ${r.fixture}`} className="w-5 h-4 align-middle" defaultValue={r.colour} disabled={disabled}
@@ -312,6 +368,13 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
                     </td>
                     <td><ProvenanceTag value={r.provenance} /></td>
                   </tr>
+                  {(["channel", "address"] as const).map((field) => refusal(field) && (
+                    <tr key={field}>
+                      <td colSpan={8} id={refusalId(field)} role="alert" className="text-destructive pb-1" data-testid="patch-refusal">
+                        {field === "channel" ? "Channel" : "DMX"} {refusalText(refusal(field)!, r[field])}
+                      </td>
+                    </tr>
+                  ))}
                   {rowProblems.length > 0 && (
                     <tr>
                       <td colSpan={8} id={messageId} className="text-destructive pb-1" data-testid="patch-problem">
@@ -618,6 +681,23 @@ function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps)
   );
 }
 
+/** A patch number in the fixture inspector, with the same rules as the patch table. */
+function PatchField({ label, value, disabled, onCommit }: { label: "Channel" | "Universe" | "Address"; value: number; disabled?: boolean; onCommit: (value: number) => void }) {
+  const [refusal, setRefusal] = useState<Refusal | null>(null);
+  const id = useId();
+  return (
+    <div className="text-xs">
+      <label className="block">
+        {label}
+        <PatchInput aria-label={label} inputMode="numeric" aria-describedby={refusal ? id : undefined} className="mt-1 w-full rounded-sm border bg-background px-2 py-1"
+          value={value} disabled={disabled} parse={(text) => parsePatchNumber(text, label.toLowerCase() as keyof typeof PATCH_LIMITS)}
+          onRefusal={setRefusal} onCommit={(next) => { if (next !== value) onCommit(next); }} />
+      </label>
+      {refusal && <p id={id} role="alert" className="text-destructive mt-1">{refusalText(refusal, value)}</p>}
+    </div>
+  );
+}
+
 export function FixtureInspector({ scene, object, onEdit, disabled }: InspectorSectionProps) {
   const p = object.params as FixtureParams;
   const bars = scene.objects.filter((o) => o.kind === "lighting_position");
@@ -654,9 +734,9 @@ export function FixtureInspector({ scene, object, onEdit, disabled }: InspectorS
             {bars.map((b) => <option key={b.id} value={b.id}>{(b.params as LightingPositionParams).label}</option>)}
           </select>
         </label>
-        <NumberField label="Channel" value={p.channel} step={1} min={1} disabled={disabled} onCommit={(v) => set({ channel: Math.round(v) })} />
-        <NumberField label="Universe" value={p.universe} step={1} min={1} disabled={disabled} onCommit={(v) => set({ universe: Math.round(v) })} />
-        <NumberField label="Address" value={p.address} step={1} min={1} max={512} disabled={disabled} onCommit={(v) => set({ address: Math.round(v) })} />
+        <PatchField label="Channel" value={p.channel} disabled={disabled} onCommit={(channel) => set({ channel })} />
+        <PatchField label="Universe" value={p.universe} disabled={disabled} onCommit={(universe) => set({ universe })} />
+        <PatchField label="Address" value={p.address} disabled={disabled} onCommit={(address) => set({ address })} />
         <NumberField label="Beam angle (°)" value={p.beamAngle} step={1} min={1} max={120} disabled={disabled} onCommit={(v) => set({ beamAngle: v })} />
         <label className="block text-xs">
           Colour

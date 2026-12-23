@@ -154,12 +154,15 @@ export async function listTakes(env: Env, userId: string, sceneId: string) {
 /**
  * Make the working scene equal to the take's snapshot through the replace
  * entry. Live scene.settings.takes is kept; Current moves only once the
- * replace is accepted. No generation job is started.
+ * replace is accepted. No generation job is started. With `baseRevision`, a
+ * scene that has changed since the caller looked at it is left alone (#846).
  */
-export async function restoreTake(env: Env, userId: string, id: string) {
+export async function restoreTake(env: Env, userId: string, id: string, baseRevision?: number) {
   const take = await ownedTake(env, userId, id);
   const snapshot = JSON.parse(take.snapshot) as Scene;
   const live = await readScene(env, userId, take.scene_id);
+  if (baseRevision !== undefined && baseRevision !== live.revision)
+    throw new ApiError(409, "The working scene changed after you chose to restore", { revision: live.revision });
   const objects: SceneObjectInput[] = snapshot.objects.map(({ provenance: _p, ...o }) => o);
   const settings = { ...snapshot.settings, takes: takesSettings(live) };
   const response = await sceneRequest(

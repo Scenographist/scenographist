@@ -1,11 +1,11 @@
 import "@shared/registrations";
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { Scene, SceneObject } from "@shared/scene";
 import type { FixtureParams } from "@shared/lens/stage/schema";
 import { viewportBridge } from "@/components/studio/viewport-bridge";
 import { accept, base, mount, obj, stubSvgGeometry } from "./lens-test-utils";
-import { hangFixture } from "./stage";
+import { FixtureInspector, hangFixture, parsePatchAddress } from "./stage";
 import { rigMvr } from "@shared/export/mvr";
 import { strFromU8, unzipSync } from "fflate";
 
@@ -170,4 +170,100 @@ it("stage: Rig MVR (flat) downloads the same rig without group nesting (#144)", 
   } finally {
     click.mockRestore();
   }
+});
+
+const type = (label: string, value: string, how: "blur" | "enter" = "blur") => {
+  const input = screen.getByLabelText(label) as HTMLInputElement;
+  fireEvent.change(input, { target: { value } });
+  if (how === "blur") fireEvent.blur(input);
+  else fireEvent.keyDown(input, { key: "Enter" });
+  return input;
+};
+
+it("stage: a patch address outside its range goes back to the saved one with a reason (#848)", () => {
+  const scene = rig([{ channel: 1, address: 1 }, { channel: 2, address: 2 }]);
+  const m = mount(scene, "Light");
+  const label = "DMX address of Profile 2";
+  for (const [typed, reason] of [
+    ["1.513", "addresses run from 1 to 512"],
+    ["1.0", "addresses run from 1 to 512"],
+    ["0.5", "universes run from 1 to 32767"],
+    ["32768.1", "universes run from 1 to 32767"],
+    ["1.0002", "use universe.address"],
+    ["-1.2", "use universe.address"],
+    ["1/7", "use universe.address"],
+    ["two", "use universe.address"],
+    ["", "use universe.address"],
+  ]) for (const how of ["blur", "enter"] as const) {
+    const input = type(label, typed, how);
+    // The table shows what the scene holds, never the refused text.
+    expect(input.value).toBe("1.002");
+    const alert = screen.getByTestId("patch-refusal");
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.textContent).toContain(typed ? `“${typed}” was not saved` : "An empty value was not saved");
+    expect(alert.textContent).toContain(reason);
+    expect(alert.textContent).toContain("Still 1.002.");
+    expect(input.getAttribute("aria-describedby")).toBe(alert.id);
+  }
+  expect(m.edits).toEqual([]);
+  // The rig written now holds the address on screen.
+  const xml = strFromU8(unzipSync(rigMvr(scene))["GeneralSceneDescription.xml"]);
+  const written = Array.from(new DOMParser().parseFromString(xml, "text/xml").querySelectorAll("Fixture Address"), (a) => a.textContent);
+  expect(written).toEqual(["1", "2"]);
+  // Typing again clears the reason, and a valid address is committed once.
+  fireEvent.change(screen.getByLabelText(label), { target: { value: "1.51" } });
+  expect(screen.queryByTestId("patch-refusal")).toBeNull();
+  type(label, "1.512", "enter");
+  fireEvent.blur(screen.getByLabelText(label));
+  expect(m.edits).toHaveLength(1);
+  expect(accept(scene, m.edits[0]).objects.find((o) => o.id === "f2")!.params).toMatchObject({ universe: 1, address: 512 });
+});
+
+it("stage: patch addresses at the edges of the range are accepted, and the saved one is not written again", () => {
+  expect(parsePatchAddress("1.1")).toEqual({ ok: true, value: { universe: 1, address: 1 } });
+  expect(parsePatchAddress(" 32767.512 ")).toEqual({ ok: true, value: { universe: 32767, address: 512 } });
+  const m = mount(rig([{ address: 2 }]), "Light");
+  type("DMX address of Profile 1", "1.2");
+  type("DMX address of Profile 1", "1.002");
+  expect(m.edits).toEqual([]);
+  expect(screen.queryByTestId("patch-refusal")).toBeNull();
+});
+
+it("stage: a multi-channel footprint past 512 or over a neighbour is kept, flagged and blocks MVR", () => {
+  const scene = rig([{ channel: 1, address: 1 }, { channel: 2, type: "moving head", mode: "3ch", address: 10 }]);
+  const m = mount(scene, "Light");
+  type("DMX address of Profile 2", "1.511");
+  const past = accept(scene, m.edits.at(-1)!);
+  cleanup();
+  mount(past, "Light");
+  expect((screen.getByLabelText("DMX address of Profile 2") as HTMLInputElement).value).toBe("1.511");
+  expect(screen.getByTestId("patch-problem").textContent).toContain("runs past address 512");
+  expect((screen.getByText("Rig MVR").closest("button") as HTMLButtonElement).disabled).toBe(true);
+  cleanup();
+  const again = mount(scene, "Light");
+  type("DMX address of Profile 1", "1.012");
+  const over = accept(scene, again.edits.at(-1)!);
+  cleanup();
+  mount(over, "Light");
+  expect(screen.getAllByTestId("patch-problem")[0].textContent).toContain("Overlaps Profile 2 at DMX 1.012");
+  expect((screen.getByText("Rig MVR").closest("button") as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("stage: a refused channel says why, in the table and in the fixture inspector", () => {
+  const scene = rig([{ channel: 4, address: 2 }]);
+  const m = mount(scene, "Light");
+  expect(type("Channel of Profile 1", "0").value).toBe("4");
+  expect(screen.getByTestId("patch-refusal").textContent).toContain("use a whole number from 1 to 99999. Still 4.");
+  expect(m.edits).toEqual([]);
+  cleanup();
+  const edits: unknown[] = [];
+  render(<FixtureInspector scene={scene} object={scene.objects.find((o) => o.id === "f1")!} onEdit={(ops) => edits.push(ops)} disabled={false} />);
+  for (const [label, typed, saved] of [["Address", "513", "2"], ["Address", "1.5", "2"], ["Universe", "32768", "1"], ["Universe", "", "1"], ["Channel", "100000", "4"]]) {
+    const input = type(label, typed);
+    expect(input.value).toBe(saved);
+    expect(document.getElementById(input.getAttribute("aria-describedby")!)!.textContent).toContain(`Still ${saved}.`);
+  }
+  expect(edits).toEqual([]);
+  type("Address", "512");
+  expect(edits).toMatchObject([[{ type: "set params", id: "f1", params: { address: 512 } }]]);
 });
