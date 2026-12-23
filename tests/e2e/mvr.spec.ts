@@ -1,11 +1,12 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { unzipSync, strFromU8 } from 'fflate';
+import { fixtureOwner } from './fixture-auth';
 import rigs from '../fixtures/mvr/rigs.json' with { type: 'json' };
 
 test('exports an oriented rig through the real queue/R2 package and the existing lighting lens', async ({ page, context }, info) => {
   const api=context.request;
-  expect((await api.post('/api/auth/register',{data:{email:`mvr-${crypto.randomUUID()}@example.test`,password:'test-password-123'}})).status()).toBe(201);
+  await fixtureOwner(context, 'mvr-export');
   // One legitimate owner; independent scenes exercise both nested fixtures and
   // a logical position whose fixtures belong to a different parent.
   for (const rig of [rigs[0], rigs.find(r => r.id === 'architectural')!]) {
@@ -51,7 +52,7 @@ test('exports an oriented rig through the real queue/R2 package and the existing
 
 test('a refused DMX address never stays on screen, and the direct rig and Stage package hold the address shown', async ({ page, context }) => {
   const api=context.request;
-  expect((await api.post('/api/auth/register',{data:{email:`patch-${crypto.randomUUID()}@example.test`,password:'test-password-123'}})).status()).toBe(201);
+  await fixtureOwner(context, 'mvr-patch');
   const rig=rigs[0];
   const project=await (await api.post('/api/projects',{data:{title:'Patch input',category:'stage-design',chatType:'concept'}})).json();
   const scene=await (await api.post(`/api/projects/${project.id}/scenes`,{data:{title:rig.title,bounds:rig.scene.bounds}})).json();
