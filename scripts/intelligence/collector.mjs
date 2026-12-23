@@ -117,6 +117,15 @@ function httpError(code, res, now) {
   return e;
 }
 
+/** Drops an answer that will not be read. Its connection may be gone already, which changes nothing. */
+async function discard(res) {
+  try {
+    await res.body?.cancel?.();
+  } catch {
+    // the status decides
+  }
+}
+
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 // ---------------------------------------------------------------- transport
@@ -147,7 +156,7 @@ export function makeTransport({ fetch, token, apiBase = 'https://api.github.com'
         fail('metadata-unreadable', 'request failed', null);
       }
       if (res.status !== 200) {
-        await res.body?.cancel?.();
+        await discard(res);
         throw httpError('metadata-unreadable', res, now);
       }
       try {
@@ -170,7 +179,7 @@ export function makeTransport({ fetch, token, apiBase = 'https://api.github.com'
       }
       if (res.status === 410) fail('expired');
       if (res.status !== 302) {
-        await res.body?.cancel?.();
+        await discard(res);
         throw httpError('download-failed', res, now);
       }
       const target = allowedDownload(res.headers.get('location'), downloadHosts);
@@ -183,7 +192,7 @@ export function makeTransport({ fetch, token, apiBase = 'https://api.github.com'
         fail('download-failed', 'request failed', null);
       }
       if (blob.status !== 200) {
-        await blob.body?.cancel?.();
+        await discard(blob);
         throw httpError('download-failed', blob, now);
       }
       try {
@@ -281,10 +290,11 @@ export function inAttempt(raw, run) {
 
 /**
  * The windows of the run's other attempts, as the API gives them. An attempt
- * that is gone or cannot be read exactly, or a run with too many attempts,
- * gives a window without times, which every artifact falls in. A refusal is
- * stored for good, so an attempt still under way without times yet, or an
- * error that may pass, is thrown as transient instead: a later try decides.
+ * that is gone (404, 410), or whose metadata is not that attempt's, or a run
+ * with too many attempts, gives a window without times, which every artifact
+ * falls in. A refusal is stored for good, so every other error is thrown (an
+ * expired token or a cut answer says nothing about the attempt), and one still
+ * under way without times yet is thrown as transient: a later try decides.
  */
 async function otherWindows(transport, req) {
   const path = `/repos/${req.repository}/actions/runs/${req.runId}`;
@@ -298,7 +308,7 @@ async function otherWindows(transport, req) {
     try {
       other = readRun(await transport.getJson(`${path}/attempts/${attempt}`), { ...req, attempt });
     } catch (e) {
-      if (!(e instanceof CollectorError) || isTransient(e)) throw e;
+      if (e?.status !== 404 && e?.status !== 410 && e?.code !== 'metadata-mismatch') throw e;
     }
     if (other.status !== undefined && other.status !== 'completed' && (!other.startedAt || !other.updatedAt)) fail('metadata-unreadable', 'another attempt has no times yet', null);
     windows.push(other);
@@ -423,10 +433,11 @@ async function collectArtifact(transport, req, run, trust, raw) {
     if (!(e instanceof CollectorError)) throw e;
     problems.push(e.code);
     // Whether a later try may succeed: backfill (#596) does not store the
-    // attempt while any of its downloads failed this way.
+    // attempt while any of its downloads failed this way. A token or a signed
+    // URL that ran out (401, 403) says nothing about the artifact either.
     const retry =
       e.code === 'download-failed'
-        ? { downloadTransient: isTransient(e), ...(e.rateLimited ? { downloadRateLimited: true } : {}), ...(e.retryAfterMs !== undefined ? { retryAfterMs: e.retryAfterMs } : {}) }
+        ? { downloadTransient: isTransient(e) || [401, 403, 408].includes(e.status), ...(e.rateLimited ? { downloadRateLimited: true } : {}), ...(e.retryAfterMs !== undefined ? { retryAfterMs: e.retryAfterMs } : {}) }
         : {};
     return result(e.code === 'expired' || e.code === 'download-failed' ? 'missing' : 'refused', retry);
   }

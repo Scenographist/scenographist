@@ -207,10 +207,10 @@ rename would leave an empty claim, and the attempt would read as
   times, a trusted manifest's `runAttempt` binds it (`identity-mismatch`).
   Without one, the collector reads the run's other attempts and refuses the
   artifact (`ambiguous-attempt`, nothing downloaded) when another attempt's
-  window also holds it, when a time is missing or the other attempt cannot be
-  read, or when there are more than 20 other attempts. An attempt still under
-  way without times is an error to try again, not a refusal, because a refusal
-  is stored for good. A run with one attempt is never ambiguous. This costs one
+  window also holds it, when a time is missing, the other attempt is gone or
+  its metadata is not its own, or when there are more than 20 other attempts.
+  Any other error there, and an attempt still under way without times, ends the
+  collection without a record, because a refusal is stored for good. A run with one attempt is never ambiguous. This costs one
   extra request per collected attempt, plus one per other attempt, and only
   when an artifact has no `expect` entry.
 - **IDs and errors:** each record has an idempotent `id` (`eventId`). Errors

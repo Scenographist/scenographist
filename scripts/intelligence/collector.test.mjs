@@ -761,6 +761,25 @@ test('one unreadable other attempt refuses only what it could own; one still sta
   assert.equal((await collect(second({ status: 'in_progress', run_started_at: T12, updated_at: T12 }))).artifacts[0].outcome, 'unbound');
 });
 
+test('an error on another attempt that says nothing about it decides nothing', async () => {
+  const { bytes } = artifactZip({ members: MEMBERS });
+  const T = ['10:00', '10:30', '11:00'].map((t) => `2026-12-19T${t}:00Z`);
+  const collect = (answer) => {
+    const api = fakeApi({ attempts: [runMeta({ run_started_at: T[0], updated_at: T[2] }), runMeta({ run_attempt: 2, run_started_at: T[0], updated_at: T[2] })], artifacts: [{ bytes, createdAt: T[1] }] });
+    return collectRun(makeTransport({ token: API_TOKEN, fetch: async (url, init) => (new URL(url).pathname.endsWith('/attempts/2') ? answer() : api.fetch(url, init)) }), request());
+  };
+  for (const status of [401, 403, 408, 429, 451, 500]) await assert.rejects(collect(() => new Response(null, { status })), (e) => e.code === 'metadata-unreadable' && e.status === status, String(status));
+  for (const body of ['', '{"id": 1', '<html>']) await assert.rejects(collect(() => new Response(body, { status: 200 })), { code: 'metadata-unreadable' }, body);
+  for (const status of [404, 410]) assert.deepEqual((await collect(() => new Response(null, { status }))).artifacts[0].problems, ['ambiguous-attempt'], String(status));
+});
+
+test('a failed answer whose connection is already gone still counts by its status', async () => {
+  const broken = async () => ({ status: 503, headers: new Headers(), body: { cancel: async () => { throw new TypeError('terminated'); } } });
+  const transport = makeTransport({ fetch: broken });
+  await assert.rejects(transport.getJson('/x'), (e) => e.code === 'metadata-unreadable' && e.status === 503);
+  await assert.rejects(transport.getZip('/x', 10), (e) => e.code === 'download-failed' && e.status === 503);
+});
+
 test('the other attempts are read strictly, and only when an artifact needs it', async () => {
   const { bytes, manifest } = artifactZip({ members: MEMBERS });
   const lookups = (api) => api.calls.filter((c) => c.host === 'api.github.com' && /\/runs\/\d+$/.test(new URL(c.url).pathname)).length;

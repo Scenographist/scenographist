@@ -679,6 +679,18 @@ test('a download that fails permanently is stored at once as a missing receipt',
     assert.deepEqual([r.outcome, r.problems], ['missing', ['download-failed']]);
   }));
 
+test('a credential that ran out stores nothing, and the next run collects the evidence', () =>
+  withStore(async (out) => {
+    for (const [id, status] of [[831, 401], [832, 403], [833, 408]]) {
+      const run = makeRun(id);
+      const go = (failures) => backfill({ transport: fakeApi([run], { failures }).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+      const s = await go([{ match: /blob\//, statuses: Array(4).fill(status) }]);
+      assert.deepEqual(s.failed, [{ key: `${id}/1`, code: 'download-transient' }], String(status));
+      assert.equal(existsSync(join(out, String(id), '1')), false);
+      assert.deepEqual((await go([])).collected, [`${id}/1`]);
+    }
+  }));
+
 test('a rate-limited download waits as long as storage asks', () =>
   withStore(async (out) => {
     const { waits, sleep } = recorder();
