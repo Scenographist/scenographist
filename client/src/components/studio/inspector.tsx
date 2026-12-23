@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { combinedBox, paletteOf, type Scene, type SceneObject, type SceneOp, type SceneLog } from "@shared/scene";
 import { CadRecipeEditor } from "./cad-recipe-editor";
+import { FabricationFitCheck } from "./fabrication-fit-check";
 import { CAD_KIND, savedCadParamsSchema } from "@shared/native-cad/saved";
 import { PartInspector } from "./part-view";
 import { WorldInspector } from "./world-inspector";
@@ -17,6 +18,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import type { ReactNode } from "react";
 import { inspectorSection, type StudioMode } from "./mode-panels";
 import { dressSettings } from "@shared/dress";
+import { PlanCalibration } from "@/components/experience/plan-calibration";
 export function Inspector({
   scene,
   object,
@@ -78,6 +80,7 @@ export function Inspector({
       <SceneSummary scene={scene}>
         <CadRecipeEditor key={scene.id} sceneId={scene.id} revision={scene.revision}
           disabled={disabled || blockoutSettings(scene).structureLocked} onSelect={onSelect} />
+        <PlanCalibration scene={scene} onEdit={onEdit} disabled={disabled} />
       </SceneSummary>
     );
   if (object.kind === "part")
@@ -126,6 +129,7 @@ export function Inspector({
       </div>
       {savedCad && <CadRecipeEditor key={object.id} sceneId={scene.id} revision={scene.revision} objectId={object.id} object={object} saved={savedCad}
         active={active} disabled={disabled || object.locked || blockoutSettings(scene).structureLocked} />}
+      {savedCad && <FabricationFitCheck key={`fit-${object.id}`} sceneId={scene.id} objectId={object.id} name={object.name} revision={scene.revision} saved={savedCad} />}
       {onIsolate && (
         <Button size="sm" variant="outline" onClick={() => onIsolate(object.id)}>
           Isolate parts <kbd className="ml-2 text-[10px]">⏎</kbd>

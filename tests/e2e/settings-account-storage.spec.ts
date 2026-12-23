@@ -32,7 +32,9 @@ async function project(page: Page) {
 
 /** More › Account names the account; Esc closes More and returns focus to it. */
 async function accountInMore(page: Page, text: string) {
-  const more = page.getByRole('button', { name: 'More: apps, draw, voice, jobs, account' });
+  // On phones More also holds New scene, and its name says so.
+  const phone = page.viewportSize()!.width < 768;
+  const more = page.getByRole('button', { name: `More: ${phone ? 'new scene, ' : ''}apps, draw, voice, jobs, account`, exact: true });
   await more.click();
   await expect(page.getByTestId('more-account')).toContainText(text);
   // The shell holds the account only here now, so a long name must truncate

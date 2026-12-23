@@ -1,5 +1,9 @@
 # Billing live-configuration checklist
 
+> **Historical notice (22 December 2026, #440).** The line below about a 25% margin on
+> Workers AI usage has no current use. Decision D1 in the register of #439 rules out
+> hosted model, CAD and generation services. The Stripe checks still apply.
+
 The owner runs these checks in an isolated Stripe test account and verified staging environment. Repository tests use mocked Stripe and synthetic wallets. Test and live credentials, Stripe objects and project data must stay out of public evidence.
 
 - Confirm the staging session, Worker, D1 and private R2 bindings belong to the intended environment. Record presence of the Stripe API and webhook bindings without values. With either binding absent, verify Settings reports billing unavailable and checkout makes no provider request.

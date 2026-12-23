@@ -3,17 +3,29 @@
 // Recomputes the device class from the reported names, each metric's pass,
 // the comparison status and every claim. Refuses unknown or missing fields, a
 // threshold other than the pinned one, a GPU claim from a CPU or software run,
-// a physical-device claim from a fixture, an observed record without
-// provenance, a missing kernel, mismatched take digests and a missing not-run
-// area. releaseAuthorized is always false: a receipt never authorises release.
+// any claim from a fixture, an observed record without provenance, a metric
+// outside its possible range, a missing kernel, mismatched take digests and a
+// missing not-run area. A device name and provenance text are self-reports, so
+// at most they give physicalDeviceReported; physicalDeviceEvidence stays false
+// until something attests the device. This check never sees the images:
+// verify.ts recomputes the metrics from their bytes. releaseAuthorized is always false: a receipt never authorises release.
 import { classifyDevice, DEVICE_CLASSES } from './classify.mjs';
 import { METRICS, REQUIRED_NOT_RUN, VISUAL_TOLERANCES } from './tolerances.mjs';
 
-export const SCHEMA = 'scenographist.gpu-visual/1';
+export const SCHEMA = 'scenographist.gpu-visual/2';
 export const KERNEL_IDS = ['world-to-view', 'near-clip', 'perspective-project', 'coverage', 'depth-test', 'perspective-correct-interpolation', 'texture-nearest', 'lambert-point-lights', 'proxy-hatch', 'sample-accumulate', 'id-pass', 'display-encode'];
 const HEX64 = /^[0-9a-f]{64}$/;
 const HEX40 = /^[0-9a-f]{40}$/;
 const ZONED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+/** A real calendar date and clock time with a zone. Date.parse alone turns 30 February into 2 March. */
+export function realTimestamp(s) {
+  if (typeof s !== 'string' || !ZONED.test(s)) return false;
+  const [Y, M, D, h, m, sec] = s.match(/\d+/g).map(Number);
+  const t = new Date(Date.UTC(Y, M - 1, D, h, m, sec));
+  const zone = s.match(/[+-](\d{2}):(\d{2})$/);
+  return Y >= 2000 && t.getUTCFullYear() === Y && t.getUTCMonth() === M - 1 && t.getUTCDate() === D && t.getUTCHours() === h && t.getUTCMinutes() === m && t.getUTCSeconds() === sec &&
+    (!zone || (Number(zone[1]) <= 14 && Number(zone[2]) <= 59));
+}
 const TOP = ['schema', 'domain', 'revision', 'dirtyFiles', 'checker', 'observation', 'provenance', 'execution', 'device', 'workload', 'comparison', 'claims', 'releaseAuthorized', 'notRun'];
 
 const exactKeys = (obj, keys, where, problems) => {
@@ -26,15 +38,25 @@ const str = (v) => typeof v === 'string' && v.length > 0;
 
 /** The claims that follow from the record. Nothing else may be claimed. */
 export function claimsOf({ execution, deviceClass, observation, comparisonStatus }) {
-  const gpuExecution = execution?.executed === 'gpu' && execution?.label === 'gpu' && !execution?.fallback;
-  const visualParity = comparisonStatus === 'accepted';
+  // A fixture is a rehearsal of the record: its comparison status stands, but it is not evidence of anything.
+  const observed = observation === 'observed';
+  const gpuExecution = observed && execution?.executed === 'gpu' && execution?.label === 'gpu' && execution?.fallback === false;
+  const visualParity = observed && comparisonStatus === 'accepted';
   return {
     gpuExecution,
     visualParity,
     softwareDeviceEvidence: gpuExecution && deviceClass === 'software' && visualParity,
-    physicalDeviceEvidence: gpuExecution && deviceClass === 'physical' && observation === 'observed' && visualParity,
+    physicalDeviceReported: gpuExecution && deviceClass === 'physical' && visualParity,
+    physicalDeviceEvidence: false,
   };
 }
+
+/**
+ * Largest value each metric can take. The mask metric divides by the reference
+ * foreground, so it can exceed 1 when the candidate covers far more than the
+ * reference; it can never exceed the pixel count.
+ */
+export const metricMax = (name, pixels) => ({ 'silhouette-iou': 1, 'mask-disagreement-outside-edge-band': pixels, 'interior-material-mean-abs-levels': 255 })[name];
 
 export function metricPass(m) {
   return typeof m.value === 'number' && Number.isFinite(m.value) && (m.comparator === '>=' ? m.value >= m.tolerance : m.value <= m.tolerance);
@@ -61,7 +83,7 @@ export function validateGpuVisualReceipt(doc) {
   if (doc.observation === 'observed') {
     if (exactKeys(doc.provenance, ['runner', 'runId', 'collectedAt', 'collector', 'authorisedBy'], 'provenance', problems)) {
       for (const k of ['runner', 'runId', 'collector', 'authorisedBy']) if (!str(doc.provenance[k])) p('provenance-incomplete', `provenance.${k}`);
-      if (!ZONED.test(doc.provenance.collectedAt ?? '') || Number.isNaN(Date.parse(doc.provenance.collectedAt))) p('provenance-incomplete', 'provenance.collectedAt');
+      if (!realTimestamp(doc.provenance.collectedAt)) p('provenance-incomplete', 'provenance.collectedAt');
     }
   }
 
@@ -71,6 +93,9 @@ export function validateGpuVisualReceipt(doc) {
     if (!['gpu', 'cpu-reference'].includes(e.executed)) p('execution', 'execution.executed');
     if (e.executed === 'cpu-reference' && e.label !== 'cpu') p('cpu-labelled-gpu', 'execution.label');
     if (e.executed === 'gpu' && !str(e.renderer)) p('gpu-without-renderer', 'execution.renderer');
+    if (typeof e.fallback !== 'boolean') p('execution', 'execution.fallback');
+    if (e.requested === 'gpu' && e.executed === 'cpu-reference' && !e.fallback) p('execution', 'execution.fallback');
+    if (e.executed === 'gpu' && e.label !== 'gpu') p('execution', 'execution.label');
     if (e.fallback && (e.requested !== 'gpu' || e.executed !== 'cpu-reference')) p('execution', 'execution.fallback');
   }
   const d = doc.device;
@@ -115,6 +140,7 @@ export function validateGpuVisualReceipt(doc) {
         if (m.name !== want.name || m.comparator !== want.comparator) p('metric-set', `comparison.metrics[${i}]`);
         if (m.tolerance !== want.tolerance) p('tolerance-changed', `comparison.metrics[${i}].tolerance`);
         if (typeof m.value !== 'number' || !Number.isFinite(m.value)) p('non-finite-metric', `comparison.metrics[${i}].value`);
+        else if (m.value < 0 || m.value > metricMax(want.name, w?.width * w?.height)) p('metric-range', `comparison.metrics[${i}].value`);
         if (m.pass !== metricPass(m)) p('metric-pass-mismatch', `comparison.metrics[${i}]`);
       });
       status = metrics.length === METRICS.length && metrics.every((m, i) => m?.tolerance === METRICS[i].tolerance && metricPass(m)) ? 'accepted' : 'rejected';
@@ -133,7 +159,7 @@ export function validateGpuVisualReceipt(doc) {
   });
   const required = [...REQUIRED_NOT_RUN];
   if (status === 'not-run') required.push('visual-comparison');
-  if (!want.physicalDeviceEvidence) for (const area of required)
+  for (const area of required)
     if (!areas.some((n) => n?.area === area)) p('missing-not-run', area);
   return problems;
 }

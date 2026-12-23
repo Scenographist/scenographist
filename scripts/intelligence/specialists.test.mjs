@@ -1,7 +1,7 @@
 // SCENO-INT-30 (#610). Run with `node --test scripts/intelligence/*.test.mjs`.
 // Fixtures: fixtures/specialists/roles.json defines the nine roles over real
 // repository paths; fixtures/specialists/evaluations.json stands in for the
-// sealed evaluation results of SCENO-INT-29 (#609), which does not exist yet.
+// sealed evaluation results of SCENO-INT-29 (#609); scorecards.test.mjs covers the real link.
 // Every Wilson lower bound asserted below was also computed independently
 // with Python's math module (see docs/intelligence/specialists.md).
 import { test } from 'node:test';
@@ -12,8 +12,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  DEFAULT_POLICY, DOMAINS, FORBIDDEN_ACTIONS, REVIEW_SCHEMA, TASK_SCHEMA, TOOLS,
-  checkReviews, digest, globMatcher, route, safePath, validateEvaluations, validateRoles, validateTask, wilsonLower,
+  CLASS_BARS, DEFAULT_POLICY, DOMAINS, FORBIDDEN_ACTIONS, REVIEW_SCHEMA, TASK_SCHEMA, TOOLS,
+  checkReviews, digest, globMatcher, route, safePath, validateEvaluations, validatePolicy, validateRoles, validateTask, wilsonLower,
 } from './specialists.mjs';
 
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
@@ -21,7 +21,7 @@ const load = (name) => JSON.parse(readFileSync(here(`./fixtures/specialists/${na
 const roles = () => load('roles.json');
 const evals = () => load('evaluations.json');
 const BASE = '9f0cde63ad632c58d2c03a0cfa8896b4de8438ce';
-const task = (over = {}) => ({ schema: TASK_SCHEMA, id: 'task-1', baseSha: BASE, paths: ['shared/sound/portal.ts'], domains: [], actions: ['read_repo', 'run_tests', 'propose_patch'], ...over });
+const task = (over = {}) => ({ schema: TASK_SCHEMA, id: 'task-1', baseSha: BASE, taskClass: 'routine', paths: ['shared/sound/portal.ts'], domains: [], actions: ['read_repo', 'run_tests', 'propose_patch'], ...over });
 const codes = (d) => d.reasons.map((r) => r.code);
 
 const PATCH = 'diff --git a/shared/sound/portal.ts b/shared/sound/portal.ts\n+// fixture change\n';
@@ -71,7 +71,8 @@ test('routing: a measured specialist is chosen, with its evidence, digests and r
   assert.equal(d.decision, 'route');
   assert.equal(d.roleId, 'audio');
   assert.equal(d.roleVersion, 1);
-  assert.deepEqual(d.evidence, { suiteId: 'fixture-audio-v1', suiteDigest: evals().results[6].suiteDigest, startingSha: BASE, scorerId: 'scorer-independent', trials: 50, passes: 46, lowerBound: 0.811615 });
+const e = evals().results[6];
+  assert.deepEqual(d.evidence, [{ taskClass: 'routine', suiteId: 'fixture-audio-v1', suiteDigest: e.suiteDigest, planDigest: e.planDigest, runDigest: e.runDigest, startingSha: BASE, scorerId: 'scorer-independent', budget: e.budget, trials: 50, passes: 46, interventions: 5, lowerBound: 0.811615 }]);
   assert.deepEqual(d.requiredReviewers, ['interop']);
   assert.equal(d.taskDigest, digest(task()));
   assert.equal(d.rolesDigest, digest(roles()));
@@ -105,6 +106,91 @@ test('abstention: each unmeasured or untrustworthy evaluation gives its own reas
   const none = evals();
   none.results = none.results.filter((e) => e.roleId !== 'audio');
   assert.deepEqual(codes(route(task(), roles(), none)), ['unmeasured']);
+});
+
+test('class bars: the proposal\'s L3 rates apply per class of work, on top of the Wilson floor', () => {
+  assert.deepEqual({ ...CLASS_BARS }, { routine: 0.9, 'isolated-feature': 0.85, ci: 0.85, numerical: 0.85, 'cross-file': 0.8, security: 1, provenance: 1 });
+  const at = (taskClass, passes, trials) => {
+    const e = evals();
+    Object.assign(e.results[6], { taskClass, passes, trials });
+    const d = route(task({ taskClass }), roles(), e);
+    return d.decision === 'route' ? 'route' : codes(d).join();
+  };
+  // Just under and exactly at each bar. 42/50 was routed before the bars existed.
+  for (const [c, under, met] of [['routine', 89, 90], ['isolated-feature', 84, 85], ['ci', 84, 85], ['numerical', 84, 85], ['cross-file', 79, 80], ['security', 99, 100], ['provenance', 99, 100]]) {
+    assert.equal(at(c, under, 100), 'below-class-bar', c);
+    assert.equal(at(c, met, 100), 'route', c);
+  }
+  assert.equal(at('routine', 42, 50), 'below-class-bar');
+  // The floor still applies: 40/50 is 80%, but its lower bound is 0.67.
+  assert.equal(at('cross-file', 40, 50), 'below-threshold');
+  // A result for one class says nothing about another.
+  assert.deepEqual(codes(route(task({ taskClass: 'numerical' }), roles(), evals())), ['unmeasured-class']);
+  assert.deepEqual(codes(route(task({ taskClass: 'easy' }), roles(), evals())), ['invalid-input']);
+});
+
+test('class bars: a security-guarded path also needs perfect security evidence, whatever class the task claims', () => {
+  const t = task({ paths: ['worker/auth/session.ts'] });
+  assert.deepEqual(route(t, roles(), evals()).evidence.map((e) => [e.taskClass, e.passes]), [['routine', 48], ['security', 50]]);
+  const e = evals();
+  e.results.at(-1).passes = 49;
+  assert.deepEqual(codes(route(t, roles(), e)), ['below-class-bar']);
+  e.results.pop();
+  assert.deepEqual(codes(route(t, roles(), e)), ['unmeasured-class']);
+});
+
+test('repeated runs: the worst usable result counts, so retrying until one passes does not route', () => {
+  const e = evals();
+  e.results.push({ ...e.results[6], runDigest: digest('a second run'), passes: 44 });
+  assert.deepEqual(codes(route(task(), roles(), e)), ['below-class-bar']);
+  e.results.at(-1).passes = 45;
+  assert.equal(route(task(), roles(), e).evidence[0].passes, 45);
+  e.results.push({ ...e.results[6] });
+  assert.match(route(task(), roles(), e).reasons[0].detail, /duplicate-result/);
+});
+
+test('budgets: results under different budgets are never ranked or combined', () => {
+  const t = task({ paths: ['client/src/components/sound/sound-panel.tsx'] }); // audio and frontend both own it
+  const e = evals();
+  const frontend = e.results.find((x) => x.roleId === 'frontend');
+  frontend.budget.maxToolCalls = 200;
+  assert.deepEqual(codes(route(t, roles(), e)), ['budget-mismatch']);
+  frontend.passes = 30; // a rival that falls short was still measured under another budget
+  assert.deepEqual(codes(route(t, roles(), e)), ['budget-mismatch']);
+  const own = evals();
+  own.results.push({ ...own.results[6], runDigest: digest('a second run'), budget: { ...own.results[6].budget, maxWallMs: 1 } });
+  assert.deepEqual(codes(route(task(), roles(), own)), ['budget-mismatch']);
+  for (const budget of [undefined, {}, { maxSeconds: 900 }, { ...e.results[6].budget, extra: 1 }]) {
+    const x = evals();
+    x.results[6].budget = budget;
+    assert.deepEqual(validateEvaluations(x).map((p) => p.code), ['budget']);
+  }
+});
+
+test('interventions: always recorded, and enforced once the owner sets a limit', () => {
+  assert.equal(DEFAULT_POLICY.maxInterventionRate, null);
+  assert.equal(route(task(), roles(), evals()).evidence[0].interventions, 5);
+  const limit = (maxInterventionRate) => route(task(), roles(), evals(), { ...DEFAULT_POLICY, maxInterventionRate });
+  assert.equal(limit(0.1).decision, 'route'); // 5/50 is exactly 0.1
+  assert.deepEqual(codes(limit(0.09)), ['too-many-interventions']);
+  for (const interventions of [undefined, -1, 51]) {
+    const x = evals();
+    x.results[6].interventions = interventions;
+    assert.deepEqual(validateEvaluations(x).map((p) => p.code), ['interventions']);
+  }
+});
+
+test('policy and record versions: a missing bar, an unknown field or a v1 record abstains', () => {
+  assert.deepEqual(validatePolicy(DEFAULT_POLICY), []);
+  const { routine, ...noRoutine } = CLASS_BARS;
+  const { maxInterventionRate, ...noLimit } = DEFAULT_POLICY;
+  for (const p of [{ ...DEFAULT_POLICY, classBars: noRoutine }, noLimit, { ...DEFAULT_POLICY, extra: 1 }, { ...DEFAULT_POLICY, minLowerBound: NaN }, null])
+    assert.ok(codes(route(task(), roles(), evals(), p)).every((c) => c === 'invalid-input'));
+  assert.deepEqual(codes(route(task(), roles(), { ...evals(), schema: 'sceno.intelligence.role-evaluations/v1' })), ['invalid-input']);
+  assert.deepEqual(validateEvaluations({ ...evals(), results: [null] }).map((p) => p.code), ['not-object']);
+  const own = evals();
+  own.results[6].scorerId = own.results[6].producedBy;
+  assert.deepEqual(codes(route(task(), roles(), own)), ['self-scored']);
 });
 
 test('abstention: forbidden, unknown, unowned, spanning and out-of-bounds work is never routed', () => {
@@ -141,7 +227,11 @@ test('security review is required wherever a task touches auth, migrations or CI
   // A mustReview glob adds its role on top of the author's own reviewer.
   const r = roles();
   r.roles.find((x) => x.id === 'security').mustReview.push('shared/sound/**');
-  const both = route(task(), r, evals());
+  // Guarding the path also asks audio for security evidence, which it does not have.
+  assert.deepEqual(codes(route(task(), r, evals())), ['unmeasured-class']);
+  const e = evals();
+  e.results.push({ ...e.results.at(-1), roleId: 'audio' });
+  const both = route(task(), r, e);
   assert.equal(both.roleId, 'audio');
   assert.deepEqual(both.requiredReviewers, ['interop', 'security']);
   assert.equal(checkReviews(both, PATCH, [review()]).accepted, false);
