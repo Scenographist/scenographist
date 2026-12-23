@@ -1,0 +1,99 @@
+{
+  "browser": "156.0.8078.79",
+  "expected": {
+    "onsetSamples": 480,
+    "sampleTolerance": 0,
+    "gainTolerance": 1e-06
+  },
+  "observed": {
+    "distanceM": 3.43,
+    "sampleRate": 48000,
+    "onsetSamples": 480,
+    "path": "through_opening",
+    "manifestDigest": "2955cc9c5c4624d60fabecaa4e682e92d88fb576211f3259a581fb43cc67037c",
+    "fromStart": {
+      "take": {
+        "takeId": "take-a",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sceneRevision": 5
+      },
+      "gainDb": -6,
+      "cues": [
+        {
+          "type": "start",
+          "emitterId": "stereo-emitter",
+          "cueId": "light",
+          "pass": 0,
+          "sample": 48000,
+          "offsetFrames": 0,
+          "when": 1
+        }
+      ],
+      "channels": [
+        {
+          "channel": "L",
+          "decodedPeak": 1,
+          "impulses": [
+            {
+              "sample": 48480,
+              "peak": 0.5011872053146362
+            }
+          ]
+        },
+        {
+          "channel": "R",
+          "decodedPeak": 1,
+          "impulses": [
+            {
+              "sample": 48481,
+              "peak": 0.5011872053146362
+            }
+          ]
+        }
+      ]
+    },
+    "reopenedAfterSeek": {
+      "take": {
+        "takeId": "take-a",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sceneRevision": 5
+      },
+      "gainDb": -6,
+      "cues": [
+        {
+          "type": "start",
+          "emitterId": "stereo-emitter",
+          "cueId": "light",
+          "pass": 0,
+          "sample": 48000,
+          "offsetFrames": 0,
+          "when": 0.0020833333333333333
+        }
+      ],
+      "channels": [
+        {
+          "channel": "L",
+          "decodedPeak": 1,
+          "impulses": [
+            {
+              "sample": 580,
+              "peak": 0.5011872053146362
+            }
+          ]
+        },
+        {
+          "channel": "R",
+          "decodedPeak": 1,
+          "impulses": [
+            {
+              "sample": 581,
+              "peak": 0.5011872053146362
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "physicalListening": false,
+  "venueMeasurement": false
+}

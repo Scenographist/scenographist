@@ -12,8 +12,9 @@ correctness, and both closed validators refuse one. A fully covered file can
 still have tests that notice nothing. The `npm-audit.mjs` result below has 100%
 line and function coverage and 10 surviving mutants.
 
-The schemas are provisional. SCENO-INT-03 (#583, Session 01) owns the closed
-schemas. Symbols are `<file>#<function>:<line>` until SCENO-INT-23 (#640)
+The shared schemas of #583 have no coverage or mutation kind, so
+`validateCoverage()` and `validateMutation()` are the closed checks. Digests use
+the same canonical JSON as #583's `recordDigest()`. Symbols are `<file>#<function>:<line>` until SCENO-INT-23 (#640)
 provides graph symbol IDs to reconcile with. Assertion-level mapping waits on
 SCENO-INT-04 (#641). This module maps test **files** to symbols.
 

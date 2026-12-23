@@ -196,6 +196,17 @@ it("keeps the scene in view after the first add on a phone, and Adjust opens the
   }
 });
 
+it("says a held edit is not saved yet, on a phone and on a desktop", () => {
+  for (const mobile of [true, false]) {
+    const { props, rerender } = renderGuided({ mobile });
+    expect(screen.getByTestId("guided-save-state").textContent).toContain("saved");
+    rerender(<GuidedStudio {...props} history={{ ...props.history, unsaved: "offline" }} />);
+    expect(screen.getByTestId("guided-save-state").textContent).toContain("Not saved yet");
+    expect(screen.getByTestId("guided-save-state").textContent).not.toContain("All changes saved");
+    cleanup();
+  }
+});
+
 it("opens the size panel for a scene pick after an arrow key stayed on the selected row", () => {
   const { props, rerender } = renderGuided({ selected: ["Bench 1"] });
   fireEvent.keyDown(screen.getByRole("option", { name: "Bench 1" }), { key: "Home" });

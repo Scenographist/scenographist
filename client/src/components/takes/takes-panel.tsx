@@ -641,7 +641,7 @@ export function TakesPanel({
         {list.isLoading ? (
           <p role="status">Loading takes…</p>
         ) : list.error ? (
-          <p role="alert">{list.error.message}</p>
+          <p role="alert">{serverReason(list.error)}</p>
         ) : view === "tree" ? (
           <>
             {takes.length === 1 && (

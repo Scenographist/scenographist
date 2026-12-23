@@ -23,7 +23,7 @@ import { GuidedObjectList, type ObjectListHandle } from "./guided-object-list";
 
 export type GuidedView = "perspective" | "plan";
 
-interface History { pending: boolean; canUndo: boolean; canRedo: boolean; undo: () => Promise<void>; redo: () => Promise<void> }
+interface History { pending: boolean; canUndo: boolean; canRedo: boolean; undo: () => Promise<void>; redo: () => Promise<void>; unsaved?: string | null }
 
 export interface GuidedTools {
   onRehearse: () => void;
@@ -48,7 +48,7 @@ type Direction = (typeof directions)[number]["id"];
  * from a control the person has moved to in the meantime. */
 const focusIsFree = () => !document.activeElement || document.activeElement === document.body;
 
-export function GuidedSaveState({ pending, connection, refused, compact = false, inline = false }: { pending: boolean; connection: string; refused?: string; compact?: boolean; inline?: boolean }) {
+export function GuidedSaveState({ pending, connection, refused, unsaved, compact = false, inline = false }: { pending: boolean; connection: string; refused?: string; unsaved?: string | null; compact?: boolean; inline?: boolean }) {
   // Status is text plus a mark, never colour alone. Compact (Field's slim
   // header, #156) shows a short word; the full wording stays its title.
   // Inline (Guided's phone header, #5) is the same short word without a box,
@@ -56,6 +56,9 @@ export function GuidedSaveState({ pending, connection, refused, compact = false,
   const label = (full: string, short: string) => inline ? <><span aria-hidden title={full}>{short}</span><span className="sr-only">{full}</span></>
     : compact ? <span title={full}>{short}</span> : full;
   const className = inline ? "relative shrink-0 border-0 bg-transparent p-0" : undefined;
+  // The status bar says why, and what to do about it.
+  const kept = "Your last changes are kept on this page and are not saved yet";
+  if (unsaved) return <StatusLabel role="status" className={className} intent="warning" data-testid="guided-save-state"><span aria-hidden>!</span>{inline ? label(kept, "Not saved yet") : <span title={kept}>Not saved yet</span>}</StatusLabel>;
   if (pending) return <StatusLabel role="status" className={className} intent="working" data-testid="guided-save-state"><span aria-hidden>◌</span>Saving…</StatusLabel>;
   if (refused) return <StatusLabel role="status" className={className} intent="error" data-testid="guided-save-state"><span aria-hidden>✕</span>{label("Last edit not saved · rolled back", inline ? "Not saved" : "Not saved · rolled back")}</StatusLabel>;
   if (connection !== "live")
@@ -300,7 +303,7 @@ export function GuidedStudio({
             <h1 className="truncate font-serif text-lg leading-6" title={scene.title}>{scene.title}</h1>
             <span className="sr-only">{details}</span>
             <div className="flex h-4 min-w-0 items-center gap-1.5 text-[11px] leading-4">
-              <GuidedSaveState inline pending={history.pending} connection={connection} refused={refusedMessage} />
+              <GuidedSaveState inline pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} />
               <p role="status" data-testid="guided-selection-bar" className={cn("relative min-w-0 truncate", panelOpen && object && "hidden")}>
                 <span aria-hidden className="text-muted-foreground">· </span>
                 {object ? (<>
@@ -318,7 +321,7 @@ export function GuidedStudio({
         <header className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1.5">
           <h1 className="min-w-0 truncate font-serif text-xl leading-tight">{scene.title}</h1>
           <span className="text-[11px] text-muted-foreground">{details}</span>
-          <span className="ml-auto"><GuidedSaveState pending={history.pending} connection={connection} refused={refusedMessage} /></span>
+          <span className="ml-auto"><GuidedSaveState pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} /></span>
         </header>
       )}
       <p className="sr-only" role="status" aria-live="polite" data-testid="guided-announcer" key={announcement.key}>{announcement.text}</p>

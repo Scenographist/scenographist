@@ -20,8 +20,8 @@
 // No npm dependency is used. The Vitest suites are out of scope: no Vitest
 // coverage provider is installed, and adding one is an owner decision.
 // Symbols are `<file>#<function>:<line>` from LCOV FN records; SCENO-INT-23
-// (#640) will provide graph symbol IDs to reconcile with. SCENO-INT-03 (#583)
-// owns the closed schemas; validateCoverage() is provisional.
+// (#640) provides the graph symbol IDs. #583 has no coverage kind, so
+// validateCoverage() is this document's closed check.
 //
 // Usage:
 //   node scripts/intelligence/coverage.mjs <out.json> --sha <40-hex> <test-file>... [--root <dir>]

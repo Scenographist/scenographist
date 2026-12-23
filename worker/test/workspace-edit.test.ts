@@ -1,0 +1,210 @@
+import { env, runInDurableObject } from "cloudflare:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AUTHORING_REQUIREMENTS } from "../../shared/authoring-constraints";
+import type { Scene, SceneLog } from "../../shared/scene";
+import { spatialMetres } from "../../shared/spatial-intent";
+import { workspacePlan, type WorkspaceAction } from "../../shared/workspace-edit";
+import { createScene, edit, getScene, primitive } from "./scene-fixtures";
+import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { defaultCommandModel } from "../services/sceneCommands";
+
+const quantity = (text: string, locale: "en" | "fr" | "tr" | "ar" = "en") =>
+  ({ text, locale, evidence: "designer-supplied" as const });
+const position = (target: string, text: string): WorkspaceAction =>
+  ({ kind: "position", axis: "x", target, quantity: quantity(text) });
+const separation = { id: "clear-pair", requirement: "Keep check points apart", kind: "minimum-centre-distance", objects: ["a", "b"], metres: 3 };
+const points = (id: string, x: number) => primitive("box", id, {
+  position: { x, y: 1, z: 0 }, size: { width: 1, height: 1, depth: 1 },
+});
+
+describe("offline spatial intent", () => {
+  const sample: Scene = {
+    id: "fixture", projectId: "fixture", title: "Venue", discipline: "stage",
+    bounds: { width: 24, height: 12, depth: 18 }, revision: 2,
+    settings: { [AUTHORING_REQUIREMENTS]: [separation] },
+    objects: [{ ...points("a", 0), provenance: "exact" }, { ...points("b", 4), provenance: "exact" }],
+  };
+  it.each([
+    ["1,20 m", "fr", 1.2], ["1,20 m", "tr", 1.2], ["١٫٢٠ m", "ar", 1.2],
+    ["120 cm", "en", 1.2], ["-1 ft 6 in", "en", -0.4572], ["−20 cm", "fr", -0.2],
+    ["1,20 m", "en", null], ["1,2.0 m", "fr", null], ["2", "en", null], ["١٬٢٠٠ m", "ar", null],
+  ] as const)("parses %s only under explicit notation", (text, locale, expected) => {
+    const result = spatialMetres(quantity(text, locale));
+    if (expected === null) expect(result).toBeNull();
+    else expect(result).toBeCloseTo(expected, 9);
+  });
+
+  const intents: { title: string; action: WorkspaceAction; answer: number }[] = [
+    { title: "English opening", action: { kind: "resize", target: "a", axis: "width", mode: "delta", quantity: quantity("20 cm") }, answer: 1.2 },
+    { title: "French opening", action: { kind: "resize", target: "a", axis: "width", mode: "absolute", quantity: quantity("1,20 m", "fr") }, answer: 1.2 },
+    { title: "Turkish depth", action: { kind: "resize", target: "a", axis: "depth", mode: "absolute", quantity: quantity("1,20 m", "tr") }, answer: 1.2 },
+    { title: "Arabic height", action: { kind: "resize", target: "a", axis: "height", mode: "absolute", quantity: quantity("١٫٢٠ m", "ar") }, answer: 1.2 },
+    { title: "Signed position", action: position("a", "-1 m"), answer: -1 },
+    { title: "Mixed units", action: { kind: "position", target: "a", axis: "z", quantity: quantity("1 m 20 cm") }, answer: 1.2 },
+    { title: "Observer left", action: { kind: "relative", target: "a", reference: "b", direction: "left", observer: "facing-negative-z", quantity: quantity("5 m") }, answer: -1 },
+    { title: "Observer right", action: { kind: "relative", target: "a", reference: "b", direction: "right", observer: "facing-negative-z", quantity: quantity("3 m") }, answer: 7 },
+  ];
+  const matrix = intents.flatMap(fixture => (["valid", "missing-unit", "locked"] as const)
+    .flatMap(quality => (["fresh", "after unrelated human edit"] as const)
+      .map(lifecycle => ({ ...fixture, quality, lifecycle }))));
+  it.each(matrix)("$title · $quality · $lifecycle", ({ action, answer, quality, lifecycle }) => {
+    const before = structuredClone(sample);
+    if (lifecycle !== "fresh") {
+      before.revision += 1;
+      before.objects[1].name = "Designer edit retained";
+    }
+    if (quality === "locked") before.objects[0].locked = true;
+    const original = structuredClone(before);
+    const candidate = quality === "missing-unit"
+      ? { ...action, quantity: { ...action.quantity, text: "1.2" } } : action;
+    const result = workspacePlan(before, candidate);
+    expect(before).toEqual(original);
+    if (quality === "valid") expect(result).toMatchObject({ state: "ready", after: answer });
+    else if (quality === "locked") expect(result).toMatchObject({ state: "blocked", violations: [{ code: "object-locked" }] });
+    else expect(result).toMatchObject({ state: "clarify" });
+  });
+
+  it("agrees with an independent integer-axis enumerator and checks each alternate", () => {
+    for (let x = -6; x <= 8; x++) {
+      if (x === 0) continue;
+      // Only X differs for this fixture. The native planner checks the full
+      // scene separately, including the protected Euclidean centre distance.
+      const acceptable = Math.abs(4 - x) >= 3;
+      expect(workspacePlan(sample, position("a", `${x} m`)).state).toBe(acceptable ? "ready" : "blocked");
+    }
+  });
+  it("distinguishes viewpoints and asks when the observer or scale is missing", () => {
+    const action = { kind: "relative", target: "a", reference: "b", direction: "left", quantity: quantity("5 m") } as const;
+    expect(workspacePlan(sample, { ...action, observer: null })).toMatchObject({ state: "clarify" });
+    expect(workspacePlan(sample, { ...action, observer: "facing-negative-z" })).toMatchObject({ state: "ready", after: -1 });
+    expect(workspacePlan(sample, { ...action, observer: "facing-positive-z" })).toMatchObject({ state: "ready", after: 9 });
+    expect(workspacePlan(sample, { ...action, observer: "facing-positive-z",
+      quantity: { ...action.quantity, evidence: "reference-estimate" } })).toMatchObject({ state: "clarify" });
+  });
+  it("rejects geometry that passes the width rule but breaks an independent requirement", () => {
+    const checks = [
+      { kind: "minimum-width", id: "opening", requirement: "Keep the opening wide", object: "a", metres: 0.9 },
+      { kind: "minimum-width", id: "access", requirement: "Keep the access envelope", object: "a", metres: 1 },
+    ];
+    const repaired = workspacePlan({ ...sample, settings: { [AUTHORING_REQUIREMENTS]: checks } }, {
+      kind: "resize", target: "a", axis: "width", mode: "absolute", quantity: quantity("95 cm"),
+    });
+    expect(repaired).toMatchObject({ state: "blocked", checks: { rules: [
+      { ruleId: "opening", status: "satisfied" }, { ruleId: "access", status: "violated" },
+    ] } });
+  });
+});
+
+describe("owner-scoped workspace draft", () => {
+  let owner: TestUser, scene: Scene;
+  beforeEach(async () => {
+    await resetDatabase();
+    owner = await registerUser("workspace-edit@example.test");
+    scene = await createScene(owner);
+    const setup = await edit(owner, scene.id, [
+      { type: "add", object: points("a", 0) }, { type: "add", object: points("b", 4) },
+      { type: "set scene setting", key: AUTHORING_REQUIREMENTS, value: [separation] },
+    ]);
+    expect(setup.status, await setup.clone().text()).toBe(200);
+    scene = await getScene(owner, scene.id);
+  });
+
+  const send = (path: string, data: unknown, user = owner) =>
+    requestAs(user, `/api/scenes/${scene.id}/workspace-edit/${path}`, json("POST", data));
+  const preview = async (action: WorkspaceAction) => {
+    const res = await send("preview", { action, baseRevision: scene.revision });
+    expect(res.status).toBe(200);
+    const result = await res.json() as Record<string, unknown>;
+    expect(result.state).toBe("ready");
+    return { id: result.id, digest: result.digest, quotedCredits: result.quotedCredits };
+  };
+
+  it.each([false, true])("accepts one of the two inward edits and refuses the stale second (%s)", async reverse => {
+    const left = await preview(position("a", "1 m")), right = await preview(position("b", "3 m"));
+    const [first, second] = reverse ? [right, left] : [left, right];
+    expect((await send("apply", first)).status).toBe(200);
+    expect((await send("apply", second)).status).toBe(409);
+    const current = await getScene(owner, scene.id);
+    expect(current.revision).toBe(scene.revision + 1);
+    const blocked = await send("preview", { action: reverse ? position("a", "1 m") : position("b", "3 m"), baseRevision: current.revision });
+    expect(await blocked.json()).toMatchObject({ state: "blocked", checks: { rules: [{ ruleId: "clear-pair", actual: 2, unit: "m", status: "violated" }] } });
+  });
+
+  it("applies once after duplicate delivery, undoes by compensating revision and preserves frozen bytes", async () => {
+    const saved = await requestAs(owner, `/api/scenes/${scene.id}/takes`, json("POST", { name: "Frozen before edits" }));
+    expect(saved.status).toBe(201);
+    const take = await saved.json() as { id: string };
+    scene = await getScene(owner, scene.id);
+    const frozen = () => env.DB.prepare("SELECT snapshot FROM takes WHERE id = ?").bind(take.id).first<{ snapshot: string }>();
+    const before = await frozen();
+    expect(before?.snapshot).toBeTruthy();
+    const proposal = await preview(position("a", "1 m"));
+    const results = await Promise.all([send("apply", proposal), send("apply", proposal)]);
+    expect(results.map(result => result.status)).toEqual([200, 200]);
+    const bodies = await Promise.all(results.map(r => r.json<{ revision: number; replayed: boolean }>()));
+    expect(bodies.map(result => result.replayed).sort()).toEqual([false, true]);
+    expect(bodies.map(result => result.revision)).toEqual([scene.revision + 1, scene.revision + 1]);
+    expect((await send("undo", proposal)).status).toBe(200);
+    expect(await (await send("undo", proposal)).json()).toMatchObject({ replayed: true, revision: scene.revision + 2 });
+    const reopened = await getScene(owner, scene.id);
+    expect(reopened.objects).toEqual(scene.objects);
+    expect(await frozen()).toEqual(before);
+    const log = await (await requestAs(owner, `/api/scenes/${scene.id}/ops?since=${scene.revision}`)).json<SceneLog[]>();
+    expect(log.map(entry => entry.source)).toEqual([`workspace-edit:${proposal.id}`, `workspace-undo:${proposal.id}`]);
+    expect(log.map(entry => entry.workspaceEvidence)).toMatchObject(["apply", "undo"].map(phase => ({
+      phase, approvalId: proposal.id, digest: proposal.digest,
+      action: { target: "a", quantity: { text: "1 m", locale: "en", evidence: "designer-supplied" } },
+    })));
+  });
+
+  it("guards ownership, edited quotes, cancelled approvals, and a conflicting later manual edit", async () => {
+    const other = await registerUser("workspace-other@example.test");
+    const proposal = await preview(position("a", "1 m"));
+    expect((await send("apply", proposal, other)).status).toBe(404);
+    expect((await send("apply", { ...proposal, quotedCredits: 1 })).status).toBe(400);
+    expect((await send("apply", { ...proposal, digest: "0".repeat(64) })).status).toBe(404);
+    expect((await send("cancel", proposal)).status).toBe(204);
+    expect((await send("apply", proposal)).status).toBe(404);
+    expect((await getScene(owner, scene.id)).revision).toBe(scene.revision);
+    const live = await preview(position("a", "1 m"));
+    expect((await send("apply", live)).status).toBe(200);
+    expect((await edit(owner, scene.id, [{ type: "move", id: "a", position: { x: 0.5, y: 1, z: 0 } }])).status).toBe(200);
+    expect((await send("undo", live)).status).toBe(409);
+    expect((await getScene(owner, scene.id)).objects[0].position.x).toBe(0.5);
+  });
+
+  it("refuses expired approval without changing the scene", async () => {
+    const proposal = await preview(position("a", "1 m"));
+    const stub = env.SCENE_GRAPH.get(env.SCENE_GRAPH.idFromName(scene.id));
+    await runInDurableObject(stub, async (_instance, state) => {
+      const records = await state.storage.get<{ id: string; expires: number }[]>("workspace-edit-previews/v1");
+      expect(records).toHaveLength(1);
+      await state.storage.put("workspace-edit-previews/v1", records!.map(record => ({ ...record, expires: Date.now() - 10 })));
+    });
+    expect((await send("apply", proposal)).status).toBe(409);
+    expect((await getScene(owner, scene.id)).revision).toBe(scene.revision);
+  });
+
+  it("preserves newer parent changes and refuses deleting a protected dependency", async () => {
+    expect((await edit(owner, scene.id, [{ type: "remove", id: "b" }])).status).toBe(422);
+    expect((await getScene(owner, scene.id)).revision).toBe(scene.revision);
+    const proposal = await preview(position("a", "1 m"));
+    expect((await edit(owner, scene.id, [
+      { type: "add", object: points("parent", -5) },
+      { type: "reparent", id: "a", parentId: "parent" },
+    ])).status).toBe(200);
+    expect((await send("apply", proposal)).status).toBe(409);
+    expect((await getScene(owner, scene.id)).objects.find(object => object.id === "a")).toMatchObject({
+      parentId: "parent", position: { x: 0 },
+    });
+  });
+
+  it("never dispatches to the configured legacy model and leaves the inspector usable", async () => {
+    const run = vi.fn();
+    await expect(defaultCommandModel({ ...env, AI: { run } } as unknown as typeof env,
+      { instruction: "Move the point", mentions: [], tools: [], scene: { discipline: "stage",
+        bounds: scene.bounds, structureLocked: false, objects: [] } })).rejects.toThrow("Command inference is unavailable");
+    expect(run).not.toHaveBeenCalled();
+    expect((await edit(owner, scene.id, [{ type: "rename", id: "a", name: "Manual edit" }])).status).toBe(200);
+  });
+});

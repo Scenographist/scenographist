@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Scene, SceneObject } from "@shared/scene";
+import { handleShortcut } from "@/lib/shortcuts";
 import { FieldStudio, type FieldPanel, type FieldView } from "./field-studio";
 import { FIELD_NOTES_KEY, attachToNote, readFieldNotes, storeFieldNotes, useFieldNotes, withFieldNote } from "./field-notes";
 
@@ -51,14 +52,14 @@ it("useFieldNotes stores as the person types and follows the scene", () => {
   expect(result.current[0]).toEqual({ "Vitrine 4": "Draft" });
 });
 
-function renderField(options: { selected?: string[]; panel?: FieldPanel; notes?: Record<string, string>; measurement?: number | null; view?: FieldView } = {}) {
+function renderField(options: { selected?: string[]; panel?: FieldPanel; history?: Partial<Parameters<typeof FieldStudio>[0]["history"]>; notes?: Record<string, string>; measurement?: number | null; view?: FieldView } = {}) {
   const calls = { panels: [] as FieldPanel[], views: [] as FieldView[], notes: [] as [string, string][], comments: [] as string[], exits: 0, measurements: [] as (number | null)[] };
   const props = {
     scene, selected: options.selected ?? [], tool: "select" as const, panel: options.panel ?? null,
     onPanelChange: (p: FieldPanel) => calls.panels.push(p), onSelect: () => {}, onEdit: () => {}, onTool: () => {},
     onComment: (id: string) => calls.comments.push(id), onExit: () => { calls.exits++; },
     onTakes: () => {}, onShare: () => {}, onExport: () => {}, inspector: null, jobs: [], disabled: false, assetUrl: (k: string) => k,
-    history: { pending: false, canUndo: false, canRedo: false, undo: async () => {}, redo: async () => {} }, connection: "live",
+    history: { pending: false, canUndo: false, canRedo: false, undo: async () => {}, redo: async () => {}, ...options.history }, connection: "live",
     view: options.view ?? ("perspective" as FieldView), onViewChange: (v: FieldView) => calls.views.push(v),
     measurement: options.measurement ?? null, onMeasurement: (metres: number | null) => calls.measurements.push(metres),
     notes: options.notes ?? {}, onNote: (id: string, text: string) => calls.notes.push([id, text]),
@@ -125,4 +126,22 @@ it("does not open a note for a hidden object", () => {
   renderField({ selected: ["Hidden"], panel: "note" });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect((screen.getByRole("button", { name: "Note N" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("undoes and redoes by key and button with every sheet closed, and registers the keys once", async () => {
+  const undo = vi.fn(async () => {}), redo = vi.fn(async () => {});
+  renderField({ history: { canUndo: true, canRedo: true, undo, redo } });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  handleShortcut(new KeyboardEvent("keydown", { key: "z", ctrlKey: true }));
+  handleShortcut(new KeyboardEvent("keydown", { key: "Z", ctrlKey: true, shiftKey: true }));
+  expect([undo.mock.calls.length, redo.mock.calls.length]).toEqual([1, 1]);
+  fireEvent.click(screen.getByRole("button", { name: "Undo scene edit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Redo scene edit" }));
+  expect([undo.mock.calls.length, redo.mock.calls.length]).toEqual([2, 2]);
+  cleanup();
+  // More tools shows the same buttons; a second registration would throw.
+  renderField({ panel: "more", history: { canUndo: true, undo, unsaved: "offline" } });
+  handleShortcut(new KeyboardEvent("keydown", { key: "z", ctrlKey: true }));
+  expect(undo).toHaveBeenCalledTimes(3);
+  expect(screen.getByTestId("guided-save-state").textContent).toBe("!Not saved yet");
 });

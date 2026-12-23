@@ -124,6 +124,8 @@ export function BlockoutWorkspace({
   onSelect,
   onEdit,
   disabled,
+  unsaved,
+  unsavedReason,
   assetUrl,
   onDress,
   estimate,
@@ -140,6 +142,9 @@ export function BlockoutWorkspace({
   onSelect: (id: string, extend: boolean) => void;
   onEdit: (ops: SceneOp[]) => void;
   disabled: boolean;
+  /** A held edit is still on screen and is not a storage acknowledgement. */
+  unsaved?: boolean;
+  unsavedReason?: string | null;
   assetUrl: (key: string) => string;
   onDress: () => void;
   estimate?: ReactNode;
@@ -294,7 +299,7 @@ export function BlockoutWorkspace({
         {experience.panel}
         <ExperienceHelp plan={plan} zoneId={selectedJourney.zoneId} stopId={selectedJourney.stopId} avSaved={!!avOf(scene)} canEdit />
       </div>
-      <AvInspector scene={scene} selected={selected} onSelect={id => selectObject(id, false)} onEdit={onEdit} disabled={disabled} refused={refused} journey={plan ? selectedJourney : undefined} onJourneyZone={chooseZone} requestOpen={avRequest} />
+      <AvInspector scene={scene} selected={selected} onSelect={id => selectObject(id, false)} onEdit={onEdit} disabled={disabled} unsaved={unsaved} unsavedReason={unsavedReason} refused={refused} journey={plan ? selectedJourney : undefined} onJourneyZone={chooseZone} requestOpen={avRequest} />
       <div className={`flex ${experience.active ? 'flex-none min-h-[360px] lg:flex-1' : 'flex-1 min-h-0'}`}>
         {!plan && objectTools}
         {plan ? <div className="flex min-w-0 flex-1 flex-col lg:flex-row" data-testid="experience-workspace" role="region" aria-label="Experience plan workspace">
