@@ -26,6 +26,7 @@ import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Viewport, type ViewportExtras } from "@/components/studio/viewport";
 import { PublishTake } from "./publish-take";
+import { SightlineReviewPanel } from "./sightline-review";
 import { StillRequest } from "./still-request";
 
 const THUMB = { width: 320, height: 200 };
@@ -376,6 +377,7 @@ export function Compare({
           ))}
         </tbody>
       </table>
+      <SightlineReviewPanel a={left.data} b={right.data} />
     </section>
   );
 }
@@ -641,7 +643,7 @@ export function TakesPanel({
         {list.isLoading ? (
           <p role="status">Loading takes…</p>
         ) : list.error ? (
-          <p role="alert">{list.error.message}</p>
+          <p role="alert">{serverReason(list.error)}</p>
         ) : view === "tree" ? (
           <>
             {takes.length === 1 && (

@@ -5,6 +5,7 @@ import { scoreOf } from "@shared/playback/score";
 import type { ReviewCueAnchor } from "@shared/playback/review-pin";
 import { ComparisonControls, useReviewComparison, type ReviewData } from "@/components/review/comparison";
 import { CueComment, CueCommentPosition } from "@/components/review/cue-comment";
+import { HeadsetReadiness } from "@/components/review/headset-readiness";
 import { JourneyWalkthrough, journeyOverview, journeyOverlay } from "@/components/review/journey";
 import { StopComment, StopLabel } from "@/components/review/stop-comment";
 import { Button } from "@/components/ui/button";
@@ -194,6 +195,7 @@ function ReviewView({
   onRefused: (failure: Failure) => void;
 }) {
   const mobile = useIsMobile();
+  const reviewRoot = useRef<HTMLElement>(null);
   const viewportHost = useRef<HTMLDivElement>(null);
   const [viewportAspect, setViewportAspect] = useState(1);
   useEffect(() => {
@@ -347,6 +349,11 @@ function ReviewView({
   }, []);
 
   const stops = displayed.viewpoints;
+  const headsetPosition = selectedJourney ? `Stop ${selectedJourney.number} · ${selectedJourney.zoneName}` : stops[stop]?.name ?? null;
+  const continueOnScreen = () => {
+    const selected = reviewRoot.current?.querySelector<HTMLElement>("[data-review-stop][aria-current='step'], [data-review-viewpoint][aria-current='step']");
+    (selected ?? viewportHost.current?.querySelector<HTMLElement>('[role="group"][aria-label="Scene viewport"]'))?.focus();
+  };
   const go = useCallback(
     (delta: number) => {
       if (displayedStops.length) { const i = displayedStops.findIndex(s => s.id === journeyId);selectJourney(displayedStops[i < 0 ? 0 : (i + delta + displayedStops.length) % displayedStops.length].id); }
@@ -474,6 +481,7 @@ function ReviewView({
           size="sm"
           variant={i === stop ? "default" : "outline"}
           aria-current={i === stop ? "step" : undefined}
+          data-review-viewpoint={s.id}
           className={mobile ? "snap-start shrink-0" : ""}
           onClick={() => setStop(i)}
         >
@@ -487,6 +495,8 @@ function ReviewView({
       )}
     </nav>
   );
+
+  const headset = displayed.link.takeId && <HeadsetReadiness takeName={displayed.link.takeName} position={headsetPosition} onContinue={continueOnScreen} />;
 
   const filterToggle = threads.some((t) => t.resolvedAt) && (
     <Button size="sm" variant="ghost" className="h-7 text-xs" aria-pressed={showResolved} onClick={() => setShowResolved((v) => !v)}>
@@ -662,7 +672,7 @@ function ReviewView({
 
   if (mobile)
     return (
-      <main className="fixed inset-0 flex flex-col bg-background" data-testid="review-phone">
+      <main ref={reviewRoot} className="fixed inset-0 flex flex-col bg-background" data-testid="review-phone">
         {header}
         <div ref={viewportHost} className="relative flex-1 min-h-0">
           {viewport}
@@ -681,6 +691,7 @@ function ReviewView({
         </div>
         {journeyRow}
         {stopsRow}
+        {headset}
         {decisionBar}
         <Drawer open={sheet} onOpenChange={setSheet}>
           <DrawerContent className="max-h-[75vh]" onOpenAutoFocus={event => {event.preventDefault();commentPane.current?.focus();}} onCloseAutoFocus={event => {event.preventDefault();commentsButton.current?.focus();}}>
@@ -696,7 +707,7 @@ function ReviewView({
       </main>
     );
   return (
-    <main className="fixed inset-0 flex flex-col bg-background" data-testid="review-desktop">
+    <main ref={reviewRoot} className="fixed inset-0 flex flex-col bg-background" data-testid="review-desktop">
       {header}
       <div className="flex flex-1 min-h-0">
         <div ref={viewportHost} className="relative flex-1 min-w-0">{viewport}</div>
@@ -706,6 +717,7 @@ function ReviewView({
       </div>
       {journeyRow}
       {stopsRow}
+      {headset}
       {decisionBar}
     </main>
   );

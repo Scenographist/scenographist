@@ -222,6 +222,14 @@
     }
   }
 
+/* A printable checklist replaces the Studio on paper (#571). */
+.fit-checklist { display: none; }
+@media print {
+  body:has(> .fit-checklist) > :not(.fit-checklist) { display: none !important; }
+  .fit-checklist { display: block; padding: 12mm; background: #fff; color: #000; }
+  html:has(.fit-checklist), body:has(> .fit-checklist) { background: #fff; height: auto; overflow: visible; }
+}
+
 @layer utilities {
   input[type="search"]::-webkit-search-cancel-button {
     @apply hidden;

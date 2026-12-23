@@ -134,7 +134,11 @@
       "sha256": "ad9ec66260ffad2b553951ea89ff31d622bdbc8706ce900ae7d1fae0ade627e1"
     },
     {
-      "name": "0033_review_comment_playback.sql",
+      "name": "0034_generation_cancellation_evidence.sql",
+      "sha256": "5a3e4079b75c19514c151ea34599962c72d3428ec867c9474aebb7825b8750d6"
+    },
+    {
+      "name": "0035_review_comment_playback.sql",
       "sha256": "fc8430f1d3a6fac05adcecd49093a06473e300a871fa36ead2aa2ba4a94cd9fa"
     }
   ],

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
 import { useShortcuts, handleShortcut, formatKey, groupShortcuts } from "@/lib/shortcuts";
 import {
   CommandDialog,
@@ -12,6 +12,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Command as CommandIcon } from "lucide-react";
 
+const WorkflowSearch = lazy(() => import("./workflow-search"));
+
 /** Keys the shell itself owns; listed first in the ? overlay and inert there. */
 export const GLOBAL_SHORTCUTS = [
   { label: "Command palette", key: "⌘K" },
@@ -21,7 +23,8 @@ export const GLOBAL_SHORTCUTS = [
 export function CommandPalette() {
   const commands = useShortcuts(),
     [open, setOpen] = useState(false),
-    [help, setHelp] = useState(false);
+    [help, setHelp] = useState(false), [tasks, setTasks] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.repeat) return;
@@ -33,22 +36,23 @@ export function CommandPalette() {
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        if (tasks) { setTasks(false); trigger.current?.focus(); return; }
         setOpen((v) => !(v || help));
         setHelp(false);
       } else if (
-        e.key === "?" &&
+        !tasks && e.key === "?" &&
         !(e.target as Partial<HTMLElement> | null)?.closest?.("input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=combobox]")
       ) {
         e.preventDefault();
         setHelp((v) => !v);
-      } else if (!open && !help) handleShortcut(e);
+      } else if (!open && !help && !tasks) handleShortcut(e);
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [open, help]);
+  }, [open, help, tasks]);
   return (
     <>
-      <Button type="button" variant="outline" size="sm" className="h-11 min-w-11 md:h-8 md:min-w-0" aria-label="Open commands ⌘K" aria-haspopup="dialog" aria-expanded={open || help} aria-keyshortcuts="Control+K Meta+K" onClick={() => setOpen(true)}>
+      <Button ref={trigger} type="button" variant="outline" size="sm" className="h-11 min-w-11 md:h-8 md:min-w-0" aria-label="Open commands ⌘K" aria-haspopup="dialog" aria-expanded={open || help} aria-keyshortcuts="Control+K Meta+K" onClick={() => setOpen(true)}>
         <CommandIcon aria-hidden />
         <span className="hidden sm:inline">Commands</span>{" "}<kbd aria-hidden="true" className="hidden sm:inline ml-2 text-xs">⌘K</kbd>
       </Button>
@@ -96,7 +100,8 @@ export function CommandPalette() {
               ))}
             </>
           ) : (
-            commands.map((command) => (
+            <><CommandItem onSelect={() => { setOpen(false); setTasks(true); }}>Find a task</CommandItem>
+            {commands.map((command) => (
               <CommandItem
                 key={command.id}
                 disabled={command.enabled?.() === false}
@@ -111,10 +116,11 @@ export function CommandPalette() {
                   {formatKey(command.key)}
                 </CommandShortcut>
               </CommandItem>
-            ))
+            ))}</>
           )}
         </CommandList>
       </CommandDialog>
+      {tasks && <Suspense fallback={null}><WorkflowSearch open={tasks} onOpenChange={isOpen => { setTasks(isOpen); if (!isOpen) requestAnimationFrame(() => trigger.current?.focus()); }} onReturn={() => trigger.current?.focus()} /></Suspense>}
     </>
   );
 }

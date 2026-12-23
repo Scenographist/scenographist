@@ -5,8 +5,14 @@ repaired it, and keeps attempts that did not work. It reads `test-events/v1`
 documents (SCENO-INT-04, #641) and Git objects. It has no npm dependencies and
 does not run tests, change a job or read a token.
 
-The original inspection format predates #583. New trusted qualification
-uses the shared `repair/v1` schema and full test-event validation.
+There are two record types. `repair.mjs` writes an advisory
+`repair-assessment/v1` from loose files. `repair-qualification.mjs` writes the
+shared #583 `repair/v1` from trusted CI artifacts, with full test-event
+validation. Only the second can be admitted.
+
+Assessments were first named `repair/v1` too, which #583 then defined with
+different fields. A file written under the old name is now refused by both
+validators; run `repair.mjs verify` again to get a new one.
 Historical artifact collection remains part of #596.
 
 ## Trusted qualification
@@ -32,10 +38,9 @@ It keeps an explicit unverified qualification for missing, skipped, setup-only
 or same-run evidence. Previously rejected patches in the trusted history stay
 unverified on later passes.
 
-The historical inspection record below is still readable. Its CLI only
-produces advisory results from loose files, since self-reported run IDs do not
-establish independent evidence. Keep historical inspections separate from
-the trusted qualification ledger.
+The assessment record below is advisory: its CLI reads loose files, and
+self-reported run IDs do not establish independent evidence. Keep assessments
+separate from the trusted qualification ledger.
 
 ## Fingerprint
 
@@ -52,11 +57,11 @@ failing test has the same fingerprint at every commit and on every machine.
 Renaming the test, its `describe` block or its file gives it a new assertion ID
 and so a new fingerprint (see #641).
 
-## Repair record
+## Assessment record
 
 | Field | Content |
 |---|---|
-| `schema` | `sceno.intelligence.repair/v1` |
+| `schema` | `sceno.intelligence.repair-assessment/v1` |
 | `fingerprint` | `{id, failureClass, file, assertionId}`. The validator recomputes `id` from the other fields. |
 | `repository`, `suite` | from the events. Before and after must match. |
 | `beforeSha`, `afterSha` | the `testedSha` of each events document |

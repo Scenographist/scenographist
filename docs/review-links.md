@@ -173,7 +173,7 @@ comparison shows the same tick at the revised score's rate when that score
 covers the instant. It labels a missing cue or unavailable instant and
 keeps both takes' decisions separate.
 
-Apply migration `0033_review_comment_playback.sql` before deploying the
+Apply migration `0035_review_comment_playback.sql` before deploying the
 Worker. Existing comments have a null playback anchor. The previous Worker
 can still read the thread text and any journey stop after the migration.
 

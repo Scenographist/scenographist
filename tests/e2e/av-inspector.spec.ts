@@ -71,10 +71,9 @@ test('links AV plan/elevation selection, hand-checked metres and missing lens ev
     }
     const save = page.getByRole('button', { name: 'Save AV setup', exact: true });
     if (viewport.width === 1440) {
-      let interrupted = false;
+      let interrupted = true;
       await page.route(`**/api/scenes/${initial.id}/ops`, async route => {
-        if (route.request().method() === 'POST' && !interrupted) {
-          interrupted = true;
+        if (route.request().method() === 'POST' && interrupted) {
           return route.fulfill({ status: 503, json: { error: 'Recorded AV persistence unavailable' } });
         }
         return route.continue();
@@ -84,6 +83,7 @@ test('links AV plan/elevation selection, hand-checked metres and missing lens ev
       await expect(page.getByTestId('av-inspector').getByRole('status')).toHaveText('AV changes are not saved');
       await expect(page.getByLabel('Screen object', { exact: true })).toHaveValue('screen');
       expect((await read()).settings[AV_KEY]).toBeUndefined();
+      interrupted = false;
     }
     await save.focus(); await page.keyboard.press('Enter');
     await expect(page.getByTestId('av-inspector').getByRole('status')).toHaveText('AV setup saved');

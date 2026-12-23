@@ -222,6 +222,11 @@ These are owner operations. Verify the target, preserve the incident/change reco
 
 ## Owner readiness checklist
 
+> **Historical notice (22 December 2026, #440).** The rows for SAM 3D on an endpoint,
+> Tripo, World Labs, Workers AI and Zoo are superseded. Decision D1 in the register of
+> #439 rules out hosted model, CAD and generation services. Do not configure keys or a
+> binding for them. The core hosting row still applies.
+
 | Capability | Owner evidence still required |
 | --- | --- |
 | Core hosting | Account/resource ownership and regions; isolated preview/prod IDs/names/namespaces; private assets; reviewed origin/routing/access policy and any DNS authorization; secret rotation; full migration history; restore drill; monitored Queue/DLQ/DO behavior; exact deployment commit/version. |
