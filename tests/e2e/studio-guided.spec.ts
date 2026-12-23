@@ -346,6 +346,11 @@ test('Guided on a 390 × 844 phone: at least 55% of the screen is scene with not
   const clear = await unobstructedScene(page);
   await test.info().attach('guided-390', { body: await page.screenshot(), contentType: 'image/png' });
   expect(clear, 'unobstructed scene, nothing selected').toBeGreaterThanOrEqual(0.55);
+  // F9: the same while the status line has something to say (#543).
+  await page.evaluate(() => dispatchEvent(new Event('offline')));
+  await expect(page.getByTestId('button-status-details')).toContainText('Offline · reconnect to save');
+  await expect.poll(() => unobstructedScene(page), { message: 'unobstructed scene, offline' }).toBeGreaterThanOrEqual(0.55);
+  await page.evaluate(() => dispatchEvent(new Event('online')));
 
   // F14: the first add selects the object and leaves the scene in view; Adjust opens the sheet.
   const empty = await (await context.request.post(`/api/projects/${scene.projectId}/scenes`, { data: { title: 'Orbital Opera, empty stage', discipline: 'stage' } })).json() as Scene;
