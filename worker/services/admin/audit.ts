@@ -6,12 +6,14 @@
 import type { Env } from "../../env";
 import { secureId, now } from "../../lib/ids";
 import { redactPrivate } from "../../../shared/admin";
+import type { FleetAction } from "../../../shared/fleet";
 
 export type AuditAction =
   | "admin.bootstrap"
   | "admin.grant"
   | "admin.revoke"
-  | "admin.denied";
+  | "admin.denied"
+  | `fleet.${FleetAction}`;
 
 export interface AuditInput {
   actorUserId: string | null;

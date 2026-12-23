@@ -6,9 +6,23 @@ export const fleetSecret = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const boundedTime = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const build = z.string().regex(/^[A-Za-z0-9._+-]{1,64}$/);
 
+/**
+ * What the work runs on. A software renderer behind a GPU interface is
+ * "gpu-simulated", never "gpu".
+ */
+export const fleetDeviceClass = z.enum(["cpu", "gpu-simulated", "gpu"]);
+export type FleetDeviceClass = z.infer<typeof fleetDeviceClass>;
+/**
+ * What a result proves about its device. "gpu" is only the node's own report,
+ * so its results are unqualified: nothing here can produce a measured GPU
+ * result, which needs the hardware qualification in #393.
+ */
+export const FLEET_EVIDENCE = { cpu: "cpu-reference", "gpu-simulated": "simulated-gpu", gpu: "unqualified-gpu-report" } as const satisfies Record<FleetDeviceClass, string>;
+
 export const fleetSlotSchema = z.object({
   id: fleetId,
   deviceId: fleetId,
+  deviceClass: fleetDeviceClass,
   vramBytes: boundedTime,
   runtimeDigests: z.array(fleetDigest).min(1).max(16),
   recipeDigests: z.array(fleetDigest).min(1).max(16),
@@ -19,6 +33,8 @@ export const fleetEnrollmentSchema = z.object({
   pool: fleetId,
   name: z.string().trim().min(1).max(80).regex(/^[A-Za-z0-9._ -]+$/),
   agentBuild: build,
+  /** The installed worker bundle. It must be an approved release. */
+  runtimeSha256: fleetDigest,
 }).strict();
 export const fleetHeartbeatSchema = z.object({
   sequence: boundedTime,
@@ -49,6 +65,8 @@ const fleetRegistryNodeSchema = z.object({
   desiredState: fleetDesiredState,
   heartbeatStatus: z.enum(["unreported", "fresh", "stale"]),
   credentialStatus: z.enum(["valid", "expired", "revoked"]),
+  /** Its last three jobs all failed. It gets no new work until an operator resumes it. */
+  failing: z.boolean(),
   slots: fleetRegistrySlotsSchema,
 }).strict();
 /** Registry fields from the admin response, which also carries a queue summary. */
@@ -76,6 +94,8 @@ export const FLEET_MAX_ARTIFACT_BYTES = 32 * 1024 * 1024;
  */
 export const fleetAssignmentSchema = z.object({
   schema: z.literal("scenographist.fleet-assignment/v1"),
+  /** What the recipe computes on. The node refuses a recipe of another class. */
+  device: fleetDeviceClass,
   recipe: z.object({ id: z.string().regex(/^[a-z][a-z0-9.-]{0,60}$/), version: z.string().regex(/^[0-9]{1,6}$/) }).strict(),
   params: z.record(z.string(), z.unknown()),
   inputs: z.array(z.object({
@@ -92,8 +112,16 @@ export const fleetAssignmentSchema = z.object({
 });
 export type FleetAssignment = z.infer<typeof fleetAssignmentSchema>;
 
+export const fleetFailure = z.enum(["refused", "input", "timeout", "scratch", "output", "recipe", "cancelled", "lease"]);
+export type FleetFailure = z.infer<typeof fleetFailure>;
+export const fleetProgressSchema = z.object({
+  sequence: positive,
+  checkpoint: z.enum(["accepted", "inputs-verified", "running", "outputs-written", "uploaded", "cancelled", "failed"]),
+}).strict();
 export const fleetResultSchema = z.object({
   status: z.enum(["succeeded", "failed", "cancelled"]),
+  /** The kind of failure only: the reason text can quote recipe output, so it stays on the node. */
+  failure: fleetFailure.optional(),
   outputs: z.array(z.object({ name: contractName, bytes: positive, sha256: fleetDigest }).strict()).max(8),
 }).strict();
 export type FleetResult = z.infer<typeof fleetResultSchema>;
@@ -105,3 +133,18 @@ export async function sha256Hex(data: Uint8Array | string): Promise<string> {
 /** One recipe version in one installed runtime. The node and the control plane compute the same value. */
 export const fleetRecipeDigest = (recipe: { id: string; version: string }, runtimeSha256: string) =>
   sha256Hex(JSON.stringify([recipe.id, recipe.version, runtimeSha256]));
+
+export const FLEET_ACTIONS = [
+  "pool.pause", "pool.resume", "node.drain", "node.resume", "node.revoke",
+  "job.cancel", "job.requeue", "release.approve", "release.withdraw",
+] as const;
+export type FleetAction = (typeof FLEET_ACTIONS)[number];
+export const fleetOperationSchema = z.object({
+  /** Chosen by the caller. Repeating it repeats the answer, not the change. */
+  operationId: fleetId,
+  action: z.enum(FLEET_ACTIONS),
+  /** A pool, node or job ID, or a release digest. */
+  target: fleetId,
+  reason: z.string().trim().min(3).max(300),
+}).strict();
+export type FleetOperation = z.infer<typeof fleetOperationSchema>;

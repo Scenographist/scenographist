@@ -6,6 +6,8 @@
  * worker/routes/fleet.ts, which answer only in the test environment.
  */
 
+import type { FleetDeviceClass, FleetFailure } from '../../shared/fleet';
+
 export const PROTOCOL_SOURCE = {
   f1: { issue: 376, status: 'fleet/v1: test environment only' },
   f2: { issue: 381, status: 'fleet/v1: test environment only' },
@@ -57,6 +59,8 @@ export interface Assignment {
   attemptId: string;
   leaseExpiresAt: string;
   recipe: { id: string; version: string };
+  /** What the recipe computes on. Checked against the node's own registry. */
+  device?: FleetDeviceClass;
   inputs: ArtifactRef[];
   outputs: OutputSlot[];
   limits: { wallClockMs: number; scratchBytes: number; inputBytes: number };
@@ -76,6 +80,8 @@ export interface FinalResult {
   attemptId: string;
   status: 'succeeded' | 'failed' | 'cancelled';
   outputs: { name: string; bytes: number; sha256: string }[];
+  /** Kind of failure, safe to send. `reason` can quote recipe output and stays in the node's log. */
+  failure?: FleetFailure;
   reason?: string;
 }
 

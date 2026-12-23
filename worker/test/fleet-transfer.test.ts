@@ -31,15 +31,15 @@ const jobStatus = (id: string) => env.DB.prepare("SELECT status FROM fleet_fixtu
 async function rig(): Promise<Node> {
   const code = generateToken();
   await env.DB.prepare("INSERT INTO fleet_enrollment_grants VALUES (?, 'test', 'local', ?)").bind(await hashToken(code), Date.now() + 60_000).run();
-  const enrolled = await (await request(`${v1}/enroll`, json("POST", { code, environment: "test", pool: "local", name: "Rig", agentBuild: "test" }))).json() as { nodeId: string; credential: string };
+  const enrolled = await (await request(`${v1}/enroll`, json("POST", { code, environment: "test", pool: "local", name: "Rig", agentBuild: "test", runtimeSha256: runtime }))).json() as { nodeId: string; credential: string };
   const node = { id: enrolled.nodeId, secret: enrolled.credential };
-  expect((await post(node, "/heartbeat", { sequence: 1, agentBuild: "test", slots: [{ id: "slot-0", deviceId: "cpu", vramBytes: 0, runtimeDigests: [runtime],
+  expect((await post(node, "/heartbeat", { sequence: 1, agentBuild: "test", slots: [{ id: "slot-0", deviceId: "cpu", deviceClass: "cpu", vramBytes: 0, runtimeDigests: [runtime],
     recipeDigests: [await fleetRecipeDigest({ id: "render.still", version: "1" }, runtime)] }] })).status).toBe(204);
   return node;
 }
 async function assignment(patch: Partial<FleetAssignment> = {}): Promise<FleetAssignment> {
   return {
-    schema: "scenographist.fleet-assignment/v1", recipe: { id: "render.still", version: "1" }, params: {},
+    schema: "scenographist.fleet-assignment/v1", device: "cpu", recipe: { id: "render.still", version: "1" }, params: {},
     inputs: [{ name: "take", kind: "scene-package", bytes: take.length, sha256: await sha256Hex(take) }],
     outputs: [{ name: "still", maxBytes: 64, mediaType: "image/png" }],
     limits: { wallClockMs: 1000, scratchBytes: 1024, inputBytes: 1024 }, ...patch,
@@ -58,7 +58,9 @@ beforeEach(async () => {
   await env.DB.batch([
     ...["fleet_fixture_attempts", "fleet_fixture_jobs", "fleet_fixture_quotas", "fleet_nodes", "fleet_enrollment_grants", "fleet_pools"].map(t => env.DB.prepare(`DELETE FROM ${t}`)),
     env.DB.prepare("INSERT INTO fleet_pools VALUES ('test','local','studio',1)"),
-    env.DB.prepare("INSERT INTO fleet_fixture_quotas VALUES ('test','tenant-a',5),('test','tenant-b',5)"),
+    env.DB.prepare("DELETE FROM fleet_releases"),
+    env.DB.prepare("INSERT INTO fleet_releases VALUES ('test',?,'approved')").bind(runtime),
+    env.DB.prepare("INSERT INTO fleet_fixture_quotas VALUES ('test','tenant-a',5,86400000),('test','tenant-b',5,86400000)"),
   ]);
 });
 
@@ -88,6 +90,7 @@ const attemptRoutes: Record<string, (node: Node, lease: Lease) => Promise<Respon
   "GET /api/fleet/v1/attempts/:jobId/:attemptId/inputs/:name": (n, l) => call(n, `${at(l)}/inputs/take`),
   "PUT /api/fleet/v1/attempts/:jobId/:attemptId/outputs/:name": async (n, l) => put(n, l, "still", image, (await still()).sha256),
   "POST /api/fleet/v1/attempts/:jobId/:attemptId/result": async (n, l) => finish(n, l, [await still()]),
+  "POST /api/fleet/v1/attempts/:jobId/:attemptId/progress": (n, l) => post(n, `${at(l)}/progress`, { sequence: 1, checkpoint: "running" }),
   "POST /api/fleet/v1/renew": (n, l) => post(n, "/renew", { jobId: l.jobId, attemptId: l.attemptId }),
   "POST /api/fleet/v1/complete": (n, l) => post(n, "/complete", { jobId: l.jobId, attemptId: l.attemptId, resultSha256: "c".repeat(64) }),
 };

@@ -16,10 +16,12 @@
       "desiredState": "draining",
       "heartbeatStatus": "stale",
       "credentialStatus": "valid",
+      "failing": false,
       "slots": [
         {
           "id": "slot-0",
           "deviceId": "gpu-0",
+          "deviceClass": "gpu",
           "vramBytes": 17179869184,
           "runtimeDigests": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
           "recipeDigests": ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
@@ -35,10 +37,12 @@
       "desiredState": "active",
       "heartbeatStatus": "fresh",
       "credentialStatus": "valid",
+      "failing": false,
       "slots": [
         {
           "id": "slot-0",
           "deviceId": "gpu-0",
+          "deviceClass": "gpu",
           "vramBytes": 17179869184,
           "runtimeDigests": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
           "recipeDigests": ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]

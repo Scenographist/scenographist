@@ -2,10 +2,10 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppEnv } from "../env";
 import { ApiError } from "../lib/errors";
-import { fleetEnrollmentSchema, fleetHeartbeatSchema, fleetDigest, fleetLeaseKey, fleetFixtureCompletion, fleetResultSchema } from "../../shared/fleet";
+import { fleetEnrollmentSchema, fleetHeartbeatSchema, fleetDigest, fleetLeaseKey, fleetFixtureCompletion, fleetProgressSchema, fleetResultSchema } from "../../shared/fleet";
 import { authenticateFleetNode, enrollFleetNode, fleetOverview, heartbeatFleetNode, requireLocalFleet, rotateFleetNode } from "../services/fleet/registry";
 import { claimFixtureLease, renewFixtureLease, completeFixtureLease, fixtureQueueSummary } from "../services/fleet/leases";
-import { finishAttempt, readAssignment, readInput, requireLeaseOnlyJob, storeOutput } from "../services/fleet/transfer";
+import { finishAttempt, readAssignment, readInput, recordProgress, requireLeaseOnlyJob, storeOutput } from "../services/fleet/transfer";
 import { parseBody } from "./projects";
 
 const routes = new Hono<AppEnv>();
@@ -64,6 +64,12 @@ routes.put("/api/fleet/v1/attempts/:jobId/:attemptId/outputs/:name", async c => 
   if (!sha256.success) throw new ApiError(422, "Upload needs its digest");
   await storeOutput(c.env, node, c.req.param("jobId"), c.req.param("attemptId"), c.req.param("name"),
     { body: c.req.raw.body, bytes: Number(c.req.header("Content-Length") ?? NaN), sha256: sha256.data });
+  return c.body(null, 204);
+});
+routes.post(`${attempt}/progress`, async c => {
+  const node = await authenticateFleetNode(c.env, c.req.header("Authorization"));
+  await recordProgress(c.env, node, c.req.param("jobId"), c.req.param("attemptId"),
+    await parseBody(await c.req.json().catch(() => null), fleetProgressSchema));
   return c.body(null, 204);
 });
 routes.post(`${attempt}/result`, async c => {

@@ -64,7 +64,7 @@ before(async () => {
     const sql = (await readFile(path.join(root, 'migrations', file), 'utf8')).replace(/^--.*$/gm, '');
     statements.push(...(sql.match(/\s*CREATE TRIGGER[\s\S]*?\nEND;|[^;]+;/g) ?? []).map(s => s.trim()).filter(Boolean));
   }
-  statements.push("INSERT INTO fleet_pools VALUES ('test','local','studio',1)", "INSERT INTO fleet_fixture_quotas VALUES ('test','tenant-a',5),('test','tenant-b',5)");
+  statements.push(`INSERT INTO fleet_releases VALUES ('test','${runtimeSha256}','approved')`, "INSERT INTO fleet_pools VALUES ('test','local','studio',1)", "INSERT INTO fleet_fixture_quotas VALUES ('test','tenant-a',5,86400000),('test','tenant-b',5,86400000)");
   assert.equal((await fixture('setup', { statements })).status, 200);
 });
 after(async () => { await worker?.stop(); await rm(directory, { recursive: true, force: true }); });
@@ -81,14 +81,14 @@ async function agent(options: Partial<AgentOptions> = {}, existing?: Awaited<Ret
 }
 async function admit(jobId: string, profile: 'preview' | 'final', maxAttempts = 2) {
   const assignment: FleetAssignment = fleetAssignmentSchema.parse({
-    schema: 'scenographist.fleet-assignment/v1', recipe: { id: 'render.still', version: '1' },
+    schema: 'scenographist.fleet-assignment/v1', device: 'cpu', recipe: { id: 'render.still', version: '1' },
     params: { takeDigest: take.digest, cameraId: 'cam-1', cameraRevision: 3, profile, seed: 7 },
     inputs: [{ name: 'take', kind: 'scene-package', bytes: take.bundle.length, sha256: await sha256Hex(take.bundle) }],
     outputs: [{ name: 'still', maxBytes: 8 * 1024 * 1024, mediaType: 'image/png' }, { name: 'still-meta', maxBytes: 64 * 1024, mediaType: 'application/json' }],
     limits: { wallClockMs: 20_000, scratchBytes: 48 * 1024 * 1024, inputBytes: 4 * 1024 * 1024 },
   });
   const res = await fixture('admit', { tenant: 'tenant-a', files: { take: Buffer.from(take.bundle).toString('base64') },
-    job: { id: jobId, pool: 'local', requestId: `request-${jobId}`, runtimeSha256, minimumVram: 1024 ** 3, maxAttempts, assignment } });
+    job: { id: jobId, pool: 'local', requestId: `request-${jobId}`, runtimeSha256, minimumVram: 0, maxAttempts, assignment } });
   assert.equal(res.status, 200, await res.text());
 }
 const open = (jobId: string, name: string, tenant = 'tenant-a') => fixture('open', { tenant, jobId, name });

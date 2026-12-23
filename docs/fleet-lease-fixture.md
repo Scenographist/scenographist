@@ -17,13 +17,26 @@ A render job stores its assignment under its own SHA-256 digest, and the lease n
 | `GET` | Returns the assignment. The node refuses it if the digest differs from the lease. |
 | `GET /inputs/:name` | Streams one listed input. |
 | `PUT /outputs/:name` | Stores one listed output, within its limit, only if its bytes match the digest sent with them. |
+| `POST /progress` | Records the attempt's latest step. A repeated or late report changes nothing. |
 | `POST /result` | Success needs every listed output uploaded. Failure or cancellation gives the job back at once. |
 
 Uploads are stored by attempt and digest, so a late upload cannot change an accepted result. Another tenant's node gets the same answer as for an attempt that does not exist. Accepted outputs are read by the owning tenant only, through a fixture function without a route. The only input kind is a scene package. Datasets and weights are refused until a rights record can be checked at lease and at read (#454). Files of abandoned attempts are not cleaned up yet (D20).
 
+## Limits, retries and evidence
+
+- **Approved bundles.** A node enrols only with a worker bundle listed as approved in `fleet_releases`. Work for an unapproved bundle stays queued. Withdrawing a bundle ends its running leases and cannot be undone. The digest is what the node reports about itself, not proof of what it runs.
+- **Device classes.** A job asks for `cpu`, `gpu-simulated` or `gpu`. GPU work goes only to a slot of exactly that class. A software renderer behind a GPU interface is `gpu-simulated`. The accepted result records `cpu-reference`, `simulated-gpu` or `unqualified-gpu-report`. Nothing here can record a measured GPU result: that needs a run on approved hardware.
+- **Repeated requests.** The same request admits one job. The same request ID for different work is refused.
+- **Retries.** The first retry after a reported failure is immediate, the second waits 15 seconds and later ones a minute. A job that used every attempt is dead-lettered with the cause and last step of each attempt.
+- **Run time.** A lease never runs past its attempt's own limit (run time plus five minutes for transfers), however often it is renewed.
+- **Compute limit.** Each tenant has a total of device time. Admission reserves every attempt a job may make; finished attempts count only the time they used. A tenant without a limit gets no work. These are fixture values, not approved budgets, and contain no prices.
+- **Node health.** A node whose last three attempts failed on three different jobs gets no more work until an operator resumes it.
+
+`worker/services/fleet/operations.ts` pauses and resumes a pool, drains, resumes and revokes a node, cancels and requeues a job, and approves and withdraws a bundle. Each change and its audit row are one transaction, and a repeated operation ID repeats the answer. There is no HTTP route: which actions an operator may take waits for the owner (#130).
+
 `node --import tsx --test native/agent/fleet-service.test.ts` runs the node agent and the CPU reference renderer against the Worker in local emulation: a 320×180 preview and a 1280×720 still from one frozen take, a lost completion reply, a restart after upload, and an input altered in transit. It is CPU evidence only.
 
-Run `npm run test:worker -- --maxWorkers=2 worker/test/fleet-leases.test.ts worker/test/fleet-registry.test.ts` against disposable local D1. The recovery fixture advances a synthetic clock across the 30-second lease boundary and verifies one accepted result after reassigning from a simulated disconnected node. The outcome is evidence of ordering, not a measured recovery SLA or a staging drill. Tenant and global caps, cancel and recovery are fixtures; there are no new customer job routes.
+Run `npm run test:worker -- --maxWorkers=2 worker/test/fleet-leases.test.ts worker/test/fleet-control.test.ts worker/test/fleet-registry.test.ts` against disposable local D1. The recovery fixture advances a synthetic clock across the 30-second lease boundary and verifies one accepted result after reassigning from a simulated disconnected node. The outcome is evidence of ordering, not a measured recovery SLA or a staging drill. Tenant and global caps, cancel and recovery are fixtures; there are no new customer job routes.
 
 The owner-controlled staging target, release/admission contract, a deployed agent connection, orphan cleanup, durable scheduling wakes and spending reconciliation remain separate. D20 log retention has no recorded value, so there are no stored attempt log objects or lifecycle changes in this fixture.
 

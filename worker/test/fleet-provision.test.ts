@@ -63,13 +63,13 @@ function build(options: Partial<{ caps: FixtureCaps | null; provisioning: Fixtur
   return new FixtureProvisioner({ clock, provider, fleet, budget: new FixturePeriodBudget(limits), newId: () => `vm-${++n}`, provisioning: plan, enrolment: enrol });
 }
 const enroll = (code: string) =>
-  enrollFleetNode(env, { code, environment: "test", pool: "cloud", name: "Cloud node", agentBuild: "test" }, clock.now());
+  enrollFleetNode(env, { code, environment: "test", pool: "cloud", name: "Cloud node", agentBuild: "test", runtimeSha256: runtime }, clock.now());
 async function boot(provisioner: FixtureProvisioner, id: string) {
   const code = await provisioner.issueGrant(id, { operator: true, lifetimeMs: 60_000 });
   const identity = await enroll(code!);
   const node = await authenticateFleetNode(env, `Bearer ${identity.credential}`, clock.now());
   await heartbeatFleetNode(env, node, { sequence: 1, agentBuild: "test",
-    slots: [{ id: "slot-one", deviceId: "gpu-one", vramBytes: 16 * GiB, runtimeDigests: [runtime], recipeDigests: [recipe] }] }, clock.now());
+    slots: [{ id: "slot-one", deviceId: "gpu-one", deviceClass: "gpu", vramBytes: 16 * GiB, runtimeDigests: [runtime], recipeDigests: [recipe] }] }, clock.now());
   return node;
 }
 const queue = (tenant: string, id: string) => admitFixtureJob(env, tenant, {
@@ -84,7 +84,9 @@ beforeEach(async () => {
   await env.DB.batch([
     ...["fleet_fixture_attempts", "fleet_fixture_jobs", "fleet_fixture_quotas", "fleet_nodes", "fleet_enrollment_grants", "fleet_pools"].map(t => env.DB.prepare(`DELETE FROM ${t}`)),
     env.DB.prepare("INSERT INTO fleet_pools VALUES ('test','cloud','cloud-ephemeral',1)"),
-    env.DB.prepare("INSERT INTO fleet_fixture_quotas VALUES ('test','tenant-a',5),('test','tenant-b',5)"),
+    env.DB.prepare("DELETE FROM fleet_releases"),
+    env.DB.prepare("INSERT INTO fleet_releases VALUES ('test',?,'approved')").bind(runtime),
+    env.DB.prepare("INSERT INTO fleet_fixture_quotas VALUES ('test','tenant-a',5,86400000),('test','tenant-b',5,86400000)"),
   ]);
 });
 

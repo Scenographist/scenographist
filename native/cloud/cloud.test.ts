@@ -28,7 +28,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const manifest: BuildManifest = parseManifest(await readFile(path.join(here, 'fixtures', 'build-manifest.json'), 'utf8'));
 const DIGEST = manifestDigest(manifest);
 const bytes = (n: number, seed = 3) => Uint8Array.from({ length: n }, (_, i) => (i * 17 + seed) & 0xff);
-const TWO_STAGE: RecipeEntry = { id: 'fixture.two-stage', version: '1', entry: 'cloud/fixtures/two-stage-recipe.ts', runtime: 'node', inputs: ['source'], outputs: ['preview', 'final'] };
+const TWO_STAGE: RecipeEntry = { id: 'fixture.two-stage', version: '1', entry: 'cloud/fixtures/two-stage-recipe.ts', runtime: 'node', device: 'cpu', inputs: ['source'], outputs: ['preview', 'final'] };
 const REGISTRY = [...RECIPES, TWO_STAGE];
 
 const backend = (over: Partial<BackendInfo> = {}): Probed<BackendInfo> => ({ state: 'available', value: { name: manifest.backend.name, device: 'gpu:0', selfCheck: { passed: true, detail: 'synthetic self-check' }, ...over } });

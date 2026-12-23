@@ -7,11 +7,12 @@
  * Uploads are keyed by attempt and digest, so neither a late nor a replaced
  * upload can change a result that was accepted.
  */
+import type { z } from "zod";
 import type { Env } from "../../env";
 import { ApiError, notFound } from "../../lib/errors";
 import {
-  fleetAssignmentSchema, fleetRecipeDigest, sha256Hex,
-  type FleetAssignment, type FleetResult,
+  FLEET_EVIDENCE, fleetAssignmentSchema, fleetRecipeDigest, sha256Hex,
+  type FleetAssignment, type FleetFailure, type FleetResult, type fleetProgressSchema,
 } from "../../../shared/fleet";
 import { admitFixtureJob, completeFixtureLease, credential, validCredential } from "./leases";
 import { requireLocalFleet, type FleetIdentity } from "./registry";
@@ -101,7 +102,7 @@ export async function storeOutput(
  */
 export async function finishAttempt(env: Env, node: FleetIdentity, jobId: string, attemptId: string, result: FleetResult, now = Date.now()) {
   const attempt = await ownAttempt(env, node, jobId, attemptId, now);
-  if (result.status !== "succeeded") return releaseAttempt(env, node, attempt, result.status, now);
+  if (result.status !== "succeeded") return releaseAttempt(env, node, attempt, result.status, result.failure ?? null, now);
   if (!attempt.live && !attempt.accepted) throw notCurrent();
   const assignment = (await assignmentOf(env, attempt))?.assignment;
   if (!assignment) throw notFound();
@@ -113,6 +114,7 @@ export async function finishAttempt(env: Env, node: FleetIdentity, jobId: string
   }
   const record = JSON.stringify({
     schema: "scenographist.fleet-result/v1", jobId, attemptId, assignmentSha256: attempt.manifest_digest,
+    device: assignment.device, evidence: FLEET_EVIDENCE[assignment.device],
     outputs: outputs.map(item => ({ name: item!.name, bytes: item!.bytes, sha256: item!.sha256 })),
   });
   const digest = await sha256Hex(record);
@@ -120,18 +122,31 @@ export async function finishAttempt(env: Env, node: FleetIdentity, jobId: string
   return completeFixtureLease(env, node, jobId, attemptId, digest, now);
 }
 
-/** Gives the job back at once, instead of holding it until the lease runs out. */
-async function releaseAttempt(env: Env, node: FleetIdentity, attempt: Attempt, outcome: "failed" | "cancelled", now: number) {
+/** The latest step a running attempt reported. A repeated or late report changes nothing. */
+export async function recordProgress(env: Env, node: FleetIdentity, jobId: string, attemptId: string,
+  progress: z.infer<typeof fleetProgressSchema>, now = Date.now()) {
+  await liveAttempt(env, node, jobId, attemptId, now);
+  await env.DB.prepare("UPDATE fleet_fixture_attempts SET progress_sequence=?,progress_phase=? WHERE id=? AND progress_sequence<? AND finished_ms IS NULL")
+    .bind(progress.sequence, progress.checkpoint, attemptId, progress.sequence).run();
+}
+
+/**
+ * Gives the job back at once, instead of holding it until the lease runs out.
+ * The first retry is immediate; later ones wait, so a job that always fails
+ * does not occupy a node in a loop.
+ */
+async function releaseAttempt(env: Env, node: FleetIdentity, attempt: Attempt, outcome: "failed" | "cancelled", failure: FleetFailure | null, now: number) {
   const [released, recorded] = await env.DB.batch<{ outcome: string }>([
     env.DB.prepare(
       `UPDATE fleet_fixture_jobs
-          SET status=CASE WHEN attempt_number >= max_attempts THEN 'exhausted' ELSE 'queued' END,
+          SET status=CASE WHEN attempt_number - attempt_base >= max_attempts THEN 'exhausted' ELSE 'queued' END,
+              not_before_ms=? + CASE attempt_number - attempt_base WHEN 1 THEN 0 WHEN 2 THEN 15000 ELSE 60000 END,
               deadline_ms=NULL,node_id=NULL,slot_id=NULL,finished_ms=?
         WHERE id=? AND attempt_id=? AND node_id=? AND environment=? AND status='leased' AND deadline_ms>?
           AND EXISTS (SELECT 1 FROM fleet_nodes n WHERE ${validCredential})`,
-    ).bind(now, attempt.job_id, attempt.attempt_id, node.id, env.ENVIRONMENT, now, ...credential(node, now)),
+    ).bind(now, now, attempt.job_id, attempt.attempt_id, node.id, env.ENVIRONMENT, now, ...credential(node, now)),
     // The trigger has just written 'expired' for this attempt; the node said why it ended.
-    env.DB.prepare("UPDATE fleet_fixture_attempts SET outcome=? WHERE id=? AND changes()>0").bind(outcome, attempt.attempt_id),
+    env.DB.prepare("UPDATE fleet_fixture_attempts SET outcome=?,failure=? WHERE id=? AND changes()>0").bind(outcome, failure, attempt.attempt_id),
     env.DB.prepare("SELECT outcome FROM fleet_fixture_attempts WHERE id=?").bind(attempt.attempt_id),
   ]).then(([a, , c]) => [a, c] as const);
   if (!released.meta.changes && recorded.results[0]?.outcome !== outcome) throw notCurrent();
@@ -162,6 +177,7 @@ export async function admitRenderJob(env: Env, tenantId: string, job: {
     id: job.id, pool: job.pool, requestId: job.requestId, manifestSha256, runtimeSha256: job.runtimeSha256,
     recipeSha256: await fleetRecipeDigest(assignment.recipe, job.runtimeSha256),
     minimumVram: job.minimumVram, slots: 1, maxAttempts: job.maxAttempts,
+    deviceClass: assignment.device, wallClockMs: assignment.limits.wallClockMs,
   }, now);
 }
 

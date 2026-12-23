@@ -213,7 +213,7 @@ export class Agent {
       const remaining = claimableMs(this.o.config, this.now());
       if (assignment.limits.wallClockMs > remaining) {
         // Would outlive the VM: refuse now so the scheduler can place it elsewhere, instead of losing it at teardown.
-        const refused: FinalResult = { jobId: assignment.jobId, attemptId: assignment.attemptId, status: 'failed', outputs: [], reason: `refused: wall clock ${assignment.limits.wallClockMs} ms exceeds the host's remaining ${Math.max(0, remaining)} ms` };
+        const refused: FinalResult = { jobId: assignment.jobId, attemptId: assignment.attemptId, status: 'failed', outputs: [], failure: 'refused', reason: `refused: wall clock ${assignment.limits.wallClockMs} ms exceeds the host's remaining ${Math.max(0, remaining)} ms` };
         this.o.log('warn', 'assignment refused: would outlive host', { jobId: assignment.jobId, attemptId: assignment.attemptId });
         const sent = await sendFinal(refused, { control: this.o.control, identity: () => this.identity!, log: this.o.log, retryMs: this.o.retryMs });
         if (sent) this.results.push(sent);
