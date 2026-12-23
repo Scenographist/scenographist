@@ -94,6 +94,8 @@ test('wrong, partial and oversized answers are refused', async (t) => {
     [{ answer: (r) => ({ ...r, truncated: true }) }, /truncated/],
     [{ answer: ({ tokens: _, ...r }) => r }, /no content or tokens/],
     [{ answer: () => null }, /no content or tokens/],
+    [{ answer: (r) => ({ ...r, content: 'text', tokens: [] }) }, /text but no tokens/],
+    ...[null, {}, 'x', 1.5, -1].map((id) => [{ answer: (r) => ({ ...r, tokens: [1, id] }) }, /not token IDs/]),
     [{ raw: (_q, res) => { res.setHeader('content-type', 'text/html'); res.end('<html>'); } }, /not JSON/],
     [{ raw: (_q, res) => { res.setHeader('content-type', 'application/json'); res.end('{"content":'); } }, /not JSON/],
     [{ raw: (_q, res) => { res.statusCode = 500; res.end('{}'); } }, /answered 500/],
@@ -107,6 +109,12 @@ test('wrong, partial and oversized answers are refused', async (t) => {
   }));
   const loading = await serve(t, { health: { status: 'loading' } });
   await refused(loading.adapter.load(model), /not ready/);
+});
+
+test('an empty answer with no tokens is a real answer', async (t) => {
+  const { adapter } = await serve(t, { answer: (r) => ({ ...r, content: '', tokens: [] }) });
+  await adapter.load(model);
+  assert.deepEqual(await adapter.generate(ask), { text: '', outputTokens: 0 });
 });
 
 test('a stalled server is cut off at the plan deadline and an absent one is refused', async (t) => {

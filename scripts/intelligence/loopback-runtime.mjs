@@ -83,6 +83,10 @@ export function loopbackAdapter({ endpoint, name, version }) {
         cache_prompt: false,
       }, signal);
       if (typeof answer?.content !== 'string' || !Array.isArray(answer.tokens)) throw new RuntimeRefused(['runtime answer has no content or tokens']);
+      // Every budget and rate is counted from these, so a server that ignores
+      // `return_tokens` and sends an empty list must not pass as zero tokens.
+      if (!answer.tokens.every((id) => Number.isSafeInteger(id) && id >= 0)) throw new RuntimeRefused(['runtime answer has tokens that are not token IDs']);
+      if (answer.content !== '' && answer.tokens.length === 0) throw new RuntimeRefused(['runtime answered with text but no tokens']);
       if (answer.model !== loaded) throw new RuntimeRefused(['runtime answered with another model']);
       if (answer.truncated !== false) throw new RuntimeRefused(['runtime truncated the context']);
       return { text: answer.content, outputTokens: answer.tokens.length };

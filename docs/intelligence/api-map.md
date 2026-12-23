@@ -33,7 +33,7 @@ A path goes to the closest route: `/api/scenes/price` to the literal route, `/ap
 
 ## Evidence
 
-At `e4890b82347f046ecf406f11844195acbc7a604a`: 210 routes and 3,800 references, of which 3,655 matched a route and 145 only the catch-all. Without the catch-all itself, the 209 routes are exactly those in `access-matrix.test.ts`, which the Worker suite checks against the running app.
+At `e4890b82347f046ecf406f11844195acbc7a604a`: 210 routes and 3,800 references, of which 3,655 matched a route and 145 only the catch-all. Without the catch-all itself, the 209 routes are exactly the `/api` routes in `access-matrix.test.ts`, which the Worker suite checks against the running app. The map covers `/api` only: the three `/.well-known/` routes in that test are left out on purpose.
 
 `unnamed` and `methodUnconfirmed` are empty. `listedOnly` has 24 routes. Two of them appear nowhere else in any test: `GET /api/auth/twitter/callback` and `PUT /api/host-files/:token/:name`. The other 22 have tests that write the path in a call whose method could not be read, though for `GET /api/scenes/:id/materials` that is one path with a computed last part.
 

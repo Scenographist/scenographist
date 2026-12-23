@@ -52,7 +52,7 @@ It uses the [llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master
 - An answer is refused if it is not 200 JSON, is over 1 MiB, names another model, or reports a truncated context.
 - Cancelling a run closes the connection. Whether the server then stops generating is up to the server.
 - It starts, installs and downloads nothing. It still refuses every non-fixture model.
-- The operator states the name and version. The protocol does not prove them, and token counts are the server's own.
+- The operator states the name and version. The protocol does not prove them, and token counts are the server's own. An answer with text but no tokens, or with anything other than token IDs, is refused.
 - Retrieval and tool assistance are refused.
 
 ## Commands
