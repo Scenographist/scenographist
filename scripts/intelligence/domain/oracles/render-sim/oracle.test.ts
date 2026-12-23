@@ -34,9 +34,8 @@ test('the reference imports nothing', () => {
   assert.doesNotMatch(src, /require\(/);
 });
 
-test('findings are derived and name the two measured limits', () => {
-  assert.deepEqual(base.findings.map((f) => f.id).sort(), ['discrete-collision-tunnelling', 'no-tie-break-fill-rule']);
-  assert.match(base.findings.find((f) => f.id === 'discrete-collision-tunnelling')!.statement, /9\.30 m/);
+test('findings are derived: only the fill-rule limit is left', () => {
+  assert.deepEqual(base.findings.map((f) => f.id), ['no-tie-break-fill-rule']);
 });
 
 test('notRun lists every required area', () => {
@@ -68,7 +67,28 @@ mutant('light distance not squared (height-proportional)', {
 }, /^energy\.inverse-square/);
 mutant('rasterizer throws', { rasterize: () => { throw new Error('gpu lost'); } }, /^coverage\.rect/);
 mutant('collision always accepts', { stepCapsule: (p, m) => ({ x: p.x + m.x, y: p.y, z: p.z + m.z }) }, /^collision\.(wall|too-tall)/);
-mutant('collision ignores capsule radius', { stepCapsule: (p, mv, l, m) => PRODUCT.stepCapsule(p, mv, l, { ...m, capsuleRadius: 0 }) }, /^collision\.tunnel-threshold$/);
+mutant('collision ignores capsule radius', { stepCapsule: (p, mv, l, m) => PRODUCT.stepCapsule(p, mv, l, { ...m, capsuleRadius: 0 }) }, /^collision\.wall\.dz-1\.6$/);
+/** The walk step before the sweep: it looked only at the destination, and at a ramp's full height until the centre was on it. */
+const destinationOnly: Product['stepCapsule'] = (p, move, list, m) => {
+  const x = p.x + move.x, z = p.z + move.z, r = m.capsuleRadius;
+  let ground = 0;
+  for (const c of list) {
+    if (Math.abs(x - c.position.x) >= c.size.width / 2 + r || Math.abs(z - c.position.z) >= c.size.depth / 2 + r) continue;
+    const top = PRODUCT.surfaceHeight(c, x, z) ?? c.position.y + c.size.height / 2;
+    if (top - p.y > m.stepHeight + 1e-9) return p;
+    ground = Math.max(ground, top);
+  }
+  return { x, y: ground, z };
+};
+mutant('only the destination is checked (#657 wall crossing)', { stepCapsule: destinationOnly }, /^collision\.sweep\.thin-1mm$/);
+mutant('a ramp counts as full height until the centre is on it', { stepCapsule: destinationOnly }, /^collision\.steps\.ramp-up\.n60$/);
+mutant('fixed sub-steps of 0.5 m still cross a thin wall', {
+  stepCapsule: (p, mv, l, m) => {
+    const n = Math.max(1, Math.ceil(Math.hypot(mv.x, mv.z) / 0.5)); let s = p;
+    for (let i = 0; i < n; i++) { const q = destinationOnly(s, { x: mv.x / n, z: mv.z / n }, l, m); if (q === s) return p; s = q; }
+    return s;
+  },
+}, /^collision\.sweep\.thin-1mm-narrow$/);
 mutant('step height ignored', { stepCapsule: (p, mv, l, m) => PRODUCT.stepCapsule(p, mv, l, { ...m, stepHeight: 1 }) }, /^collision\.too-tall$/);
 mutant('ramp rises the wrong way', { surfaceHeight: (c, x, z) => PRODUCT.surfaceHeight(c, x, -z) }, /^collision\.ramp/);
 

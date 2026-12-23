@@ -214,7 +214,7 @@ function caseList(p: Product) {
     ({ objectId: id, shape, position: { x, y, z }, rotation: { x: 0, y: 0, z: 0 }, size: { width, height, depth }, visualOnly: false });
   const wallC = box('wall', 'box', 0, 1.5, -2, 4, 3, 0.2);
   const expanded = { minX: -2 - M.capsuleRadius, maxX: 2 + M.capsuleRadius, minZ: -2.1 - M.capsuleRadius, maxZ: -1.9 + M.capsuleRadius };
-  for (const dz of [-1.5, -1.7, -1.6]) {
+  for (const dz of [-1.5, -1.7, -1.6, -2.5, -10]) {
     const start = { x: 0, y: 0, z: 0 }, d = { x: 0, z: dz };
     const toi = refPlanTimeOfImpact(start, d, expanded);
     const exp = toi === null || toi >= 1 ? 'accepted' : 'refused';
@@ -237,16 +237,32 @@ function caseList(p: Product) {
     add('collision.stop-on-face', 'collision.outcome', { dz: -0.5 }, refPlanTimeOfImpact(start, d, open) === null ? 'accepted' : 'refused',
       () => (p.stepCapsule(start, d, [side], m) === start ? 'refused' : 'accepted'));
   }
-  {
-    // From touching the wall's near face, the smallest accepted step lands beyond it: thickness + 2 x radius.
-    const start = { x: 0, y: 0, z: -1.9 + M.capsuleRadius };
-    add('collision.tunnel-threshold', 'collision.tunnel-threshold', { thickness: 0.2, radius: M.capsuleRadius }, 0.2 + 2 * M.capsuleRadius, () => {
-      let lo = 0.01, hi = 20;
-      if (p.stepCapsule(start, { x: 0, z: -lo }, [wallC], M) !== start) return lo;
-      for (let i = 0; i < 80; i++) { const mid = (lo + hi) / 2; if (p.stepCapsule(start, { x: 0, z: -mid }, [wallC], M) === start) lo = mid; else hi = mid; }
-      return hi;
-    });
+  // Long and fast moves (100 m/s in a capped 0.1 s frame is 10 m): the whole path counts, not only its end.
+  for (const [name, thickness, radius, x, dx, dz] of [
+    ['touching-0.9m', 0.2, 0.35, 0, 0, -0.9], ['thin-1mm', 0.001, 0.35, 0, 0, -10], ['thin-1mm-narrow', 0.001, 0.001, 0, 0, -10],
+    ['diagonal-hit', 0.2, 0.35, -1, 6, -8], ['diagonal-end-clip', 0.2, 0.35, 2.2, 0.5, -4], ['diagonal-miss', 0.2, 0.35, 2, 6, -8], ['beside', 0.2, 0.35, 2.36, 0, -10],
+  ] as const) {
+    const near = -1.9, start = { x, y: 0, z: name === 'touching-0.9m' ? near + radius : 0 }, d = { x: dx, z: dz };
+    const open = { minX: -2 - radius, maxX: 2 + radius, minZ: near - thickness - radius, maxZ: near + radius };
+    add(`collision.sweep.${name}`, 'collision.outcome', { thickness, radius, x, z: start.z, dx, dz }, refPlanTimeOfImpact(start, d, open) === null ? 'accepted' : 'refused',
+      () => (p.stepCapsule(start, d, [box('wall', 'box', 0, 1.5, near - thickness / 2, 4, 3, thickness)], { ...M, capsuleRadius: radius }) === start ? 'refused' : 'accepted'));
   }
+  // Step-size sensitivity: the same walk in 1, 7 or 60 equal steps ends at the same closed-form height.
+  const flight = [0, 1, 2, 3, 4].map((i) => box(`tread-${i}`, 'box', 0, 0.1 * (i + 1), -2 - i, 2, 0.2 * (i + 1), 1));
+  const slope = box('ramp', 'wedge', 0, 0.5, 0, 2, 1, 4);
+  for (const n of [1, 7, 60]) {
+    const go = (start: { x: number; y: number; z: number }, dz: number, list: ReturnType<typeof box>[]) => {
+      let s = start; for (let i = 0; i < n; i++) s = p.stepCapsule(s, { x: 0, z: dz / n }, list, M);
+      return Math.abs(s.z - (start.z + dz)) < 1e-9 ? s.y : Number.NaN;
+    };
+    add(`collision.steps.stair.n${n}`, 'collision.ground-height', { n, rise: 0.2, treads: 5 }, 1, () => go({ x: 0, y: 0, z: 0 }, -6, flight));
+    // From the floor in front of the low edge (z -2) to z 1: height (1 + 2) / 4.
+    add(`collision.steps.ramp-up.n${n}`, 'collision.ground-height', { n, from: -3, to: 1 }, 0.75, () => go({ x: 0, y: 0, z: -3 }, 4, [slope]));
+  }
+  add('collision.ramp-high-end', 'collision.outcome', { from: 3, dz: -2 }, 'refused', () => {
+    const s = { x: 0, y: 0, z: 3 };
+    return p.stepCapsule(s, { x: 0, z: -2 }, [slope], M) === s ? 'refused' : 'accepted';
+  });
   add('collision.step-up', 'collision.ground-height', { top: 0.2, stepHeight: M.stepHeight }, 0.2,
     () => p.stepCapsule({ x: 0, y: 0, z: 0 }, { x: 0, z: -1 }, [box('kerb', 'box', 0, 0.1, -1, 2, 0.2, 2)], M).y);
   add('collision.too-tall', 'collision.outcome', { top: 0.5, stepHeight: M.stepHeight }, 'refused', () => {
@@ -261,8 +277,8 @@ function caseList(p: Product) {
 }
 
 export interface Finding { id: string; severity: 'info' | 'low' | 'medium'; statement: string }
-/** Derived from the measurements, not asserted: the tunnelling threshold against the schema's speed limits. */
-function findingsOf(ms: Measurement[], p: Product): Finding[] {
+/** Derived by probing the product, not asserted. */
+function findingsOf(p: Product): Finding[] {
   const out: Finding[] = [];
   // Probe: a rectangle whose four edges all lie on pixel centres. Inclusive coverage alone cannot decide
   // those pixels; a top-left rule would. Count rows and columns that come out partly covered.
@@ -277,16 +293,7 @@ function findingsOf(ms: Measurement[], p: Product): Finding[] {
         'Shared edges show no cracks (fill.* cases). Matters only if a GPU renderer is compared pixel-exact on centre-aligned edges; the visual tolerance band absorbs it.',
     });
   } catch { /* the measurements already record a throwing rasterizer */ }
-  const t = ms.find((m) => m.id === 'collision.tunnel-threshold');
-  if (!t || t.verdict !== 'pass') return out;
-  const perFrameDefault = 6 * 0.1, perFrameMax = 100 * 0.1, r = 0.35;
-  return [...out, {
-    id: 'discrete-collision-tunnelling',
-    severity: 'low',
-    statement: `stepCapsule tests only the destination, so a step of at least wall thickness + 2 x radius passes through the wall (measured ${t.actual} m for a 0.2 m wall). ` +
-      `The walk loop caps a frame at 0.1 s: the default 6 m/s moves at most ${perFrameDefault.toFixed(1)} m, below the ${(2 * r).toFixed(1)} m floor of any threshold, so default settings cannot tunnel. ` +
-      `The schema allows runSpeed up to 100 m/s (${perFrameMax} m a frame), which passes through any wall thinner than ${(perFrameMax - 2 * r).toFixed(2)} m.`,
-  }];
+  return out;
 }
 
 const sha256 = (path: string) => createHash('sha256').update(readFileSync(resolve(ROOT, path))).digest('hex');
@@ -306,14 +313,13 @@ export function buildOracleReceipt(opts: { product?: Product; revision?: string;
     deviceClass: 'cpu-reference',
     evidenceKind: 'fixture',
     measurements,
-    findings: findingsOf(measurements, opts.product ?? PRODUCT),
+    findings: findingsOf(opts.product ?? PRODUCT),
     summary: { total: measurements.length, passed: measurements.length - failed, failed },
     verdict: failed === 0 ? 'pass' : 'fail',
     notRun: [
       { area: 'gpu-renderer', reason: 'GPU_RENDERERS in native/render/backend.ts is empty at this revision; only the CPU reference renders.' },
       { area: 'shader-validation', reason: 'No shader source exists in the repository to compile or validate.' },
       { area: 'physics-integrator', reason: 'The product has no general integrator; the integrator oracles check the library itself and wait for a product binding.' },
-      { area: 'continuous-collision', reason: 'stepCapsule is discrete by design; the tunnelling threshold is measured and reported as a finding, not fixed here.' },
       { area: 'physical-device', reason: 'No GPU or other hardware is used. CPU reference only.' },
       { area: 'envelope-binding', reason: 'This payload is not yet written as a sceno.intelligence.domain-receipt/v1 record (#583).' },
     ],

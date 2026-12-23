@@ -1,6 +1,6 @@
 // SCENO-INT-39 (#619): the tolerance of every oracle, fixed before anything is
 // compared. A receipt that carries any other tolerance for a quantity is refused.
-export const TOLERANCE_TABLE_VERSION = 'render-sim-tolerances/2';
+export const TOLERANCE_TABLE_VERSION = 'render-sim-tolerances/3';
 
 /** integer: exact match; text: exact string. Others compare |actual - expected| <= tolerance. */
 export const UNITS = {
@@ -37,7 +37,6 @@ export const TOLERANCES = {
   // Product walk-mode collision.
   'collision.outcome': { unit: 'label', tolerance: 0 },
   'collision.ground-height': { unit: 'm', tolerance: 1e-12 },
-  'collision.tunnel-threshold': { unit: 'm', tolerance: 1e-9 },
 };
 
-export const REQUIRED_NOT_RUN = ['gpu-renderer', 'shader-validation', 'physics-integrator', 'continuous-collision', 'physical-device', 'envelope-binding'];
+export const REQUIRED_NOT_RUN = ['gpu-renderer', 'shader-validation', 'physics-integrator', 'physical-device', 'envelope-binding'];
