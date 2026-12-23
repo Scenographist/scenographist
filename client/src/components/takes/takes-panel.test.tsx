@@ -51,7 +51,10 @@ let replies: Record<string, Reply>;
 let calls: { method: string; url: string; body: unknown }[];
 beforeEach(() => {
   calls = [];
-  replies = { "GET /api/scenes/scene/takes": { body: { takes } } };
+  replies = {
+    "GET /api/scenes/scene/takes": { body: { takes } },
+    "GET /api/takes/t4": { body: { ...takes[3], snapshot: scene } },
+  };
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -79,13 +82,13 @@ function Labels() {
     </ul>
   );
 }
-function setup(initialTakeId: string | null = null, onOpenChange: (open: boolean) => void = () => {}) {
+function setup(initialTakeId: string | null = null, onOpenChange: (open: boolean) => void = () => {}, working = scene) {
   const client = new QueryClient({
     defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false, staleTime: Infinity } },
   });
   render(
     <QueryClientProvider client={client}>
-      <TakesPanel scene={scene} open onOpenChange={onOpenChange} initialTakeId={initialTakeId} />
+      <TakesPanel scene={working} open onOpenChange={onOpenChange} initialTakeId={initialTakeId} />
       <Labels />
     </QueryClientProvider>,
   );
@@ -159,7 +162,8 @@ it("tree: restore on the current take and approve on the approved take are off w
   const restore = within(row(4)).getByRole("button", { name: "Restore" }) as HTMLButtonElement;
   expect(restore.disabled).toBe(true);
   const reason = document.getElementById(restore.getAttribute("aria-describedby")!)!;
-  expect(reason.textContent).toContain("Already the current take");
+  await waitFor(() => expect(reason.textContent).toContain("Already the current take, and the working scene matches it"));
+  expect(screen.queryByText("Working scene changed")).toBeNull();
   const approve = within(row(2)).getByRole("button", { name: /Approve/ }) as HTMLButtonElement;
   expect(approve.disabled).toBe(true);
   expect(document.getElementById(approve.getAttribute("aria-describedby")!)!.textContent).toContain("Already approved");
@@ -406,4 +410,80 @@ it("Publish… opens the publish sheet under its own take and toggles it closed"
   expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
   fireEvent.click(open);
   expect(within(row(3)).queryByRole("region")).toBeNull();
+});
+
+const platform = (width: number): Scene["objects"][number] => ({
+  id: "deck", name: "Deck", kind: "platform", group: "set", role: "platform", parentId: null, params: {},
+  position: { x: 0, y: 0, z: 0 }, size: { width, depth: 2, height: 1 }, rotation: { x: 0, y: 0, z: 0 },
+  asset: null, material: null, notes: null, visible: true, locked: false, status: "draft", provenance: "exact",
+});
+const changed = { ...scene, revision: 9, objects: [platform(6)] };
+const restoreCurrent = async (n = 4) => {
+  const button = within(row(n)).getByRole("button", { name: "Restore" }) as HTMLButtonElement;
+  await waitFor(() => expect(button.disabled).toBe(false));
+  fireEvent.click(button);
+  return screen.findByRole("alertdialog");
+};
+const posts = () => calls.filter((c) => c.method === "POST");
+
+it("current take, changed scene: says what differs and restores only after a confirmation (#846)", async () => {
+  replies["GET /api/takes/t4"] = { body: { ...takes[3], snapshot: { ...scene, objects: [platform(4)] } } };
+  await setup(null, undefined, changed);
+  expect((await screen.findByTestId("working-scene-changes")).textContent).toBe("Not in this take: resized deck to 6.0 × 2.0 × 1.0 m.");
+  expect(within(row(4)).getByText("Working scene changed")).toBeTruthy();
+  expect(within(row(4)).getByText("Current")).toBeTruthy();
+
+  let dialog = await restoreCurrent();
+  expect(dialog.textContent).toContain("Restore Take 4 over the working scene?");
+  expect(dialog.textContent).toContain("resized deck to 6.0 × 2.0 × 1.0 m");
+  // The panel's letter keys do nothing behind the question.
+  fireEvent.keyDown(dialog, { key: "b" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(posts()).toEqual([]);
+
+  dialog = await restoreCurrent();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Restore without saving" }));
+  await waitFor(() => expect(posts()).toEqual([{ method: "POST", url: "/api/takes/t4/restore", body: { baseRevision: 9 } }]));
+});
+
+it("current take, one-take scene: can keep the working scene as a take before restoring", async () => {
+  const only = take({ id: "t4", number: 1, current: true });
+  replies["GET /api/scenes/scene/takes"] = { body: { takes: [only] } };
+  replies["GET /api/takes/t4"] = { body: { ...only, snapshot: { ...scene, objects: [platform(4)] } } };
+  replies["POST /api/scenes/scene/takes"] = { body: take({ id: "t5", number: 2, sceneRevision: 9 }) };
+  await setup(null, undefined, changed);
+  fireEvent.click(within(await restoreCurrent(1)).getByRole("button", { name: "Save a take, then restore" }));
+  await waitFor(() => expect(posts().map((c) => [c.url, c.body])).toEqual([
+    ["/api/scenes/scene/takes", {}],
+    ["/api/takes/t4/restore", { baseRevision: 10 }],
+  ]));
+});
+
+it("current take: a refused restore keeps the reason, and Retry asks again instead of resending", async () => {
+  replies["GET /api/takes/t4"] = { body: { ...takes[3], snapshot: { ...scene, objects: [platform(4)] } } };
+  replies["POST /api/takes/t4/restore"] = { status: 409, body: { error: "The working scene changed after you chose to restore" } };
+  await setup(null, undefined, changed);
+  fireEvent.click(within(await restoreCurrent()).getByRole("button", { name: "Restore without saving" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Restore failed for Take 4: The working scene changed after you chose to restore.");
+  fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("alertdialog")).toBeTruthy();
+  expect(posts()).toHaveLength(1);
+});
+
+it("current take: when the restore fails after the save, the message names the saved take", async () => {
+  replies["GET /api/takes/t4"] = { body: { ...takes[3], snapshot: { ...scene, objects: [platform(4)] } } };
+  replies["POST /api/scenes/scene/takes"] = { body: take({ id: "t5", number: 5, sceneRevision: 9 }) };
+  replies["POST /api/takes/t4/restore"] = { status: 422, body: { error: "Object is locked" } };
+  await setup(null, undefined, changed);
+  fireEvent.click(within(await restoreCurrent()).getByRole("button", { name: "Save a take, then restore" }));
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Object is locked. The working scene was saved as Take 5, which is now Current. The list has been reloaded from the server.");
+});
+
+it("current take: a snapshot that cannot be read does not block the restore, and says so", async () => {
+  replies["GET /api/takes/t4"] = { status: 500, body: { error: "Unavailable" } };
+  await setup();
+  expect((await restoreCurrent()).textContent).toContain("could not be compared");
 });

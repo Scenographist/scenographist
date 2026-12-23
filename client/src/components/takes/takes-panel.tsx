@@ -11,7 +11,10 @@ import type { Scene } from "@shared/scene";
 import { CAD_KIND, savedCadParamsSchema } from "@shared/native-cad/saved";
 import {
   describeDifference,
+  diffScenes,
+  summarise,
   takesSettings,
+  workingSceneDiffers,
   type Take,
   type TakeDifference,
 } from "@shared/takes";
@@ -19,6 +22,15 @@ import { apiRequest } from "@/lib/queryClient";
 import { registerShortcut } from "@/lib/shortcuts";
 import { useDialogReturnFocus } from "@/hooks/use-dialog-return-focus";
 import { formatLength } from "@/lib/units";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Input } from "@/components/ui/input";
@@ -390,6 +402,10 @@ interface TakeRequest {
   body?: unknown;
   /** The take the action is on; none for Save. */
   take: Pick<Take, "id" | "number"> | null;
+  /** Restoring the current take over a changed scene: asked for again on Retry. */
+  confirmed?: boolean;
+  /** Keep the working scene as a take of this scene before the restore. */
+  saveFirst?: boolean;
 }
 const pendingVerb: Record<ActionKind, string> = {
   save: "Saving a take",
@@ -430,6 +446,7 @@ export function TakesPanel({
   initialTakeId?: string | null;
 }) {
   const returnFocus = useDialogReturnFocus();
+  const restoreFocus = useDialogReturnFocus();
   const client = useQueryClient();
   const key = [`/api/scenes/${scene.id}/takes`];
   const list = useQuery<TakeList>({ queryKey: key, enabled: open });
@@ -443,7 +460,8 @@ export function TakesPanel({
     [failure, setFailure] = useState<{ request: TakeRequest; reason: string } | null>(null),
     [link, setLink] = useState<{ take: Take; url: string; copied: boolean } | null>(null),
     [rendering, setRendering] = useState<string | null>(null),
-    [publishing, setPublishing] = useState<string | null>(null);
+    [publishing, setPublishing] = useState<string | null>(null),
+    [confirming, setConfirming] = useState<{ take: Take; revision: number; changes: string } | null>(null);
   useEffect(() => {
     if (open && initialTakeId) setFocus(initialTakeId);
   }, [initialTakeId, open]);
@@ -451,10 +469,20 @@ export function TakesPanel({
     client.invalidateQueries({
       predicate: (q) =>
         typeof q.queryKey[0] === "string" &&
-        (q.queryKey[0] === key[0] || q.queryKey[0] === `/api/scenes/${scene.id}`),
+        (q.queryKey[0] === key[0] || (q.queryKey[0] === "/api/scenes" && q.queryKey[1] === scene.id)),
     });
   const action = useMutation({
-    mutationFn: async ({ method, path, body }: TakeRequest) => (await apiRequest(method, path, body ?? {})).json(),
+    mutationFn: async ({ method, path, body, saveFirst }: TakeRequest) => {
+      if (!saveFirst) return (await apiRequest(method, path, body ?? {})).json();
+      const saved = (await (await apiRequest("POST", `/api/scenes/${scene.id}/takes`, {})).json()) as Take;
+      try {
+        // Saving marks the new take Current, which is one revision. Any other
+        // change since then is not in that take, so the restore is refused.
+        return await (await apiRequest(method, path, { baseRevision: saved.sceneRevision + 1 })).json();
+      } catch (e) {
+        throw new Error(`${serverReason(e as Error)}. The working scene was saved as Take ${saved.number}, which is now Current`);
+      }
+    },
     onSuccess: (_data, request) => {
       setFailure(null);
       if (request.kind === "rename") {
@@ -482,8 +510,41 @@ export function TakesPanel({
     action.mutate(request);
   };
   const save = () => send({ kind: "save", method: "POST", path: `/api/scenes/${scene.id}/takes`, take: null });
-  const takeAction = (kind: "restore" | "branch" | "approve", take: Take) =>
+  const takeAction = (kind: "restore" | "branch" | "approve", take: Take) => {
+    if (kind === "restore" && take.current) return askRestore(take);
     send({ kind, method: "POST", path: `/api/takes/${take.id}/${kind}`, take });
+  };
+  // Current names the take last saved or restored; the working scene can have
+  // moved on since (#846). The snapshot never changes, so it is read once.
+  const current = takes.find((t) => t.current);
+  const saved = useQuery<Take>({ queryKey: [`/api/takes/${current?.id}`], enabled: open && !!current });
+  const snapshot = saved.data?.snapshot;
+  const working = useMemo(() => {
+    if (!snapshot) return saved.isError ? "unknown" : "comparing";
+    return workingSceneDiffers(snapshot, scene) ? "changed" : "same";
+  }, [snapshot, saved.isError, scene]);
+  const changes = useMemo(() => {
+    if (!snapshot || working !== "changed") return "";
+    const listed = diffScenes(snapshot, scene);
+    return listed.length ? summarise(listed) : "details or settings changed";
+  }, [snapshot, working, scene]);
+  const askRestore = (take: Take) => {
+    if (action.isPending) return;
+    setFailure(null);
+    setConfirming({ take, revision: scene.revision, changes });
+  };
+  const confirmRestore = (saveFirst: boolean) => {
+    if (!confirming) return;
+    const { take, revision } = confirming;
+    setConfirming(null);
+    send({ kind: "restore", method: "POST", path: `/api/takes/${take.id}/restore`, body: { baseRevision: revision }, take, confirmed: true, saveFirst });
+  };
+  const retry = (request: TakeRequest) => {
+    const take = request.confirmed ? takes.find((t) => t.id === request.take?.id) : undefined;
+    // The scene may have changed since the refusal: show what would be lost now.
+    if (take) askRestore(take);
+    else send(request);
+  };
   const startRename = (take: Take) => {
     setRenaming(take.id);
     setRenameValue(take.name);
@@ -505,7 +566,13 @@ export function TakesPanel({
     }
   };
   const why = (kind: "restore" | "approve", take: Take) =>
-    kind === "restore" ? (take.current ? "Already the current take" : "") : take.approved ? "Already approved" : "";
+    kind === "restore"
+      ? !take.current || working === "changed" || working === "unknown"
+        ? ""
+        : working === "same"
+          ? "Already the current take, and the working scene matches it"
+          : "Comparing the working scene with this take"
+      : take.approved ? "Already approved" : "";
   const moveFocus = (step: number) => {
     if (!tree.length) return;
     const at = tree.findIndex((r) => r.take.id === focused?.id);
@@ -520,7 +587,7 @@ export function TakesPanel({
   // palette-only.
   useEffect(() => {
     if (!open || !focused) return;
-    const idle = () => !pending;
+    const idle = () => !pending && !confirming;
     const off = [
       registerShortcut({ id: "takes-save", label: "Takes: save a take", key: "shift+t", run: save, enabled: idle }),
     ];
@@ -547,7 +614,7 @@ export function TakesPanel({
         registerShortcut({ id: "takes-next", label: "Takes: next take", key: "arrowdown", run: () => moveFocus(1) }),
       );
     return () => off.forEach((fn) => fn());
-  }, [open, focused?.id, focused?.number, focused?.current, focused?.approved, scene.id, pending, view, tree.length]);
+  }, [open, focused?.id, focused?.number, focused?.current, focused?.approved, scene.id, scene.revision, working, changes, confirming, pending, view, tree.length]);
   const missing = takes.find((t) => !t.thumbnailKey && t.id !== rendering);
   useEffect(() => {
     if (open && !rendering && missing) setRendering(missing.id);
@@ -603,12 +670,12 @@ export function TakesPanel({
             <p>
               {noun[failure.request.kind]} failed
               {failure.request.take ? ` for Take ${failure.request.take.number}` : ""}: {failure.reason}.
-              {failure.request.kind === "branch"
+              {failure.request.kind === "branch" || failure.request.saveFirst
                 ? " The list has been reloaded from the server."
                 : " Names, markers and your selection are unchanged."}
             </p>
             <div className="flex gap-1">
-              <Button size="sm" variant="outline" disabled={pending} onClick={() => send(failure.request)}>
+              <Button size="sm" variant="outline" disabled={pending} onClick={() => retry(failure.request)}>
                 Retry
               </Button>
               <Button size="sm" variant="ghost" onClick={() => setFailure(null)}>
@@ -657,7 +724,8 @@ export function TakesPanel({
             )}
             <p className="text-[11px] text-muted-foreground mb-2">
               Restore puts a saved snapshot back as the working scene and marks it Current; Branch does the same and
-              saves a new take from it. No take is deleted. This is not a general editor undo. ↑ ↓ move between takes.
+              saves a new take from it. No take is deleted. If the working scene has changed since the current take, restoring
+              that take asks first. This is not a general editor undo. ↑ ↓ move between takes.
             </p>
             <ol className="space-y-2" aria-label="Take tree">
               {tree.map(({ take, column, branchFrom }) => {
@@ -726,7 +794,14 @@ export function TakesPanel({
                         )}
                         {take.current && <StatusLabel className="border-primary text-primary">Current</StatusLabel>}
                         {take.approved && <StatusLabel>Approved</StatusLabel>}
+                        {take.current && working === "changed" && <StatusLabel>Working scene changed</StatusLabel>}
                       </div>
+                      {take.current && working === "changed" && (
+                        <p data-testid="working-scene-changes">Not in this take: {changes}.</p>
+                      )}
+                      {take.current && working === "unknown" && (
+                        <p data-testid="working-scene-changes">The working scene could not be compared with this take.</p>
+                      )}
                       {renaming === take.id && renameError && (
                         <p id={`rename-error-${take.id}`} role="alert" className="text-destructive">
                           {renameError}
@@ -849,6 +924,24 @@ export function TakesPanel({
           </div>
         )}
       </SheetContent>
+      <AlertDialog open={!!confirming} onOpenChange={(next) => !next && setConfirming(null)}>
+        <AlertDialogContent {...restoreFocus}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Restore Take {confirming?.take.number} over the working scene?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirming?.changes
+                ? `The working scene has changes that are not in this take: ${confirming.changes}. `
+                : "The working scene could not be compared with this take. "}
+              Restoring replaces them. Save them as a take first to keep them.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="gap-2">
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <Button variant="outline" onClick={() => confirmRestore(false)}>Restore without saving</Button>
+            <Button onClick={() => confirmRestore(true)}>Save a take, then restore</Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Sheet>
   );
 }

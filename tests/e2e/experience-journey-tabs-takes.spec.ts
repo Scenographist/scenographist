@@ -70,8 +70,9 @@ for (const width of [1440, 390]) test(`second-tab rail reorder of a revisit, ren
   await page.getByRole('button', { name: /^Takes/ }).first().click();
   const sheet = page.getByRole('dialog', { name: 'Takes' }); await expect(sheet).toBeVisible();
   const row = sheet.getByRole('listitem').filter({ has: page.locator(`[data-take-row="${take.id}"]`) });
-  // The original take is current (no later take), so the UI refuses restoring it onto itself; save a later take first.
-  await expect(row.getByRole('button', { name: 'Restore', exact: true })).toBeDisabled();
+  // The original take is current, but the AV saved since is not in it, so restoring it is offered (#846). Here a later take is saved first.
+  await expect(row.getByText('Working scene changed')).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Restore', exact: true })).toBeEnabled();
   await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true);
   await page.keyboard.press('Escape'); await expect(sheet).toBeHidden();
   expect((await api.post(`/api/scenes/${initial.id}/takes`, { data: { name: 'Immersive AV take' } })).status()).toBe(201);
