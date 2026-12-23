@@ -276,18 +276,18 @@ this, and the list form fixes it.
 - **Attempt windows rest on `updated_at` for the attempt.** If GitHub returns
   the run's latest `updated_at` for an older attempt, a later attempt's
   artifacts fall inside the earlier attempt's window. A bound artifact is then
-  refused by its manifest's `runAttempt`; an unbound one is stored as unbound
-  under the earlier attempt. This is unverified.
+  refused by its manifest's `runAttempt`, an unbound one as
+  `ambiguous-attempt`. On 23 December 2026, four re-run CI runs of this
+  repository each gave two windows that did not overlap, with every artifact
+  inside exactly one. Attempts stored before this check are not re-examined.
 - **Run IDs follow creation order.** The list is ordered by creation, and
   the walk compares run IDs to decide what is newer. GitHub assigns run IDs
   in increasing order, but this is not a documented guarantee; the walk
   refuses a page whose IDs are not strictly decreasing (`runs-unreadable`).
 - **Re-runs of old runs.** A re-run does not move a run in the list. A new
   attempt of a run on page 1 is seen, and so is one of a run still pending.
-  A new attempt of an older, completed run is not seen. Its earlier attempts
-  are kept. Closing this needs an event-driven lookup by run ID (the
-  `workflow_run` event that started the re-run), which belongs to the
-  hosting work (#598–#602).
+  One of an older, completed run is found by the recheck, within one full pass
+  over the list (see [Re-runs of older runs](#re-runs-of-older-runs)).
 - **Deleted runs** change ranks. The walk finds its anchors by ID, so it
   takes the right runs. It corrects the ranks once it has found the newest
   anchor, but may read up to 5 extra pages in an invocation; past that it

@@ -148,7 +148,7 @@ const BLOB = 'https://productionresultssa1.blob.core.windows.net/actions-results
  * A fake fetch for one run: the attempt, the artifact list (paged), and per
  * artifact a 302 to storage and the bytes. Records every call.
  */
-function fakeApi({ meta = runMeta(), artifacts, pageSize = 100, redirect = () => BLOB, zipStatus = 302 } = {}) {
+function fakeApi({ meta = runMeta(), attempts = [meta], artifacts, pageSize = 100, redirect = () => BLOB, zipStatus = 302 } = {}) {
   const calls = [];
   const blobs = new Map();
   const listed = artifacts.map((a, i) => {
@@ -172,7 +172,9 @@ function fakeApi({ meta = runMeta(), artifacts, pageSize = 100, redirect = () =>
     calls.push({ url: url.href, host: url.host, method: init.method, headers: { ...(init.headers ?? {}) }, redirect: init.redirect });
     const json = (v) => new Response(JSON.stringify(v), { status: 200, headers: { 'content-type': 'application/json' } });
     if (url.host === 'api.github.com') {
-      if (/^\/repos\/[^/]+\/[^/]+\/actions\/runs\/\d+\/attempts\/\d+$/.test(url.pathname)) return json(meta);
+      const attempt = /^\/repos\/[^/]+\/[^/]+\/actions\/runs\/\d+\/attempts\/(\d+)$/.exec(url.pathname);
+      if (attempt) return json(attempts.find((a) => a.run_attempt === Number(attempt[1])) ?? meta);
+      if (url.pathname === `/repos/${REPO}/actions/runs/${RUN_ID}`) return json(attempts.at(-1));
       if (url.pathname === `/repos/${REPO}/actions/runs/${RUN_ID}/artifacts`) {
         const page = Number(url.searchParams.get('page'));
         const slice = listed.slice((page - 1) * pageSize, page * pageSize).map(({ _location, ...a }) => a);
@@ -692,7 +694,8 @@ test('the CLI refuses bad arguments without any network call', () => {
 test('artifacts created outside the attempt window belong to another attempt', async () => {
   const { bytes } = artifactZip({ members: MEMBERS });
   const meta = runMeta({ run_attempt: 2, run_started_at: '2026-12-19T10:00:00Z', updated_at: '2026-12-19T10:30:00Z' });
-  const api = fakeApi({ meta, artifacts: [{ bytes, name: 'first-attempt', createdAt: '2026-12-19T09:10:00Z' }, { bytes, name: 'second-attempt', createdAt: '2026-12-19T10:20:00Z' }] });
+  const first = runMeta({ run_started_at: '2026-12-19T09:00:00Z', updated_at: '2026-12-19T09:30:00Z' });
+  const api = fakeApi({ meta, attempts: [first, meta], artifacts: [{ bytes, name: 'first-attempt', createdAt: '2026-12-19T09:10:00Z' }, { bytes, name: 'second-attempt', createdAt: '2026-12-19T10:20:00Z' }] });
   const c = await collectRun(transportFor(api), request({}, 2));
   assert.deepEqual(c.artifacts.map((a) => a.artifact.name), ['second-attempt']);
   assert.equal(c.otherAttempts, 1);
@@ -705,6 +708,54 @@ test('artifacts created outside the attempt window belong to another attempt', a
   assert.equal(inAttempt({ created_at: '2020-01-01T00:00:00Z' }, run), true);
   assert.equal(inAttempt({ created_at: 'yesterday' }, { startedAt: '2026-12-19T10:00:00Z', updatedAt: '2026-12-19T10:30:00Z' }), true);
   assert.equal(inAttempt({ created_at: '2026-12-19T10:30:00Z' }, { startedAt: '2026-12-19T10:00:00Z', updatedAt: '2026-12-19T10:30:00Z' }), true, 'inclusive');
+});
+
+test('an artifact whose attempt cannot be told is refused under every attempt, unless a trusted manifest names it', async () => {
+  const { bytes, manifest } = artifactZip({ members: MEMBERS });
+  const at = (n, from, to) => runMeta({ run_attempt: n, run_started_at: from, updated_at: to });
+  const [T9, T10, T1030, T11] = ['09:00', '10:00', '10:30', '11:00'].map((t) => `2026-12-19T${t}:00Z`);
+  const outcome = async (attempts, n, createdAt, expect = {}) => {
+    const api = fakeApi({ meta: attempts[n - 1], attempts, artifacts: [{ bytes, createdAt }] });
+    const c = await collectRun(transportFor(api), request(expect, n));
+    return [...c.artifacts.map((a) => [a.outcome, ...a.problems]), api.calls.filter((x) => x.url.includes('/zip')).length];
+  };
+  const refused = [['refused', 'ambiguous-attempt'], 0];
+  const unbound = [['unbound', 'no-trusted-manifest'], 1];
+
+  // Attempt 1 reports the run's latest updated_at, so both windows hold the time.
+  const overlapping = [at(1, T9, T11), at(2, T10, T11)];
+  assert.deepEqual(await outcome(overlapping, 1, T1030), refused);
+  assert.deepEqual(await outcome(overlapping, 2, T1030), refused);
+  // Only the trusted manifest settles it, and only for the attempt it names.
+  assert.deepEqual(await outcome(overlapping, 1, T1030, expectFor(manifest)), [['verified'], 1]);
+  assert.deepEqual(await outcome(overlapping, 2, T1030, expectFor(manifest)), [['refused', 'identity-mismatch'], 1]);
+  // A time in one window only is enough.
+  assert.deepEqual(await outcome(overlapping, 1, '2026-12-19T09:30:00Z'), unbound);
+  // No usable time on the artifact, this attempt or the other one.
+  const apart = [at(1, T9, '2026-12-19T09:50:00Z'), at(2, T10, T11)];
+  assert.deepEqual(await outcome(apart, 2, T1030), unbound);
+  assert.deepEqual(await outcome(apart, 2, undefined), refused);
+  assert.deepEqual(await outcome([apart[0], at(2, undefined, undefined)], 2, T1030), refused);
+  assert.deepEqual(await outcome([at(1, undefined, undefined), apart[1]], 2, T1030), refused);
+  // A run with one attempt has nothing to confuse it with.
+  assert.deepEqual(await outcome([runMeta()], 1, undefined), unbound);
+  // Too many attempts to compare is not a match either.
+  const many = Array.from({ length: 22 }, (_, i) => at(i + 1, `2026-12-19T00:${String(i * 2).padStart(2, '0')}:00Z`, `2026-12-19T00:${String(i * 2 + 1).padStart(2, '0')}:00Z`));
+  assert.deepEqual(await outcome(many, 1, '2026-12-19T00:00:30Z'), refused);
+  assert.deepEqual(await outcome(many.slice(0, 21), 1, '2026-12-19T00:00:30Z'), unbound);
+});
+
+test('the other attempts are read strictly, and only when an artifact needs it', async () => {
+  const { bytes, manifest } = artifactZip({ members: MEMBERS });
+  const lookups = (api) => api.calls.filter((c) => c.host === 'api.github.com' && /\/runs\/\d+$/.test(new URL(c.url).pathname)).length;
+  const bound = fakeApi({ artifacts: [{ bytes }] });
+  await collectRun(transportFor(bound), request(expectFor(manifest)));
+  assert.equal(lookups(bound), 0);
+  const open = fakeApi({ artifacts: [{ bytes }] });
+  await collectRun(transportFor(open), request());
+  assert.equal(lookups(open), 1);
+  for (const latest of [{ ...runMeta(), id: 1 }, { ...runMeta(), run_attempt: 0 }, { ...runMeta(), run_attempt: '1' }])
+    await assert.rejects(collectRun(transportFor(fakeApi({ attempts: [runMeta(), latest], artifacts: [{ bytes }] })), request()), { code: 'metadata-mismatch' });
 });
 
 test('event IDs are stable and distinct per repository, run, attempt and name', () => {

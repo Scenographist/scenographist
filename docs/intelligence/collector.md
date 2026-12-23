@@ -65,7 +65,7 @@ Each artifact gets exactly one outcome. Only `verified` may count as a pass.
 | `verified` | All checks passed: digest, structure, manifest binding, provenance. |
 | `unbound` | The bytes are intact and well formed, but there is nothing to bind them to: the caller gave no `expect` entry (`no-trusted-manifest`), or gave none and the zip has no manifest (`no-manifest`). |
 | `untrusted` | Intact and bound, but the run came from a fork or from an event such as `pull_request_target` or `workflow_run`. Those events run base-branch credentials over pull-request content. |
-| `refused` | An integrity, structure or binding check failed, or two artifacts share a name (`duplicate-artifact`). |
+| `refused` | An integrity, structure or binding check failed, two artifacts share a name (`duplicate-artifact`), or the artifact could belong to another attempt (`ambiguous-attempt`). |
 | `missing` | Expired, gone (`410`), storage not answering `200` (`download-failed`), or expected but not listed (`not-listed`). |
 
 Problem codes are closed (`PROBLEMS`). They carry no input text.
@@ -202,8 +202,13 @@ rename would leave an empty claim, and the attempt would read as
 - **Artifacts are listed per run, not per attempt.** Since #596, an artifact
   created outside the attempt's `[run_started_at, updated_at]` window is left
   out and counted in `otherAttempts`. Inside the window, or without usable
-  times, the manifest's `runAttempt` binds it (`identity-mismatch`). An
-  unbound one cannot be told apart. See `docs/intelligence/backfill.md`.
+  times, a trusted manifest's `runAttempt` binds it (`identity-mismatch`).
+  Without one, the collector reads the run's other attempts and refuses the
+  artifact (`ambiguous-attempt`, nothing downloaded) when another attempt's
+  window also holds it, when a time is missing, or when there are more than 20
+  other attempts. A run with one attempt is never ambiguous. This costs one
+  extra request per collected attempt, plus one per other attempt, and only
+  when an artifact has no `expect` entry.
 - **IDs and errors:** each record has an idempotent `id` (`eventId`). Errors
   carry the HTTP `status` (`null` for a failed request), and `isTransient`
   classifies them for retries (#596): a failed request, `429`, `5xx`, and a

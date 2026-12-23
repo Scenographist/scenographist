@@ -36,6 +36,7 @@ export const LIMITS = Object.freeze({
   metadataBytes: 4 * 1024 ** 2, // one API JSON response
   artifactPages: 10, // 100 artifacts a page
   artifacts: 1000,
+  attempts: 20, // other attempts read to tell whose artifact it is
   zipBytes: 64 * 1024 ** 2, // the readZip in-memory limit of #587
 });
 
@@ -56,7 +57,7 @@ export const OUTCOMES = Object.freeze(['verified', 'unbound', 'untrusted', 'refu
 
 export const PROBLEMS = Object.freeze([
   // metadata
-  'bad-request', 'metadata-unreadable', 'metadata-mismatch', 'too-many-artifacts', 'not-listed', 'duplicate-artifact',
+  'bad-request', 'metadata-unreadable', 'metadata-mismatch', 'too-many-artifacts', 'not-listed', 'duplicate-artifact', 'ambiguous-attempt',
   // download
   'expired', 'no-artifact-digest', 'too-large', 'download-failed', 'redirect-refused', 'size-mismatch', 'zip-digest-mismatch',
   // content (readZip codes are reported as zip:<code>)
@@ -265,13 +266,31 @@ function isTime(t) {
 /**
  * Artifacts are listed per run, not per attempt. One whose creation time is
  * plainly outside this attempt's [started, updated] window belongs to another
- * attempt and is left out. Without usable times it stays in, and the
- * manifest's runAttempt is what binds it.
+ * attempt and is left out. Without usable times it stays in: a trusted
+ * manifest's runAttempt can still bind it, and otherwise collectRun refuses it
+ * when the run has more than one attempt (ambiguous-attempt).
  */
 export function inAttempt(raw, run) {
   if (!run.startedAt || !run.updatedAt || !isTime(raw?.created_at)) return true;
   const t = Date.parse(raw.created_at);
   return t >= Date.parse(run.startedAt) && t <= Date.parse(run.updatedAt);
+}
+
+/**
+ * The windows of the run's other attempts, as the API gives them. An attempt
+ * whose window cannot be read exactly, or a run with too many attempts, gives
+ * a window without times, which every artifact falls in.
+ */
+async function otherWindows(transport, req) {
+  const path = `/repos/${req.repository}/actions/runs/${req.runId}`;
+  const latest = await transport.getJson(path);
+  if (String(latest?.id ?? '') !== req.runId || !Number.isSafeInteger(latest?.run_attempt) || latest.run_attempt < req.attempt) fail('metadata-mismatch', 'latest attempt');
+  if (latest.run_attempt - 1 > LIMITS.attempts) return [{ startedAt: null, updatedAt: null }];
+  const windows = [];
+  for (let attempt = 1; attempt <= latest.run_attempt; attempt++) {
+    if (attempt !== req.attempt) windows.push(readRun(await transport.getJson(`${path}/attempts/${attempt}`), { ...req, attempt }));
+  }
+  return windows;
 }
 
 /** The idempotent identity of one collected artifact: the same run, attempt and name always give the same ID. */
@@ -450,12 +469,22 @@ export async function collectRun(transport, request) {
   // neither is downloaded.
   const count = new Map();
   for (const raw of listed) count.set(raw?.name, (count.get(raw?.name) ?? 0) + 1);
+  // Only a trusted manifest names an artifact's attempt. For one the caller
+  // expects none for, the creation time has to single out this attempt.
+  const unclaimed = listed.filter((raw) => !Object.hasOwn(req.expect, raw?.name));
+  const others = unclaimed.length ? await otherWindows(transport, req) : [];
+  const ambiguous = new Set(others.length ? unclaimed.filter((raw) => !run.startedAt || !run.updatedAt || others.some((w) => inAttempt(raw, w))) : []);
   const seen = new Set();
   const artifacts = [];
   for (const raw of listed) {
     const name = raw?.name;
     if (count.get(name) > 1) {
       if (!seen.has(name) && ARTIFACT.test(name ?? '')) artifacts.push({ artifact: { name }, outcome: 'refused', problems: ['duplicate-artifact'], members: [], files: [] });
+      seen.add(name);
+      continue;
+    }
+    if (ambiguous.has(raw) && ARTIFACT.test(name ?? '')) {
+      artifacts.push({ artifact: { name }, outcome: 'refused', problems: ['ambiguous-attempt'], members: [], files: [] });
       seen.add(name);
       continue;
     }
