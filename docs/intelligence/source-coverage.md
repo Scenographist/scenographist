@@ -58,7 +58,7 @@ reachable, and it has no API, so pages that need data show their empty state.
 
 The full client run takes about three minutes on four cores. It is not a CI step.
 
-**Worker** (main at `c3763e4f`; all 212 Worker test files, all passed with the
+**Worker** (main at `eb3f3115`; all 212 Worker test files, all passed with the
 counters in place, 10 min 44 s with three Vitest workers):
 
 | Source | Files loaded | Functions | Statement lines |
