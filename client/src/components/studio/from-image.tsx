@@ -135,7 +135,7 @@ export function FromImage({ scene }: { scene: Scene }) {
 
   return (
     <section aria-label="From image" className="space-y-2 text-xs font-mono">
-      <h3 className="uppercase tracking-wider">From image</h3>
+      <h2 className="uppercase tracking-wider">From image</h2>
       <p className="text-muted-foreground">{IMAGE_LAYOUT_NOTICE}</p>
       {state.step === "empty" && (
         <label

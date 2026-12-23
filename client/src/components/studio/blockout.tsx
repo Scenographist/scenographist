@@ -27,6 +27,7 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
 import { Button } from "@/components/ui/button";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { Switch } from "@/components/ui/switch";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatArea, formatLength } from "@/lib/units";
@@ -162,6 +163,21 @@ export function BlockoutWorkspace({
 }) {
   const [drawKind, setDrawKind] = useState<BlockoutKind | null>(null);
   const panelId = useId();
+  // #156: below this width two canvases are slivers, so one shows at a time.
+  const single = useIsMobile(1200);
+  const [view, setView] = useState<"plan" | "perspective">("plan");
+  // A canvas that comes back opens at the camera it was left at, unless a
+  // viewpoint was chosen meanwhile.
+  const left = useRef<{ pose: CameraPose; at?: string }>();
+  const reportCamera = (pose: CameraPose) => { left.current = { pose, at: goTo?.key }; onCamera?.(pose); };
+  const openAt = left.current && left.current.at === goTo?.key ? { ...left.current.pose, key: goTo?.key ?? "kept" } : goTo;
+  const goToKey = goTo?.key;
+  const seenGoTo = useRef(goToKey);
+  useEffect(() => {
+    if (seenGoTo.current === goToKey) return;
+    seenGoTo.current = goToKey;
+    if (goToKey && !goToKey.startsWith("layout-")) setView("perspective");
+  }, [goToKey]);
   const objectToolsDetails = useRef<HTMLDetailsElement>(null);
   const plan = experienceOf(scene);
   const [journey, setJourney] = useState<JourneySelection>(noJourneySelection);
@@ -192,9 +208,15 @@ export function BlockoutWorkspace({
     route.beats = [...(route.beats ?? []).filter(existing => existing.stopId !== beat.stopId), beat];
     await experience.save(next);
   };
+  useEffect(() => {
+    if (!single) return;
+    return registerShortcut({ id: "blockout-view", label: "Blockout: switch Plan / 3D", key: "shift+x",
+      run: () => { cancelPlanning.current(); setDrawKind(null); setView((v) => (v === "plan" ? "perspective" : "plan")); } });
+  }, [single]);
+  useEffect(() => { if (drawKind) setView("plan"); }, [drawKind]); // drawing happens in the plan
   useEffect(() => { if (drawKind && objectToolsDetails.current) objectToolsDetails.current.open = true; }, [drawKind, !!plan]);
   const cancelPlanning=useRef(experience.cancelDrawing);cancelPlanning.current=experience.cancelDrawing;
-  useEffect(()=>{if(experience.drawing)setDrawKind(null);},[experience.drawing]);
+  useEffect(()=>{if(experience.drawing){setDrawKind(null);setView("plan");}},[experience.drawing]);
   const settings = blockoutSettings(scene);
   const rejected = rejectedPrimitive(refused);
   const planExtras = useMemo<ViewportExtras | undefined>(() => {
@@ -248,7 +270,7 @@ export function BlockoutWorkspace({
           role="toolbar"
           aria-orientation="vertical"
           aria-label="Blockout tools"
-          className="flex flex-col gap-1 border-r p-1 min-h-0 overflow-y-auto"
+          className="flex min-h-0 min-w-0 flex-col gap-1 overflow-y-auto border-r p-1 max-sm:flex-row max-sm:overflow-x-auto max-sm:border-b max-sm:border-r-0 max-sm:[&>*]:shrink-0"
         >
           {blockoutKinds.map((kind) => (
             <Button
@@ -287,6 +309,16 @@ export function BlockoutWorkspace({
           )}
         </div>
   );
+  const viewSwitch = (
+    <div role="group" aria-label="Scene view" className="flex shrink-0 gap-1 border-b border-r p-1 max-sm:border-r-0">
+      {([["plan", "Plan"], ["perspective", "3D"]] as const).map(([value, label]) => (
+        <Button key={value} size="sm" aria-keyshortcuts="Shift+X" className="flex-1 text-xs" variant={view === value ? "secondary" : "ghost"} aria-pressed={view === value}
+          disabled={value === "perspective" && (!!drawKind || experience.drawing)} onClick={() => setView(value)}>
+          {label}
+        </Button>
+      ))}
+    </div>
+  );
   const empty = elementCount(scene.objects) === 0 && !hasNativeGeometry(scene);
   return (
     // Always scrolls: content taller than this box (a wrapped footer at narrow
@@ -302,8 +334,8 @@ export function BlockoutWorkspace({
         <ExperienceHelp plan={plan} zoneId={selectedJourney.zoneId} stopId={selectedJourney.stopId} avSaved={!!avOf(scene)} canEdit />
       </div>
       <AvInspector scene={scene} selected={selected} onSelect={id => selectObject(id, false)} onEdit={onEdit} disabled={disabled} unsaved={unsaved} unsavedReason={unsavedReason} refused={refused} journey={plan ? selectedJourney : undefined} onJourneyZone={chooseZone} requestOpen={avRequest} />
-      <div className={`flex ${experience.active ? 'flex-none min-h-[360px] lg:flex-1' : 'flex-1 min-h-0'}`}>
-        {!plan && objectTools}
+      <div className={`flex ${experience.active ? 'flex-none min-h-[360px] lg:flex-1' : 'min-h-52 flex-1 max-sm:flex-col max-sm:min-h-[19rem]'}`}>
+        {!plan && (single ? <div className="flex min-h-0 flex-col max-sm:flex-row max-sm:items-stretch">{viewSwitch}{objectTools}</div> : objectTools)}
         {plan ? <div className="flex min-w-0 flex-1 flex-col lg:flex-row" data-testid="experience-workspace" role="region" aria-label="Experience plan workspace">
           <div className="flex min-w-0 flex-1 flex-col lg:order-last">
             <p role="status" data-testid="journey-selection" className="line-clamp-2 break-words border-b px-3 py-2 text-xs font-mono">
@@ -322,8 +354,8 @@ export function BlockoutWorkspace({
             onSegment={(routeId, segmentId) => setJourney({ ...noJourneySelection, routeId, segmentId })}
             onMove={moveStop} onInspect={returnFocus => setAvRequest(r => ({ key: (r?.key ?? 0) + 1, returnFocus }))}
             busy={experience.busy} blocked={experience.blocked} status={experience.status} error={experience.error} undo={experience.undo} redo={experience.redo} />
-        </div> : <ResizablePanelGroup direction="horizontal" className="flex-1">
-          <ResizablePanel id={`${panelId}-plan`} defaultSize={50} minSize={20}>
+        </div> : <ResizablePanelGroup direction="horizontal" className="min-h-0 flex-1">
+          {(!single || view === "plan") && <ResizablePanel id={`${panelId}-plan`} order={1} defaultSize={50} minSize={20}>
             <div className="relative h-full">
             <Viewport
               {...shared}
@@ -394,11 +426,11 @@ export function BlockoutWorkspace({
               </div>
             )}
             </div>
-          </ResizablePanel>
-          <ResizableHandle withHandle aria-label="Resize plan and perspective" />
-          <ResizablePanel id={`${panelId}-perspective`} defaultSize={50} minSize={20}>
-            <Viewport {...shared} tool={tool} goTo={goTo} onCamera={onCamera} />
-          </ResizablePanel>
+          </ResizablePanel>}
+          {!single && <ResizableHandle withHandle aria-label="Resize plan and perspective" />}
+          {(!single || view === "perspective") && <ResizablePanel id={`${panelId}-perspective`} order={2} defaultSize={50} minSize={20}>
+            <Viewport {...shared} tool={tool} goTo={openAt} onCamera={reportCamera} />
+          </ResizablePanel>}
         </ResizablePanelGroup>}
       </div>
       {plan && <details ref={objectToolsDetails} className="shrink-0 border-t px-3 py-2 text-xs font-mono">
