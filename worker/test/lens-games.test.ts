@@ -101,6 +101,33 @@ describe("collision", () => {
         expect(stepCapsule(start, { x: 8, z: 0 }, colliders([wall]), m)).toEqual({ x: 8, y: 0, z: 0 });
       }
   });
+  it("a turned wall blocks its own thickness, and a gap in it lets the player through", () => {
+    for (const yaw of [0, 30, 37, 45, 60, 90, 135, -120]) {
+      const t = (yaw * Math.PI) / 180;
+      // Scene point for a distance along the wall and one across it, worked out here, not by the module under test.
+      const at = (along: number, across: number) => ({ x: 3 + along * Math.cos(t) + across * Math.sin(t), y: 0, z: -2 - along * Math.sin(t) + across * Math.cos(t) });
+      const half = (id: string, along: number) => obj(id, { kind: "wall", rotation: { x: 0, y: yaw, z: 0 }, size: { width: 2, depth: 0.2, height: 3 }, position: { ...at(along, 0), y: 1.5 } });
+      const list = colliders([half("left", -1.5), half("right", 1.5)]); // a 1 m gap in the middle
+      const go = (along: number, from: number, to: number, steps: number) => {
+        let p = at(along, from);
+        const a = at(along, from), b = at(along, to);
+        for (let i = 0; i < steps; i++) p = stepCapsule(p, { x: (b.x - a.x) / steps, z: (b.z - a.z) / steps }, list, m);
+        // Distance still on the starting side, measured across the wall.
+        return (p.x - 3) * Math.sin(t) + (p.z + 2) * Math.cos(t);
+      };
+      for (const steps of [1, 7, 60]) {
+        expect(go(0, -2, 2, steps), `through the gap at ${yaw}°`).toBeCloseTo(2, 9);
+        for (const along of [-1.5, 1.5]) expect(go(along, -2, 2, steps), `into the wall at ${yaw}°`).toBeLessThanOrEqual(-0.1 - m.capsuleRadius + 1e-9);
+      }
+      // Beside the wall, within the square that encloses it when it is turned.
+      expect(go(-1.5, -1.2, -0.6, 6)).toBeCloseTo(-0.6, 9);
+    }
+  });
+  it("a wall tilted out of plumb still blocks", () => {
+    const list = colliders([obj("lean", { rotation: { x: 0, y: 30, z: 10 }, size: { width: 6, depth: 0.2, height: 3 }, position: { x: 0, y: 1.5, z: -3 } })]);
+    const start = { x: 0, y: 0, z: 0 };
+    expect(stepCapsule(start, { x: 0, z: -10 }, list, m)).toBe(start);
+  });
   it("walks under a high beam at speed, and not under a low one", () => {
     const beam = (bottom: number) => colliders([obj("beam", { position: { x: 0, y: bottom + 0.1, z: -3 }, size: { width: 6, depth: 0.2, height: 0.2 } })]);
     const start = { x: 0, y: 0, z: 0 };
