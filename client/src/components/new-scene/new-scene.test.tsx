@@ -1,0 +1,540 @@
+import { renderRecording as render } from "./assistance-recording-fixture";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, expect, it, vi } from "vitest";
+import { getQueryFn } from "@/lib/queryClient";
+import { NewSceneSheet, errorText, failedBreakdownId, openNewScene } from "./new-scene-sheet";
+
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+  vi.unstubAllGlobals();
+});
+const price = {
+  state: "known",
+  credits: 1,
+  usd: 0.02,
+  unit: "credits",
+  minutes: 1,
+  model: "@cf/meta/llama-3.1-8b-instruct",
+  readsImages: false,
+  imagesNote: null,
+};
+const failed = {
+  id: "breakdown-1",
+  projectId: "p1",
+  sceneId: null,
+  brief: "INT. OPERA HOUSE, NIGHT. A circular stage under a floating ring truss, with stepped platforms.",
+  discipline: "stage",
+  fixedDimensions: null,
+  referenceKeys: [],
+  header: { period: "", mood: "", palette: [], performerCount: 0 },
+  rows: [],
+  status: "failed",
+  modelId: "@cf/meta/llama-3.1-8b-instruct",
+  durationMs: 10,
+  error: "Breakdown model is unavailable; retry the brief",
+  quotedCredits: 1,
+  createdAt: "",
+  updatedAt: "",
+};
+
+it("reads the failed breakdown id and the message from an API error", () => {
+  const message = `503: ${JSON.stringify({ error: "Model down", details: { breakdownId: "breakdown-9" } })}`;
+  expect(failedBreakdownId(message)).toBe("breakdown-9");
+  expect(errorText(message)).toBe("Model down");
+  expect(failedBreakdownId("500: oops")).toBeNull();
+  expect(errorText("plain")).toBe("plain");
+});
+
+it("shows the price before the call, then a failed state that retries the stored brief", async () => {
+  const calls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url}`);
+      if (url.startsWith("/api/breakdowns/price")) return Response.json(price);
+      if (url === "/api/projects") return Response.json([{ id: "p1", title: "Opera" }]);
+      if (url === "/api/breakdowns" && init?.method === "POST")
+        return new Response(JSON.stringify({ error: failed.error, details: { breakdownId: failed.id } }), { status: 503 });
+      if (url === `/api/breakdowns/${failed.id}/retry`)
+        return Response.json({ ...failed, status: "working", error: null });
+      if (url === `/api/breakdowns/${failed.id}`) return Response.json(failed);
+      return new Response("not found", { status: 404 });
+    }),
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <NewSceneSheet />
+    </QueryClientProvider>,
+  );
+  act(() => openNewScene({ projectId: "p1", brief: failed.brief }));
+  const line = await screen.findByTestId("breakdown-price");
+  expect(line.textContent).toContain("1 credits");
+  expect(line.textContent).toContain("$0.02");
+  expect(calls.some((c) => c.startsWith("POST /api/breakdowns"))).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Start breakdown" }));
+  expect(await screen.findByTestId("breakdown-failed")).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toBe(failed.error);
+  fireEvent.click(screen.getByTestId("button-retry-breakdown"));
+  await waitFor(() => expect(calls).toContain(`POST /api/breakdowns/${failed.id}/retry`));
+  expect(await screen.findByText(/extracting scene elements/)).toBeTruthy();
+});
+
+it("rejects unsupported and oversized reference batches before uploading any file", async () => {
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input); calls.push(path);
+    return new Response(JSON.stringify(path.includes("/price") ? price : []), {headers:{"Content-Type":"application/json"}});
+  }));
+  const client = new QueryClient({defaultOptions:{queries:{retry:false,queryFn:getQueryFn({on401:"throw"})}}});
+  render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
+  act(() => openNewScene({projectId:"upload-fixture"}));
+  // #353: without a brief the sheet opens on creation; the brief is one step away.
+  fireEvent.click(screen.getByRole("button", { name: "Write a brief instead" }));
+  const field = screen.getByLabelText(/Reference images/);
+  expect(field.getAttribute("accept")).toBe("image/png,image/jpeg,image/webp");
+  fireEvent.change(field,{target:{files:[new File(["png"],"good.png",{type:"image/png"}),new File(["GIF89a"],"bad.gif",{type:"image/gif"})]}});
+  expect((await screen.findByRole("alert")).textContent).toContain("PNG, JPEG or WebP");
+  fireEvent.change(field,{target:{files:[new File([new Uint8Array(5*1024*1024+1)],"large.png",{type:"image/png"})]}});
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("at most 5 MB"));
+  expect(calls.some(path => path.includes("/api/assets"))).toBe(false);
+});
+it("retains successful reference receipts when a later upload fails and retries only the missing image", async () => {
+  const uploaded: string[] = [], submitted: unknown[] = [];
+  let interrupted = true;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (path.includes("/price")) return Response.json(price);
+    if (path === "/api/assets") {
+      const name = (init?.body as File).name;
+      uploaded.push(name);
+      if (name === "second.png" && interrupted) {
+        interrupted = false;
+        throw new TypeError("Recorded interrupted upload");
+      }
+      return Response.json({ key: `users/fixture/assets/${name}` });
+    }
+    if (path === "/api/breakdowns" && init?.method === "POST") {
+      submitted.push(JSON.parse(init.body as string));
+      return Response.json({ ...failed, status: "draft" });
+    }
+    return Response.json([]);
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
+  render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
+  act(() => openNewScene({ projectId: "p1", brief: failed.brief }));
+  const first = new File(["png"], "first.png", { type: "image/png" });
+  const second = new File(["png"], "second.png", { type: "image/png" });
+  fireEvent.change(screen.getByLabelText(/Reference images/), { target: { files: [first, second] } });
+  expect((await screen.findByRole("alert")).textContent).toContain("Recorded interrupted upload");
+  expect(screen.getByLabelText(/Reference images/).closest("label")?.textContent).toContain("1/6");
+  fireEvent.change(screen.getByLabelText(/Reference images/), { target: { files: [second] } });
+  await waitFor(() => expect(screen.getByLabelText(/Reference images/).closest("label")?.textContent).toContain("2/6"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Start breakdown" })).toHaveProperty("disabled", false));
+  fireEvent.click(screen.getByRole("button", { name: "Start breakdown" }));
+  await waitFor(() => expect(submitted).toHaveLength(1));
+  expect(submitted[0]).toMatchObject({ referenceKeys: ["users/fixture/assets/first.png", "users/fixture/assets/second.png"] });
+  expect(uploaded).toEqual(["first.png", "second.png", "second.png"]);
+});
+
+it.each([{}, { key: "" }, { key: 42 }])("refuses a malformed reference receipt %j", async (receipt) => {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => Response.json(
+    String(input).includes("/price") ? price : String(input) === "/api/assets" ? receipt : [],
+  )));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
+  render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
+  act(() => openNewScene({ projectId: "receipt-fixture" }));
+  // #353: without a brief the sheet opens on creation; the brief is one step away.
+  fireEvent.click(screen.getByRole("button", { name: "Write a brief instead" }));
+  fireEvent.change(screen.getByLabelText(/Reference images/), { target: { files: [new File(["png"], "first.png", { type: "image/png" })] } });
+  expect((await screen.findByRole("alert")).textContent).toContain("missing asset receipt");
+  expect(screen.getByLabelText(/Reference images/).closest("label")?.textContent).toContain("0/6");
+});
+
+it("keeps source attribution highlighted for keyboard focus and clears it on leaving the row", async () => {
+  const phrase="circular stage", start=failed.brief.indexOf(phrase);
+  const draft={...failed,id:"source-fixture",status:"draft",rows:[{element:"Stage",type:"set",quantity:1,size:{width:3,depth:2,height:1},material:"wood",sourcePhrase:phrase,source:{start,end:start+phrase.length},assumed:false}]};
+  vi.stubGlobal("fetch",vi.fn(async (input:RequestInfo|URL) => new Response(JSON.stringify(String(input).includes("/price") ? price : String(input).endsWith("/api/breakdowns") ? draft : []),{headers:{"Content-Type":"application/json"}})));
+  const client=new QueryClient({defaultOptions:{queries:{retry:false,queryFn:getQueryFn({on401:"throw"})}}});
+  render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
+  act(() => openNewScene({projectId:"source-fixture",brief:failed.brief,startBreakdown:true}));
+  const element=await screen.findByLabelText("Element 1"), row=element.closest("tr")!;
+  fireEvent.focus(element);
+  expect(within(screen.getByRole("region",{name:"Brief source"})).getByText(phrase).tagName).toBe("MARK");
+  act(() => element.focus()); fireEvent.mouseLeave(row);
+  expect(screen.getByRole("region",{name:"Brief source"}).querySelector("mark")?.textContent).toBe(phrase);
+  fireEvent.blur(element,{relatedTarget:screen.getByLabelText("Performers")});
+  expect(screen.getByRole("region",{name:"Brief source"}).querySelector("mark")).toBeNull();
+});
+
+
+it("requires a known price and offers recovery when the quote request fails", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/price")
+    ? Response.json({ error: "Quote unavailable" }, { status: 503 })
+    : Response.json([])));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
+  render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
+  act(() => openNewScene({ projectId: "price-fixture", brief: failed.brief }));
+  await waitFor(() => expect(client.getQueryState(["/api/breakdowns/price?references=0"])?.status).toBe("error"));
+  expect(screen.getByRole("button", { name: "Start breakdown" })).toHaveProperty("disabled", true);
+  expect(screen.getByRole("button", { name: "Retry price" })).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toContain("price");
+  expect(screen.getByText("Estimate unavailable · price could not be read")).toBeTruthy();
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(price)));
+  fireEvent.click(screen.getByRole("button", { name: "Retry price" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Start breakdown" })).toHaveProperty("disabled", false));
+});
+
+it("opens a fresh supplied brief while discarding the previous flow's delayed UI response", async () => {
+  let finish!: (response: Response) => void;
+  const first = new Promise<Response>((resolve) => { finish = resolve; });
+  const draft = (projectId: string) => ({ ...failed, id: projectId, projectId, status: "draft", rows: [{ element: projectId, type: "set", quantity: 1, size: { width: 3, depth: 2, height: 1 }, material: "wood", sourcePhrase: null, source: null, assumed: true }] });
+  const submitted: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/price")) return Response.json(price);
+    if (url === "/api/breakdowns" && init?.method === "POST") {
+      const { projectId } = JSON.parse(init.body as string);
+      submitted.push(projectId);
+      return projectId === "first-brief" ? first : Response.json(draft(projectId));
+    }
+    return Response.json([]);
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
+  render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
+  act(() => openNewScene({ projectId: "first-brief", brief: failed.brief, startBreakdown: true }));
+  await waitFor(() => expect(submitted).toContain("first-brief"));
+  act(() => openNewScene({ projectId: "second-brief", brief: failed.brief, startBreakdown: true }));
+  await act(async () => { finish(Response.json(draft("first-brief"))); await first; });
+  await waitFor(() => expect(submitted).toEqual(["first-brief", "second-brief"]));
+  expect(screen.getByLabelText("Element 1")).toHaveProperty("value", "second-brief");
+});
+
+
+it("records a create that lands after the sheet moved on, so its project restores it without a second call (#6)", async () => {
+  const held: Record<string, (r: Response) => void> = {};
+  const draft = (projectId: string) => ({ ...failed, id: `run-${projectId}`, projectId, status: "draft", rows: [{ element: `Row of ${projectId}`, type: "set", quantity: 1, size: { width: 3, depth: 2, height: 1 }, material: "wood", sourcePhrase: null, source: null, assumed: true }] });
+  const creates: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/price")) return Response.json(price);
+    if (url === "/api/breakdowns" && init?.method === "POST") {
+      const { projectId } = JSON.parse(init.body as string);
+      creates.push(projectId);
+      return new Promise<Response>((resolve) => { held[projectId] = resolve; });
+    }
+    const run = /\/api\/breakdowns\/run-(.+)$/.exec(url);
+    if (run) return Response.json(draft(run[1]));
+    return Response.json([]);
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
+  render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
+  // A create for "late-run" is pending when the designer opens New scene again elsewhere.
+  act(() => openNewScene({ projectId: "late-run", brief: failed.brief, startBreakdown: true }));
+  await waitFor(() => expect(creates).toEqual(["late-run"]));
+  act(() => openNewScene({ projectId: "elsewhere" }));
+  await act(async () => { held["late-run"](Response.json(draft("late-run"))); });
+  await waitFor(() => expect(sessionStorage.getItem("breakdown-draft:late-run")).toBe("run-late-run"));
+  // Choosing that project restores the run; no second create.
+  act(() => openNewScene({ projectId: "late-run" }));
+  expect(await screen.findByLabelText("Element 1")).toHaveProperty("value", "Row of late-run");
+  expect(creates).toEqual(["late-run"]);
+
+  // A stale create never replaces a run a newer flow already recorded.
+  act(() => openNewScene({ projectId: "kept-run", brief: failed.brief, startBreakdown: true }));
+  await waitFor(() => expect(creates).toEqual(["late-run", "kept-run"]));
+  act(() => openNewScene({ projectId: "elsewhere" }));
+  sessionStorage.setItem("breakdown-draft:kept-run", "run-newer");
+  await act(async () => { held["kept-run"](Response.json(draft("kept-run"))); });
+  await new Promise((r) => setTimeout(r, 50));
+  expect(sessionStorage.getItem("breakdown-draft:kept-run")).toBe("run-newer");
+});
+
+it("restores the latest failed run after closing and reopening the sheet", async () => {
+  let reads = 0;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/price")) return Response.json(price);
+    if (url === "/api/breakdowns" && init?.method === "POST") return Response.json({ error: failed.error, details: { breakdownId: failed.id } }, { status: 503 });
+    if (url.endsWith(failed.id)) { reads++; return Response.json(failed); }
+    return Response.json([]);
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
+  render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
+  act(() => openNewScene({ projectId: "failed-recovery", brief: failed.brief }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Start breakdown" })).toHaveProperty("disabled", false));
+  fireEvent.click(screen.getByRole("button", { name: "Start breakdown" }));
+  await screen.findByTestId("breakdown-failed");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  act(() => openNewScene({ projectId: "failed-recovery" }));
+  await screen.findByTestId("button-retry-breakdown");
+  expect(reads).toBe(2);
+});
+
+
+it("saves the latest cell edit before closing the sheet", async () => {
+  const draft = { ...failed, status: "draft", rows: [{ element: "Stage", type: "set", quantity: 1, size: { width: 3, depth: 2, height: 1 }, material: "wood", sourcePhrase: null, source: null, assumed: true }] };
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/price")) return Response.json(price);
+    if (init?.method === "PATCH") { writes.push(JSON.parse(init.body as string)); return Response.json(draft); }
+    return Response.json(url.endsWith("/api/breakdowns") ? draft : []);
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
+  render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
+  act(() => openNewScene({ projectId: "close-edits", brief: failed.brief, startBreakdown: true }));
+  fireEvent.change(await screen.findByLabelText("Element 1"), { target: { value: "Edited stage" } });
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByLabelText("Element 1")).toBeNull());
+  expect(writes).toMatchObject([{ rows: [{ element: "Edited stage" }] }]);
+});
+
+
+it("preserves a refused close save until the user corrects or explicitly discards it", async () => {
+  const draft = { ...failed, status: "draft", rows: [{ element: "Stage", type: "set", quantity: 1, size: { width: 3, depth: 2, height: 1 }, material: "wood", sourcePhrase: null, source: null, assumed: true }] };
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/price")) return Response.json(price);
+    if (init?.method === "PATCH") return Response.json({ error: "Revision changed; reload" }, { status: 409 });
+    return Response.json(url.endsWith("/api/breakdowns") ? draft : []);
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
+  render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
+  act(() => openNewScene({ projectId: "refused-close", brief: failed.brief, startBreakdown: true }));
+  fireEvent.change(await screen.findByLabelText("Element 1"), { target: { value: "Edited stage" } });
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Revision changed; reload");
+  expect(screen.getByLabelText("Element 1")).toHaveProperty("value", "Edited stage");
+  fireEvent.click(screen.getByRole("button", { name: "Discard unsaved edits and close" }));
+  await waitFor(() => expect(screen.queryByLabelText("Element 1")).toBeNull());
+});
+
+it("waits for a refreshed quote before auto-starting a supplied brief", async () => {
+  const submitted: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/price")) return Response.json({ error: "Quote unavailable" }, { status: 503 });
+    if (init?.method === "POST") submitted.push(url);
+    return Response.json([]);
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
+  client.setQueryData(["/api/breakdowns/price?references=0"], price);
+  render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
+  act(() => openNewScene({ projectId: "cached-price", brief: failed.brief, startBreakdown: true }));
+  await screen.findByRole("button", { name: "Retry price" });
+  expect(submitted).toEqual([]);
+});
+
+function renderSheet() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
+  return render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
+}
+const draftRow = (element: string, over: Record<string, unknown> = {}) => ({
+  element, type: "set", quantity: 1, size: { width: 3, depth: 2, height: 1 }, material: "wood", sourcePhrase: null, source: null, assumed: true, ...over,
+});
+
+it("prechecks a short brief supplied from the Dashboard without calling the breakdown", async () => {
+  const posts: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") posts.push(url);
+    if (url.includes("/price")) return Response.json(price);
+    return Response.json([]);
+  }));
+  renderSheet();
+  act(() => openNewScene({ projectId: "short-brief", brief: "A stage with a ring truss.", startBreakdown: true }));
+  const alert = await screen.findByTestId("brief-precheck");
+  expect(alert.getAttribute("role")).toBe("alert");
+  expect(alert.textContent).toContain("Too short to break down: 6 words, and at least 12 are needed.");
+  expect(alert.textContent).toContain("Failed: Length · 6 words; at least 12 are needed");
+  expect(alert.textContent).toContain("Passed: Where it takes place");
+  expect(alert.textContent).toContain("Advisory: A sense of scale");
+  expect(alert.textContent).toContain("Nothing was generated and no credits were used.");
+  await new Promise((r) => setTimeout(r, 20));
+  expect(posts).toEqual([]);
+  expect(screen.getByText("1 / Brief").className).toContain("text-primary");
+});
+
+it("shows a live word count, fills a sample, clears it and starts only a ready brief", async () => {
+  const posts: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") { posts.push(url); return Response.json({ ...failed, status: "working", error: null }); }
+    if (url.includes("/price")) return Response.json(price);
+    return Response.json([]);
+  }));
+  renderSheet();
+  act(() => openNewScene({ projectId: "word-count" }));
+  // #353: without a brief the sheet opens on creation; the brief is one step away.
+  fireEvent.click(screen.getByRole("button", { name: "Write a brief instead" }));
+  const field = screen.getByLabelText("Design brief or script page");
+  const help = screen.getByTestId("brief-readiness");
+  expect(field.getAttribute("aria-describedby")).toBe(help.id);
+  expect(help.textContent).toContain("0 words · 0 characters · at least 12 words");
+  fireEvent.change(field, { target: { value: "One two three four five" } });
+  expect(help.textContent).toContain("5 words · 23 characters · 7 more words needed");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Start breakdown" })).toHaveProperty("disabled", false));
+  fireEvent.click(screen.getByRole("button", { name: "Start breakdown" }));
+  expect((await screen.findByTestId("brief-precheck")).textContent).toContain("5 words");
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  expect(posts).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Use sample" }));
+  expect((field as HTMLTextAreaElement).value).toContain("INT. ORBITAL OPERA HOUSE");
+  expect(help.textContent).toContain("ready to break down");
+  expect(screen.queryByTestId("brief-precheck")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  expect((field as HTMLTextAreaElement).value).toBe("");
+  fireEvent.click(screen.getByRole("button", { name: "Use sample" }));
+  fireEvent.click(screen.getByRole("button", { name: "Start breakdown" }));
+  await waitFor(() => expect(posts).toEqual(["/api/breakdowns"]));
+});
+
+it("lists the items of a server 'Brief is missing' error and keeps Edit brief and retry", async () => {
+  const missing = "Brief is missing: a named place, objects to place";
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/price")) return Response.json(price);
+    if (url === "/api/breakdowns" && init?.method === "POST")
+      return Response.json({ error: missing, details: { breakdownId: "missing-run" } }, { status: 422 });
+    if (url.endsWith("missing-run")) return Response.json({ ...failed, id: "missing-run", error: missing });
+    return Response.json([]);
+  }));
+  renderSheet();
+  act(() => openNewScene({ projectId: "missing-items", brief: failed.brief, startBreakdown: true }));
+  await screen.findByTestId("breakdown-failed");
+  const lists = await screen.findAllByRole("list", { name: "Missing from the brief" });
+  expect(within(lists[0]).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["a named place", "objects to place"]);
+  fireEvent.click(screen.getByRole("button", { name: "Edit brief and retry" }));
+  expect(screen.getByLabelText("Design brief or script page")).toHaveProperty("value", failed.brief);
+});
+
+it("adds and deletes breakdown rows through the saved draft and numbers every source phrase", async () => {
+  const p1 = "circular stage", p2 = "stepped platforms";
+  const s1 = failed.brief.indexOf(p1), s2 = failed.brief.indexOf(p2);
+  const draft = { ...failed, id: "rows-fixture", status: "draft", rows: [
+    draftRow("Stage", { sourcePhrase: p1, source: { start: s1, end: s1 + p1.length }, assumed: false }),
+    draftRow("Platforms", { sourcePhrase: p2, source: { start: s2, end: s2 + p2.length }, assumed: false }),
+  ] };
+  const writes: { rows: { element: string }[] }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/price")) return Response.json(price);
+    if (init?.method === "PATCH") { const body = JSON.parse(init.body as string); writes.push(body); return Response.json({ ...draft, rows: body.rows.map((r: object) => ({ ...r, source: null, assumed: true })) }); }
+    return Response.json(url.endsWith("/api/breakdowns") ? draft : []);
+  }));
+  renderSheet();
+  act(() => openNewScene({ projectId: "rows-fixture", brief: failed.brief, startBreakdown: true }));
+  await screen.findByLabelText("Element 1");
+  const source = screen.getByRole("region", { name: "Brief source" });
+  expect(source.querySelector('[data-source-row="1"]')?.textContent).toBe(p1);
+  expect(source.querySelector('[data-source-row="2"]')?.textContent).toBe(p2);
+  expect(Array.from(source.querySelectorAll("sup")).map((s) => s.textContent)).toEqual(["1", "2"]);
+  fireEvent.focus(screen.getByLabelText("Element 2"));
+  expect(source.querySelector("mark")?.textContent).toBe(p2);
+  expect(source.querySelector('[data-source-row="1"]')?.textContent).toBe(p1);
+
+  expect(screen.getByText("2 elements")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "+ Add element" }));
+  expect(screen.getByLabelText("Element 3")).toHaveProperty("value", "New element");
+  expect(screen.getByText("3 elements")).toBeTruthy();
+  await waitFor(() => expect(writes.at(-1)?.rows.map((r) => r.element)).toEqual(["Stage", "Platforms", "New element"]));
+
+  await waitFor(() => expect(screen.getByRole("button", { name: "Delete element 1" })).toHaveProperty("disabled", false));
+  fireEvent.click(screen.getByRole("button", { name: "Delete element 1" }));
+  await waitFor(() => expect(writes.at(-1)?.rows.map((r) => r.element)).toEqual(["Platforms", "New element"]));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Delete element 2" })).toHaveProperty("disabled", false));
+  fireEvent.click(screen.getByRole("button", { name: "Delete element 2" }));
+  await waitFor(() => expect(writes.at(-1)?.rows.map((r) => r.element)).toEqual(["Platforms"]));
+  await waitFor(() => expect(screen.queryByLabelText("Element 2")).toBeNull());
+  expect(screen.getByRole("button", { name: "Delete element 1" })).toHaveProperty("disabled", true);
+});
+
+it("shows the server's plain refusal when the confirmed blockout's scene was deleted, and keeps focus on Draft blockout (#6)", async () => {
+  const draft = { ...failed, id: "deleted-scene-fixture", status: "draft", discipline: "film", rows: [draftRow("Flats")] };
+  const refusal = "This breakdown was already confirmed and its scene has since been deleted. It is not rebuilt; start a new breakdown from the brief.";
+  const confirms: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/price")) return Response.json(price);
+    if (url.endsWith("/confirm")) {
+      confirms.push(url);
+      return Response.json({ error: refusal, correlationId: "synthetic-correlation" }, { status: 409 });
+    }
+    if (init?.method === "PATCH") return Response.json(draft);
+    return Response.json(url.endsWith("/api/breakdowns") ? draft : []);
+  }));
+  renderSheet();
+  act(() => openNewScene({ projectId: "deleted-scene-fixture", brief: failed.brief, startBreakdown: true }));
+  await screen.findByLabelText("Element 1");
+  fireEvent.click(screen.getByRole("button", { name: "Review confirmation" }));
+  const button = await screen.findByRole("button", { name: /Draft blockout/ });
+  button.focus();
+  fireEvent.click(button);
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe(refusal);
+  expect(alert.textContent).not.toMatch(/409|correlationId|\{/);
+  expect(confirms).toHaveLength(1); // one confirm; nothing rebuilds
+  await waitFor(() => expect(button).toHaveProperty("disabled", false));
+  expect(document.activeElement).toBe(button);
+  expect(screen.getByRole("button", { name: "Back to breakdown" })).toBeTruthy();
+});
+
+it("summarises unit types, discipline, dimensions and the header on Confirm", async () => {
+  const draft = { ...failed, id: "confirm-fixture", status: "draft", discipline: "film",
+    fixedDimensions: { width: 24, depth: 18, height: 12 },
+    header: { period: "1920s", mood: "Smoky", palette: ["#112233", "#445566"], performerCount: 4 },
+    rows: [draftRow("Flats", { quantity: 6 }), draftRow("Key light", { type: "light" }), draftRow("Crowd", { type: "people" })] };
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/price")) return Response.json(price);
+    if (init?.method === "PATCH") return Response.json(draft);
+    return Response.json(url.endsWith("/api/breakdowns") ? draft : []);
+  }));
+  renderSheet();
+  act(() => openNewScene({ projectId: "confirm-fixture", brief: failed.brief, startBreakdown: true }));
+  await screen.findByLabelText("Element 1");
+  fireEvent.click(screen.getByRole("button", { name: "Review confirmation" }));
+  const summary = await screen.findByRole("list", { name: "Blockout summary" });
+  expect(within(summary).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+    "6 set · 1 light · 1 people", "film", "fixed 24.0 m × 18.0 m × 12.0 m",
+  ]);
+  const header = screen.getByTestId("confirm-header");
+  expect(header.textContent).toContain("1920s · Smoky");
+  expect(header.textContent).toContain("Palette: #112233, #445566");
+  expect(header.textContent).toContain("4 performers");
+  expect(header.querySelector('[aria-hidden="true"] span')).toBeTruthy();
+});
+
+it("sends the stamp it reviewed, and an edit typed during a save does not refuse its own next save (#6)", async () => {
+  // Like the Worker (#338): a PATCH or confirm whose expectedUpdatedAt is not
+  // the stored stamp is refused with 409 draft_changed and writes nothing.
+  let stored = { ...failed, status: "draft", updatedAt: "2026-12-10T10:00:00.000Z", rows: [{ element: "Stage", type: "set", quantity: 1, size: { width: 3, depth: 2, height: 1 }, material: "wood", sourcePhrase: null, source: null, assumed: true }] };
+  const sent: { method: string; expected?: string; element?: string }[] = [];
+  let hold: Promise<void> | null = null, release!: () => void;
+  let tick = 1;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/price")) return Response.json(price);
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    if (init?.method === "PATCH" || url.endsWith("/confirm")) {
+      sent.push({ method: init!.method!, expected: body.expectedUpdatedAt, element: body.rows?.[0]?.element });
+      if (hold) await hold;
+      if (body.expectedUpdatedAt !== stored.updatedAt)
+        return Response.json({ error: "This draft changed after you reviewed it. Reload it to see the current rows; nothing was confirmed or saved.", details: { reason: "draft_changed" } }, { status: 409 });
+      if (init?.method === "PATCH") {
+        stored = { ...stored, rows: body.rows.map((r: object) => ({ ...r, source: null, assumed: true })), updatedAt: `2026-12-10T10:00:0${tick++}.000Z` };
+        return Response.json(stored);
+      }
+      return Response.json({ id: "scene-1" });
+    }
+    return Response.json(url.endsWith("/api/breakdowns") ? stored : []);
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
+  render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
+  act(() => openNewScene({ projectId: "stamp", brief: failed.brief, startBreakdown: true }));
+  const element = await screen.findByLabelText("Element 1");
+  // First save is held while the designer keeps typing.
+  hold = new Promise((r) => { release = r; });
+  fireEvent.change(element, { target: { value: "Stage A" } });
+  await waitFor(() => expect(sent).toHaveLength(1), { timeout: 3000 });
+  fireEvent.change(element, { target: { value: "Stage AB" } });
+  hold = null; release();
+  await waitFor(() => expect(sent).toHaveLength(2), { timeout: 3000 });
+  expect(sent[0]).toMatchObject({ method: "PATCH", expected: "2026-12-10T10:00:00.000Z", element: "Stage A" });
+  // The second save names the stamp of the sheet's own first save.
+  expect(sent[1]).toMatchObject({ method: "PATCH", expected: "2026-12-10T10:00:01.000Z", element: "Stage AB" });
+  await waitFor(() => expect(stored.rows[0].element).toBe("Stage AB"));
+  expect(screen.queryByRole("alert")).toBeNull();
+});

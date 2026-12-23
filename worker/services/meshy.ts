@@ -2,16 +2,13 @@
  * Meshy text-to-3D and image-to-3D.
  *
  * Workers AI has no 3D model in its catalog, so this is a third-party call.
- * Meshy was chosen over Rodin and Tripo for having the most complete REST API
- * of the three — a documented task/poll lifecycle, PBR textures and glTF
- * output in one call, and a free test-mode key for development. Rodin produces
- * higher-fidelity hard-surface geometry and is the one to revisit if
- * architectural detail turns out to matter more than pipeline convenience.
+ * Terms, licence and price are recorded in the provider register
+ * (docs/providers.md, "Meshy"; worker/services/providers.ts), not here.
  *
  * Generation takes minutes, so nothing here is called on the request path: the
  * queue consumer starts the task and a Durable Object alarm polls it.
  */
-import { ApiError } from "../lib/errors";
+import { providerJson } from "../lib/providerHttp";
 
 const MESHY_API = "https://api.meshy.ai/openapi";
 
@@ -36,7 +33,7 @@ async function meshyRequest<T>(
   path: string,
   init: { method?: string; body?: unknown } = {},
 ): Promise<T> {
-  const response = await fetch(`${MESHY_API}${path}`, {
+  return providerJson<T>(`${MESHY_API}${path}`, {
     method: init.method ?? "GET",
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -44,21 +41,6 @@ async function meshyRequest<T>(
     },
     body: init.body ? JSON.stringify(init.body) : undefined,
   });
-
-  if (!response.ok) {
-    const detail = await response.text();
-    console.error(`Meshy ${path} failed: ${response.status} ${detail}`);
-    // 429 and 5xx are worth retrying; a 4xx means the request itself is wrong.
-    const retryable = response.status === 429 || response.status >= 500;
-    throw new ApiError(
-      retryable ? 503 : 502,
-      retryable
-        ? "3D generation is busy. The job will be retried."
-        : "3D generation rejected the request.",
-    );
-  }
-
-  return (await response.json()) as T;
 }
 
 /** Start a text-to-3D task. Returns the provider's task id to poll. */
@@ -75,6 +57,15 @@ export async function createTextTo3DTask(
       should_remesh: true,
       ...(params.seed !== undefined ? { seed: params.seed } : {}),
     },
+  });
+  return result.result;
+}
+
+/** Texture a finished preview task (Final quality). */
+export async function createRefineTask(apiKey: string, previewTaskId: string): Promise<string> {
+  const result = await meshyRequest<{ result: string }>(apiKey, "/v2/text-to-3d", {
+    method: "POST",
+    body: { mode: "refine", preview_task_id: previewTaskId, enable_pbr: true },
   });
   return result.result;
 }

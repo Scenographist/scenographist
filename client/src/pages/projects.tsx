@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -28,6 +28,8 @@ import {
 } from "@/components/ui/select";
 import { categoryInfo, chatTypeInfo } from "@shared/schema";
 import type { Project, ProjectCategory, ProjectStatus, ChatType } from "@shared/schema";
+import { openNewScene } from "@/components/new-scene/new-scene-sheet";
+import { useShortcut } from "@/lib/shortcuts";
 
 const categoryIcons: Record<ProjectCategory, React.ComponentType<{ className?: string }>> = {
   "set-design": Clapperboard,
@@ -40,8 +42,10 @@ const categoryIcons: Record<ProjectCategory, React.ComponentType<{ className?: s
 const statusColors: Record<ProjectStatus, string> = {
   draft: "bg-muted text-muted-foreground",
   active: "bg-primary/10 text-primary",
-  completed: "bg-accent/10 text-accent",
+  completed: "bg-muted text-foreground",
 };
+
+const openNewProject = () => openNewScene({ newProject: { title: "New project", category: "stage-design" } });
 
 export default function Projects() {
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
@@ -49,7 +53,21 @@ export default function Projects() {
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
 
-  const { data: projects = [], isLoading } = useQuery<Project[]>({
+  useShortcut({
+    id: "projects-new-project",
+    label: "Projects: new project with its first scene (free)",
+    key: "",
+    run: openNewProject,
+    enabled: useCallback(() => !document.querySelector('[role="dialog"]'), []),
+  });
+  useShortcut({
+    id: "projects-new-scene",
+    label: "Projects: new scene (free)",
+    key: "n",
+    run: useCallback(() => openNewScene(), []),
+    enabled: useCallback(() => !document.querySelector('[role="dialog"]'), []),
+  });
+  const { data: projects = [], isLoading, isError, refetch } = useQuery<Project[]>({
     queryKey: ["/api/projects"],
   });
 
@@ -99,28 +117,45 @@ export default function Projects() {
     );
   }
 
+  if (isError) return (
+    <section role="alert" className="p-6 space-y-3">
+      <h1 className="font-serif text-2xl">Projects unavailable</h1>
+      <p className="text-muted-foreground">The project list could not be loaded.</p>
+      <Button variant="outline" onClick={() => void refetch()}>Retry loading projects</Button>
+    </section>
+  );
+
   return (
     <div className="flex-1 overflow-auto">
       <div className="p-6 max-w-7xl mx-auto space-y-6">
         <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight">Projects</h1>
+            <h1 className="text-2xl font-serif font-normal">Projects</h1>
             <p className="text-muted-foreground">
               Manage and organize your scenography projects
             </p>
           </div>
-          <Link href="/projects/new">
-            <Button className="gap-2" data-testid="button-new-project">
+          {/* #353: the same free creation sheet as Scenes and Studio, opened
+              over Projects (N). A first scene starts its project. */}
+          <div className="flex flex-wrap gap-2">
+            {/* With projects already there, the sheet selects the latest one.
+                This entry names a new project instead (#353). */}
+            {projects.length > 0 && (
+              <Button variant="outline" className="h-11 sm:h-9" onClick={openNewProject}>New project · free</Button>
+            )}
+            <Button className="gap-2 h-11 sm:h-9" data-testid="button-new-project" onClick={() => openNewScene()}>
               <Plus className="h-4 w-4" />
-              New Project
+              New scene
+              <kbd className="ml-1 text-xs opacity-70" aria-hidden>N</kbd>
             </Button>
-          </Link>
+          </div>
         </div>
 
         <div className="flex flex-col sm:flex-row gap-4">
           <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
+              aria-label="Search projects"
               placeholder="Search projects..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -128,9 +163,9 @@ export default function Projects() {
               data-testid="input-search-projects"
             />
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-              <SelectTrigger className="w-[180px]" data-testid="select-category-filter">
+              <SelectTrigger aria-label="Filter by category" className="w-[180px] max-w-full" data-testid="select-category-filter">
                 <Filter className="h-4 w-4 mr-2" />
                 <SelectValue placeholder="Category" />
               </SelectTrigger>
@@ -144,7 +179,7 @@ export default function Projects() {
               </SelectContent>
             </Select>
             <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="w-[140px]" data-testid="select-status-filter">
+              <SelectTrigger aria-label="Filter by status" className="w-[140px] max-w-full" data-testid="select-status-filter">
                 <SelectValue placeholder="Status" />
               </SelectTrigger>
               <SelectContent>
@@ -154,10 +189,12 @@ export default function Projects() {
                 <SelectItem value="completed">Completed</SelectItem>
               </SelectContent>
             </Select>
-            <div className="flex border rounded-md">
+            <div role="group" aria-label="Project layout" className="flex border rounded-md">
               <Button
                 variant={viewMode === "grid" ? "secondary" : "ghost"}
                 size="icon"
+                aria-label="Grid view"
+                aria-pressed={viewMode === "grid"}
                 onClick={() => setViewMode("grid")}
                 data-testid="button-view-grid"
               >
@@ -166,6 +203,8 @@ export default function Projects() {
               <Button
                 variant={viewMode === "list" ? "secondary" : "ghost"}
                 size="icon"
+                aria-label="List view"
+                aria-pressed={viewMode === "list"}
                 onClick={() => setViewMode("list")}
                 data-testid="button-view-list"
               >
@@ -180,15 +219,13 @@ export default function Projects() {
             <div className="w-16 h-16 rounded-full bg-muted flex items-center justify-center mb-4">
               <Search className="h-8 w-8 text-muted-foreground" />
             </div>
-            <h3 className="text-lg font-medium mb-2">No projects found</h3>
+            <h3 className="text-lg font-medium mb-2">{projects.length === 0 ? "No projects yet" : "No projects found"}</h3>
             <p className="text-muted-foreground mb-4">
               {projects.length === 0
-                ? "Create your first project to get started"
+                ? "A first scene starts its project. Start blank or try a sample, both free."
                 : "Try adjusting your search or filters"}
             </p>
-            <Link href="/projects/new">
-              <Button>Create New Project</Button>
-            </Link>
+            <Button className="h-11 sm:h-9" onClick={() => openNewScene()}>New scene · free</Button>
           </div>
         ) : viewMode === "grid" ? (
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">

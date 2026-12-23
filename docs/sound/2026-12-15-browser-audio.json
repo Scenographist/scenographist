@@ -1,0 +1,236 @@
+{
+  "browser": "159.0.8154.6",
+  "schema": "scenographist.browser-audio-fixture/v1",
+  "activationTrusted": true,
+  "stem": {
+    "sha256": "fcd1edfca4d856e5766ba5361d04667364da863e9ccb682e0433eb22eeb6effa",
+    "sampleRate": 48000,
+    "frames": 96000,
+    "channels": 1,
+    "layout": "mono"
+  },
+  "one": {
+    "sampleRate": 48000,
+    "frames": 96000,
+    "channels": [
+      {
+        "rms": 0.0011410886419401954,
+        "peak": 0.3535533845424652,
+        "onset": 48000,
+        "offset": 48000,
+        "nonzero": 1
+      },
+      {
+        "rms": 0.0011410886419401954,
+        "peak": 0.3535533845424652,
+        "onset": 48000,
+        "offset": 48000,
+        "nonzero": 1
+      }
+    ],
+    "starts": [
+      0
+    ],
+    "disposed": true
+  },
+  "two": {
+    "sampleRate": 48000,
+    "frames": 96000,
+    "channels": [
+      {
+        "rms": 0.0005705443209700977,
+        "peak": 0.1767766922712326,
+        "onset": 48000,
+        "offset": 48000,
+        "nonzero": 1
+      },
+      {
+        "rms": 0.0005705443209700977,
+        "peak": 0.1767766922712326,
+        "onset": 48000,
+        "offset": 48000,
+        "nonzero": 1
+      }
+    ],
+    "starts": [
+      0
+    ],
+    "disposed": true
+  },
+  "pair": {
+    "sampleRate": 48000,
+    "frames": 96000,
+    "channels": [
+      {
+        "rms": 0.002282177283880391,
+        "peak": 0.7071067690849304,
+        "onset": 48000,
+        "offset": 48000,
+        "nonzero": 1
+      },
+      {
+        "rms": 0.002282177283880391,
+        "peak": 0.7071067690849304,
+        "onset": 48000,
+        "offset": 48000,
+        "nonzero": 1
+      }
+    ],
+    "starts": [
+      0,
+      0
+    ],
+    "disposed": true
+  },
+  "muted": {
+    "sampleRate": 48000,
+    "frames": 96000,
+    "channels": [
+      {
+        "rms": 0,
+        "peak": 0,
+        "onset": null,
+        "offset": null,
+        "nonzero": 0
+      },
+      {
+        "rms": 0,
+        "peak": 0,
+        "onset": null,
+        "offset": null,
+        "nonzero": 0
+      }
+    ],
+    "starts": [
+      0
+    ],
+    "disposed": true
+  },
+  "solo": {
+    "sampleRate": 48000,
+    "frames": 96000,
+    "channels": [
+      {
+        "rms": 0.0011410886419401954,
+        "peak": 0.3535533845424652,
+        "onset": 48000,
+        "offset": 48000,
+        "nonzero": 1
+      },
+      {
+        "rms": 0.0011410886419401954,
+        "peak": 0.3535533845424652,
+        "onset": 48000,
+        "offset": 48000,
+        "nonzero": 1
+      }
+    ],
+    "starts": [
+      0,
+      0
+    ],
+    "disposed": true
+  },
+  "turned": {
+    "sampleRate": 48000,
+    "frames": 96000,
+    "channels": [
+      {
+        "rms": 0.001613743060919757,
+        "peak": 0.5,
+        "onset": 48000,
+        "offset": 48000,
+        "nonzero": 1
+      },
+      {
+        "rms": 2.1488288479678167e-10,
+        "peak": 6.657902673623539e-08,
+        "onset": 48000,
+        "offset": 48000,
+        "nonzero": 1
+      }
+    ],
+    "starts": [
+      0
+    ],
+    "disposed": true
+  },
+  "distinct": {
+    "sampleRate": 48000,
+    "frames": 96000,
+    "channels": [
+      {
+        "rms": 0.0017116329148170024,
+        "peak": 0.5303300619125366,
+        "onset": 48000,
+        "offset": 48000,
+        "nonzero": 1
+      },
+      {
+        "rms": 0.0017116329148170024,
+        "peak": 0.5303300619125366,
+        "onset": 48000,
+        "offset": 48000,
+        "nonzero": 1
+      }
+    ],
+    "starts": [
+      0,
+      0
+    ],
+    "disposed": true
+  },
+  "independentMute": {
+    "sampleRate": 48000,
+    "frames": 96000,
+    "channels": [
+      {
+        "rms": 0.0005705443209700977,
+        "peak": 0.1767766922712326,
+        "onset": 48000,
+        "offset": 48000,
+        "nonzero": 1
+      },
+      {
+        "rms": 0.0005705443209700977,
+        "peak": 0.1767766922712326,
+        "onset": 48000,
+        "offset": 48000,
+        "nonzero": 1
+      }
+    ],
+    "starts": [
+      0,
+      0
+    ],
+    "disposed": true
+  },
+  "distanceRatio": 0.5,
+  "blocked": {
+    "state": "needs_activation",
+    "constructed": false
+  },
+  "rejected": "digest_mismatch",
+  "missing": "missing_bytes",
+  "target": {
+    "tick": 48000,
+    "ticksPerSecond": 48000,
+    "sampleIndex": 48000,
+    "sampleRate": 48000,
+    "frame": 24,
+    "frameRate": {
+      "num": 24,
+      "den": 1
+    }
+  },
+  "hardwareAcceptance": false,
+  "listening": false,
+  "manifestAuthority": "synthetic local port",
+  "notice": "Native OfflineAudioContext numeric output; not speakers/headphones, room acoustics or native released-asset admission",
+  "tolerances": {
+    "onsetSamples": 0,
+    "offsetSamples": 0,
+    "gainAbsolute": 1e-06
+  },
+  "sourceBase": "5e6d4f6040e6ee1a97a9e000dfa8e22a78e032ca"
+}

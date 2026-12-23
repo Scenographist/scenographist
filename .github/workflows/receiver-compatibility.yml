@@ -1,0 +1,87 @@
+name: Scheduled receiver compatibility
+
+on:
+  schedule:
+    - cron: '32 4 * * 2'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: receiver-compatibility
+  cancel-in-progress: false
+
+jobs:
+  godot:
+    name: Godot receiver
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Verify Godot 4.7.2 archive
+        run: |
+          archive="$RUNNER_TEMP/godot.zip"
+          if ! curl --fail --silent --show-error --location --retry 2 \
+            https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip \
+            --output "$archive"; then
+            echo 'Godot receiver unavailable: pinned archive could not be downloaded.' >> "$GITHUB_STEP_SUMMARY"
+            exit 2
+          fi
+          printf '%s  %s\n' cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4 "$archive" | sha256sum --check
+          unzip -q "$archive" -d "$RUNNER_TEMP/godot"
+      - name: Read back engine packages
+        run: |
+          export GODOT="$RUNNER_TEMP/godot/Godot_v4.7.2-stable_linux.x86_64"
+          result=0
+          bash scripts/receiving/run_godot.sh "$RUNNER_TEMP/godot-result" || result=$?
+          if [ "$result" -eq 2 ]; then
+            echo 'Godot receiver unavailable: the pinned application could not run.' >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$result" -ne 0 ]; then
+            echo 'Godot receiver ran and failed the readback.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf 'Godot receiver passed at %s.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$result"
+
+  gdtf:
+    name: BlenderDMX GDTF modes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: npm ci
+      - name: Verify receiver dependencies
+        run: |
+          if ! python -m pip install --require-hashes -r scripts/receiving/requirements.lock -r scripts/mvr/requirements.txt ||
+            ! python -I -c 'import bpy; assert bpy.app.version_string == "5.3.1", bpy.app.version_string'; then
+            echo 'BlenderDMX receiver unavailable: pinned Blender or parser dependencies could not load.' >> "$GITHUB_STEP_SUMMARY"
+            exit 2
+          fi
+      - name: Read back fixtures and mode changes
+        run: |
+          result=0
+          bash scripts/receiving/run_gdtf_modes.sh "$RUNNER_TEMP/gdtf-result" || result=$?
+          if [ "$result" -eq 2 ]; then
+            echo 'BlenderDMX receiver unavailable: the pinned application could not run.' >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$result" -ne 0 ]; then
+            echo 'BlenderDMX receiver ran and failed the readback.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf 'BlenderDMX receiver passed at %s.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$result"

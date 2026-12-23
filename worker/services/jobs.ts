@@ -1,0 +1,292 @@
+/**
+ * Generation jobs (#9). insertJob is the only code that inserts a
+ * generation_jobs row and sends its queue message; retryJob and
+ * regenerateObject build on it. The render queue (#14) and the command rail
+ * (#11) call these functions.
+ */
+import type { Env } from "../env";
+import { RECONCILIATION_REQUIRED, type Quality } from "../../shared/dress";
+import type { GenerationMessage, GenerationRequest } from "../queue";
+import { toJob, type JobRow } from "../db/rows";
+import { id, now } from "../lib/ids";
+import { ApiError, notFound } from "../lib/errors";
+import { requiresReconciliation } from "../lib/job-reconciliation";
+import { assertProvider, isProviderId, type ProviderId } from "./providers";
+import { requireAdapter } from "./adapters";
+import { priceFor } from "./pricing";
+
+export interface JobInput {
+  userId: string;
+  request: GenerationRequest;
+  projectId?: string | null;
+  sceneId?: string | null;
+  objectId?: string | null;
+  mode?: string | null;
+  /** The prompt as the designer wrote it; request.prompt is what is sent. */
+  prompt?: string;
+  batchId?: string | null;
+  candidateIndex?: number | null;
+  retryOf?: string;
+}
+
+const quality = (request: GenerationRequest): Quality | null =>
+  "quality" in request ? (request as { quality: Quality }).quality : null;
+
+/** Validate provider and secret, then the price; nothing is written on failure. */
+export function quoteJob(env: Env, request: GenerationRequest) {
+  const kind = request.kind ?? "prompt",
+    provider = request.provider;
+  if (!provider) throw new ApiError(400, "Generation requires an explicit provider");
+  if (!isProviderId(provider))
+    throw new ApiError(400, `Unknown provider ${provider}`);
+  assertProvider(provider, undefined, kind);
+  requireAdapter(env, kind, provider);
+  const q = quality(request);
+  return {
+    kind,
+    provider,
+    cost: q ? priceFor(kind, provider, q).credits : null,
+  };
+}
+
+export async function insertJob(env: Env, input: JobInput) {
+  const { kind, provider, cost } = quoteJob(env, input.request);
+  const jobId = id("job"),
+    time = now();
+  // Register durable recovery before INSERT, closing the insert-to-send
+  // interruption window. Only a small identity is stored in the coordinator.
+  const recovery = await env.GENERATION_JOB.get(
+    env.GENERATION_JOB.idFromName(jobId),
+  ).fetch("https://do/enqueue", {
+    method: "POST",
+    body: JSON.stringify({ jobId, userId: input.userId }),
+  });
+  if (!recovery.ok)
+    throw new ApiError(503, "Could not register queued job recovery");
+  const dedupeKey =
+    kind === "segmentation" && input.sceneId && input.objectId
+      ? JSON.stringify([input.userId, input.sceneId, input.objectId])
+      : null;
+  try {
+    await env.DB.prepare(
+      `INSERT INTO generation_jobs (id, user_id, project_id, kind, mode, status, prompt, refined_prompt,
+       provider, scene_id, object_id, quality, cost_credits, candidate_index, batch_id,
+       request_json, created_at, updated_at, dedupe_key, retry_of)
+     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        jobId,
+        input.userId,
+        input.projectId ?? null,
+        kind,
+        input.mode ?? null,
+        input.prompt ?? input.request.prompt,
+        input.request.prompt,
+        provider,
+        input.sceneId ?? null,
+        input.objectId ?? null,
+        quality(input.request),
+        cost,
+        input.candidateIndex ?? null,
+        input.batchId ?? null,
+        JSON.stringify(input.request),
+        time,
+        time,
+        dedupeKey,
+        input.retryOf ?? null,
+      )
+      .run();
+  } catch (error) {
+    if (input.retryOf) {
+      const next = await env.DB.prepare(
+        "SELECT * FROM generation_jobs WHERE retry_of = ? AND user_id = ?",
+      )
+        .bind(input.retryOf, input.userId)
+        .first<JobRow>();
+      if (next) return toJob(next);
+    }
+    if (dedupeKey) {
+      const existing = await env.DB.prepare(
+        "SELECT * FROM generation_jobs WHERE dedupe_key = ? AND kind = 'segmentation' AND status IN ('queued','running') LIMIT 1",
+      )
+        .bind(dedupeKey)
+        .first<JobRow>();
+      if (existing) return toJob(existing);
+    }
+    throw error;
+  }
+  try {
+    await env.GENERATION_QUEUE.send({
+      ...input.request,
+      jobId,
+    } as GenerationMessage);
+  } catch (error) {
+    // The durable alarm owns recovery; callers retain this job identity rather
+    // than creating another job after an ambiguous queue acknowledgement.
+    console.error(`Queue send deferred for ${jobId}`);
+  }
+  return getJob(env, input.userId, jobId);
+}
+
+export async function getJob(env: Env, userId: string, jobId: string) {
+  const row = await env.DB.prepare(
+    "SELECT * FROM generation_jobs WHERE id = ? AND user_id = ?",
+  )
+    .bind(jobId, userId)
+    .first<JobRow>();
+  if (!row) throw notFound("Job not found");
+  return toJob(row);
+}
+
+async function jobRow(env: Env, userId: string, jobId: string) {
+  const row = await env.DB.prepare(
+    "SELECT * FROM generation_jobs WHERE id = ? AND user_id = ?",
+  )
+    .bind(jobId, userId)
+    .first<JobRow>();
+  if (!row) throw notFound("Job not found");
+  return row;
+}
+
+/**
+ * A new row from the old row's request; the old row is marked superseded.
+ * Other rows of the same batch are not touched and not charged again.
+ */
+export async function retryJob(env: Env, userId: string, jobId: string) {
+  const old = await jobRow(env, userId, jobId);
+  if (requiresReconciliation(old)) throw new ApiError(409, RECONCILIATION_REQUIRED);
+  if (old.superseded_by) throw new ApiError(409, "Job was already retried");
+  if (old.status === "queued" || old.status === "running")
+    throw new ApiError(409, "Job is still running");
+  // #159: only an interrupted job is retried among the stopped statuses.
+  if (old.status === "blocked" || old.status === "cancelled")
+    throw new ApiError(409, `A ${old.status} job cannot be retried`);
+  if (!old.request_json) throw new ApiError(409, "Job cannot be retried");
+  const request = JSON.parse(old.request_json) as GenerationRequest;
+  const next = await insertJob(env, {
+    userId,
+    request,
+    projectId: old.project_id,
+    sceneId: old.scene_id,
+    objectId: old.object_id,
+    mode: old.mode,
+    prompt: old.prompt,
+    batchId: old.batch_id,
+    candidateIndex: old.candidate_index,
+    retryOf: old.id,
+  });
+  await env.DB.prepare(
+    "UPDATE generation_jobs SET superseded_by = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+  )
+    .bind(next.id, now(), old.id, userId)
+    .run();
+  return next;
+}
+
+export const DEFAULT_CANCEL_REASON = "Cancelled by the owner";
+
+/**
+ * #159: owner-only cancel of a queued or running job. Idempotent: a cancelled
+ * job answers with its current state. A finished job answers 409. The queue
+ * consumer and the job's Durable Object only act on queued or running rows,
+ * so a cancelled row is skipped from then on. The cancel operation records
+ * pre-dispatch evidence for a queued job without a recorded start. A running
+ * job keeps its quote even without a provider job ID until the consumer can
+ * attest to a pre-dispatch stop or an explicit provider refusal.
+ */
+export async function cancelJob(
+  env: Env,
+  userId: string,
+  jobId: string,
+  reason: string = DEFAULT_CANCEL_REASON,
+) {
+  const row = await jobRow(env, userId, jobId);
+  if (row.status === "cancelled") return toJob(row);
+  if (row.status !== "queued" && row.status !== "running")
+    throw new ApiError(409, `A ${row.status} job cannot be cancelled`);
+  const time = now();
+  const result = await env.DB.prepare(
+    `UPDATE generation_jobs SET status = 'cancelled', status_reason = ?, finished_at = ?, updated_at = ?,
+       cancellation_disposition = CASE WHEN status = 'queued' AND started_at IS NULL AND provider_job_id IS NULL
+         THEN 'before-dispatch' ELSE 'unverified' END,
+       cost_credits = CASE WHEN status = 'queued' AND started_at IS NULL AND provider_job_id IS NULL
+         THEN NULL ELSE cost_credits END
+     WHERE id = ? AND user_id = ? AND status IN ('queued','running')`,
+  )
+    .bind(reason, time, time, jobId, userId)
+    .run();
+  if (!result.meta.changes) {
+    // The job finished, or another cancel won, between the read and the write.
+    const current = await jobRow(env, userId, jobId);
+    if (current.status === "cancelled") return toJob(current);
+    throw new ApiError(409, `A ${current.status} job cannot be cancelled`);
+  }
+  // Stop the poller, the enqueue recovery and the provider task, best effort;
+  // the row is already cancelled, so nothing can run or settle it again.
+  await env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(jobId))
+    .fetch("https://do/cancel", { method: "POST" })
+    .catch((e) => console.error(`Cancel of ${jobId} not delivered:`, e));
+  return getJob(env, userId, jobId);
+}
+
+/** Candidates strip size: the latest four results per object. */
+export const MAX_CANDIDATES = 4;
+
+export async function objectJobs(
+  env: Env,
+  userId: string,
+  sceneId: string,
+  objectId: string,
+) {
+  const { results } = await env.DB.prepare(
+    "SELECT * FROM generation_jobs WHERE user_id = ? AND scene_id = ? AND object_id = ? AND superseded_by IS NULL ORDER BY created_at DESC, candidate_index DESC",
+  )
+    .bind(userId, sceneId, objectId)
+    .all<JobRow>();
+  return results.map(toJob);
+}
+
+/**
+ * Another candidate for an object: same request with a new seed. Exported for
+ * the command rail's regenerate tool (#11).
+ */
+export async function regenerateObject(
+  env: Env,
+  userId: string,
+  sceneId: string,
+  objectId: string,
+  overrides: { quality?: Quality; provider?: ProviderId; prompt?: string } = {},
+) {
+  const [latest] = await objectJobs(env, userId, sceneId, objectId);
+  const row = latest ? await jobRow(env, userId, latest.id) : null;
+  if (row && requiresReconciliation(row)) throw new ApiError(409, RECONCILIATION_REQUIRED);
+  if (!row?.request_json)
+    throw new ApiError(
+      409,
+      "Object has no generation to regenerate; dress it first",
+    );
+  const request = JSON.parse(row.request_json) as GenerationRequest & {
+    seed?: number;
+  };
+  const next = {
+    ...request,
+    ...(overrides.quality ? { quality: overrides.quality } : {}),
+    ...(overrides.provider ? { provider: overrides.provider } : {}),
+    ...(overrides.prompt ? { prompt: overrides.prompt } : {}),
+    seed: Math.floor(Math.random() * 2 ** 31),
+  } as GenerationRequest;
+  const { results } = await env.DB.prepare(
+    "SELECT MAX(candidate_index) AS n FROM generation_jobs WHERE user_id = ? AND scene_id = ? AND object_id = ?",
+  )
+    .bind(userId, sceneId, objectId)
+    .all<{ n: number | null }>();
+  return insertJob(env, {
+    userId,
+    request: next,
+    projectId: row.project_id,
+    sceneId,
+    objectId,
+    prompt: overrides.prompt ?? row.prompt,
+    candidateIndex: (results[0]?.n ?? -1) + 1,
+  });
+}

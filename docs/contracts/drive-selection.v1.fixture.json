@@ -1,0 +1,37 @@
+{
+  "name": "drive-selected-vs-unselected",
+  "contract": "scenographist.connect/v1",
+  "note": "Synthetic. No real Google account, project, folder or file. Shapes follow the Google Picker ResponseObject and Drive v3 files.get fields the import reads.",
+  "ownerId": "usr_synthetic_owner",
+  "projectId": "prj_synthetic_venue",
+  "folderId": "fld_synthetic_venue_docs_0001",
+  "files": {
+    "selected": {
+      "id": "doc_synthetic_venue_brief_0001",
+      "name": "Venue brief — Hall B",
+      "mimeType": "application/vnd.google-apps.document",
+      "version": "41",
+      "modifiedTime": "2026-12-08T16:00:00.000Z",
+      "content": "Hall B. Clear height 9.5 m. Rigging points every 2 m. Load-in via dock 3."
+    },
+    "unselected": {
+      "id": "doc_synthetic_av_schedule_0002",
+      "name": "AV schedule — draft (not shared)",
+      "mimeType": "application/vnd.google-apps.spreadsheet",
+      "version": "7",
+      "modifiedTime": "2026-12-08T17:30:00.000Z",
+      "content": "PRIVATE-UNSELECTED-CONTENT"
+    }
+  },
+  "picker": {
+    "action": "picked",
+    "docs": [
+      {
+        "id": "doc_synthetic_venue_brief_0001",
+        "name": "Venue brief — Hall B",
+        "mimeType": "application/vnd.google-apps.document",
+        "parentId": "fld_synthetic_venue_docs_0001"
+      }
+    ]
+  }
+}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
   DndContext,
@@ -29,7 +29,6 @@ import {
   Timer,
   Eye,
   MoreHorizontal,
-  GripVertical,
   Target,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -49,12 +48,6 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
   Select,
   SelectContent,
   SelectItem,
@@ -64,11 +57,22 @@ import {
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
+import { TaskMoveMenu } from "@/components/tasks/task-move-menu";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import type { Task, Sprint, TaskStatus, TaskPriority } from "@shared/schema";
+import type { Task, Sprint, TaskStatus, TaskPriority, Project } from "@shared/schema";
+import { readLastProject } from "@/lib/last-project";
 import { taskStatusInfo, taskPriorityInfo } from "@shared/schema";
+import { SprintBoardStatus, sprintBoardState } from "@/components/tasks/sprint-board-status";
 
 const statusColumns: TaskStatus[] = ["backlog", "todo", "in-progress", "review", "done"];
+
+const NO_PROJECT = "none";
+
+/** Projects are cached by React Query, so every card shares one request. */
+function useProjectTitle(projectId?: string): string | undefined {
+  const { data } = useQuery<Project[]>({ queryKey: ["/api/projects"] });
+  return projectId ? data?.find(p => p.id === projectId)?.title : undefined;
+}
 
 const priorityIcons: Record<TaskPriority, React.ReactNode> = {
   low: <Circle className="h-3 w-3 text-muted-foreground" />,
@@ -117,6 +121,7 @@ function TaskCard({ task, onStatusChange }: { task: Task; onStatusChange: (id: s
   };
 
   const dueInfo = formatDate(task.dueDate);
+  const projectTitle = useProjectTitle(task.projectId);
 
   return (
     <Card 
@@ -133,29 +138,17 @@ function TaskCard({ task, onStatusChange }: { task: Task; onStatusChange: (id: s
             {priorityIcons[task.priority]}
             <span className="font-medium text-sm truncate">{task.title}</span>
           </div>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="shrink-0 size-6" data-testid={`button-task-menu-${task.id}`}>
-                <MoreHorizontal className="h-3 w-3" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {statusColumns.map((status) => (
-                <DropdownMenuItem 
-                  key={status} 
-                  onClick={() => onStatusChange(task.id, status)}
-                  className="gap-2"
-                >
-                  {statusIcons[status]}
-                  Move to {taskStatusInfo[status].name}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <TaskMoveMenu taskId={task.id} taskTitle={task.title} status={task.status} onMove={onStatusChange} />
         </div>
         
         {task.description && (
           <p className="text-xs text-muted-foreground line-clamp-2">{task.description}</p>
+        )}
+
+        {projectTitle && (
+          <p className="text-xs text-muted-foreground truncate" data-testid={`task-project-${task.id}`}>
+            <span className="sr-only">Project: </span>{projectTitle}
+          </p>
         )}
         
         <div className="flex items-center justify-between gap-2 pt-1">
@@ -228,9 +221,28 @@ function KanbanColumn({ status, tasks, onStatusChange }: { status: TaskStatus; t
   );
 }
 
-function SprintView({ tasks, sprints }: { tasks: Task[]; sprints: Sprint[] }) {
-  const activeSprint = sprints.find((s) => s.status === "active");
-  const sprintTasks = activeSprint ? tasks.filter((t) => t.sprintId === activeSprint.id) : [];
+function SprintView({ tasks, activeSprint, searching }: { tasks: Task[]; activeSprint: Sprint; searching: boolean }) {
+  const sprintTasks = tasks.filter((task) => task.sprintId === activeSprint.id);
+  const backlog = tasks.filter((task) => !task.sprintId);
+  const sprintBacklog = useRef<HTMLHeadingElement>(null);
+  const { toast } = useToast();
+  const addTask = useMutation({
+    mutationFn: async ({ id }: { id: string; trigger: HTMLButtonElement }) => {
+      const response = await apiRequest("PUT", `/api/tasks/${encodeURIComponent(id)}/active-sprint`, { sprintId: activeSprint.id });
+      return response.json() as Promise<Task>;
+    },
+    onSuccess: (saved, { trigger }) => {
+      // Move focus before the successful assignment removes the original button.
+      if (document.activeElement === trigger) sprintBacklog.current?.focus();
+      queryClient.setQueryData<Task[]>(["/api/tasks"], (previous) => previous?.map((task) => task.id === saved.id ? saved : task));
+      toast({ title: "Task added to sprint", description: saved.title });
+    },
+    onError: () => {
+      toast({ title: "Couldn't add task to sprint", description: "The board is being refreshed. Review the task and sprint before trying again.", variant: "destructive" });
+      void queryClient.invalidateQueries({ queryKey: ["/api/sprints"] });
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["/api/tasks"] }),
+  });
   
   const completedTasks = sprintTasks.filter((t) => t.status === "done");
   const totalPoints = sprintTasks.reduce((sum, t) => sum + (t.storyPoints || 0), 0);
@@ -242,25 +254,10 @@ function SprintView({ tasks, sprints }: { tasks: Task[]; sprints: Sprint[] }) {
   };
 
   const getDaysRemaining = () => {
-    if (!activeSprint) return 0;
     const end = new Date(activeSprint.endDate);
     const now = new Date();
     return Math.max(0, Math.ceil((end.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
   };
-
-  if (!activeSprint) {
-    return (
-      <div className="flex flex-col items-center justify-center py-16 text-center">
-        <div className="w-16 h-16 rounded-full bg-muted flex items-center justify-center mb-4">
-          <Target className="h-8 w-8 text-muted-foreground" />
-        </div>
-        <h3 className="text-lg font-medium mb-2">No active sprint</h3>
-        <p className="text-muted-foreground max-w-sm">
-          Create a new sprint to start tracking your work
-        </p>
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6 p-4">
@@ -310,7 +307,7 @@ function SprintView({ tasks, sprints }: { tasks: Task[]; sprints: Sprint[] }) {
       </Card>
 
       <div className="space-y-3">
-        <h3 className="font-semibold flex items-center gap-2">
+        <h3 ref={sprintBacklog} tabIndex={-1} className="font-semibold flex items-center gap-2 focus-visible:outline focus-visible:outline-2">
           <List className="h-4 w-4" />
           Sprint Backlog
         </h3>
@@ -361,18 +358,17 @@ function SprintView({ tasks, sprints }: { tasks: Task[]; sprints: Sprint[] }) {
           <Circle className="h-4 w-4 text-muted-foreground" />
           Product Backlog
         </h3>
-        {tasks.filter((t) => !t.sprintId).length === 0 ? (
+        {backlog.length === 0 ? (
           <Card className="border-dashed">
             <CardContent className="py-8 text-center text-muted-foreground">
-              All tasks are assigned to sprints
+              {searching ? "No unassigned tasks match your search." : "No unassigned tasks. Use New Task to add work to the backlog."}
             </CardContent>
           </Card>
         ) : (
           <div className="space-y-2">
-            {tasks.filter((t) => !t.sprintId).map((task) => (
-              <Card key={task.id} className="hover-elevate cursor-pointer opacity-75" data-testid={`card-backlog-task-${task.id}`}>
-                <CardContent className="p-4 flex items-center gap-4">
-                  <GripVertical className="h-4 w-4 text-muted-foreground shrink-0" />
+            {backlog.map((task) => (
+              <Card key={task.id} data-testid={`card-backlog-task-${task.id}`}>
+                <CardContent className="flex flex-wrap items-center gap-3 p-4">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="font-medium truncate">{task.title}</span>
@@ -384,6 +380,13 @@ function SprintView({ tasks, sprints }: { tasks: Task[]; sprints: Sprint[] }) {
                       {task.storyPoints} SP
                     </Badge>
                   )}
+                  <Button variant="outline" className="min-h-11 shrink-0"
+                    aria-label={`Add to sprint (${task.title})`} aria-disabled={addTask.isPending || undefined}
+                    onClick={(event) => {
+                      if (!addTask.isPending) addTask.mutate({ id: task.id, trigger: event.currentTarget });
+                    }}>
+                    {addTask.isPending && addTask.variables.id === task.id ? "Adding…" : "Add to sprint"}
+                  </Button>
                 </CardContent>
               </Card>
             ))}
@@ -400,7 +403,16 @@ function CreateTaskDialog({ onSuccess }: { onSuccess: () => void }) {
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState<TaskPriority>("medium");
   const [status, setStatus] = useState<TaskStatus>("backlog");
+  const [chosenProject, setChosenProject] = useState<string | null>(null);
   const { toast } = useToast();
+  const { data: projects = [], isSuccess: projectsLoaded } = useQuery<Project[]>({ queryKey: ["/api/projects"] });
+  // Default to the project last chosen in Files or Draw, when this account
+  // still owns it; otherwise "No project", never another project.
+  const remembered = readLastProject();
+  const defaultProject = projects.some(p => p.id === remembered) ? remembered! : NO_PROJECT;
+  const projectChoice = chosenProject ?? defaultProject;
+  // A chosen project that has gone is not replaced: the task waits for a choice.
+  const choiceMissing = projectsLoaded && projectChoice !== NO_PROJECT && !projects.some(p => p.id === projectChoice);
 
   const createMutation = useMutation({
     mutationFn: async () => {
@@ -410,6 +422,7 @@ function CreateTaskDialog({ onSuccess }: { onSuccess: () => void }) {
         priority,
         status,
         tags: [],
+        ...(projectChoice !== NO_PROJECT ? { projectId: projectChoice } : {}),
       });
       return response.json();
     },
@@ -420,6 +433,7 @@ function CreateTaskDialog({ onSuccess }: { onSuccess: () => void }) {
       setDescription("");
       setPriority("medium");
       setStatus("backlog");
+      setChosenProject(null);
       onSuccess();
       toast({
         title: "Task created",
@@ -438,12 +452,12 @@ function CreateTaskDialog({ onSuccess }: { onSuccess: () => void }) {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button className="gap-2 rounded-full" data-testid="button-create-task">
+        <Button className="gap-2 rounded-full shrink-0" aria-label="New Task" data-testid="button-create-task">
           <Plus className="h-4 w-4" />
           <span className="hidden sm:inline">New Task</span>
         </Button>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Create New Task</DialogTitle>
           <DialogDescription>Add a new task to your project backlog.</DialogDescription>
@@ -467,6 +481,25 @@ function CreateTaskDialog({ onSuccess }: { onSuccess: () => void }) {
               className="resize-none"
               data-testid="input-task-description"
             />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="select-task-project">Project</Label>
+            <Select value={choiceMissing ? undefined : projectChoice} onValueChange={setChosenProject}>
+              <SelectTrigger id="select-task-project" data-testid="select-task-project" aria-invalid={choiceMissing || undefined}>
+                <SelectValue placeholder="Choose a project" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NO_PROJECT}>No project</SelectItem>
+                {projects.map(p => (
+                  <SelectItem key={p.id} value={p.id}>{p.title}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {choiceMissing && (
+              <p className="text-xs text-destructive" role="alert" data-testid="task-project-missing">
+                That project is no longer available. Choose another project or No project.
+              </p>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
@@ -509,7 +542,7 @@ function CreateTaskDialog({ onSuccess }: { onSuccess: () => void }) {
           <Button
             className="w-full rounded-full"
             onClick={() => createMutation.mutate()}
-            disabled={!title.trim() || createMutation.isPending}
+            disabled={!title.trim() || choiceMissing || createMutation.isPending}
             data-testid="button-submit-task"
           >
             {createMutation.isPending ? "Creating..." : "Create Task"}
@@ -536,9 +569,18 @@ export default function TasksPage() {
     queryKey: ["/api/tasks"],
   });
 
-  const { data: sprints = [] } = useQuery<Sprint[]>({
+  const sprintsQuery = useQuery<Sprint[]>({
     queryKey: ["/api/sprints"],
   });
+  const sprintState = sprintBoardState(sprintsQuery);
+  const showKanban = () => {
+    setView("kanban");
+    // Keep focus on the control that now names the visible board.
+    requestAnimationFrame(() => {
+      const tab = Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="tab-kanban"]')).find((el) => el.offsetParent !== null);
+      tab?.focus();
+    });
+  };
 
   const updateTaskMutation = useMutation({
     mutationFn: async ({ id, status }: { id: string; status: TaskStatus }) => {
@@ -605,8 +647,10 @@ export default function TasksPage() {
 
   return (
     <div className="flex-1 overflow-hidden flex flex-col">
-      <div className="border-b px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-3">
+      {/* Wraps by the space it actually has, not the viewport: with the sidebar
+          open a 768 px tablet leaves about 480 px for this row (#153). */}
+      <div className="border-b px-4 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-3 shrink-0">
           <h1 className="text-xl font-semibold">Tasks</h1>
           <Tabs value={view} onValueChange={(v) => setView(v as "kanban" | "scrum")} className="hidden sm:block">
             <TabsList className="h-8">
@@ -621,11 +665,12 @@ export default function TasksPage() {
             </TabsList>
           </Tabs>
         </div>
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1 sm:flex-initial sm:w-64">
+        <div className="flex items-center justify-end gap-2 grow basis-[18rem] min-w-0">
+          <div className="relative flex-1 min-w-0 max-w-64">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
               placeholder="Search tasks..."
+              aria-label="Search tasks"
               className="pl-9 rounded-full"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -672,7 +717,16 @@ export default function TasksPage() {
         </div>
       ) : (
         <ScrollArea className="flex-1">
-          <SprintView tasks={filteredTasks} sprints={sprints} />
+          {sprintState.kind === "active" ? (
+            <SprintView tasks={filteredTasks} activeSprint={sprintState.sprint} searching={!!searchQuery.trim()} />
+          ) : (
+            <SprintBoardStatus
+              state={sprintState.kind}
+              retrying={sprintsQuery.isFetching}
+              onRetry={() => void sprintsQuery.refetch()}
+              onShowKanban={showKanban}
+            />
+          )}
         </ScrollArea>
       )}
     </div>

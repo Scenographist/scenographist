@@ -1,0 +1,858 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useDialogReturnFocus } from "@/hooks/use-dialog-return-focus";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Scene } from "@shared/scene";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { displayUnitsFor, formatLengthIn, formatVolume } from "@shared/units";
+import { Button } from "@/components/ui/button";
+import { StatusLabel } from "@/components/ui/status-label";
+import { ProvenanceTag } from "@/components/ui/provenance-tag";
+import { fileUnits } from "@shared/export/file-units";
+import { omittedObjects } from "@shared/export/omitted";
+import { SupportSummary } from "@/components/support-summary";
+import { apiRequest } from "@/lib/queryClient";
+import { LiveLinkTab } from "./live-link-tab";
+import { PackageReadinessPanel, isReadiness, sourceLabel } from "./package-readiness";
+import {
+  ENGINES,
+  PACKS,
+  curlFor,
+  formatBytes,
+  optionKeysFor,
+  optionsFor,
+  type PackOptions,
+  type PackKind,
+  type PackagePlan,
+  type PackageReadiness,
+  type PackageStatus,
+} from "./types";
+
+/** A ZIP that cannot be whole because written files are no longer stored; retrying cannot help. */
+class ExpiredFilesError extends Error {}
+/** The ZIP's package is no longer the one on screen (Back, a new package, the dialog closed). */
+class StaleZipError extends Error {}
+/** What the dialog can say about a ZIP once the browser has it: started, never finished. */
+type ZipStarted = { packageId: string; source: string };
+const ENGINE_COLLISION_PATH = "engine/collision.glb";
+const NO_ENGINE_COLLISION = "No collision meshes. Add level colliders in the receiver before testing walking, ramps or walls.";
+
+/** "Writing N of M files" (N already written) while running; "M of M files written" once done. */
+export function progressLine(status: PackageStatus) {
+  const total = status.files.length;
+  const written = status.files.filter((f) => f.status === "succeeded").length;
+  if (status.status === "succeeded") return `${written} of ${total} files written`;
+  if (status.status === "failed") return `${written} of ${total} files written · package failed`;
+  if (status.status === "cancelled") return `${written} of ${total} files written · cancelled`;
+  return `Writing ${written} of ${total} files`;
+}
+
+/** The server's `{ error }` message, else the response text. */
+async function errorText(res: Response) {
+  const text = await res.text().catch(() => "");
+  try {
+    const body = JSON.parse(text) as { error?: string };
+    if (body.error) return body.error;
+  } catch {
+    /* not JSON */
+  }
+  return text.trim() || `HTTP ${res.status}`;
+}
+
+const STATUS_INTENT = { "Built in": "neutral", "Add-on": "neutral", Soon: "warning", "Desktop only": "neutral" } as const;
+
+/** Destination order in the sheet; ← → moves through it. */
+const DESTINATIONS: PackKind[] = ["stage", "engine", "previs", "bim"];
+
+/** The destination the scene's discipline points to (#140): recommended, never forced. */
+export function recommendedPack(discipline: Scene["discipline"] | undefined): PackKind {
+  if (discipline === "film") return "previs";
+  if (discipline === "game") return "engine";
+  if (discipline === "architecture" || discipline === "interior") return "bim";
+  return "stage";
+}
+
+const DISCIPLINE_LABEL: Record<Scene["discipline"], string> = {
+  stage: "stage",
+  film: "film",
+  game: "game",
+  architecture: "architecture",
+  interior: "interior",
+};
+
+/**
+ * The one reason Export is held, or null (#140). The sheet shows only this
+ * reason by default; notes and per-file detail wait under Check files.
+ */
+export function blockingReason(input: {
+  planError: string | null;
+  files: number | null;
+  excluded: number;
+  exclusionConfirmed: boolean;
+}): string | null {
+  if (input.planError) return `Could not plan this package: ${input.planError}`;
+  if (input.files === 0) return "Nothing to write for this pack yet";
+  if (input.excluded > 0 && !input.exclusionConfirmed)
+    return `${input.excluded} excluded ${input.excluded === 1 ? "object needs" : "objects need"} confirming: include ${input.excluded === 1 ? "it" : "them"} or keep ${input.excluded === 1 ? "it" : "them"} excluded`;
+  return null;
+}
+
+/** Names for an exclusion notice: the first few, then how many more. */
+export function namedList(names: string[], max = 6) {
+  if (names.length <= max) return names.join(", ");
+  return `${names.slice(0, max).join(", ")} and ${names.length - max} more`;
+}
+
+/**
+ * Export sheet (#20, #140). Destination first: Stage, Engine, Previs or BIM,
+ * with the one the scene's discipline points to recommended. The default view
+ * shows the recipient, source, counts and one blocking reason; units, per-file
+ * readiness, visual-only substitutions and notes wait under Check files, and
+ * every secondary control under Options. An exclusion names its objects and
+ * consequence before Export can run. After Export the package reports
+ * produced, independently validated and opened in a named receiver as three
+ * separate states. No credit cost: exports call no provider.
+ */
+interface ExportDialogProps {
+  scene: Scene;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}
+
+export function ExportDialog(props: ExportDialogProps) {
+  const returnFocus = useDialogReturnFocus();
+  // Closing or changing scenes starts a new handoff. Old requests may finish on
+  // the server, but their callbacks cannot attach a package to the new dialog.
+  return <ExportSession key={JSON.stringify([props.scene.id, props.open])} {...props} returnFocus={returnFocus} />;
+}
+
+type LastValid = { id: string; kind: PackKind };
+
+function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogProps & { returnFocus: ReturnType<typeof useDialogReturnFocus> }) {
+  const recommended = recommendedPack(scene.discipline);
+  const [view, setView] = useState<"setup" | "package">("setup");
+  const [kind, setKind] = useState<PackKind>(recommended);
+  const [target, setTarget] = useState<(typeof ENGINES)[number]["value"]>("godot4");
+  const [packOptions, setPackOptions] = useState<PackOptions>({});
+  const [packageId, setPackageId] = useState<string | null>(null);
+  const [packageKind, setPackageKind] = useState<PackKind>(recommended);
+  // The last package of this sheet that was written whole. A later failed,
+  // cancelled or interrupted package never replaces it (#140).
+  const [lastValid, setLastValid] = useState<LastValid | null>(null);
+  const [confirmedExclusion, setConfirmedExclusion] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const [copiedCommand, setCopiedCommand] = useState<string | null>(null);
+  const [failedCommand, setFailedCommand] = useState<string | null>(null);
+  const destinationRefs = useRef<Partial<Record<PackKind, HTMLButtonElement | null>>>({});
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const units = displayUnitsFor(scene);
+  const body = useMemo(
+    // Options join the plan's query key, so changing one re-plans (#160).
+    () => ({ kind, options: { ...(kind === "engine" ? { target } : {}), ...optionsFor(kind, packOptions) } }),
+    [kind, target, packOptions],
+  );
+  const omitted = useMemo(() => omittedObjects(scene, optionsFor(kind, packOptions)), [scene, kind, packOptions]);
+  // A confirmation covers exactly these objects; a different set asks again.
+  const exclusionKey = omitted.length ? omitted.map((o) => o.id).join("\n") : null;
+  const exclusionConfirmed = !!exclusionKey && confirmedExclusion === exclusionKey;
+  const plan = useQuery<PackagePlan>({
+    queryKey: ["export-plan", scene.id, scene.revision, body],
+    enabled: open,
+    queryFn: async () =>
+      (await apiRequest("POST", `/api/scenes/${scene.id}/exports/plan`, body)).json(),
+  });
+  const create = useMutation({
+    mutationFn: async () =>
+      (await apiRequest("POST", `/api/scenes/${scene.id}/exports`, body)).json() as Promise<{ id: string }>,
+    onSuccess: (r) => {
+      setPackageId(r.id);
+      setPackageKind(body.kind);
+      setView("package");
+    },
+  });
+  const status = useQuery<PackageStatus>({
+    queryKey: ["/api/exports", packageId],
+    enabled: open && !!packageId,
+    refetchInterval: (q) => {
+      const s = q.state.data?.status;
+      return s === "succeeded" || s === "failed" || s === "cancelled" ? false : 1500;
+    },
+  });
+  // The readiness panel fetches this report; the file list only reads it, so a
+  // file the report found expired stops being a link to a bare 404 (#140).
+  const readiness = useQuery<PackageReadiness>({
+    queryKey: ["/api/exports", packageId, "readiness"],
+    enabled: false,
+  });
+  const expiredPaths = new Set(
+    isReadiness(readiness.data) ? readiness.data.files.filter((f) => f.state === "expired").map((f) => f.path) : [],
+  );
+  const cancel = useMutation({
+    mutationFn: async () => (await apiRequest("POST", `/api/exports/${packageId}/cancel`, {})).json(),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["/api/exports", packageId] }),
+  });
+  const running = !!packageId && (!status.data || status.data.status === "queued" || status.data.status === "running");
+  const setOption = <K extends keyof PackOptions>(key: K, value: PackOptions[K] | undefined) =>
+    setPackOptions((o) => {
+      const next = { ...o };
+      if (value === undefined) delete next[key];
+      else next[key] = value;
+      return next;
+    });
+  const curl = curlFor(location.origin, scene.id, body);
+  const copied = copiedCommand === curl;
+  const copyError = failedCommand === curl;
+  const failed = status.data?.status === "failed";
+  const cancelled = status.data?.status === "cancelled";
+  const failedFiles = status.data?.files.filter((f) => f.status === "failed") ?? [];
+  // A cancelled package carries a stored error too; the cancel note below says it, not an alert.
+  const packageError = cancelled ? null : status.data?.error;
+  useEffect(() => {
+    if (packageId && status.data?.status === "succeeded" && status.data.files.length > 0)
+      setLastValid((v) => (v?.id === packageId ? v : { id: packageId, kind: packageKind }));
+  }, [packageId, packageKind, status.data]);
+  // After an interruption, focus lands on Retry export; settings are kept.
+  useEffect(() => {
+    if (failed) retryRef.current?.focus({ preventScroll: true });
+  }, [failed]);
+  // The only package whose ZIP may start: the one shown in the package view of
+  // an open dialog. Back, a new package or closing clears it, and a check still
+  // in flight for the old package then starts nothing and reports nothing.
+  const zipTarget = useRef<string | null>(null);
+  // One activation, one check: set before the button can re-render as disabled.
+  const zipBusy = useRef<string | null>(null);
+  const zip = useMutation({
+    // Check owner/status/manifest limits without starting a discarded download.
+    // The native download streams and validates R2 files on its single GET;
+    // later storage or connection failures belong to the browser download.
+    // Once metadata is accepted, the browser streams the
+    // download itself rather than holding a package of up to 4 GiB in memory.
+    mutationFn: async (id: string): Promise<ZipStarted> => {
+      const live = () => {
+        if (zipTarget.current !== id) throw new StaleZipError();
+      };
+      const url = `/api/exports/${id}/archive`;
+      const res = await fetch(url, { method: "HEAD", credentials: "include" });
+      live();
+      if (!res.ok) throw new Error(await errorText(res));
+      // HEAD checks metadata only. Readiness checks that every written file is
+      // still stored, so an expired file is named here instead of surfacing as
+      // a truncated browser download. Without that check nothing starts.
+      let readiness: unknown;
+      try {
+        readiness = await queryClient.fetchQuery({ queryKey: ["/api/exports", id, "readiness"], staleTime: 0 });
+      } catch (error) {
+        live();
+        throw new Error(`Could not confirm that every file of package ${id} is still stored (${(error as Error).message}). Nothing was downloaded; Retry ZIP checks again.`);
+      }
+      live();
+      if (!isReadiness(readiness))
+        throw new Error(`Could not confirm that every file of package ${id} is still stored (the server did not return a readiness report). Nothing was downloaded; Retry ZIP checks again.`);
+      const expired = readiness.files.filter((f) => f.state === "expired").map((f) => f.path);
+      if (expired.length)
+        throw new ExpiredFilesError(
+          `${expired.length === 1 ? "1 written file is" : `${expired.length} written files are`} no longer stored (link expired) in package ${id}: ${expired.join(", ")}. This package cannot be downloaded whole; use Back, then Export, to write a new package from the current scene.`,
+        );
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      return { packageId: id, source: sourceLabel(readiness) };
+    },
+    onSettled: (_data, _error, id) => {
+      if (zipBusy.current === id) zipBusy.current = null;
+    },
+  });
+  const { reset: resetZip } = zip;
+  useEffect(() => {
+    zipTarget.current = open && view === "package" ? packageId : null;
+    zipBusy.current = null;
+    resetZip();
+    return () => {
+      zipTarget.current = null;
+    };
+  }, [open, view, packageId, resetZip]);
+  const startZip = () => {
+    if (!packageId || zipBusy.current === packageId) return;
+    zipBusy.current = packageId;
+    zip.mutate(packageId);
+  };
+  const zipError = zip.error instanceof StaleZipError ? null : zip.error;
+
+  const pack = PACKS.find((p) => p.kind === kind)!;
+  const planFiles = plan.data?.files ?? null;
+  const collisionPlanned = planFiles?.some((file) => file.path === ENGINE_COLLISION_PATH);
+  const engineName = ENGINES.find((engine) => engine.value === target)!.label;
+  const blocking = blockingReason({
+    planError: plan.isError ? (plan.error as Error).message : null,
+    files: plan.isError ? null : planFiles ? planFiles.length : null,
+    excluded: omitted.length,
+    exclusionConfirmed,
+  });
+  const exactFiles = planFiles?.filter((f) => f.fidelity === "exact").length ?? 0;
+  const objectCount = scene.objects.length - omitted.length;
+  const showLastValid = (v: LastValid) => {
+    setPackageId(v.id);
+    setPackageKind(v.kind);
+    setView("package");
+  };
+  const moveDestination = (event: KeyboardEvent, from: PackKind) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+    const index = DESTINATIONS.indexOf(from);
+    const nextIndex =
+      event.key === "Home" ? 0 : event.key === "End" ? DESTINATIONS.length - 1 : step === undefined ? null : (index + step + DESTINATIONS.length) % DESTINATIONS.length;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const next = DESTINATIONS[nextIndex];
+    setKind(next);
+    destinationRefs.current[next]?.focus();
+  };
+  const lastValidPack = lastValid ? PACKS.find((p) => p.kind === lastValid.kind)!.title : null;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent {...returnFocus} className="max-w-3xl max-h-[85vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Export</DialogTitle>
+          <DialogDescription>
+            {scene.title} · revision {scene.revision}
+          </DialogDescription>
+        </DialogHeader>
+        <Tabs defaultValue="packages">
+          <TabsList>
+            <TabsTrigger value="packages">Packages</TabsTrigger>
+            <TabsTrigger value="live">Live link</TabsTrigger>
+          </TabsList>
+          <TabsContent value="packages" className="space-y-4">
+            {view === "setup" && (
+              <div className="space-y-3" data-testid="export-setup">
+                <fieldset className="space-y-1.5">
+                  <legend className="text-xs text-muted-foreground">Destination</legend>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Destination">
+                    {DESTINATIONS.map((k) => {
+                      const p = PACKS.find((x) => x.kind === k)!;
+                      const selected = kind === k;
+                      return (
+                        <button
+                          key={k}
+                          ref={(el) => {
+                            destinationRefs.current[k] = el;
+                          }}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          aria-label={k === recommended ? `${p.short}, recommended` : p.short}
+                          tabIndex={selected ? 0 : -1}
+                          disabled={create.isPending}
+                          data-testid={`pack-${k}`}
+                          onClick={() => setKind(k)}
+                          onKeyDown={(e) => moveDestination(e, k)}
+                          className={`flex min-h-11 items-center justify-between gap-2 rounded-sm border px-3 text-left font-mono text-xs sm:min-h-9 ${
+                            selected ? "border-primary bg-primary/10 text-primary" : "hover:bg-accent"
+                          }`}
+                        >
+                          <span>{p.short}</span>
+                          {k === recommended && (
+                            <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Recommended</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-xs text-muted-foreground" data-testid="export-context">
+                    From context: {DISCIPLINE_LABEL[scene.discipline] ?? scene.discipline} scene
+                    {kind !== recommended ? ` · ${PACKS.find((p) => p.kind === recommended)!.short} is recommended` : ""}
+                  </p>
+                </fieldset>
+
+                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs" data-testid="export-summary">
+                  <dt className="text-muted-foreground">Recipient</dt>
+                  <dd data-testid="export-recipient">Not named · the package downloads to you; nothing is sent</dd>
+                  <dt className="text-muted-foreground">Take</dt>
+                  <dd data-testid="export-take">Live scene · revision {scene.revision} · frozen when you export</dd>
+                  <dt className="text-muted-foreground">Box</dt>
+                  <dd data-testid="export-box">
+                    {formatLengthIn(scene.bounds.width, units)} × {formatLengthIn(scene.bounds.depth, units)} × {formatLengthIn(scene.bounds.height, units)} · box volume {formatVolume(scene.bounds.width * scene.bounds.depth * scene.bounds.height, units)} · exchange files keep their declared units
+                  </dd>
+                  <dt className="text-muted-foreground">Count</dt>
+                  <dd data-testid="export-count">
+                    {planFiles
+                      ? `${planFiles.length} ${planFiles.length === 1 ? "file" : "files"} · ${exactFiles} exact · ${planFiles.length - exactFiles} visual only · ${objectCount} ${objectCount === 1 ? "object" : "objects"}`
+                      : plan.isError
+                        ? "Not counted"
+                        : "Counting files…"}
+                    {omitted.length > 0 ? ` · ${omitted.length} excluded` : ""}
+                  </dd>
+                  <dt className="text-muted-foreground">Blocking</dt>
+                  <dd data-testid="export-blocking" className={blocking ? "text-destructive" : ""}>
+                    {blocking ? (
+                      <>
+                        <span aria-hidden>! </span>1 · {blocking}
+                        {plan.isError && (
+                          <div className="mt-2 space-y-2">
+                            <Button variant="outline" size="sm" className="min-h-11 sm:min-h-8" disabled={plan.isFetching} onClick={() => void plan.refetch()}>
+                              Retry planning
+                            </Button>
+                            <SupportSummary step="export-plan" error={plan.error} />
+                          </div>
+                        )}
+                      </>
+                    ) : planFiles ? (
+                      <>
+                        <span aria-hidden>✓ </span>None
+                        {plan.data!.warnings.length > 0 && (
+                          <span className="text-muted-foreground">
+                            {" "}· {plan.data!.warnings.length} {plan.data!.warnings.length === 1 ? "note" : "notes"} under Check files
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-muted-foreground">Checking files…</span>
+                    )}
+                  </dd>
+                </dl>
+
+                {kind === "engine" && (
+                  <section aria-label="Engine collision" className="space-y-1 rounded-sm border px-3 py-2 text-xs">
+                    <p className="font-medium">{engineName} · Collision</p>
+                    <p role="status" data-testid="export-collision-plan">
+                      {packOptions.collision === false || collisionPlanned === false
+                        ? NO_ENGINE_COLLISION
+                        : collisionPlanned
+                          ? "Collision meshes planned. After import, check spawn, ramp travel and wall blocking."
+                          : plan.isError ? "Collision plan unavailable." : "Checking whether the package includes collision meshes…"}
+                    </p>
+                  </section>
+                )}
+
+                <details className="group rounded-sm border text-xs" data-testid="export-check-files">
+                  <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 px-3 font-mono sm:min-h-9">
+                    <span>Check files</span>
+                    <span className="text-muted-foreground">
+                      {planFiles ? `${planFiles.length} ${planFiles.length === 1 ? "file" : "files"}` : "not planned yet"} · {blocking ? 1 : 0} blocking
+                    </span>
+                  </summary>
+                  <div className="space-y-3 border-t px-3 py-2">
+                    <p className="text-muted-foreground" data-testid="export-units">
+                      Drawing labels follow display units ({units === "imperial" ? "feet and inches" : "metres"}). Exchange geometry keeps its declared units: MVR/STEP mm, USD cm, GLB/IFC/DXF metres; CSV column headers state their units.
+                    </p>
+                    <p className="text-muted-foreground">{pack.title}: {pack.description}</p>
+                    {kind === "engine" && target === "godot4" && collisionPlanned && (
+                      <p className="text-muted-foreground">
+                        In Godot, place scene.glb and collision.glb together at the same origin. Keep Nodes › Use Name Suffixes enabled. With suffixes disabled, the collision file imports as meshes without physics bodies.
+                      </p>
+                    )}
+                    {plan.isLoading && <p className="text-muted-foreground">Planning files…</p>}
+                    {plan.data && (
+                      <>
+                        {plan.data.warnings.length > 0 && (
+                          <ul className="space-y-0.5 text-amber-400" aria-label="Notes" data-testid="export-notes">
+                            {plan.data.warnings.map((w) => (
+                              <li key={w}>
+                                <span aria-hidden>! </span>
+                                {w}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs" data-testid="export-file-tree">
+                            <thead className="text-muted-foreground">
+                              <tr>
+                                <th className="text-left font-normal">File</th>
+                                <th className="text-left font-normal">Units</th>
+                                <th className="text-right font-normal">Size</th>
+                                <th className="text-right font-normal">Geometry</th>
+                              </tr>
+                            </thead>
+                            <tbody className="font-mono">
+                              {plan.data.files.length === 0 && (
+                                <tr>
+                                  <td colSpan={4} className="py-2 text-muted-foreground">
+                                    Nothing to write for this pack yet.
+                                  </td>
+                                </tr>
+                              )}
+                              {plan.data.files.map((f) => (
+                                <tr key={f.path}>
+                                  <td className="py-0.5 pr-2 break-all">{f.path}</td>
+                                  <td className="pr-2 text-muted-foreground">{fileUnits(f.writer, f.path, units)}</td>
+                                  <td className="text-right whitespace-nowrap">{formatBytes(f.estimatedBytes)}</td>
+                                  <td className="text-right">
+                                    <ProvenanceTag value={f.fidelity === "exact" ? "exact" : "visual only"} />
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                        <p className="text-muted-foreground">
+                          {plan.data.files.length} files · {formatBytes(plan.data.totalBytes)} · no credits are spent. Visual-only files carry measured
+                          proxies, never exact geometry.
+                        </p>
+                        <ul className="space-y-1" aria-label="Targets">
+                          {plan.data.targets.map((t) => (
+                            <li key={t.id} className="flex gap-2 items-start">
+                              <StatusLabel intent={STATUS_INTENT[t.status]}>{t.status}</StatusLabel>
+                              <span>
+                                {t.label}
+                                {t.status !== "Built in" && t.reason && <span className="text-muted-foreground"> — {t.reason}</span>}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
+                  </div>
+                </details>
+
+                {omitted.length > 0 && (
+                  <div className="space-y-2 rounded-sm border border-amber-400/40 p-3 text-xs" data-testid="export-exclusion">
+                    <p>
+                      <span aria-hidden>– </span>
+                      Excluded by the package options: {namedList(omitted.map((o) => o.name))}. Consequence: every file of the {pack.title} ships without{" "}
+                      {omitted.length === 1 ? "this object" : `these ${omitted.length} objects`}; the receiver cannot see or place{" "}
+                      {omitted.length === 1 ? "it" : "them"}.
+                    </p>
+                    {exclusionConfirmed ? (
+                      <p role="status" data-testid="export-exclusion-confirmed">
+                        <span aria-hidden>✓ </span>Kept excluded.
+                      </p>
+                    ) : null}
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="min-h-11 sm:min-h-8"
+                        disabled={create.isPending}
+                        onClick={() => {
+                          setOption("blockout", undefined);
+                          setOption("visualOnly", undefined);
+                        }}
+                      >
+                        {omitted.length === 1 ? "Include it" : "Include them"}
+                      </Button>
+                      {!exclusionConfirmed && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="min-h-11 sm:min-h-8"
+                          disabled={create.isPending}
+                          onClick={() => setConfirmedExclusion(exclusionKey)}
+                        >
+                          Keep excluded
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <details className="rounded-sm border text-xs" data-testid="export-options-disclosure">
+                  <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 px-3 font-mono sm:min-h-9">
+                    <span>Options</span>
+                    <span className="text-muted-foreground">{kind === "engine" ? "engine, " : ""}objects, drawings, curl</span>
+                  </summary>
+                  <div className="space-y-3 border-t px-3 py-2">
+                    {kind === "engine" && (
+                      <label className="flex items-center gap-2 text-sm">
+                        Engine
+                        <select
+                          className="rounded border bg-background px-2 py-1"
+                          value={target}
+                          disabled={create.isPending}
+                          onChange={(e) => setTarget(e.target.value as typeof target)}
+                        >
+                          {ENGINES.map((e) => (
+                            <option key={e.value} value={e.value}>
+                              {e.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    <PackOptionsFields keys={optionKeysFor(kind)} kind={kind} value={packOptions} disabled={create.isPending} onChange={setOption} />
+                    <details>
+                      <summary className="cursor-pointer text-muted-foreground">Copy as curl</summary>
+                      <textarea aria-label="Export curl command" readOnly value={curl} rows={5} className="mt-2 w-full rounded border bg-muted p-2 font-mono" />
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="mt-1 min-h-11 sm:min-h-8"
+                        onClick={async () => {
+                          setCopiedCommand(null);
+                          setFailedCommand(null);
+                          try {
+                            if (!navigator.clipboard) throw new Error("Clipboard unavailable");
+                            await navigator.clipboard.writeText(curl);
+                            setCopiedCommand(curl);
+                          } catch {
+                            setFailedCommand(curl);
+                          }
+                        }}
+                      >
+                        {copied ? "Copied" : "Copy"}
+                      </Button>
+                      {copyError && <p role="alert" className="mt-1 text-destructive">Clipboard unavailable. Select and copy the command above.</p>}
+                    </details>
+                  </div>
+                </details>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    className="min-h-11 sm:min-h-9"
+                    disabled={!planFiles?.length || plan.isError || create.isPending || !!blocking}
+                    onClick={() => create.mutate()}
+                  >
+                    {create.isPending ? "Starting…" : "Export"}
+                  </Button>
+                  {lastValid && (
+                    <Button variant="outline" className="min-h-11 sm:min-h-9" onClick={() => showLastValid(lastValid)}>
+                      Show package {lastValid.id}
+                    </Button>
+                  )}
+                </div>
+                {blocking && (
+                  <p className="text-xs text-muted-foreground" data-testid="export-held">
+                    Export is held at 1 blocking.{lastValid ? ` Package ${lastValid.id} (${lastValidPack}) stays the last valid package.` : ""}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {view === "package" && (
+              <div className="space-y-2" data-testid="export-status">
+                <p className="text-sm">
+                  Package {packageId}:{" "}
+                  <span className="font-mono">{status.data?.status ?? (status.isError ? "unavailable" : "loading…")}</span>
+                </p>
+                {status.isError && (
+                  <p role="alert" className="text-sm text-destructive">
+                    Could not read export progress. {status.data ? "Showing the last known result. " : ""}
+                    <Button variant="outline" className="min-h-11 sm:min-h-9" disabled={status.isFetching} onClick={() => void status.refetch()}>Retry progress</Button>
+                  </p>
+                )}
+                {status.data && status.data.files.length > 0 && (
+                  <p role="status" className="font-mono text-xs text-muted-foreground" data-testid="export-progress">
+                    {progressLine(status.data)}
+                  </p>
+                )}
+                {(packageError || (failed && failedFiles.length > 0)) && (
+                  <div className="text-sm text-destructive" role="alert">
+                    {packageError && <p>{packageError}</p>}
+                    {failed && failedFiles.map((f) => (
+                      <p key={f.path}>
+                        Failed file: <span className="font-mono">{f.path}</span>
+                        {f.error ? ` — ${f.error}` : ""}
+                      </p>
+                    ))}
+                  </div>
+                )}
+                {(failed || cancelled) && lastValid && lastValid.id !== packageId && (
+                  <p className="text-xs" data-testid="export-last-valid">
+                    Package {lastValid.id} ({lastValidPack}) stays the last valid package. This one is not offered as a complete download.{" "}
+                    <Button variant="outline" size="sm" className="min-h-11 sm:min-h-8" onClick={() => showLastValid(lastValid)}>
+                      Show package {lastValid.id}
+                    </Button>
+                  </p>
+                )}
+                {status.data && <DeliveryStates status={status.data} scene={scene} />}
+                {packageKind === "engine" && status.data?.status === "succeeded" && status.data.files.length > 0 && (
+                  <p className="rounded-sm border px-3 py-2 text-xs" data-testid="export-collision-delivery">
+                    {status.data.files.some((file) => file.path === ENGINE_COLLISION_PATH)
+                      ? "Collision meshes included. Verify gameplay in the receiving engine."
+                      : NO_ENGINE_COLLISION}
+                  </p>
+                )}
+                <ul className="font-mono text-xs space-y-0.5">
+                  {status.data?.files.map((f) => {
+                    const expired = expiredPaths.has(f.path);
+                    return (
+                    <li key={f.path} className="flex justify-between gap-2" data-state={expired ? "expired" : f.status}>
+                      {f.url && !expired ? (
+                        <a className="underline" href={f.url}>
+                          {f.path}
+                        </a>
+                      ) : (
+                        <span>{f.path}</span>
+                      )}
+                      <span className={`inline-flex flex-wrap items-center justify-end gap-1 ${f.status === "failed" || expired ? "text-destructive" : "text-muted-foreground"}`}>
+                        {f.status === "failed" ? f.error : expired ? "link expired" : f.status}
+                        {f.sizeBytes && f.status === "succeeded" && !expired ? ` · ${formatBytes(f.sizeBytes)}` : ""}
+                        <ProvenanceTag value={f.fidelity === "exact" ? "exact" : "visual only"} />
+                      </span>
+                    </li>
+                    );
+                  })}
+                </ul>
+                {packageId && status.data && !running && <PackageReadinessPanel packageId={packageId} />}
+                {cancelled && (
+                  <p role="status" className="text-sm text-muted-foreground" data-testid="export-cancelled">
+                    Cancelled. No further files are written; files written before cancelling stay available. Back keeps
+                    this pack and its options.
+                  </p>
+                )}
+                {zip.isSuccess && (
+                  <p role="status" className="text-sm" data-testid="export-zip-started">
+                    Started the ZIP download of package {zip.data.packageId} ({zip.data.source}). Your browser shows
+                    whether it finishes; if it stops early, use Download ZIP again.
+                  </p>
+                )}
+                {zipError && (
+                  <p role="alert" className="text-sm text-destructive" data-testid="export-zip-error">
+                    Could not download the ZIP: {zipError.message}
+                  </p>
+                )}
+                {cancel.isError && (
+                  <p role="alert" className="text-sm text-destructive">Could not cancel: {(cancel.error as Error).message}</p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="ghost" className="min-h-11 sm:min-h-9" disabled={create.isPending} onClick={() => setView("setup")}>Back</Button>
+                  {running && (
+                    <Button variant="outline" className="min-h-11 sm:min-h-9" disabled={cancel.isPending || !packageId} onClick={() => cancel.mutate()}>
+                      {cancel.isPending ? "Cancelling…" : "Cancel export"}
+                    </Button>
+                  )}
+                  {status.data?.status === "succeeded" && status.data.files.length > 0 && (
+                    <Button className="min-h-11 sm:min-h-9" disabled={zip.isPending || zipError instanceof ExpiredFilesError} onClick={startZip} data-testid="export-zip">
+                      {zip.isPending ? "Preparing ZIP…" : zipError && !(zipError instanceof ExpiredFilesError) ? "Retry ZIP" : "Download ZIP"}
+                    </Button>
+                  )}
+                  {cancelled && (
+                    <Button className="min-h-11 sm:min-h-9" disabled={create.isPending} onClick={() => create.mutate()}>
+                      {create.isPending ? "Starting…" : "Export again"}
+                    </Button>
+                  )}
+                  {status.data?.status === "failed" && (
+                    <Button ref={retryRef} className="min-h-11 sm:min-h-9" disabled={create.isPending} onClick={() => create.mutate()}>
+                      {create.isPending ? "Starting…" : "Retry export"}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+            {create.isError && (
+              <div className="space-y-2"><p className="text-sm text-destructive" role="alert">{(create.error as Error).message}</p><SupportSummary step="export-create" error={create.error} /></div>
+            )}
+          </TabsContent>
+          <TabsContent value="live">
+            <LiveLinkTab sceneId={scene.id} />
+          </TabsContent>
+        </Tabs>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * Produced, independently validated and opened in a named receiver are three
+ * states, never merged (#140). This app writes packages; it runs no separate
+ * checker and hears from no receiver, so the last two stay "not yet" here
+ * rather than being implied by a written package or a measurable box.
+ */
+export function DeliveryStates({ status, scene }: { status: PackageStatus; scene: Scene }) {
+  const total = status.files.length;
+  const written = status.files.filter((f) => f.status === "succeeded").length;
+  const units = displayUnitsFor(scene);
+  const produced =
+    status.status === "succeeded"
+      ? { mark: "✓", state: "produced", text: `Produced · ${written} of ${total} files written` }
+      : status.status === "failed"
+        ? { mark: "✕", state: "failed", text: `Not produced · ${written} of ${total} files written; partial, not offered as a complete download` }
+        : status.status === "cancelled"
+          ? { mark: "–", state: "cancelled", text: `Not produced · cancelled at ${written} of ${total} files; partial, not offered as a complete download` }
+          : { mark: "○", state: "pending", text: `Not produced yet · writing ${written} of ${total} files` };
+  return (
+    <section aria-label="Delivery" className="space-y-1 rounded-sm border p-3 text-xs" data-testid="delivery">
+      <p className="text-muted-foreground">Delivery</p>
+      <ul className="space-y-1">
+        <li data-testid="delivery-produced" data-state={produced.state}>
+          <span aria-hidden>{produced.mark} </span>
+          {produced.text}
+        </li>
+        <li data-testid="delivery-validated" data-state="not-yet">
+          <span aria-hidden>○ </span>Not independently validated · no separate checker has run on this package; the readiness check below is
+          this app's own
+        </li>
+        <li data-testid="delivery-opened" data-state="not-yet">
+          <span aria-hidden>○ </span>Not opened in a named receiver · no receiving application has reported opening it; a download is not an
+          open
+        </li>
+      </ul>
+      <p className="text-muted-foreground" data-testid="delivery-box">
+        Scene box {formatLengthIn(scene.bounds.width, units)} × {formatLengthIn(scene.bounds.depth, units)} × {formatLengthIn(scene.bounds.height, units)}, box volume {formatVolume(scene.bounds.width * scene.bounds.depth * scene.bounds.height, units)}: a measurable box, not verified fabrication
+        geometry. No state here claims it.
+      </p>
+    </section>
+  );
+}
+
+const OPTION_LABELS = {
+  blockout: { label: "Blockout objects", choices: [["", "Grey boxes"], ["omit", "Leave out"]] },
+  visualOnly: { label: "Visual-only objects", choices: [["", "Measured proxies"], ["omit", "Leave out"]] },
+  textureSize: { label: "Texture limit", choices: [["", "Source size"], ["512", "512 px"], ["1024", "1024 px"], ["2048", "2048 px"], ["4096", "4096 px"]] },
+  lods: { label: "LODs", choices: [["", "Every saved LOD"], ["lod0", "LOD0 only"], ["lod0-2", "LOD0 to LOD2"]] },
+  planScale: { label: "Plan scale", choices: [["", "Pack default"], ["20", "1:20"], ["25", "1:25"], ["50", "1:50"], ["100", "1:100"], ["200", "1:200"]] },
+  paper: { label: "Paper", choices: [["", "Smallest that fits"], ["A4", "A4"], ["A3", "A3"], ["A2", "A2"], ["A1", "A1"], ["A0", "A0"]] },
+  mvrHierarchy: { label: "Rig MVR", choices: [["", "Nested groups"], ["flat", "Flat (for BlenderDMX)"]] },
+} as const;
+const NUMERIC = new Set(["textureSize", "planScale"]);
+
+/** Per-pack options (#160). Every default is the package as it was before. */
+function PackOptionsFields({
+  keys,
+  kind,
+  value,
+  disabled,
+  onChange,
+}: {
+  keys: (keyof PackOptions)[];
+  kind: PackKind;
+  value: PackOptions;
+  disabled: boolean;
+  onChange: <K extends keyof PackOptions>(key: K, value: PackOptions[K] | undefined) => void;
+}) {
+  return (
+    <fieldset className="flex flex-wrap gap-x-4 gap-y-2 text-sm" aria-label="Package options" data-testid="export-options">
+      {keys.map((key) =>
+        key === "collision" ? (
+          <label key={key} className="flex min-h-11 items-center gap-2 sm:min-h-8">
+            <input
+              type="checkbox"
+              checked={value.collision !== false}
+              disabled={disabled}
+              onChange={(e) => onChange("collision", e.target.checked ? undefined : false)}
+            />
+            Collision meshes
+          </label>
+        ) : (
+          <label key={key} className="flex items-center gap-2">
+            {OPTION_LABELS[key].label}
+            <select
+              className="rounded border bg-background px-2 py-1"
+              value={value[key] === undefined ? "" : String(value[key])}
+              disabled={disabled}
+              onChange={(e) => {
+                const v = e.target.value;
+                onChange(key, (v === "" ? undefined : NUMERIC.has(key) ? Number(v) : v) as never);
+              }}
+            >
+              {OPTION_LABELS[key].choices.map(([v, label]) => (
+                <option key={v} value={v}>
+                  {key === "planScale" && v === "" ? `Pack default (${kind === "previs" ? "1:100" : "1:50"})` : label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ),
+      )}
+    </fieldset>
+  );
+}

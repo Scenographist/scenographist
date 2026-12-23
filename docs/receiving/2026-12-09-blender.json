@@ -1,0 +1,456 @@
+{
+ "date": "2026-12-09",
+ "scene": {
+  "id": "validation-reference",
+  "revision": 7,
+  "objects": 9
+ },
+ "tolerance_m": 0.001,
+ "negativeControls": {
+  "euler-xyz": true,
+  "centimetres": true,
+  "y-up": true
+ },
+ "rows": [
+  {
+   "tool": "Blender",
+   "version": "4.0.2",
+   "build": {
+    "hash": "Unknown",
+    "platform": "Unknown"
+   },
+   "file": "collision.glb",
+   "format": "gltf",
+   "importerOptions": "defaults",
+   "units": {
+    "system": "METRIC",
+    "scale_length": 1.0
+   },
+   "geometry": "ok",
+   "geometryChecks": [
+    {
+     "object": "deck",
+     "maxError_m": 0.0,
+     "ok": true
+    },
+    {
+     "object": "flat",
+     "maxError_m": 1e-06,
+     "ok": true
+    },
+    {
+     "object": "chair",
+     "maxError_m": 0.0,
+     "ok": true
+    },
+    {
+     "object": "chair-copy",
+     "maxError_m": 0.0,
+     "ok": true
+    },
+    {
+     "object": "wedge",
+     "maxError_m": 0.0,
+     "ok": true
+    }
+   ],
+   "semantics": [
+    {
+     "item": "object ids",
+     "result": "kept",
+     "detail": "5 ids arrive as custom properties from node extras (id/objectId)"
+    },
+    {
+     "item": "object names",
+     "result": "kept",
+     "detail": "names kept"
+    },
+    {
+     "item": "materials",
+     "result": "n/a",
+     "detail": "collision meshes carry none by design"
+    }
+   ]
+  },
+  {
+   "tool": "Blender",
+   "version": "4.0.2",
+   "build": {
+    "hash": "Unknown",
+    "platform": "Unknown"
+   },
+   "file": "layout.dxf",
+   "format": "dxf",
+   "importerOptions": "defaults",
+   "units": {
+    "system": "METRIC",
+    "scale_length": 1.0
+   },
+   "geometry": "ok",
+   "geometryChecks": [
+    {
+     "object": "layer EXACT",
+     "maxError_m": 1e-06,
+     "ok": true
+    },
+    {
+     "object": "layer VISUAL_ONLY",
+     "maxError_m": 0.0,
+     "ok": true
+    }
+   ],
+   "semantics": [
+    {
+     "item": "per-object identity",
+     "result": "lost",
+     "detail": "Blender merges each DXF layer's 3DFACEs into one mesh; object ids and names are not recoverable"
+    },
+    {
+     "item": "provenance",
+     "result": "kept",
+     "detail": "layers read back: ['EXACT', 'VISUAL_ONLY']"
+    },
+    {
+     "item": "materials",
+     "result": "n/a",
+     "detail": "DXF carries none"
+    }
+   ]
+  },
+  {
+   "tool": "Blender",
+   "version": "4.0.2",
+   "build": {
+    "hash": "Unknown",
+    "platform": "Unknown"
+   },
+   "file": "scene.glb",
+   "format": "gltf",
+   "importerOptions": "defaults",
+   "units": {
+    "system": "METRIC",
+    "scale_length": 1.0
+   },
+   "geometry": "ok",
+   "geometryChecks": [
+    {
+     "object": "deck",
+     "maxError_m": 0.0,
+     "ok": true
+    },
+    {
+     "object": "flat",
+     "maxError_m": 1e-06,
+     "ok": true
+    },
+    {
+     "object": "chair",
+     "maxError_m": 0.0,
+     "ok": true
+    },
+    {
+     "object": "lx1",
+     "maxError_m": 1e-06,
+     "ok": true
+    },
+    {
+     "object": "f1",
+     "maxError_m": 1e-06,
+     "ok": true
+    },
+    {
+     "object": "f2",
+     "maxError_m": 0.0,
+     "ok": true
+    },
+    {
+     "object": "cam",
+     "maxError_m": 0.0,
+     "ok": true
+    },
+    {
+     "object": "chair-copy",
+     "maxError_m": 0.0,
+     "ok": true
+    },
+    {
+     "object": "wedge",
+     "maxError_m": 0.0,
+     "ok": true
+    }
+   ],
+   "semantics": [
+    {
+     "item": "object ids",
+     "result": "kept",
+     "detail": "9 ids arrive as custom properties from node extras (id/objectId)"
+    },
+    {
+     "item": "object names",
+     "result": "lost",
+     "detail": "duplicate source names renamed by Blender: ['Chair, \"café\"\\rrow.001']; the id property still tells them apart"
+    },
+    {
+     "item": "materials",
+     "result": "kept",
+     "detail": "material slots: ['Oak, \"warm\"\\rfinish', 'Steel café 🔧', 'exact']"
+    },
+    {
+     "item": "provenance",
+     "result": "kept",
+     "detail": "provenance properties: ['exact', 'visual only']"
+    },
+    {
+     "item": "asset references",
+     "result": "kept",
+     "detail": "generated objects stay proxy boxes; source mesh named in the asset property: ['models/chair-copy.glb', 'models/chair.glb']"
+    }
+   ]
+  },
+  {
+   "tool": "Blender",
+   "version": "5.3.1",
+   "build": {
+    "hash": "6dba84d904e6",
+    "platform": "Linux"
+   },
+   "file": "collision.glb",
+   "format": "gltf",
+   "importerOptions": "defaults",
+   "units": {
+    "system": "METRIC",
+    "scale_length": 1.0
+   },
+   "geometry": "ok",
+   "geometryChecks": [
+    {
+     "object": "deck",
+     "maxError_m": 0.0,
+     "ok": true
+    },
+    {
+     "object": "flat",
+     "maxError_m": 1e-06,
+     "ok": true
+    },
+    {
+     "object": "chair",
+     "maxError_m": 0.0,
+     "ok": true
+    },
+    {
+     "object": "chair-copy",
+     "maxError_m": 0.0,
+     "ok": true
+    },
+    {
+     "object": "wedge",
+     "maxError_m": 0.0,
+     "ok": true
+    }
+   ],
+   "semantics": [
+    {
+     "item": "object ids",
+     "result": "kept",
+     "detail": "5 ids arrive as custom properties from node extras (id/objectId)"
+    },
+    {
+     "item": "object names",
+     "result": "kept",
+     "detail": "names kept"
+    },
+    {
+     "item": "materials",
+     "result": "n/a",
+     "detail": "collision meshes carry none by design"
+    }
+   ]
+  },
+  {
+   "tool": "Blender",
+   "version": "5.3.1",
+   "build": {
+    "hash": "6dba84d904e6",
+    "platform": "Linux"
+   },
+   "file": "scene.usda",
+   "format": "usd",
+   "importerOptions": "defaults",
+   "units": {
+    "system": "METRIC",
+    "scale_length": 1.0
+   },
+   "geometry": "ok",
+   "geometryChecks": [
+    {
+     "object": "deck",
+     "maxError_m": 0.0,
+     "ok": true
+    },
+    {
+     "object": "flat",
+     "maxError_m": 1e-06,
+     "ok": true
+    },
+    {
+     "object": "chair",
+     "maxError_m": 0.0,
+     "ok": true
+    },
+    {
+     "object": "lx1",
+     "maxError_m": 1e-06,
+     "ok": true
+    },
+    {
+     "object": "f1 (light position)",
+     "maxError_m": 0.0,
+     "ok": true
+    },
+    {
+     "object": "f2 (light position)",
+     "maxError_m": 1e-06,
+     "ok": true
+    },
+    {
+     "object": "cam (camera position)",
+     "maxError_m": 1e-06,
+     "ok": true
+    },
+    {
+     "object": "chair-copy",
+     "maxError_m": 0.0,
+     "ok": true
+    },
+    {
+     "object": "wedge",
+     "maxError_m": 0.0,
+     "ok": true
+    }
+   ],
+   "semantics": [
+    {
+     "item": "object ids",
+     "result": "kept",
+     "detail": "prim names are the object ids (with - as _); scenographist:* attributes are not imported"
+    },
+    {
+     "item": "cameras",
+     "result": "kept",
+     "detail": "camera objects: ['Camera_A']"
+    },
+    {
+     "item": "lights",
+     "result": "kept",
+     "detail": "light objects: ['f1', 'f2']"
+    },
+    {
+     "item": "materials",
+     "result": "lost",
+     "detail": "layout carries displayColor only; no material slots imported"
+    },
+    {
+     "item": "asset references",
+     "result": "lost",
+     "detail": "asset prims import as empties ['chair', 'chair_copy']: the source GLB path is a custom attribute, not a USD reference"
+    },
+    {
+     "item": "object names",
+     "result": "lost",
+     "detail": "name clash with the Assets empties renamed layout meshes: ['chair.001', 'chair_copy.001']"
+    }
+   ]
+  },
+  {
+   "tool": "Blender",
+   "version": "5.3.1",
+   "build": {
+    "hash": "6dba84d904e6",
+    "platform": "Linux"
+   },
+   "file": "scene.glb",
+   "format": "gltf",
+   "importerOptions": "defaults",
+   "units": {
+    "system": "METRIC",
+    "scale_length": 1.0
+   },
+   "geometry": "ok",
+   "geometryChecks": [
+    {
+     "object": "deck",
+     "maxError_m": 0.0,
+     "ok": true
+    },
+    {
+     "object": "flat",
+     "maxError_m": 1e-06,
+     "ok": true
+    },
+    {
+     "object": "chair",
+     "maxError_m": 0.0,
+     "ok": true
+    },
+    {
+     "object": "lx1",
+     "maxError_m": 1e-06,
+     "ok": true
+    },
+    {
+     "object": "f1",
+     "maxError_m": 1e-06,
+     "ok": true
+    },
+    {
+     "object": "f2",
+     "maxError_m": 0.0,
+     "ok": true
+    },
+    {
+     "object": "cam",
+     "maxError_m": 0.0,
+     "ok": true
+    },
+    {
+     "object": "chair-copy",
+     "maxError_m": 0.0,
+     "ok": true
+    },
+    {
+     "object": "wedge",
+     "maxError_m": 0.0,
+     "ok": true
+    }
+   ],
+   "semantics": [
+    {
+     "item": "object ids",
+     "result": "kept",
+     "detail": "9 ids arrive as custom properties from node extras (id/objectId)"
+    },
+    {
+     "item": "object names",
+     "result": "lost",
+     "detail": "duplicate source names renamed by Blender: ['Chair, \"café\"\\rrow.001']; the id property still tells them apart"
+    },
+    {
+     "item": "materials",
+     "result": "kept",
+     "detail": "material slots: ['Oak, \"warm\"\\rfinish', 'Steel café 🔧', 'exact']"
+    },
+    {
+     "item": "provenance",
+     "result": "kept",
+     "detail": "provenance properties: ['exact', 'visual only']"
+    },
+    {
+     "item": "asset references",
+     "result": "kept",
+     "detail": "generated objects stay proxy boxes; source mesh named in the asset property: ['models/chair-copy.glb', 'models/chair.glb']"
+    }
+   ]
+  }
+ ]
+}

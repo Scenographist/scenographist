@@ -90,7 +90,13 @@ describe("registration and login", () => {
     }));
 
     expect(unknownEmail.status).toBe(wrongPassword.status);
-    expect(await unknownEmail.json()).toEqual(await wrongPassword.json());
+    // Each response carries its own correlation id (#127); everything else
+    // in the two bodies must be identical.
+    const strip = ({ correlationId, ...rest }: Record<string, unknown>) => {
+      expect(correlationId).toEqual(expect.any(String));
+      return rest;
+    };
+    expect(strip(await unknownEmail.json())).toEqual(strip(await wrongPassword.json()));
   });
 
   it("is case-insensitive on email", async () => {
@@ -109,6 +115,14 @@ describe("sessions", () => {
     const res = await requestAs(alice, "/api/auth/user");
     expect(res.status).toBe(200);
     expect(((await res.json()) as { email: string }).email).toBe("alice@example.com");
+  });
+
+  it("says when the account was created, so Studio can keep an older account's Advanced default", async () => {
+    const alice = await registerUser("alice@example.com");
+    const body = (await (await requestAs(alice, "/api/auth/user")).json()) as { createdAt?: string };
+    expect(Number.isFinite(Date.parse(body.createdAt!))).toBe(true);
+    const row = await env.DB.prepare("SELECT created_at FROM users WHERE email = ?").bind("alice@example.com").first<{ created_at: string }>();
+    expect(body.createdAt).toBe(row!.created_at);
   });
 
   it("returns 401 with no cookie", async () => {

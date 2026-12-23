@@ -43,3 +43,4 @@ export function now(): string {
 
 export const sceneId = () => `scene-${crypto.randomUUID()}`;
 export const objectId = () => `object-${crypto.randomUUID()}`;
+export const takeId = () => id("take");

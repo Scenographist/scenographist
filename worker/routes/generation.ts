@@ -2,10 +2,13 @@ import { hasColumns } from "../lib/schema-probe";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
-import { badRequest, notFound, serviceUnavailable, ApiError } from "../lib/errors";
-import { jobId, now } from "../lib/ids";
+import { badRequest, notFound, capabilityRefused, ApiError } from "../lib/errors";
+import { now } from "../lib/ids";
 import { parseBody, ownedProject, createVersion } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
+import { assertProvider } from "../services/providers";
+import { assertExecution } from "../services/executionPolicy";
+import { insertJob } from "../services/jobs";
 import { generateImage, buildCombinedPrompt, refinePrompt } from "../services/generation";
 
 const generation = new Hono<AppEnv>();
@@ -46,6 +49,7 @@ generation.post("/api/generate", async (c) => {
   }
 
   if (body.mode === "Image") {
+    assertExecution(c.env, "workersai", null);
     const result = await generateImage(c, body);
     if (!result.success) {
       throw new ApiError(result.retryable ? 503 : 502, result.error ?? "Generation failed");
@@ -61,8 +65,10 @@ generation.post("/api/generate", async (c) => {
   // still, which has no equivalent on Workers. Rather than pretend, this is
   // explicitly unavailable until a video provider is wired up the same way
   // Meshy is for 3D.
-  throw serviceUnavailable(
+  throw capabilityRefused(
     "Video generation is not available yet. Image and 3D modes are supported.",
+    "generation.video",
+    "not_offered",
   );
 });
 
@@ -78,10 +84,12 @@ generation.post("/api/generate", async (c) => {
  * follow-up, alongside Meshy for 3D.
  */
 generation.post("/api/animate", rateLimit("RL_GENERATION"), () => {
-  throw serviceUnavailable(
+  throw capabilityRefused(
     "Animation is not available yet. It previously produced a procedural pan " +
       "over the still image rather than an AI-generated video; a real " +
       "image-to-video provider is planned.",
+    "generation.video",
+    "not_offered",
   );
 });
 
@@ -95,24 +103,27 @@ async function enqueue3D(
   c: Context<AppEnv>,
   body: z.infer<typeof generateSchema>,
 ) {
+  assertExecution(c.env, "meshy", "generation.prompt.meshy");
   if (!c.env.MESHY_API_KEY) {
-    throw serviceUnavailable("3D generation is not configured");
+    throw capabilityRefused("3D generation is not configured", "generation.prompt.meshy", "setting_missing");
   }
+  // Both the 3D and the CAD mode go to Meshy; refuse if its terms are blocked.
+  assertProvider("meshy", undefined, "prompt");
 
   const userId = c.get("userId");
-  const id = jobId();
   const prompt = buildCombinedPrompt(body);
   const refined = await refinePrompt(c, prompt);
-  const timestamp = now();
 
-  await c.env.DB.prepare(
-    `INSERT INTO generation_jobs (id, user_id, project_id, mode, status, prompt, refined_prompt, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?)`,
-  )
-    .bind(id, userId, body.projectId ?? null, body.mode, prompt, refined, timestamp, timestamp)
-    .run();
-
-  await c.env.GENERATION_QUEUE.send({ jobId: id, userId, prompt: refined });
+  // insertJob checks the provider register and the adapter's secret again
+  // before its INSERT INTO generation_jobs, and sends one queue message.
+  const job = await insertJob(c.env, {
+    userId,
+    projectId: body.projectId ?? null,
+    mode: body.mode,
+    prompt,
+    request: { kind: "prompt", provider: "meshy", userId, prompt: refined },
+  });
+  const id = job.id;
 
   return { success: true, mode: body.mode, jobId: id, status: "queued" as const };
 }
@@ -151,9 +162,11 @@ generation.get("/api/generate/jobs/:id", async (c) => {
 generation.get("/api/generate/jobs", async (c) => {
   // #14's flat table: scene id and title once #9's scene_id column exists.
   const scoped = await hasColumns(c.env.DB, "generation_jobs", "scene_id");
+  // #159: the reason a blocked, interrupted or cancelled job stopped.
+  const reasons = await hasColumns(c.env.DB, "generation_jobs", "status_reason");
   const { results } = await c.env.DB.prepare(
     scoped
-      ? `SELECT j.id, j.mode, j.status, j.r2_key, j.error, j.created_at, j.scene_id, s.title AS scene_title
+      ? `SELECT j.id, j.mode, j.status, j.r2_key, j.error, j.created_at, j.scene_id, s.title AS scene_title${reasons ? ", j.status_reason" : ""}
          FROM generation_jobs j LEFT JOIN scenes s ON s.id = j.scene_id AND s.user_id = j.user_id
          WHERE j.user_id = ? ORDER BY j.created_at DESC LIMIT 50`
       : "SELECT id, mode, status, r2_key, error, created_at FROM generation_jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 50",
@@ -168,6 +181,7 @@ generation.get("/api/generate/jobs", async (c) => {
       created_at: string;
       scene_id?: string | null;
       scene_title?: string | null;
+      status_reason?: string | null;
     }>();
 
   return c.json(
@@ -180,6 +194,9 @@ generation.get("/api/generate/jobs", async (c) => {
       createdAt: row.created_at,
       sceneId: row.scene_id ?? null,
       sceneTitle: row.scene_title ?? null,
+      ...(row.status === "blocked" || row.status === "interrupted" || row.status === "cancelled"
+        ? { reason: row.status_reason ?? null }
+        : {}),
     })),
   );
 });
@@ -219,9 +236,10 @@ generation.post("/api/iterate", async (c) => {
   }
 
   if (body.mode !== "Image") {
-    throw serviceUnavailable("Video iteration is not available yet.");
+    throw capabilityRefused("Video iteration is not available yet.", "generation.video", "not_offered");
   }
 
+  assertExecution(c.env, "workersai", null);
   const result = await generateImage(c, { ...options, colorPalette: "" });
   if (!result.success) {
     throw new ApiError(result.retryable ? 503 : 502, result.error ?? "Iteration failed");

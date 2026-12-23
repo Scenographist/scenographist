@@ -1,0 +1,52 @@
+{
+  "drill": "restore from D1 export plus R2 manifest into a separate environment",
+  "environment": "local wrangler dev (disposable state directories), synthetic data",
+  "commit": "2fc83cf5dd12dc7a2c1bdff5a4d5b417e293e8a8",
+  "started": "2026-12-09T07:00:39.566Z",
+  "finished": "2026-12-09T07:00:50.664Z",
+  "passed": true,
+  "steps": [
+    {
+      "step": "Prepare source",
+      "command": "wrangler d1 migrations apply scenographist --local --persist-to <source>",
+      "result": "migrations applied",
+      "ok": true
+    },
+    {
+      "step": "Seed source",
+      "command": "POST /api/auth/register, /api/projects, /api/projects/:id/scenes, /api/assets, /api/scenes/:id/ops",
+      "result": "scene sha256:3c9bf8fe5360 at revision 3; asset sha256:8e01d44dbc2d (70 bytes)",
+      "ok": true
+    },
+    {
+      "step": "Export D1",
+      "command": "wrangler d1 export scenographist --local --output d1-export.sql (source config folder)",
+      "result": "24240 bytes",
+      "ok": true
+    },
+    {
+      "step": "Write R2 manifest",
+      "command": "wrangler d1 execute scenographist --json (referenced keys); wrangler r2 object get scenographist-assets/<key> --local --persist-to <source>",
+      "result": "1 object(s)",
+      "ok": true
+    },
+    {
+      "step": "Restore D1",
+      "command": "wrangler d1 execute scenographist --local --persist-to <restored> --file d1-export.sql",
+      "result": "imported into an empty state directory",
+      "ok": true
+    },
+    {
+      "step": "Restore R2",
+      "command": "wrangler r2 object put scenographist-assets/<key> --local --persist-to <restored> (per manifest entry)",
+      "result": "1 object(s) copied",
+      "ok": true
+    },
+    {
+      "step": "Reopen in restored environment",
+      "command": "POST /api/auth/login; GET /api/scenes/:id; GET /api/assets/<key>",
+      "result": "revision matches, title matches, object asset matches, asset bytes match (HTTP 200)",
+      "ok": true
+    }
+  ]
+}

@@ -1,0 +1,766 @@
+{
+  "fixture": "speckle-two-versions-synthetic",
+  "note": "Authored, synthetic Revit-shaped model. No real Speckle server, project or account. Ids follow Speckle's 10-hex format but exist nowhere.",
+  "host": "speckle.example.test",
+  "projectId": "a1b2c3d4e5",
+  "modelId": "0f1e2d3c4b",
+  "scene": {
+    "bounds": {
+      "width": 40,
+      "depth": 30,
+      "height": 12
+    }
+  },
+  "placement": {
+    "originOffset": {
+      "x": 12,
+      "y": 0,
+      "z": 3
+    },
+    "meaning": "The source origin sits 12 m east (+x) and 3 m toward the audience (+z) of the scene origin."
+  },
+  "versions": {
+    "v1": {
+      "info": {
+        "id": "1111aaaa01",
+        "projectId": "a1b2c3d4e5",
+        "modelId": "0f1e2d3c4b",
+        "referencedObject": "r0071111aaaa01000000000000000000",
+        "message": "Level 1, origin 12 m east of the stage",
+        "createdAt": "2026-12-08T16:00:00.000Z",
+        "sourceApplication": "Revit2025"
+      },
+      "closure": [
+        {
+          "id": "r0071111aaaa01000000000000000000",
+          "speckle_type": "Speckle.Core.Models.Collection",
+          "name": "Synthetic venue",
+          "collectionType": "Revit Model",
+          "units": "mm",
+          "elements": [
+            {
+              "speckle_type": "reference",
+              "referencedId": "c011ec7a011111aaaa01000000000000"
+            }
+          ]
+        },
+        {
+          "id": "c011ec7a011111aaaa01000000000000",
+          "speckle_type": "Speckle.Core.Models.Collection",
+          "name": "Walls and columns",
+          "collectionType": "Revit Category",
+          "elements": [
+            {
+              "speckle_type": "reference",
+              "referencedId": "e5a00000000000000000000000000000"
+            },
+            {
+              "speckle_type": "reference",
+              "referencedId": "e1n00000000000000000000000000000"
+            },
+            {
+              "speckle_type": "reference",
+              "referencedId": "e1c00000000000000000000000000000"
+            },
+            {
+              "speckle_type": "reference",
+              "referencedId": "e1x00000000000000000000000000000"
+            },
+            {
+              "speckle_type": "reference",
+              "referencedId": "e1b00000000000000000000000000000"
+            }
+          ]
+        },
+        {
+          "id": "m5a00000000000000000000000000000",
+          "speckle_type": "Objects.Geometry.Mesh",
+          "vertices": [
+            0,
+            0,
+            0,
+            8000,
+            0,
+            0,
+            8000,
+            200,
+            0,
+            0,
+            200,
+            0,
+            0,
+            0,
+            4000,
+            8000,
+            0,
+            4000,
+            8000,
+            200,
+            4000,
+            0,
+            200,
+            4000
+          ],
+          "faces": [
+            4,
+            0,
+            3,
+            2,
+            1,
+            4,
+            4,
+            5,
+            6,
+            7,
+            4,
+            0,
+            1,
+            5,
+            4,
+            4,
+            1,
+            2,
+            6,
+            5,
+            4,
+            2,
+            3,
+            7,
+            6,
+            4,
+            3,
+            0,
+            4,
+            7
+          ]
+        },
+        {
+          "id": "e5a00000000000000000000000000000",
+          "speckle_type": "Objects.BuiltElements.Wall:Objects.BuiltElements.Revit.RevitWall",
+          "applicationId": "rvt-uid-wall-south-000a1f",
+          "name": "Basic Wall: South",
+          "units": "mm",
+          "displayValue": [
+            {
+              "speckle_type": "reference",
+              "referencedId": "m5a00000000000000000000000000000"
+            }
+          ]
+        },
+        {
+          "id": "m1n00000000000000000000000000000",
+          "speckle_type": "Objects.Geometry.Mesh",
+          "vertices": [
+            0,
+            5800,
+            0,
+            8000,
+            5800,
+            0,
+            8000,
+            6000,
+            0,
+            0,
+            6000,
+            0,
+            0,
+            5800,
+            4000,
+            8000,
+            5800,
+            4000,
+            8000,
+            6000,
+            4000,
+            0,
+            6000,
+            4000
+          ],
+          "faces": [
+            4,
+            0,
+            3,
+            2,
+            1,
+            4,
+            4,
+            5,
+            6,
+            7,
+            4,
+            0,
+            1,
+            5,
+            4,
+            4,
+            1,
+            2,
+            6,
+            5,
+            4,
+            2,
+            3,
+            7,
+            6,
+            4,
+            3,
+            0,
+            4,
+            7
+          ]
+        },
+        {
+          "id": "e1n00000000000000000000000000000",
+          "speckle_type": "Objects.BuiltElements.Wall:Objects.BuiltElements.Revit.RevitWall",
+          "applicationId": "rvt-uid-wall-north-000a20",
+          "name": "Basic Wall: North",
+          "units": "mm",
+          "displayValue": [
+            {
+              "speckle_type": "reference",
+              "referencedId": "m1n00000000000000000000000000000"
+            }
+          ]
+        },
+        {
+          "id": "m1c00000000000000000000000000000",
+          "speckle_type": "Objects.Geometry.Mesh",
+          "units": "m",
+          "vertices": [
+            3.8,
+            2.8,
+            0,
+            4.2,
+            2.8,
+            0,
+            4.2,
+            3.2,
+            0,
+            3.8,
+            3.2,
+            0,
+            3.8,
+            2.8,
+            4,
+            4.2,
+            2.8,
+            4,
+            4.2,
+            3.2,
+            4,
+            3.8,
+            3.2,
+            4
+          ],
+          "faces": [
+            4,
+            0,
+            3,
+            2,
+            1,
+            4,
+            4,
+            5,
+            6,
+            7,
+            4,
+            0,
+            1,
+            5,
+            4,
+            4,
+            1,
+            2,
+            6,
+            5,
+            4,
+            2,
+            3,
+            7,
+            6,
+            4,
+            3,
+            0,
+            4,
+            7
+          ]
+        },
+        {
+          "id": "e1c00000000000000000000000000000",
+          "speckle_type": "Objects.BuiltElements.Column:Objects.BuiltElements.Revit.RevitColumn",
+          "applicationId": "rvt-uid-column-1-000a21",
+          "name": "Column C1",
+          "units": "mm",
+          "displayValue": [
+            {
+              "speckle_type": "reference",
+              "referencedId": "m1c00000000000000000000000000000"
+            }
+          ]
+        },
+        {
+          "id": "m1x00000000000000000000000000000",
+          "speckle_type": "Objects.Geometry.Mesh",
+          "vertices": [
+            0,
+            0,
+            0,
+            100,
+            0,
+            0,
+            100,
+            100,
+            0,
+            0,
+            100,
+            0,
+            0,
+            0,
+            100,
+            100,
+            0,
+            100,
+            100,
+            100,
+            100,
+            0,
+            100,
+            100
+          ],
+          "faces": [
+            4,
+            0,
+            3,
+            2,
+            1,
+            4,
+            4,
+            5,
+            6,
+            7,
+            4,
+            0,
+            1,
+            5,
+            4,
+            4,
+            1,
+            2,
+            6,
+            5,
+            4,
+            2,
+            3,
+            7,
+            6,
+            4,
+            3,
+            0,
+            4,
+            7
+          ]
+        },
+        {
+          "id": "e1x00000000000000000000000000000",
+          "speckle_type": "Objects.Other.Revit.RevitInstance",
+          "applicationId": null,
+          "name": "Loose family",
+          "units": "mm",
+          "displayValue": [
+            {
+              "speckle_type": "reference",
+              "referencedId": "m1x00000000000000000000000000000"
+            }
+          ]
+        },
+        {
+          "id": "m1b00000000000000000000000000000",
+          "speckle_type": "Objects.Geometry.Brep",
+          "units": "mm"
+        },
+        {
+          "id": "e1b00000000000000000000000000000",
+          "speckle_type": "Objects.BuiltElements.Revit.DirectShape",
+          "applicationId": "rvt-uid-directshape-000a22",
+          "name": "Brep only",
+          "units": "mm",
+          "displayValue": []
+        }
+      ]
+    },
+    "v2": {
+      "info": {
+        "id": "2222bbbb02",
+        "projectId": "a1b2c3d4e5",
+        "modelId": "0f1e2d3c4b",
+        "referencedObject": "r0072222bbbb02000000000000000000",
+        "message": "Level 1, north wall moved 1 m, column C1 replaced by C2",
+        "createdAt": "2026-12-09T08:30:00.000Z",
+        "sourceApplication": "Revit2025"
+      },
+      "closure": [
+        {
+          "id": "r0072222bbbb02000000000000000000",
+          "speckle_type": "Speckle.Core.Models.Collection",
+          "name": "Synthetic venue",
+          "collectionType": "Revit Model",
+          "units": "mm",
+          "elements": [
+            {
+              "speckle_type": "reference",
+              "referencedId": "c011ec7a012222bbbb02000000000000"
+            }
+          ]
+        },
+        {
+          "id": "c011ec7a012222bbbb02000000000000",
+          "speckle_type": "Speckle.Core.Models.Collection",
+          "name": "Walls and columns",
+          "collectionType": "Revit Category",
+          "elements": [
+            {
+              "speckle_type": "reference",
+              "referencedId": "e5a00000000000000000000000000000"
+            },
+            {
+              "speckle_type": "reference",
+              "referencedId": "e2n00000000000000000000000000000"
+            },
+            {
+              "speckle_type": "reference",
+              "referencedId": "e2c00000000000000000000000000000"
+            }
+          ]
+        },
+        {
+          "id": "m5a00000000000000000000000000000",
+          "speckle_type": "Objects.Geometry.Mesh",
+          "vertices": [
+            0,
+            0,
+            0,
+            8000,
+            0,
+            0,
+            8000,
+            200,
+            0,
+            0,
+            200,
+            0,
+            0,
+            0,
+            4000,
+            8000,
+            0,
+            4000,
+            8000,
+            200,
+            4000,
+            0,
+            200,
+            4000
+          ],
+          "faces": [
+            4,
+            0,
+            3,
+            2,
+            1,
+            4,
+            4,
+            5,
+            6,
+            7,
+            4,
+            0,
+            1,
+            5,
+            4,
+            4,
+            1,
+            2,
+            6,
+            5,
+            4,
+            2,
+            3,
+            7,
+            6,
+            4,
+            3,
+            0,
+            4,
+            7
+          ]
+        },
+        {
+          "id": "e5a00000000000000000000000000000",
+          "speckle_type": "Objects.BuiltElements.Wall:Objects.BuiltElements.Revit.RevitWall",
+          "applicationId": "rvt-uid-wall-south-000a1f",
+          "name": "Basic Wall: South",
+          "units": "mm",
+          "displayValue": [
+            {
+              "speckle_type": "reference",
+              "referencedId": "m5a00000000000000000000000000000"
+            }
+          ]
+        },
+        {
+          "id": "m2n00000000000000000000000000000",
+          "speckle_type": "Objects.Geometry.Mesh",
+          "vertices": [
+            0,
+            6800,
+            0,
+            8000,
+            6800,
+            0,
+            8000,
+            7000,
+            0,
+            0,
+            7000,
+            0,
+            0,
+            6800,
+            4000,
+            8000,
+            6800,
+            4000,
+            8000,
+            7000,
+            4000,
+            0,
+            7000,
+            4000
+          ],
+          "faces": [
+            4,
+            0,
+            3,
+            2,
+            1,
+            4,
+            4,
+            5,
+            6,
+            7,
+            4,
+            0,
+            1,
+            5,
+            4,
+            4,
+            1,
+            2,
+            6,
+            5,
+            4,
+            2,
+            3,
+            7,
+            6,
+            4,
+            3,
+            0,
+            4,
+            7
+          ]
+        },
+        {
+          "id": "e2n00000000000000000000000000000",
+          "speckle_type": "Objects.BuiltElements.Wall:Objects.BuiltElements.Revit.RevitWall",
+          "applicationId": "rvt-uid-wall-north-000a20",
+          "name": "Basic Wall: North",
+          "units": "mm",
+          "displayValue": [
+            {
+              "speckle_type": "reference",
+              "referencedId": "m2n00000000000000000000000000000"
+            }
+          ]
+        },
+        {
+          "id": "m2c00000000000000000000000000000",
+          "speckle_type": "Objects.Geometry.Mesh",
+          "vertices": [
+            2000,
+            2800,
+            0,
+            2400,
+            2800,
+            0,
+            2400,
+            3200,
+            0,
+            2000,
+            3200,
+            0,
+            2000,
+            2800,
+            4000,
+            2400,
+            2800,
+            4000,
+            2400,
+            3200,
+            4000,
+            2000,
+            3200,
+            4000
+          ],
+          "faces": [
+            4,
+            0,
+            3,
+            2,
+            1,
+            4,
+            4,
+            5,
+            6,
+            7,
+            4,
+            0,
+            1,
+            5,
+            4,
+            4,
+            1,
+            2,
+            6,
+            5,
+            4,
+            2,
+            3,
+            7,
+            6,
+            4,
+            3,
+            0,
+            4,
+            7
+          ]
+        },
+        {
+          "id": "e2c00000000000000000000000000000",
+          "speckle_type": "Objects.BuiltElements.Column:Objects.BuiltElements.Revit.RevitColumn",
+          "applicationId": "rvt-uid-column-2-000a30",
+          "name": "Column C2",
+          "units": "mm",
+          "displayValue": [
+            {
+              "speckle_type": "reference",
+              "referencedId": "m2c00000000000000000000000000000"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expected": {
+    "units": {
+      "source": "mm",
+      "toMetres": 0.001
+    },
+    "v1": {
+      "summary": {
+        "added": 3,
+        "changed": 0,
+        "removed": 0,
+        "unchanged": 0
+      },
+      "skipped": [
+        {
+          "kind": "no_source_id"
+        },
+        {
+          "kind": "no_display_mesh",
+          "sourceId": "rvt-uid-directshape-000a22"
+        }
+      ],
+      "objects": {
+        "rvt-uid-wall-south-000a1f": {
+          "position": {
+            "x": 16,
+            "y": 2,
+            "z": 2.9
+          },
+          "size": {
+            "width": 8,
+            "height": 4,
+            "depth": 0.2
+          }
+        },
+        "rvt-uid-wall-north-000a20": {
+          "position": {
+            "x": 16,
+            "y": 2,
+            "z": -2.9
+          },
+          "size": {
+            "width": 8,
+            "height": 4,
+            "depth": 0.2
+          }
+        },
+        "rvt-uid-column-1-000a21": {
+          "position": {
+            "x": 16,
+            "y": 2,
+            "z": 0
+          },
+          "size": {
+            "width": 0.4,
+            "height": 4,
+            "depth": 0.4
+          }
+        }
+      }
+    },
+    "v1Again": {
+      "summary": {
+        "added": 0,
+        "changed": 0,
+        "removed": 0,
+        "unchanged": 3
+      },
+      "alreadyApplied": true
+    },
+    "v2AfterV1": {
+      "summary": {
+        "added": 1,
+        "changed": 1,
+        "removed": 1,
+        "unchanged": 1
+      },
+      "changed": [
+        "rvt-uid-wall-north-000a20"
+      ],
+      "added": [
+        "rvt-uid-column-2-000a30"
+      ],
+      "removed": [
+        "rvt-uid-column-1-000a21"
+      ],
+      "objects": {
+        "rvt-uid-wall-north-000a20": {
+          "position": {
+            "x": 16,
+            "y": 2,
+            "z": -3.9
+          }
+        },
+        "rvt-uid-column-2-000a30": {
+          "position": {
+            "x": 14.2,
+            "y": 2,
+            "z": 0
+          }
+        }
+      }
+    }
+  }
+}

@@ -117,6 +117,29 @@ describe("billing portal", () => {
   });
 });
 
+describe("checkout", () => {
+  for (const status of ["active", "trialing", "past_due", "unpaid", "incomplete", "paused"]) {
+    it(`refuses a second subscription while one is ${status}`, async () => {
+      const alice = await registerUser("alice@example.com");
+      await env.DB.prepare("UPDATE users SET subscription_status = ?, stripe_customer_id = ? WHERE email = ?")
+        .bind(status, "cus_alice", "alice@example.com")
+        .run();
+      const res = await requestAs(alice, "/api/stripe/checkout", json("POST", { priceId: "price_studio" }));
+      expect(res.status).toBe(409);
+      expect(await res.text()).toContain("already have a subscription");
+    });
+  }
+
+  it("reports the recorded subscription status to the signed-in user", async () => {
+    const alice = await registerUser("alice@example.com");
+    const before = (await (await requestAs(alice, "/api/auth/user")).json()) as { subscriptionStatus: unknown };
+    expect(before.subscriptionStatus).toBeNull();
+    await env.DB.prepare("UPDATE users SET subscription_status = 'past_due' WHERE email = ?").bind("alice@example.com").run();
+    const after = (await (await requestAs(alice, "/api/auth/user")).json()) as { subscriptionStatus: unknown };
+    expect(after.subscriptionStatus).toBe("past_due");
+  });
+});
+
 describe("stripe webhook", () => {
   it("rejects a request with no signature", async () => {
     const res = await request("/api/stripe/webhook", json("POST", { type: "test" }));
@@ -249,5 +272,91 @@ describe("stripe webhook", () => {
       data: { object: {} },
     });
     expect((await webhook(payload, await stripeSignature(payload))).status).toBe(200);
+  });
+});
+
+describe("webhook replay and ordering (#132)", () => {
+  const tierOf = async (id: string) =>
+    (await env.DB.prepare("SELECT subscription_tier AS tier, subscription_status AS status FROM users WHERE id = ?")
+      .bind(id)
+      .first<{ tier: string; status: string }>())!;
+  const subscriptionEvent = (id: string, created: number, userId: string, lookupKey: string, status = "active") =>
+    JSON.stringify({
+      id,
+      type: "customer.subscription.updated",
+      created,
+      data: { object: { customer: "cus_synthetic", status, metadata: { userId }, items: { data: [{ price: { lookup_key: lookupKey } }] } } },
+    });
+
+  it("changes the stored plan once; a replayed event changes nothing", async () => {
+    const alice = await registerUser("alice@example.com");
+    const studio = subscriptionEvent("evt_studio", 1_800_000_100, alice.id, "studio");
+    expect((await webhook(studio, await stripeSignature(studio))).status).toBe(200);
+    expect(await tierOf(alice.id)).toEqual({ tier: "studio", status: "active" });
+
+    // A newer change, then the first event replayed with a fresh valid signature.
+    const production = subscriptionEvent("evt_production", 1_800_000_200, alice.id, "production");
+    expect((await webhook(production, await stripeSignature(production))).status).toBe(200);
+    const replay = await webhook(studio, await stripeSignature(studio));
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toEqual({ received: true, duplicate: true });
+    expect(await tierOf(alice.id)).toEqual({ tier: "production", status: "active" });
+    const ledger = await env.DB.prepare("SELECT id FROM stripe_events ORDER BY id").all<{ id: string }>();
+    expect(ledger.results.map((r) => r.id)).toEqual(["evt_production", "evt_studio"]);
+  });
+
+  it("a signed test-mode update reaches the customer's next account read; its replay leaves that read identical", async () => {
+    const alice = await registerUser("alice@example.com");
+    const read = async () => (await (await requestAs(alice, "/api/auth/user")).json()) as Record<string, unknown>;
+    expect(await read()).toMatchObject({ subscriptionTier: "concept", subscriptionStatus: null, stripeCustomerId: null });
+
+    const update = JSON.stringify({
+      id: "evt_test_readback",
+      object: "event",
+      livemode: false,
+      type: "customer.subscription.updated",
+      created: 1_800_000_400,
+      data: { object: { object: "subscription", livemode: false, customer: "cus_test_synthetic", status: "active", metadata: { userId: alice.id }, items: { data: [{ price: { lookup_key: "studio" } }] } } },
+    });
+    const first = await webhook(update, await stripeSignature(update));
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ received: true });
+    const after = await read();
+    expect(after).toMatchObject({ subscriptionTier: "studio", subscriptionStatus: "active", stripeCustomerId: "cus_test_synthetic" });
+
+    // Same event id, freshly signed: acknowledged as a duplicate, the customer read is byte-for-byte unchanged.
+    const replay = await webhook(update, await stripeSignature(update, Math.floor(Date.now() / 1000) + 1));
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toEqual({ received: true, duplicate: true });
+    expect(await read()).toEqual(after);
+    const receipts = await env.DB.prepare("SELECT COUNT(*) AS n FROM stripe_events WHERE id = ?").bind("evt_test_readback").first<{ n: number }>();
+    expect(receipts?.n).toBe(1);
+  });
+
+  it("ignores an older event that arrives after a newer one", async () => {
+    const alice = await registerUser("alice@example.com");
+    const cancelled = JSON.stringify({
+      id: "evt_deleted",
+      type: "customer.subscription.deleted",
+      created: 1_800_000_300,
+      data: { object: { customer: "cus_synthetic", metadata: { userId: alice.id } } },
+    });
+    expect((await webhook(cancelled, await stripeSignature(cancelled))).status).toBe(200);
+    expect(await tierOf(alice.id)).toEqual({ tier: "concept", status: "canceled" });
+    // Created earlier, delivered later, different id: must not reinstate the plan.
+    const late = subscriptionEvent("evt_late", 1_800_000_250, alice.id, "production");
+    expect((await webhook(late, await stripeSignature(late))).status).toBe(200);
+    expect(await tierOf(alice.id)).toEqual({ tier: "concept", status: "canceled" });
+  });
+
+  it("accepts any matching v1 signature while a secret is rolled, and refuses an event with no id", async () => {
+    const alice = await registerUser("alice@example.com");
+    const event = subscriptionEvent("evt_roll", 1_800_000_400, alice.id, "studio");
+    const valid = await stripeSignature(event);
+    const [t, v1] = valid.split(",");
+    expect((await webhook(event, `${t},v1=${"0".repeat(64)},${v1}`)).status).toBe(200);
+    expect((await tierOf(alice.id)).tier).toBe("studio");
+    const noId = JSON.stringify({ type: "customer.subscription.updated", data: { object: {} } });
+    expect((await webhook(noId, await stripeSignature(noId))).status).toBe(400);
   });
 });

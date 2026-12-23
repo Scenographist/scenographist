@@ -1,0 +1,133 @@
+{
+ "date": "2026-12-10",
+ "issue": "#145 acceptance: transforms and material assignments in the named editor and version",
+ "ownerDecision": {
+  "recorded": "2026-12-10",
+  "text": "#145 screenshot: none; Blender local file drop accepted",
+  "editor": "Blender 5.3.1, bpy build 6dba84d904e6 (the #148 receiver)",
+  "method": "local file drop: the editor's own glTF importer, default options, opens files/engine/scene.glb from disk; no add-on, no editor MCP server, no upload",
+  "screenshots": "none; this record and the comparison output are the evidence",
+  "notDecidedHere": [
+   "a publish route, stored manifest or frozen-takes receipt row (docs/take-publication.md, 'There is no publication publisher yet')",
+   "setting a Connect receipt's target; publicationExchangeReceipt still writes target null",
+   "any add-on, other editor, other receiver or data publication"
+  ]
+ },
+ "source": {
+  "main": "4c5716ad63afb2d123e99e5c4b79a789dc03b415",
+  "merged": "#278 (f0a5fe78bb63b0084e1a894b26fbbbc2bf2d6189)",
+  "commands": [
+   "bash scripts/receiving/run_publication.sh <out> --blender",
+   "bash scripts/receiving/run_stored_publication.sh <out>/stored --blender",
+   "python scripts/receiving/check_publication.py <drop without files/materials.json> tests/fixtures/publication/<fixture>.json <editor.json> --frame z-up-right --returned <fixture>-blender.json"
+  ],
+  "exit": {
+   "run_publication.sh": 0,
+   "run_stored_publication.sh": 0,
+   "materials.json removed": 1
+  }
+ },
+ "receiver": {
+  "tool": "Blender",
+  "version": "5.3.1",
+  "build": "6dba84d904e6",
+  "importer": "import_scene.gltf, default options",
+  "importerVersion": "io_scene_gltf2 5.3.43 (bundled with bpy 5.3.1)",
+  "os": "Linux 6.18.44 x86_64, Ubuntu 24.04, glibc 2.39 (cloud container)",
+  "units": {
+   "system": "METRIC",
+   "scale_length": 1.0
+  },
+  "access": "local file import only",
+  "readback": "scripts/receiving/blender_publication_readback.py",
+  "checker": "scripts/receiving/check_publication.py --returned --self-test"
+ },
+ "tolerances": {
+  "location_m": 0.001,
+  "angle_deg": 0.01,
+  "scale": 0.0001,
+  "linear_colour": 1e-06
+ },
+ "runs": {
+  "frozen-take (Node render)": {
+   "archiveEntry": "<out>/frozen-take/files/engine/scene.glb",
+   "runtime": {
+    "renderedBy": "node 22.23.5"
+   },
+   "publicationId": "pub_45d40fdc8bd1cdc8387983a0",
+   "sceneGlbSha256": "861bb7b1a8949374b028b42de164908495d7257152b2783167587dd6054653cf",
+   "sameBytesAs": "2026-12-09-publication-blender.json",
+   "objects": 3,
+   "nonuniformScale": 3,
+   "materialsMatched": "3/3",
+   "discrepant": 0,
+   "worstAngleDeg": 4.8e-06,
+   "worstScale": 8.3e-08
+  },
+  "variants (Node render)": {
+   "archiveEntry": "<out>/variants/files/engine/scene.glb",
+   "runtime": {
+    "renderedBy": "node 22.23.5"
+   },
+   "publicationId": "pub_685faaff053a82822316d874",
+   "sceneGlbSha256": "f28da396283abedd8ff764a94709b097e6ad860e511d6274bdc1129cb6dcc453",
+   "sameBytesAs": "2026-12-09-publication-blender.json",
+   "objects": 4,
+   "nonuniformScale": 4,
+   "materialsMatched": "4/4",
+   "discrepant": 0,
+   "worstAngleDeg": 7.7e-06,
+   "worstScale": 7.2e-08
+  },
+  "stored take A (workerd render, R2, GET /api/exports/:id/archive)": {
+   "archiveEntry": "engine/scene.glb in the package ZIP, extracted to <out>/stored/a/drop/files/engine/scene.glb (SHA-256 equal to the ZIP entry)",
+   "runtime": {
+    "renderedBy": "workerd (miniflare, vitest pool)",
+    "retrievedVia": "GET /api/exports/:id/archive",
+    "sealedBy": "node 22.23.5"
+   },
+   "objects": 3,
+   "nonuniformScale": 3,
+   "materialsMatched": "3/3",
+   "discrepant": 0,
+   "worstAngleDeg": 3.6e-06,
+   "worstScale": 8.3e-08,
+   "faces": {
+    "chair": "oak 12/12",
+    "plinth": "steel 12/12",
+    "panel": "felt 12/12"
+   },
+   "idsNote": "user, take, package and publication ids are generated per run; identity is the scene's object and material ids"
+  },
+  "stored take B": {
+   "objects": 4,
+   "runtime": {
+    "renderedBy": "workerd (miniflare, vitest pool)",
+    "retrievedVia": "GET /api/exports/:id/archive",
+    "sealedBy": "node 22.23.5"
+   },
+   "nonuniformScale": 4,
+   "materialsMatched": "4/4",
+   "discrepant": 0,
+   "worstAngleDeg": 1e-05,
+   "worstScale": 8.3e-08,
+   "faces": {
+    "chair": "steel 12/12",
+    "plinth": "oak 12/12",
+    "riser": "oak 12/12",
+    "panel": "felt 12/12"
+   }
+  }
+ },
+ "negativeControls": {
+  "self-test, each of the four runs": "caught: swapped materials (where twins exist), 2 mm move, 0.1 degree turn, missing node, flipped GLB byte",
+  "files/materials.json removed (frozen-take, variants)": "refused before import: files/materials.json is listed but missing",
+  "take A file list vs take B ZIP": "disagrees (e.g. engine/collision.glb: 2460 bytes in the ZIP, 2284 listed)",
+  "take A manifest with take B retrieved files": "refused: does not match its listed size and SHA-256",
+  "live scene edited after the freeze (pygltflib readback, parser control)": "3 of 4 and 4 of 5 discrepant, as required"
+ },
+ "evidenceKind": {
+  "receiver": "Blender rows above (real application import)",
+  "parser": "pygltflib readback in check_publication.py and the mock receiver; file contents only, not acceptance"
+ }
+}

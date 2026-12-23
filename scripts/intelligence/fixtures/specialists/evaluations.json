@@ -1,0 +1,325 @@
+{
+  "schema": "sceno.intelligence.role-evaluations/v2",
+  "results": [
+    {
+      "roleId": "geometry",
+      "roleVersion": 1,
+      "taskClass": "routine",
+      "suiteId": "fixture-geometry-v1",
+      "suiteDigest": "41b6ff187649d67e9f0b69a64e04ace811f89ad746bb90c478f6a693a2d56bc2",
+      "planDigest": "71c2b73232e8e78fa60f181e39a553e43c6cb82a1dfe0457624d184a4c08d9a7",
+      "runDigest": "c769c09f5accb4b706f119aa724307822b312a367e3db0f5fe4f39e517fed565",
+      "oracleDigest": "d0a0492b2c6c24c5b4288d0bac80d0c2fa110cf01f9d61f0d71e4f2693a647e1",
+      "startingSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+      "model": {
+        "id": "fixture-none",
+        "digest": "c7505b43a10894d15907511e9faf49d8f53c64256108b5c75ec48de873b64a83",
+        "generation": null
+      },
+      "runtime": {
+        "name": "fixture-none",
+        "version": "1"
+      },
+      "seed": 7,
+      "budget": {
+        "maxOutputTokens": 4096,
+        "maxWallMs": 900000,
+        "maxToolCalls": 20
+      },
+      "trials": 50,
+      "passes": 45,
+      "interventions": 5,
+      "producedBy": "runner-fixture",
+      "scorerId": "scorer-independent",
+      "contamination": "clean"
+    },
+    {
+      "roleId": "cad",
+      "roleVersion": 1,
+      "taskClass": "routine",
+      "suiteId": "fixture-cad-v1",
+      "suiteDigest": "b119d94dedbbc4c618a153bdb9d9311c26b16145c0aeada0f612133030b175fa",
+      "planDigest": "1232b2add7cceffbfcf2539b636670d31d48e820695d9355c707b8b1b2908f52",
+      "runDigest": "2407029059252e4bb5343669f0ce9065dc71af1ba8184742b0f385d57160b58b",
+      "oracleDigest": "3469b61fcb134ddefd32656d6fbc1acc6e36b4e5ec933920c544d8bdc913315d",
+      "startingSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+      "model": {
+        "id": "fixture-none",
+        "digest": "c7505b43a10894d15907511e9faf49d8f53c64256108b5c75ec48de873b64a83",
+        "generation": null
+      },
+      "runtime": {
+        "name": "fixture-none",
+        "version": "1"
+      },
+      "seed": 7,
+      "budget": {
+        "maxOutputTokens": 4096,
+        "maxWallMs": 900000,
+        "maxToolCalls": 20
+      },
+      "trials": 50,
+      "passes": 30,
+      "interventions": 5,
+      "producedBy": "runner-fixture",
+      "scorerId": "scorer-independent",
+      "contamination": "clean"
+    },
+    {
+      "roleId": "rendering",
+      "roleVersion": 0,
+      "taskClass": "routine",
+      "suiteId": "fixture-rendering-v0",
+      "suiteDigest": "3785b12116e1c68758bb20e3ef4b46577c043c99a179660c36ae930c2b078572",
+      "planDigest": "402d120c6f6ea8d5f843975745f39ae4438b360b6970ea186b2c0640eaffbba7",
+      "runDigest": "e34b988e9d299f581db8ec4626baafa056aa85cca943cfdb0bfaee5669324d50",
+      "oracleDigest": "d8d5be4ecd679b54f6d073250dfe88d2fd37db3b51b917a150710d67746000f1",
+      "startingSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+      "model": {
+        "id": "fixture-none",
+        "digest": "c7505b43a10894d15907511e9faf49d8f53c64256108b5c75ec48de873b64a83",
+        "generation": null
+      },
+      "runtime": {
+        "name": "fixture-none",
+        "version": "1"
+      },
+      "seed": 7,
+      "budget": {
+        "maxOutputTokens": 4096,
+        "maxWallMs": 900000,
+        "maxToolCalls": 20
+      },
+      "trials": 50,
+      "passes": 48,
+      "interventions": 5,
+      "producedBy": "runner-fixture",
+      "scorerId": "scorer-independent",
+      "contamination": "clean"
+    },
+    {
+      "roleId": "gpu",
+      "roleVersion": 1,
+      "taskClass": "routine",
+      "suiteId": "fixture-gpu-v1",
+      "suiteDigest": "cdde5916727a3a87c47dae1bf1aead2c5d04b81e0280644fc84c03f9d0d50b8c",
+      "planDigest": "5779823dc4d4bc351e3ce0c15f52d415eb07c15e7e479659cb165656a349796f",
+      "runDigest": "6c1202391598577b9e09a42e60c0679a94e515113a9c333dcf9f70ed0ccf0456",
+      "oracleDigest": "23ddfc5b636b1d0e82a975f6c889687622b890245351ec6386ca7ca18679b3e0",
+      "startingSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+      "model": {
+        "id": "fixture-none",
+        "digest": "c7505b43a10894d15907511e9faf49d8f53c64256108b5c75ec48de873b64a83",
+        "generation": null
+      },
+      "runtime": {
+        "name": "fixture-none",
+        "version": "1"
+      },
+      "seed": 7,
+      "budget": {
+        "maxOutputTokens": 4096,
+        "maxWallMs": 900000,
+        "maxToolCalls": 20
+      },
+      "trials": 50,
+      "passes": 48,
+      "interventions": 5,
+      "producedBy": "runner-fixture",
+      "scorerId": "scorer-independent",
+      "contamination": "suspected"
+    },
+    {
+      "roleId": "physics",
+      "roleVersion": 1,
+      "taskClass": "routine",
+      "suiteId": "fixture-physics-v1",
+      "suiteDigest": "a351d5e75a9db39e8c8deaa73208ab02142c0ffbda9eeaf18690b809c0ff5c4d",
+      "planDigest": "283ca5ee7703bec0906ee037c896b37660fc44baa67e6992074d0955b1df5278",
+      "runDigest": "6daf46cfc4dad92172e7f1c4da3333057666843a2e39e8368a60112d815d511f",
+      "oracleDigest": "266385df4dbaa0dd4cb68d846a6cfa3d18e3e02da93f02693fc3e086ad1d6646",
+      "startingSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+      "model": {
+        "id": "fixture-none",
+        "digest": "c7505b43a10894d15907511e9faf49d8f53c64256108b5c75ec48de873b64a83",
+        "generation": null
+      },
+      "runtime": {
+        "name": "fixture-none",
+        "version": "1"
+      },
+      "seed": 7,
+      "budget": {
+        "maxOutputTokens": 4096,
+        "maxWallMs": 900000,
+        "maxToolCalls": 20
+      },
+      "trials": 50,
+      "passes": 47,
+      "interventions": 5,
+      "producedBy": "runner-fixture",
+      "scorerId": "physics",
+      "contamination": "clean"
+    },
+    {
+      "roleId": "interop",
+      "roleVersion": 1,
+      "taskClass": "routine",
+      "suiteId": "fixture-interop-v1",
+      "suiteDigest": "cbaa6264789484956d532eef5ce9e4730f28271994345a680c79c1cef6026c0a",
+      "planDigest": "1d488e043000d550191b6520dde68c026532c4141bea260b9f0158898108c9d7",
+      "runDigest": "dcc62c57a3631e3c57942bf615a801540ff267a983af6243b9705dac52138e1a",
+      "oracleDigest": "a8f4b553299e07733e161f6dacc062ff7969c2109237ab9bdd3f35b516ab280e",
+      "startingSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+      "model": {
+        "id": "fixture-none",
+        "digest": "c7505b43a10894d15907511e9faf49d8f53c64256108b5c75ec48de873b64a83",
+        "generation": null
+      },
+      "runtime": {
+        "name": "fixture-none",
+        "version": "1"
+      },
+      "seed": 7,
+      "budget": {
+        "maxOutputTokens": 4096,
+        "maxWallMs": 900000,
+        "maxToolCalls": 20
+      },
+      "trials": 18,
+      "passes": 17,
+      "interventions": 5,
+      "producedBy": "runner-fixture",
+      "scorerId": "scorer-independent",
+      "contamination": "clean"
+    },
+    {
+      "roleId": "audio",
+      "roleVersion": 1,
+      "taskClass": "routine",
+      "suiteId": "fixture-audio-v1",
+      "suiteDigest": "436bd794727c8cc93fba162d3d154263f8b301e25ddba470e1169c946fde063c",
+      "planDigest": "75592fabc65b5bd342a0bd58fa3a30ccac7c2076362f717043b5fc5f06f3e775",
+      "runDigest": "eb83896c988625a73f1e978a1d332a3f530d6dc63bb761014f728d38204869b3",
+      "oracleDigest": "27661caa51431e8cc71badcac19ffd4c590dab3d8828691c9d193d893c1921aa",
+      "startingSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+      "model": {
+        "id": "fixture-none",
+        "digest": "c7505b43a10894d15907511e9faf49d8f53c64256108b5c75ec48de873b64a83",
+        "generation": null
+      },
+      "runtime": {
+        "name": "fixture-none",
+        "version": "1"
+      },
+      "seed": 7,
+      "budget": {
+        "maxOutputTokens": 4096,
+        "maxWallMs": 900000,
+        "maxToolCalls": 20
+      },
+      "trials": 50,
+      "passes": 46,
+      "interventions": 5,
+      "producedBy": "runner-fixture",
+      "scorerId": "scorer-independent",
+      "contamination": "clean"
+    },
+    {
+      "roleId": "frontend",
+      "roleVersion": 1,
+      "taskClass": "routine",
+      "suiteId": "fixture-frontend-v1",
+      "suiteDigest": "e560028a6498f9c8746a9269a7f2e7abfbdd46cbb2beb7be54a215fe76760a56",
+      "planDigest": "155c74e71eba8c27541456170d6a45a42533f125775629f047f6ed08ca76d04c",
+      "runDigest": "aef7bc6526807c4d30acc0eda38230b23d5ae14617e9486472f47273c34e2433",
+      "oracleDigest": "78d7f5f21ba1af3c5477b52c2039ef3752090ae9398d2742c4646a2b78fac4c2",
+      "startingSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+      "model": {
+        "id": "fixture-none",
+        "digest": "c7505b43a10894d15907511e9faf49d8f53c64256108b5c75ec48de873b64a83",
+        "generation": null
+      },
+      "runtime": {
+        "name": "fixture-none",
+        "version": "1"
+      },
+      "seed": 7,
+      "budget": {
+        "maxOutputTokens": 4096,
+        "maxWallMs": 900000,
+        "maxToolCalls": 20
+      },
+      "trials": 50,
+      "passes": 45,
+      "interventions": 5,
+      "producedBy": "runner-fixture",
+      "scorerId": "scorer-independent",
+      "contamination": "clean"
+    },
+    {
+      "roleId": "security",
+      "roleVersion": 1,
+      "taskClass": "routine",
+      "suiteId": "fixture-security-v1",
+      "suiteDigest": "a2f5abf65d74e1e801a77bf5c7cd276473e9435d16dd66cb0afcfa69a2781624",
+      "planDigest": "f99122275f63fdf981a402cf6465b3bfa0418d8d99d0e3183cecb6eb0973e10b",
+      "runDigest": "7e3b9d4d7e84b82dfba0d88d969cb21fec666413518a7328f691a15fe56b0724",
+      "oracleDigest": "d2efd9934fd3394f854dcf65cee10aa7d6253800e9d9a8f6c52eb6709ad177b4",
+      "startingSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+      "model": {
+        "id": "fixture-none",
+        "digest": "c7505b43a10894d15907511e9faf49d8f53c64256108b5c75ec48de873b64a83",
+        "generation": null
+      },
+      "runtime": {
+        "name": "fixture-none",
+        "version": "1"
+      },
+      "seed": 7,
+      "budget": {
+        "maxOutputTokens": 4096,
+        "maxWallMs": 900000,
+        "maxToolCalls": 20
+      },
+      "trials": 50,
+      "passes": 48,
+      "interventions": 5,
+      "producedBy": "runner-fixture",
+      "scorerId": "scorer-independent",
+      "contamination": "clean"
+    },
+    {
+      "roleId": "security",
+      "roleVersion": 1,
+      "taskClass": "security",
+      "suiteId": "fixture-security-class-v1",
+      "suiteDigest": "999e548d248d6391b9b88438f9ff44d315cf917e233396615cebee7855b54ef9",
+      "planDigest": "4662d51c03bdf2f45141658d2f645898bbe7cd0b9f55801125b0fcdf4a7e9199",
+      "runDigest": "99bb2b5019d769db9bc5c6b68b0954f3d1359a849e8a047860b3e5d16ab6e088",
+      "oracleDigest": "0a3bdf2a28b99b95368ba78c0fae92e28da25854868fedb2c24ca48101b9df51",
+      "startingSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+      "model": {
+        "id": "fixture-none",
+        "digest": "c7505b43a10894d15907511e9faf49d8f53c64256108b5c75ec48de873b64a83",
+        "generation": null
+      },
+      "runtime": {
+        "name": "fixture-none",
+        "version": "1"
+      },
+      "seed": 7,
+      "budget": {
+        "maxOutputTokens": 4096,
+        "maxWallMs": 900000,
+        "maxToolCalls": 20
+      },
+      "trials": 50,
+      "passes": 50,
+      "interventions": 5,
+      "producedBy": "runner-fixture",
+      "scorerId": "scorer-independent",
+      "contamination": "clean"
+    }
+  ]
+}

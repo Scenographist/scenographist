@@ -1,0 +1,91 @@
+{
+  "scope": "Local Miniflare/D1/R2/DO fixtures only; synthetic identities/assets; provider adapter mocked. Not a staging drill or disaster-recovery certification.",
+  "codeCommit": "2fc83cf5dd12dc7a2c1bdff5a4d5b417e293e8a8",
+  "command": "npm run test:worker -- worker/test/recovery-consistency.test.ts worker/test/duplicate-delivery.test.ts worker/test/recovery-drills.test.ts worker/test/scenes.test.ts worker/test/scene-recovery.test.ts worker/test/provider-enqueue.test.ts --reporter=default --reporter=json --outputFile=<private-local-results.json>",
+  "started": "2026-12-09T07:00:43.778Z",
+  "finished": "2026-12-09T07:00:50.022Z",
+  "exitCode": 0,
+  "tests": {
+    "total": 39,
+    "passed": 39,
+    "failed": 0
+  },
+  "drills": {
+    "interruptedUpload": {
+      "files": [
+        "worker/test/recovery-drills.test.ts"
+      ],
+      "started": "2026-12-09T07:00:47.491Z",
+      "finished": "2026-12-09T07:00:47.640Z",
+      "passed": 1,
+      "failed": 0,
+      "observed": "512 of 1024 declared bytes: HTTP400, no stored scan; full retry HTTP201 and exactly one 1024-byte object."
+    },
+    "staleRevisionAndRecovery": {
+      "files": [
+        "worker/test/scenes.test.ts",
+        "worker/test/scene-recovery.test.ts"
+      ],
+      "started": "2026-12-09T07:00:47.492Z",
+      "finished": "2026-12-09T07:00:50.022Z",
+      "passed": 20,
+      "failed": 0,
+      "observed": "The stale base revision is refused with HTTP409; competing writes serialize and the accepted graph/history survives cache loss and DO eviction."
+    },
+    "duplicateDelivery": {
+      "files": [
+        "worker/test/duplicate-delivery.test.ts",
+        "worker/test/provider-enqueue.test.ts"
+      ],
+      "started": "2026-12-09T07:00:47.491Z",
+      "finished": "2026-12-09T07:00:48.364Z",
+      "passed": 14,
+      "failed": 0,
+      "observed": "Same-batch duplicates, redelivery and concurrent claims do not start a second mocked provider task; terminal or deleted jobs do not start work. Includes enqueue interruption recovery."
+    },
+    "consistency": {
+      "files": [
+        "worker/test/recovery-consistency.test.ts"
+      ],
+      "started": "2026-12-09T07:00:47.501Z",
+      "finished": "2026-12-09T07:00:47.984Z",
+      "passed": 4,
+      "failed": 0,
+      "observed": "Seeded recent continuation1/failure1; missing generation row1/export file1; orphan objects2; bounded truncation and project-owner mismatch pass. DLQ remains not observable, never measured zero."
+    }
+  },
+  "restoreRecords": [
+    "2026-12-09-s03-restore-local.json",
+    "2026-12-09-s03-restore-local-negative-control.json"
+  ],
+  "stagingDiscovery": {
+    "date": "2026-12-09",
+    "method": "GET-only connected Cloudflare metadata; no resource data/secret access or mutation",
+    "commands": [
+      "GET /accounts",
+      "GET /accounts/<authorized-account>/workers/scripts",
+      "GET /accounts/<authorized-account>/d1/database?per_page=1000",
+      "GET /accounts/<authorized-account>/r2/buckets?per_page=1000",
+      "GET /accounts/<authorized-account>/queues?per_page=500&page=1"
+    ],
+    "inventoryCounts": {
+      "accounts": 1,
+      "workers": 93,
+      "d1": 9,
+      "r2": 10,
+      "queues": 15
+    },
+    "verifiedIsolatedStagingTargets": 0,
+    "observation": "Scenographist candidates identify production resources only. No authorized source/restore staging binding map is available. Differently named unrelated resources are not assumed to be staging."
+  },
+  "blocked": {
+    "overviewExposure": "#128 and its #126/#127 prerequisites remain unmerged. Reuse #166/#172 and #187 after landing; no duplicate endpoint work. Queue age by workload and export failures are proposed in #166; recovery report is not routed. Delivery retries/DLQ depth have no current runtime measurement source.",
+    "remoteDrills": [
+      "interrupted upload",
+      "stale scene revision",
+      "duplicate queue delivery",
+      "D1 export plus R2 manifest restore and authenticated scene/asset reopen into separately empty staging resources"
+    ],
+    "needs": "Owner-approved isolated source and restore Worker/D1/R2/queue-DLQ/DO binding identities, staging access and authorized synthetic mock-provider fixture. No production changes, provisioning, paid calls or merges were performed."
+  }
+}

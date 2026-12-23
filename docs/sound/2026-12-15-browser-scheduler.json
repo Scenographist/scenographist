@@ -1,0 +1,465 @@
+{
+  "browser": "159.0.8154.6",
+  "schema": "scenographist.browser-scheduler-fixture/v1",
+  "activationTrusted": true,
+  "clock48": {
+    "ticksPerSecond": 48000,
+    "rate": 48000,
+    "frames": 192000,
+    "started": "started",
+    "duplicate": "duplicate",
+    "pausedSample": 24064,
+    "resumedSample": 24064,
+    "wallPauseMs": 5001.5,
+    "impulses": [
+      {
+        "sample": 2400,
+        "value": 0.25
+      },
+      {
+        "sample": 12000,
+        "value": 0.125
+      },
+      {
+        "sample": 53936,
+        "value": 0.5
+      },
+      {
+        "sample": 69600,
+        "value": 0.75
+      },
+      {
+        "sample": 84000,
+        "value": 0.125
+      }
+    ],
+    "calls": [
+      {
+        "kind": "start",
+        "emitterId": "bed",
+        "cueId": "bed-in",
+        "sample": 0,
+        "offsetFrames": 0
+      },
+      {
+        "kind": "start",
+        "emitterId": "hit",
+        "cueId": "first-hit",
+        "sample": 12000,
+        "offsetFrames": 0
+      },
+      {
+        "kind": "stop",
+        "emitterId": "bed",
+        "sample": 24064
+      },
+      {
+        "kind": "stop",
+        "emitterId": "hit",
+        "sample": 24064
+      },
+      {
+        "kind": "start",
+        "emitterId": "bed",
+        "cueId": "bed-in",
+        "sample": 48000,
+        "offsetFrames": 24064
+      },
+      {
+        "kind": "start",
+        "emitterId": "hit",
+        "cueId": "cancelled-hit",
+        "sample": 59936,
+        "offsetFrames": 0
+      },
+      {
+        "kind": "stop",
+        "emitterId": "bed",
+        "sample": 57600
+      },
+      {
+        "kind": "stop",
+        "emitterId": "hit",
+        "sample": 57600
+      },
+      {
+        "kind": "start",
+        "emitterId": "bed",
+        "cueId": "bed-in",
+        "sample": 57600,
+        "offsetFrames": 48000
+      },
+      {
+        "kind": "stop",
+        "emitterId": "bed",
+        "sample": 76800
+      },
+      {
+        "kind": "start",
+        "emitterId": "bed",
+        "cueId": "bed-in",
+        "sample": 76800,
+        "offsetFrames": 4800
+      },
+      {
+        "kind": "start",
+        "emitterId": "hit",
+        "cueId": "first-hit",
+        "sample": 84000,
+        "offsetFrames": 0
+      },
+      {
+        "kind": "stop",
+        "emitterId": "bed",
+        "sample": 96000
+      },
+      {
+        "kind": "stop",
+        "emitterId": "hit",
+        "sample": 96000
+      }
+    ],
+    "log": [
+      {
+        "type": "start",
+        "emitterId": "bed",
+        "cueId": "bed-in",
+        "pass": 0,
+        "sample": 0,
+        "offsetFrames": 0,
+        "when": 0
+      },
+      {
+        "type": "start",
+        "emitterId": "hit",
+        "cueId": "first-hit",
+        "pass": 0,
+        "sample": 12000,
+        "offsetFrames": 0,
+        "when": 0.25
+      },
+      {
+        "type": "stop",
+        "emitterId": "bed",
+        "sample": 24064,
+        "when": 0.5013333333333333
+      },
+      {
+        "type": "stop",
+        "emitterId": "hit",
+        "sample": 24064,
+        "when": 0.5013333333333333
+      },
+      {
+        "type": "start",
+        "emitterId": "bed",
+        "cueId": "bed-in",
+        "pass": 0,
+        "sample": 24064,
+        "offsetFrames": 24064,
+        "when": 1
+      },
+      {
+        "type": "start",
+        "emitterId": "hit",
+        "cueId": "cancelled-hit",
+        "pass": 0,
+        "sample": 36000,
+        "offsetFrames": 0,
+        "when": 1.2486666666666666
+      },
+      {
+        "type": "stop",
+        "emitterId": "bed",
+        "sample": 33664,
+        "when": 1.2
+      },
+      {
+        "type": "stop",
+        "emitterId": "hit",
+        "sample": 33664,
+        "when": 1.2
+      },
+      {
+        "type": "start",
+        "emitterId": "bed",
+        "cueId": "bed-in",
+        "pass": 0,
+        "sample": 48000,
+        "offsetFrames": 48000,
+        "when": 1.2
+      },
+      {
+        "type": "stop",
+        "emitterId": "bed",
+        "sample": 67200,
+        "when": 1.6
+      },
+      {
+        "type": "start",
+        "emitterId": "bed",
+        "cueId": "bed-in",
+        "pass": 0,
+        "sample": 4800,
+        "offsetFrames": 4800,
+        "when": 1.6
+      },
+      {
+        "type": "start",
+        "emitterId": "hit",
+        "cueId": "first-hit",
+        "pass": 0,
+        "sample": 12000,
+        "offsetFrames": 0,
+        "when": 1.75
+      },
+      {
+        "type": "stop",
+        "emitterId": "bed",
+        "sample": 24000,
+        "when": 2
+      },
+      {
+        "type": "stop",
+        "emitterId": "hit",
+        "sample": 24000,
+        "when": 2
+      }
+    ],
+    "finalPlaying": false
+  },
+  "legacyClock": {
+    "ticksPerSecond": 705600000,
+    "rate": 48000,
+    "frames": 192000,
+    "started": "started",
+    "duplicate": "duplicate",
+    "pausedSample": 24064,
+    "resumedSample": 24064,
+    "wallPauseMs": 0,
+    "impulses": [
+      {
+        "sample": 2400,
+        "value": 0.25
+      },
+      {
+        "sample": 12000,
+        "value": 0.125
+      },
+      {
+        "sample": 53936,
+        "value": 0.5
+      },
+      {
+        "sample": 69600,
+        "value": 0.75
+      },
+      {
+        "sample": 84000,
+        "value": 0.125
+      }
+    ],
+    "calls": [
+      {
+        "kind": "start",
+        "emitterId": "bed",
+        "cueId": "bed-in",
+        "sample": 0,
+        "offsetFrames": 0
+      },
+      {
+        "kind": "start",
+        "emitterId": "hit",
+        "cueId": "first-hit",
+        "sample": 12000,
+        "offsetFrames": 0
+      },
+      {
+        "kind": "stop",
+        "emitterId": "bed",
+        "sample": 24064
+      },
+      {
+        "kind": "stop",
+        "emitterId": "hit",
+        "sample": 24064
+      },
+      {
+        "kind": "start",
+        "emitterId": "bed",
+        "cueId": "bed-in",
+        "sample": 48000,
+        "offsetFrames": 24064
+      },
+      {
+        "kind": "start",
+        "emitterId": "hit",
+        "cueId": "cancelled-hit",
+        "sample": 59936,
+        "offsetFrames": 0
+      },
+      {
+        "kind": "stop",
+        "emitterId": "bed",
+        "sample": 57600
+      },
+      {
+        "kind": "stop",
+        "emitterId": "hit",
+        "sample": 57600
+      },
+      {
+        "kind": "start",
+        "emitterId": "bed",
+        "cueId": "bed-in",
+        "sample": 57600,
+        "offsetFrames": 48000
+      },
+      {
+        "kind": "stop",
+        "emitterId": "bed",
+        "sample": 76800
+      },
+      {
+        "kind": "start",
+        "emitterId": "bed",
+        "cueId": "bed-in",
+        "sample": 76800,
+        "offsetFrames": 4800
+      },
+      {
+        "kind": "start",
+        "emitterId": "hit",
+        "cueId": "first-hit",
+        "sample": 84000,
+        "offsetFrames": 0
+      },
+      {
+        "kind": "stop",
+        "emitterId": "bed",
+        "sample": 96000
+      },
+      {
+        "kind": "stop",
+        "emitterId": "hit",
+        "sample": 96000
+      }
+    ],
+    "log": [
+      {
+        "type": "start",
+        "emitterId": "bed",
+        "cueId": "bed-in",
+        "pass": 0,
+        "sample": 0,
+        "offsetFrames": 0,
+        "when": 0
+      },
+      {
+        "type": "start",
+        "emitterId": "hit",
+        "cueId": "first-hit",
+        "pass": 0,
+        "sample": 12000,
+        "offsetFrames": 0,
+        "when": 0.25
+      },
+      {
+        "type": "stop",
+        "emitterId": "bed",
+        "sample": 24064,
+        "when": 0.5013333333333333
+      },
+      {
+        "type": "stop",
+        "emitterId": "hit",
+        "sample": 24064,
+        "when": 0.5013333333333333
+      },
+      {
+        "type": "start",
+        "emitterId": "bed",
+        "cueId": "bed-in",
+        "pass": 0,
+        "sample": 24064,
+        "offsetFrames": 24064,
+        "when": 1
+      },
+      {
+        "type": "start",
+        "emitterId": "hit",
+        "cueId": "cancelled-hit",
+        "pass": 0,
+        "sample": 36000,
+        "offsetFrames": 0,
+        "when": 1.2486666666666666
+      },
+      {
+        "type": "stop",
+        "emitterId": "bed",
+        "sample": 33664,
+        "when": 1.2
+      },
+      {
+        "type": "stop",
+        "emitterId": "hit",
+        "sample": 33664,
+        "when": 1.2
+      },
+      {
+        "type": "start",
+        "emitterId": "bed",
+        "cueId": "bed-in",
+        "pass": 0,
+        "sample": 48000,
+        "offsetFrames": 48000,
+        "when": 1.2
+      },
+      {
+        "type": "stop",
+        "emitterId": "bed",
+        "sample": 67200,
+        "when": 1.6
+      },
+      {
+        "type": "start",
+        "emitterId": "bed",
+        "cueId": "bed-in",
+        "pass": 0,
+        "sample": 4800,
+        "offsetFrames": 4800,
+        "when": 1.6
+      },
+      {
+        "type": "start",
+        "emitterId": "hit",
+        "cueId": "first-hit",
+        "pass": 0,
+        "sample": 12000,
+        "offsetFrames": 0,
+        "when": 1.75
+      },
+      {
+        "type": "stop",
+        "emitterId": "bed",
+        "sample": 24000,
+        "when": 2
+      },
+      {
+        "type": "stop",
+        "emitterId": "hit",
+        "sample": 24000,
+        "when": 2
+      }
+    ],
+    "finalPlaying": false
+  },
+  "hardwareAcceptance": false,
+  "listening": false,
+  "sourceAuthority": "synthetic native AudioBuffer/VoiceSink port, not a C1-released take",
+  "tolerances": {
+    "onsetSamples": 0,
+    "offsetSamples": 0,
+    "pausedSampleDrift": 0
+  }
+}

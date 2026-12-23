@@ -1,0 +1,234 @@
+// Single-writer, offline integration for #612 and #617. Trust callbacks and
+// catalogues are installed by the owner outside the candidate's process.
+import { AdmissionError, effectiveRights } from './admission.mjs';
+import { compareGenerations, discoverGaps, progress, routeResearch, validateCurriculum } from './curriculum.mjs';
+import {
+  LIMITS, SCHEMAS, buildGeneration, consolidate, digest, emptyStore, evaluateLongitudinal,
+  install, isRevoked, lineage, revoke, rollback, validateGeneration,
+} from './memory.mjs';
+import { recordDigest, validate } from './schemas.mjs';
+
+const HEX64 = /^[0-9a-f]{64}$/;
+const ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
+const denied = (code) => ({ ok: false, code });
+const subjectOf = (repair) => ({ kind: 'repair', digest: recordDigest(repair) });
+const approvedFor = (admission, purpose) => effectiveRights(admission)[purpose] === 'granted';
+
+function hasOwnKeys(value, keys) {
+  return value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).sort().join(',') === keys;
+}
+
+export class VerifiedMemory {
+  #authority;
+  #qualificationOf;
+  #evaluationOf;
+  #repository;
+  #curriculum;
+  #tasks;
+  #entries = new Map();
+  #store = emptyStore();
+  #admissionEpoch;
+  #learner = {};
+  #measured = new Set();
+  #promotions = new Set();
+  #limits;
+
+  constructor({ authority, qualificationOf, evaluationOf, repository, baselineSha, tasks, curriculum, limits = {} }) {
+    const root = buildGeneration({ parent: null, round: 0, baseSha: baselineSha, entries: [] });
+    const taskIds = new Set(tasks.map((task) => task.id));
+    const validTasks = tasks.length <= 10_000 && taskIds.size === tasks.length && tasks.every((task) =>
+      ID.test(task.id) && ID.test(task.capability) && Number.isSafeInteger(task.level) && task.level >= 1 &&
+      Number.isSafeInteger(task.introducedRound) && task.introducedRound >= 1);
+    if (!validTasks || root.problems.length || validateCurriculum(curriculum).length) throw new TypeError('invalid memory baseline');
+    this.#authority = authority;
+    this.#qualificationOf = qualificationOf;
+    this.#evaluationOf = evaluationOf;
+    this.#repository = repository;
+    this.#curriculum = structuredClone(curriculum);
+    this.#tasks = structuredClone(tasks);
+    const policy = { minFreshTasks: 5, maxNewFailures: 0, maxCapabilityDrop: 0.05, ...limits };
+    if (!Number.isSafeInteger(policy.minFreshTasks) || policy.minFreshTasks < 1 ||
+        !Number.isSafeInteger(policy.maxNewFailures) || policy.maxNewFailures < 0 ||
+        !(policy.maxCapabilityDrop >= 0 && policy.maxCapabilityDrop <= 1)) throw new TypeError('invalid memory policy');
+    this.#limits = policy;
+    this.#admissionEpoch = authority.epoch();
+    this.#store = install(this.#store, root.generation, {
+      schema: SCHEMAS.decision, candidate: root.generation.digest, outcome: 'promote',
+    }, []).store;
+  }
+
+  #admission(id) {
+    try {
+      return this.#authority.get(id);
+    } catch (error) {
+      if (!(error instanceof AdmissionError)) throw error;
+      return null;
+    }
+  }
+
+  admit(qualification, admissionId) {
+    if (!this.#refresh()) return denied('stale-authority');
+    const repair = qualification?.record;
+    if (!hasOwnKeys(qualification, 'afterSha,beforeSha,digest,fingerprint,patchSha256,reason,record,regression,reproduction,schema,status') ||
+        qualification.schema !== 'sceno.intelligence.repair-qualification/v1' ||
+        !repair || validate('repair', repair).length || repair.repository !== this.#repository ||
+        qualification.fingerprint !== repair.failure.fingerprint || qualification.status !== repair.status ||
+        qualification.beforeSha !== repair.failure.beforeSha || qualification.afterSha !== repair.testedSha ||
+        qualification.patchSha256 !== repair.fix.patchSha256) return denied('invalid-qualification');
+    const { digest: qualificationDigest, ...body } = qualification;
+    if (qualificationDigest !== recordDigest(body)) return denied('invalid-qualification');
+    const proof = this.#qualificationOf(qualificationDigest);
+    if (!proof || !ID.test(proof.verifier ?? '') || !Array.isArray(proof.sourceTasks) ||
+        proof.sourceTasks.length > LIMITS.sourceTasks || new Set(proof.sourceTasks).size !== proof.sourceTasks.length ||
+        !proof.sourceTasks.every((id) => ID.test(id))) return denied('untrusted-qualification');
+
+    const admission = this.#admission(admissionId);
+    const subject = subjectOf(repair);
+    if (!approvedFor(admission, 'repair-guidance') || admission.subject?.kind !== subject.kind ||
+        admission.subject.digest !== subject.digest || admission.testedSha !== repair.testedSha ||
+        admission.repository !== repair.repository) return denied('admission-or-rights');
+    if (proof.verifier === admission.producer.principal || proof.verifier === admission.reviewer.principal) {
+      return denied('not-independent');
+    }
+
+    const entryBody = {
+      schema: SCHEMAS.entry, kind: repair.status === 'verified' ? 'repair' : 'negative', fingerprint: repair.failure.fingerprint,
+      patchDigest: repair.fix.patchSha256, sha: repair.testedSha, summary: 'Qualified repair ' + repair.id,
+      sourceTasks: [...proof.sourceTasks].sort(),
+      evidence: { repair: repair.id, reviewer: 'reviewer:' + admission.reviewer.principal, receiptDigest: qualificationDigest },
+    };
+    const entry = { ...entryBody, id: digest(entryBody) };
+    if (isRevoked(this.#store, entry)) return denied('revoked-claim');
+    if (!this.#entries.has(entry.id) && this.#entries.size >= LIMITS.entries) return denied('capacity');
+    const current = this.#entries.get(entry.id);
+    if (current && current.admissionId !== admissionId) return denied('admission-conflict');
+    this.#entries.set(entry.id, { entry, admissionId, admissionDigest: recordDigest(admission) });
+    return { ok: true, entry: structuredClone(entry) };
+  }
+
+  #eligible(id, purpose) {
+    const item = this.#entries.get(id);
+    if (!item || isRevoked(this.#store, item.entry)) return false;
+    const admission = this.#admission(item.admissionId);
+    return approvedFor(admission, purpose) && recordDigest(admission) === item.admissionDigest;
+  }
+
+  #refresh() {
+    const epoch = this.#authority.epoch();
+    if (!Number.isSafeInteger(epoch) || epoch < this.#admissionEpoch) return false;
+    const active = this.#store.active;
+    let changed = epoch !== this.#admissionEpoch;
+    for (const [id, { entry }] of this.#entries) {
+      if (!isRevoked(this.#store, entry) && !this.#eligible(id, 'repair-guidance')) {
+        this.#store = revoke(this.#store, entry, this.#store.epoch + 1, 'Admission changed').store;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.#admissionEpoch = epoch;
+      this.#measured.clear();
+    }
+    if (this.#store.active !== active) this.#learner = {};
+    return true;
+  }
+
+  #entriesFor(generations) {
+    const ids = [...new Set(generations.flatMap((generation) => generation.entries))];
+    if (!ids.every((id) => this.#eligible(id, 'evaluation'))) return null;
+    return ids.map((id) => this.#entries.get(id).entry);
+  }
+
+  #results(receiptDigest, purpose, generations) {
+    if (!HEX64.test(receiptDigest ?? '')) return null;
+    const receipt = this.#evaluationOf(receiptDigest);
+    const expected = [...new Set(generations.map((generation) => generation.digest))].sort();
+    if (!hasOwnKeys(receipt, 'admissionEpoch,generations,purpose,repository,results,tasksDigest') ||
+        receipt.repository !== this.#repository || receipt.purpose !== purpose ||
+        receipt.admissionEpoch !== this.#admissionEpoch || receipt.tasksDigest !== recordDigest(this.#tasks) ||
+        !Array.isArray(receipt.generations) || JSON.stringify(receipt.generations) !== JSON.stringify(expected) ||
+        !Array.isArray(receipt.results) || receipt.results.length > this.#tasks.length * expected.length ||
+        recordDigest(receipt) !== receiptDigest) return null;
+    const known = new Set(this.#tasks.map(({ id }) => id));
+    const seen = new Set();
+    for (const row of receipt.results) {
+      if (!hasOwnKeys(row, 'generation,passed,score,task') || !expected.includes(row.generation) ||
+          !known.has(row.task) || typeof row.passed !== 'boolean' ||
+          !Number.isFinite(row.score) || row.score < 0 || row.score > 1) return null;
+      const key = row.generation + ':' + row.task;
+      if (seen.has(key)) return null;
+      seen.add(key);
+    }
+    return receipt.results;
+  }
+
+  active() {
+    if (!this.#refresh()) return null;
+    return structuredClone(this.#store.generations[this.#store.active]);
+  }
+
+  promote(generation, receiptDigest) {
+    if (!this.#refresh()) return denied('stale-authority');
+    const parent = this.#store.generations[this.#store.active];
+    const anchor = this.#store.generations[this.#store.approvedRoot];
+    if (validateGeneration(generation).length || generation.parent !== parent.digest ||
+        generation.round !== parent.round + 1) return denied('stale-or-invalid-generation');
+    const entries = this.#entriesFor([generation, parent, anchor]);
+    if (!entries) return denied('unadmitted-or-rights');
+    const held = new Set(entries.map((entry) => entry.fingerprint + ':' + entry.patchDigest));
+    const related = [...this.#entries.values()].map(({ entry }) => entry)
+      .filter((entry) => held.has(entry.fingerprint + ':' + entry.patchDigest));
+    const overlap = consolidate(related);
+    if (overlap.conflicts.length || overlap.problems.length) return denied('conflicting-knowledge');
+    if (this.#promotions.has(receiptDigest) || this.#promotions.size >= 10_000) return denied('evaluation-used');
+    const results = this.#results(receiptDigest, 'promotion', [generation, parent, anchor]);
+    if (!results) return denied('untrusted-evaluation');
+    const decision = evaluateLongitudinal({
+      candidate: generation, entries, tasks: this.#tasks, results, limits: this.#limits,
+      references: [{ label: 'parent', digest: parent.digest, generation: parent }, { label: 'anchor', digest: anchor.digest, generation: anchor }],
+    });
+    const installed = install(this.#store, generation, decision, entries);
+    if (installed.problems.length) return { ...denied('not-promoted'), decision };
+    this.#store = structuredClone(installed.store);
+    this.#promotions.add(receiptDigest);
+    this.#measured.clear();
+    return { ok: true, decision };
+  }
+
+  assess(receiptDigest) {
+    if (!this.#refresh()) return denied('stale-authority');
+    const generation = this.#store.generations[this.#store.active];
+    const entries = this.#entriesFor([generation]);
+    const results = this.#results(receiptDigest, 'curriculum', [generation]);
+    if (!entries || !results) return denied('untrusted-evaluation');
+    if (this.#measured.size >= 10_000 || this.#measured.has(receiptDigest)) return denied('evaluation-used');
+    const report = discoverGaps({ curriculum: this.#curriculum, generation, approved: [generation.digest], entries, tasks: this.#tasks, results });
+    const next = progress(this.#learner, report, this.#curriculum);
+    this.#learner = next.state;
+    this.#measured.add(receiptDigest);
+    return { ok: true, report, progression: structuredClone(next), requests: routeResearch(report, this.#curriculum) };
+  }
+
+  compare(ancestorId, receiptDigest) {
+    if (!this.#refresh()) return denied('stale-authority');
+    const chain = lineage(this.#store);
+    if (!chain.slice(1).includes(ancestorId)) return denied('not-approved');
+    const a = this.#store.generations[ancestorId];
+    const b = this.#store.generations[this.#store.active];
+    const entries = this.#entriesFor([a, b]);
+    const results = this.#results(receiptDigest, 'comparison', [a, b]);
+    if (!entries || !results) return denied('untrusted-evaluation');
+    return { ok: true, report: compareGenerations({ curriculum: this.#curriculum, a, b, approved: chain, entries, tasks: this.#tasks, results }) };
+  }
+
+  // Invoked only by the supervising operator. The candidate API omits this method.
+  rollback(target) {
+    if (!this.#refresh()) return denied('stale-authority');
+    const result = rollback(this.#store, target);
+    if (result.problems.length) return denied('invalid-rollback');
+    this.#store = result.store;
+    this.#learner = {};
+    this.#measured.clear();
+    return { ok: true };
+  }
+}

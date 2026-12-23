@@ -1,0 +1,69 @@
+name: Experience Studio
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/experience-studio.yml'
+      - 'client/src/components/experience/**'
+      - 'client/src/components/studio/**'
+      - 'shared/lens/experience/**'
+      - 'tests/e2e/experience-journey*.spec.ts'
+      - 'tests/fixtures/experience/**'
+      # Shared browser harness the journey specs run through.
+      - 'package.json'
+      - 'package-lock.json'
+      - 'playwright.config.ts'
+      - 'scripts/e2e-server.mjs'
+      - 'scripts/e2e-diagnostics.mjs'
+      - 'scripts/e2e-selection.test.mjs'
+      - 'tests/e2e/fixture-auth.ts'
+      - 'tests/e2e/registration-pacing.ts'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/experience-studio.yml'
+      - 'client/src/components/experience/**'
+      - 'client/src/components/studio/**'
+      - 'shared/lens/experience/**'
+      - 'tests/e2e/experience-journey*.spec.ts'
+      - 'tests/fixtures/experience/**'
+      # Shared browser harness the journey specs run through.
+      - 'package.json'
+      - 'package-lock.json'
+      - 'playwright.config.ts'
+      - 'scripts/e2e-server.mjs'
+      - 'scripts/e2e-diagnostics.mjs'
+      - 'scripts/e2e-selection.test.mjs'
+      - 'tests/e2e/fixture-auth.ts'
+      - 'tests/e2e/registration-pacing.ts'
+permissions:
+  contents: read
+concurrency:
+  group: experience-studio-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  journey-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Selection and triggers share one pattern; this proves they agree.
+      - run: node --test scripts/e2e-selection.test.mjs
+      - run: bash scripts/ci/drop-microsoft-apt.sh && npx playwright install --with-deps chromium
+      # Every tests/e2e/experience-journey*.spec.ts, the same set the trigger names.
+      - run: npx playwright test 'tests/e2e/experience-journey[^/]*\.spec\.ts$' --max-failures=1
+      - run: node scripts/e2e-diagnostics.mjs test-results/results.json test-results/public-summary.json --summary experience-journey
+        if: always()
+      # Scalar counts and durations only, kept on success too for baselines.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: experience-studio-diagnostics
+          path: test-results/public-summary.json
+          retention-days: 7

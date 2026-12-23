@@ -1,13 +1,16 @@
+import { workspaceCreditBalance } from "../services/workspace-credits";
+import { isMonthlyPlanPrice, paidPlan } from "../../shared/billing-sale";
+import { startBillingCheckout } from "../services/billing-checkout";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
-import { badRequest, serviceUnavailable, ApiError } from "../lib/errors";
+import { badRequest, capabilityRefused, ApiError } from "../lib/errors";
 import { parseBody } from "./projects";
 import { now } from "../lib/ids";
 import {
-  createCheckoutSession,
   createPortalSession,
   listPrices,
+  listCustomerSubscriptions,
   verifyWebhookSignature,
   tierFromLookupKey,
   type StripeEvent,
@@ -16,12 +19,27 @@ import {
 const billing = new Hono<AppEnv>();
 
 function requireStripe(secret: string | undefined): string {
-  if (!secret) throw serviceUnavailable("Billing is not configured");
+  if (!secret?.trim()) throw capabilityRefused("Billing is not configured", "billing.checkout", "setting_missing");
   return secret;
 }
 
+function checkoutSecret(env: AppEnv["Bindings"]) {
+  const key = requireStripe(env.STRIPE_SECRET_KEY);
+  if (!env.STRIPE_WEBHOOK_SECRET?.trim())
+    throw capabilityRefused("Payment confirmation is not configured", "billing.checkout", "setting_missing");
+  return key;
+}
+
+billing.get("/api/billing/credits", async c => {
+  c.header("Cache-Control", "private, no-store");
+  const balance = await workspaceCreditBalance(c.env.DB, c.get("userId"));
+  return c.json(balance
+    ? { status: "funded", unit: "microcredits", ...balance }
+    : { status: "unfunded", unit: "microcredits", available: null, reserved: null, spent: null });
+});
+
 billing.get("/api/stripe/prices", async (c) => {
-  const prices = await listPrices(requireStripe(c.env.STRIPE_SECRET_KEY));
+  const prices = await listPrices(checkoutSecret(c.env));
   return c.json(prices);
 });
 
@@ -33,7 +51,7 @@ billing.get("/api/stripe/prices", async (c) => {
  * database copy.
  */
 billing.get("/api/stripe/products", async (c) => {
-  const prices = await listPrices(requireStripe(c.env.STRIPE_SECRET_KEY));
+  const prices = await listPrices(checkoutSecret(c.env));
 
   const products = new Map<string, {
     id: string;
@@ -81,6 +99,9 @@ billing.get("/api/stripe/products", async (c) => {
 
 const checkoutSchema = z.object({ priceId: z.string().min(1).max(200) }).strict();
 
+/** Stripe statuses in which a subscription still exists and can bill. */
+const LIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing", "past_due", "unpaid", "incomplete", "paused"]);
+
 /**
  * Start a checkout session for the signed-in user.
  *
@@ -88,21 +109,36 @@ const checkoutSchema = z.object({ priceId: z.string().min(1).max(200) }).strict(
  * Express version took an arbitrary email from the client.
  */
 billing.post("/api/stripe/checkout", async (c) => {
-  const secret = requireStripe(c.env.STRIPE_SECRET_KEY);
+  const secret = checkoutSecret(c.env);
   const user = c.get("user");
   const body = await parseBody(await c.req.json().catch(() => null), checkoutSchema);
+  // A second Checkout would start a second subscription and bill twice. Plan
+  // changes, payment problems and cancellation go through the billing portal.
+  if (user.subscriptionStatus && LIVE_SUBSCRIPTION_STATUSES.has(user.subscriptionStatus)) {
+    throw new ApiError(409, "You already have a subscription. Change or cancel it in billing.");
+  }
 
   const origin = new URL(c.req.url).origin;
-  const session = await createCheckoutSession(secret, {
+  const url = await startBillingCheckout(c.env.BUCKET, secret, {
     priceId: body.priceId,
     successUrl: `${origin}/projects?checkout=success`,
     cancelUrl: `${origin}/projects?checkout=cancelled`,
-    customerId: user.stripeCustomerId,
-    email: user.email,
+    customerId: user.stripeCustomerId ?? null,
+    email: user.email ?? null,
     userId: user.id,
+  }, async () => {
+    const prices = await listPrices(secret);
+    const allowed = (prices.data as Array<Record<string, any>>).some(price => {
+      const product = price.product;
+      const tier = product?.metadata?.tier;
+      return price.id === body.priceId && product?.active === true
+        && paidPlan(tier) && isMonthlyPlanPrice(price, tier);
+    });
+    if (!allowed) throw badRequest("Choose an available monthly plan price");
   });
 
-  return c.json({ url: session.url });
+  c.header("Cache-Control", "private, no-store");
+  return c.json({ url });
 });
 
 /**
@@ -131,10 +167,16 @@ billing.post("/api/stripe/portal", async (c) => {
  *
  * This is the only writer of subscription state. The tier a user gets is
  * whatever Stripe reports here — never what a client claims.
+ *
+ * Each delivery is planned from the stored state, then committed in one D1
+ * transaction whose first statement writes the event's receipt only if that
+ * state is still what the plan was made from. A delivery that loses a race
+ * writes nothing and is planned again; a delivery whose receipt already exists
+ * is a duplicate and has no effect.
  */
 billing.post("/api/stripe/webhook", async (c) => {
   const secret = c.env.STRIPE_WEBHOOK_SECRET;
-  if (!secret) throw serviceUnavailable("Billing is not configured");
+  if (!secret?.trim()) throw capabilityRefused("Billing is not configured", "billing.webhook", "setting_missing");
 
   const signature = c.req.header("stripe-signature");
   if (!signature) throw badRequest("Missing stripe-signature header");
@@ -143,94 +185,353 @@ billing.post("/api/stripe/webhook", async (c) => {
   // signature was computed over.
   const payload = await c.req.text();
   const event = await verifyWebhookSignature(payload, signature, secret);
+  if (typeof event?.id !== "string" || typeof event.type !== "string") throw badRequest("Invalid event");
 
-  await handleEvent(c.env.DB, event);
-  return c.json({ received: true });
+  const db = c.env.DB;
+  // One Stripe read per customer per delivery, however often it is re-planned.
+  const readPlan = authoritativeReader(c.env.STRIPE_SECRET_KEY);
+  for (let attempt = 0; attempt < WEBHOOK_PLAN_ATTEMPTS; attempt++) {
+    // A redelivered or replayed event (same id) has already been acted on.
+    const seen = await db.prepare("SELECT 1 AS ok FROM stripe_events WHERE id = ?").bind(event.id).first();
+    if (seen) return c.json({ received: true, duplicate: true });
+
+    const plan = await planEvent(db, event, readPlan);
+    const claim = crypto.randomUUID();
+    const cutoff = new Date(Date.now() - STRIPE_EVENT_RETENTION_DAYS * 86_400_000).toISOString();
+    // Claim and apply in one transaction. A failure rolls everything back, and
+    // every effect is conditional on this delivery having written the receipt.
+    const [claimed] = await db.batch([
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO stripe_events (id, type, created, processed_at, claim)
+           SELECT ?, ?, ?, ?, ? WHERE ${plan.precondition.sql}`,
+        )
+        .bind(
+          event.id,
+          event.type,
+          Number.isSafeInteger(event.created) ? event.created : null,
+          now(),
+          claim,
+          ...plan.precondition.args,
+        ),
+      ...plan.effects.map((effect) =>
+        db
+          .prepare(`${effect.sql} AND EXISTS (SELECT 1 FROM stripe_events WHERE id = ? AND claim = ?)`)
+          .bind(...effect.args, event.id, claim),
+      ),
+      db.prepare("DELETE FROM stripe_events WHERE processed_at < ?").bind(cutoff),
+      db.prepare("DELETE FROM stripe_pending_events WHERE received_at < ?").bind(cutoff),
+    ]);
+    if (claimed.meta.changes) return c.json(plan.pending ? { received: true, pending: true } : { received: true });
+    // Nothing was written: either a concurrent duplicate holds the receipt
+    // (seen on the next pass) or the account changed under the plan.
+  }
+  // Not claimed, so Stripe's retry is processed from scratch.
+  throw new ApiError(503, "Subscription state is changing; retry the event");
 });
 
-async function handleEvent(db: D1Database, event: StripeEvent): Promise<void> {
+/** Stripe retries for up to three days; replays within this window are ignored. */
+export const STRIPE_EVENT_RETENTION_DAYS = 30;
+
+const WEBHOOK_PLAN_ATTEMPTS = 4;
+
+type Tier = "concept" | "studio" | "production";
+
+interface Fragment {
+  sql: string;
+  args: unknown[];
+}
+
+interface EventPlan {
+  /** Must still hold when the receipt is written, or nothing is. */
+  precondition: Fragment;
+  /** Each ends inside a WHERE clause; the receipt-claim guard is appended. */
+  effects: Fragment[];
+  /** The event was stored for an account that is not linked yet. */
+  pending?: boolean;
+}
+
+/** What one subscription event says the plan is. */
+interface SubscriptionState {
+  subscriptionId: string | null;
+  tier: Tier;
+  status: string | null;
+  at: number | null;
+}
+
+interface AccountRow {
+  id: string;
+  stripe_customer_id: string | null;
+  subscription_tier: string;
+  subscription_status: string | null;
+  subscription_event_at: number | null;
+}
+
+interface PendingRow {
+  seq: number;
+  subscription_id: string | null;
+  created: number | null;
+  tier: Tier;
+  status: string | null;
+}
+
+const ALWAYS: Fragment = { sql: "1", args: [] };
+const ACCOUNT_COLUMNS = "id, stripe_customer_id, subscription_tier, subscription_status, subscription_event_at";
+
+/** Only a subscription that is actually paying grants a tier. */
+function tierFor(status: string | null | undefined, lookupKey: string | null | undefined): Tier {
+  return status === "active" || status === "trialing" ? tierFromLookupKey(lookupKey) : "concept";
+}
+
+async function planEvent(db: D1Database, event: StripeEvent, readPlan: AuthoritativeReader): Promise<EventPlan> {
   switch (event.type) {
     case "checkout.session.completed": {
-      const session = event.data.object as {
-        customer?: string;
-        subscription?: string;
-        metadata?: { userId?: string };
-      };
+      const session = event.data.object as { customer?: string; metadata?: { userId?: string } };
       const userId = session.metadata?.userId;
-      if (!userId || !session.customer) break;
-
-      await db
-        .prepare("UPDATE users SET stripe_customer_id = ?, updated_at = ? WHERE id = ?")
-        .bind(session.customer, now(), userId)
-        .run();
-      break;
+      if (!userId || !session.customer) return { precondition: ALWAYS, effects: [] };
+      const user = await db.prepare(`SELECT ${ACCOUNT_COLUMNS} FROM users WHERE id = ?`).bind(userId).first<AccountRow>();
+      if (!user) return { precondition: ALWAYS, effects: [] };
+      // Checkout is what links the customer, so it replaces any earlier id.
+      return planAccount(db, user, session.customer, "replace", [], readPlan);
     }
 
     case "customer.subscription.created":
-    case "customer.subscription.updated": {
+    case "customer.subscription.updated":
+    case "customer.subscription.deleted": {
       const subscription = event.data.object as {
+        id?: string;
         customer?: string;
         status?: string;
         metadata?: { userId?: string };
         items?: { data?: Array<{ price?: { lookup_key?: string | null } }> };
       };
-
-      const lookupKey = subscription.items?.data?.[0]?.price?.lookup_key ?? null;
-      // Only a subscription that is actually paying grants a tier; past_due,
-      // unpaid and incomplete all fall back to free.
-      const active = subscription.status === "active" || subscription.status === "trialing";
-      const tier = active ? tierFromLookupKey(lookupKey) : "concept";
-
-      await updateSubscription(db, subscription, tier);
-      break;
-    }
-
-    case "customer.subscription.deleted": {
-      const subscription = event.data.object as {
-        customer?: string;
-        metadata?: { userId?: string };
+      const deleted = event.type === "customer.subscription.deleted";
+      const status = deleted ? "canceled" : (subscription.status ?? null);
+      const state: SubscriptionState = {
+        subscriptionId: typeof subscription.id === "string" ? subscription.id : null,
+        // past_due, unpaid, incomplete and canceled all fall back to free.
+        tier: deleted ? "concept" : tierFor(status, subscription.items?.data?.[0]?.price?.lookup_key),
+        status,
+        at: Number.isSafeInteger(event.created) ? (event.created as number) : null,
       };
-      await updateSubscription(db, { ...subscription, status: "canceled" }, "concept");
-      break;
+      const customer = subscription.customer;
+
+      // Prefer the customer id, falling back to the userId carried in metadata
+      // for the window before checkout.session.completed has linked the two.
+      let user = customer
+        ? await db.prepare(`SELECT ${ACCOUNT_COLUMNS} FROM users WHERE stripe_customer_id = ?`).bind(customer).first<AccountRow>()
+        : null;
+      if (!user && subscription.metadata?.userId)
+        user = await db.prepare(`SELECT ${ACCOUNT_COLUMNS} FROM users WHERE id = ?`).bind(subscription.metadata.userId).first<AccountRow>();
+
+      if (user) return planAccount(db, user, customer ?? null, "keep", [state], readPlan);
+
+      if (!customer) {
+        console.error("Subscription event could not be attributed to a user", { status });
+        return { precondition: ALWAYS, effects: [] };
+      }
+      // No account holds this customer yet. Keep the event until one does:
+      // acknowledging it without a trace would lose it, since a replay of the
+      // same id is then a duplicate. The receipt is refused if the customer is
+      // linked meanwhile, and the event is planned again against that account.
+      return {
+        pending: true,
+        precondition: { sql: "NOT EXISTS (SELECT 1 FROM users WHERE stripe_customer_id = ?)", args: [customer] },
+        effects: [
+          {
+            sql: `INSERT OR IGNORE INTO stripe_pending_events
+                    (event_id, customer_id, subscription_id, created, tier, status, received_at)
+                  SELECT ?, ?, ?, ?, ?, ?, ? WHERE 1`,
+            args: [event.id, customer, state.subscriptionId, state.at, state.tier, state.status, now()],
+          },
+        ],
+      };
     }
 
     default:
       // Unhandled event types are acknowledged, not errored: returning non-2xx
       // makes Stripe retry an event we will never act on.
-      break;
+      return { precondition: ALWAYS, effects: [] };
   }
 }
 
-async function updateSubscription(
+/**
+ * Plan the one account write for an event attributed to `user`.
+ *
+ * `incoming` is the event's own subscription state, if it carries one. Events
+ * kept pending for the same customer are folded in when this write is the one
+ * that links (or already holds) that customer, and are removed with it.
+ */
+async function planAccount(
   db: D1Database,
-  subscription: { customer?: string; status?: string; metadata?: { userId?: string } },
-  tier: "concept" | "studio" | "production",
-): Promise<void> {
-  const { customer, status, metadata } = subscription;
+  user: AccountRow,
+  customer: string | null,
+  link: "replace" | "keep",
+  incoming: SubscriptionState[],
+  readPlan: AuthoritativeReader,
+): Promise<EventPlan> {
+  const linked = customer === null ? user.stripe_customer_id : link === "replace" ? customer : (user.stripe_customer_id ?? customer);
 
-  // Prefer the customer id, falling back to the userId carried in metadata for
-  // the window before checkout.session.completed has linked the two.
-  if (customer) {
-    const result = await db
-      .prepare(
-        "UPDATE users SET subscription_tier = ?, subscription_status = ?, updated_at = ? WHERE stripe_customer_id = ?",
-      )
-      .bind(tier, status ?? null, now(), customer)
-      .run();
-    if (result.meta.changes) return;
+  // Pending events are watched only when this account holds, or is about to
+  // hold, the customer they were stored under.
+  const watched = customer !== null && linked === customer ? customer : null;
+  const pending =
+    watched !== null
+      ? (
+          await db
+            .prepare("SELECT seq, subscription_id, created, tier, status FROM stripe_pending_events WHERE customer_id = ? ORDER BY seq")
+            .bind(watched)
+            .all<PendingRow>()
+        ).results
+      : [];
+  const lastPending = pending.length ? pending[pending.length - 1].seq : null;
+
+  const stored = { tier: user.subscription_tier, status: user.subscription_status, at: user.subscription_event_at };
+  const next = await resolveState(
+    stored,
+    [...pending.map((row) => ({ subscriptionId: row.subscription_id, tier: row.tier, status: row.status, at: row.created })), ...incoming],
+    linked,
+    readPlan,
+  );
+
+  const effects: Fragment[] = [];
+  if (next) {
+    effects.push({
+      sql: `UPDATE users SET stripe_customer_id = ?, subscription_tier = ?, subscription_status = ?,
+              subscription_event_at = ?, updated_at = ? WHERE id = ?`,
+      args: [linked, next.tier, next.status, next.at, now(), user.id],
+    });
+  } else if (linked !== user.stripe_customer_id) {
+    effects.push({
+      sql: "UPDATE users SET stripe_customer_id = ?, updated_at = ? WHERE id = ?",
+      args: [linked, now(), user.id],
+    });
+  }
+  if (lastPending !== null) {
+    effects.push({
+      sql: "DELETE FROM stripe_pending_events WHERE customer_id = ? AND seq <= ?",
+      args: [watched, lastPending],
+    });
   }
 
-  if (metadata?.userId) {
-    await db
-      .prepare(
-        "UPDATE users SET stripe_customer_id = COALESCE(stripe_customer_id, ?), subscription_tier = ?, subscription_status = ?, updated_at = ? WHERE id = ?",
-      )
-      .bind(customer ?? null, tier, status ?? null, now(), metadata.userId)
-      .run();
-    return;
+  return {
+    // The plan was made from this account row and these pending events. If
+    // another delivery changed either first, write nothing and plan again.
+    precondition: {
+      sql: `EXISTS (SELECT 1 FROM users WHERE id = ? AND subscription_event_at IS ? AND stripe_customer_id IS ?
+                      AND subscription_tier = ? AND subscription_status IS ?)
+            AND (SELECT MAX(seq) FROM stripe_pending_events WHERE customer_id IS ?) IS ?`,
+      args: [
+        user.id,
+        user.subscription_event_at,
+        user.stripe_customer_id,
+        user.subscription_tier,
+        user.subscription_status,
+        watched,
+        lastPending,
+      ],
+    },
+    effects,
+  };
+}
+
+/** Stripe's own account of a customer's plan. */
+type AuthoritativeReader = (customer: string) => Promise<{ tier: Tier; status: string }>;
+
+const CUSTOMER_ID = /^cus_[A-Za-z0-9_]+$/;
+const TIER_RANK: Record<Tier, number> = { concept: 0, studio: 1, production: 2 };
+
+/**
+ * Read a customer's plan from all of their subscriptions, not only the one an
+ * event names: two events that tie can be about different subscriptions (one
+ * cancelled, one started). A paying subscription wins over one that is not,
+ * then the higher tier, then the newer subscription. The result is remembered
+ * for the delivery, so re-planning does not read Stripe again.
+ */
+function authoritativeReader(stripeKey: string | undefined): AuthoritativeReader {
+  const reads = new Map<string, Promise<{ tier: Tier; status: string }>>();
+  return (customer) => {
+    let read = reads.get(customer);
+    if (!read) {
+      read = (async () => {
+        if (!stripeKey) throw capabilityRefused("Billing is not configured", "billing.webhook", "setting_missing");
+        const list = await listCustomerSubscriptions(stripeKey, customer);
+        const subscriptions = Array.isArray(list?.data) ? list.data : [];
+        if (
+          !subscriptions.length ||
+          list.has_more ||
+          subscriptions.some((subscription) => typeof subscription?.status !== "string" || subscription.customer !== customer)
+        ) {
+          throw new ApiError(502, "Payment provider returned unexpected subscriptions");
+        }
+        const ranked = subscriptions.map((subscription) => {
+          const paying = subscription.status === "active" || subscription.status === "trialing";
+          const tier = tierFor(subscription.status, subscription.items?.data?.[0]?.price?.lookup_key);
+          const created = Number.isSafeInteger(subscription.created) ? (subscription.created as number) : 0;
+          return { tier, status: subscription.status, paying, created, id: String(subscription.id) };
+        });
+        // A total order, so the answer does not depend on the order of the list.
+        ranked.sort(
+          (a, b) =>
+            Number(b.paying) - Number(a.paying) ||
+            TIER_RANK[b.tier] - TIER_RANK[a.tier] ||
+            b.created - a.created ||
+            (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+        );
+        return { tier: ranked[0].tier, status: ranked[0].status };
+      })();
+      reads.set(customer, read);
+    }
+    return read;
+  };
+}
+
+/**
+ * Decide what the account's plan becomes, or null to leave it as stored.
+ *
+ * Stripe does not deliver in order, and `created` has one-second resolution,
+ * so two different changes can carry the same timestamp. A strictly newer
+ * event wins and a strictly older one is stale. Anything else — events that
+ * tie with each other or with the stored state while saying different things,
+ * or an event with no timestamp against a dated account — is not decided by
+ * delivery order: the customer's subscriptions are read back from Stripe and
+ * that is applied. Both delivery orders therefore end on the same plan.
+ *
+ * Not covered: an event with no timestamp against an account that has never
+ * stored one is applied on arrival. Stripe always sends `created`.
+ */
+async function resolveState(
+  stored: { tier: string; status: string | null; at: number | null },
+  candidates: SubscriptionState[],
+  customer: string | null,
+  readPlan: AuthoritativeReader,
+): Promise<{ tier: Tier; status: string | null; at: number | null } | null> {
+  if (!candidates.length) return null;
+  const same = (a: { tier: string; status: string | null }, b: { tier: string; status: string | null }) =>
+    a.tier === b.tier && a.status === b.status;
+
+  let at: number | null;
+  if (candidates.some((candidate) => candidate.at === null)) {
+    // Nothing to order an undated event against but a never-dated account.
+    if (candidates.length === 1 && stored.at === null) return candidates[0];
+    at = candidates.reduce<number | null>((max, c) => (c.at !== null && (max === null || c.at > max) ? c.at : max), stored.at);
+  } else {
+    const newest = Math.max(...candidates.map((candidate) => candidate.at as number));
+    if (stored.at !== null && newest < stored.at) return null;
+    const contenders = candidates.filter((candidate) => candidate.at === newest);
+    at = newest;
+    const agree = contenders.every((candidate) => same(candidate, contenders[0]));
+    const tiesStored = stored.at !== null && newest === stored.at;
+    if (agree && !tiesStored) return contenders[0];
+    if (agree && same(contenders[0], stored)) return null;
   }
 
-  console.error("Subscription event could not be attributed to a user", { customer, status });
+  // Left unclaimed (non-2xx), so the event is retried rather than guessed at.
+  // The id goes into a Stripe URL, so it must look like one.
+  if (!customer || !CUSTOMER_ID.test(customer)) {
+    throw badRequest("Subscription event order is ambiguous and it names no usable customer");
+  }
+  return { ...(await readPlan(customer)), at };
 }
 
 export default billing;

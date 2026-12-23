@@ -6,9 +6,17 @@ export default {
   theme: {
     extend: {
       borderRadius: {
-        lg: ".5625rem", /* 9px */
-        md: ".375rem", /* 6px */
-        sm: ".1875rem", /* 3px */
+        // House rule: 3 to 4 px radii. xl is pinned too so older rounded-xl
+        // classes land in range.
+        xl: "4px",
+        lg: "4px",
+        md: "4px", // canvas: the Generate button measures 4 px
+        sm: "3px",
+      },
+      fontSize: {
+        // House rule: interface text 11 to 12.5 px in the monospace family.
+        xs: ["11px", { lineHeight: "16px" }],
+        sm: ["12.5px", { lineHeight: "18px" }],
       },
       colors: {
         // Flat / base colors (regular buttons)
@@ -76,6 +84,11 @@ export default {
           border: "var(--sidebar-accent-border)"
         },
         status: {
+          blockout: "hsl(210 9% 55%)",
+          draft: "hsl(38 92% 55%)",
+          final: "hsl(var(--primary))",
+          generating: "hsl(196 72% 69%)",
+          failed: "hsl(var(--destructive))",
           online: "rgb(34 197 94)",
           away: "rgb(245 158 11)",
           busy: "rgb(239 68 68)",

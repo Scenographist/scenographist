@@ -1,30 +1,64 @@
+import { API_BUILD_HEADER } from "../shared/release";
 import "../shared/registrations";
 import { createBreakdownRoutes } from "./routes/breakdown";
 import type { BreakdownModel } from "./services/breakdown";
 import sceneRoutes from "./routes/scenes";
+import { capabilityInventory, publicInventory } from "./services/capabilities";
 import dashboardRoutes from "./routes/dashboard";
 import { createJobRoutes, type JobServices } from "./routes/jobs";
+import { retryJob } from "./services/jobs";
+import { priceFor } from "./services/pricing";
 import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import type { AppEnv } from "./env";
 import { onError } from "./lib/errors";
 import { requireAuth } from "./middleware/auth";
-import { rateLimit } from "./middleware/rateLimit";
+import { rateLimit, exemptFromDefaultLimit } from "./middleware/rateLimit";
+import reviewRoutes from "./routes/review";
+import exportRoutes from "./routes/exports";
+import exportReadinessRoutes from "./routes/export-readiness";
+import tokenRoutes from "./routes/tokens";
+import mcpRoutes from "./routes/mcp";
+import oauthRoutes from "./routes/oauth";
+import cadPartRoutes from "./routes/cad-parts";
+import buildSheetRoutes from "./routes/buildsheet";
+import imageLayoutRoutes from "./routes/imageLayout";
+import materialRoutes from "./routes/materials";
 import authRoutes from "./routes/auth";
+import adminRoutes from "./routes/admin";
+import fleetRoutes from "./routes/fleet";
+import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
+import { telemetry, pruneTelemetry } from "./middleware/telemetry";
+import { recoverExports } from "./services/export/dispatch";
 import projectRoutes from "./routes/projects";
+import projectEstimateRoutes from "./routes/project-estimates";
 import messageRoutes from "./routes/messages";
 import taskRoutes from "./routes/tasks";
 import assetRoutes from "./routes/assets";
+import briefDraftRoutes from "./routes/briefDrafts";
 import billingRoutes from "./routes/billing";
 import generationRoutes from "./routes/generation";
-import { handleGenerationBatch, type GenerationMessage } from "./queue";
+import dressRoutes from "./routes/dress";
+import takeRoutes from "./routes/takes";
+import publicationRoutes from "./routes/publications";
+import { createCommandRoutes } from "./routes/commands";
+import worldRoutes from "./routes/worlds";
+import { createPartRoutes } from "./routes/parts";
+import hostFileRoutes from "./routes/hostFiles";
+import type { CommandModel } from "./services/sceneCommands";
+import { handleQueueBatch, type QueueBody } from "./queue";
 import type { Env } from "./env";
+import { apiRelease, servingApiBuild } from "./lib/release";
 
 /**
- * jobServices: #9's retryJob and estimate. Until #9 lands nothing is passed,
- * and scene-wide retry answers 503 rather than inventing a job service.
+ * jobServices: retry and estimate for the render queue.
+ * commandModel: the command-rail planner; tests inject a canned model.
  */
-export function createApp(breakdownModel?: BreakdownModel, jobServices: JobServices = {}) {
+export function createApp(
+  breakdownModel?: BreakdownModel,
+  jobServices: JobServices = {},
+  commandModel?: CommandModel,
+) {
   const app = new Hono<AppEnv>();
 
   /**
@@ -35,7 +69,7 @@ export function createApp(breakdownModel?: BreakdownModel, jobServices: JobServi
   app.use("*", async (c, next) => {
     // A DO 101 has immutable headers; security headers apply to HTTP, not upgrades.
     if (
-      /^\/api\/scenes\/[^/]+\/live$/.test(c.req.path) &&
+      /^\/api\/(scenes|review)\/[^/]+\/live$/.test(c.req.path) &&
       c.req.header("Upgrade")?.toLowerCase() === "websocket"
     )
       return next();
@@ -48,6 +82,12 @@ export function createApp(breakdownModel?: BreakdownModel, jobServices: JobServi
   });
 
   /**
+   * Correlation id and request rollups (#127). First on /api/* so it sees
+   * every outcome, including the 401s and 429s of the gates below.
+   */
+  app.use("/api/*", telemetry);
+
+  /**
    * Auth gate across the whole API surface, ahead of every route.
    *
    * This is deliberately deny-by-default: routes that should be reachable
@@ -57,28 +97,80 @@ export function createApp(breakdownModel?: BreakdownModel, jobServices: JobServi
    */
   app.use("/api/*", requireAuth);
 
-  /** Baseline throttle; auth and generation routes add their own tighter limits. */
-  app.use("/api/*", rateLimit("RL_DEFAULT"));
+  /**
+   * Super admin gate (#126) for the whole /api/admin prefix, so an admin
+   * route is refused by default. None of the authenticator prefixes or public
+   * paths in middleware/auth.ts overlaps /api/admin, so only a session cookie
+   * can get this far. State-changing admin requests must also come from this
+   * origin with a JSON body (CSRF guard), checked first.
+   */
+  app.use("/api/admin/*", requireSameOriginJson);
+  app.use("/api/admin/*", requireSuperAdmin);
 
-  app.get("/api/health", (c) =>
-    c.json({
+  /**
+   * Baseline throttle; auth and generation routes add their own tighter limits.
+   * Review links and MCP apply their own limiters and never spend this budget.
+   */
+  const defaultLimit = rateLimit("RL_DEFAULT");
+  app.use("/api/*", (c, next) =>
+    exemptFromDefaultLimit(c.req.path) ? next() : defaultLimit(c, next),
+  );
+
+  app.use("/api/*", (c, next) => {
+    if (["/api/release", "/api/health", "/api/capabilities"].includes(c.req.path)) {
+      const stamp = servingApiBuild(c.env);
+      if (stamp) c.header(API_BUILD_HEADER, stamp);
+    }
+    return next();
+  });
+  app.get("/api/release", c => { c.header("Cache-Control","no-store"); return c.json(apiRelease(c.env)); });
+  app.get("/api/health", (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json({
       status: "ok",
       environment: c.env.ENVIRONMENT,
       timestamp: new Date().toISOString(),
-    }),
-  );
+    });
+  });
+
+  // #132: what this environment can do, for anyone (no setting names or values).
+  app.get("/api/capabilities", async (c) => {
+    c.header("Cache-Control", "public, max-age=30");
+    return c.json(publicInventory(await capabilityInventory(c.env)));
+  });
 
   app.route("/", createBreakdownRoutes(breakdownModel));
   app.route("/", sceneRoutes);
+  app.route("/", createPartRoutes());
   app.route("/", dashboardRoutes);
   app.route("/", createJobRoutes(jobServices));
   app.route("/", authRoutes);
+  app.route("/", adminRoutes);
+  app.route("/", fleetRoutes);
   app.route("/", projectRoutes);
+  app.route("/", projectEstimateRoutes);
   app.route("/", messageRoutes);
   app.route("/", taskRoutes);
   app.route("/", assetRoutes);
+  app.route("/", briefDraftRoutes);
   app.route("/", billingRoutes);
   app.route("/", generationRoutes);
+  app.route("/", reviewRoutes);
+  app.route("/", exportRoutes);
+  app.route("/", exportReadinessRoutes);
+  app.route("/", tokenRoutes);
+  app.route("/", mcpRoutes);
+  app.route("/", oauthRoutes);
+  app.route("/", buildSheetRoutes);
+  app.route("/", cadPartRoutes);
+  app.route("/", imageLayoutRoutes);
+  app.route("/", materialRoutes);
+  app.route("/", dressRoutes);
+  app.route("/", takeRoutes);
+  app.route("/", publicationRoutes);
+  app.route("/", createCommandRoutes(commandModel));
+  app.route("/", worldRoutes);
+  app.route("/", hostFileRoutes);
 
   // Unmatched /api/* is a 404 as JSON, never the SPA shell — otherwise a typo'd
   // endpoint returns index.html with a 200 and the client parses HTML as JSON.
@@ -89,14 +181,34 @@ export function createApp(breakdownModel?: BreakdownModel, jobServices: JobServi
   app.onError(onError);
   return app;
 }
-const app = createApp();
+/**
+ * #9's job service for the render queue (#14). A retry is priced from the
+ * job's own kind, provider and quality; prompt jobs and unpriced rows have no
+ * estimate, and the queue then shows "Estimate unavailable".
+ */
+export const jobServices: JobServices = {
+  retry: retryJob,
+  estimate: async (_env, row) => {
+    if (!row.kind || !row.provider || (row.quality !== "draft" && row.quality !== "final")) return null;
+    try {
+      return priceFor(row.kind, row.provider, row.quality).credits;
+    } catch {
+      return null;
+    }
+  },
+};
+const app = createApp(undefined, jobServices);
 
 export { SceneGraph } from "./durable/SceneGraph";
 export { GenerationJob } from "./durable/GenerationJob";
 
 export default {
   fetch: app.fetch,
-  /** Queue consumer for long-running 3D generation. */
-  queue: (batch: MessageBatch<GenerationMessage>, env: Env) =>
-    handleGenerationBatch(batch, env),
+  scheduled: (controller: ScheduledController, env: Env, ctx: ExecutionContext) => {
+    ctx.waitUntil(pruneTelemetry(env,controller.scheduledTime).catch(()=>{console.warn("Telemetry retention failed");}));
+    // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).
+    ctx.waitUntil(recoverExports(env).catch(()=>{console.warn("Export recovery sweep failed");}));
+  },
+  /** Queue consumer: 3D generation, and one file per message for exports (#20). */
+  queue: (batch: MessageBatch<QueueBody>, env: Env) => handleQueueBatch(batch, env),
 };

@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import type { AppEnv, Env } from "../env";
 import { parseBody, ownedProject } from "./projects";
@@ -11,12 +12,22 @@ import {
   objectInputSchema,
   settingsSchema,
   sceneReplacementSchema,
+  MAX_SCENE_BYTES,
   validateScene,
   type Discipline,
   type Scene,
 } from "../../shared/scene";
 import { sceneRequest, writeScene } from "../services/scene";
 import { ApiError } from "../lib/errors";
+import { createTake, readScene } from "../services/takes";
+import { sceneCreationSchema } from "../../shared/scene-creation";
+import { createFreeScene } from "../services/scene-creation";
+import { NATIVE_COMPOSITION_KEY, nativeCompositionSchema, nativeRegenerationDiff } from "../../shared/native/composition";
+
+const nativePreviewSchema = z.object({
+  baseRevision: z.number().int().nonnegative(),
+  composition: nativeCompositionSchema,
+}).strict();
 
 export const createSceneSchema = z
   .object({
@@ -76,6 +87,10 @@ export async function createScene(
   return scene;
 }
 const scenes = new Hono<AppEnv>();
+scenes.post("/api/scenes/create", async c => {
+  const input = await parseBody(await c.req.json().catch(() => null), sceneCreationSchema);
+  return c.json(await createFreeScene(c.env, c.get("userId"), input), 201);
+});
 scenes.get("/api/projects/:id/scenes", async (c) => {
   await ownedProject(c.env.DB, c.req.param("id"), c.get("userId"));
   const { results } = await c.env.DB.prepare(
@@ -85,20 +100,51 @@ scenes.get("/api/projects/:id/scenes", async (c) => {
     .all<SceneRow>();
   return c.json(results.map(toScene));
 });
-scenes.post("/api/projects/:id/scenes", async (c) =>
-  c.json(
-    await createScene(
-      c.env,
-      c.get("userId"),
-      c.req.param("id"),
-      await parseBody(await c.req.json().catch(() => null), createSceneSchema),
+scenes.post("/api/projects/:id/scenes", async (c) => {
+  const scene = await createScene(
+    c.env,
+    c.get("userId"),
+    c.req.param("id"),
+    await parseBody(await c.req.json().catch(() => null), createSceneSchema),
+  );
+  // Every new scene starts with Take 1 (#10).
+  await createTake(c.env, c.get("userId"), scene.id, {});
+  return c.json(
+    toScene(
+      (await c.env.DB.prepare("SELECT * FROM scenes WHERE id=?").bind(scene.id).first<SceneRow>())!,
     ),
     201,
-  ),
-);
+  );
+});
 scenes.get("/api/scenes/:id", (c) =>
   sceneRequest(c.env, c.get("userId"), c.req.param("id"), "/snapshot"),
 );
+scenes.post("/api/scenes/:id/native-composition/preview", bodyLimit({ maxSize: MAX_SCENE_BYTES }), async c => {
+  const scene = await readScene(c.env, c.get("userId"), c.req.param("id"));
+  const { baseRevision, composition } = await parseBody(await c.req.json().catch(() => null), nativePreviewSchema);
+  if (baseRevision !== scene.revision) {
+    throw new ApiError(409, "Scene revision changed; reload and preview again", { revision: scene.revision });
+  }
+  const saved = nativeCompositionSchema.safeParse(scene.settings[NATIVE_COMPOSITION_KEY]);
+  if (!saved.success) throw new ApiError(409, "The scene has no readable saved native composition");
+  if (saved.data.id !== composition.id || saved.data.revision + 1 !== composition.revision) {
+    throw new ApiError(409, "Native composition changed; reload and preview again", { compositionRevision: saved.data.revision });
+  }
+  let diff: ReturnType<typeof nativeRegenerationDiff>;
+  try {
+    diff = nativeRegenerationDiff(saved.data, composition, saved.data.revision);
+  } catch (error) {
+    throw new ApiError(422, error instanceof Error ? error.message : "Invalid native composition");
+  }
+  const violations = validateScene({
+    ...scene,
+    revision: scene.revision + 1,
+    settings: { ...scene.settings, [NATIVE_COMPOSITION_KEY]: composition },
+  });
+  if (violations.length) throw new ApiError(422, "Proposed native composition violates scene rules", violations);
+  c.header("Cache-Control", "private, no-store");
+  return c.json({ baseRevision, compositionRevision: saved.data.revision, diff });
+});
 scenes.post("/api/scenes/:id/ops", async (c) =>
   writeScene(
     c.env,

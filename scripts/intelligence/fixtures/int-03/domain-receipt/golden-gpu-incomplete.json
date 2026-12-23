@@ -1,0 +1,54 @@
+{
+  "schema": "sceno.intelligence.domain-receipt/v1",
+  "repository": "Scenographist/scenographist",
+  "testedSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+  "run": {
+    "id": "556",
+    "attempt": 3,
+    "job": "gpu-visual"
+  },
+  "domain": "gpu",
+  "check": "gpu.visual-diff",
+  "measuredAt": "2026-12-19T09:15:00Z",
+  "inputs": [
+    {
+      "role": "baseline",
+      "path": "baselines/stage-front.png",
+      "size": 120334,
+      "sha256": "7162353474643b71b278dc5d768d065f29b7aa5ff441037cfd73bff7063be3a9"
+    }
+  ],
+  "oracle": {
+    "name": "pixel-diff",
+    "version": "2.0.1",
+    "independent": true
+  },
+  "receiver": null,
+  "environment": {
+    "kind": "physical",
+    "platform": "linux x86_64",
+    "backend": "WebGPU",
+    "driver": "mesa 24.2"
+  },
+  "measurements": [
+    {
+      "name": "diff.deltae-max",
+      "quantity": "color-difference",
+      "unit": "deltaE2000",
+      "expected": 0,
+      "actual": null,
+      "tolerance": 2.3,
+      "outcome": "unmeasured"
+    },
+    {
+      "name": "diff.pixels",
+      "quantity": "ratio",
+      "unit": "percent",
+      "expected": 0,
+      "actual": 0.02,
+      "tolerance": 0.1,
+      "outcome": "pass"
+    }
+  ],
+  "outcome": "incomplete"
+}

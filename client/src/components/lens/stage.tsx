@@ -1,7 +1,9 @@
+import { formatLength } from "@/lib/units";
 // Stage lens (#16): sightlines and a light plot, in Light mode.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type ComponentProps } from "react";
 import type { SceneObject } from "@shared/scene";
 import {
+  PATCH_LIMITS,
   fixtureTypes,
   stageSettings,
   type FixtureParams,
@@ -19,17 +21,19 @@ import {
   seatingBlockSize,
   sightlines,
   summaryLine,
+  wingsLine,
   type SeatResult,
   type SightlineResult,
 } from "@shared/lens/stage/sightlines";
-import { modeChannels, rigMvr } from "@shared/export/mvr";
+import { modeChannels, patchProblems, rigMvr } from "@shared/export/mvr";
 import { stagePlanPdf, stageSectionPdf } from "@shared/export/plans";
 import { Button } from "@/components/ui/button";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
+import { HANG_DROP, mountProblems, rehangOps } from "@shared/lens/stage/mounting";
 import type { InspectorSectionProps, PanelProps } from "@/components/studio/mode-panels";
-import { Footprints, NumberField, PlanSvg, Section, addObject, download, pts, setSetting, slug, useOverlay, useView } from "./common";
+import { Footprints, NumberField, PlanSvg, Section, addObject, download, pts, setSetting, slug, useOverlay, useView, selectedStroke } from "./common";
 
 const fixtureDefaults: Record<FixtureParams["type"], { beamAngle: number; colour: string; mode: string }> = {
   profile: { beamAngle: 26, colour: "#fff1d6", mode: "1ch" },
@@ -67,39 +71,129 @@ export function hangFixture(bar: SceneObject, offset: number, type: FixtureParam
     group: "lights",
     name: `${type} ${index}`,
     params,
-    position: { x: at.x, y: at.y - 0.25, z: at.z },
+    position: { x: at.x, y: at.y - HANG_DROP, z: at.z },
     size: { width: 0.3, depth: 0.3, height: 0.4 },
   });
 }
 
+type Parsed<T> = { ok: true; value: T } | { ok: false; reason: string };
+
+/** "universe.address" as typed in the patch, against the ranges the scene accepts. */
+export function parsePatchAddress(text: string): Parsed<{ universe: number; address: number }> {
+  const m = /^(\d+)\.(\d+)$/.exec(text.trim());
+  if (!m) return { ok: false, reason: "use universe.address, for example 1.001" };
+  const universe = Number(m[1]), address = Number(m[2]);
+  if (universe < 1 || universe > PATCH_LIMITS.universe) return { ok: false, reason: `universes run from 1 to ${PATCH_LIMITS.universe}` };
+  if (address < 1 || address > PATCH_LIMITS.address) return { ok: false, reason: `addresses run from 1 to ${PATCH_LIMITS.address}` };
+  if (m[2].length > 3) return { ok: false, reason: "use universe.address, for example 1.001" };
+  return { ok: true, value: { universe, address } };
+}
+/** One whole number of the patch: a channel, a universe or an address. */
+export function parsePatchNumber(text: string, what: keyof typeof PATCH_LIMITS): Parsed<number> {
+  const value = Number(text);
+  if (/^\d+$/.test(text.trim()) && value >= 1 && value <= PATCH_LIMITS[what]) return { ok: true, value };
+  return { ok: false, reason: `use a whole number from 1 to ${PATCH_LIMITS[what]}` };
+}
+
+/** What was typed and why it was refused; the saved value is read when the message is shown. */
+interface Refusal { typed: string; reason: string }
+const refusalText = (r: Refusal, saved: string | number) =>
+  `${r.typed.trim() ? `“${r.typed.trim()}”` : "An empty value"} was not saved: ${r.reason}. Still ${saved}.`;
+
+/**
+ * A patch input that never keeps showing a value the scene does not hold. Blur
+ * or Enter commits what was typed; a refused value goes back to the saved one
+ * and reports why, so exports and the patch on screen always agree (#848).
+ */
+function PatchInput<T>({ value, parse, onCommit, onRefusal, ...input }: {
+  value: string | number;
+  parse: (text: string) => Parsed<T>;
+  onCommit: (value: T) => void;
+  onRefusal: (refusal: Refusal | null) => void;
+} & Omit<ComponentProps<"input">, "value" | "onChange" | "onBlur" | "onKeyDown">) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft === null) return;
+    setDraft(null);
+    if (draft === String(value)) return;
+    const parsed = parse(draft);
+    if (parsed.ok) onCommit(parsed.value);
+    else onRefusal({ typed: draft, reason: parsed.reason });
+  };
+  return (
+    <input {...input} value={draft ?? value}
+      onChange={(e) => { setDraft(e.target.value); onRefusal(null); }}
+      onBlur={commit}
+      onKeyDown={(e) => { if (e.key === "Enter") commit(); }} />
+  );
+}
+
+type StageExport = "ground plan" | "section" | "rig MVR" | "flat rig MVR";
 export function StageLightPanel(props: PanelProps) {
   const { scene } = props;
   const { toast } = useToast();
-  const run = async (label: string, fn: () => Promise<void> | void) => {
+  const [busy, setBusy] = useState<StageExport | null>(null);
+  const [failed, setFailed] = useState<{ name: StageExport; message: string } | null>(null);
+  const problems = useMemo(() => patchProblems(scene.objects), [scene.objects]);
+  const writers: Record<StageExport, () => Promise<void> | void> = {
+    "ground plan": async () => download(await stagePlanPdf(scene), `${slug(scene)}-ground-plan.pdf`, "application/pdf"),
+    section: async () => download(await stageSectionPdf(scene), `${slug(scene)}-section.pdf`, "application/pdf"),
+    "rig MVR": () => download(rigMvr(scene), `${slug(scene)}-rig.mvr`, "application/zip"),
+    // Same poses without group nesting, for receivers such as BlenderDMX.
+    "flat rig MVR": () => download(rigMvr(scene, { hierarchy: "flat" }), `${slug(scene)}-rig-flat.mvr`, "application/zip"),
+  };
+  const run = async (name: StageExport) => {
+    if (busy) return;
+    setBusy(name);
     try {
-      await fn();
+      await writers[name]();
+      setFailed((f) => (f?.name === name ? null : f));
     } catch (e) {
-      toast({ title: `${label} failed`, description: e instanceof Error ? e.message : String(e), variant: "destructive" });
+      const message = e instanceof Error ? e.message : String(e);
+      setFailed({ name, message });
+      toast({ title: `Writing ${name} failed`, description: message, variant: "destructive" });
+    } finally {
+      setBusy(null);
     }
   };
+  const hasFixtures = scene.objects.some((o) => o.kind === "fixture" && o.visible);
+  const problemFixtures = new Set(problems.map((p) => p.id)).size;
+  const mvrBlocked = !hasFixtures
+    ? "No fixtures in the scene: hang a fixture to write the rig."
+    : problems.length
+      ? `${problems.length} patch problem${problems.length === 1 ? "" : "s"} on ${problemFixtures} fixture${problemFixtures === 1 ? "" : "s"}: fix the patch before writing MVR.`
+      : "";
   return (
     <div className="text-foreground space-y-2" data-testid="stage-light-panel">
       <div className="flex flex-wrap gap-1">
-        <Button size="sm" variant="ghost" onClick={() => void run("Plan PDF", async () => download(await stagePlanPdf(scene), `${slug(scene)}-ground-plan.pdf`, "application/pdf"))}>
+        <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void run("ground plan")}>
           Ground plan PDF
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => void run("Section PDF", async () => download(await stageSectionPdf(scene), `${slug(scene)}-section.pdf`, "application/pdf"))}>
+        <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void run("section")}>
           Section PDF
+        </Button>
+        <Button size="sm" variant="ghost" disabled={!!busy || !!mvrBlocked} onClick={() => void run("rig MVR")}>
+          Rig MVR
         </Button>
         <Button
           size="sm"
           variant="ghost"
-          disabled={!scene.objects.some((o) => o.kind === "fixture")}
-          onClick={() => void run("MVR", () => download(rigMvr(scene), `${slug(scene)}-rig.mvr`, "application/zip"))}
+          disabled={!!busy || !!mvrBlocked}
+          title="Same rig without group nesting, for receivers that do not compose nested groups (BlenderDMX)"
+          onClick={() => void run("flat rig MVR")}
         >
-          Rig MVR
+          Rig MVR (flat)
         </Button>
       </div>
+      {busy && <p role="status" className="text-xs text-muted-foreground">Writing {busy}…</p>}
+      {mvrBlocked && <p className="text-xs text-muted-foreground" data-testid="mvr-blocked">{mvrBlocked}</p>}
+      {failed && (
+        <p role="alert" className="text-xs text-destructive">
+          Writing {failed.name} failed: {failed.message}. The scene is unchanged.{" "}
+          <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void run(failed.name)}>Retry</Button>
+        </p>
+      )}
+      <p className="text-xs text-muted-foreground">MVR uses generic GDTF profiles for visual reference. Match manufacturer modes and verify the patch in the receiving lighting application before use.</p>
       <Tabs defaultValue="plot">
         <TabsList>
           <TabsTrigger value="plot">Light plot</TabsTrigger>
@@ -121,6 +215,8 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
   const fixtures = scene.objects.filter((o) => o.kind === "fixture");
   const params = fixtures.map((f) => f.params as FixtureParams);
   const patch = patchTable(scene.objects);
+  const [refusals, setRefusals] = useState<Record<string, Refusal | null>>({});
+  const problems = patchProblems(scene.objects);
   const selectedBar = bars.find((b) => selected.includes(b.id)) ?? bars[0];
   // Beam cones in the viewport for the selected fixtures (pools on the floor).
   useOverlay(
@@ -207,7 +303,7 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
           return (
             <g key={b.id} onDragOver={(e) => e.preventDefault()} onDrop={(e) => dropOnBar(b, e)} onClick={(e) => (e.stopPropagation(), onSelect(b.id, e.shiftKey))}>
               <line x1={a.x} y1={a.z} x2={z.x} y2={z.z} stroke="transparent" strokeWidth={0.6} />
-              <line x1={a.x} y1={a.z} x2={z.x} y2={z.z} stroke={selected.includes(b.id) ? "#6ee7b7" : "currentColor"} strokeWidth={0.08} />
+              <line x1={a.x} y1={a.z} x2={z.x} y2={z.z} stroke="currentColor" style={selected.includes(b.id) ? selectedStroke : undefined} strokeWidth={0.08} />
               <text x={a.x - 0.2} y={a.z - 0.2} fontSize={0.4} fill="currentColor" textAnchor="end">{(b.params as LightingPositionParams).label}</text>
             </g>
           );
@@ -216,13 +312,18 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
           const p = f.params as FixtureParams;
           return (
             <g key={f.id} onClick={(e) => (e.stopPropagation(), onSelect(f.id, e.shiftKey))}>
-              <circle cx={f.position.x} cy={f.position.z} r={0.2} fill={p.colour} stroke={selected.includes(f.id) ? "#6ee7b7" : "#000"} strokeWidth={0.05} />
+              <circle cx={f.position.x} cy={f.position.z} r={0.2} fill={p.colour} stroke="#000" style={selected.includes(f.id) ? selectedStroke : undefined} strokeWidth={0.05} />
               <text x={f.position.x} y={f.position.z + 0.55} fontSize={0.32} textAnchor="middle" fill="currentColor">{p.channel}</text>
             </g>
           );
         })}
       </PlanSvg>
       <Section title={`Patch · ${patch.length} fixtures`}>
+        {problems.length > 0 && (
+          <p className="text-xs text-destructive" data-testid="patch-problems">
+            {problems.length} patch problem{problems.length === 1 ? "" : "s"}. MVR export waits until they are fixed.
+          </p>
+        )}
         {patch.length ? (
           <table className="w-full text-[11px]" aria-label="Patch table">
             <thead>
@@ -231,17 +332,69 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
               </tr>
             </thead>
             <tbody>
-              {patch.map((r) => (
-                <tr key={r.id} className={selected.includes(r.id) ? "text-emerald-300" : ""} onClick={() => onSelect(r.id, false)}>
-                  <td>{r.channel}</td><td>{r.fixture}</td><td>{r.type}</td><td>{r.position}</td><td>{r.address}</td>
-                  <td><span className="inline-block w-3 h-3 rounded-sm border align-middle" style={{ background: r.colour }} /> {r.colour}</td>
-                  <td>{r.purpose}</td><td><ProvenanceTag value={r.provenance} /></td>
-                </tr>
-              ))}
+              {patch.map((r) => {
+                const f = fixtures.find((x) => x.id === r.id)!;
+                const fp = f.params as FixtureParams;
+                const set = (patchParams: Partial<FixtureParams>) => onEdit([{ type: "set params", id: f.id, params: { ...fp, ...patchParams } }]);
+                const cell = "w-full bg-transparent border-b border-transparent focus:border-border px-0.5";
+                const rowProblems = problems.filter((x) => x.id === r.id);
+                const bad = (field: "channel" | "address") => rowProblems.some((x) => x.field === field);
+                const messageId = `patch-problem-${r.id}`;
+                const refusal = (field: "channel" | "address") => refusals[`${r.id}:${field}`];
+                const refuse = (field: "channel" | "address") => (value: Refusal | null) => setRefusals((all) => ({ ...all, [`${r.id}:${field}`]: value }));
+                const refusalId = (field: "channel" | "address") => `patch-refusal-${field}-${r.id}`;
+                const describedBy = (field: "channel" | "address") =>
+                  [refusal(field) && refusalId(field), bad(field) && messageId].filter(Boolean).join(" ") || undefined;
+                return (
+                  <Fragment key={r.id}>
+                  <tr className={selected.includes(r.id) ? "bg-primary/10 text-primary" : ""} onClick={() => onSelect(r.id, false)}>
+                    <td>
+                      <PatchInput aria-label={`Channel of ${r.fixture}`} aria-invalid={bad("channel") || undefined} aria-describedby={describedBy("channel")} className={`${cell} w-10${bad("channel") ? " text-destructive border-destructive" : ""}`} value={r.channel} disabled={disabled}
+                        parse={(text) => parsePatchNumber(text, "channel")} onRefusal={refuse("channel")}
+                        onCommit={(channel) => { if (channel !== fp.channel) set({ channel }); }} />
+                    </td>
+                    <td>{r.fixture}</td><td>{r.type}</td><td>{r.position}</td>
+                    <td>
+                      <PatchInput aria-label={`DMX address of ${r.fixture}`} aria-invalid={bad("address") || undefined} aria-describedby={describedBy("address")} className={`${cell} w-14${bad("address") ? " text-destructive border-destructive" : ""}`} value={r.address} disabled={disabled}
+                        parse={parsePatchAddress} onRefusal={refuse("address")}
+                        onCommit={(next) => { if (next.universe !== fp.universe || next.address !== fp.address) set(next); }} />
+                    </td>
+                    <td>
+                      <input key={r.colour} type="color" aria-label={`Colour of ${r.fixture}`} className="w-5 h-4 align-middle" defaultValue={r.colour} disabled={disabled}
+                        onBlur={(e) => e.target.value !== fp.colour && set({ colour: e.target.value })} /> {r.colour}
+                    </td>
+                    <td>
+                      <input key={r.purpose} aria-label={`Purpose of ${r.fixture}`} className={cell} defaultValue={r.purpose} disabled={disabled}
+                        onBlur={(e) => e.target.value !== fp.purpose && set({ purpose: e.target.value })} />
+                    </td>
+                    <td><ProvenanceTag value={r.provenance} /></td>
+                  </tr>
+                  {(["channel", "address"] as const).map((field) => refusal(field) && (
+                    <tr key={field}>
+                      <td colSpan={8} id={refusalId(field)} role="alert" className="text-destructive pb-1" data-testid="patch-refusal">
+                        {field === "channel" ? "Channel" : "DMX"} {refusalText(refusal(field)!, r[field])}
+                      </td>
+                    </tr>
+                  ))}
+                  {rowProblems.length > 0 && (
+                    <tr>
+                      <td colSpan={8} id={messageId} className="text-destructive pb-1" data-testid="patch-problem">
+                        {rowProblems.map((x) => x.message).join(" · ")}
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
+                );
+              })}
             </tbody>
           </table>
         ) : (
           <p className="text-xs text-muted-foreground">Add a bar, then hang fixtures on it.</p>
+        )}
+        {scene.objects.some((o) => o.kind === "world") && (
+          <p className="text-[11px] text-amber-500" data-testid="baked-lighting-note">
+            This scene has a world layer. Its lighting is baked into the capture: fixtures light the scene's objects, not the world.
+          </p>
         )}
         <p className="text-[11px] text-muted-foreground">
           Fixtures and bars are scene objects: they appear in the outliner and viewport, and every change here is a scene edit with undo and history.
@@ -286,7 +439,7 @@ export function seatView(seat: SeatResult["seat"], target: { x: number; y: numbe
       z: 0,
     },
     fov: 50,
-    label: `Seat ${seat.section} ${seat.row}${seat.number}`,
+    label: `Row ${seat.row}, seat ${seat.number} · eye ${formatLength(seat.eye.y, undefined, 2)}`,
   };
 }
 
@@ -297,6 +450,10 @@ function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps)
   const [error, setError] = useState("");
   const [seat, setSeat] = useState<SeatResult | null>(null);
   const [drawing, setDrawing] = useState<{ x: number; z: number }[] | null>(null);
+  const [metric, setMetric] = useState<"acting" | "wings">("acting");
+  const [focusSeat, setFocusSeat] = useState(0);
+  const [ringed, setRinged] = useState<number | null>(null);
+  const seatRefs = useRef<(SVGCircleElement | null)[]>([]);
   const cancel = useRef<() => void>();
   const blocks = scene.objects.filter((o) => o.kind === "seating_block");
   const centre = useMemo(() => {
@@ -365,6 +522,57 @@ function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps)
     ]);
   };
   const lostIds = new Set(seat?.blockers ?? []);
+  // A selected set piece highlights the seats it blocks.
+  const pieces = scene.objects.filter((o) => selected.includes(o.id) && o.kind !== "seating_block");
+  const blockedBy = new Set(pieces.map((o) => o.id));
+  const blockedSeats = result ? result.seats.filter((r) => r.blockers.some((id) => blockedBy.has(id))) : [];
+  const value = (r: SeatResult) => (metric === "acting" ? r.visible : 1 - r.wings);
+  const seatLabel = (r: SeatResult) =>
+    `${r.seat.section} ${r.seat.row}${r.seat.number}: ${
+      metric === "acting" ? `${Math.round(r.visible * 100)}% of the acting area` : `sees ${Math.round(r.wings * 100)}% of the wings`
+    }`;
+  // Seats in rows, for arrow-key movement: Left/Right along a row, Up/Down between rows.
+  const rows = useMemo(() => {
+    const out: number[][] = [];
+    const at = new Map<string, number>();
+    result?.seats.forEach((r, i) => {
+      const k = `${r.seat.blockId}|${r.seat.row}`;
+      if (!at.has(k)) at.set(k, out.push([]) - 1);
+      out[at.get(k)!].push(i);
+    });
+    return out;
+  }, [result]);
+  const moveFocus = (to: number) => {
+    setFocusSeat(to);
+    seatRefs.current[to]?.focus();
+  };
+  const onSeatKey = (e: React.KeyboardEvent, i: number) => {
+    if (!result) return;
+    const row = rows.findIndex((r) => r.includes(i));
+    const col = rows[row].indexOf(i);
+    let to: number | null = null;
+    if (e.key === "ArrowLeft") to = rows[row][Math.max(0, col - 1)];
+    else if (e.key === "ArrowRight") to = rows[row][Math.min(rows[row].length - 1, col + 1)];
+    else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      const next = rows[row + (e.key === "ArrowUp" ? -1 : 1)];
+      if (next) {
+        const x = result.seats[i].seat.eye.x;
+        to = next.reduce((best, j) => (Math.abs(result.seats[j].seat.eye.x - x) < Math.abs(result.seats[best].seat.eye.x - x) ? j : best), next[0]);
+      } else to = i;
+    } else if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      setSeat(result.seats[i]);
+      return;
+    } else if (e.key === "Escape" && seat) {
+      e.preventDefault();
+      setSeat(null);
+      return;
+    }
+    if (to === null) return;
+    e.preventDefault();
+    moveFocus(to);
+  };
+  const tabSeat = result ? Math.min(focusSeat, result.seats.length - 1) : 0;
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-1">
@@ -388,6 +596,7 @@ function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps)
         {seat && <Button size="sm" variant="ghost" onClick={() => setSeat(null)}>Leave seat view</Button>}
       </div>
       <NumberField
+        quantity="length"
         label="Target height (m)"
         value={settings.targetHeight}
         step={0.1}
@@ -405,36 +614,111 @@ function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps)
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       {result && <p className="text-xs" data-testid="sightline-summary">{summaryLine(result)}</p>}
       {!blocks.length && <p className="text-xs text-muted-foreground">Add a seating block to check sightlines.</p>}
-      <PlanSvg scene={scene} label="Seating plan" onClick={drawing ? (p) => setDrawing([...drawing, p]) : undefined}>
+      {result && (
+        <div className="flex items-center gap-1" role="radiogroup" aria-label="Heat map">
+          {(["acting", "wings"] as const).map((m) => (
+            <Button key={m} size="sm" role="radio" aria-checked={metric === m} variant={metric === m ? "default" : "ghost"} onClick={() => setMetric(m)}>
+              {m === "acting" ? "Acting area" : "Sees wings"}
+            </Button>
+          ))}
+        </div>
+      )}
+      {result && metric === "wings" && <p className="text-xs" data-testid="wings-summary">{wingsLine(result)}</p>}
+      <PlanSvg scene={scene} label="Seating plan" role={result?.seats.length ? "group" : "img"} onClick={drawing ? (p) => setDrawing([...drawing, p]) : undefined}>
         <Footprints objects={scene.objects.filter((o) => o.kind !== "seating_block")} selected={selected} onSelect={drawing ? undefined : onSelect} highlight={lostIds} />
         <polygon points={pts(drawing ?? settings.actingArea)} fill="#6ee7b7" fillOpacity={0.08} stroke="#6ee7b7" strokeDasharray="0.2 0.1" strokeWidth={0.04} />
         {result?.seats.map((r, i) => (
-          <circle
-            key={i}
-            cx={r.seat.eye.x}
-            cy={r.seat.eye.z}
-            r={0.18}
-            fill={heat(r.visible)}
-            stroke={seat === r ? "#fff" : "none"}
-            strokeWidth={0.06}
-            onClick={(e) => (e.stopPropagation(), setSeat(r))}
-          >
-            <title>{`${r.seat.section} ${r.seat.row}${r.seat.number}: ${Math.round(r.visible * 100)}% of the acting area`}</title>
-          </circle>
+          <g key={i}>
+            {ringed === i && <circle cx={r.seat.eye.x} cy={r.seat.eye.z} r={0.3} fill="none" style={selectedStroke} strokeWidth={0.06} data-testid="seat-focus" />}
+            <circle
+              ref={(el) => {
+                seatRefs.current[i] = el;
+              }}
+              cx={r.seat.eye.x}
+              cy={r.seat.eye.z}
+              r={0.18}
+              role="button"
+              tabIndex={i === tabSeat ? 0 : -1}
+              aria-label={seatLabel(r)}
+              aria-pressed={seat === r}
+              className="outline-none"
+              fill={heat(value(r))}
+              stroke={seat === r ? "#fff" : blockedSeats.includes(r) ? "#f0806a" : "none"}
+              strokeWidth={seat === r ? 0.06 : 0.1}
+              onFocus={() => (setFocusSeat(i), setRinged(i))}
+              onBlur={() => setRinged(null)}
+              onKeyDown={(e) => onSeatKey(e, i)}
+              onClick={(e) => (e.stopPropagation(), setFocusSeat(i), setSeat(r))}
+            >
+              <title>{seatLabel(r)}</title>
+            </circle>
+          </g>
         ))}
       </PlanSvg>
+      {result && (
+        <div className="flex items-center gap-1 text-[10px]" aria-label="Heatmap legend" data-testid="heat-legend">
+          <span>{metric === "acting" ? "0%" : "100%"}</span>
+          {[0, 0.25, 0.5, 0.75, 1].map((v) => (
+            <span key={v} className="inline-block h-2 w-8" style={{ background: heat(v) }} title={`${Math.round((metric === "acting" ? v : 1 - v) * 100)}%`} />
+          ))}
+          <span>{metric === "acting" ? "100% of the acting area seen" : "0% of the wings seen"}</span>
+        </div>
+      )}
+      {pieces.length > 0 && result && (
+        <p className="text-xs text-[#f0806a]" data-testid="blocked-seats">
+          {pieces.map((o) => o.name).join(", ")} {pieces.length > 1 ? "block" : "blocks"} part of the view from {blockedSeats.length} seat{blockedSeats.length === 1 ? "" : "s"}.
+        </p>
+      )}
       {seat && (
         <p className="text-xs" data-testid="seat-detail">
-          Seat {seat.seat.section} {seat.seat.row}
-          {seat.seat.number} sees {Math.round(seat.visible * 100)}% of the acting area.
+          Section {seat.seat.section}, row {seat.seat.row}, seat {seat.seat.number} · eye height {formatLength(seat.seat.eye.y, undefined, 2)} · sees{" "}
+          {Math.round(seat.visible * 100)}% of the acting area · {Math.round(seat.wings * 100)}% of the wings · to stage centre{" "}
+          {formatLength(Math.hypot(centre.x - seat.seat.eye.x, centre.y - seat.seat.eye.y, centre.z - seat.seat.eye.z))} (geometric estimate).
           {seat.blockers.length > 0 && ` Blocked by ${seat.blockers.map((id) => scene.objects.find((o) => o.id === id)?.name ?? id).join(", ")}.`}
         </p>
       )}
-      <p className="text-[11px] text-muted-foreground">Occlusion uses each object's box; a result involving a generated object is visual only.</p>
+      <p className="text-[11px] text-muted-foreground">Click a seat or use the arrow keys, then Enter to sit there; Esc leaves the seat view. Geometric estimates from the scene, not a sightline or accessibility certification. Occlusion uses each object's box; a result involving a generated object is visual only.</p>
     </div>
   );
 }
 
+/** A patch number in the fixture inspector, with the same rules as the patch table. */
+function PatchField({ label, value, disabled, onCommit }: { label: "Channel" | "Universe" | "Address"; value: number; disabled?: boolean; onCommit: (value: number) => void }) {
+  const [refusal, setRefusal] = useState<Refusal | null>(null);
+  const id = useId();
+  return (
+    <div className="text-xs">
+      <label className="block">
+        {label}
+        <PatchInput aria-label={label} inputMode="numeric" aria-describedby={refusal ? id : undefined} className="mt-1 w-full rounded-sm border bg-background px-2 py-1"
+          value={value} disabled={disabled} parse={(text) => parsePatchNumber(text, label.toLowerCase() as keyof typeof PATCH_LIMITS)}
+          onRefusal={setRefusal} onCommit={(next) => { if (next !== value) onCommit(next); }} />
+      </label>
+      {refusal && <p id={id} role="alert" className="text-destructive mt-1">{refusalText(refusal, value)}</p>}
+    </div>
+  );
+}
+
+/** What a bar carries, and a way to repair one whose fixtures were left behind. */
+export function LightingPositionInspector({ scene, object, onEdit, disabled }: InspectorSectionProps) {
+  const { hung, away, stale } = mountProblems(scene, object);
+  const n = hung.length, names = away.slice(0, 5).map((f) => f.name).join(", ");
+  return (
+    <div className="space-y-2 border-t pt-2 text-xs" data-testid="lighting-position-inspector">
+      <p className="text-[11px] uppercase tracking-wider">Lighting position</p>
+      <p>{n ? `Carries ${n} fixture${n === 1 ? "" : "s"}. ${n === 1 ? "It moves and turns" : "They move and turn"} with this bar; focus points stay where they are.` : "No fixtures hang here."}</p>
+      {(away.length > 0 || stale) && (
+        <div role="status" className="space-y-1 text-destructive">
+          {away.length > 0 && <p>{away.length} not where this bar holds {away.length === 1 ? "it" : "them"}: {names}{away.length > 5 ? ", …" : ""}</p>}
+          {stale && <p>The saved height or length disagrees with where the bar is drawn.</p>}
+          <Button size="sm" variant="outline" disabled={disabled} onClick={() => onEdit(rehangOps(scene, object))}>
+            {away.length ? "Put back on the bar" : "Correct the saved size"}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
 export function FixtureInspector({ scene, object, onEdit, disabled }: InspectorSectionProps) {
   const p = object.params as FixtureParams;
   const bars = scene.objects.filter((o) => o.kind === "lighting_position");
@@ -463,7 +747,7 @@ export function FixtureInspector({ scene, object, onEdit, disabled }: InspectorS
               const at = fixtureOnBar(bar, Math.min(p.offset, (bar.params as LightingPositionParams).length));
               onEdit([
                 { type: "set params", id: object.id, params: { ...p, positionId: bar.id } },
-                { type: "move", id: object.id, position: { x: at.x, y: at.y - 0.25, z: at.z } },
+                { type: "move", id: object.id, position: { x: at.x, y: at.y - HANG_DROP, z: at.z } },
               ]);
             }}
           >
@@ -471,9 +755,9 @@ export function FixtureInspector({ scene, object, onEdit, disabled }: InspectorS
             {bars.map((b) => <option key={b.id} value={b.id}>{(b.params as LightingPositionParams).label}</option>)}
           </select>
         </label>
-        <NumberField label="Channel" value={p.channel} step={1} min={1} disabled={disabled} onCommit={(v) => set({ channel: Math.round(v) })} />
-        <NumberField label="Universe" value={p.universe} step={1} min={1} disabled={disabled} onCommit={(v) => set({ universe: Math.round(v) })} />
-        <NumberField label="Address" value={p.address} step={1} min={1} max={512} disabled={disabled} onCommit={(v) => set({ address: Math.round(v) })} />
+        <PatchField label="Channel" value={p.channel} disabled={disabled} onCommit={(channel) => set({ channel })} />
+        <PatchField label="Universe" value={p.universe} disabled={disabled} onCommit={(universe) => set({ universe })} />
+        <PatchField label="Address" value={p.address} disabled={disabled} onCommit={(address) => set({ address })} />
         <NumberField label="Beam angle (°)" value={p.beamAngle} step={1} min={1} max={120} disabled={disabled} onCommit={(v) => set({ beamAngle: v })} />
         <label className="block text-xs">
           Colour
@@ -490,11 +774,11 @@ export function FixtureInspector({ scene, object, onEdit, disabled }: InspectorS
       </label>
       <div className="grid grid-cols-3 gap-2">
         {(["x", "y", "z"] as const).map((k) => (
-          <NumberField key={k} label={`Focus ${k}`} value={p.focus[k]} disabled={disabled} onCommit={(v) => set({ focus: { ...p.focus, [k]: v } })} />
+          <NumberField key={k} quantity="length" label={`Focus ${k}`} value={p.focus[k]} disabled={disabled} onCommit={(v) => set({ focus: { ...p.focus, [k]: v } })} />
         ))}
       </div>
       <p className="text-[11px] text-muted-foreground" data-testid="pool-size">
-        Throw {throwDistance.toFixed(2)} m · pool ⌀ {poolDiameter(throwDistance, p.beamAngle).toFixed(2)} m · {modeChannels(p.type).length} DMX channel{modeChannels(p.type).length > 1 ? "s" : ""}
+        Throw {formatLength(throwDistance, undefined, 2)} · pool ⌀ {formatLength(poolDiameter(throwDistance, p.beamAngle), undefined, 2)} · {modeChannels(p.type).length} DMX channel{modeChannels(p.type).length > 1 ? "s" : ""}
       </p>
     </div>
   );

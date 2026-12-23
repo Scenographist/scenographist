@@ -1,0 +1,6 @@
+[
+  {"name":"platform","kind":"platform","size":{"width":2.4,"depth":1.2,"height":0.4},"params":{"deckThickness":0.1},"expected":{"overall":{"width":2.4,"depth":1.2,"height":0.4},"volumeM3":1.152,"solids":2,"minMm":[-1200,0,0],"maxMm":[1200,1200,400]}},
+  {"name":"stair-landing","kind":"stair","size":{"width":1.2,"depth":3,"height":1.2},"params":{"riser":0.2,"going":0.3},"expected":{"overall":{"width":1.2,"depth":3,"height":1.2},"volumeM3":3.24,"solids":7,"minMm":[-600,0,0],"maxMm":[600,3000,1200]}},
+  {"name":"stepped-landing","kind":"stepped_platform","size":{"width":2,"depth":2,"height":1},"params":{"steps":3,"treadDepth":0.4,"riserHeight":0.2,"thickness":0.018},"expected":{"overall":{"width":2,"depth":2,"height":1},"volumeM3":2.56,"solids":4,"minMm":[-1000,0,0],"maxMm":[1000,2000,1000]}},
+  {"name":"deck-only","kind":"platform","size":{"width":0.5,"depth":0.25,"height":0.018},"params":{"deckThickness":0.018},"expected":{"overall":{"width":0.5,"depth":0.25,"height":0.018},"volumeM3":0.00225,"solids":1,"minMm":[-250,0,0],"maxMm":[250,250,18]}}
+]

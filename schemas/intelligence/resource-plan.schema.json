@@ -1,0 +1,480 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scenographist.invalid/intelligence/resource-plan-v1",
+  "title": "Private resource plan and cost review of the intelligence stack (SCENO-INT-18, #598)",
+  "description": "A typed plan for a Cloudflare stack separate from production. It provisions nothing. Isolation from production, the public key registry, dead-letter queues (retention, metrics binding, monitoring), the owner alert, secret holders, Access, cron bounds, the budget, the kill switch, approvals and placeholders are checked by checkPlan in scripts/intelligence/resource-plan.mjs, not by this schema. The contract name scenographist.intelligence.resource-plan/1 and the schema id name the same version.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "contract", "issue", "revision", "status", "authorityMatrix", "productionSources", "exampleConfig", "namePrefix", "account", "worker", "metricsWorker", "databases", "publicKeyRegistry", "buckets", "queues", "deadLetterQueues", "ownerAlert", "access", "secrets", "crons", "budget", "killSwitch", "approvals"],
+  "properties": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version"],
+      "properties": {
+        "id": { "const": "https://scenographist.invalid/intelligence/resource-plan-v1" },
+        "version": { "const": 1 }
+      }
+    },
+    "contract": { "const": "scenographist.intelligence.resource-plan/1" },
+    "issue": { "const": 598 },
+    "revision": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "status": { "const": "plan-only" },
+    "authorityMatrix": { "const": "docs/intelligence/authority-matrix.json" },
+    "productionSources": {
+      "description": "Repository files the production names are read from at check time. The checker reads its own fixed list (PRODUCTION_SOURCES in scripts/intelligence/resource-plan.mjs) whatever this says, and reports production-sources-mismatch when this differs.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/path" }
+    },
+    "exampleConfig": { "const": "deployment/intelligence/wrangler.intelligence.example.toml" },
+    "namePrefix": { "type": "string", "pattern": "^[a-z][a-z0-9-]{2,30}-$" },
+    "account": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "status", "reason"],
+      "properties": {
+        "id": { "$ref": "#/$defs/placeholder" },
+        "status": { "const": "unknown" },
+        "reason": { "$ref": "#/$defs/text" }
+      }
+    },
+    "worker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "main", "workersDev", "previewUrls", "routes", "authorityResource", "owningIssue", "purpose"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "$ref": "#/$defs/resourceName" },
+        "main": { "$ref": "#/$defs/path" },
+        "workersDev": { "type": "boolean" },
+        "previewUrls": { "type": "boolean" },
+        "routes": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/text" } },
+        "authorityResource": { "$ref": "#/$defs/id" },
+        "owningIssue": { "$ref": "#/$defs/issue" },
+        "purpose": { "$ref": "#/$defs/text" }
+      }
+    },
+    "metricsWorker": {
+      "description": "The Worker that alone holds the dead-letter queue's producer binding and answers metrics() over a service binding (#601). A plan without one is a finding of checkPlan.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["id", "name", "main", "exampleConfig", "workersDev", "previewUrls", "routes", "authorityResource", "owningIssue", "purpose"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "$ref": "#/$defs/resourceName" },
+        "main": { "$ref": "#/$defs/path" },
+        "exampleConfig": { "const": "deployment/intelligence/wrangler.intelligence-dlq-metrics.example.toml" },
+        "workersDev": { "type": "boolean" },
+        "previewUrls": { "type": "boolean" },
+        "routes": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/text" } },
+        "authorityResource": { "$ref": "#/$defs/id" },
+        "owningIssue": { "$ref": "#/$defs/issue" },
+        "purpose": { "$ref": "#/$defs/text" }
+      }
+    },
+    "databases": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "binding", "name", "databaseId", "bindingUse", "bindingEnforcement", "authorityResource", "owningIssue", "purpose"],
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "binding": { "$ref": "#/$defs/binding" },
+          "name": { "$ref": "#/$defs/resourceName" },
+          "databaseId": { "$ref": "#/$defs/placeholder" },
+          "bindingUse": { "description": "A D1 binding covers the whole database and cannot be made read-only. read-only is a declaration the owning issue enforces with a static test (bindingEnforcement).", "enum": ["read-write", "read-only"] },
+          "bindingEnforcement": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["allowedStatements", "enforcedBy", "enforcement"],
+            "properties": {
+              "allowedStatements": { "enum": ["select", "any"] },
+              "enforcedBy": { "$ref": "#/$defs/issue" },
+              "enforcement": { "$ref": "#/$defs/text" }
+            }
+          },
+          "authorityResource": { "$ref": "#/$defs/id" },
+          "owningIssue": { "$ref": "#/$defs/issue" },
+          "purpose": { "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "publicKeyRegistry": {
+      "description": "Where the ingestion public keys live (#599): a D1 table in a planned database, written only by the owner, cached by the Worker for at most maxCacheSeconds. checkPlan checks the database, the writers against the authority matrix and the cache bound.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["database", "table", "rowSchema", "authorityResource", "writers", "maxCacheSeconds", "owningIssue", "purpose"],
+      "properties": {
+        "database": { "$ref": "#/$defs/id" },
+        "table": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$" },
+        "rowSchema": { "const": "schemas/intelligence/ingestion-public-keys.schema.json" },
+        "authorityResource": { "$ref": "#/$defs/id" },
+        "writers": { "type": "array", "maxItems": 8, "uniqueItems": true, "items": { "type": "string", "maxLength": 64 } },
+        "maxCacheSeconds": { "type": "integer", "minimum": 1, "maximum": 60 },
+        "owningIssue": { "$ref": "#/$defs/issue" },
+        "purpose": { "$ref": "#/$defs/text" }
+      }
+    },
+    "buckets": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "binding", "name", "public", "authorityResource", "owningIssue", "purpose"],
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "binding": { "$ref": "#/$defs/binding" },
+          "name": { "$ref": "#/$defs/resourceName" },
+          "public": { "type": "boolean" },
+          "authorityResource": { "$ref": "#/$defs/id" },
+          "owningIssue": { "$ref": "#/$defs/issue" },
+          "purpose": { "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "queues": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "binding", "name", "deadLetterQueue", "maxRetries", "maxBatchSize", "maxBatchTimeoutSeconds", "authorityResource", "owningIssue", "purpose"],
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "binding": { "$ref": "#/$defs/binding" },
+          "name": { "$ref": "#/$defs/resourceName" },
+          "deadLetterQueue": { "type": ["string", "null"], "maxLength": 63 },
+          "maxRetries": { "type": ["integer", "null"], "minimum": 0 },
+          "maxBatchSize": { "type": "integer", "minimum": 1, "maximum": 100 },
+          "maxBatchTimeoutSeconds": { "type": "integer", "minimum": 0, "maximum": 60 },
+          "authorityResource": { "$ref": "#/$defs/id" },
+          "owningIssue": { "$ref": "#/$defs/issue" },
+          "purpose": { "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "deadLetterQueues": {
+      "type": "array",
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "consumer", "replay", "messageRetentionDays", "retentionSetAt", "metricsBinding", "monitoring", "authorityResource", "owningIssue", "purpose"],
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "name": { "$ref": "#/$defs/resourceName" },
+          "consumer": { "const": "none" },
+          "replay": { "const": "owner-approval" },
+          "messageRetentionDays": { "description": "Cloudflare Queues message retention, set when the queue is created (not a wrangler.toml key). 4 days by default, 14 at most; the Free plan keeps messages 24 hours.", "type": "integer", "minimum": 1, "maximum": 14 },
+          "retentionSetAt": { "const": "provisioning" },
+          "metricsBinding": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["binding", "kind", "service", "producerBinding", "use", "sendCalls", "enforcedBy", "enforcement"],
+            "properties": {
+              "binding": { "$ref": "#/$defs/binding" },
+              "kind": { "description": "How the ingestion Worker reaches the queue's metrics. A producer binding can always send, so checkPlan accepts only service.", "enum": ["service", "producer"] },
+              "service": { "$ref": "#/$defs/resourceName" },
+              "producerBinding": { "$ref": "#/$defs/binding" },
+              "use": { "enum": ["metrics-only", "producer"] },
+              "sendCalls": { "enum": ["forbidden", "allowed"] },
+              "enforcedBy": { "$ref": "#/$defs/issue" },
+              "enforcement": { "$ref": "#/$defs/text" }
+            }
+          },
+          "monitoring": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["cron", "database", "statusTable", "records", "expiryWarningDays", "alert"],
+            "properties": {
+              "cron": { "type": "string", "minLength": 9, "maxLength": 64 },
+              "database": { "$ref": "#/$defs/id" },
+              "statusTable": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$" },
+              "records": { "type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": { "enum": ["backlog-count", "backlog-bytes", "oldest-message-age-seconds", "recorded-at"] } },
+              "expiryWarningDays": { "type": "integer", "minimum": 0, "maximum": 14 },
+              "alert": { "$ref": "#/$defs/id" }
+            }
+          },
+          "authorityResource": { "$ref": "#/$defs/id" },
+          "owningIssue": { "$ref": "#/$defs/issue" },
+          "purpose": { "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "ownerAlert": {
+      "description": "The owner alert channel: a Cloudflare send_email binding restricted to one verified destination address. The address is a placeholder here, for good; checkPlan refuses anything else.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["id", "kind", "binding", "destinationAddress", "destinationStatus", "recipients", "content", "uses", "dlqAlertMaxPerDay", "addressVariables", "owningIssue", "purpose"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "const": "send-email" },
+        "binding": { "$ref": "#/$defs/binding" },
+        "destinationAddress": { "$ref": "#/$defs/placeholder" },
+        "destinationStatus": { "const": "unknown" },
+        "recipients": { "const": "destination-address-only" },
+        "content": { "enum": ["codes-and-counts", "payloads"] },
+        "uses": { "type": "array", "maxItems": 4, "uniqueItems": true, "items": { "enum": ["dlq-near-expiry", "kill-switch-engaged"] } },
+        "dlqAlertMaxPerDay": { "type": "integer", "minimum": 0, "maximum": 24 },
+        "addressVariables": {
+          "description": "The Worker variables holding the sender (on a domain with Email Routing) and the recipient (equal to the destination address). Set at provisioning; the addresses never enter the repository.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from", "to"],
+          "properties": { "from": { "const": "INTEL_ALERT_FROM" }, "to": { "const": "INTEL_ALERT_TO" } }
+        },
+        "owningIssue": { "$ref": "#/$defs/issue" },
+        "purpose": { "$ref": "#/$defs/text" }
+      }
+    },
+    "access": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["id", "application", "policies", "defaultDecision"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "application": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "hostname", "hostnameStatus", "reason"],
+          "properties": {
+            "name": { "$ref": "#/$defs/resourceName" },
+            "hostname": { "$ref": "#/$defs/placeholder" },
+            "hostnameStatus": { "const": "unknown" },
+            "reason": { "$ref": "#/$defs/text" }
+          }
+        },
+        "policies": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "action", "include", "purpose"],
+            "properties": {
+              "name": { "$ref": "#/$defs/resourceName" },
+              "action": { "enum": ["non_identity", "allow", "bypass"] },
+              "include": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["kind", "identity"],
+                  "properties": {
+                    "kind": { "enum": ["service-token", "owner-login", "everyone"] },
+                    "identity": { "type": ["string", "null"], "maxLength": 64 }
+                  }
+                }
+              },
+              "purpose": { "$ref": "#/$defs/text" }
+            }
+          }
+        },
+        "defaultDecision": { "const": "deny" }
+      }
+    },
+    "secrets": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "holder", "location", "purpose", "rotation"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{2,63}$" },
+          "holder": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "location": { "enum": ["holder-keystore"] },
+          "purpose": { "$ref": "#/$defs/text" },
+          "rotation": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["intervalDays", "onCompromise"],
+            "properties": {
+              "intervalDays": { "type": "integer", "minimum": 1, "maximum": 365 },
+              "onCompromise": { "$ref": "#/$defs/text" }
+            }
+          }
+        }
+      }
+    },
+    "crons": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["expression", "purpose", "stopsWhenKillSwitchEngaged"],
+        "properties": {
+          "expression": { "type": "string", "minLength": 9, "maxLength": 64 },
+          "purpose": { "$ref": "#/$defs/text" },
+          "stopsWhenKillSwitchEngaged": { "type": "boolean" },
+          "killSwitchExemption": {
+            "description": "Only on a cron that keeps running while the kill switch is engaged. The owner approved one: the read-only dead-letter check.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["task", "allows", "decision"],
+            "properties": {
+              "task": { "const": "dlq-monitor" },
+              "allows": { "type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true, "items": { "enum": ["dlq-metrics-read", "dlq-status-write", "owner-alert-dlq-near-expiry"] } },
+              "decision": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["by", "at", "reference"],
+                "properties": { "by": { "type": "string", "maxLength": 64 }, "at": { "type": "string", "maxLength": 32 }, "reference": { "$ref": "#/$defs/text" } }
+              }
+            }
+          }
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["currency", "monthlyCeiling", "lines", "unknownResources", "ownerMustConfirm"],
+      "properties": {
+        "currency": { "const": "USD" },
+        "monthlyCeiling": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["amount", "currency", "status", "reason"],
+          "properties": {
+            "amount": { "type": ["number", "null"], "minimum": 0 },
+            "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+            "status": { "enum": ["placeholder", "owner-set"] },
+            "reason": { "$ref": "#/$defs/text" }
+          }
+        },
+        "lines": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "oneOf": [{ "$ref": "#/$defs/estimateLine" }, { "$ref": "#/$defs/unknownLine" }] }
+        },
+        "unknownResources": { "type": "array", "maxItems": 32, "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
+        "ownerMustConfirm": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/text" } }
+      }
+    },
+    "killSwitch": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["authorityResource", "initialState", "disables", "engage", "release", "engageRequestKind", "mechanism"],
+      "properties": {
+        "authorityResource": { "const": "kill-switch" },
+        "initialState": { "enum": ["engaged", "released"] },
+        "disables": {
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": { "enum": ["ingestion-endpoint", "queue-consumer", "cron-triggers", "gpu-consumption", "local-install"] }
+        },
+        "exemptCrons": {
+          "description": "The cron expressions that keep running while the switch is engaged; checkPlan requires them to match the crons that carry killSwitchExemption.",
+          "type": "array",
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 9, "maxLength": 64 }
+        },
+        "engage": { "type": "array", "maxItems": 8, "uniqueItems": true, "items": { "type": "string", "maxLength": 64 } },
+        "release": { "type": "array", "maxItems": 8, "uniqueItems": true, "items": { "type": "string", "maxLength": 64 } },
+        "engageRequestKind": { "description": "The ingestion kind of the reviewer's signed, engage-only request (POST /v1/batches/<kind>).", "type": ["string", "null"], "maxLength": 64 },
+        "mechanism": { "$ref": "#/$defs/text" }
+      }
+    },
+    "approvals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["approver", "steps"],
+      "properties": {
+        "approver": { "const": "owner" },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "action", "resources", "status", "approval"],
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "action": { "enum": ["provision", "spend", "store-secret", "deploy"] },
+              "resources": { "type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
+              "status": { "enum": ["not-approved", "approved"] },
+              "approval": {
+                "type": ["object", "null"],
+                "additionalProperties": false,
+                "required": ["by", "at", "reference"],
+                "properties": {
+                  "by": { "type": "string", "maxLength": 64 },
+                  "at": { "type": "string", "maxLength": 64 },
+                  "reference": { "type": "string", "maxLength": 200 }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+    "text": { "type": "string", "minLength": 1, "maxLength": 600 },
+    "issue": { "type": "integer", "minimum": 1, "maximum": 100000 },
+    "path": { "description": "A relative repository path. No segment is . or .., and none starts with two dots.", "type": "string", "pattern": "^\\.?[A-Za-z0-9_-][A-Za-z0-9_.-]*(/\\.?[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$", "maxLength": 200 },
+    "binding": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{1,63}$" },
+    "resourceName": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
+    "placeholder": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "estimateLine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["resource", "kind", "amount", "currency", "basis", "assumptions"],
+      "properties": {
+        "resource": { "$ref": "#/$defs/id" },
+        "kind": { "const": "estimate" },
+        "amount": { "type": "number", "minimum": 0 },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+        "basis": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source", "note"],
+          "properties": {
+            "source": { "$ref": "#/$defs/path" },
+            "note": { "$ref": "#/$defs/text" }
+          }
+        },
+        "assumptions": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/assumption" } }
+      }
+    },
+    "unknownLine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["resource", "kind", "reason", "assumptions"],
+      "properties": {
+        "resource": { "$ref": "#/$defs/id" },
+        "kind": { "const": "unknown" },
+        "reason": { "$ref": "#/$defs/text" },
+        "assumptions": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/assumption" } }
+      }
+    },
+    "assumption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "quantity", "unit", "note"],
+      "properties": {
+        "status": { "const": "assumption" },
+        "quantity": { "type": "number", "minimum": 0 },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "note": { "$ref": "#/$defs/text" }
+      }
+    }
+  }
+}

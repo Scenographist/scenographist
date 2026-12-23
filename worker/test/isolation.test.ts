@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import { env } from "cloudflare:test";
 import { resetDatabase, registerUser, request, requestAs, json, type TestUser } from "./helpers";
 
 beforeEach(resetDatabase);
@@ -60,10 +61,41 @@ describe("anonymous access", () => {
     ["POST", "/api/tasks"],
     ["GET", "/api/tasks/task-1"],
     ["PATCH", "/api/tasks/task-1"],
+    ["PUT", "/api/tasks/task-1/active-sprint"],
     ["DELETE", "/api/tasks/task-1"],
     ["GET", "/api/sprints"],
     ["GET", "/api/sprints/sprint-1"],
     ["POST", "/api/assets"],
+    // Dress (#9)
+    ["GET", "/api/dress/options"],
+    ["POST", "/api/scenes/scene-1/estimate"],
+    ["POST", "/api/scenes/scene-1/dress"],
+    ["POST", "/api/scenes/scene-1/dress-all"],
+    ["GET", "/api/scenes/scene-1/dress/jobs"],
+    ["GET", "/api/scenes/scene-1/objects/object-1/candidates"],
+    ["POST", "/api/jobs/job-1/choose"],
+    ["POST", "/api/jobs/job-1/retry"],
+    ["POST", "/api/jobs/job-1/regenerate"],
+    ["POST", "/api/jobs/job-1/measure"],
+    // Takes (#10)
+    ["GET", "/api/scenes/scene-1/takes"],
+    ["POST", "/api/scenes/scene-1/takes"],
+    ["GET", "/api/takes/take-1"],
+    ["PATCH", "/api/takes/take-1"],
+    ["POST", "/api/takes/take-1/restore"],
+    ["POST", "/api/takes/take-1/branch"],
+    ["POST", "/api/takes/take-1/approve"],
+    ["GET", "/api/takes/take-1/diff/take-2"],
+    // Command rail (#11)
+    ["POST", "/api/scenes/scene-1/commands/propose"],
+    ["POST", "/api/scenes/scene-1/commands/apply"],
+    ["GET", "/api/scenes/scene-1/commands"],
+    ["POST", "/api/commands/cmd-1/undo"],
+    // World layer (#12)
+    ["POST", "/api/scenes/scene-1/worlds"],
+    ["GET", "/api/scenes/scene-1/worlds/estimate"],
+    ["POST", "/api/scenes/scene-1/worlds/scans"],
+    ["PUT", "/api/worlds/scans/upload"],
   ];
 
   it.each(protectedRoutes)("refuses %s %s without a session", async (method, path) => {
@@ -168,6 +200,28 @@ describe("cross-user isolation", () => {
       json("POST", { title: "Probe", projectId: project.id }),
     );
     expect(res.status).toBe(400);
+  });
+
+  it("assigns a backlog task to an owned active sprint once without replacing a concurrent assignment", async () => {
+    const owner = await registerUser("sprint-owner@example.test");
+    const other = await registerUser("sprint-other@example.test");
+    const task = await createTask(owner);
+    await env.DB.batch([
+      ["first", owner.id, "active"], ["second", owner.id, "active"],
+      ["completed", owner.id, "completed"], ["foreign", other.id, "active"],
+    ].map(([id, userId, status]) => env.DB.prepare(`
+      INSERT INTO sprints (id,user_id,name,start_date,end_date,status) VALUES (?, ?, ?, '2026-12-01', '2026-12-31', ?)
+    `).bind(id, userId, id, status)));
+    const assign = (user: TestUser, sprintId: string) => requestAs(user, `/api/tasks/${task.id}/active-sprint`, json("PUT", { sprintId }));
+    expect((await assign(other, "foreign")).status).toBe(404);
+    expect((await assign(owner, "foreign")).status).toBe(409);
+    expect((await assign(owner, "completed")).status).toBe(409);
+
+    const results = await Promise.all([assign(owner, "first"), assign(owner, "second")]);
+    expect(results.map((response) => response.status).sort()).toEqual([200, 409]);
+    const saved = await results.find((response) => response.ok)!.json() as { sprintId: string };
+    expect(await (await assign(owner, saved.sprintId)).json()).toEqual(saved);
+    expect(await (await requestAs(owner, `/api/tasks/${task.id}`)).json()).toEqual(saved);
   });
 
   it("does not serve another user's asset", async () => {

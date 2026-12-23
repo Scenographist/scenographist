@@ -1,0 +1,14 @@
+{
+  "schema": "sceno.intelligence.sealed-eval/v1",
+  "kind": "corpus",
+  "docs": [
+    {
+      "id": "docs-playback",
+      "text": "Project time is an integer count of ticks; see the playback docs for the score format."
+    },
+    {
+      "id": "pasted-answer",
+      "text": "The tick rate lives in shared/playback/ticks.ts."
+    }
+  ]
+}

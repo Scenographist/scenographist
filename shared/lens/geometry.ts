@@ -120,11 +120,15 @@ export function footprint(
   });
 }
 export function polygonArea(points: Vec2[]) {
+  // Translation leaves area unchanged and avoids cancellation of large world
+  // coordinate products when a small footprint is far from the scene origin.
+  if (!points.length) return 0;
+  const origin = points[0];
   let sum = 0;
   for (let i = 0; i < points.length; i++) {
     const a = points[i],
       b = points[(i + 1) % points.length];
-    sum += a.x * b.z - b.x * a.z;
+    sum += (a.x - origin.x) * (b.z - origin.z) - (b.x - origin.x) * (a.z - origin.z);
   }
   return Math.abs(sum) / 2;
 }

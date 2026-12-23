@@ -12,3 +12,21 @@ type WorkerEnv = import("../env").Env;
 declare namespace Cloudflare {
   interface Env extends WorkerEnv {}
 }
+
+// Byte-exact text fixtures (for example golden CSV schedules).
+declare module "*.csv?raw" {
+  const text: string;
+  export default text;
+}
+
+// Documentation read as text, to keep a documented procedure and its test in step.
+declare module "*.md?raw" {
+  const text: string;
+  export default text;
+}
+
+// Worker source read as text, for static checks over what a module can send.
+declare module "*.ts?raw" {
+  const text: string;
+  export default text;
+}

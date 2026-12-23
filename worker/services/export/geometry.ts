@@ -1,0 +1,109 @@
+/**
+ * Shared geometry for the writers. Scene space is metres, right handed, Y up,
+ * positions are box centres and rotation is degrees about X, then Y, then Z
+ * (v' = Rz·Ry·Rx·v), matching objectBox in shared/scene.ts.
+ */
+import type { Scene, SceneObject } from "../../../shared/scene";
+import type { Fidelity } from "./registry";
+
+export type Vec3 = [number, number, number];
+export type Mat3 = [Vec3, Vec3, Vec3]; // rows
+
+/**
+ * Objects drawn in geometry files: visible, not a part of another mesh, and
+ * not a world (#12), which is a splat copied as its own file, never a box.
+ */
+export function drawnObjects(scene: Scene): SceneObject[] {
+  return scene.objects.filter((o) => o.visible && o.kind !== "part" && o.kind !== "world");
+}
+
+export function fidelityOf(objects: Pick<SceneObject, "provenance">[]): Fidelity {
+  return objects.every((o) => o.provenance === "exact") ? "exact" : "visual_only";
+}
+
+export function rotationMatrix(rot: SceneObject["rotation"]): Mat3 {
+  const [ax, ay, az] = [rot.x, rot.y, rot.z].map((d) => (d * Math.PI) / 180);
+  const [cx, sx, cy, sy, cz, sz] = [
+    Math.cos(ax), Math.sin(ax), Math.cos(ay), Math.sin(ay), Math.cos(az), Math.sin(az),
+  ];
+  const rx: Mat3 = [[1, 0, 0], [0, cx, -sx], [0, sx, cx]];
+  const ry: Mat3 = [[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]];
+  const rz: Mat3 = [[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]];
+  return mul(rz, mul(ry, rx));
+}
+
+export function mul(a: Mat3, b: Mat3): Mat3 {
+  return [0, 1, 2].map((i) =>
+    [0, 1, 2].map((j) => a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j]),
+  ) as Mat3;
+}
+
+export function apply(m: Mat3, v: Vec3): Vec3 {
+  return [0, 1, 2].map((i) => m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2]) as Vec3;
+}
+
+/** Quaternion [x, y, z, w] for a rotation matrix (glTF node rotation). */
+export function quaternion(m: Mat3): [number, number, number, number] {
+  const t = m[0][0] + m[1][1] + m[2][2];
+  let x: number, y: number, z: number, w: number;
+  if (t > 0) {
+    const s = 0.5 / Math.sqrt(t + 1);
+    w = 0.25 / s;
+    x = (m[2][1] - m[1][2]) * s;
+    y = (m[0][2] - m[2][0]) * s;
+    z = (m[1][0] - m[0][1]) * s;
+  } else if (m[0][0] > m[1][1] && m[0][0] > m[2][2]) {
+    const s = 2 * Math.sqrt(1 + m[0][0] - m[1][1] - m[2][2]);
+    w = (m[2][1] - m[1][2]) / s;
+    x = 0.25 * s;
+    y = (m[0][1] + m[1][0]) / s;
+    z = (m[0][2] + m[2][0]) / s;
+  } else if (m[1][1] > m[2][2]) {
+    const s = 2 * Math.sqrt(1 + m[1][1] - m[0][0] - m[2][2]);
+    w = (m[0][2] - m[2][0]) / s;
+    x = (m[0][1] + m[1][0]) / s;
+    y = 0.25 * s;
+    z = (m[1][2] + m[2][1]) / s;
+  } else {
+    const s = 2 * Math.sqrt(1 + m[2][2] - m[0][0] - m[1][1]);
+    w = (m[1][0] - m[0][1]) / s;
+    x = (m[0][2] + m[2][0]) / s;
+    y = (m[1][2] + m[2][1]) / s;
+    z = 0.25 * s;
+  }
+  return [x, y, z, w];
+}
+
+/** The eight corners of an object's box in scene space. */
+export function boxCorners(o: Pick<SceneObject, "position" | "size" | "rotation">): Vec3[] {
+  const m = rotationMatrix(o.rotation);
+  const h: Vec3 = [o.size.width / 2, o.size.height / 2, o.size.depth / 2];
+  const corners: Vec3[] = [];
+  for (const sx of [-1, 1])
+    for (const sy of [-1, 1])
+      for (const sz of [-1, 1]) {
+        const r = apply(m, [sx * h[0], sy * h[1], sz * h[2]]);
+        corners.push([o.position.x + r[0], o.position.y + r[1], o.position.z + r[2]]);
+      }
+  return corners;
+}
+
+/** Corner indices (into boxCorners) of the six quads of a box. */
+export const BOX_FACES: [number, number, number, number][] = [
+  [0, 1, 3, 2], // -x
+  [4, 6, 7, 5], // +x
+  [0, 4, 5, 1], // -y
+  [2, 3, 7, 6], // +y
+  [0, 2, 6, 4], // -z
+  [1, 5, 7, 3], // +z
+];
+
+/** Scene (Y up) to Z-up CAD/BIM space: (x, y, z) -> (x, -z, y). Proper rotation. */
+export function toZUp(v: Vec3): Vec3 {
+  return [v[0], -v[2], v[1]];
+}
+
+export function num(v: number, digits = 6): string {
+  const s = (Math.abs(v) < 1e-12 ? 0 : v).toFixed(digits);
+  return s.replace(/\.?0+$/, "") || "0";
+}

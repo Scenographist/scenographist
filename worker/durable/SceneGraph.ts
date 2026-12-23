@@ -1,3 +1,4 @@
+import { isOwnerSceneMedia } from "../lib/scene-media-access";
 import { z } from "zod";
 import type { Env } from "../env";
 import { toScene, type SceneRow } from "../db/rows";
@@ -6,11 +7,13 @@ import {
   batchSchema,
   bytes,
   MAX_SCENE_BYTES,
+  MAX_SCENE_OBJECTS,
   MAX_SCENE_LOG,
   MAX_SCENE_LOG_BYTES,
   sceneSchema,
   sceneReplacementSchema,
   operationSchema,
+  replacementOps,
   sceneAssetKeys,
   SceneValidationError,
   validateScene,
@@ -18,14 +21,64 @@ import {
   type SceneLog,
   type SceneOrigin,
 } from "../../shared/scene";
+import { assertMountsCarried } from "../../shared/lens/stage/mounting";
 import { ApiError } from "../lib/errors";
+import {
+  workspacePreviewInput, workspaceApproval, workspacePlan, WORKSPACE_ADAPTER, WORKSPACE_VALIDATOR,
+  type WorkspaceAction,
+} from "../../shared/workspace-edit";
+import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
+import { CAD_KIND, cadApplySchema, type CadApplyReceipt } from "../../shared/native-cad/saved";
+import { prepareCadApply } from "../services/cad-design";
 import { deriveStage, handoffSucceeded } from "../services/stage";
 
 interface Identity {
   sceneId: string;
   userId: string;
   role: string;
+  /** Reviewer sockets (#19): the review link, the typed name and a socket id. */
+  linkId?: string;
+  /** Persisted with the socket so lease enforcement survives hibernation. */
+  reviewExpiresAt?: number | null;
+  name?: string;
+  sid?: string;
+  camera?: unknown;
 }
+/**
+ * Reviewers on one link share the scene object with its editors. Bound them per
+ * link so one shared URL cannot use up the scene's socket budget.
+ */
+export const MAX_REVIEWERS_PER_LINK = 12;
+/** Write sources that may set a world's providerGroundOffset (#162). */
+const PROVIDER_GROUND_SOURCES = new Set(["worlds", "takes"]);
+const presenceSchema = z
+  .object({
+    type: z.literal("presence"),
+    name: z.string().trim().min(1).max(80).optional(),
+    camera: z
+      .object({
+        position: z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }).strict(),
+        target: z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }).strict(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+interface WorkspaceReceipt {
+  id: string;
+  digest: string;
+  snapshot: string;
+  revision: number;
+  expires: number;
+  action: WorkspaceAction;
+  inverse: Extract<ReturnType<typeof workspacePlan>, { state: "ready" }>["inverse"];
+  patch: WorkspaceReceipt["inverse"];
+}
+
+const WORKSPACE_PREVIEWS = "workspace-edit-previews/v1";
+const APPROVAL_TTL = 5 * 60_000;
+const PREVIEW_RETENTION = 24 * 60 * 60_000;
+
 export class SceneGraph implements DurableObject {
   constructor(
     private state: DurableObjectState,
@@ -46,6 +99,8 @@ export class SceneGraph implements DurableObject {
         { error: e.message, details: e.violations },
         { status: 422 },
       );
+    if (e instanceof SyntaxError)
+      return Response.json({ error: "Invalid JSON operation batch" }, { status: 400 });
     if (e instanceof ApiError)
       return Response.json(
         { error: e.message, details: e.details },
@@ -74,17 +129,72 @@ export class SceneGraph implements DurableObject {
       sceneId: request.headers.get("X-Scene-Id")!,
       userId: request.headers.get("X-User-Id")!,
       role: request.headers.get("X-Scene-Role") ?? "owner",
-    };
+    } as Identity;
+    if (identity.role === "reviewer") {
+      identity.linkId = request.headers.get("X-Review-Link") ?? undefined;
+      if (url.pathname === "/live") {
+        const deadline = request.headers.get("X-Review-Expires-At");
+        if (deadline === null) throw new ApiError(401, "Review link authentication required");
+        identity.reviewExpiresAt = deadline === "" ? null : Number(deadline);
+        if (identity.reviewExpiresAt !== null && (!Number.isSafeInteger(identity.reviewExpiresAt) || identity.reviewExpiresAt <= Date.now()))
+          throw new ApiError(410, "Review access has expired");
+      }
+      identity.name = (request.headers.get("X-Reviewer-Name") ?? "").slice(0, 80) || "Reviewer";
+    }
+    this.expireReviewers();
     const scene = await this.load(identity);
     if (url.pathname === "/live") {
+      if (identity.role === "reviewer" && this.reviewExpired(identity))
+        throw new ApiError(410, "Review access has expired");
       if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
         return new Response(null, { status: 426 });
-      if (this.state.getWebSockets().length >= 100)
+      if (this.state.getWebSockets().filter(ws => ws.readyState === WebSocket.OPEN).length >= 100)
         throw new ApiError(503, "Scene connection limit reached");
+      if (
+        identity.role === "reviewer" &&
+        this.reviewers(identity.linkId).length >= MAX_REVIEWERS_PER_LINK
+      )
+        throw new ApiError(
+          503,
+          `This review link already has ${MAX_REVIEWERS_PER_LINK} reviewers connected; try again when someone leaves`,
+        );
       const pair = new WebSocketPair();
       this.state.acceptWebSocket(pair[1]);
-      pair[1].serializeAttachment(identity);
+      if (identity.role === "reviewer") {
+        identity.sid = crypto.randomUUID();
+        pair[1].serializeAttachment(identity);
+        try { await this.scheduleReviewExpiry(); }
+        catch (error) { pair[1].close(1011, "Reconnect"); throw error; }
+        if (this.reviewExpired(identity)) {
+          this.refuseReviewer(pair[1], identity);
+          return new Response(null, { status: 101, webSocket: pair[0] });
+        }
+        pair[1].send(
+          JSON.stringify({
+            type: "presence-state",
+            self: identity.sid,
+            peers: this.reviewers(identity.linkId)
+              .map((ws) => ws.deserializeAttachment() as Identity)
+              .filter((p) => p.sid !== identity.sid)
+              .map((p) => ({ sid: p.sid, name: p.name, camera: p.camera ?? null })),
+          }),
+        );
+        this.toLink(identity.linkId, { type: "presence", sid: identity.sid, name: identity.name, camera: null }, pair[1]);
+      } else pair[1].serializeAttachment(identity);
       return new Response(null, { status: 101, webSocket: pair[0] });
+    }
+    // Internal (#19): comment rows and decisions go to reviewers on that link.
+    if (url.pathname === "/review-broadcast" && request.method === "POST") {
+      const { linkId, event } = (await request.json()) as { linkId: string; event: unknown };
+      this.toLink(linkId, event);
+      return new Response(null, { status: 204 });
+    }
+    // Internal (#19): a revoked link's sockets are closed at once.
+    if (url.pathname === "/review-close" && request.method === "POST") {
+      const { linkId } = (await request.json()) as { linkId: string };
+      for (const ws of this.reviewers(linkId)) ws.close(4403, "Review link revoked");
+      await this.scheduleReviewExpiry();
+      return new Response(null, { status: 204 });
     }
     if (request.method === "DELETE") {
       await this.env.DB.prepare("DELETE FROM scenes WHERE id=? AND user_id=?")
@@ -92,10 +202,26 @@ export class SceneGraph implements DurableObject {
         .run();
       for (const ws of this.state.getWebSockets())
         ws.close(1000, "Scene deleted");
+      await this.state.storage.deleteAlarm();
       await this.state.storage.deleteAll();
       return new Response(null, { status: 204 });
     }
     if (url.pathname === "/snapshot") return Response.json(scene);
+    if (identity.role === "owner" && request.method === "POST" && url.pathname.startsWith("/workspace-edit/"))
+      return this.workspaceEdit(identity, scene, url.pathname.split("/").at(-1), await request.json());
+
+    if (url.pathname === "/notify" && request.method === "POST") {
+      // Job progress for open editors (#9); no revision, nothing stored.
+      const event = JSON.stringify(await request.json());
+      for (const ws of this.state.getWebSockets()) {
+        try {
+          ws.send(event);
+        } catch {
+          ws.close(1011, "Reconnect");
+        }
+      }
+      return new Response(null, { status: 204 });
+    }
     if (url.pathname === "/log") {
       const since = Number(url.searchParams.get("since") ?? 0),
         objectId = url.searchParams.get("objectId");
@@ -114,7 +240,8 @@ export class SceneGraph implements DurableObject {
             e.ops.some((op) =>
               op.type === "add"
                 ? op.object.id === objectId
-                : "id" in op && op.id === objectId,
+                : ("id" in op && op.id === objectId) ||
+                  (op.type === "set material" && op.partId === objectId),
             ),
         ),
       );
@@ -122,7 +249,19 @@ export class SceneGraph implements DurableObject {
     if (url.pathname === "/replace" && request.method === "PUT") {
       const input=sceneReplacementSchema.parse(await request.json());
       const {objects,baseRevision,...metadata}=input;
-      return this.commit(identity,scene,{baseRevision,ops:[...scene.objects.map(o=>({type:"remove",id:o.id})),...objects.map(object=>({type:"add",object}))]},"drawn","replace",metadata);
+      const ops = replacementOps(scene.objects, objects);
+      // Even an unchanged replacement records a revision, so callers can rely on it.
+      const source = request.headers.get("X-Scene-Source");
+      return this.commit(identity,scene,{baseRevision,ops},"drawn",!source || source === "client" ? "replace" : source,metadata);
+    }
+    if (request.method === "POST" && url.pathname === "/cad-apply") {
+      if (identity.role !== "owner") throw new ApiError(403, "CAD Apply requires the scene owner");
+      const input = cadApplySchema.parse(await request.json());
+      const prepared = await prepareCadApply(this.env, scene, identity.userId, input);
+      if ("replay" in prepared) return Response.json(prepared.replay);
+      await this.commit(identity, scene, { baseRevision: input.baseRevision, ops: prepared.ops },
+        "drawn", "cad-apply", undefined, undefined, prepared);
+      return Response.json(prepared.receipt);
     }
     if (request.method === "POST" && url.pathname === "/ops") {
       if (
@@ -143,6 +282,71 @@ export class SceneGraph implements DurableObject {
     }
     return new Response(null, { status: 404 });
   }
+  private async workspaceEdit(identity: Identity, scene: Scene, path: string | undefined, raw: unknown) {
+    const records = (await this.state.storage.get<WorkspaceReceipt[]>(WORKSPACE_PREVIEWS) ?? [])
+      .filter(record => record.expires + PREVIEW_RETENTION > Date.now());
+    if (path === "preview") {
+      const { action, baseRevision } = workspacePreviewInput.parse(raw);
+      if (baseRevision !== scene.revision) throw new ApiError(409, "Scene changed. Recheck the draft against the current revision.");
+      const plan = workspacePlan(scene, action);
+      if (plan.state !== "ready") return Response.json({ ...plan, revision: scene.revision, quotedCredits: 0 });
+      const id = crypto.randomUUID();
+      const expires = Date.now() + APPROVAL_TTL;
+      const snapshot = await sha256Hex(canonicalJson(scene));
+      const digest = await sha256Hex(canonicalJson({
+        id, sceneId: scene.id, projectId: scene.projectId, revision: scene.revision, snapshot,
+        action, op: plan.op, expires, quotedCredits: 0, adapter: WORKSPACE_ADAPTER, validator: WORKSPACE_VALIDATOR,
+      }));
+      const receipt = { id, digest, snapshot, revision: scene.revision, expires, action, inverse: plan.inverse, patch: plan.op };
+      await this.state.storage.put(WORKSPACE_PREVIEWS, [...records.slice(-31), receipt]);
+      const { inverse: _inverse, ...preview } = plan;
+      return Response.json({ ...preview, id, digest, revision: scene.revision, expires, quotedCredits: 0,
+        adapter: WORKSPACE_ADAPTER, validator: WORKSPACE_VALIDATOR, evidence: action.quantity });
+    }
+    const approval = workspaceApproval.parse(raw);
+    const record = records.find(record => record.id === approval.id && record.digest === approval.digest);
+    if (!record) throw new ApiError(404, "Edit preview not found");
+    const appliedRevision = record.revision + 1;
+    const appliedSource = `workspace-edit:${record.id}`;
+    const undoSource = `workspace-undo:${record.id}`;
+    const sourceAt = async (revision: number) => {
+      const row = await this.env.DB.prepare("SELECT entry FROM scene_operations WHERE scene_id=? AND revision=?")
+        .bind(scene.id, revision).first<{ entry: string }>();
+      return row ? (JSON.parse(row.entry) as SceneLog).source : null;
+    };
+    const applied = scene.revision >= appliedRevision && await sourceAt(appliedRevision) === appliedSource;
+    if (path === "cancel") {
+      if (applied) throw new ApiError(409, "This edit already applied. Use Undo.");
+      await this.state.storage.put(WORKSPACE_PREVIEWS, records.filter(item => item.id !== record.id));
+      return new Response(null, { status: 204 });
+    }
+    if (path === "undo") {
+      if (!applied) throw new ApiError(409, "The original edit is not in the retained scene history");
+      if (scene.revision >= appliedRevision + 1 && await sourceAt(appliedRevision + 1) === undoSource)
+        return Response.json({ scene, revision: appliedRevision + 1, replayed: true });
+      if (scene.revision !== appliedRevision) throw new ApiError(409, "A later edit is present. Keep it and use the inspector to compensate.");
+      return this.commitWorkspace(identity, scene, record.inverse, undoSource, record, "undo");
+    }
+    if (path !== "apply") return new Response(null, { status: 404 });
+    if (applied) return Response.json({ scene, revision: appliedRevision, replayed: true });
+    if (record.expires <= Date.now()) throw new ApiError(409, "Approval expired. Preview the edit again.");
+    if (scene.revision !== record.revision || await sha256Hex(canonicalJson(scene)) !== record.snapshot)
+      throw new ApiError(409, "Scene changed. Recheck the draft against the current revision.");
+    const plan = workspacePlan(scene, record.action);
+    if (plan.state !== "ready") throw new ApiError(422, "The edit no longer passes validation", plan);
+    if (canonicalJson(plan.op) !== canonicalJson(record.patch))
+      throw new ApiError(409, "Preview changed. Recheck before applying.");
+    return this.commitWorkspace(identity, scene, plan.op, appliedSource, record, "apply");
+  }
+  private async commitWorkspace(
+    identity: Identity, scene: Scene, op: WorkspaceReceipt["inverse"], source: string,
+    record: WorkspaceReceipt, phase: "apply" | "undo",
+  ) {
+    const evidence = { approvalId: record.id, digest: record.digest, action: record.action,
+      adapter: WORKSPACE_ADAPTER, validator: WORKSPACE_VALIDATOR, phase };
+    const response = await this.commit(identity, scene, { baseRevision: scene.revision, ops: [op] }, "drawn", source, undefined, evidence);
+    return Response.json({ scene: await response.json(), revision: scene.revision + 1, replayed: false });
+  }
   private async commit(
     identity: Identity,
     scene: Scene,
@@ -150,16 +354,35 @@ export class SceneGraph implements DurableObject {
     origin: SceneOrigin,
     source: string,
     metadata?: Partial<Pick<Scene,"title"|"discipline"|"bounds"|"settings">>,
+    workspaceEvidence?: SceneLog["workspaceEvidence"],
+    cad?: { receipt: CadApplyReceipt; requestDigest: string },
   ): Promise<Response> {
-    const schema=metadata ? batchSchema.extend({ops:z.array(operationSchema).max(1000)}) : batchSchema;
+    // A bounded snapshot can change every mutable field of all 500 objects.
+    // Keep ordinary client batches capped separately; replacements are also
+    // constrained by scene count/byte limits and committed atomically.
+    const schema=metadata ? batchSchema.extend({ops:z.array(operationSchema).max(MAX_SCENE_OBJECTS * 16)}) : batchSchema;
     const batch = schema.parse(raw);
     if (batch.baseRevision !== scene.revision)
       throw new ApiError(409, "Scene revision changed; reload and retry", {
         revision: scene.revision,
       });
+    if (!cad && !(source === "takes" && metadata)) {
+      const cadIds = new Set(scene.objects.filter(object => object.kind === CAD_KIND).map(object => object.id));
+      for (const op of batch.ops) {
+        if ((op.type === "add" && op.object.kind === CAD_KIND) ||
+          ("id" in op && cadIds.has(op.id) && (op.type === "resize" || op.type === "set params" || op.type === "set asset"))) {
+          throw new ApiError(409, "Use CAD Apply to edit an authored CAD recipe or its geometry");
+        }
+      }
+    }
     let next: Scene;
     try {
-      next = applyOps(scene, batch.ops);
+      // Snapshot replacements restore their palette and references together.
+      // Validating new references against the live palette rejects legitimate
+      // take restores; no intermediate state is persisted or broadcast.
+      next = applyOps(metadata?.settings ? { ...scene, settings: metadata.settings } : scene, batch.ops);
+      // A take or a replacement brings back a whole document as it was saved.
+      if (!metadata) assertMountsCarried(scene, next, batch.ops);
     } catch (e) {
       if (e instanceof SceneValidationError) throw e;
       throw new ApiError(
@@ -176,28 +399,71 @@ export class SceneGraph implements DurableObject {
         target.provenance = origin === "drawn" ? "exact" : "visual only";
       if (origin !== "drawn" && ["add","move","resize","rotate","set params","set asset"].includes(op.type)) target.provenance = "visual only";
       if (target.asset) {
-        if (
-          !target.asset.startsWith(`users/${identity.userId}/`) ||
-          target.asset.includes("..")
-        )
+        if (!isOwnerSceneMedia(identity.userId, target.asset, scene.projectId))
           throw new ApiError(400, "Asset must belong to the scene owner");
-        if (op.type === "set asset" || op.type === "add") {
-          const generated = await this.env.DB.prepare(
-            "SELECT id FROM generation_jobs WHERE user_id=? AND r2_key=? LIMIT 1",
-          )
-            .bind(identity.userId, target.asset)
-            .first();
-          if (generated || origin !== "drawn")
-            target.provenance = "visual only";
+        // An uploaded/external mesh has no verified dimensional provenance.
+        // A measured envelope does not certify the mesh placed inside it.
+        target.provenance = "visual only";
+      }
+      if (target.kind === "world") {
+        // A world is never metre-true, whoever wrote it (#12).
+        target.provenance = "visual only";
+        const params = target.params as Record<string, unknown>;
+        for (const field of ["splatKey", "colliderKey", "meshKey"]) {
+          const key = params[field];
+          if (typeof key === "string" && !isOwnerSceneMedia(identity.userId, key, scene.projectId))
+            throw new ApiError(400, "World files must belong to the scene owner");
+        }
+        // The provider's ground offset is the generation pipeline's to write
+        // (#162). Only the pipeline ("worlds") and a take restore ("takes")
+        // may set it. Every other write (a params edit, remove + add in one
+        // batch, a scene replacement, a command) keeps the stored value of a
+        // world that already exists, and a new world gets none, so "Align
+        // ground" only ever restores a value the World API supplied.
+        if (!PROVIDER_GROUND_SOURCES.has(source)) {
+          const before = scene.objects.find((o) => o.id === target.id);
+          const stored = before?.kind === "world" ? (before.params as Record<string, unknown>).providerGroundOffset : undefined;
+          if (stored === undefined) delete params.providerGroundOffset;
+          else params.providerGroundOffset = stored;
         }
       }
       // Editing a generated mesh's size never silently certifies its geometry.
       provenance[target.id] = target.provenance;
     }
+    // A part is a region of its parent's mesh (#23), so it can never be more
+    // exact than the parent: parts of a generated object are visual only,
+    // however they were drawn, and follow the parent when it is regenerated.
+    // Repair older asset-backed "exact" labels on the next committed revision,
+    // including untouched parents before deriving their mesh parts' labels.
+    for (const object of next.objects) {
+      if (object.asset && object.provenance !== "visual only") {
+        object.provenance = "visual only";
+        provenance[object.id] = "visual only";
+      }
+    }
+    const objectsById = new Map(next.objects.map((object) => [object.id, object]));
+    for (const part of next.objects) {
+      if (part.kind !== "part" || part.provenance === "visual only") continue;
+      let parent = objectsById.get(part.parentId!);
+      const seen = new Set([part.id]);
+      // A document need not list parents before descendants. Follow only
+      // mesh-region ancestry: an independently authored object under a
+      // generated object remains exact, since ordinary parents just organize.
+      while (parent && !seen.has(parent.id)) {
+        if (parent.provenance === "visual only") {
+          part.provenance = "visual only";
+          provenance[part.id] = part.provenance;
+          break;
+        }
+        if (parent.kind !== "part") break;
+        seen.add(parent.id);
+        parent = objectsById.get(parent.parentId!);
+      }
+    }
     if (metadata) Object.assign(next,metadata);
     // Lens settings may hold R2 keys (shot thumbnails, LOD files).
     for (const key of sceneAssetKeys(next))
-      if (!key.startsWith(`users/${identity.userId}/`) || key.includes(".."))
+      if (!isOwnerSceneMedia(identity.userId, key, scene.projectId))
         throw new ApiError(400, "Asset must belong to the scene owner");
     next.revision = scene.revision + 1;
     const violations = validateScene(next);
@@ -215,10 +481,29 @@ export class SceneGraph implements DurableObject {
         ops: batch.ops,
         time,
         ...(metadata ? {snapshotRequired:true} : {}),
+        ...(workspaceEvidence ? { workspaceEvidence } : {}),
         provenance,
       };
-    // D1 is the recovery source. Snapshot and operation log commit atomically;
-    // no DO cache can acknowledge an edit which failed to mirror to D1.
+    // Work out retention before committing. Trimming after the transaction
+    // could report a failed request after its edit was already persisted, or
+    // leave an over-budget history when D1 failed during that second write.
+    const encodedEntry = JSON.stringify(entry);
+    const log = await this.env.DB.prepare(
+      "SELECT revision,entry FROM scene_operations WHERE scene_id=? ORDER BY revision DESC",
+    )
+      .bind(scene.id)
+      .all<{ revision: number; entry: string }>();
+    let total = bytes(entry);
+    let cutoff = next.revision - MAX_SCENE_LOG;
+    for (const row of log.results) {
+      total += new TextEncoder().encode(row.entry).length;
+      if (total > MAX_SCENE_LOG_BYTES) {
+        cutoff = Math.max(cutoff, row.revision);
+        break;
+      }
+    }
+    // D1 is the recovery source. Snapshot, accepted batch and both retention
+    // limits share one transaction. Only then acknowledge or broadcast.
     const result = await this.env.DB.batch([
       this.env.DB.prepare(
         "UPDATE scenes SET graph=?,bounds=?,revision=?,updated_at=?,title=?,discipline=?,stage=? WHERE id=? AND user_id=? AND revision=?",
@@ -234,32 +519,20 @@ export class SceneGraph implements DurableObject {
         identity.userId,
         scene.revision,
       ),
+      ...(cad ? [this.env.DB.prepare(
+        `INSERT INTO cad_operations (scene_id, operation_id, object_id, scene_revision, request_digest, receipt)
+         SELECT ?, ?, ?, ?, ?, ? WHERE changes() = 1`,
+      ).bind(scene.id, cad.receipt.operationId, cad.receipt.objectId, next.revision,
+        cad.requestDigest, JSON.stringify(cad.receipt))] : []),
       this.env.DB.prepare(
         "INSERT INTO scene_operations(scene_id,revision,entry) VALUES (?,?,?)",
-      ).bind(scene.id, next.revision, JSON.stringify(entry)),
+      ).bind(scene.id, next.revision, encodedEntry),
       this.env.DB.prepare(
         "DELETE FROM scene_operations WHERE scene_id=? AND revision<=?",
-      ).bind(scene.id, next.revision - MAX_SCENE_LOG),
+      ).bind(scene.id, cutoff),
     ]);
     if (!result[0].meta.changes)
       throw new ApiError(409, "Scene revision changed");
-    const log = await this.env.DB.prepare(
-      "SELECT revision,entry FROM scene_operations WHERE scene_id=? ORDER BY revision DESC",
-    )
-      .bind(scene.id)
-      .all<{ revision: number; entry: string }>();
-    let total = 0;
-    for (const row of log.results) {
-      total += new TextEncoder().encode(row.entry).length;
-      if (total > MAX_SCENE_LOG_BYTES && row.revision !== next.revision) {
-        await this.env.DB.prepare(
-          "DELETE FROM scene_operations WHERE scene_id=? AND revision<=?",
-        )
-          .bind(scene.id, row.revision)
-          .run();
-        break;
-      }
-    }
     // Cache failure cannot roll back a successful D1 commit. Reads recover from D1.
     try {
       await this.state.storage.put("scene", next);
@@ -267,7 +540,9 @@ export class SceneGraph implements DurableObject {
       console.error("Scene cache write failed", e);
     }
     const event = JSON.stringify(entry);
+    // Reviewers look at a frozen take, not the live document.
     for (const ws of this.state.getWebSockets()) {
+      if ((ws.deserializeAttachment() as Identity | null)?.role === "reviewer") continue;
       try {
         ws.send(event);
       } catch {
@@ -279,6 +554,10 @@ export class SceneGraph implements DurableObject {
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
     await this.state.blockConcurrencyWhile(async () => {
       const identity = ws.deserializeAttachment() as Identity;
+      if (identity.role === "reviewer") {
+        this.reviewerMessage(ws, identity, message);
+        return;
+      }
       if (identity.role !== "owner") return;
       try {
         if (
@@ -306,10 +585,101 @@ export class SceneGraph implements DurableObject {
       }
     });
   }
+  private reviewExpired(identity: Identity, now = Date.now()) {
+    // Old sockets lack a lease; require reconnect through the HTTP auth gate.
+    return identity.reviewExpiresAt === undefined ||
+      (identity.reviewExpiresAt !== null && identity.reviewExpiresAt <= now);
+  }
+  private refuseReviewer(ws: WebSocket, identity: Identity) {
+    ws.close(4403, identity.reviewExpiresAt === undefined
+      ? "Review access needs authentication; reopen the link"
+      : "Review access has expired");
+  }
+  private expireReviewers() {
+    for (const ws of this.state.getWebSockets()) {
+      const identity = ws.deserializeAttachment() as Identity | null;
+      if (ws.readyState === WebSocket.OPEN && identity?.role === "reviewer" && this.reviewExpired(identity))
+        this.refuseReviewer(ws, identity);
+    }
+  }
+  private async scheduleReviewExpiry() {
+    let next: number | null = null;
+    const now = Date.now();
+    for (const ws of this.state.getWebSockets()) {
+      const identity = ws.deserializeAttachment() as Identity | null;
+      if (ws.readyState === WebSocket.OPEN && identity?.role === "reviewer" &&
+          typeof identity.reviewExpiresAt === "number" && identity.reviewExpiresAt > now)
+        next = next === null ? identity.reviewExpiresAt : Math.min(next, identity.reviewExpiresAt);
+    }
+    const current = await this.state.storage.getAlarm();
+    if (next === null) { if (current !== null) await this.state.storage.deleteAlarm(); }
+    else if (current !== next) await this.state.storage.setAlarm(next);
+  }
+  async alarm() {
+    this.expireReviewers();
+    await this.scheduleReviewExpiry();
+  }
+  private reviewers(linkId: string | undefined) {
+    return this.state.getWebSockets().filter((ws) => {
+      const a = ws.deserializeAttachment() as Identity | null;
+      return ws.readyState === WebSocket.OPEN && a?.role === "reviewer" && a.linkId === linkId;
+    });
+  }
+  private toLink(linkId: string | undefined, event: unknown, except?: WebSocket) {
+    const data = JSON.stringify(event);
+    for (const ws of this.reviewers(linkId)) {
+      if (ws === except) continue;
+      const identity = ws.deserializeAttachment() as Identity;
+      if (this.reviewExpired(identity)) {
+        this.refuseReviewer(ws, identity);
+        continue;
+      }
+      try {
+        ws.send(data);
+      } catch {
+        /* closed socket; its close handler announces the leave */
+      }
+    }
+  }
+  private reviewerMessage(ws: WebSocket, identity: Identity, message: string | ArrayBuffer) {
+    if (this.reviewExpired(identity)) {
+      this.expireReviewers();
+      return;
+    }
+    let parsed: unknown = null;
+    try {
+      if (typeof message === "string" && message.length <= 4096) parsed = JSON.parse(message);
+    } catch {
+      /* fall through to refusal */
+    }
+    const presence = presenceSchema.safeParse(parsed);
+    if (!presence.success) {
+      // Scene operations (or anything else) from a reviewer change nothing.
+      ws.send(
+        JSON.stringify({
+          error: { error: "Reviewers cannot change the scene" },
+          status: 403,
+        }),
+      );
+      return;
+    }
+    if (presence.data.name) identity.name = presence.data.name;
+    if (presence.data.camera) identity.camera = presence.data.camera;
+    ws.serializeAttachment(identity);
+    this.toLink(
+      identity.linkId,
+      { type: "presence", sid: identity.sid, name: identity.name, camera: identity.camera ?? null },
+      ws,
+    );
+  }
   async webSocketClose(ws: WebSocket, code: number, reason: string) {
+    const identity = ws.deserializeAttachment() as Identity | null;
+    if (identity?.role === "reviewer")
+      this.toLink(identity.linkId, { type: "leave", sid: identity.sid }, ws);
     ws.close(
       code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000,
       reason,
     );
+    if (identity?.role === "reviewer") await this.scheduleReviewExpiry();
   }
 }

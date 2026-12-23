@@ -46,8 +46,21 @@ ordered shot list.
 - The plan view draws each camera's frustum to its focus distance (capped at
   30 m). Shots are reordered by drag and drop; numbers follow the order.
 - "Capture frame" renders the shot's camera view, uploads the PNG and stores
-  its key on the shot. A dolly stores start and end poses with a sampled path;
-  the slider previews the move.
+  its key on the shot. "Draw dolly" takes two clicks on the plan, start then
+  end, at the camera's height and rotation, and stores both poses with a
+  sampled path, drawn on the plan. "Preview start", "Preview end" and the
+  slider look through the camera along the move.
+- "Try an orbit" turns the shot's camera around a chosen object and previews it
+  on the plan and through the camera. Nothing is written until **Save to shot**,
+  which stores an ordinary dolly that older builds read, and changes only that
+  shot's path. **Undo orbit** puts the previous path back while the shot still holds
+  the orbit; Studio's own Undo covers objects, not shots. The preview lists the loop seam, how much of the path keeps each
+  continuity mark's centre in frame, the timed and manual cues inside the shot's
+  frame range, and what is not covered. The pivot itself is kept only in the
+  downloaded record. Rolled cameras are refused, easing and hidden marks are not
+  checked, and USD, model and plan exports still carry the camera's set position.
+- The camera Inspector sets height, pan, tilt and roll as ordinary move and
+  rotate operations.
 - **LED wall check.** Rays through the frame are intersected with the wall's
   inner surface. The panel reports the share of the frame that lands on the
   wall, the share of the wall in view, and warns when the frame leaves the
@@ -77,11 +90,16 @@ default acting area is the stage bounds inset by 0.5 m.
   (or click to hang it on the selected bar). New fixtures take the next
   channel and the next free DMX address. Beam pools are drawn on the plan and,
   for selected fixtures, as cones in the viewport. The patch table lists
-  channel, fixture, type, position, `universe.address`, colour and purpose.
+  channel, fixture, type, position, `universe.address`, colour and purpose;
+  channel, address, colour and purpose are edited in place. With a generated
+  world in the scene, the panel notes that the world's lighting is baked in
+  and the plot's fixtures do not relight it.
 - **Sightlines.** Every seat's eye casts a ray to targets sampled on the acting
   area at 1 m spacing and the target height. The work runs in a Web Worker
   and recomputes when the scene changes. The plan shows a heat map per seat;
-  clicking a seat shows its view and the objects blocking it. The summary
+  clicking a seat shows its view from the eye height (labelled with row, seat
+  and eye height) and outlines the seats a selected piece blocks. A legend
+  reads the heat map's colours. The summary
   reads "N% of seats see the full acting area" and names the set piece hidden
   from the most seats. Seating, bars, fixtures and cameras do not occlude. An
   object that contains a target (the platform a performer stands on) is
@@ -89,11 +107,27 @@ default acting area is the stage bounds inset by 0.5 m.
 - Pool diameter is `2 · throw · tan(beam / 2)`.
 
 Exports: ground plan PDF at 1:50 with centre line (CL) and setting line (SL),
-centre-line section PDF at 1:50, and an MVR 1.6 file. The MVR is a ZIP with
-`GeneralSceneDescription.xml` and one `.gdtf` file per fixture type at the
-root. Each fixture has `FixtureID`, `FixtureIDNumeric` and `UnitNumber`;
-matrices are in mm, Z up; `Address` is the absolute DMX address with
-`break="0"`.
+centre-line section PDF at 1:50, and MVR 1.6. Source world-space positions and
+ZYX mounting rotations are converted to right-handed Z-up/mm. Nested grouping
+uses parent-relative matrices without reapplying source parent transforms.
+Stable UUIDs support repeat exports; FixtureID/Numeric and UnitNumber use the
+channel. Generic GDTF profiles are separated by type/beam angle and labelled
+visual only; source provenance is retained separately. Invalid patches fail
+before export jobs are queued.
+
+Beam aim reuses the focus-basis helpers from #55 through an MVR Beam
+Alignment, expressed in the full mounting frame. Mounting matrices retain the
+stored pitch, yaw and roll; the beam direction and FocusPoint retain the focus.
+Moving-head pan/tilt in root UserData is a yaw-only diagnostic, not DMX or a
+replacement for a manufacturer profile.
+
+The [S08 validation record](s08-mvr-validation.md) documents the five-rig corpus,
+independent pymvr/pygdtf checks in CI and the real local package/direct-download
+regression. No actual Vectorworks, grandMA3, Capture, Depence or Lightwright
+import was available. These application acceptance checks remain open; valid
+archives/readers alone do not establish product compatibility.
+
+General export parser checks also run in `export-parsers` (see `docs/handoff-packages.md`).
 
 ## Games lens (#17): Blockout mode
 
@@ -106,18 +140,38 @@ snap, and LOD keys per object.
   narrow and low doors, gaps too wide to jump, steps higher than the jump,
   and a raised surface with no neighbour, ramp, stair or lower stepping
   surface within a jump.
-- **Overlays:** walkable surfaces, slopes over the limit, cover (low when the
-  top reaches half the capsule, high at full capsule height), collision boxes
-  (generated objects in violet, as visual only) and metric issues.
+- **Overlays,** one at a time: walkable surfaces, slope angle over the
+  limit, collision boxes (generated objects in violet, as visual only), line
+  of sight and cover height (low when the top reaches half the capsule, high
+  at full capsule height). Metric issues are always outlined in coral; a
+  doorway that fails is labelled with its measured width and height.
+- **Line of sight:** click two points on the plan. Each eye stands at eye
+  height above the walkable surface under it; the result reads "Clear" or
+  "Blocked by" the objects in the way, which are outlined.
 - **Walk mode:** WASD to move, Q/E or arrows to turn, Shift to run, Esc to
   stop. The capsule steps up anything no higher than the step height and is
   stopped by anything taller. A minimap shows the path; its length and time
   at run speed are reported.
 - **Budget strip:** triangles, materials, texture memory and draw calls for
   the target platform. Measured in the browser from loaded geometry.
-- **LODs:** "Make LODs" simplifies the selected generated model in the
-  browser to half, a quarter and an eighth of its triangles, uploads each GLB
-  and stores the keys. The slider previews a level beside the original.
+- **Per-object budget:** every object with an asset, over budget first. The
+  full current source file is measured with instance multiplicity, independently
+  of placeholders or hidden part roots. This fresh measurement wins over a
+  stored count from a succeeded job with the same asset key; otherwise the row
+  says "not yet measured". Studio corrects older stored counts when needed.
+  Each object's share is the platform's budget split evenly across these objects.
+- **LODs:** static attribute-aware Meshopt simplification targets half, a
+  quarter and an eighth of source triangles within a fixed approximate error
+  bound. Targets may be missed or levels identical. Each exported GLB is decoded
+  with Studio's configured Draco/Meshopt/KTX2 pipeline and measured before saving.
+  Actual file/geometry bytes and processing times are shown; smaller topology
+  can mean larger files. Unsupported features, including KTX2 texture export,
+  are explicitly refused. Source geometry and provenance remain unchanged.
+  The slider previews uploaded levels using the original source scale, with
+  measured counts beside targets. Saved LODs are bound to the exact source asset;
+  legacy/unbound or replaced-source sets require remaking before preview/export.
+  Cancellation, scene/revision changes and resource disposal are covered by
+  [the LOD validation record](s08-lod-geometry.md).
 - **Kit:** objects sharing an asset, or the same kind and size to the
   centimetre, are grouped with counts. With kit snap on, the move gizmo snaps
   to the grid; "Snap selected" snaps positions in X and Z.
@@ -131,26 +185,39 @@ free space per furniture role and the stored sun setting.
   their areas, and a dimension string per wall. Lengths switch between metres
   and feet and inches to the nearest 1/8 inch; areas stay in m² and add ft²
   in imperial. Rooms are #7 volumes, or any object whose role starts with
-  "room".
+  "room". The switch applies to the whole scene: every length Studio shows
+  follows it. That covers the header, Inspector readouts, viewport dimensions,
+  scale bar and measurements, the Dress, Takes and From image panels, and the
+  stage, film and games lenses. It comes from one store in
+  `client/src/lib/units.ts`, set from `lens-arch` by the studio page. Number
+  fields still take metres, which is the stored unit.
 - **Clearances.** Each furniture object needs free space on its front (its
   local +Z side). An object in that space is a conflict. Each straight route
   between two doors is sampled for its narrowest width, and a route narrower
   than the minimum reads "route narrows to X m, minimum Y m". Conflicts are
   outlined in coral on the plan and in the viewport.
-- **Section cut:** click two points on the plan to see the section, with
-  levels and ceiling heights.
+- **Windows** are drawn with two glazing lines; doors with their swing.
+- **Areas:** clicking a row of the area table selects the room.
+- **Section cut:** drag a line on the plan (or click two points) to see the
+  section, with levels and ceiling heights. Drag either end, A or A', to move
+  the cut.
 - **Light: daylight.** Choose a bundled city, a date and a time. The sun's
   position uses NOAA's general solar position equations, which NOAA states are
   accurate to about one degree. North comes from #7's
   `settings.blockout.northAngle` (0 until it exists). The viewport lights the
   scene from the sun, with shadows and the day's sun path. Saving stores the
-  setting, which also moves the scene to the Lit stage on the dashboard. This
-  is a preview, not a compliance calculation.
+  setting, which also moves the scene to the Lit stage on the dashboard. The
+  panel reads "Preview, not a compliance calculation".
 - **Dress: schedule.** Furniture is grouped by asset, or by name and size to
   the centimetre. The schedule exports as CSV. "Replace from catalogue" swaps
-  the selected item for a generic catalogue item at its nominal size: rename,
-  resize keeping its base on the floor, finish and a note. The finishes board
-  groups objects by material.
+  every object in the selected schedule rows for a generic catalogue item at
+  its nominal size: rename, resize keeping its base on the floor, finish and a
+  note. A row is the line item, so one swap never splits it. Locked objects
+  are skipped. The finishes board
+  groups objects by material, each with a colour swatch: a material written
+  as a hex colour shows that colour, common finish words (oak, walnut, steel,
+  stone, fabric and so on) a fixed colour, anything else a muted colour
+  derived from its name.
 
 ## Open questions and the answers this build uses
 
@@ -159,7 +226,7 @@ without a data migration.
 
 | Issue | Question | Answer used |
 | --- | --- | --- |
-| #15 | Sensor dimensions | Five formats bundled in `shared/lens/film/optics.ts`. The values have **not been checked against current manufacturer datasheets**; do that before release. Any sensor can be entered by hand. |
+| #15 | Sensor dimensions | Five formats bundled in `shared/lens/film/optics.ts`: full frame 36 × 24, Super 35 4-perf 24.89 × 18.66, ALEXA Mini LF open gate 36.70 × 25.54, ALEXA 35 open gate 27.99 × 19.22, Micro Four Thirds 17.3 × 13.0 mm. All five agree with secondary sources, and the two ARRI gates agree with photosite count × pitch (4448 × 3096 at 8.25 µm; 4608 × 3164 at 6.075 µm). ARRI's own pages could not be fetched from the build environment; confirm them there before release. Any sensor can be entered by hand. |
 | #15 | Safe areas | 93% action, 90% title. |
 | #15 | LED occlusion | Not modelled; the panel says so. |
 | #16 | Seat that sees "the full acting area" | Every 1 m sample target visible from the eye. |
@@ -167,6 +234,7 @@ without a data migration.
 | #16 | Sheet sizes | ISO A sheets up to A0; a larger drawing gets a custom sheet rather than tiling. |
 | #17 | Cover thresholds | Half capsule height for low cover, full capsule height for high. |
 | #17 | Run speed, slope limit | 6 m/s and 45°. |
+| #17 | Per-object budget | The platform triangle budget split evenly across objects with an asset. |
 | #17 | Platform budgets | Mobile 300k triangles, 50 materials, 256 MB textures, 150 draw calls; console 5M, 400, 2 GB, 2,000; PC 10M, 800, 4 GB, 4,000. These are working defaults, not platform-holder or engine limits. |
 | #18 | Catalogue | A static first-party list in `shared/lens/arch/schedule.ts`; no third-party data. |
 | #18 | Geocoding | None. Cities are bundled with fixed UTC offsets; daylight saving is not applied. |
@@ -194,3 +262,32 @@ Workers test pool, which shows they run in the Worker runtime as well as the
 browser. ZIP archives (MVR, GDTF) use **fflate**. Every drawing carries a
 provenance mark in its title block and PDF metadata, stating whether any
 visual-only object is drawn.
+
+## Lens design pass (2026-12-08)
+
+The Film, Stage, Games and Interior lens pages were compared with the shipped
+panels and only the missing states were added. Deliberate differences kept:
+
+- Games engine export and its failure/retry live in the Handoff dialog, not a
+  Games tab. Overlay number keys are not bound: 1–4 are the Studio modes.
+- Film Shoot keys are `[` `]` (prime lenses), `Shift+A` (aspect) and `←` `→`
+  (cameras), registered through `lib/shortcuts` while the panel is open. The
+  design's `C` and `W` keys are not bound because the Studio already uses them,
+  and aspect is on `Shift+A` because a focused Take's approve key is `A`.
+  Shots reorder with Alt+↑/↓ or the row's arrow buttons.
+- Walk mode's `R` drops a route waypoint inside the existing walk-mode key
+  capture, because the Studio's `R` tool key is global. Walk speed is half the
+  run speed, as walk mode moves; the design's speeds were sample values.
+- Stage seat view uses the main viewport, not an inset image. MVR always
+  writes generic GDTF profiles, so a "missing profile" block does not apply;
+  MVR is blocked only by no fixtures or patch problems, with the reason shown.
+- Interior daylight keeps the city list and date picker. Traced rooms are
+  rectangular volumes; non-rectangular loops and T-junction walls are reported
+  as left out rather than guessed.
+- Export progress percentages in the pages were simulated; the panels show a
+  writing status and an inline failure with Retry instead.
+
+Every new figure (wing visibility, seat distance, LED coverage, walkable area,
+observer visibility, route blockers) is a geometric estimate from object boxes,
+labelled as such, and not a calibration, sightline, safety or accessibility
+certification.

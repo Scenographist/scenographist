@@ -35,7 +35,7 @@ router.post("/api/auth/register", async (req: Request, res: Response) => {
     });
   } catch (error: any) {
     if (error instanceof z.ZodError) {
-      return res.status(400).json({ message: error.errors[0].message });
+      return res.status(400).json({ message: error.issues[0].message });
     }
     if (error.message === "Email already registered") {
       return res.status(409).json({ message: error.message });
@@ -50,7 +50,7 @@ router.post("/api/auth/login", (req: Request, res: Response, next: NextFunction)
     loginSchema.parse(req.body);
   } catch (error) {
     if (error instanceof z.ZodError) {
-      return res.status(400).json({ message: error.errors[0].message });
+      return res.status(400).json({ message: error.issues[0].message });
     }
     return res.status(400).json({ message: "Invalid request" });
   }

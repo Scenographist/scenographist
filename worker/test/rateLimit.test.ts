@@ -73,3 +73,41 @@ describe("rate limiting", () => {
     expect((await attempt("198.51.100.10")).status).toBe(401);
   });
 });
+
+// #460: the e2e fixture paces registrations instead of relaxing this limit.
+describe("registration shares the auth limit", () => {
+  // Registration and login alternate, ten of each: neither route alone goes
+  // over 10, so a refusal here can only come from a budget the two share.
+  const alternate = async (ip: string) => {
+    const headers = { "Content-Type": "application/json", "cf-connecting-ip": ip };
+    const statuses: number[] = [];
+    for (let i = 0; i < 20; i++) {
+      const res =
+        i % 2 === 0
+          ? await request("/api/auth/register", {
+              ...json("POST", { email: `over-limit-${ip}-${i}@example.test`, password: "test-password-123" }),
+              headers,
+            })
+          : await request("/api/auth/login", { ...json("POST", { email: "nobody@example.test", password: "guess" }), headers });
+      statuses.push(res.status);
+    }
+    return statuses;
+  };
+
+  it("spends one budget of ten on registrations and logins together, and denies the eleventh", async () => {
+    let statuses = await alternate("198.51.100.11");
+    // Within one window the first refusal is exactly the eleventh request
+    // (index 10), whichever route it went to; with a budget per route all twenty
+    // would be served. The window is fixed (see above), so a burst that crosses
+    // a boundary is refused later or not at all. That can happen once a minute
+    // at most: a second address straight afterwards lies inside one window.
+    if (statuses.indexOf(429) !== 10) statuses = await alternate("198.51.100.12");
+    const first = statuses.indexOf(429);
+    expect(first).toBe(10);
+    expect(statuses.slice(0, first).every((s, i) => s === (i % 2 === 0 ? 201 : 401))).toBe(true);
+    // Both routes are refused once the shared budget is spent.
+    const refused = statuses.map((s, i) => (s === 429 ? i % 2 : -1));
+    expect(refused).toContain(0);
+    expect(refused).toContain(1);
+  });
+});

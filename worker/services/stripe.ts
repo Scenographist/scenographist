@@ -13,32 +13,36 @@ export interface StripeSubscription {
   id: string;
   status: string;
   customer: string;
+  /** Unix seconds when the subscription was created. */
+  created?: number;
   items: { data: Array<{ price: { id: string; lookup_key?: string | null; product: string } }> };
 }
 
 export interface StripeEvent {
   id: string;
   type: string;
+  /** Unix seconds when Stripe created the event; orders subscription changes. */
+  created?: number;
   data: { object: Record<string, unknown> };
 }
 
 async function stripeRequest<T>(
   secretKey: string,
   path: string,
-  init: { method?: string; body?: Record<string, string> } = {},
+  init: { method?: string; body?: Record<string, string>; idempotencyKey?: string } = {},
 ): Promise<T> {
   const response = await fetch(`${STRIPE_API}${path}`, {
     method: init.method ?? "GET",
     headers: {
       Authorization: `Bearer ${secretKey}`,
       "Content-Type": "application/x-www-form-urlencoded",
+      ...(init.idempotencyKey ? { "Idempotency-Key": init.idempotencyKey } : {}),
     },
     body: init.body ? new URLSearchParams(init.body).toString() : undefined,
   });
 
   if (!response.ok) {
-    const detail = await response.text();
-    console.error(`Stripe ${path} failed: ${response.status} ${detail}`);
+    console.error("Stripe request failed", { status: response.status });
     throw new ApiError(502, "Payment provider request failed");
   }
 
@@ -58,16 +62,16 @@ export async function verifyWebhookSignature(
   secret: string,
   toleranceSeconds = 300,
 ): Promise<StripeEvent> {
-  const parts = new Map(
-    header.split(",").map((part) => {
-      const [key, ...rest] = part.trim().split("=");
-      return [key, rest.join("=")] as const;
-    }),
-  );
-
-  const timestamp = parts.get("t");
-  const signature = parts.get("v1");
-  if (!timestamp || !signature) {
+  // A header can carry several v1 signatures while a webhook secret is being
+  // rolled; any one that matches is enough, as in Stripe's own libraries.
+  let timestamp: string | undefined;
+  const signatures: string[] = [];
+  for (const part of header.split(",")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === "t") timestamp = rest.join("=");
+    else if (key === "v1") signatures.push(rest.join("="));
+  }
+  if (!timestamp || !signatures.length) {
     throw new ApiError(400, "Invalid signature header");
   }
 
@@ -92,7 +96,7 @@ export async function verifyWebhookSignature(
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
 
-  if (!timingSafeEqual(expected, signature)) {
+  if (!signatures.some((signature) => timingSafeEqual(expected, signature))) {
     throw new ApiError(400, "Signature mismatch");
   }
 
@@ -118,6 +122,8 @@ export async function createCheckoutSession(
     customerId?: string | null;
     email?: string | null;
     userId: string;
+    expiresAt: number;
+    idempotencyKey: string;
   },
 ): Promise<{ id: string; url: string }> {
   const body: Record<string, string> = {
@@ -126,6 +132,7 @@ export async function createCheckoutSession(
     "line_items[0][quantity]": "1",
     success_url: params.successUrl,
     cancel_url: params.cancelUrl,
+    expires_at: String(params.expiresAt),
     // Carried through to the webhook so the subscription can be attributed to
     // a user without trusting anything the client sends back.
     "metadata[userId]": params.userId,
@@ -138,7 +145,13 @@ export async function createCheckoutSession(
     body.customer_email = params.email;
   }
 
-  return stripeRequest(secretKey, "/checkout/sessions", { method: "POST", body });
+  return stripeRequest(secretKey, "/checkout/sessions", { method: "POST", body, idempotencyKey: params.idempotencyKey });
+}
+
+export function getCheckoutSession(secretKey: string, id: string) {
+  return stripeRequest<{ id: string; status: "open" | "complete" | "expired" | null; customer: string | null; subscription: string | null }>(
+    secretKey, `/checkout/sessions/${encodeURIComponent(id)}`,
+  );
 }
 
 export async function createPortalSession(
@@ -161,6 +174,17 @@ export async function getSubscription(
   subscriptionId: string,
 ): Promise<StripeSubscription> {
   return stripeRequest(secretKey, `/subscriptions/${subscriptionId}`);
+}
+
+/**
+ * Every subscription of one customer, cancelled ones included, newest first.
+ * One page only: the caller refuses a customer with more than 100.
+ */
+export async function listCustomerSubscriptions(
+  secretKey: string,
+  customerId: string,
+): Promise<{ data: StripeSubscription[]; has_more?: boolean }> {
+  return stripeRequest(secretKey, `/subscriptions?customer=${encodeURIComponent(customerId)}&status=all&limit=100`);
 }
 
 /**

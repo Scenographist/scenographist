@@ -1,0 +1,331 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, expect, it, vi } from "vitest";
+import * as THREE from "three";
+import type { Scene, SceneObject } from "@shared/scene";
+import { registerShortcut } from "@/lib/shortcuts";
+import { CommandRail, railExtras, type Proposal } from "./command-rail";
+import type { ViewportExtras } from "./viewport";
+
+const object = (id: string, name: string, y = 0.5): SceneObject => ({
+  id,
+  parentId: null,
+  name,
+  group: "set",
+  role: "",
+  kind: "platform",
+  params: { deckThickness: 0.1 },
+  position: { x: 0, y, z: 0 },
+  size: { width: 6, depth: 6, height: 0.4 },
+  rotation: { x: 0, y: 0, z: 0 },
+  status: "blockout",
+  provenance: "exact",
+  asset: null,
+  material: null,
+  notes: null,
+  visible: true,
+  locked: false,
+});
+const scene: Scene = {
+  id: "scene",
+  projectId: "project",
+  title: "Orbital Opera",
+  discipline: "stage",
+  revision: 3,
+  settings: {},
+  bounds: { width: 24, depth: 18, height: 12 },
+  objects: [object("truss", "Ring truss", 9), object("a", "Stepped platform A"), object("b", "Stepped platform B")],
+};
+const proposal: Proposal = {
+  revision: 3,
+  discarded: 0,
+  rows: [
+    {
+      kind: "operation",
+      index: 0,
+      call: { tool: "move", input: { id: "truss", position: { x: 0, y: 7.5, z: 0 } } },
+      tool: "move",
+      objectId: "truss",
+      objectName: "Ring truss",
+      op: { type: "move", id: "truss", position: { x: 0, y: 7.5, z: 0 } },
+      changes: [{ field: "height", before: 9, after: 7.5, unit: "m" }],
+      credits: 0,
+      free: true,
+    },
+    {
+      kind: "operation",
+      index: 1,
+      call: { tool: "regenerate", input: { id: "a", quality: "final" } },
+      tool: "regenerate",
+      objectId: "a",
+      objectName: "Stepped platform A",
+      op: null,
+      changes: [{ field: "model", before: "blockout", after: "new final candidate", unit: null }],
+      credits: 30,
+      free: false,
+    },
+    {
+      kind: "blocked",
+      index: 2,
+      call: { tool: "move", input: { id: "b", position: { x: 0, y: 2, z: 0 } } },
+      tool: "move",
+      objectId: "b",
+      objectName: "Stepped platform B",
+      reason: "Stepped platform B is locked: move refused",
+      violation: { code: "object-locked" },
+    },
+  ],
+};
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function setup() {
+  const calls: { url: string; body: unknown }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ url, body: JSON.parse(String(init.body)) });
+      const body = url.endsWith("/propose")
+        ? proposal
+        : { command: { id: "cmd_1" }, summary: "move Ring truss, height 9.0 m to 7.5 m, free", takeId: "t", takeName: "Take 2" };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    }),
+  );
+  const ghosts: (ViewportExtras | undefined)[] = [];
+  const applied = vi.fn();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CommandRail scene={scene} onGhosts={(g) => ghosts.push(g)} onApplied={applied} />
+    </QueryClientProvider>,
+  );
+  return { calls, ghosts, applied, input: screen.getByLabelText("Command") as HTMLInputElement };
+}
+
+it("proposes rows with costs, disables locked rows, ghosts checked rows and applies only those", async () => {
+  const { calls, ghosts, applied, input } = setup();
+  fireEvent.change(input, { target: { value: "lower the ring truss by 1.5 m" } });
+  fireEvent.submit(input.closest("form")!);
+  await screen.findByLabelText("Proposed operations");
+  expect(screen.getByText(/height 9\.0 m → 7\.5 m/)).toBeTruthy();
+  expect(screen.getByText("free")).toBeTruthy();
+  expect(screen.getByText("30 credits")).toBeTruthy();
+  const locked = screen.getByLabelText("move Stepped platform B") as HTMLInputElement;
+  expect(locked.disabled).toBe(true);
+  expect(screen.getByText("Stepped platform B is locked: move refused")).toBeTruthy();
+  // No avatars or bubbles: the rail is a list, not a chat transcript.
+  expect(document.querySelector("img")).toBeNull();
+
+  // Both proposed operations are checked and have ghosts.
+  const world = new THREE.Scene();
+  const cleanupGhosts = ghosts.at(-1)!({ world } as never);
+  expect(world.children.filter((c) => c.userData.ghost)).toHaveLength(2);
+  (cleanupGhosts as () => void)();
+  // Unchecking the paid row removes its ghost.
+  fireEvent.click(screen.getByLabelText("regenerate Stepped platform A"));
+  const second = new THREE.Scene();
+  ghosts.at(-1)!({ world: second } as never);
+  expect(second.children.map((c) => c.userData.ghost)).toEqual(["truss"]);
+
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(applied).toHaveBeenCalled());
+  expect(calls.at(-1)!.body).toEqual({
+    instruction: "lower the ring truss by 1.5 m",
+    calls: [proposal.rows[0].kind === "operation" ? proposal.rows[0].call : null],
+  });
+  // Applying or discarding clears the ghosts.
+  expect(ghosts.at(-1)).toBeUndefined();
+});
+
+it("Discard removes the card and the ghosts without a request", async () => {
+  const { calls, ghosts, input } = setup();
+  fireEvent.change(input, { target: { value: "lower the truss" } });
+  fireEvent.submit(input.closest("form")!);
+  await screen.findByLabelText("Proposed operations");
+  fireEvent.click(screen.getByText("Discard"));
+  expect(screen.queryByLabelText("Proposed operations")).toBeNull();
+  expect(ghosts.at(-1)).toBeUndefined();
+  expect(calls).toHaveLength(1);
+});
+
+it("@ lists scene objects and sends the chosen id; / lists palette actions", async () => {
+  const run = vi.fn();
+  const off = registerShortcut({ id: "rail-test-action", label: "Open Takes test", key: "", run });
+  const { calls, input } = setup();
+  fireEvent.change(input, { target: { value: "raise @stepped" } });
+  const options = screen.getAllByRole("option").map((o) => o.textContent);
+  expect(options).toEqual(["Stepped platform A platform", "Stepped platform B platform"]);
+  fireEvent.click(screen.getAllByRole("option")[1]);
+  expect(input.value).toBe("raise @Stepped platform B ");
+  fireEvent.submit(input.closest("form")!);
+  await waitFor(() => expect(calls).toHaveLength(1));
+  expect(calls[0].body).toEqual({ instruction: "raise @Stepped platform B", mentions: ["b"] });
+
+  fireEvent.change(input, { target: { value: "/takes test" } });
+  const action = screen.getByRole("option", { name: /Open Takes test/ });
+  act(() => fireEvent.click(action));
+  expect(run).toHaveBeenCalled();
+  off();
+});
+
+it("draws no ghost when nothing is checked", () => {
+  expect(railExtras(scene, [])).toBeUndefined();
+});
+
+/** A rail whose fetch answers from a queue of replies; unanswered calls stay pending. */
+function controlled() {
+  const calls: { url: string; body: unknown }[] = [];
+  const waiting: ((r: Response) => void)[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init: RequestInit) => {
+      calls.push({ url, body: JSON.parse(String(init.body)) });
+      return new Promise<Response>((resolve) => waiting.push(resolve));
+    }),
+  );
+  const answer = async (body: unknown, status = 200) => {
+    await waitFor(() => expect(waiting.length).toBeGreaterThan(0));
+    await act(async () => waiting.shift()!(new Response(JSON.stringify(body), { status })));
+  };
+  const applied = vi.fn();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CommandRail scene={scene} onGhosts={() => {}} onApplied={applied} />
+    </QueryClientProvider>,
+  );
+  const input = screen.getByLabelText("Command") as HTMLInputElement;
+  const submit = async (text: string) => {
+    const before = calls.length;
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.submit(input.closest("form")!);
+    await waitFor(() => expect(calls.length).toBe(before + 1));
+  };
+  return { calls, answer, applied, input, submit };
+}
+
+it("@ and / pickers move with ↑/↓, pick with Enter, and Escape closes without clearing the text", async () => {
+  const run = vi.fn();
+  const off = [
+    registerShortcut({ id: "rail-test-one", label: "Takes test one", key: "", run: () => {} }),
+    registerShortcut({ id: "rail-test-two", label: "Takes test two", key: "", run }),
+  ];
+  const { calls, input } = setup();
+  fireEvent.change(input, { target: { value: "raise @step" } });
+  expect(input.getAttribute("aria-activedescendant")).toBe("command-rail-option-0");
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  const options = screen.getAllByRole("option");
+  // The listbox owns its options directly: the list items are presentational.
+  expect(screen.getByRole("listbox").querySelectorAll("li:not([role=presentation])")).toHaveLength(0);
+  expect(options[1].getAttribute("aria-selected")).toBe("true");
+  expect(input.getAttribute("aria-activedescendant")).toBe(options[1].id);
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(input.value).toBe("raise @Stepped platform B ");
+  expect(calls).toHaveLength(0);
+  fireEvent.submit(input.closest("form")!);
+  await waitFor(() => expect(calls).toHaveLength(1));
+  expect(calls[0].body).toEqual({ instruction: "raise @Stepped platform B", mentions: ["b"] });
+
+  fireEvent.change(input, { target: { value: "raise @step" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(input.value).toBe("raise @step");
+
+  fireEvent.change(input, { target: { value: "/takes test" } });
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.submit(input.closest("form")!);
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(input.value).toBe("");
+  off.forEach((fn) => fn());
+});
+
+it("Send submits the same request as Enter and is off while the text is empty", async () => {
+  const { calls, input } = setup();
+  const send = screen.getByRole("button", { name: /Send/ }) as HTMLButtonElement;
+  expect(send.disabled).toBe(true);
+  fireEvent.change(input, { target: { value: "lower the truss" } });
+  expect(send.disabled).toBe(false);
+  fireEvent.click(send);
+  await waitFor(() => expect(calls).toHaveLength(1));
+  expect(calls[0]).toEqual({ url: "/api/scenes/scene/commands/propose", body: { instruction: "lower the truss", mentions: [] } });
+});
+
+it("loading: repeats the instruction, blocks a second submit, and Escape cancels a late response", async () => {
+  const { calls, answer, input, submit } = controlled();
+  await submit("lower the truss");
+  expect(screen.getByRole("status").textContent).toBe("Reading “lower the truss”… · Esc cancels");
+  fireEvent.submit(input.closest("form")!);
+  expect(calls).toHaveLength(1);
+  fireEvent.keyDown(input, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+  await answer(proposal);
+  expect(screen.queryByLabelText("Proposed operations")).toBeNull();
+  expect(input.value).toBe("lower the truss");
+});
+
+it("failed: keeps the text and the previous card, Retry re-sends the same body, Apply sends the card's own instruction", async () => {
+  const { calls, answer, applied, submit } = controlled();
+  await submit("lower the truss");
+  await answer(proposal);
+  await screen.findByLabelText("Proposed operations");
+  await submit("also raise @step");
+  await answer({ error: "Planner unavailable" }, 503);
+  const alert = screen.getByRole("alert");
+  expect(alert.textContent).toContain("your text is kept and the previous proposal is still above");
+  expect(screen.getByText(/Previous proposal · kept for “lower the truss”/)).toBeTruthy();
+  expect((screen.getByLabelText("Command") as HTMLInputElement).value).toBe("also raise @step");
+
+  fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(calls).toHaveLength(3));
+  expect(calls[2].body).toEqual(calls[1].body);
+  await answer({ error: "Planner unavailable" }, 503);
+
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(4));
+  expect((calls[3].body as { instruction: string }).instruction).toBe("lower the truss");
+  await answer({ command: { id: "c" }, summary: "", takeId: "t", takeName: "Take 2" });
+  expect(applied).toHaveBeenCalled();
+});
+
+it("proposal: counts the selection, labels Apply, applies with Ctrl+Enter, and shows the ghost legend only with a checked row", async () => {
+  const { calls, input } = setup();
+  fireEvent.change(input, { target: { value: "lower the truss" } });
+  fireEvent.submit(input.closest("form")!);
+  await screen.findByLabelText("Proposed operations");
+  expect(screen.getByText(/^2 of 2 selected/)).toBeTruthy();
+  const apply = screen.getByText("Apply selected").closest("button")!;
+  expect(apply.textContent).toContain("Apply selected · 2");
+  expect(screen.getByTestId("ghost-legend").textContent).toBe("Dashed outlines in the viewport are proposed, not applied.");
+
+  fireEvent.click(screen.getByLabelText("regenerate Stepped platform A"));
+  expect(screen.getByText(/^1 of 2 selected/)).toBeTruthy();
+  expect(apply.textContent).toContain("Apply selected · 1");
+  fireEvent.click(screen.getByLabelText("move Ring truss"));
+  expect(screen.queryByTestId("ghost-legend")).toBeNull();
+  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+  expect(calls).toHaveLength(1);
+
+  fireEvent.click(screen.getByLabelText("move Ring truss"));
+  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+  await waitFor(() => expect(calls).toHaveLength(2));
+  expect(calls[1].body).toEqual({
+    instruction: "lower the truss",
+    calls: [proposal.rows[0].kind === "operation" ? proposal.rows[0].call : null],
+  });
+});
+
+it("ambiguous: choosing a candidate re-proposes with that object's id", async () => {
+  const { calls, answer, submit } = controlled();
+  await submit("raise the platform");
+  await answer({
+    revision: 3,
+    discarded: 0,
+    rows: [{ kind: "choice", phrase: "the platform", candidates: [{ id: "a", name: "Stepped platform A" }, { id: "b", name: "Stepped platform B" }] }],
+  });
+  expect(screen.getByText("“the platform” matches more than one object. Choose one:")).toBeTruthy();
+  expect((screen.getByText("Apply selected").closest("button") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Stepped platform B" }));
+  await waitFor(() => expect(calls).toHaveLength(2));
+  expect(calls[1].body).toEqual({ instruction: "raise the platform", mentions: ["b"] });
+});

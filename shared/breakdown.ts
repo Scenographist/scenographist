@@ -5,9 +5,13 @@ import {
   MAX_SCENE_OBJECTS,
   type SceneObjectInput,
 } from "./scene";
+import { modelProposalSchema, proposalSchema } from "./breakdown-proposal";
+export const REFERENCE_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
+export const MAX_REFERENCE_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_REFERENCE_TOTAL_BYTES = 15 * 1024 * 1024;
 export const breakdownRowInputSchema = z
   .object({
-    element: z.string().min(1).max(200),
+    element: z.string().trim().min(1).max(200),
     type: z.enum(["set", "prop", "light", "people"]),
     quantity: z.number().int().min(1).max(MAX_SCENE_OBJECTS),
     size: boundsSchema,
@@ -40,6 +44,8 @@ export const modelBreakdownSchema = z
     header: breakdownHeaderSchema,
     rows: z.array(breakdownRowInputSchema).max(MAX_SCENE_OBJECTS),
     missing: z.array(z.string().max(300)).max(10),
+    /** Optional rooms, placements, ambience and cues (breakdown-proposal.ts). A response without it is the legacy shape. */
+    proposal: modelProposalSchema.optional(),
   })
   .strict();
 export type BreakdownRow = z.infer<typeof breakdownRowSchema>;
@@ -62,6 +68,7 @@ export const breakdownSchema = z
     quotedCredits: z.number().nullable(),
     createdAt: z.string(),
     updatedAt: z.string(),
+    proposal: proposalSchema.nullable(),
   })
   .strict();
 export type Breakdown = z.infer<typeof breakdownSchema>;
@@ -82,8 +89,35 @@ export const patchBreakdownSchema = z
       .max(MAX_SCENE_OBJECTS)
       .optional(),
     header: breakdownHeaderSchema.optional(),
+    /** The whole edited proposal; refused if it refers to a missing room or row. */
+    proposal: proposalSchema.optional(),
+    /** The draft's updatedAt as the client last read it; a later edit refuses with 409. */
+    expectedUpdatedAt: z.string().max(40).optional(),
   })
   .strict();
+/** Confirm body: optionally the updatedAt of the draft the user reviewed. */
+export const confirmBreakdownSchema = z
+  .object({ expectedUpdatedAt: z.string().max(40).optional() })
+  .strict();
+/** The model id stored for a draft a person wrote: no model ran and nothing was quoted. */
+export const MANUAL_BREAKDOWN_MODEL = "manual";
+/**
+ * A draft written by hand (#6): the same rows, header and proposal shapes a
+ * model would return, validated the same way, with no model call.
+ */
+export const manualBreakdownSchema = z
+  .object({
+    requestId: z.uuid().optional(),
+    projectId: z.string().min(1),
+    brief: z.string().min(1).max(20000),
+    discipline: disciplineSchema,
+    fixedDimensions: boundsSchema.optional(),
+    header: breakdownHeaderSchema.optional(),
+    rows: z.array(breakdownRowInputSchema).min(1).max(MAX_SCENE_OBJECTS),
+    proposal: proposalSchema.optional(),
+  })
+  .strict();
+export const deterministicBreakdownSchema = manualBreakdownSchema.omit({ rows: true, header: true, proposal: true });
 export function normalizeBreakdownRows(
   input: unknown,
   brief: string,
@@ -103,7 +137,7 @@ export function normalizeBreakdownRows(
       )
     )
       throw new Error(`${row.element} is larger than the fixed dimensions`);
-    const start = row.sourcePhrase ? brief.indexOf(row.sourcePhrase) : -1;
+    const start = row.sourcePhrase?.trim() ? brief.indexOf(row.sourcePhrase) : -1;
     const source =
       start >= 0 ? { start, end: start + row.sourcePhrase!.length } : null;
     return {
@@ -115,6 +149,23 @@ export function normalizeBreakdownRows(
   });
 }
 // Deterministic shelf placement; model coordinates are never accepted.
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+/**
+ * An object name within the scene's 200-unit limit; a numbered unit keeps its
+ * number. The element is cut only between whole characters (grapheme clusters),
+ * so no surrogate half or detached combining mark is ever emitted.
+ */
+export function unitName(element: string, unit: number | null, limit = 200) {
+  if (unit === null) return element;
+  const suffix = ` ${unit}`;
+  if (element.length + suffix.length <= limit) return `${element}${suffix}`;
+  let kept = "";
+  for (const { segment } of Array.from(graphemes.segment(element))) {
+    if (kept.length + segment.length + suffix.length > limit) break;
+    kept += segment;
+  }
+  return `${kept.trimEnd()}${suffix}`;
+}
 export function layoutBreakdown(
   rows: BreakdownRow[],
   fixedDimensions?: Breakdown["fixedDimensions"],
@@ -144,7 +195,7 @@ export function layoutBreakdown(
       }
       placed.push({
         id: `breakdown-${placed.length + 1}`,
-        name: row.quantity > 1 ? `${row.element} ${unit + 1}` : row.element,
+        name: unitName(row.element, row.quantity > 1 ? unit + 1 : null),
         parentId: null,
         group:
           row.type === "prop"

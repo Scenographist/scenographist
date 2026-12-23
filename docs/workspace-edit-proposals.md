@@ -1,0 +1,56 @@
+# Offline Studio edit proposals
+
+The command rail's **Manual preview** opens a typed editor for a width delta,
+world X position, or a left/right position relative to another object. A
+designer chooses an explicit number notation (English, French, Turkish or
+Arabic), enters units and reviews the original expression and the computed
+before/after dimensions. An unknown observer or missing unit asks for a
+decision. Reference estimates cannot become approved dimensions through this
+path. The existing inspector and free brief-to-breakdown remain available.
+
+The owner-scoped route is `/api/scenes/:id/workspace-edit/{preview,apply,cancel,undo}`.
+Preview stages only allowlisted geometry and always quotes zero credits. The
+SceneGraph serializes all decisions with ordinary human edits. Apply checks
+the approval, expiry, snapshot digest, exact revision and expected patch, then
+runs the same full revision and geometry guard as manual edits. The bounded
+scene operation log holds the original locale, supplied text, action, pinned
+adapter/validator, digest and committed patch. A duplicate returns the committed
+revision while its evidence is retained. Cancel consumes the uncommitted
+preview. Undo writes a new compensating revision and refuses to overwrite
+any intervening edit. Existing saved takes are untouched.
+
+Previews expire after five minutes. At most 32 recent drafts are kept in the
+scene Durable Object, with a maximum 24-hour decision replay window. A trimmed
+receipt or missing authoritative operation history fails closed. There is no
+new migration. This path does not implement collaborative merging or restore
+arbitrary historical drafts. A strict whole-scene guard intentionally prefers a
+recheck to applying an edit to a later revision.
+
+An explicit `authoring-requirements/v1` setting exposes centre-to-centre
+separation and minimum object width rules, with narrow rule IDs, requirements
+and metre readouts. Both ordinary edits and typed proposals respect them.
+Every proposed change is checked against all rules, including rules unrelated
+to the targeted dimension. A missing dependent object is unknown and cannot
+be used to pass a protected rule. These are analytic scene checks, not
+regulatory or fabrication clearance. The lightweight evaluator does not search
+for repairs; independently supplied alternatives each get a fresh preview.
+
+The default legacy command model now checks the same assistance policy as the
+breakdown adapter before touching the binding. No hosted model, real first-party
+ranker, paid quote, or inference activation is included. The authored suite
+includes 48 combinations of eight intents, three response qualities and two
+revision contexts, plus route tests for stale approvals, replay, cancellation,
+ownership, frozen-take bytes, policy refusal and guarded undo. These are
+deterministic product checks, not a blind or held-out model-quality study.
+
+Verification on local Chromium: the 1440 × 900 and 390 × 844 cases inspected
+dialog accessibility with axe, verified Tab order and native select values, and
+used keyboard activation for preview, apply, compensation and dismissal. The
+server readback was 2 m before approval, 2.2 m after approval and 2 m after undo.
+The original frozen snapshot was byte-identical in the Worker replay test.
+
+Rollback reads existing scene snapshots and log entries without the new
+proposal endpoint. A pre-change Worker does not recognize the optional
+`authoring-requirements/v1` setting during writes. Prefer a forward fix for a
+scene that has opted into those rules, since silently stripping saved
+requirements would allow edits that should be refused.

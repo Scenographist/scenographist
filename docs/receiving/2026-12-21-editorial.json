@@ -1,0 +1,117 @@
+{
+  "scope": "synthetic decoded software round trip",
+  "film": {
+    "usd": "0.26.11",
+    "cameras": [
+      "Cam",
+      "Cam_3",
+      "Cam_2"
+    ],
+    "focus_on_paper_mm": [
+      9.999999999999972,
+      9.999999999999972,
+      9.999999999999972
+    ],
+    "expected_mm": 10
+  },
+  "editorial": [
+    {
+      "reader": "0.18.1",
+      "rate": {
+        "den": 1,
+        "num": 24
+      },
+      "cutFrames": 96,
+      "requiredPictureFrames": 112,
+      "decodedBoundaries": [
+        1005,
+        1052,
+        2005,
+        2052
+      ],
+      "sourceSamples": [
+        [
+          111,
+          16384,
+          96000
+        ],
+        [
+          117,
+          24575,
+          96000
+        ]
+      ],
+      "take": "synthetic-take",
+      "revision": 9,
+      "planDigest": "73d37d13a9607b835243b464b060eeda1aaa0a9f86cf8badeb1dc4585d50bc59"
+    },
+    {
+      "reader": "0.18.1",
+      "rate": {
+        "den": 100,
+        "num": 2997
+      },
+      "cutFrames": 96,
+      "requiredPictureFrames": 112,
+      "decodedBoundaries": [
+        1005,
+        1052,
+        2005,
+        2052
+      ],
+      "sourceSamples": [
+        [
+          111,
+          16384,
+          76877
+        ],
+        [
+          117,
+          24575,
+          76877
+        ]
+      ],
+      "take": "synthetic-take",
+      "revision": 9,
+      "planDigest": "eb0ef9cc5c5eb1cc37d1c9e673c375e86a1bba508b0a9c2ca0bec47b17a2b64e"
+    },
+    {
+      "reader": "0.18.1",
+      "rate": {
+        "den": 1001,
+        "num": 30000
+      },
+      "cutFrames": 96,
+      "requiredPictureFrames": 112,
+      "decodedBoundaries": [
+        1005,
+        1052,
+        2005,
+        2052
+      ],
+      "sourceSamples": [
+        [
+          111,
+          16384,
+          76877
+        ],
+        [
+          117,
+          24575,
+          76877
+        ]
+      ],
+      "take": "synthetic-take",
+      "revision": 9,
+      "planDigest": "c03e375654e3a8d248ff58b4fca206b005202fb3ad96b1dc3d7da4586d64ba5b"
+    }
+  ],
+  "rejectedBeforeIssue": [
+    "2053 outside declared available range",
+    "2053 missing required frame"
+  ],
+  "unexecuted": [
+    "desktop NLE imports",
+    "EXR decoder and display rendering"
+  ]
+}

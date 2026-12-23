@@ -1,3 +1,6 @@
+import { briefDraftKey, deleteProjectFiles } from "../services/projectFiles";
+import { deleteProjectEstimates } from "../services/project-estimate-files";
+import { deleteProjectCadMeshes } from "../services/cad-design";
 import { sceneRequest } from "../services/scene";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -43,8 +46,8 @@ const createProjectSchema = z
       "architecture-concept",
     ]),
     chatType: z.enum(["concept", "studio", "production"]),
-    designIntent: designIntentSchema.default({}),
-    spatialConstraints: spatialConstraintsSchema.default({}),
+    designIntent: designIntentSchema.prefault({}),
+    spatialConstraints: spatialConstraintsSchema.prefault({}),
     instructions: z.string().max(10_000).optional(),
   })
   .strict();
@@ -66,10 +69,10 @@ async function parseBody<T extends z.ZodTypeAny>(
 ): Promise<z.infer<T>> {
   const parsed = schema.safeParse(raw);
   if (!parsed.success) {
-    const issue = parsed.error.errors[0];
+    const issue = parsed.error.issues[0];
     throw badRequest(
       issue ? `${issue.path.join(".") || "body"}: ${issue.message}` : "Invalid request body",
-      parsed.error.errors,
+      parsed.error.issues,
     );
   }
   return parsed.data;
@@ -211,11 +214,16 @@ projects.delete("/api/projects/:id", async (c) => {
     const res = await sceneRequest(c.env,c.get("userId"),scene.id,"/delete","DELETE");
     if (!res.ok) throw new ApiError(503,"Could not clear scene state; retry deletion");
   }
+  await deleteProjectFiles(c.env, c.get("userId"), c.req.param("id"));
+  await deleteProjectCadMeshes(c.env, c.get("userId"), c.req.param("id"));
+  // #134: the project's brief draft lives beside its files.
+  await c.env.BUCKET.delete(briefDraftKey(c.get("userId"), c.req.param("id")));
   const result = await c.env.DB.prepare("DELETE FROM projects WHERE id = ? AND user_id = ?")
     .bind(c.req.param("id"), c.get("userId"))
     .run();
 
   if (!result.meta.changes) throw notFound("Project not found");
+  await deleteProjectEstimates(c.env, c.get("userId"), c.req.param("id"));
   return c.body(null, 204);
 });
 

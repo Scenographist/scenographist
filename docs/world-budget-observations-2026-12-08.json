@@ -1,0 +1,131 @@
+{
+  "results": [
+    {
+      "file": "cat.spz",
+      "points": 105128,
+      "phoneEmulation": false,
+      "synthetic": false,
+      "bytes": 1997316,
+      "sha256": "857b6c32241b6d1ff476635b5d3fb7121a2bc45f2bfc7668fad048b453be2f6b",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "canvas": {
+        "width": 650,
+        "height": 426
+      },
+      "renderer": {
+        "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+        "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+      },
+      "uploadRegistrationAndReadyMs": 275.10833300000013,
+      "stats": [
+        "60 fps · 210,468 tris · orbit 53°",
+        "60 fps · 210,468 tris · orbit 53°",
+        "60 fps · 210,468 tris · orbit 53°",
+        "60 fps · 210,468 tris · orbit 53°"
+      ],
+      "legend": "Splat · cat.spzMesh · 0 objectscat.spz: 105,128 splats loaded",
+      "physicalPhoneBenchmark": false,
+      "gpuMemoryBytes": null,
+      "scope": "Unchanged CC0 SPZ; current camera/layout only, not a sustained production-world benchmark"
+    },
+    {
+      "file": "synthetic-phone.splat",
+      "points": 150000,
+      "phoneEmulation": true,
+      "synthetic": true,
+      "bytes": 4800000,
+      "sha256": "edf6c64b2eb7964c381d2efab8a75c9ca0374d9786e66e83d771b7fd5e7930b1",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "canvas": {
+        "width": 390,
+        "height": 200
+      },
+      "renderer": {
+        "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+        "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+      },
+      "uploadRegistrationAndReadyMs": 200.7072079999998,
+      "stats": [
+        "23 fps · 300,212 tris · orbit 53°",
+        "22 fps · 300,212 tris · orbit 53°",
+        "22 fps · 300,212 tris · orbit 53°",
+        "22 fps · 300,212 tris · orbit 53°"
+      ],
+      "legend": "Splat · synthetic-phone.splatMesh · 0 objectssynthetic-phone.splat: 150,000 splats loaded",
+      "physicalPhoneBenchmark": false,
+      "gpuMemoryBytes": null,
+      "scope": "Ten source covariances distributed over a synthetic grid; transport/decode/LOD observation, not a captured environment"
+    },
+    {
+      "file": "synthetic-draft.splat",
+      "points": 500000,
+      "phoneEmulation": false,
+      "synthetic": true,
+      "bytes": 16000000,
+      "sha256": "40b53b930f5a4f8d148fae648409a39bd539209d23f6087a797ffed00deb0810",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "canvas": {
+        "width": 650,
+        "height": 426
+      },
+      "renderer": {
+        "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+        "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+      },
+      "uploadRegistrationAndReadyMs": 437.8242909999972,
+      "stats": [
+        "11 fps · 1,000,212 tris · orbit 53°",
+        "11 fps · 1,000,212 tris · orbit 53°",
+        "11 fps · 1,000,212 tris · orbit 53°",
+        "11 fps · 1,000,212 tris · orbit 53°"
+      ],
+      "legend": "Splat · synthetic-draft.splatMesh · 0 objectssynthetic-draft.splat: 500,000 splats loaded",
+      "physicalPhoneBenchmark": false,
+      "gpuMemoryBytes": null,
+      "scope": "Ten source covariances distributed over a synthetic grid; transport/decode/LOD observation, not a captured environment"
+    },
+    {
+      "file": "synthetic-reduced.splat",
+      "points": 1000000,
+      "phoneEmulation": false,
+      "synthetic": true,
+      "bytes": 32000000,
+      "sha256": "1cf35411eb869fd1156ba1f2aca95eb6fc8574b4ccdd5249c348935dac8dd1e3",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "canvas": {
+        "width": 650,
+        "height": 426
+      },
+      "renderer": {
+        "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+        "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)"
+      },
+      "uploadRegistrationAndReadyMs": 2082.5188750000016,
+      "stats": [
+        "7 fps · 990,582 tris · orbit 53°",
+        "7 fps · 990,582 tris · orbit 53°",
+        "7 fps · 990,582 tris · orbit 53°",
+        "7 fps · 990,582 tris · orbit 53°"
+      ],
+      "legend": "Splat · synthetic-reduced.splatMesh · 0 objectssynthetic-reduced.splat: reduced detail · 1,000,000 points over the 500,000 budgetsynthetic-reduced.splat: splats loaded · LOD ready (1,000,000 source points)",
+      "physicalPhoneBenchmark": false,
+      "gpuMemoryBytes": null,
+      "scope": "Ten source covariances distributed over a synthetic grid; transport/decode/LOD observation, not a captured environment"
+    }
+  ],
+  "errors": [],
+  "providerCalls": 0,
+  "physicalPhoneBenchmark": false
+}

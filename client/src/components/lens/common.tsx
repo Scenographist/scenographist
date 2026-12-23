@@ -3,6 +3,14 @@ import { useEffect, type ReactNode } from "react";
 import type { Scene, SceneObject, SceneObjectInput, SceneOp } from "@shared/scene";
 import type { Vec2 } from "@shared/lens/geometry";
 import { footprint } from "@shared/lens/geometry";
+import { LengthInput } from '@/components/ui/length-input';
+import { uploadFailure } from "@/lib/upload-failure";
+import { useDisplayUnits } from '@/lib/units';
+
+/** The current selection in lens drawings: the primary token, as in the outliner (docs/design-system.md). */
+export const SELECTION_COLOUR = "hsl(var(--primary))";
+/** Inline style so the token's CSS variable resolves on SVG elements. */
+export const selectedStroke = { stroke: SELECTION_COLOUR } as const;
 import { viewportBridge, type SunLight, type ViewOverride } from "@/components/studio/viewport-bridge";
 
 export function newId(prefix: string) {
@@ -34,14 +42,15 @@ export function addObject(
 export function setSetting(key: string, value: unknown): SceneOp {
   return { type: "set scene setting", key, value };
 }
-export async function uploadBlob(blob: Blob, type: string): Promise<string> {
+export async function uploadBlob(blob: Blob, type: string, signal?:AbortSignal): Promise<string> {
   const res = await fetch("/api/assets", {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": type },
     body: blob,
+    signal,
   });
-  if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
+  if (!res.ok) throw await uploadFailure(res);
   return (await res.json()).key as string;
 }
 export function dataUrlToBlob(url: string) {
@@ -92,6 +101,15 @@ export function useSun(sun: SunLight | null) {
   }, [key]);
 }
 
+function toPlan(svg: SVGSVGElement, clientX: number, clientY: number): Vec2 | null {
+  const pt = svg.createSVGPoint();
+  pt.x = clientX;
+  pt.y = clientY;
+  const m = svg.getScreenCTM();
+  if (!m) return null;
+  const p = pt.matrixTransform(m.inverse());
+  return { x: p.x, z: p.y };
+}
 /** A plan view in scene metres: x right, z down the page (so -Z is up). */
 export function PlanSvg({
   scene,
@@ -101,7 +119,13 @@ export function PlanSvg({
   onClick,
   className,
   fit = "bounds",
+  onPointer,
+  role = "img",
 }: {
+  /** "group" when the plan holds focusable controls (an img hides its children). */
+  role?: "img" | "group";
+  /** Pointer down, move and up in plan metres, for dragging on the plan. */
+  onPointer?: (type: "down" | "move" | "up", p: Vec2) => void;
   fit?: "bounds" | "objects";
   scene: Scene;
   children?: ReactNode;
@@ -129,21 +153,40 @@ export function PlanSvg({
   const vb = [box.x0 - padding, box.z0 - padding, box.x1 - box.x0 + 2 * padding, box.z1 - box.z0 + 2 * padding];
   return (
     <svg
-      role="img"
+      role={role}
       aria-label={label}
       viewBox={vb.join(" ")}
-      className={className ?? "w-full h-56 bg-muted/30 rounded-sm"}
+      className={`${className ?? "w-full h-56 bg-muted/30 rounded-sm"}${onPointer ? " select-none touch-none" : ""}`}
       onClick={
         onClick &&
         ((e) => {
-          const svg = e.currentTarget;
-          const pt = svg.createSVGPoint();
-          pt.x = e.clientX;
-          pt.y = e.clientY;
-          const m = svg.getScreenCTM();
-          if (!m) return;
-          const p = pt.matrixTransform(m.inverse());
-          onClick({ x: p.x, z: p.y });
+          const p = toPlan(e.currentTarget, e.clientX, e.clientY);
+          if (p) onClick(p);
+        })
+      }
+      onPointerDown={
+        onPointer &&
+        ((e) => {
+          const p = toPlan(e.currentTarget, e.clientX, e.clientY);
+          if (!p) return;
+          // Dragging on the plan must not select its labels.
+          e.preventDefault();
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          onPointer("down", p);
+        })
+      }
+      onPointerMove={
+        onPointer &&
+        ((e) => {
+          const p = toPlan(e.currentTarget, e.clientX, e.clientY);
+          if (p) onPointer("move", p);
+        })
+      }
+      onPointerUp={
+        onPointer &&
+        ((e) => {
+          const p = toPlan(e.currentTarget, e.clientX, e.clientY);
+          if (p) onPointer("up", p);
         })
       }
     >
@@ -174,7 +217,8 @@ export function Footprints({
             points={pts(footprint(o))}
             fill={highlight?.has(o.id) ? "#f0806a33" : "currentColor"}
             fillOpacity={highlight?.has(o.id) ? 1 : 0.08}
-            stroke={selected.includes(o.id) ? "#6ee7b7" : highlight?.has(o.id) ? "#f0806a" : "currentColor"}
+            stroke={highlight?.has(o.id) ? "#f0806a" : "currentColor"}
+            style={selected.includes(o.id) ? selectedStroke : undefined}
             strokeOpacity={selected.includes(o.id) || highlight?.has(o.id) ? 1 : 0.4}
             strokeWidth={0.04}
             onClick={onSelect && ((e) => (e.stopPropagation(), onSelect(o.id, e.shiftKey)))}
@@ -204,6 +248,7 @@ export function NumberField({
   step = 0.1,
   min,
   max,
+  quantity,
 }: {
   label: string;
   value: number;
@@ -212,11 +257,15 @@ export function NumberField({
   step?: number;
   min?: number;
   max?: number;
+  quantity?: 'length';
 }) {
+  const units = useDisplayUnits();
+  const length = quantity === 'length';
+  const displayLabel = length ? `${label.replace(/\s*\(m\)$/, '')} (${units === 'imperial' ? 'ft & in' : 'm'})` : label;
   return (
     <label className="block text-xs">
-      {label}
-      <input
+      {displayLabel}
+      {length ? <LengthInput aria-label={displayLabel} value={value} min={min} max={max} disabled={disabled} onCommit={onCommit} /> : <input
         key={value}
         type="number"
         aria-label={label}
@@ -228,9 +277,9 @@ export function NumberField({
         disabled={disabled}
         onBlur={(e) => {
           const v = Number(e.target.value);
-          if (Number.isFinite(v) && v !== value) onCommit(v);
+          if (e.target.value.trim() && Number.isFinite(v) && v !== value && (min === undefined || v >= min) && (max === undefined || v <= max)) onCommit(v);
         }}
-      />
+      />}
     </label>
   );
 }

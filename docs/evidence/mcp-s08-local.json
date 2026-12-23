@@ -1,0 +1,102 @@
+{
+  "issue": 142,
+  "kind": "Local synthetic, no model call or production endpoint",
+  "client": "2.1.278 (Claude Code)",
+  "main": "b312781c152f2f24a546042d55e85868c32a94f6",
+  "endpoint": "disposable loopback Worker/D1",
+  "credentialsPublished": false,
+  "events": [
+    {
+      "phase": "claude-connect",
+      "method": "POST",
+      "path": "/api/mcp",
+      "rpc": "server/discover",
+      "headerProtocol": "2026-07-28",
+      "status": 400
+    },
+    {
+      "phase": "claude-connect",
+      "method": "POST",
+      "path": "/api/mcp",
+      "rpc": "initialize",
+      "requestedProtocol": "2025-11-25",
+      "headerProtocol": null,
+      "status": 200,
+      "negotiated": "2025-06-18"
+    },
+    {
+      "phase": "claude-connect",
+      "method": "POST",
+      "path": "/api/mcp",
+      "rpc": "notifications/initialized",
+      "headerProtocol": "2025-06-18",
+      "status": 202
+    },
+    {
+      "phase": "claude-connect",
+      "method": "GET",
+      "path": "/api/mcp",
+      "headerProtocol": "2025-06-18",
+      "status": 405
+    },
+    {
+      "phase": "claude-connect",
+      "method": "POST",
+      "path": "/api/mcp",
+      "rpc": "tools/list",
+      "headerProtocol": "2025-06-18",
+      "status": 200
+    },
+    {
+      "phase": "independent-http-read",
+      "method": "POST",
+      "path": "/api/mcp",
+      "rpc": "tools/call",
+      "tool": "list_scenes",
+      "headerProtocol": "2025-06-18",
+      "status": 200
+    },
+    {
+      "phase": "independent-http-read",
+      "method": "POST",
+      "path": "/api/mcp",
+      "rpc": "tools/call",
+      "tool": "get_scene",
+      "headerProtocol": "2025-06-18",
+      "status": 200
+    },
+    {
+      "phase": "claude-after-revoke",
+      "method": "POST",
+      "path": "/api/mcp",
+      "rpc": "server/discover",
+      "headerProtocol": "2026-07-28",
+      "status": 401
+    },
+    {
+      "phase": "claude-after-revoke",
+      "method": "POST",
+      "path": "/api/mcp",
+      "rpc": "initialize",
+      "requestedProtocol": "2025-11-25",
+      "headerProtocol": null,
+      "status": 401
+    },
+    {
+      "phase": "http-after-revoke",
+      "method": "POST",
+      "path": "/api/mcp",
+      "rpc": "tools/call",
+      "tool": "get_scene",
+      "headerProtocol": "2025-06-18",
+      "status": 401
+    }
+  ],
+  "selectedSceneRead": {
+    "caller": "independent HTTP fixture, NOT Claude Code model",
+    "equalsScene": true,
+    "selectedProjectOnly": true
+  },
+  "modelDrivenClaudeCodeRead": "NOT RUN: owner-only paid/model-access step",
+  "providerCalls": 0
+}

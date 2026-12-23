@@ -1,0 +1,167 @@
+{
+  "repository": "KhronosGroup/glTF-Sample-Assets",
+  "commit": "e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea",
+  "samples": [
+    {
+      "name": "Box",
+      "variant": "glTF-Draco",
+      "file": "draco.glb",
+      "bytes": 1372,
+      "sha256": "606b984aed32afc8fb815372f46677cb6982cbc37c2acd1a8a3fd225126c5720",
+      "sources": [
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/Box/LICENSE.md",
+          "bytes": 771,
+          "sha256": "2759bbffe3b8aebe789958875a098045fe4039eb3e2291ef0fd09c65994bdddc"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/Box/glTF-Draco/Box.gltf",
+          "bytes": 2427,
+          "sha256": "3c46acecdfa90b012ec9052d8a1dfa61358e6d56a9e333504189cc78a2de4d1b"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/Box/glTF-Draco/Box.bin",
+          "bytes": 120,
+          "sha256": "610dc6e08aba7c2720c8e4ec0578efd91cf2d88a5e638dab7811a22f0235bf2e"
+        }
+      ]
+    },
+    {
+      "name": "MeshoptCubeTest",
+      "variant": "glTF-Meshopt",
+      "file": "meshopt.glb",
+      "bytes": 70560,
+      "sha256": "1507a31ecb0a27a2902b0c25932625a2b068fe2ff9f7bf975ec29b7f79732461",
+      "sources": [
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/MeshoptCubeTest/LICENSE.md",
+          "bytes": 779,
+          "sha256": "e1bc648cc7d7c387332d82e73431b7e0c79ac40fbae051d2bedeefcaee769c0d"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/MeshoptCubeTest/glTF-Meshopt/MeshoptCubeTest.gltf",
+          "bytes": 68034,
+          "sha256": "b5947609f3d8aba58de3d43101df3b635ffaaab5849431f8518af6a98a040433"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/MeshoptCubeTest/glTF-Meshopt/MeshoptCubeTest.bin",
+          "bytes": 10528,
+          "sha256": "6578c1d82c5cc2b228e9513e37f348ca89cdb24b5985aa0567efef8d3c014360"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/MeshoptCubeTest/glTF-Meshopt/row0.png",
+          "bytes": 1568,
+          "sha256": "a26715d56e91e83b19e336174494bd3e39cfc3a5f1b6f1166951a9ec38bf6baa"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/MeshoptCubeTest/glTF-Meshopt/row1.png",
+          "bytes": 3268,
+          "sha256": "8b005615419b1efb98d3cce2fd9529fc53bd34337a317aece8cd4a7558053ec4"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/MeshoptCubeTest/glTF-Meshopt/row2.png",
+          "bytes": 3324,
+          "sha256": "b4e1d53d2a5492adc2d148b19b421733fb23edf1a0aded6fea1ec11c710f11b0"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/MeshoptCubeTest/glTF-Meshopt/row3.png",
+          "bytes": 3026,
+          "sha256": "ae96accde34a0a35ffe63a2fa4f777eaeacf6d3157e6ef69ba5da285949d7f77"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/MeshoptCubeTest/glTF-Meshopt/row4.png",
+          "bytes": 2884,
+          "sha256": "689cf0ae16c22125a4a1ad44e0431aed1a92a101def096161d133ec56906bca3"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/MeshoptCubeTest/glTF-Meshopt/col0.png",
+          "bytes": 1511,
+          "sha256": "250410286de74c532ee877b51b039228742a2e4d7fd611dce29230e841ab75f7"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/MeshoptCubeTest/glTF-Meshopt/col1.png",
+          "bytes": 1563,
+          "sha256": "10a6db3432385dceaacb15a66f94ce79c6c2460d9b1ef1f25c3399bd2d0ee521"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/MeshoptCubeTest/glTF-Meshopt/col2.png",
+          "bytes": 1458,
+          "sha256": "28f15b21a88b213315e13cdcb7914007934e69f3ed8b8dc9495f469d865d57e7"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/MeshoptCubeTest/glTF-Meshopt/col3.png",
+          "bytes": 1586,
+          "sha256": "d518c528b85d9c2c5915c5822b152ac8c162da1bc11a9581e5486d53ebaeb11a"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/MeshoptCubeTest/glTF-Meshopt/col4.png",
+          "bytes": 1062,
+          "sha256": "8f5659a0451392c567217b432a6c83f65a6c22eb3a225e853daa45ec847abdb3"
+        }
+      ]
+    },
+    {
+      "name": "AnisotropyBarnLamp",
+      "variant": "glTF-KTX-BasisU",
+      "file": "basis.glb",
+      "bytes": 5223144,
+      "sha256": "a9aea41263c40c08c7d79a054611201940a3872c0fba6364570106ed81274223",
+      "sources": [
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/AnisotropyBarnLamp/LICENSE.md",
+          "bytes": 788,
+          "sha256": "94c499e10f0efaace94370f6430c743cd2f0a0c46b0997bd2d82755e222ea201"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/AnisotropyBarnLamp/glTF-KTX-BasisU/AnisotropyBarnLamp.gltf",
+          "bytes": 6979,
+          "sha256": "71a528dfc329c6df9f3651d2fdbaf4ea5ee5e8dab668596f126bc7c2425c4543"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/AnisotropyBarnLamp/glTF-KTX-BasisU/AnisotropyBarnLamp.bin",
+          "bytes": 409580,
+          "sha256": "50f196f7613c3cf40886c0058c8f4a51f6118d5654879f41bb2fcdb5ba989871"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/AnisotropyBarnLamp/glTF-KTX-BasisU/AnisotropyBarnLamp_normalbump.ktx2",
+          "bytes": 91214,
+          "sha256": "c04db9be21ca5f2d57c86854b9608c240e13b47e7d7329b696b62a79b262f839"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/AnisotropyBarnLamp/glTF-KTX-BasisU/AnisotropyBarnLamp_occlusionroughnessmetal.ktx2",
+          "bytes": 1572895,
+          "sha256": "73a1ba6dfa0fbf1b1edc158b119623acbff894d62ce5ac3edaa20bedfe812383"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/AnisotropyBarnLamp/glTF-KTX-BasisU/AnisotropyBarnLamp_basecolor.ktx2",
+          "bytes": 2127072,
+          "sha256": "9887c98d487f2415f9221f37c14f185edfded7c9438e83ce75a753ae27a4ae53"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/AnisotropyBarnLamp/glTF-KTX-BasisU/AnisotropyBarnLamp_anisotropy.ktx2",
+          "bytes": 1017986,
+          "sha256": "4f2ee6ad27b50eb1497c73369d42154234c23d06292d4163cb61c0e65a02c68a"
+        }
+      ]
+    },
+    {
+      "name": "ABeautifulGame",
+      "variant": "glTF-Binary-KTX-ETC1S-Draco",
+      "file": "draco-etc1s.glb",
+      "bytes": 12105252,
+      "sha256": "d950162d41e0064be9dfac0c09d80c7a23719a37af37f08cd79385b8af0af0c1",
+      "sources": [
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/ABeautifulGame/LICENSE.md",
+          "bytes": 932,
+          "sha256": "2f2bdb47880dcffc73bf532c69d48863c081708adc5f870ad21cfff6d7b9363e"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/ABeautifulGame/glTF-Binary-KTX-ETC1S-Draco/ABeautifulGame.glb",
+          "bytes": 12105252,
+          "sha256": "d950162d41e0064be9dfac0c09d80c7a23719a37af37f08cd79385b8af0af0c1"
+        }
+      ]
+    }
+  ]
+}

@@ -1,4 +1,5 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useId, useRef } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import {
   User,
@@ -13,12 +14,12 @@ import {
   Calendar,
   Shield,
   CreditCard,
-  HardDrive,
   RefreshCw,
   Sparkles,
   Box,
   Users,
   Check,
+  ChevronDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -26,8 +27,8 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Progress } from "@/components/ui/progress";
+import { AccountIdentity } from "@/components/settings/account-identity";
+import { StorageUsage } from "@/components/settings/storage-usage";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -46,6 +47,22 @@ import {
 } from "@/components/ui/select";
 import { useTheme } from "@/components/theme-provider";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/use-auth";
+import { PlanPricesNotice, usePlanPrices } from "@/components/billing/plan-prices";
+import { useShortcut } from "@/lib/shortcuts";
+import {
+  BILLING_UNAVAILABLE_MESSAGE,
+  currentTier,
+  isBillingUnavailable,
+  planAction,
+  planActionMessage,
+  planPriceText,
+  runPlanAction,
+  type BillingUser,
+  type PlanAction,
+  type PlanTier,
+} from "@/lib/plan-checkout";
+import { ApiTokensPanel } from "@/components/live-link/api-tokens-panel";
 
 type SettingsTab = "account" | "appearance" | "behavior" | "data";
 
@@ -56,16 +73,6 @@ const tabs: { id: SettingsTab; label: string; icon: React.ComponentType<{ classN
   { id: "data", label: "Data Controls", icon: Database },
 ];
 
-const colorPresets = [
-  { name: "Default Blue", primary: "217 91% 60%", accent: "174 72% 56%" },
-  { name: "Emerald", primary: "160 84% 39%", accent: "158 64% 52%" },
-  { name: "Rose", primary: "346 77% 49%", accent: "340 75% 55%" },
-  { name: "Amber", primary: "38 92% 50%", accent: "43 96% 56%" },
-  { name: "Violet", primary: "263 70% 50%", accent: "258 90% 66%" },
-  { name: "Cyan", primary: "189 94% 43%", accent: "186 94% 41%" },
-  { name: "Orange", primary: "25 95% 53%", accent: "21 90% 48%" },
-  { name: "Slate", primary: "215 20% 65%", accent: "215 25% 27%" },
-];
 
 const languages = [
   { code: "en", name: "English", native: "English" },
@@ -80,16 +87,45 @@ const languages = [
   { code: "ar", name: "Arabic", native: "العربية" },
 ];
 
-const plans = [
+interface CreditBalance {
+  status: "funded" | "unfunded";
+  unit: "microcredits";
+  available: number | null;
+  reserved: number | null;
+  spent: number | null;
+}
+
+function creditAmount(microcredits: number | null) {
+  if (microcredits === null) return "Unavailable";
+  const digits = String(microcredits).padStart(7, "0");
+  const fraction = digits.slice(-6).replace(/0+$/, "");
+  return `${digits.slice(0, -6)}${fraction ? "." + fraction : ""}`;
+}
+
+function WorkspaceCredits() {
+  const balance = useQuery<CreditBalance>({ queryKey: ["/api/billing/credits"], retry: false });
+  return <section className="space-y-2 py-2" aria-labelledby="workspace-credit-heading">
+    <h3 className="font-medium" id="workspace-credit-heading">Workspace credits</h3>
+    {balance.isPending && <p role="status" className="text-sm text-muted-foreground">Loading balance…</p>}
+    {balance.isError && <p role="status" className="text-sm text-muted-foreground">Credit balance is unavailable.</p>}
+    {balance.data?.status === "unfunded" && <p className="text-sm text-muted-foreground">No credit balance is funded for this workspace. Manual scene editing is available.</p>}
+    {balance.data?.status === "funded" && <dl className="flex flex-wrap gap-x-8 gap-y-2 text-sm tabular-nums">
+      <div><dt>Available</dt><dd>{creditAmount(balance.data.available)}</dd></div>
+      <div><dt>Reserved</dt><dd>{creditAmount(balance.data.reserved)}</dd></div>
+      <div><dt>Spent</dt><dd>{creditAmount(balance.data.spent)}</dd></div>
+    </dl>}
+  </section>;
+}
+
+const plans: Array<{ id: PlanTier; name: string; description: string; icon: typeof Sparkles; features: string[]; popular?: boolean }> = [
   {
     id: "concept",
     name: "Concept",
-    price: "Free",
     description: "For exploring and experimenting",
     icon: Sparkles,
     features: [
-      "Unlimited image renders",
-      "Basic video generation",
+      "Manual scene editing",
+      "Generation subject to workspace availability",
       "Limited CAD exports",
       "Community support",
     ],
@@ -97,12 +133,11 @@ const plans = [
   {
     id: "studio",
     name: "Studio",
-    price: "$29/mo",
     description: "For professional designers",
     icon: Box,
     features: [
       "High-fidelity images",
-      "Unlimited SD video",
+      "SD video where available",
       "Full CAD export suite",
       "Priority support",
       "Advanced rendering",
@@ -112,7 +147,6 @@ const plans = [
   {
     id: "production",
     name: "Production",
-    price: "$99/mo",
     description: "For teams and studios",
     icon: Users,
     features: [
@@ -120,19 +154,18 @@ const plans = [
       "Team collaboration",
       "Custom integrations",
       "Dedicated support",
-      "API access",
-      "White-label options",
     ],
   },
 ];
 
-function isValidHSL(value: string): boolean {
-  const parts = value.trim().split(/\s+/);
-  if (parts.length !== 3) return false;
-  const h = parseFloat(parts[0]);
-  const s = parseFloat(parts[1]);
-  const l = parseFloat(parts[2]);
-  return !isNaN(h) && !isNaN(s) && !isNaN(l) && h >= 0 && h <= 360 && s >= 0 && s <= 100 && l >= 0 && l <= 100;
+
+/** Each section is also a palette command (⌘K), so the chooser has a keyboard alternative. */
+function SectionCommand({ id, label, run }: { id: SettingsTab; label: string; run: (id: SettingsTab) => void }) {
+  const latest = useRef(run);
+  latest.current = run;
+  const go = useRef(() => latest.current(id)).current;
+  useShortcut({ id: `settings-section-${id}`, key: "", label: `Settings: ${label}`, group: "Settings", run: go });
+  return null;
 }
 
 export default function SettingsPage() {
@@ -141,6 +174,18 @@ export default function SettingsPage() {
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useState<SettingsTab>("account");
   const [open, setOpen] = useState(true);
+  // Below 640 px the sections sit behind a labelled Section chooser (#154).
+  const [chooserOpen, setChooserOpen] = useState(false);
+  const chooser = useRef<HTMLButtonElement>(null);
+  const sectionsId = useId();
+  const activeIndex = tabs.findIndex((tab) => tab.id === activeTab);
+  const chooseSection = (id: SettingsTab) => {
+    setActiveTab(id);
+    if (chooserOpen) {
+      setChooserOpen(false);
+      chooser.current?.focus();
+    }
+  };
   
   const [wrapLongLines, setWrapLongLines] = useState(false);
   const [showConversationPreviews, setShowConversationPreviews] = useState(true);
@@ -148,119 +193,51 @@ export default function SettingsPage() {
   const [improveModel, setImproveModel] = useState(false);
   const [personalizeWithHistory, setPersonalizeWithHistory] = useState(false);
   const [allowChatSharing, setAllowChatSharing] = useState(true);
-  const [selectedColorPreset, setSelectedColorPreset] = useState(0);
-  const [customPrimary, setCustomPrimary] = useState("");
-  const [customAccent, setCustomAccent] = useState("");
   const [interfaceDensity, setInterfaceDensity] = useState<"compact" | "default" | "comfortable">("default");
   const [selectedLanguage, setSelectedLanguage] = useState("en");
-  const [currentPlan, setCurrentPlan] = useState("concept");
+  const { user, isLoading: authLoading } = useAuth();
+  const billingUser = (user ?? null) as BillingUser | null;
+  const currentPlan = currentTier(billingUser);
+  const products = usePlanPrices();
+  const stripeProducts = products.products;
+  const planMutation = useMutation({
+    mutationFn: (action: PlanAction) => runPlanAction(action),
+    onError: () =>
+      toast({
+        title: "Stripe could not be opened",
+        description: "Check billing status before starting another checkout.",
+        variant: "destructive",
+      }),
+  });
 
   useEffect(() => {
-    const storedPreset = localStorage.getItem("color-preset");
-    const storedCustomPrimary = localStorage.getItem("custom-primary");
-    const storedCustomAccent = localStorage.getItem("custom-accent");
     const storedLanguage = localStorage.getItem("language");
     
     if (storedLanguage) {
       setSelectedLanguage(storedLanguage);
     }
     
-    if (storedCustomPrimary || storedCustomAccent) {
-      if (storedCustomPrimary) {
-        setCustomPrimary(storedCustomPrimary);
-        document.documentElement.style.setProperty("--primary", storedCustomPrimary);
-      }
-      if (storedCustomAccent) {
-        setCustomAccent(storedCustomAccent);
-        document.documentElement.style.setProperty("--accent", storedCustomAccent);
-      }
-      setSelectedColorPreset(-1);
-    } else if (storedPreset) {
-      try {
-        const preset = JSON.parse(storedPreset);
-        const index = colorPresets.findIndex(p => p.primary === preset.primary && p.accent === preset.accent);
-        if (index !== -1) {
-          setSelectedColorPreset(index);
-        }
-        document.documentElement.style.setProperty("--primary", preset.primary);
-        document.documentElement.style.setProperty("--accent", preset.accent);
-      } catch {}
-    }
+    // Colour overrides were removed (house rules: mint is fixed). Clear any
+    // value an earlier version stored so it cannot linger.
+    for (const key of ["color-preset", "custom-primary", "custom-accent"]) localStorage.removeItem(key);
+    document.documentElement.style.removeProperty("--primary");
+    document.documentElement.style.removeProperty("--accent");
   }, []);
+
+  const resetToDefaults = () => {
+    setTheme("dark");
+    setInterfaceDensity("default");
+    setWrapLongLines(false);
+    setShowConversationPreviews(true);
+    setEnableStarryBackground(true);
+    toast({ title: "Reset complete", description: "Appearance is back to the defaults." });
+  };
 
   const handleClose = () => {
     setOpen(false);
     setTimeout(() => setLocation("/dashboard"), 150);
   };
 
-  const applyColorPreset = (index: number) => {
-    setSelectedColorPreset(index);
-    const preset = colorPresets[index];
-    document.documentElement.style.setProperty("--primary", preset.primary);
-    document.documentElement.style.setProperty("--accent", preset.accent);
-    localStorage.setItem("color-preset", JSON.stringify(preset));
-    setCustomPrimary("");
-    setCustomAccent("");
-    localStorage.removeItem("custom-primary");
-    localStorage.removeItem("custom-accent");
-  };
-
-  const applyCustomColors = () => {
-    const primaryValid = isValidHSL(customPrimary);
-    const accentValid = isValidHSL(customAccent);
-    
-    if (!primaryValid && customPrimary.trim()) {
-      toast({
-        title: "Invalid Primary Color",
-        description: "Please enter a valid HSL value (e.g., 217 91% 60%)",
-        variant: "destructive",
-      });
-      return;
-    }
-    
-    if (!accentValid && customAccent.trim()) {
-      toast({
-        title: "Invalid Accent Color",
-        description: "Please enter a valid HSL value (e.g., 174 72% 56%)",
-        variant: "destructive",
-      });
-      return;
-    }
-    
-    if (primaryValid) {
-      document.documentElement.style.setProperty("--primary", customPrimary.trim());
-      localStorage.setItem("custom-primary", customPrimary.trim());
-    }
-    if (accentValid) {
-      document.documentElement.style.setProperty("--accent", customAccent.trim());
-      localStorage.setItem("custom-accent", customAccent.trim());
-    }
-    
-    if (primaryValid || accentValid) {
-      localStorage.removeItem("color-preset");
-      setSelectedColorPreset(-1);
-      toast({
-        title: "Colors Applied",
-        description: "Your custom colors have been applied.",
-      });
-    }
-  };
-
-  const resetToDefaults = () => {
-    setSelectedColorPreset(0);
-    const defaultPreset = colorPresets[0];
-    document.documentElement.style.setProperty("--primary", defaultPreset.primary);
-    document.documentElement.style.setProperty("--accent", defaultPreset.accent);
-    localStorage.setItem("color-preset", JSON.stringify(defaultPreset));
-    setCustomPrimary("");
-    setCustomAccent("");
-    localStorage.removeItem("custom-primary");
-    localStorage.removeItem("custom-accent");
-    toast({
-      title: "Reset Complete",
-      description: "Colors have been reset to defaults.",
-    });
-  };
 
   const handleLanguageChange = (code: string) => {
     setSelectedLanguage(code);
@@ -272,32 +249,35 @@ export default function SettingsPage() {
     });
   };
 
-  const handleUpgradePlan = (planId: string) => {
-    if (planId === currentPlan) return;
-    
-    const plan = plans.find(p => p.id === planId);
-    
-    if (planId === "concept") {
-      setCurrentPlan(planId);
-      toast({
-        title: "Plan Changed",
-        description: "You've switched to the Concept (Free) plan.",
-      });
+  const planPrice = (planId: PlanTier) => {
+    const price = planPriceText(stripeProducts, planId);
+    if (price === "Free") return price;
+    if (products.isLoading) return "Loading price";
+    return price ? `${price}/mo` : "Price unavailable";
+  };
+  const planButton = (planId: PlanTier, action: PlanAction) => {
+    switch (action.kind) {
+      case "current":
+        return "Current Plan";
+      case "portal":
+        return planId === "concept" ? "Downgrade in billing" : "Change in billing";
+      case "checkout":
+        return "Upgrade";
+      case "pending":
+        return "Confirming payment…";
+      default:
+        return products.isLoading ? "Loading…" : "Unavailable";
+    }
+  };
+  const handleUpgradePlan = (planId: PlanTier) => {
+    const plan = plans.find((p) => p.id === planId)!;
+    const action = planAction(billingUser, planId, stripeProducts);
+    const message = planActionMessage(action, plan.name);
+    if (message) {
+      toast({ title: `${plan.name} plan`, description: message });
       return;
     }
-    
-    toast({
-      title: "Redirecting to Payment",
-      description: `You'll be redirected to complete your ${plan?.name} subscription...`,
-    });
-    
-    setTimeout(() => {
-      setCurrentPlan(planId);
-      toast({
-        title: "Plan Upgraded",
-        description: `You're now on the ${plan?.name} plan. (Demo - Stripe integration pending)`,
-      });
-    }, 1500);
+    planMutation.mutate(action);
   };
 
   const renderTabContent = () => {
@@ -306,16 +286,7 @@ export default function SettingsPage() {
         return (
           <div className="space-y-6">
             <div className="flex items-center justify-between gap-4 flex-wrap">
-              <div className="flex items-center gap-4">
-                <Avatar className="h-16 w-16">
-                  <AvatarImage src="" />
-                  <AvatarFallback className="text-lg">GL</AvatarFallback>
-                </Avatar>
-                <div>
-                  <p className="font-medium text-lg">Guest User</p>
-                  <p className="text-sm text-muted-foreground">guest@scenographist.app</p>
-                </div>
-              </div>
+              <AccountIdentity user={user} isLoading={authLoading} />
               <Button variant="outline" data-testid="button-manage-account">
                 Manage
               </Button>
@@ -328,11 +299,14 @@ export default function SettingsPage() {
                 <Shield className="h-5 w-5 text-muted-foreground" />
                 <Label className="text-base font-medium">Subscription Plans</Label>
               </div>
+              <PlanPricesNotice prices={products} />
               
               <div className="grid gap-4">
                 {plans.map((plan) => {
                   const Icon = plan.icon;
                   const isCurrentPlan = plan.id === currentPlan;
+                  const action = planAction(billingUser, plan.id, stripeProducts);
+                  const label = planButton(plan.id, action);
                   return (
                     <div
                       key={plan.id}
@@ -346,7 +320,7 @@ export default function SettingsPage() {
                           Popular
                         </Badge>
                       )}
-                      <div className="flex items-start justify-between gap-4">
+                      <div className="flex flex-wrap items-start justify-between gap-4">
                         <div className="flex items-start gap-3">
                           <div className="rounded-lg bg-muted p-2">
                             <Icon className="h-5 w-5" />
@@ -361,19 +335,27 @@ export default function SettingsPage() {
                               )}
                             </div>
                             <p className="text-sm text-muted-foreground">{plan.description}</p>
-                            <p className="text-lg font-bold mt-1">{plan.price}</p>
+                            <p className="text-lg font-bold mt-1" data-testid={`text-plan-price-${plan.id}`}>{planPrice(plan.id)}</p>
                           </div>
                         </div>
                         <Button
                           variant={isCurrentPlan ? "outline" : "default"}
-                          disabled={isCurrentPlan}
+                          disabled={
+                            isCurrentPlan ||
+                            // Stay disabled once Stripe is opening, so a second click cannot start another session.
+                            planMutation.isPending ||
+                            planMutation.isSuccess ||
+                            action.kind === "unavailable" ||
+                            action.kind === "pending"
+                          }
                           onClick={() => handleUpgradePlan(plan.id)}
+                          aria-label={`${label} – ${plan.name} plan`}
                           data-testid={`button-plan-${plan.id}`}
                         >
-                          {isCurrentPlan ? "Current Plan" : "Upgrade"}
+                          {label}
                         </Button>
                       </div>
-                      <div className="mt-4 grid grid-cols-2 gap-2">
+                      <div className="mt-4 grid sm:grid-cols-2 gap-2">
                         {plan.features.map((feature, idx) => (
                           <div key={idx} className="flex items-center gap-2 text-sm text-muted-foreground">
                             <Check className="h-3 w-3 text-primary" />
@@ -388,16 +370,29 @@ export default function SettingsPage() {
             </div>
             
             <Separator />
-            
+
+            <WorkspaceCredits />
+
+            <Separator />
+
             <div className="flex items-center justify-between gap-4 flex-wrap">
               <div className="flex items-center gap-3">
                 <CreditCard className="h-5 w-5 text-muted-foreground" />
                 <div>
                   <span className="font-medium">Billing & Payment</span>
-                  <p className="text-sm text-muted-foreground">Manage payment methods and invoices</p>
+                  <p className="text-sm text-muted-foreground">
+                    {billingUser?.stripeCustomerId
+                      ? "Manage payment methods and invoices"
+                      : "Available after your first subscription"}
+                  </p>
                 </div>
               </div>
-              <Button variant="outline" data-testid="button-manage-billing">
+              <Button
+                variant="outline"
+                disabled={!billingUser?.stripeCustomerId || planMutation.isPending || planMutation.isSuccess}
+                onClick={() => planMutation.mutate({ kind: "portal" })}
+                data-testid="button-manage-billing"
+              >
                 Manage
               </Button>
             </div>
@@ -481,75 +476,15 @@ export default function SettingsPage() {
             
             <Separator />
             
-            <div className="space-y-3">
-              <Label className="text-base font-medium">Color Theme</Label>
-              <p className="text-sm text-muted-foreground">
-                Choose a color palette that matches your style
+            <div className="space-y-1">
+              <Label className="text-base font-medium">Accent</Label>
+              <p className="text-sm text-muted-foreground" data-testid="text-accent-rule">
+                Mint marks the primary action and the current selection only. It is not configurable.
               </p>
-              <div className="grid grid-cols-2 gap-3">
-                {colorPresets.map((preset, index) => (
-                  <Button
-                    key={preset.name}
-                    variant={selectedColorPreset === index ? "default" : "outline"}
-                    size="lg"
-                    className="justify-start gap-3"
-                    onClick={() => applyColorPreset(index)}
-                    data-testid={`button-color-${preset.name.toLowerCase().replace(" ", "-")}`}
-                  >
-                    <div 
-                      className="h-5 w-5 rounded-full shrink-0 border" 
-                      style={{ backgroundColor: `hsl(${preset.primary})` }}
-                      data-testid={`swatch-color-${preset.name.toLowerCase().replace(" ", "-")}`}
-                    />
-                    <span className="text-sm">{preset.name}</span>
-                  </Button>
-                ))}
-              </div>
             </div>
-            
+
             <Separator />
-            
-            <div className="space-y-3">
-              <Label className="text-base font-medium">Custom Colors</Label>
-              <p className="text-sm text-muted-foreground">
-                Fine-tune your UI with custom HSL values
-              </p>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="primary-color" className="text-sm">Primary Color (HSL)</Label>
-                  <Input
-                    id="primary-color"
-                    placeholder="217 91% 60%"
-                    value={customPrimary}
-                    onChange={(e) => setCustomPrimary(e.target.value)}
-                    className="font-mono text-sm"
-                    data-testid="input-primary-color"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="accent-color" className="text-sm">Accent Color (HSL)</Label>
-                  <Input
-                    id="accent-color"
-                    placeholder="174 72% 56%"
-                    value={customAccent}
-                    onChange={(e) => setCustomAccent(e.target.value)}
-                    className="font-mono text-sm"
-                    data-testid="input-accent-color"
-                  />
-                </div>
-              </div>
-              <Button 
-                variant="outline" 
-                size="sm" 
-                onClick={applyCustomColors}
-                data-testid="button-apply-colors"
-              >
-                Apply Custom Colors
-              </Button>
-            </div>
-            
-            <Separator />
-            
+
             <div className="space-y-3">
               <Label className="text-base font-medium">Interface Density</Label>
               <div className="grid grid-cols-3 gap-2">
@@ -678,14 +613,9 @@ export default function SettingsPage() {
       case "data":
         return (
           <div className="space-y-6">
-            <div className="rounded-lg border p-4 space-y-3">
-              <div className="flex items-center gap-3">
-                <HardDrive className="h-5 w-5 text-muted-foreground" />
-                <span className="font-medium">Storage Usage</span>
-              </div>
-              <Progress value={28} className="h-2" />
-              <p className="text-sm text-muted-foreground">296.55 MB used of 1.07 GB</p>
-            </div>
+            <ApiTokensPanel />
+
+            <StorageUsage />
             
             <div className="flex items-center justify-between gap-4 flex-wrap">
               <div className="flex-1 min-w-0">
@@ -785,48 +715,87 @@ export default function SettingsPage() {
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && handleClose()}>
       <DialogContent 
-        className="max-w-3xl max-h-[80vh] p-0 gap-0 flex overflow-hidden [&>button]:hidden"
+        className="max-w-3xl max-h-[80vh] p-0 gap-0 flex flex-col sm:flex-row overflow-hidden [&>button]:hidden"
         data-testid="settings-modal"
+        onEscapeKeyDown={(event) => {
+          // Esc first closes the open Section chooser and returns focus to it.
+          if (!chooserOpen) return;
+          event.preventDefault();
+          setChooserOpen(false);
+          chooser.current?.focus();
+        }}
       >
-        <div className="w-56 border-r bg-muted/30 p-4 shrink-0">
-          <DialogHeader className="mb-6">
-            <DialogTitle className="text-xl px-2">Settings</DialogTitle>
+        {tabs.map((tab) => <SectionCommand key={tab.id} id={tab.id} label={tab.label} run={chooseSection} />)}
+        <div className="sm:w-56 border-b sm:border-b-0 sm:border-r bg-muted/30 p-3 sm:p-4 shrink-0">
+          <DialogHeader className="mb-3 sm:mb-6">
+            <DialogTitle className="font-serif text-2xl px-2">Settings</DialogTitle>
             <DialogDescription className="sr-only">
               Configure your account, appearance, behavior, and data preferences
             </DialogDescription>
           </DialogHeader>
-          <nav className="space-y-1">
+          {/* On phones a labelled Section chooser names the current section and
+              opens the full list; at 640 px and wider the list is always shown.
+              Nothing runs past a 320 px screen and the current section is
+              always named on screen (#154). */}
+          <Button
+            ref={chooser}
+            variant="outline"
+            className="sm:hidden w-full h-auto min-h-11 justify-between gap-2 font-mono text-xs"
+            aria-expanded={chooserOpen}
+            aria-controls={sectionsId}
+            onClick={() => setChooserOpen((value) => !value)}
+            data-testid="settings-section-chooser"
+          >
+            <span className="flex min-w-0 flex-col items-start text-left">
+              <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Section</span>
+              <span className="truncate max-w-full text-foreground">{tabs[activeIndex].label}</span>
+            </span>
+            <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
+              {activeIndex + 1} of {tabs.length}
+              <ChevronDown className={`h-4 w-4 transition-transform ${chooserOpen ? "rotate-180" : ""}`} aria-hidden />
+            </span>
+          </Button>
+          <nav
+            id={sectionsId}
+            aria-label="Settings sections"
+            className={`${chooserOpen ? "grid" : "hidden"} mt-2 grid-cols-1 gap-1 sm:mt-0 sm:block sm:space-y-1`}
+          >
             {tabs.map((tab) => {
               const Icon = tab.icon;
+              const current = activeTab === tab.id;
               return (
                 <Button
                   key={tab.id}
-                  variant={activeTab === tab.id ? "secondary" : "ghost"}
-                  className="w-full justify-start gap-3"
-                  onClick={() => setActiveTab(tab.id)}
+                  variant={current ? "secondary" : "ghost"}
+                  className="w-full min-w-0 h-auto min-h-11 sm:min-h-9 whitespace-normal text-left justify-start gap-2"
+                  aria-current={current ? "page" : undefined}
+                  onClick={() => chooseSection(tab.id)}
                   data-testid={`tab-${tab.id}`}
                 >
-                  <Icon className="h-4 w-4" />
-                  {tab.label}
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="flex-1 min-w-0">{tab.label}</span>
+                  {/* The current section is named in words, not by colour alone. */}
+                  {current && <span className="sm:hidden font-mono text-[11px] text-muted-foreground" aria-hidden>Current</span>}
                 </Button>
               );
             })}
           </nav>
         </div>
         
-        <div className="flex-1 flex flex-col min-w-0">
+        <div className="flex-1 flex flex-col min-w-0 min-h-0">
           <div className="flex items-center justify-end p-4 border-b">
             <Button
               variant="ghost"
               size="icon"
               onClick={handleClose}
+              aria-label="Close settings"
               data-testid="button-close-settings"
             >
               <X className="h-5 w-5" />
             </Button>
           </div>
           
-          <ScrollArea className="flex-1 p-6">
+          <ScrollArea className="flex-1 min-h-0 p-4 sm:p-6">
             {renderTabContent()}
           </ScrollArea>
         </div>

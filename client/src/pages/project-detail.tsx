@@ -1,5 +1,7 @@
 import { ParameterChoices } from "@/components/studio/generate-controls";
-import { useState, useRef, useEffect } from "react";
+import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
+import { ConnectDirectory } from "@/components/connect/directory";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { useRoute, Link } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
@@ -30,8 +32,7 @@ import {
   Pencil,
   FileUp,
   PenTool,
-  HardDrive,
-  Cloud,
+  Plug,
   FolderKanban,
   Pin,
   FolderInput,
@@ -50,7 +51,7 @@ import {
   Square,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { Badge, ToggleBadge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -60,6 +61,7 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   Sheet,
   SheetContent,
+  SheetDescription,
   SheetHeader,
   SheetTitle,
   SheetTrigger,
@@ -101,6 +103,9 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/use-auth";
+import { planAction, planActionMessage, runPlanAction, type BillingUser, type PlanAction } from "@/lib/plan-checkout";
+import { usePlanPrices } from "@/components/billing/plan-prices";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { categoryInfo, chatTypeInfo, styleOptions, materialOptions, lightingOptions, cameraOptions, colorPaletteOptions, densityOptions } from "@shared/schema";
 import { Download, Eye, Link as LinkIcon, Copy, Upload } from "lucide-react";
@@ -136,16 +141,9 @@ const chatTypeIcons: Record<ChatType, React.ComponentType<{ className?: string }
   production: Users,
 };
 
-type GenerationMode = "image" | "video" | "3d" | "cad";
-
-const generationModeIcons: Record<GenerationMode, React.ComponentType<{ className?: string }>> = {
-  image: Image,
-  video: Video,
-  "3d": Cuboid,
-  cad: FileCode,
-};
-
 import { useAppContext } from "@/App";
+import { openNewScene } from "@/components/new-scene/new-scene-sheet";
+import { OutputChoice, OutputConfirm, OutputStatus, outputLabel, isComposerOutput, useOutputGate, type ComposerOutput } from "@/components/project/composer-output";
 
 export default function ProjectDetail() {
   const [, params] = useRoute("/projects/:id");
@@ -154,6 +152,9 @@ export default function ProjectDetail() {
   const { setHeaderActions } = useAppContext();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const attachButton = useRef<HTMLButtonElement>(null);
+  const connectHeading = useRef<HTMLHeadingElement>(null);
+  const [connectOpen, setConnectOpen] = useState(false);
   
   const [resourcesSidebarOpen, setResourcesSidebarOpen] = useState(false);
   const [resourcesTab, setResourcesTab] = useState<"conversations" | "sources">("conversations");
@@ -161,7 +162,11 @@ export default function ProjectDetail() {
   const [message, setMessage] = useState("");
   const [pendingMessage, setPendingMessage] = useState<string | null>(null);
   const [tierPopoverOpen, setTierPopoverOpen] = useState(false);
-  const [generationModes, setGenerationModes] = useState<GenerationMode[]>(["image"]);
+  const [output, setOutput] = useState<ComposerOutput>("image");
+  const { gate, recheck } = useOutputGate(output);
+  const [confirmPrice, setConfirmPrice] = useState<number | null>(null);
+  const submitting = useRef(false);
+  const attempt = useRef(0);
   const [pendingAttachments, setPendingAttachments] = useState<FileAttachment[]>([]);
   
   // Lightbox state
@@ -279,24 +284,16 @@ export default function ProjectDetail() {
     },
   });
 
-  const { data: stripeProducts } = useQuery<{ data: Array<{ id: string; name: string; prices: Array<{ id: string; unit_amount: number; currency: string; recurring: any }> }> }>({
-    queryKey: ["/api/stripe/products"],
-  });
+  const { user: billingUser } = useAuth();
+  const { products: stripeProducts } = usePlanPrices();
 
+  // Checkout for a free user, the billing portal for a paid subscriber.
   const checkoutMutation = useMutation({
-    mutationFn: async (priceId: string) => {
-      const response = await apiRequest("POST", "/api/stripe/checkout", { priceId });
-      return response.json();
-    },
-    onSuccess: (data: { url: string }) => {
-      if (data.url) {
-        window.location.href = data.url;
-      }
-    },
+    mutationFn: (action: PlanAction) => runPlanAction(action),
     onError: () => {
       toast({
-        title: "Error",
-        description: "Failed to start checkout. Please try again.",
+        title: "Stripe could not be opened",
+        description: "Nothing was charged. Please try again.",
         variant: "destructive",
       });
     },
@@ -349,55 +346,31 @@ export default function ProjectDetail() {
     }
   }, [pendingMessage, selectedChatId, createChatMutation.isPending]);
 
-  // Auto-send initial prompt from new project creation
-  // State machine: "idle" -> "read" -> "creating_chat" -> "sending" -> "done"
-  const [initialPromptState, setInitialPromptState] = useState<"idle" | "read" | "creating_chat" | "sending" | "done">("idle");
-  const initialPromptRef = useRef<string | null>(null);
-  
-  // Step 1: Read initial prompt from sessionStorage on mount
+  // Draw and Voice hand their text over here. It waits in the composer: a
+  // message that asks for an output is sent only by a person (#838). The text
+  // stays stored until it is sent or cleared, so a reload cannot lose it.
+  const draftKey = `project_${projectId}_initial_prompt`, draftOutputKey = `project_${projectId}_initial_output`;
+  const draftHeld = useRef(false);
   useEffect(() => {
-    if (projectId && initialPromptState === "idle") {
-      const stored = sessionStorage.getItem(`project_${projectId}_initial_prompt`);
-      if (stored) {
-        initialPromptRef.current = stored;
-        sessionStorage.removeItem(`project_${projectId}_initial_prompt`);
-        setInitialPromptState("read");
+    const stored = projectId && sessionStorage.getItem(draftKey);
+    if (!stored) return;
+    setMessage((current) => current || stored);
+    const asked = sessionStorage.getItem(draftOutputKey);
+    if (isComposerOutput(asked)) setOutput(asked);
+  }, [projectId]);
+  useEffect(() => {
+    if (!message && !draftHeld.current) return; // nothing typed or loaded yet
+    draftHeld.current = !!message;
+    try {
+      if (message) {
+        sessionStorage.setItem(draftKey, message);
+        sessionStorage.setItem(draftOutputKey, output);
       } else {
-        setInitialPromptState("done"); // No initial prompt, skip
+        sessionStorage.removeItem(draftKey);
+        sessionStorage.removeItem(draftOutputKey);
       }
-    }
-  }, [projectId, initialPromptState]);
-  
-  // Step 2: Once project is loaded and we have a prompt, create chat if needed
-  useEffect(() => {
-    if (initialPromptState === "read" && project && !projectLoading && !chatsLoading) {
-      if (selectedChatId) {
-        // Chat exists, go directly to sending
-        setInitialPromptState("sending");
-      } else if (!createChatMutation.isPending) {
-        // No chat, create one
-        setInitialPromptState("creating_chat");
-        createChatMutation.mutate("New Chat");
-      }
-    }
-  }, [initialPromptState, project, projectLoading, chatsLoading, selectedChatId, createChatMutation.isPending]);
-  
-  // Step 3: After chat is created, transition to sending
-  useEffect(() => {
-    if (initialPromptState === "creating_chat" && selectedChatId && !createChatMutation.isPending) {
-      setInitialPromptState("sending");
-    }
-  }, [initialPromptState, selectedChatId, createChatMutation.isPending]);
-  
-  // Step 4: Send the message when ready
-  useEffect(() => {
-    if (initialPromptState === "sending" && selectedChatId && initialPromptRef.current && !sendMessageMutation.isPending) {
-      const prompt = initialPromptRef.current;
-      initialPromptRef.current = null;
-      sendMessageMutation.mutate({ content: prompt });
-      setInitialPromptState("done");
-    }
-  }, [initialPromptState, selectedChatId, sendMessageMutation.isPending]);
+    } catch { /* Storage is full or off: the text is still in the composer. */ }
+  }, [message, output]);
 
   // Voice recording setup
   useEffect(() => {
@@ -524,74 +497,9 @@ export default function ProjectDetail() {
     link.click();
   };
   
-  const handleShare = () => {
-    const shareUrl = window.location.href;
-    navigator.clipboard.writeText(shareUrl);
-    toast({ title: "Link copied", description: "Project link copied to clipboard." });
-    setShareDialogOpen(false);
-  };
+  const openShare = useCallback(() => setShareDialogOpen(true), []);
+  useShareShortcut(openShare);
   
-  // Iterate mutation - calls /api/iterate for design refinement
-  const iterateMutation = useMutation({
-    mutationFn: async (data: { basePrompt: string; changes: string }) => {
-      const response = await apiRequest("POST", "/api/iterate", {
-        projectId: projectId || "",
-        basePrompt: data.basePrompt,
-        changes: data.changes,
-        mode: "Image",
-        category: project?.category || "set-design",
-        styles: selectedStyles,
-        budgetLevel: "Medium",
-      });
-      return response.json();
-    },
-    onSuccess: async (result) => {
-      if (result.success && result.result) {
-        const imageOutput: AIOutput = {
-          id: `image-${Date.now()}`,
-          type: "image",
-          url: result.result.base64 || result.result.url,
-          prompt: result.result.refinedPrompt || "Iterated design",
-          resolution: "1024x1024",
-          format: "png",
-        };
-        
-        const chatId = selectedChatId || projectChats?.[0]?.id;
-        if (!chatId) {
-          toast({ title: "No chat available", description: "Please start a conversation first.", variant: "destructive" });
-          return;
-        }
-        
-        const aiMessage: InsertChatMessage = {
-          projectId: projectId || "",
-          chatId: chatId,
-          role: "assistant",
-          content: "Here's your refined design iteration:",
-          outputs: [imageOutput],
-        };
-        
-        await apiRequest("POST", `/api/chats/${chatId}/messages`, aiMessage);
-        queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId, "chats"] });
-        queryClient.invalidateQueries({ queryKey: ["/api/chats", chatId, "messages"] });
-        
-        toast({ title: "Iteration complete!", description: "Your refined design has been generated." });
-      } else {
-        toast({ 
-          title: "Iteration failed", 
-          description: result.error || "Could not iterate design",
-          variant: "destructive"
-        });
-      }
-    },
-    onError: (error: Error) => {
-      toast({ 
-        title: "Iteration error", 
-        description: error.message || "Failed to iterate design",
-        variant: "destructive"
-      });
-    },
-  });
-
   /**
    * Animation is not available on the Workers backend.
    *
@@ -607,21 +515,21 @@ export default function ProjectDetail() {
     });
   };
   
-  const handleReiterateOutput = (output: { prompt: string }) => {
-    const changes = prompt("What changes would you like to make to this design?", "Add more detail and refine the composition");
-    if (changes) {
-      toast({ title: "Iterating design...", description: "Generating a refined version with your changes." });
-      iterateMutation.mutate({
-        basePrompt: output.prompt,
-        changes: changes,
-      });
-    }
+  // Text not sent yet stays above what a result button adds.
+  const addToMessage = (text: string) => setMessage((current) => current.trim() ? `${current.trimEnd()}\n\n${text}` : text);
+
+  // Refining is a new image, so it goes through the composer and its price (#838).
+  const handleReiterateOutput = (source: { prompt: string }) => {
+    setOutput("image");
+    addToMessage(`${source.prompt}\n\nChanges: `);
+    textareaRef.current?.focus();
   };
   
   const handleCreateCADOutput = (output: { prompt: string }) => {
     const cadPrompt = `Create a CAD model based on: ${output.prompt}`;
-    setMessage(cadPrompt);
-    toast({ title: "Ready to create CAD", description: "Click send to generate a CAD version." });
+    setOutput("cad");
+    addToMessage(cadPrompt);
+    textareaRef.current?.focus();
   };
   
   const toggleStyle = (style: string) => {
@@ -699,11 +607,8 @@ export default function ProjectDetail() {
       blocks.push(catLines.join("\n"));
     }
     
-    // Output modes
-    if (generationModes.length) {
-      const modeText = generationModes.map(m => m === "3d" ? "3D" : m === "cad" ? "CAD" : m.charAt(0).toUpperCase() + m.slice(1)).join(", ");
-      blocks.push(`Outputs Required:\n  ${modeText}`);
-    }
+    // The output alone is not a parameter to insert.
+    if (blocks.length) blocks.push(`Output required: ${outputLabel(output)}`);
     
     if (blocks.length === 0) {
       toast({ title: "No parameters", description: "Select some parameters first.", variant: "destructive" });
@@ -719,9 +624,7 @@ export default function ProjectDetail() {
     setPendingAttachments(prev => prev.filter(a => a.id !== id));
   };
 
-  const handleSubmit = () => {
-    if (!message.trim() && pendingAttachments.length === 0) return;
-    
+  const dispatch = () => {
     if (!selectedChatId) {
       setPendingMessage(message);
       createChatMutation.mutate("New Chat");
@@ -734,17 +637,47 @@ export default function ProjectDetail() {
     });
   };
 
+  const sending = sendMessageMutation.isPending || createChatMutation.isPending || pendingMessage !== null;
+  const canSend = gate.ok && !!message.trim() && !sending;
+  // The button and Enter share this guard; nothing is sent before the confirmation.
+  const handleSubmit = () => {
+    if (canSend) setConfirmPrice(gate.credits);
+  };
+  useEffect(() => () => { attempt.current += 1; }, []);
+  // Cancel also stops a confirmation whose price check is still running.
+  const cancelSend = () => {
+    attempt.current += 1;
+    submitting.current = false;
+    setConfirmPrice(null);
+  };
+  const confirmSend = async () => {
+    if (submitting.current || confirmPrice === null) return;
+    submitting.current = true;
+    const mine = ++attempt.current;
+    try {
+      // The price or the availability may have changed while the dialog was open.
+      const now = await recheck();
+      if (mine !== attempt.current) return;
+      if (!now.ok) {
+        setConfirmPrice(null);
+        toast({ title: "Not sent", description: `${now.reason} Nothing was used.`, variant: "destructive" });
+      } else if (now.credits !== confirmPrice) {
+        setConfirmPrice(now.credits);
+        toast({ title: "The price changed", description: "Check it and confirm again. Nothing was used." });
+      } else {
+        setConfirmPrice(null);
+        dispatch();
+      }
+    } finally {
+      if (mine === attempt.current) submitting.current = false;
+    }
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSubmit();
     }
-  };
-
-  const toggleGenerationMode = (mode: GenerationMode) => {
-    setGenerationModes(prev => 
-      prev.includes(mode) ? prev.filter(m => m !== mode) : [...prev, mode]
-    );
   };
 
   const formatDate = (dateStr: string) => {
@@ -775,7 +708,7 @@ export default function ProjectDetail() {
           <div className="flex items-center gap-2">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" data-testid="button-more-options">
+                <Button variant="ghost" size="icon" aria-label="Project options" data-testid="button-more-options">
                   <MoreHorizontal className="h-4 w-4" />
                 </Button>
               </DropdownMenuTrigger>
@@ -795,9 +728,12 @@ export default function ProjectDetail() {
                     <DropdownMenuItem className="cursor-pointer" data-testid="menu-move-project-3">Modern Loft Interior</DropdownMenuItem>
                   </DropdownMenuSubContent>
                 </DropdownMenuSub>
-                <DropdownMenuItem className="gap-3 cursor-pointer" data-testid="menu-unshare">
+                <DropdownMenuItem className="gap-3 cursor-pointer" data-testid="menu-review-links" onClick={openShare}>
                   <UserMinus className="h-4 w-4" />
-                  <span>Unshare Chat</span>
+                  <span>Manage review links</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link href={`/projects/${project.id}/estimates`}>Project estimates</Link>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem className="gap-3 cursor-pointer text-destructive" data-testid="menu-delete">
@@ -808,7 +744,7 @@ export default function ProjectDetail() {
             </DropdownMenu>
             <Button 
               size="sm" 
-              className="gap-2 rounded-full" 
+              className="gap-2 rounded-md"
               data-testid="button-share"
               onClick={() => setShareDialogOpen(true)}
             >
@@ -869,6 +805,7 @@ export default function ProjectDetail() {
             <Button 
               variant="ghost" 
               size="icon" 
+              aria-label="Edit instructions"
               data-testid="button-edit-instructions"
               onClick={() => setEditDialogOpen(true)}
             >
@@ -980,6 +917,7 @@ export default function ProjectDetail() {
                                   e.stopPropagation();
                                   handleDownload(output.url, fileName);
                                 }}
+                                aria-label={`Download ${fileName}`}
                                 data-testid={`output-download-${output.id}`}
                               >
                                 <Download className="h-3 w-3" />
@@ -1152,8 +1090,8 @@ export default function ProjectDetail() {
                     ))}
                     {sendMessageMutation.isPending && (
                       <div className="flex gap-4">
-                        <div className="h-8 w-8 shrink-0 rounded-full bg-accent/20 flex items-center justify-center">
-                          <Sparkles className="h-4 w-4 text-accent" />
+                        <div className="h-8 w-8 shrink-0 rounded-full bg-muted flex items-center justify-center">
+                          <Sparkles className="h-4 w-4 text-muted-foreground" />
                         </div>
                         <div className="flex flex-col gap-2 max-w-[80%]">
                           <div className="rounded-lg px-4 py-3 bg-card border">
@@ -1182,20 +1120,7 @@ export default function ProjectDetail() {
                 </div>
                 
                 <div className="space-y-3">
-                  <div className="flex flex-wrap justify-center gap-2">
-                    {(Object.entries(generationModeIcons) as [GenerationMode, React.ComponentType<{ className?: string }>][]).map(([mode, Icon]) => (
-                      <Button
-                        key={mode}
-                        variant={generationModes.includes(mode) ? "default" : "outline"}
-                        className="rounded-full gap-1.5"
-                        onClick={() => toggleGenerationMode(mode)}
-                        data-testid={`button-mode-${mode}`}
-                      >
-                        <Icon className="h-4 w-4" />
-                        <span className="capitalize">{mode === "3d" ? "3D" : mode === "cad" ? "CAD" : mode}</span>
-                      </Button>
-                    ))}
-                  </div>
+                  <OutputChoice value={output} onChange={setOutput} testPrefix="button-mode" className="flex flex-wrap justify-center gap-2" />
                   
                   <div className="flex flex-wrap justify-center gap-2">
                     {(Object.entries(categoryInfo) as [ProjectCategory, { name: string }][]).map(([key, info]) => {
@@ -1204,7 +1129,7 @@ export default function ProjectDetail() {
                         <Badge
                           key={key}
                           variant={project.category === key ? "default" : "outline"}
-                          className="cursor-pointer gap-1.5 rounded-full"
+                          className="gap-1.5 rounded-md"
                           data-testid={`badge-category-${key}`}
                         >
                           <Icon className="h-3 w-3" />
@@ -1234,7 +1159,7 @@ export default function ProjectDetail() {
                   {pendingAttachments.map((attachment) => (
                     <div 
                       key={attachment.id}
-                      className="flex items-center gap-2 bg-muted rounded-full px-3 py-1.5 text-sm"
+                      className="flex items-center gap-2 bg-muted rounded-md px-3 py-1.5 text-sm"
                       data-testid={`pending-attachment-${attachment.id}`}
                     >
                       {attachment.type === "image" ? (
@@ -1249,6 +1174,7 @@ export default function ProjectDetail() {
                         variant="ghost"
                         size="icon"
                         className="h-5 w-5 shrink-0"
+                        aria-label={`Remove ${attachment.name}`}
                         onClick={() => removeAttachment(attachment.id)}
                         data-testid={`remove-attachment-${attachment.id}`}
                       >
@@ -1259,19 +1185,25 @@ export default function ProjectDetail() {
                 </div>
               )}
               <div className="flex items-center gap-3">
-                <div className="relative flex-1 flex items-center gap-2 rounded-full border bg-background px-4 py-1.5 min-h-[52px]">
+                <div className="relative flex-1 flex items-center gap-2 rounded-md border bg-background px-4 py-1.5 min-h-[52px]">
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button
+                        ref={attachButton}
                         variant="ghost"
                         size="icon"
-                        className="shrink-0 rounded-full h-8 w-8 hover:bg-muted"
+                        className="shrink-0 rounded-md h-8 w-8 hover:bg-muted"
+                        aria-label="Add attachment"
                         data-testid="button-attach"
                       >
                         <Paperclip className="h-4 w-5" />
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" className="w-64 p-2">
+                    <DropdownMenuContent
+                      align="start"
+                      className="w-64 p-2"
+                      onCloseAutoFocus={(event) => { if (connectOpen) event.preventDefault(); }}
+                    >
                       <DropdownMenuItem 
                         className="gap-3 cursor-pointer" 
                         data-testid="menu-upload-file"
@@ -1285,13 +1217,9 @@ export default function ProjectDetail() {
                         <span>Draw a sketch</span>
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
-                      <DropdownMenuItem className="gap-3 cursor-pointer" data-testid="menu-google-drive">
-                        <HardDrive className="h-4 w-4" />
-                        <span>Connect Google Drive</span>
-                      </DropdownMenuItem>
-                      <DropdownMenuItem className="gap-3 cursor-pointer" data-testid="menu-onedrive">
-                        <Cloud className="h-4 w-4" />
-                        <span>Connect Microsoft OneDrive</span>
+                      <DropdownMenuItem className="gap-3 cursor-pointer" onSelect={() => setConnectOpen(true)}>
+                        <Plug className="h-4 w-4" />
+                        <span>Connectors</span>
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <DropdownMenuSub>
@@ -1319,6 +1247,8 @@ export default function ProjectDetail() {
                   
                   <Textarea
                     ref={textareaRef}
+                    aria-label="Message"
+                    aria-describedby="composer-output"
                     placeholder="Describe your vision..."
                     value={message}
                     onChange={(e) => setMessage(e.target.value)}
@@ -1334,7 +1264,8 @@ export default function ProjectDetail() {
                         <Button 
                           variant="outline" 
                           size="sm"
-                          className="rounded-full flex items-center justify-center gap-1.5 h-9 px-4 border-muted-foreground/20 hover:bg-muted"
+                          className="rounded-md flex items-center justify-center gap-1.5 h-9 px-4 border-muted-foreground/20 hover:bg-muted"
+                          aria-label={`Capability level: ${chatTypeInfo[project.chatType].name}`}
                           data-testid="button-tier-selector"
                         >
                           <TierIcon className="h-3.5 w-3.5 shrink-0" />
@@ -1385,16 +1316,20 @@ export default function ProjectDetail() {
                               data-testid="button-upgrade"
                               disabled={checkoutMutation.isPending}
                               onClick={() => {
-                                const productionProduct = stripeProducts?.data?.find(p => p.name?.toLowerCase().includes('production'));
-                                const priceId = productionProduct?.prices?.[0]?.id || stripeProducts?.data?.[0]?.prices?.[0]?.id;
-                                if (priceId) {
-                                  checkoutMutation.mutate(priceId);
-                                } else {
+                                const action = planAction(
+                                  (billingUser ?? null) as BillingUser | null,
+                                  "production",
+                                  stripeProducts,
+                                );
+                                const message = planActionMessage(action, "Production");
+                                if (message) {
                                   toast({
-                                    title: "No subscription plans available",
-                                    description: "Please configure subscription products in Stripe.",
-                                    variant: "destructive",
+                                    title: "Production plan",
+                                    description: message,
+                                    variant: action.kind === "unavailable" ? "destructive" : "default",
                                   });
+                                } else {
+                                  checkoutMutation.mutate(action);
                                 }
                               }}
                             >
@@ -1411,9 +1346,11 @@ export default function ProjectDetail() {
                     
                     <Button
                       size="icon"
-                      disabled={!message.trim() || sendMessageMutation.isPending}
+                      disabled={!canSend}
                       onClick={handleSubmit}
-                      className="rounded-full shrink-0 h-8 w-8 bg-accent/20 text-accent hover:bg-accent/30 border-0"
+                      aria-label={sending ? "Sending message" : "Send message"}
+                      aria-describedby="composer-output"
+                      className="rounded-md shrink-0 h-8 w-8 bg-muted text-foreground hover:bg-accent border-0"
                       data-testid="button-send"
                     >
                       {sendMessageMutation.isPending ? (
@@ -1426,7 +1363,8 @@ export default function ProjectDetail() {
                     <Button
                       size="icon"
                       onClick={toggleRecording}
-                      className={`rounded-full shrink-0 h-8 w-8 ${isRecording ? "bg-destructive hover:bg-destructive/90 text-destructive-foreground" : "bg-muted hover:bg-muted/90 text-muted-foreground"}`}
+                      aria-label={isRecording ? "Stop dictation" : "Dictate the message"}
+                      className={`rounded-md shrink-0 h-8 w-8 ${isRecording ? "bg-destructive hover:bg-destructive/90 text-destructive-foreground" : "bg-muted hover:bg-muted/90 text-muted-foreground"}`}
                       data-testid="button-voice-record"
                     >
                       {isRecording ? (
@@ -1443,7 +1381,8 @@ export default function ProjectDetail() {
                     <Button 
                       variant="outline" 
                       size="icon" 
-                      className="rounded-full shrink-0 h-10 w-10 border-muted-foreground/20 hover:bg-muted"
+                      className="rounded-md shrink-0 h-10 w-10 border-muted-foreground/20 hover:bg-muted"
+                      aria-label="Parameters"
                       data-testid="button-parameters"
                     >
                       <Settings2 className="h-5 w-5" />
@@ -1463,26 +1402,12 @@ export default function ProjectDetail() {
                           <CollapsibleTrigger className="flex items-center justify-between w-full p-3 hover:bg-muted/50" data-testid="section-outputs">
                             <div className="flex items-center gap-2">
                               <Cuboid className="h-4 w-4 text-primary" />
-                              <span className="font-medium text-sm">Outputs Required</span>
+                              <span className="font-medium text-sm">Output</span>
                             </div>
                             <ChevronDown className="h-4 w-4 text-muted-foreground" />
                           </CollapsibleTrigger>
                           <CollapsibleContent className="px-3 pb-3">
-                            <div className="grid grid-cols-2 gap-2">
-                              {(Object.entries(generationModeIcons) as [GenerationMode, React.ComponentType<{ className?: string }>][]).map(([mode, Icon]) => (
-                                <Button
-                                  key={mode}
-                                  variant={generationModes.includes(mode) ? "default" : "outline"}
-                                  size="sm"
-                                  className="justify-start gap-2"
-                                  onClick={() => toggleGenerationMode(mode)}
-                                  data-testid={`param-mode-${mode}`}
-                                >
-                                  <Icon className="h-4 w-4" />
-                                  <span className="capitalize">{mode === "3d" ? "3D" : mode === "cad" ? "CAD" : mode}</span>
-                                </Button>
-                              ))}
-                            </div>
+                            <OutputChoice value={output} onChange={setOutput} testPrefix="param-mode" className="grid grid-cols-2 gap-2" />
                           </CollapsibleContent>
                         </Collapsible>
                         
@@ -1505,6 +1430,7 @@ export default function ProjectDetail() {
                                   value={spatialWidth} 
                                   onChange={(e) => setSpatialWidth(e.target.value)}
                                   className="h-8"
+                                  aria-label="Width in metres"
                                   data-testid="input-spatial-width"
                                 />
                               </div>
@@ -1516,6 +1442,7 @@ export default function ProjectDetail() {
                                   value={spatialDepth} 
                                   onChange={(e) => setSpatialDepth(e.target.value)}
                                   className="h-8"
+                                  aria-label="Depth in metres"
                                   data-testid="input-spatial-depth"
                                 />
                               </div>
@@ -1527,6 +1454,7 @@ export default function ProjectDetail() {
                                   value={spatialHeight} 
                                   onChange={(e) => setSpatialHeight(e.target.value)}
                                   className="h-8"
+                                  aria-label="Height in metres"
                                   data-testid="input-spatial-height"
                                 />
                               </div>
@@ -1540,13 +1468,14 @@ export default function ProjectDetail() {
                                   value={spatialCapacity} 
                                   onChange={(e) => setSpatialCapacity(e.target.value)}
                                   className="h-8"
+                                  aria-label="Capacity"
                                   data-testid="input-spatial-capacity"
                                 />
                               </div>
                               <div>
                                 <Label className="text-xs text-muted-foreground">Density</Label>
                                 <Select value={spatialDensity} onValueChange={setSpatialDensity}>
-                                  <SelectTrigger className="h-8" data-testid="select-spatial-density">
+                                  <SelectTrigger aria-label="Density" className="h-8" data-testid="select-spatial-density">
                                     <SelectValue />
                                   </SelectTrigger>
                                   <SelectContent>
@@ -1572,25 +1501,25 @@ export default function ProjectDetail() {
                           <CollapsibleContent className="px-3 pb-3 space-y-3">
                             <div>
                               <Label className="text-xs text-muted-foreground mb-1 block">Primary</Label>
-                              <div className="flex flex-wrap gap-1">
+                              <div role="group" aria-label="Primary" className="flex flex-wrap gap-1">
                                 <ParameterChoices options={materialOptions.primary} values={primaryMaterials} onToggle={m=>setPrimaryMaterials(prev=>prev.includes(m)?prev.filter(x=>x!==m):[...prev,m])}/>
                               </div>
                             </div>
                             <div>
                               <Label className="text-xs text-muted-foreground mb-1 block">Secondary</Label>
-                              <div className="flex flex-wrap gap-1">
+                              <div role="group" aria-label="Secondary" className="flex flex-wrap gap-1">
                                 <ParameterChoices options={materialOptions.secondary} values={secondaryMaterials} onToggle={m=>setSecondaryMaterials(prev=>prev.includes(m)?prev.filter(x=>x!==m):[...prev,m])}/>
                               </div>
                             </div>
                             <div>
                               <Label className="text-xs text-muted-foreground mb-1 block">Accents</Label>
-                              <div className="flex flex-wrap gap-1">
+                              <div role="group" aria-label="Accents" className="flex flex-wrap gap-1">
                                 <ParameterChoices options={materialOptions.accents} values={accentMaterials} onToggle={m=>setAccentMaterials(prev=>prev.includes(m)?prev.filter(x=>x!==m):[...prev,m])}/>
                               </div>
                             </div>
                             <div>
                               <Label className="text-xs text-muted-foreground mb-1 block">Sustainability</Label>
-                              <div className="flex flex-wrap gap-1">
+                              <div role="group" aria-label="Sustainability" className="flex flex-wrap gap-1">
                                 <ParameterChoices options={materialOptions.sustainability} values={sustainabilityMaterials} onToggle={m=>setSustainabilityMaterials(prev=>prev.includes(m)?prev.filter(x=>x!==m):[...prev,m])}/>
                               </div>
                             </div>
@@ -1609,16 +1538,16 @@ export default function ProjectDetail() {
                           <CollapsibleContent className="px-3 pb-3 space-y-3">
                             <div>
                               <Label className="text-xs text-muted-foreground mb-1 block">Type</Label>
-                              <div className="flex flex-wrap gap-1">
+                              <div role="group" aria-label="Type" className="flex flex-wrap gap-1">
                                 {lightingOptions.types.map(t => (
-                                  <Badge
+                                  <ToggleBadge
                                     key={t}
-                                    variant={lightingType === t ? "default" : "outline"}
-                                    className="cursor-pointer capitalize text-xs"
+                                    pressed={lightingType === t}
+                                    className="capitalize text-xs"
                                     onClick={() => setLightingType(prev => prev === t ? "" : t)}
                                   >
                                     {t}
-                                  </Badge>
+                                  </ToggleBadge>
                                 ))}
                               </div>
                             </div>
@@ -1626,7 +1555,7 @@ export default function ProjectDetail() {
                               <div>
                                 <Label className="text-xs text-muted-foreground">Intensity</Label>
                                 <Select value={lightingIntensity} onValueChange={setLightingIntensity}>
-                                  <SelectTrigger className="h-8">
+                                  <SelectTrigger aria-label="Light intensity" className="h-8">
                                     <SelectValue />
                                   </SelectTrigger>
                                   <SelectContent>
@@ -1639,7 +1568,7 @@ export default function ProjectDetail() {
                               <div>
                                 <Label className="text-xs text-muted-foreground">Time</Label>
                                 <Select value={lightingTime} onValueChange={setLightingTime}>
-                                  <SelectTrigger className="h-8">
+                                  <SelectTrigger aria-label="Time of day" className="h-8">
                                     <SelectValue placeholder="Select..." />
                                   </SelectTrigger>
                                   <SelectContent>
@@ -1665,14 +1594,14 @@ export default function ProjectDetail() {
                           <CollapsibleContent className="px-3 pb-3">
                             <div className="flex flex-wrap gap-1">
                               {cameraOptions.map(c => (
-                                <Badge
+                                <ToggleBadge
                                   key={c}
-                                  variant={cameraView === c ? "default" : "outline"}
-                                  className="cursor-pointer capitalize text-xs"
+                                  pressed={cameraView === c}
+                                  className="capitalize text-xs"
                                   onClick={() => setCameraView(prev => prev === c ? "" : c)}
                                 >
                                   {c.replace("-", " ")}
-                                </Badge>
+                                </ToggleBadge>
                               ))}
                             </div>
                           </CollapsibleContent>
@@ -1690,31 +1619,31 @@ export default function ProjectDetail() {
                           <CollapsibleContent className="px-3 pb-3 space-y-3">
                             <div>
                               <Label className="text-xs text-muted-foreground mb-1 block">Dominant Color</Label>
-                              <div className="flex flex-wrap gap-1">
+                              <div role="group" aria-label="Dominant Color" className="flex flex-wrap gap-1">
                                 {colorPaletteOptions.dominant.map(c => (
-                                  <Badge
+                                  <ToggleBadge
                                     key={c}
-                                    variant={colorDominant === c ? "default" : "outline"}
-                                    className="cursor-pointer capitalize text-xs"
+                                    pressed={colorDominant === c}
+                                    className="capitalize text-xs"
                                     onClick={() => setColorDominant(prev => prev === c ? "" : c)}
                                   >
                                     {c.replace("-", " ")}
-                                  </Badge>
+                                  </ToggleBadge>
                                 ))}
                               </div>
                             </div>
                             <div>
                               <Label className="text-xs text-muted-foreground mb-1 block">Emotional Mood</Label>
-                              <div className="flex flex-wrap gap-1">
+                              <div role="group" aria-label="Emotional Mood" className="flex flex-wrap gap-1">
                                 {colorPaletteOptions.mood.map(m => (
-                                  <Badge
+                                  <ToggleBadge
                                     key={m}
-                                    variant={colorMood === m ? "default" : "outline"}
-                                    className="cursor-pointer capitalize text-xs"
+                                    pressed={colorMood === m}
+                                    className="capitalize text-xs"
                                     onClick={() => setColorMood(prev => prev === m ? "" : m)}
                                   >
                                     {m}
-                                  </Badge>
+                                  </ToggleBadge>
                                 ))}
                               </div>
                             </div>
@@ -1733,24 +1662,24 @@ export default function ProjectDetail() {
                           <CollapsibleContent className="px-3 pb-3 space-y-3">
                             <div>
                               <Label className="text-xs text-muted-foreground mb-1 block">Primary Styles</Label>
-                              <div className="flex flex-wrap gap-1">
+                              <div role="group" aria-label="Primary Styles" className="flex flex-wrap gap-1">
                                 <ParameterChoices options={styleOptions.slice(0, 7)} values={styleHierarchy.primary} onToggle={s=>setStyleHierarchy(prev=>({...prev,primary:prev.primary.includes(s)?prev.primary.filter(x=>x!==s):[...prev.primary,s]}))} testIdPrefix="style-primary"/>
                               </div>
                             </div>
                             <div>
                               <Label className="text-xs text-muted-foreground mb-1 block">Secondary Styles</Label>
-                              <div className="flex flex-wrap gap-1">
+                              <div role="group" aria-label="Secondary Styles" className="flex flex-wrap gap-1">
                                 <ParameterChoices options={styleOptions.slice(7)} values={styleHierarchy.secondary} onToggle={s=>setStyleHierarchy(prev=>({...prev,secondary:prev.secondary.includes(s)?prev.secondary.filter(x=>x!==s):[...prev.secondary,s]}))} testIdPrefix="style-secondary"/>
                               </div>
                             </div>
                             <div>
                               <Label className="text-xs text-muted-foreground mb-1 block">Atmospheric</Label>
-                              <div className="flex flex-wrap gap-1">
+                              <div role="group" aria-label="Atmospheric" className="flex flex-wrap gap-1">
                                 {["dramatic", "immersive", "dynamic", "serene", "bold"].map(s => (
-                                  <Badge
+                                  <ToggleBadge
                                     key={s}
-                                    variant={styleHierarchy.atmospheric.includes(s) ? "default" : "outline"}
-                                    className="cursor-pointer capitalize text-xs"
+                                    pressed={styleHierarchy.atmospheric.includes(s)}
+                                    className="capitalize text-xs"
                                     onClick={() => setStyleHierarchy(prev => ({
                                       ...prev,
                                       atmospheric: prev.atmospheric.includes(s) ? prev.atmospheric.filter(x => x !== s) : [...prev.atmospheric, s]
@@ -1758,18 +1687,18 @@ export default function ProjectDetail() {
                                     data-testid={`style-atmospheric-${s}`}
                                   >
                                     {s}
-                                  </Badge>
+                                  </ToggleBadge>
                                 ))}
                               </div>
                             </div>
                             <div>
                               <Label className="text-xs text-muted-foreground mb-1 block">Excluded (styles to avoid)</Label>
-                              <div className="flex flex-wrap gap-1">
+                              <div role="group" aria-label="Excluded (styles to avoid)" className="flex flex-wrap gap-1">
                                 {["classical", "art-deco", "baroque", "ornate", "traditional"].map(s => (
-                                  <Badge
+                                  <ToggleBadge
                                     key={s}
-                                    variant={styleHierarchy.excluded.includes(s) ? "destructive" : "outline"}
-                                    className="cursor-pointer capitalize text-xs"
+                                    pressed={styleHierarchy.excluded.includes(s)} tone="destructive"
+                                    className="capitalize text-xs"
                                     onClick={() => setStyleHierarchy(prev => ({
                                       ...prev,
                                       excluded: prev.excluded.includes(s) ? prev.excluded.filter(x => x !== s) : [...prev.excluded, s]
@@ -1777,7 +1706,7 @@ export default function ProjectDetail() {
                                     data-testid={`style-excluded-${s}`}
                                   >
                                     {s.replace("-", " ")}
-                                  </Badge>
+                                  </ToggleBadge>
                                 ))}
                               </div>
                             </div>
@@ -1801,7 +1730,7 @@ export default function ProjectDetail() {
                             <div>
                               <Label className="text-xs text-muted-foreground">Subcategory</Label>
                               <Select value={projectSubcategory} onValueChange={setProjectSubcategory}>
-                                <SelectTrigger className="h-8" data-testid="select-subcategory">
+                                <SelectTrigger aria-label="Subcategory" className="h-8" data-testid="select-subcategory">
                                   <SelectValue placeholder="Select subcategory..." />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -1830,6 +1759,11 @@ export default function ProjectDetail() {
                   </SheetContent>
                 </Sheet>
               </div>
+              <div className="mt-2">
+                <OutputStatus id="composer-output" output={output} gate={gate} onFreeScene={() => openNewScene({ projectId: project.id, brief: message.trim() || undefined })} />
+              </div>
+              <OutputConfirm output={output} price={confirmPrice} onCancel={cancelSend} onConfirm={() => void confirmSend()}
+                returnFocus={() => textareaRef.current?.focus()} />
               <p className="text-[10px] text-muted-foreground text-center mt-2 font-medium tracking-tight">
                 AI-powered scenography for set design, architecture, and film visualization
               </p>
@@ -1868,8 +1802,9 @@ export default function ProjectDetail() {
                   <Button
                     variant="secondary"
                     size="icon"
-                    className="rounded-full bg-background/80 backdrop-blur-sm"
+                    className="rounded-md bg-background/80 backdrop-blur-sm"
                     onClick={() => handleDownload(lightboxItem.url, lightboxItem.name)}
+                    aria-label="Download"
                     data-testid="lightbox-download"
                   >
                     <Download className="h-4 w-4" />
@@ -1877,8 +1812,9 @@ export default function ProjectDetail() {
                   <Button
                     variant="secondary"
                     size="icon"
-                    className="rounded-full bg-background/80 backdrop-blur-sm"
+                    className="rounded-md bg-background/80 backdrop-blur-sm"
                     onClick={() => setLightboxOpen(false)}
+                    aria-label="Close preview"
                     data-testid="lightbox-close"
                   >
                     <X className="h-4 w-4" />
@@ -1939,32 +1875,28 @@ export default function ProjectDetail() {
         </DialogContent>
       </Dialog>
       
-      {/* Share Dialog */}
-      <Dialog open={shareDialogOpen} onOpenChange={setShareDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Share className="h-5 w-5" />
-              Share Project
-            </DialogTitle>
-            <DialogDescription>Share this project with others</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="flex items-center gap-2">
-              <Input
-                value={window.location.href}
-                readOnly
-                className="flex-1"
-                data-testid="input-share-link"
-              />
-              <Button onClick={handleShare} className="gap-2" data-testid="button-copy-link">
-                <Copy className="h-4 w-4" />
-                Copy
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+      {/* Share sheet: review links to one take (#19) */}
+      <ShareSheet open={shareDialogOpen} onOpenChange={setShareDialogOpen} projectId={projectId} />
+      <Sheet open={connectOpen} onOpenChange={setConnectOpen}>
+        <SheetContent
+          className="w-full overflow-y-auto sm:max-w-2xl"
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            connectHeading.current?.focus();
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            attachButton.current?.focus({ preventScroll: true });
+          }}
+        >
+          <SheetHeader className="mb-5 pr-6 text-left">
+            <SheetTitle ref={connectHeading} tabIndex={-1}>Connectors</SheetTitle>
+            <SheetDescription className="break-words">Connections scoped to {project.title}.</SheetDescription>
+            <Link href="/apps" className="text-sm underline">Manage all connections in Apps</Link>
+          </SheetHeader>
+          <ConnectDirectory project={project} />
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }

@@ -1,0 +1,255 @@
+{
+  "description": "Text edits of deployment/intelligence/wrangler.intelligence.example.toml (SCENO-INT-18, #598). checkPlan on the committed plan with the edited text must return exactly the named finding codes. All values are synthetic.",
+  "cases": [
+    {
+      "id": "E-01",
+      "description": "The example names the production Worker.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "name = \"sceno-intel-ingest\"",
+      "with": "name = \"scenographist-production\""
+    },
+    {
+      "id": "E-02",
+      "description": "A real-looking database id.",
+      "expect": [
+        "example-config-drift",
+        "placeholder-real-looking"
+      ],
+      "find": "database_id = \"REPLACE_WITH_INTEL_D1_DATABASE_ID\"",
+      "with": "database_id = \"11111111-2222-3333-4444-555555555555\""
+    },
+    {
+      "id": "E-03",
+      "description": "An extra service binding to production.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "[[r2_buckets]]\nbinding = \"INTEL_OBJECTS\"",
+      "with": "[[services]]\nbinding = \"PROD\"\nservice = \"scenographist-production\"\n\n[[r2_buckets]]\nbinding = \"INTEL_OBJECTS\""
+    },
+    {
+      "id": "E-04",
+      "description": "A public route.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "routes = []",
+      "with": "routes = [\"intel.example.invalid/*\"]"
+    },
+    {
+      "id": "E-05",
+      "description": "A production environment table.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "[triggers]",
+      "with": "[env.production]\nworkers_dev = false\n\n[triggers]"
+    },
+    {
+      "id": "E-06",
+      "description": "A multi-line string the reader cannot read.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "compatibility_date = \"2026-08-01\"",
+      "with": "compatibility_date = \"\"\"2026-08-01\"\"\""
+    },
+    {
+      "id": "E-07",
+      "description": "Retries differ from the plan.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "max_retries = 3",
+      "with": "max_retries = 30"
+    },
+    {
+      "id": "E-08",
+      "description": "A cron missing from the example.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "crons = [\"17 3 * * *\", \"23 3 * * *\", \"41 4 * * 0\"]",
+      "with": "crons = [\"17 3 * * *\", \"23 3 * * *\"]"
+    },
+    {
+      "id": "E-09",
+      "description": "workers.dev on in the example.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "workers_dev = false",
+      "with": "workers_dev = true"
+    },
+    {
+      "id": "E-10",
+      "description": "A bucket binding moved into a [[kv_namespaces]] table: the same key and value in the wrong table.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "[[r2_buckets]]\nbinding = \"INTEL_OBJECTS\"\nbucket_name = \"sceno-intel-objects\"",
+      "with": "[[kv_namespaces]]\nbinding = \"INTEL_OBJECTS\"\n\n[[r2_buckets]]\nbucket_name = \"sceno-intel-objects\""
+    },
+    {
+      "id": "E-11",
+      "description": "The bindings of the two buckets are swapped.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "binding = \"INTEL_OBJECTS\"\nbucket_name = \"sceno-intel-objects\"\n\n[[r2_buckets]]\nbinding = \"INTEL_QUARANTINE\"",
+      "with": "binding = \"INTEL_QUARANTINE\"\nbucket_name = \"sceno-intel-objects\"\n\n[[r2_buckets]]\nbinding = \"INTEL_OBJECTS\""
+    },
+    {
+      "id": "E-12",
+      "description": "A placeholder account id that carries a 32-hex id.",
+      "expect": [
+        "example-config-drift",
+        "placeholder-real-looking"
+      ],
+      "find": "account_id = \"REPLACE_WITH_INTELLIGENCE_ACCOUNT_ID\"",
+      "with": "account_id = \"REPLACE_WITH_0123456789ABCDEF0123456789ABCDEF\""
+    },
+    {
+      "id": "E-13",
+      "description": "The crons moved out of [triggers] into the top level.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "routes = []\n\n[triggers]\ncrons = [\"17 3 * * *\", \"23 3 * * *\", \"41 4 * * 0\"]",
+      "with": "routes = []\ncrons = [\"17 3 * * *\", \"23 3 * * *\", \"41 4 * * 0\"]"
+    },
+    {
+      "id": "E-14",
+      "description": "The owner's real-looking alert address is written into the example.",
+      "expect": [
+        "example-config-drift",
+        "placeholder-real-looking"
+      ],
+      "find": "destination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"",
+      "with": "destination_address = \"owner@example.com\""
+    },
+    {
+      "id": "E-15",
+      "description": "The dead-letter metrics binding is missing from the example.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "[[services]]\nbinding = \"INTEL_DLQ_METRICS\"\nservice = \"sceno-intel-dlq-metrics\"\n",
+      "with": ""
+    },
+    {
+      "id": "E-16",
+      "description": "The metrics binding is a producer on the dead-letter queue again, so the ingestion Worker could send to it.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "[[services]]\nbinding = \"INTEL_DLQ_METRICS\"\nservice = \"sceno-intel-dlq-metrics\"",
+      "with": "[[queues.producers]]\nbinding = \"INTEL_DLQ_METRICS\"\nqueue = \"sceno-intel-processing-dlq\""
+    },
+    {
+      "id": "E-17",
+      "description": "A second send_email binding with no destination restriction.",
+      "expect": [
+        "example-config-drift",
+        "owner-alert-invalid"
+      ],
+      "find": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"",
+      "with": "[[send_email]]\nname = \"INTEL_ANY_RECIPIENT\"\n\n[[send_email]]\nname = \"INTEL_OWNER_ALERT\""
+    },
+    {
+      "id": "E-18",
+      "description": "An address hidden in an inline table under migrations_dir in the send_email entry.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"",
+      "with": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"\nmigrations_dir = { destination_address = \"owner@example.com\" }"
+    },
+    {
+      "id": "E-19",
+      "description": "An address hidden in an inline table inside compatibility_flags in the send_email entry.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"",
+      "with": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"\ncompatibility_flags = [{ destination_address = \"owner@example.com\" }]"
+    },
+    {
+      "id": "E-20",
+      "description": "The owner alert may send to a list of other addresses.",
+      "expect": [
+        "example-config-drift",
+        "owner-alert-invalid"
+      ],
+      "find": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"",
+      "with": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"\nallowed_destination_addresses = [\"someone@example.com\"]"
+    },
+    {
+      "id": "E-21",
+      "description": "The owner alert has no destination_address, so it may send to any verified address.",
+      "expect": [
+        "example-config-drift",
+        "owner-alert-invalid"
+      ],
+      "find": "\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"",
+      "with": ""
+    },
+    {
+      "id": "E-22",
+      "description": "compatibility_date in the send_email entry, where wrangler does not read it.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"",
+      "with": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"\ncompatibility_date = \"2026-08-01\""
+    },
+    {
+      "id": "E-23",
+      "description": "migrations_dir at the top level, outside a D1 entry.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "preview_urls = false\n",
+      "with": "preview_urls = false\nmigrations_dir = \"intelligence-worker/migrations\"\n"
+    },
+    {
+      "id": "E-24",
+      "description": "compatibility_date is not a real date.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "compatibility_date = \"2026-08-01\"",
+      "with": "compatibility_date = \"2026-02-30\""
+    },
+    {
+      "id": "E-25",
+      "description": "compatibility_flags carries something other than flag names.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "compatibility_date = \"2026-08-01\"",
+      "with": "compatibility_date = \"2026-08-01\"\ncompatibility_flags = [\"nodejs_compat\", \"owner@example.com\"]"
+    },
+    {
+      "id": "E-26",
+      "description": "migrations_dir leaves the repository.",
+      "expect": [
+        "example-config-drift"
+      ],
+      "find": "migrations_dir = \"intelligence-worker/migrations\"",
+      "with": "migrations_dir = \"../outside/migrations\""
+    },
+    {
+      "id": "E-27",
+      "description": "Allowed sender addresses on the owner alert.",
+      "expect": [
+        "example-config-drift",
+        "owner-alert-invalid"
+      ],
+      "find": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"",
+      "with": "[[send_email]]\nname = \"INTEL_OWNER_ALERT\"\ndestination_address = \"REPLACE_WITH_OWNER_ALERT_ADDRESS\"\nallowed_sender_addresses = [\"alerts@example.com\"]"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scenographist.invalid/intelligence/check-inventory-claims-v1",
+  "title": "Input of scripts/intelligence/check-inventory.mjs --claims: the active claims, as someone wrote them down",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["claims"],
+  "properties": {
+    "claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "session", "baseSha", "branch", "scope"],
+        "properties": {
+          "issue": { "type": "integer", "minimum": 1 },
+          "session": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "baseSha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+          "branch": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[A-Za-z0-9._/-]+$" },
+          "scope": { "type": "string", "minLength": 1, "maxLength": 400 }
+        }
+      }
+    }
+  }
+}

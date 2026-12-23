@@ -1,0 +1,804 @@
+{
+ "date": "2026-12-09",
+ "receiver": {
+  "tool": "BlenderDMX",
+  "toolVersion": "2.3.2",
+  "blender": "5.3.1",
+  "blenderBuildHash": "6dba84d904e6"
+ },
+ "units": {
+  "receiverSetting": {
+   "blenderSceneUnitScale": [
+    1.0
+   ],
+   "importerMvrUnitScale": 0.001,
+   "note": "MVR stores millimetres; the importer multiplies translations by MVR_UNIT_SCALE, and the scene's scale_length is the Blender unit to metre factor."
+  },
+  "observed": {
+   "pairs": 17,
+   "returnOverScene": {
+    "min": 1.0,
+    "max": 1.0
+   },
+   "nestedPairs": 4,
+   "flatPairs": 13
+  }
+ },
+ "summary": {
+  "nested:position": {
+   "receiver: group transform not composed": 15
+  },
+  "nested:orientation": {
+   "receiver: aim constraint drives the body": 11,
+   "receiver: group transform not composed": 4
+  },
+  "flat:position": {
+   "none": 15
+  },
+  "flat:orientation": {
+   "receiver: aim constraint drives the body": 11,
+   "none": 4
+  }
+ },
+ "pairs": [
+  {
+   "rig": "architectural-flat",
+   "bar": "bar",
+   "a": "fixture-1",
+   "b": "fixture-2",
+   "knownOffset_m": 2,
+   "scene_m": 2.061553,
+   "file_m": 2.061553,
+   "return_m": 2.061553,
+   "returnOverScene": 1.0
+  },
+  {
+   "rig": "concert",
+   "bar": "bar",
+   "a": "fixture-0",
+   "b": "fixture-1",
+   "knownOffset_m": 2,
+   "scene_m": 2.061553,
+   "file_m": 2.061553,
+   "return_m": 2.061553,
+   "returnOverScene": 1.0
+  },
+  {
+   "rig": "concert-flat",
+   "bar": "bar",
+   "a": "fixture-0",
+   "b": "fixture-1",
+   "knownOffset_m": 2,
+   "scene_m": 2.061553,
+   "file_m": 2.061553,
+   "return_m": 2.061553,
+   "returnOverScene": 1.0
+  },
+  {
+   "rig": "concert-flat",
+   "bar": "bar",
+   "a": "fixture-0",
+   "b": "fixture-2",
+   "knownOffset_m": 4,
+   "scene_m": 4.123106,
+   "file_m": 4.123106,
+   "return_m": 4.123106,
+   "returnOverScene": 1.0
+  },
+  {
+   "rig": "concert-flat",
+   "bar": "bar",
+   "a": "fixture-1",
+   "b": "fixture-2",
+   "knownOffset_m": 2,
+   "scene_m": 2.061553,
+   "file_m": 2.061553,
+   "return_m": 2.061553,
+   "returnOverScene": 1.0
+  },
+  {
+   "rig": "immersive",
+   "bar": "bar",
+   "a": "fixture-0",
+   "b": "fixture-1",
+   "knownOffset_m": 2,
+   "scene_m": 2.061553,
+   "file_m": 2.061553,
+   "return_m": 2.061553,
+   "returnOverScene": 1.0
+  },
+  {
+   "rig": "immersive-flat",
+   "bar": "bar",
+   "a": "fixture-0",
+   "b": "fixture-1",
+   "knownOffset_m": 2,
+   "scene_m": 2.061553,
+   "file_m": 2.061553,
+   "return_m": 2.061553,
+   "returnOverScene": 1.0
+  },
+  {
+   "rig": "immersive-flat",
+   "bar": "bar",
+   "a": "fixture-0",
+   "b": "fixture-2",
+   "knownOffset_m": 4,
+   "scene_m": 4.123106,
+   "file_m": 4.123106,
+   "return_m": 4.123106,
+   "returnOverScene": 1.0
+  },
+  {
+   "rig": "immersive-flat",
+   "bar": "bar",
+   "a": "fixture-1",
+   "b": "fixture-2",
+   "knownOffset_m": 2,
+   "scene_m": 2.061553,
+   "file_m": 2.061553,
+   "return_m": 2.061553,
+   "returnOverScene": 1.0
+  },
+  {
+   "rig": "theatre",
+   "bar": "bar",
+   "a": "fixture-0",
+   "b": "fixture-1",
+   "knownOffset_m": 2,
+   "scene_m": 2.061553,
+   "file_m": 2.061553,
+   "return_m": 2.061553,
+   "returnOverScene": 1.0
+  },
+  {
+   "rig": "theatre-flat",
+   "bar": "bar",
+   "a": "fixture-0",
+   "b": "fixture-1",
+   "knownOffset_m": 2,
+   "scene_m": 2.061553,
+   "file_m": 2.061553,
+   "return_m": 2.061553,
+   "returnOverScene": 1.0
+  },
+  {
+   "rig": "theatre-flat",
+   "bar": "bar",
+   "a": "fixture-0",
+   "b": "fixture-2",
+   "knownOffset_m": 4,
+   "scene_m": 4.123106,
+   "file_m": 4.123106,
+   "return_m": 4.123106,
+   "returnOverScene": 1.0
+  },
+  {
+   "rig": "theatre-flat",
+   "bar": "bar",
+   "a": "fixture-1",
+   "b": "fixture-2",
+   "knownOffset_m": 2,
+   "scene_m": 2.061553,
+   "file_m": 2.061553,
+   "return_m": 2.061553,
+   "returnOverScene": 1.0
+  },
+  {
+   "rig": "virtual-production",
+   "bar": "bar",
+   "a": "fixture-0",
+   "b": "fixture-1",
+   "knownOffset_m": 2,
+   "scene_m": 2.061553,
+   "file_m": 2.061553,
+   "return_m": 2.061553,
+   "returnOverScene": 1.0
+  },
+  {
+   "rig": "virtual-production-flat",
+   "bar": "bar",
+   "a": "fixture-0",
+   "b": "fixture-1",
+   "knownOffset_m": 2,
+   "scene_m": 2.061553,
+   "file_m": 2.061553,
+   "return_m": 2.061553,
+   "returnOverScene": 1.0
+  },
+  {
+   "rig": "virtual-production-flat",
+   "bar": "bar",
+   "a": "fixture-0",
+   "b": "fixture-2",
+   "knownOffset_m": 4,
+   "scene_m": 4.123106,
+   "file_m": 4.123106,
+   "return_m": 4.123106,
+   "returnOverScene": 1.0
+  },
+  {
+   "rig": "virtual-production-flat",
+   "bar": "bar",
+   "a": "fixture-1",
+   "b": "fixture-2",
+   "knownOffset_m": 2,
+   "scene_m": 2.061553,
+   "file_m": 2.061553,
+   "return_m": 2.061553,
+   "returnOverScene": 1.0
+  }
+ ],
+ "rigs": {
+  "architectural": [
+   {
+    "object": "fixture-0",
+    "groups": [
+     "Rig & house <architectural>",
+     "bar"
+    ],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 2e-09,
+     "fileToReturn": 5.873767,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "receiver: group transform not composed"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 124.195427,
+     "returnToLocalMatrix": 180.0,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   },
+   {
+    "object": "fixture-1",
+    "groups": [
+     "Rig & house <architectural>",
+     "bar"
+    ],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 4e-09,
+     "fileToReturn": 6.175233,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "receiver: group transform not composed"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 161.678513,
+     "returnToLocalMatrix": 132.853055,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   },
+   {
+    "object": "fixture-2",
+    "groups": [
+     "Rig & house <architectural>"
+    ],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 3e-09,
+     "fileToReturn": 3.974585,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "receiver: group transform not composed"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 119.121642,
+     "returnToLocalMatrix": 72.292208,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   }
+  ],
+  "architectural-flat": [
+   {
+    "object": "fixture-0",
+    "groups": [],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 0.0,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "none"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 121.730085,
+     "returnToLocalMatrix": 121.730085,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   },
+   {
+    "object": "fixture-1",
+    "groups": [],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 0.0,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "none"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 94.597617,
+     "returnToLocalMatrix": 94.597617,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   },
+   {
+    "object": "fixture-2",
+    "groups": [],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 0.0,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "none"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 75.700422,
+     "returnToLocalMatrix": 75.700422,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   }
+  ],
+  "concert": [
+   {
+    "object": "fixture-0",
+    "groups": [
+     "Rig & house <concert>",
+     "bar"
+    ],
+    "aimConstraint": false,
+    "position": {
+     "sceneToFile": 7e-09,
+     "fileToReturn": 10.159964,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "receiver: group transform not composed"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 53.396242,
+     "returnToLocalMatrix": 3e-06,
+     "firstDiscrepancy": "receiver: group transform not composed"
+    }
+   },
+   {
+    "object": "fixture-1",
+    "groups": [
+     "Rig & house <concert>",
+     "bar"
+    ],
+    "aimConstraint": false,
+    "position": {
+     "sceneToFile": 7e-09,
+     "fileToReturn": 11.236724,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "receiver: group transform not composed"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 53.396242,
+     "returnToLocalMatrix": 4e-06,
+     "firstDiscrepancy": "receiver: group transform not composed"
+    }
+   },
+   {
+    "object": "fixture-2",
+    "groups": [
+     "Rig & house <concert>"
+    ],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 8e-09,
+     "fileToReturn": 8.223593,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "receiver: group transform not composed"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 151.768822,
+     "returnToLocalMatrix": 109.979739,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   }
+  ],
+  "concert-flat": [
+   {
+    "object": "fixture-0",
+    "groups": [],
+    "aimConstraint": false,
+    "position": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 0.0,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "none"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 3e-06,
+     "returnToLocalMatrix": 3e-06,
+     "firstDiscrepancy": "none"
+    }
+   },
+   {
+    "object": "fixture-1",
+    "groups": [],
+    "aimConstraint": false,
+    "position": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 0.0,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "none"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 5e-06,
+     "returnToLocalMatrix": 5e-06,
+     "firstDiscrepancy": "none"
+    }
+   },
+   {
+    "object": "fixture-2",
+    "groups": [],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 0.0,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "none"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 102.493235,
+     "returnToLocalMatrix": 102.493235,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   }
+  ],
+  "immersive": [
+   {
+    "object": "fixture-0",
+    "groups": [
+     "Rig & house <immersive>",
+     "bar"
+    ],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 5e-09,
+     "fileToReturn": 5.748562,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "receiver: group transform not composed"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 22.940653,
+     "returnToLocalMatrix": 62.366736,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   },
+   {
+    "object": "fixture-1",
+    "groups": [
+     "Rig & house <immersive>",
+     "bar"
+    ],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 4e-09,
+     "fileToReturn": 6.715697,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "receiver: group transform not composed"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 129.647465,
+     "returnToLocalMatrix": 79.762203,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   },
+   {
+    "object": "fixture-2",
+    "groups": [
+     "Rig & house <immersive>"
+    ],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 3e-09,
+     "fileToReturn": 2.958529,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "receiver: group transform not composed"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 141.353433,
+     "returnToLocalMatrix": 101.679882,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   }
+  ],
+  "immersive-flat": [
+   {
+    "object": "fixture-0",
+    "groups": [],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 0.0,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "none"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 29.571101,
+     "returnToLocalMatrix": 29.571101,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   },
+   {
+    "object": "fixture-1",
+    "groups": [],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 0.0,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "none"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 65.530988,
+     "returnToLocalMatrix": 65.530988,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   },
+   {
+    "object": "fixture-2",
+    "groups": [],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 0.0,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "none"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 115.706885,
+     "returnToLocalMatrix": 115.706885,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   }
+  ],
+  "theatre": [
+   {
+    "object": "fixture-0",
+    "groups": [
+     "Rig & house <theatre>",
+     "bar"
+    ],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 5e-09,
+     "fileToReturn": 10.656127,
+     "returnToLocalMatrix": 1e-06,
+     "firstDiscrepancy": "receiver: group transform not composed"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 161.417778,
+     "returnToLocalMatrix": 144.155111,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   },
+   {
+    "object": "fixture-1",
+    "groups": [
+     "Rig & house <theatre>",
+     "bar"
+    ],
+    "aimConstraint": false,
+    "position": {
+     "sceneToFile": 5e-09,
+     "fileToReturn": 10.240132,
+     "returnToLocalMatrix": 1e-06,
+     "firstDiscrepancy": "receiver: group transform not composed"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 32.376699,
+     "returnToLocalMatrix": 3e-06,
+     "firstDiscrepancy": "receiver: group transform not composed"
+    }
+   },
+   {
+    "object": "fixture-2",
+    "groups": [
+     "Rig & house <theatre>"
+    ],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 4e-09,
+     "fileToReturn": 2.956775,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "receiver: group transform not composed"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 156.507548,
+     "returnToLocalMatrix": 171.009263,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   }
+  ],
+  "theatre-flat": [
+   {
+    "object": "fixture-0",
+    "groups": [],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 0.0,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "none"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 145.974065,
+     "returnToLocalMatrix": 145.974065,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   },
+   {
+    "object": "fixture-1",
+    "groups": [],
+    "aimConstraint": false,
+    "position": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 0.0,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "none"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 2e-06,
+     "returnToLocalMatrix": 2e-06,
+     "firstDiscrepancy": "none"
+    }
+   },
+   {
+    "object": "fixture-2",
+    "groups": [],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 0.0,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "none"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 112.869584,
+     "returnToLocalMatrix": 112.869584,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   }
+  ],
+  "virtual-production": [
+   {
+    "object": "fixture-0",
+    "groups": [
+     "Rig & house <virtual-production>",
+     "bar"
+    ],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 3e-09,
+     "fileToReturn": 6.942982,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "receiver: group transform not composed"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 96.811034,
+     "returnToLocalMatrix": 75.618653,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   },
+   {
+    "object": "fixture-1",
+    "groups": [
+     "Rig & house <virtual-production>",
+     "bar"
+    ],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 5e-09,
+     "fileToReturn": 8.28959,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "receiver: group transform not composed"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 113.6665,
+     "returnToLocalMatrix": 104.81098,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   },
+   {
+    "object": "fixture-2",
+    "groups": [
+     "Rig & house <virtual-production>"
+    ],
+    "aimConstraint": false,
+    "position": {
+     "sceneToFile": 5e-09,
+     "fileToReturn": 7.425222,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "receiver: group transform not composed"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 47.688126,
+     "returnToLocalMatrix": 1.2e-05,
+     "firstDiscrepancy": "receiver: group transform not composed"
+    }
+   }
+  ],
+  "virtual-production-flat": [
+   {
+    "object": "fixture-0",
+    "groups": [],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 0.0,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "none"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 177.550254,
+     "returnToLocalMatrix": 177.550254,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   },
+   {
+    "object": "fixture-1",
+    "groups": [],
+    "aimConstraint": true,
+    "position": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 0.0,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "none"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 169.487574,
+     "returnToLocalMatrix": 169.487574,
+     "firstDiscrepancy": "receiver: aim constraint drives the body"
+    }
+   },
+   {
+    "object": "fixture-2",
+    "groups": [],
+    "aimConstraint": false,
+    "position": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 0.0,
+     "returnToLocalMatrix": 0.0,
+     "firstDiscrepancy": "none"
+    },
+    "orientation": {
+     "sceneToFile": 0.0,
+     "fileToReturn": 9e-06,
+     "returnToLocalMatrix": 9e-06,
+     "firstDiscrepancy": "none"
+    }
+   }
+  ]
+ }
+}

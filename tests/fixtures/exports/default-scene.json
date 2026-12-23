@@ -1,0 +1,108 @@
+{
+  "id": "default-export-scene",
+  "projectId": "default-export-project",
+  "title": "Default export compatibility",
+  "discipline": "stage",
+  "revision": 7,
+  "bounds": {
+    "width": 12,
+    "depth": 8,
+    "height": 4
+  },
+  "settings": {},
+  "objects": [
+    {
+      "id": "dimensioned",
+      "parentId": null,
+      "name": "dimensioned",
+      "group": "set",
+      "role": "platform",
+      "kind": "box",
+      "params": {},
+      "position": {
+        "x": -3,
+        "y": 0.5,
+        "z": 0
+      },
+      "size": {
+        "width": 2,
+        "depth": 1,
+        "height": 1
+      },
+      "rotation": {
+        "x": 0,
+        "y": 15,
+        "z": 0
+      },
+      "status": "draft",
+      "provenance": "exact",
+      "asset": null,
+      "material": null,
+      "notes": null,
+      "visible": true,
+      "locked": false
+    },
+    {
+      "id": "blockout",
+      "parentId": null,
+      "name": "blockout",
+      "group": "set",
+      "role": "platform",
+      "kind": "box",
+      "params": {},
+      "position": {
+        "x": 0,
+        "y": 0.5,
+        "z": 0
+      },
+      "size": {
+        "width": 2,
+        "depth": 1,
+        "height": 1
+      },
+      "rotation": {
+        "x": 0,
+        "y": 15,
+        "z": 0
+      },
+      "status": "blockout",
+      "provenance": "exact",
+      "asset": null,
+      "material": null,
+      "notes": null,
+      "visible": true,
+      "locked": false
+    },
+    {
+      "id": "generated",
+      "parentId": null,
+      "name": "generated",
+      "group": "set",
+      "role": "platform",
+      "kind": "box",
+      "params": {},
+      "position": {
+        "x": 3,
+        "y": 0.5,
+        "z": 0
+      },
+      "size": {
+        "width": 2,
+        "depth": 1,
+        "height": 1
+      },
+      "rotation": {
+        "x": 0,
+        "y": 15,
+        "z": 0
+      },
+      "status": "draft",
+      "provenance": "visual only",
+      "asset": "users/fixture-user/models/generated.glb",
+      "material": null,
+      "notes": null,
+      "visible": true,
+      "locked": false
+    }
+  ]
+}

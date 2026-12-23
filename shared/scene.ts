@@ -1,4 +1,11 @@
+import type { WorkspaceAction } from "./workspace-edit";
+import { AUTHORING_REQUIREMENTS, authoringRules, authoringViolations } from "./authoring-constraints";
+import { objectParts as meshPartsOf } from "./part-tree";
+export { objectParts as meshPartsOf } from "./part-tree";
 import { z } from "zod";
+import { dressSettingsSchema } from "./dress";
+import { takesSettingsSchema } from "./takes";
+import { worldParamsSchema } from "./world";
 
 // D1 rows are capped at 2,000,000 bytes; SQLite DO values at 8 MB.
 // Leave room for D1 metadata/columns and bound validation's quadratic work.
@@ -51,12 +58,164 @@ registerKind("box", {
   overlap: true,
   bounds: true,
 });
+// Blockout primitives (#7). Every size and parameter is a positive length in
+// metres. Elevation is position.y minus half the height (positions are box
+// centres). Params carry only what size cannot: the platform deck and the stair
+// rise and going, so a build sheet (#24) can rebuild the geometry from
+// kind + size + params alone.
+const length = z.number().finite().positive().max(10000);
+export const blockoutKinds = [
+  "wall",
+  "platform",
+  "stair",
+  "ramp",
+  "opening",
+  "column",
+  "volume",
+  "figure",
+] as const;
+export type BlockoutKind = (typeof blockoutKinds)[number];
+export const FIGURE_HEIGHT = 1.75;
+export const blockoutParams = {
+  wall: z.object({}).strict(),
+  // Deck thickness; legs or a solid base fill the rest of the height.
+  platform: z.object({ deckThickness: length }).strict(),
+  // Rise per step and going (tread depth). Steps climb along +depth (z); the
+  // step count is round(height / riser) and must fit within the depth.
+  stair: z
+    .object({ riser: length.max(1), going: length.max(2) })
+    .strict(),
+  // A wedge rising along +depth (z); slope = height / depth.
+  ramp: z.object({}).strict(),
+  // A void inside its parent wall (parentId); sill height is its elevation.
+  // Door or window, and a door's hinge side and swing (seen from the host
+  // wall's front, +z). All optional so earlier scenes stay valid; lenses fall
+  // back to name and sill height when type is absent.
+  opening: z
+    .object({
+      type: z.enum(["door", "window"]).optional(),
+      hinge: z.enum(["left", "right"]).optional(),
+      swing: z.enum(["in", "out"]).optional(),
+    })
+    .strict(),
+  column: z.object({}).strict(),
+  // A massing volume; may enclose other primitives.
+  volume: z.object({}).strict(),
+  // A 1.75 m human proxy for scale.
+  figure: z.object({}).strict(),
+} satisfies Record<BlockoutKind, z.ZodTypeAny>;
+const blockoutFlags: Record<BlockoutKind, { overlap: boolean; bounds: boolean }> =
+  {
+    wall: { overlap: true, bounds: true },
+    platform: { overlap: true, bounds: true },
+    stair: { overlap: true, bounds: true },
+    ramp: { overlap: true, bounds: true },
+    opening: { overlap: false, bounds: true },
+    column: { overlap: true, bounds: true },
+    volume: { overlap: false, bounds: true },
+    figure: { overlap: false, bounds: true },
+  };
+for (const kind of blockoutKinds)
+  registerKind(kind, { params: blockoutParams[kind], ...blockoutFlags[kind] });
+// World layer (#12): a splat environment; it surrounds the set by design.
+registerKind("world", { params: worldParamsSchema, overlap: false, bounds: false });
 export const settingRegistry = new Map<string, z.ZodTypeAny>();
-export function registerSceneSetting(key: string, schema: z.ZodTypeAny) {
+const settingTransitions = new Map<string, (previous: unknown, next: unknown) => void>();
+export function registerSceneSetting(key: string, schema: z.ZodTypeAny, validateChange?: (previous: unknown, next: unknown) => void) {
   if (settingRegistry.has(key))
     throw new Error(`Setting already registered: ${key}`);
   settingRegistry.set(key, schema);
+  if (validateChange) settingTransitions.set(key, validateChange);
 }
+export const blockoutSettingsSchema = z
+  .object({
+    structureLocked: z.boolean(),
+    // Positions in metres: CL along x, SL along z. Origin by convention.
+    centreLine: z.number().finite().min(-10000).max(10000),
+    settingLine: z.number().finite().min(-10000).max(10000),
+    // Degrees clockwise from plan up (-z) to north.
+    northAngle: z.number().finite().min(0).lt(360),
+  })
+  .strict();
+export type BlockoutSettings = z.infer<typeof blockoutSettingsSchema>;
+export const defaultBlockoutSettings: BlockoutSettings = {
+  structureLocked: false,
+  centreLine: 0,
+  settingLine: 0,
+  northAngle: 0,
+};
+registerSceneSetting("blockout", blockoutSettingsSchema);
+registerSceneSetting("dress", dressSettingsSchema);
+registerSceneSetting("takes", takesSettingsSchema);
+export function blockoutSettings(scene: { settings: Record<string, unknown> }) {
+  const parsed = blockoutSettingsSchema.safeParse(scene.settings.blockout);
+  return parsed.success ? parsed.data : defaultBlockoutSettings;
+}
+
+// ---------------------------------------------------------------------------
+// Kinds and settings added by #23 (parts and materials) and #24 (build sheet).
+// They live here, not in side-effect modules, so the Worker, the Durable
+// Object and the client always share one registry (see docs/scene-foundation.md).
+// ---------------------------------------------------------------------------
+const metres = z.number().finite().positive().max(10000);
+
+/** #24: a stepped platform entered by the designer; overall size is object.size. */
+export const steppedPlatformParamsSchema = z
+  .object({
+    steps: z.number().int().min(1).max(50),
+    treadDepth: metres,
+    riserHeight: metres,
+    thickness: z.number().finite().positive().max(0.2),
+  })
+  .strict();
+registerKind("stepped_platform", {
+  params: steppedPlatformParamsSchema,
+  overlap: true,
+  bounds: true,
+});
+
+/**
+ * #23: a visual split of a generated object. SceneObject.parentId is the
+ * object it belongs to. Parts take no part in bounds or overlap checks.
+ */
+export const partParamsSchema = z
+  .object({
+    name: z.string().min(1).max(200),
+    /** Mesh index (legacy), node:N instance reference, or R2 key of a split mesh. */
+    meshRef: z.union([z.number().int().nonnegative(), z.string().max(1024)]).nullable(),
+    source: z.enum(["manual", "automatic"]),
+    confidence: z.number().min(0).max(1).nullable(),
+    hidden: z.boolean(),
+    materialId: z.string().max(100).nullable(),
+    /** Stable named GLB node path when the source supplies an unambiguous one. */
+    sourcePath: z.string().max(2000).optional(),
+    /** Node index identifies distinct instances within the current source file. */
+    sourceNodeIndex: z.number().int().nonnegative().optional(),
+  })
+  .strict();
+registerKind("part", { params: partParamsSchema, overlap: false, bounds: false });
+
+/** #23: the scene material palette, written only through `set scene setting`. */
+export const materialSchema = z
+  .object({
+    id: z.string().min(1).max(100),
+    name: z.string().min(1).max(2000),
+    color: z.string().regex(/^#[0-9a-f]{6}$/i),
+    roughness: z.number().min(0).max(1),
+    metalness: z.number().min(0).max(1),
+  })
+  .strict();
+export type SceneMaterial = z.infer<typeof materialSchema>;
+export const PARTS_MATERIALS_KEY = "parts-materials";
+export const partsMaterialsSchema = z
+  .object({
+    materials: z.array(materialSchema).max(500),
+    locked: z.boolean(),
+  })
+  .strict()
+  .refine(p => new Set(p.materials.map(m => m.id)).size === p.materials.length, 'Duplicate material identifiers');
+export type PartsMaterials = z.infer<typeof partsMaterialsSchema>;
+registerSceneSetting(PARTS_MATERIALS_KEY, partsMaterialsSchema);
 const text = z.string().max(2000);
 const objectFields = {
   id: z.string().min(1).max(100),
@@ -65,7 +224,7 @@ const objectFields = {
   group: groupSchema,
   role: text,
   kind: z.string().max(100),
-  params: z.record(z.unknown()),
+  params: z.record(z.string(), z.unknown()),
   position: vectorSchema,
   size: sizeSchema,
   rotation: vectorSchema,
@@ -98,8 +257,9 @@ export const sceneObjectSchema = z
   .superRefine(checkKind);
 export type SceneObject = z.infer<typeof sceneObjectSchema>;
 export type SceneObjectInput = z.infer<typeof objectInputSchema>;
+registerSceneSetting(AUTHORING_REQUIREMENTS, authoringRules);
 export const settingsSchema = z
-  .record(z.unknown())
+  .record(z.string(), z.unknown())
   .superRefine((settings, ctx) => {
     for (const [key, value] of Object.entries(settings))
       if (!settingRegistry.get(key)?.safeParse(value).success)
@@ -149,7 +309,7 @@ export const operationSchema = z.discriminatedUnion("type", [
     .object({
       type: z.literal("set params"),
       ...id,
-      params: z.record(z.unknown()),
+      params: z.record(z.string(), z.unknown()),
     })
     .strict(),
   z
@@ -167,6 +327,9 @@ export const operationSchema = z.discriminatedUnion("type", [
     .object({
       type: z.literal("set material"),
       ...id,
+      /** #23: set the material of one part of this object instead of the whole object. */
+      partId: z.string().min(1).max(100).optional(),
+      /** A palette material id once the scene has a palette; free text before that. */
       material: text.nullable(),
     })
     .strict(),
@@ -201,6 +364,14 @@ export type SceneBatch = z.infer<typeof batchSchema>;
 export type SceneOrigin = "drawn" | "model-proposed" | "generated asset";
 export interface SceneLog {
   snapshotRequired?: boolean;
+  workspaceEvidence?: {
+    approvalId: string;
+    digest: string;
+    action: WorkspaceAction;
+    adapter: string;
+    validator: string;
+    phase: "apply" | "undo";
+  };
   revision: number;
   userId: string;
   source: string;
@@ -219,6 +390,12 @@ export type ViolationCode =
   | "object-count"
   | "duplicate-id"
   | "invalid-operation"
+  | "unknown-material"
+  | "foreign-part"
+  | "material-in-use"
+  | "object-locked"
+  | "structure-locked"
+  | "stair-geometry"
   | "invalid-reference";
 export interface SceneViolation {
   code: ViolationCode;
@@ -259,6 +436,36 @@ export class SceneValidationError extends Error {
 export function bytes(value: unknown) {
   return new TextEncoder().encode(JSON.stringify(value)).length;
 }
+// Operations that change where an object is or how big it is, or remove it.
+// Locks refuse these; surface, naming and status edits stay allowed (#7).
+export const lockedOperationTypes = new Set<SceneOp["type"]>([
+  "move",
+  "resize",
+  "rotate",
+  "reparent",
+  "set params",
+  "remove",
+]);
+export function lockViolation(
+  scene: Pick<Scene, "settings">,
+  object: Pick<SceneObject, "id" | "name" | "locked">,
+  type: SceneOp["type"],
+): SceneViolation | null {
+  if (!lockedOperationTypes.has(type)) return null;
+  if (blockoutSettings(scene).structureLocked)
+    return {
+      code: "structure-locked",
+      message: `Structure is locked: ${type} refused for ${object.name}`,
+      objectIds: [object.id],
+    };
+  if (object.locked)
+    return {
+      code: "object-locked",
+      message: `${object.name} is locked: ${type} refused`,
+      objectIds: [object.id],
+    };
+  return null;
+}
 export function applyOps(scene: Scene, ops: SceneOp[]): Scene {
   const next = structuredClone(scene);
   for (const raw of ops) {
@@ -278,6 +485,31 @@ export function applyOps(scene: Scene, ops: SceneOp[]): Scene {
     if (op.type === "set scene setting") {
       if (!settingRegistry.get(op.key)?.safeParse(op.value).success)
         throw new Error(`Unknown or invalid scene setting: ${op.key}`);
+      if (op.key === PARTS_MATERIALS_KEY) {
+        // Removing a palette material that surfaces still use is refused with
+        // the count, so the designer can replace it first.
+        const kept = new Set(
+          (op.value as PartsMaterials).materials.map((m) => m.id),
+        );
+        const usage = materialUsage(next);
+        const removed = paletteOf(next)?.materials.filter(
+          (m) => !kept.has(m.id) && (usage.get(m.id)?.count ?? 0) > 0,
+        );
+        if (removed?.length)
+          throw new SceneValidationError(
+            removed.map((m) => {
+              const use = usage.get(m.id)!;
+              return {
+                code: "material-in-use",
+                message: `Material "${m.name}" is still used by ${use.count} surface${use.count === 1 ? "" : "s"}`,
+                objectIds: use.surfaces.map((s) => s.partId ?? s.objectId),
+              };
+            }),
+          );
+      }
+      settingTransitions.forEach((transition, key) => {
+        if (key === op.key) transition(next.settings[key], op.value);
+      });
       next.settings[op.key] = op.value;
       continue;
     }
@@ -290,9 +522,40 @@ export function applyOps(scene: Scene, ops: SceneOp[]): Scene {
           objectIds: [op.id],
         },
       ]);
+    const locked = lockViolation(next, target, op.type);
+    if (locked) throw new SceneValidationError([locked]);
     if (op.type === "remove") {
       next.objects = next.objects.filter((o) => o.id !== op.id);
       continue;
+    }
+    if (op.type === "set material") {
+      const palette = paletteOf(next);
+      if (
+        palette &&
+        op.material !== null &&
+        !palette.materials.some((m) => m.id === op.material)
+      )
+        throw new SceneValidationError([
+          {
+            code: "unknown-material",
+            message: `Material is not in the scene palette: ${op.material}`,
+            objectIds: [op.partId ?? op.id],
+          },
+        ]);
+      if (op.partId !== undefined || target.kind === "part") {
+        const part = op.partId === undefined ? target : next.objects.find((o) => o.id === op.partId);
+        if (!part || part.kind !== "part" || (op.partId !== undefined && part.parentId !== op.id))
+          throw new SceneValidationError([
+            {
+              code: "foreign-part",
+              message: `Part ${op.partId} does not belong to ${op.id}`,
+              objectIds: [op.partId ?? op.id, op.id],
+            },
+          ]);
+        part.params = { ...part.params, materialId: op.material };
+        checkParams(part);
+        continue;
+      }
     }
     const field = {
       move: "position",
@@ -309,6 +572,14 @@ export function applyOps(scene: Scene, ops: SceneOp[]): Scene {
       "set visible": "visible",
       "set locked": "locked",
     }[op.type];
+    // #23: a new asset (an accepted regenerated candidate) makes the parts'
+    // mesh references point at the old GLB. Parts stay, with their names and
+    // materials, but meshRef is cleared until the object is split again.
+    if (op.type === "set asset" && op.asset !== target.asset)
+      for (const part of meshPartsOf(next.objects, target.id)) {
+        const { sourceNodeIndex, ...params } = part.params;
+        part.params = { ...params, meshRef: null };
+      }
     Object.assign(target, { [field]: (op as Record<string, unknown>)[field] });
     checkParams(target);
   }
@@ -380,10 +651,170 @@ export function distance(
 ) {
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
+/** The scene's material palette (#23), or null before one is created. */
+export function paletteOf(scene: Pick<Scene, "settings">): PartsMaterials | null {
+  const value = scene.settings[PARTS_MATERIALS_KEY];
+  const parsed = partsMaterialsSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+/** A null part assignment inherits through mesh-region parents. An ordinary
+ * authored child never inherits merely because it has an organizational parent. */
+export function effectiveMaterialKey(scene: Pick<Scene, 'objects'>, object: SceneObject): string | null {
+  const byId = new Map(scene.objects.map(o => [o.id, o]));
+  const seen = new Set<string>();
+  let current: SceneObject | undefined = object;
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id);
+    if (current.kind !== 'part') return current.material;
+    const key = current.params.materialId as string | null;
+    if (key !== null) return key;
+    current = byId.get(current.parentId ?? '');
+  }
+  return null;
+}
+export function materialName(scene: Pick<Scene, 'settings'>, key: string | null): string | null {
+  return key === null ? null : paletteOf(scene)?.materials.find(m => m.id === key)?.name ?? key;
+}
+/** Content accepted by the existing atomic snapshot replacement route. */
+export function sceneContent(scene: Pick<Scene, 'objects'|'settings'>) {
+  return structuredClone({
+    objects: scene.objects.map(({ provenance, ...object }) => object),
+    settings: scene.settings,
+  });
+}
+
+export interface MaterialSurface {
+  objectId: string;
+  partId: string | null;
+  name: string;
+  inherited?: boolean;
+}
+/**
+ * Where each material is used, derived from the document (never stored).
+ * Keys are the value held on the surface: a palette id, or legacy free text.
+ * A part with its own material is one surface; an object is one surface.
+ */
+export function materialUsage(
+  scene: Pick<Scene, "objects">,
+  includeInherited = false,
+): Map<string, { count: number; surfaces: MaterialSurface[] }> {
+  const usage = new Map<string, { count: number; surfaces: MaterialSurface[] }>();
+  const push = (key: string | null | undefined, surface: MaterialSurface) => {
+    if (!key) return;
+    const entry = usage.get(key) ?? { count: 0, surfaces: [] };
+    entry.count++;
+    entry.surfaces.push(surface);
+    usage.set(key, entry);
+  };
+  for (const o of scene.objects) {
+    if (o.kind === "part")
+      push(includeInherited ? effectiveMaterialKey(scene, o) : o.params.materialId as string | null, {
+        objectId: o.parentId ?? o.id,
+        partId: o.id,
+        name: String(o.params.name ?? o.name),
+        ...(includeInherited ? { inherited: o.params.materialId === null } : {}),
+      });
+    else push(o.material, { objectId: o.id, partId: null, name: o.name });
+  }
+  return usage;
+}
+
+/**
+ * The constraint a locked palette adds to every new object generation prompt
+ * in this scene, or null when the palette is unlocked or absent. The object
+ * prompt builder that applies it belongs to #9 (dress).
+ */
+export function paletteConstraint(scene: Pick<Scene, "settings">): string | null {
+  const palette = paletteOf(scene);
+  if (!palette?.locked || !palette.materials.length) return null;
+  return `Use only these materials: ${palette.materials.map((m) => m.name).join(", ")}.`;
+}
+
+export function stairSteps(height: number, riser: number) {
+  return Math.max(1, Math.round(height / riser));
+}
+/**
+ * The smallest batch that turns the live objects into `objects`: unchanged
+ * objects produce no operation, so the lock rule only refuses a replacement
+ * that would actually move, resize or remove a locked object.
+ */
+export function replacementOps(
+  current: SceneObject[],
+  objects: SceneObjectInput[],
+): SceneOp[] {
+  const ops: SceneOp[] = [];
+  const wanted = new Map(objects.map((o) => [o.id, o]));
+  if (wanted.size !== objects.length)
+    throw new SceneValidationError([
+      { code: "duplicate-id", message: "Duplicate object ids in replacement" },
+    ]);
+  const live = new Map(current.map((o) => [o.id, o]));
+  const assetChanges = objects.filter(o => live.has(o.id) && live.get(o.id)!.asset !== o.asset).map(o => o.id);
+  const reboundParts = new Set(assetChanges.flatMap(id => [...meshPartsOf(current,id), ...meshPartsOf(objects,id)].map(o=>o.id)));
+  const same = (a: unknown, b: unknown) =>
+    JSON.stringify(a) === JSON.stringify(b);
+  for (const o of current)
+    if (!wanted.has(o.id) || wanted.get(o.id)!.kind !== o.kind || wanted.get(o.id)!.group !== o.group)
+      ops.push({ type: "remove", id: o.id });
+  const tail: SceneOp[] = [];
+  for (const o of objects) {
+    const before = live.get(o.id);
+    if (!before || before.kind !== o.kind || before.group !== o.group) {
+      ops.push({ type: "add", object: o });
+      if (o.kind === "part" && reboundParts.has(o.id))
+        ops.push({type:"set params",id:o.id,params:o.params});
+      continue;
+    }
+    const id = o.id;
+    if (!same(before.params, o.params) || !same(before.size, o.size) || reboundParts.has(id)) {
+      // Params and size are validated together; set both atomically.
+      if (!same(before.params, o.params) || reboundParts.has(id))
+        ops.push({ type: "set params", id, params: o.params });
+      if (!same(before.size, o.size))
+        ops.push({ type: "resize", id, size: o.size });
+    }
+    if (!same(before.position, o.position))
+      ops.push({ type: "move", id, position: o.position });
+    if (!same(before.rotation, o.rotation))
+      ops.push({ type: "rotate", id, rotation: o.rotation });
+    if (before.parentId !== o.parentId)
+      tail.push({ type: "reparent", id, parentId: o.parentId });
+    if (before.name !== o.name) ops.push({ type: "rename", id, name: o.name });
+    if (before.status !== o.status)
+      ops.push({ type: "set status", id, status: o.status });
+    if (before.role !== o.role) ops.push({ type: "set role", id, role: o.role });
+    if (before.asset !== o.asset)
+      ops.push({ type: "set asset", id, asset: o.asset });
+    if (before.material !== o.material)
+      ops.push({ type: "set material", id, material: o.material });
+    if (before.notes !== o.notes)
+      ops.push({ type: "set notes", id, notes: o.notes });
+    if (before.visible !== o.visible)
+      ops.push({ type: "set visible", id, visible: o.visible });
+    // Locks change last, so the live lock governs this replacement.
+    if (before.locked !== o.locked)
+      tail.push({ type: "set locked", id, locked: o.locked });
+  }
+  // A snapshot's part bindings belong to its assets. Invalidate old bindings
+  // first, then restore the explicit part params, independent of node order.
+  return [...ops.filter(o=>o.type==='add'||o.type==='remove'), ...ops.filter(o=>o.type==='set asset'), ...ops.filter(o=>o.type!=='add'&&o.type!=='remove'&&o.type!=='set asset'), ...tail];
+}
 export function validateScene(scene: Scene): SceneViolation[] {
   const errors: SceneViolation[] = [];
   const add = (code: ViolationCode, message: string, ...objectIds: string[]) =>
     errors.push({ code, message, objectIds });
+  const palette = paletteOf(scene);
+  if (palette) {
+    const known = new Set(palette.materials.map((m) => m.id));
+    for (const [key, use] of Array.from(materialUsage(scene)))
+      if (!known.has(key))
+        add(
+          "unknown-material",
+          `Material is not in the scene palette: ${key}`,
+          ...use.surfaces.map((s) => s.partId ?? s.objectId),
+        );
+  }
   if (bytes(scene) > MAX_SCENE_BYTES)
     add("document-size", `Scene exceeds ${MAX_SCENE_BYTES} bytes`);
   if (scene.objects.length > MAX_SCENE_OBJECTS) {
@@ -406,8 +837,20 @@ export function validateScene(scene: Scene): SceneViolation[] {
     }
     if (Object.values(o.size).some((v) => v <= 0))
       add("non-positive-size", "Object size must be positive metres", o.id);
+    if (o.kind === "stair") {
+      const p = o.params as { riser: number; going: number };
+      const steps = stairSteps(o.size.height, p.riser);
+      if (steps * p.going > o.size.depth + 1e-6)
+        add(
+          "stair-geometry",
+          `${steps} steps at a ${p.going} m going need ${(steps * p.going).toFixed(2)} m of depth`,
+          o.id,
+        );
+    }
     if (o.parentId && !ids.has(o.parentId))
       add("missing-parent", "Parent does not exist", o.id);
+    if (o.kind === "part" && !o.parentId)
+      add("missing-parent", "A part needs the object it belongs to", o.id);
     const seen = new Set([o.id]);
     let parent = o.parentId;
     while (parent && ids.has(parent)) {
@@ -421,6 +864,10 @@ export function validateScene(scene: Scene): SceneViolation[] {
     const box = objectBox(o),
       b = scene.bounds,
       eps = 1e-7;
+    if (![...Object.values(box.min), ...Object.values(box.max)].every(Number.isFinite)) {
+      add("non-finite", "Transform produces non-finite world bounds", o.id);
+      continue;
+    }
     if (
       kindRegistry.get(o.kind)?.bounds &&
       (box.min.x < -b.width / 2 - eps ||
@@ -432,6 +879,10 @@ export function validateScene(scene: Scene): SceneViolation[] {
     )
       add("out-of-bounds", "Object lies outside the footprint or height", o.id);
   }
+  // Calculate each rotated box once. The pairwise loop is bounded by the
+  // object budget, but recomputing trigonometry for every pair made large
+  // scene edits unnecessarily expensive.
+  const boxes = new Map(scene.objects.map((o) => [o.id, objectBox(o)]));
   // Conservative rotated AABBs. Only sibling objects of the same group collide;
   // parent/child and cross-group intersections are intentional. Touching is allowed.
   for (let i = 0; i < scene.objects.length; i++)
@@ -445,8 +896,8 @@ export function validateScene(scene: Scene): SceneViolation[] {
         !kindRegistry.get(b.kind)?.overlap
       )
         continue;
-      const aa = objectBox(a),
-        bb = objectBox(b);
+      const aa = boxes.get(a.id)!,
+        bb = boxes.get(b.id)!;
       if (
         (["x", "y", "z"] as const).every(
           (k) =>
@@ -456,6 +907,7 @@ export function validateScene(scene: Scene): SceneViolation[] {
       )
         add("overlap", "Sibling objects in the same group overlap", a.id, b.id);
     }
+  errors.push(...authoringViolations(scene));
   for (const rule of Array.from(sceneRules.values()))
     errors.push(...rule(scene));
   return errors;
@@ -463,7 +915,7 @@ export function validateScene(scene: Scene): SceneViolation[] {
 
 export const sceneReplacementSchema = z.object({
   baseRevision: z.number().int().nonnegative(),
-  objects: z.array(objectInputSchema).max(MAX_SCENE_OBJECTS),
+  objects: z.array(objectInputSchema),
   title: z.string().min(1).max(200).optional(),
   discipline: disciplineSchema.optional(), bounds: boundsSchema.optional(), settings: settingsSchema.optional(),
 }).strict();

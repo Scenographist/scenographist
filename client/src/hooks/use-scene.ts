@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { getQueryFn } from "@/lib/queryClient";
+import { errorStatus } from "@/lib/request-reason";
+import { sceneOutboxes } from "@/lib/scene-outbox";
 import {
   applyOps,
   type Scene,
@@ -18,26 +20,52 @@ export function applyBroadcast(scene: Scene, event: SceneLog): Scene | null {
       object.provenance = event.provenance[object.id];
   return next;
 }
+const readSnapshot = getQueryFn({ on401: "throw" });
+export { serverReason } from "@/lib/request-reason";
+export type { RefusedEdit } from "@/lib/scene-outbox";
+
 export function useScene(id: string | undefined) {
   const client = useQueryClient(),
-    key = ["/api/scenes", id];
-  const query = useQuery<Scene>({ queryKey: key, enabled: !!id });
-  const [pending, setPending] = useState(false),
-    [entries, setEntries] = useState<
+    key = ["/api/scenes", id],
+    outbox = sceneOutboxes(client).for(id ?? "");
+  const [connection, setConnection] = useState<"connecting" | "live" | "reconnecting">("connecting");
+  const query = useQuery<Scene>({
+    queryKey: key,
+    enabled: !!id,
+    queryFn: async (context) => {
+      try {
+        // A reconnect read can start before a socket edit and finish after it.
+        // Revision order, not network completion order, decides which document
+        // wins, and an edit that is not saved yet stays on top.
+        return outbox.read(await readSnapshot(context) as Scene);
+      } catch (error) {
+        // The status bar offers sign-in once the account check says so too.
+        if (errorStatus(error) === 401 && !client.getQueryState(["/api/auth/user"])?.error)
+          void client.invalidateQueries({ queryKey: ["/api/auth/user"] });
+        throw error;
+      }
+    },
+    // Reconcile changes while a socket is unavailable; ordinary live editing
+    // remains event-driven. Reconnect also refetches before accepting deltas.
+    refetchInterval: connection === "live" ? false : 5000,
+  });
+  const [entries, setEntries] = useState<
       { time: string; message: string; failed: boolean }[]
     >([]);
-  const editing = useRef(false);
-  useEffect(() => setEntries([]), [id]);
-  const report = useCallback(
-    (message: string, failed = false) =>
+  const edits = useSyncExternalStore(outbox.subscribe, outbox.snapshot);
+  useEffect(() => {
+    setEntries([]);
+    return outbox.watch((message, failed = false) =>
       setEntries((rows) => [
         ...rows.slice(-99),
         { time: new Date().toISOString(), message, failed },
-      ]),
-    [],
-  );
+      ]));
+  }, [outbox]);
+  useEffect(() => outbox.prune(), [outbox, edits, query.data?.revision]);
   useEffect(() => {
     if (!id) return;
+    setConnection("connecting");
+    let retries = 0;
     let closed = false,
       ws: WebSocket | undefined,
       timer: ReturnType<typeof setTimeout>;
@@ -46,13 +74,27 @@ export function useScene(id: string | undefined) {
         `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/scenes/${id}/live`,
       );
       ws.onopen = () => {
+        if (closed) return;
+        retries = 0;
+        setConnection("live");
+        void outbox.retry();
         void client.invalidateQueries({ queryKey: ["/api/scenes", id] });
       };
       ws.onmessage = (e) => {
         try {
-          const event = JSON.parse(e.data) as SceneLog;
+          const event = JSON.parse(e.data) as SceneLog & { type?: string };
+          if (event.type === "job") {
+            // Job progress from the GenerationJob DO (#9): refetch job lists.
+            void client.invalidateQueries({
+              predicate: (q) =>
+                typeof q.queryKey[0] === "string" &&
+                q.queryKey[0].startsWith(`/api/scenes/${id}/`) &&
+                !q.queryKey[0].includes("/ops"),
+            });
+            return;
+          }
           if (!event.revision) return;
-          if (editing.current) return;
+          if (outbox.busy) return;
           client.setQueryData<Scene>(["/api/scenes", id], (current) => {
             if (!current) return current;
             const next = applyBroadcast(current, event);
@@ -67,7 +109,9 @@ export function useScene(id: string | undefined) {
         }
       };
       ws.onclose = () => {
-        if (!closed) timer = setTimeout(connect, 1500);
+        if (closed) return;
+        setConnection("reconnecting");
+        timer = setTimeout(connect, Math.min(1500 * 2 ** retries++, 15000));
       };
       ws.onerror = () => ws?.close();
     };
@@ -77,34 +121,33 @@ export function useScene(id: string | undefined) {
       clearTimeout(timer);
       ws?.close();
     };
-  }, [id, client]);
-  const edit = useCallback(
-    async (ops: SceneOp[]) => {
-      const key = ["/api/scenes", id];
-      const previous = client.getQueryData<Scene>(key);
-      if (!previous || editing.current) return;
-      editing.current = true;
-      setPending(true);
-      try {
-        await client.cancelQueries({ queryKey: key });
-        client.setQueryData(key, applyOps(previous, ops));
-        const res = await apiRequest("POST", `/api/scenes/${id}/ops`, {
-          baseRevision: previous.revision,
-          ops,
-        });
-        client.setQueryData(key, await res.json());
-        report(ops.map((op) => op.type).join(", "));
-      } catch (error) {
-        client.setQueryData(key, previous);
-        report(error instanceof Error ? error.message : "Edit refused", true);
-        await client.invalidateQueries({ queryKey: key });
-      } finally {
-        editing.current = false;
-        setPending(false);
-        await client.invalidateQueries({ queryKey: key });
-      }
-    },
-    [id, client, report],
-  );
-  return { ...query, edit, pending, entries };
+  }, [id, client, outbox]);
+  const edit = useCallback(async (ops: SceneOp[]) => { if (id) await outbox.edit(ops); }, [id, outbox]);
+  const undo = useCallback(() => outbox.travel("undo"), [outbox]),
+    redo = useCallback(() => outbox.travel("redo"), [outbox]);
+  // The cache, not this render's data: the two update a moment apart.
+  const history = edits.history?.revision === client.getQueryData<Scene>(key)?.revision ? edits.history : null;
+  return {
+    ...query,
+    edit,
+    undo,
+    redo,
+    canUndo: !!history?.past.length,
+    canRedo: !!history?.future.length,
+    /** Saving now, or held for another account: controls wait. */
+    pending: edits.saving || edits.held === "account",
+    /** Why edits on screen are not saved yet; null when they are. */
+    unsaved: edits.held,
+    /** The sentence that explains a held edit, when the server or connection gave one. */
+    unsavedReason: edits.holdMessage,
+    entries,
+    connection,
+    // The last edit the server refused, shown over the viewport until the next
+    // accepted edit, a scene switch or Dismiss.
+    refused: edits.refused,
+    dismissRefused: outbox.dismissRefused,
+    conflict: edits.conflict,
+    resolveConflict: outbox.resolveConflict,
+    dismissConflict: outbox.dismissConflict,
+  };
 }

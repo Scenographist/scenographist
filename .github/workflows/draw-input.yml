@@ -1,0 +1,131 @@
+name: Draw input
+on:
+  pull_request:
+    paths:
+      - client/src/pages/draw.tsx
+      # Shared controls and providers the Draw page renders; a change here can
+      # move a target, swallow a tap or shift layout at 320/390 px.
+      - client/src/components/ui/button.tsx
+      - client/src/components/ui/card.tsx
+      - client/src/components/ui/slider.tsx
+      - client/src/components/ui/popover.tsx
+      - client/src/components/ui/tooltip.tsx
+      - client/src/components/ui/badge.tsx
+      - client/src/components/ui/toast.tsx
+      - client/src/components/ui/toaster.tsx
+      - client/src/hooks/use-toast.ts
+      - client/src/lib/utils.ts
+      - client/src/App.tsx
+      - client/src/index.css
+      - client/index.html
+      - tailwind.config.ts
+      - postcss.config.js
+      - vite.config.ts
+      # Draw specs, their selection and the scalar-only diagnostics.
+      - tests/e2e/draw-control-names.spec.ts
+      - tests/e2e/draw-pointers.spec.ts
+      - tests/e2e/draw-targets.spec.ts
+      # Accessible names for the Draw rail (#358).
+      - client/src/components/draw/**
+      # The site-visit hand-off opens /draw from Files and continues in Tasks (#158).
+      - tests/e2e/site-visit-handoff.spec.ts
+      - client/src/pages/files.tsx
+      - client/src/pages/tasks.tsx
+      - client/src/lib/last-project.ts
+      - client/src/lib/unconfirmed-uploads.ts
+      - client/src/lib/project-file-upload.ts
+      - scripts/ci/draw-specs.sh
+      - scripts/e2e-diagnostics.mjs
+      - package.json
+      - package-lock.json
+      - playwright.config.ts
+      - scripts/e2e-server.mjs
+      - tests/e2e/fixture-auth.ts
+      - tests/e2e/registration-pacing.ts
+      - .github/workflows/draw-input.yml
+  push:
+    branches: [main]
+    paths:
+      - client/src/pages/draw.tsx
+      # Shared controls and providers the Draw page renders; a change here can
+      # move a target, swallow a tap or shift layout at 320/390 px.
+      - client/src/components/ui/button.tsx
+      - client/src/components/ui/card.tsx
+      - client/src/components/ui/slider.tsx
+      - client/src/components/ui/popover.tsx
+      - client/src/components/ui/tooltip.tsx
+      - client/src/components/ui/badge.tsx
+      - client/src/components/ui/toast.tsx
+      - client/src/components/ui/toaster.tsx
+      - client/src/hooks/use-toast.ts
+      - client/src/lib/utils.ts
+      - client/src/App.tsx
+      - client/src/index.css
+      - client/index.html
+      - tailwind.config.ts
+      - postcss.config.js
+      - vite.config.ts
+      # Draw specs, their selection and the scalar-only diagnostics.
+      - tests/e2e/draw-control-names.spec.ts
+      - tests/e2e/draw-pointers.spec.ts
+      - tests/e2e/draw-targets.spec.ts
+      # Accessible names for the Draw rail (#358).
+      - client/src/components/draw/**
+      # The site-visit hand-off opens /draw from Files and continues in Tasks (#158).
+      - tests/e2e/site-visit-handoff.spec.ts
+      - client/src/pages/files.tsx
+      - client/src/pages/tasks.tsx
+      - client/src/lib/last-project.ts
+      - client/src/lib/unconfirmed-uploads.ts
+      - client/src/lib/project-file-upload.ts
+      - scripts/ci/draw-specs.sh
+      - scripts/e2e-diagnostics.mjs
+      - package.json
+      - package-lock.json
+      - playwright.config.ts
+      - scripts/e2e-server.mjs
+      - tests/e2e/fixture-auth.ts
+      - tests/e2e/registration-pacing.ts
+      - .github/workflows/draw-input.yml
+permissions:
+  contents: read
+concurrency:
+  group: draw-input-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  draw-input:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      # Fails before any install if a spec that opens /draw is not selected,
+      # or a selected spec is missing. Studio Plan tests open /studio and run
+      # in ci.yml's studio-e2e shards instead.
+      - id: specs
+        # Assign first: a failed selection then fails this step instead of
+        # passing an empty list, which would run the whole suite.
+        run: |
+          list=$(scripts/ci/draw-specs.sh)
+          echo "list=$(echo "$list" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+      - run: npm ci
+      - run: bash scripts/ci/drop-microsoft-apt.sh && npx playwright install --with-deps chromium
+      # The full Studio job still executes these cases for integration coverage.
+      # This isolated job distinguishes input-driver failures from Draw itself.
+      # Chromium emulation only (CDP touch, isMobile): not physical-device evidence.
+      - run: npm run test:e2e -- ${{ steps.specs.outputs.list }} --reporter=list,json,github
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: test-results/results.json
+      - run: node scripts/e2e-diagnostics.mjs test-results/results.json test-results/public-summary.json
+        if: always()
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: draw-input-results
+          path: test-results/public-summary.json
+          retention-days: 7

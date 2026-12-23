@@ -1,0 +1,3166 @@
+{
+  "schema": "scenographist.device-evidence/1",
+  "recordedAt": "2026-12-10T15:04:24.017Z",
+  "operatorRole": "automated desktop validation (S11)",
+  "build": {
+    "commit": "aa4e60189365cbb405234fadd182f9db003459a6",
+    "originKind": "local-loopback",
+    "secureContext": true
+  },
+  "fixture": {
+    "venueSha256": "8d4c283cd80aff4d259641850a42ec8a823804b54f7769abaf4354f96c15c2a9",
+    "largeAssetSha256": "49d6ae4874c5b90ac305105a1ccbd25bc421573177398f34a91834df2709868b",
+    "manifestCreatedAt": "2026-12-10T14:59:21.530Z"
+  },
+  "device": {
+    "class": "desktop",
+    "physical": false,
+    "model": "desktop-1440 (Chromium emulation in a cloud container)",
+    "os": "Linux",
+    "osVersion": "",
+    "browser": "Chromium",
+    "browserVersion": "158.0.8127.88",
+    "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "viewport": "1440x900",
+    "devicePixelRatio": 1
+  },
+  "network": {
+    "kind": "loopback",
+    "profile": "unthrottled loopback through the wire counter"
+  },
+  "assistiveTechnology": {
+    "name": "none",
+    "approvedForRecording": false
+  },
+  "collected": [
+    {
+      "kind": "measurement",
+      "collector": "scenographist.device-collector/1",
+      "id": "obs-mxhonk1l-0kvvfb2v",
+      "recordedAt": "2026-12-10T14:59:22.041Z",
+      "label": "venue",
+      "route": "/studio/scene-2f8c0c5a-04fa-4ae6-835c-d1f6725db60d",
+      "load": "cold",
+      "sample": 1,
+      "environment": {
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "viewport": "1440x900",
+        "screen": "1440x900",
+        "devicePixelRatio": 1,
+        "secureContext": true,
+        "webgl": "webgl2",
+        "timeZone": "UTC",
+        "utcOffsetMinutes": 0,
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "vendor": "Google Inc. (Google)",
+        "effectiveType": "4g",
+        "downlinkMbps": 1.4,
+        "rttMs": 100,
+        "supports": {
+          "eventTiming": true,
+          "longTask": true,
+          "jsHeap": true
+        }
+      },
+      "session": "signed-in",
+      "firstEditable": {
+        "ms": 994.6,
+        "method": "outliner-button",
+        "outlinerButtonMs": 994.6,
+        "sceneResponseCanvasMs": 994.6,
+        "sceneResponseEndMs": 379.5
+      },
+      "resourceTimingAtFirstEditable": {
+        "totalTransferBytes": 1004693,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 853,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 1,
+            "transferBytes": 91626,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 889557,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 3,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 18086,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 4,
+            "transferBytes": 4571,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 4,
+            "unknown": 0
+          }
+        }
+      },
+      "orbit": {
+        "seconds": 10,
+        "frames": 517,
+        "p50Ms": 16.7,
+        "p95Ms": 33.4,
+        "maxMs": 66.7,
+        "over50Ms": 2,
+        "inputMoves": 126,
+        "performed": true
+      },
+      "inputDelay": {
+        "supported": true,
+        "source": "Event Timing API (entries >= 16 ms plus first-input)",
+        "count": 160,
+        "delayP50Ms": 17.2,
+        "delayP95Ms": 22,
+        "delayMaxMs": 22.6,
+        "durationP95Ms": 56,
+        "types": {
+          "pointerover": 22,
+          "pointerenter": 43,
+          "mouseover": 22,
+          "pointerdown": 2,
+          "mousedown": 1,
+          "pointerout": 21,
+          "pointerleave": 25,
+          "mouseout": 21,
+          "pointerup": 1,
+          "mouseup": 1,
+          "click": 1
+        }
+      },
+      "peakJsHeapBytes": 42923719,
+      "resourceTimingSettled": {
+        "totalTransferBytes": 1046243,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 853,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 128825,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 2,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 889557,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 3,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 18086,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 6,
+            "transferBytes": 8922,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 6,
+            "unknown": 0
+          }
+        }
+      },
+      "frameViewport": "1440x900",
+      "navigation": {
+        "domContentLoadedMs": 113.3,
+        "loadMs": 113.5
+      },
+      "ok": true
+    },
+    {
+      "kind": "measurement",
+      "collector": "scenographist.device-collector/1",
+      "id": "obs-mxhonyhl-mxwxrrif",
+      "recordedAt": "2026-12-10T14:59:40.761Z",
+      "label": "venue",
+      "route": "/studio/scene-2f8c0c5a-04fa-4ae6-835c-d1f6725db60d",
+      "load": "cold",
+      "sample": 2,
+      "environment": {
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "viewport": "1440x900",
+        "screen": "1440x900",
+        "devicePixelRatio": 1,
+        "secureContext": true,
+        "webgl": "webgl2",
+        "timeZone": "UTC",
+        "utcOffsetMinutes": 0,
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "vendor": "Google Inc. (Google)",
+        "effectiveType": "4g",
+        "downlinkMbps": 1.45,
+        "rttMs": 100,
+        "supports": {
+          "eventTiming": true,
+          "longTask": true,
+          "jsHeap": true
+        }
+      },
+      "session": "signed-in",
+      "firstEditable": {
+        "ms": 927.4,
+        "method": "outliner-button",
+        "outlinerButtonMs": 927.4,
+        "sceneResponseCanvasMs": 927.4,
+        "sceneResponseEndMs": 411.4
+      },
+      "resourceTimingAtFirstEditable": {
+        "totalTransferBytes": 1004693,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 853,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 1,
+            "transferBytes": 91626,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 889557,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 3,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 18086,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 4,
+            "transferBytes": 4571,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 4,
+            "unknown": 0
+          }
+        }
+      },
+      "orbit": {
+        "seconds": 10,
+        "frames": 533,
+        "p50Ms": 16.7,
+        "p95Ms": 33.3,
+        "maxMs": 83.4,
+        "over50Ms": 1,
+        "inputMoves": 133,
+        "performed": true
+      },
+      "inputDelay": {
+        "supported": true,
+        "source": "Event Timing API (entries >= 16 ms plus first-input)",
+        "count": 166,
+        "delayP50Ms": 18.3,
+        "delayP95Ms": 25,
+        "delayMaxMs": 30.2,
+        "durationP95Ms": 48,
+        "types": {
+          "pointerover": 23,
+          "pointerenter": 43,
+          "mouseover": 23,
+          "pointerdown": 2,
+          "mousedown": 1,
+          "pointerout": 22,
+          "pointerleave": 27,
+          "mouseout": 22,
+          "pointerup": 1,
+          "mouseup": 1,
+          "click": 1
+        }
+      },
+      "peakJsHeapBytes": 43665377,
+      "resourceTimingSettled": {
+        "totalTransferBytes": 1046243,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 853,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 128825,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 2,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 889557,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 3,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 18086,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 6,
+            "transferBytes": 8922,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 6,
+            "unknown": 0
+          }
+        }
+      },
+      "frameViewport": "1440x900",
+      "navigation": {
+        "domContentLoadedMs": 136.7,
+        "loadMs": 138.9
+      },
+      "ok": true
+    },
+    {
+      "kind": "measurement",
+      "collector": "scenographist.device-collector/1",
+      "id": "obs-mxhoocv3-00qzpfxn",
+      "recordedAt": "2026-12-10T14:59:59.391Z",
+      "label": "venue",
+      "route": "/studio/scene-2f8c0c5a-04fa-4ae6-835c-d1f6725db60d",
+      "load": "cold",
+      "sample": 3,
+      "environment": {
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "viewport": "1440x900",
+        "screen": "1440x900",
+        "devicePixelRatio": 1,
+        "secureContext": true,
+        "webgl": "webgl2",
+        "timeZone": "UTC",
+        "utcOffsetMinutes": 0,
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "vendor": "Google Inc. (Google)",
+        "effectiveType": "4g",
+        "downlinkMbps": 1.35,
+        "rttMs": 100,
+        "supports": {
+          "eventTiming": true,
+          "longTask": true,
+          "jsHeap": true
+        }
+      },
+      "session": "signed-in",
+      "firstEditable": {
+        "ms": 872.2,
+        "method": "outliner-button",
+        "outlinerButtonMs": 872.2,
+        "sceneResponseCanvasMs": 872.2,
+        "sceneResponseEndMs": 405.7
+      },
+      "resourceTimingAtFirstEditable": {
+        "totalTransferBytes": 1004693,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 853,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 1,
+            "transferBytes": 91626,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 889557,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 3,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 18086,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 4,
+            "transferBytes": 4571,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 4,
+            "unknown": 0
+          }
+        }
+      },
+      "orbit": {
+        "seconds": 10,
+        "frames": 505,
+        "p50Ms": 16.7,
+        "p95Ms": 33.4,
+        "maxMs": 33.4,
+        "over50Ms": 0,
+        "inputMoves": 126,
+        "performed": true
+      },
+      "inputDelay": {
+        "supported": true,
+        "source": "Event Timing API (entries >= 16 ms plus first-input)",
+        "count": 160,
+        "delayP50Ms": 17.1,
+        "delayP95Ms": 25,
+        "delayMaxMs": 31.3,
+        "durationP95Ms": 56,
+        "types": {
+          "pointerover": 22,
+          "pointerenter": 43,
+          "mouseover": 22,
+          "pointerdown": 2,
+          "mousedown": 1,
+          "pointerout": 21,
+          "pointerleave": 25,
+          "mouseout": 21,
+          "pointerup": 1,
+          "mouseup": 1,
+          "click": 1
+        }
+      },
+      "peakJsHeapBytes": 43812330,
+      "resourceTimingSettled": {
+        "totalTransferBytes": 1046243,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 853,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 128825,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 2,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 889557,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 3,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 18086,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 6,
+            "transferBytes": 8922,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 6,
+            "unknown": 0
+          }
+        }
+      },
+      "frameViewport": "1440x900",
+      "navigation": {
+        "domContentLoadedMs": 160.2,
+        "loadMs": 162.3
+      },
+      "ok": true
+    },
+    {
+      "kind": "measurement",
+      "collector": "scenographist.device-collector/1",
+      "id": "obs-mxhooqpk-oh3tdpta",
+      "recordedAt": "2026-12-10T15:00:17.336Z",
+      "label": "venue",
+      "route": "/studio/scene-2f8c0c5a-04fa-4ae6-835c-d1f6725db60d",
+      "load": "warm",
+      "sample": 1,
+      "environment": {
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "viewport": "1440x900",
+        "screen": "1440x900",
+        "devicePixelRatio": 1,
+        "secureContext": true,
+        "webgl": "webgl2",
+        "timeZone": "UTC",
+        "utcOffsetMinutes": 0,
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "vendor": "Google Inc. (Google)",
+        "effectiveType": "4g",
+        "downlinkMbps": 1.35,
+        "rttMs": 100,
+        "supports": {
+          "eventTiming": true,
+          "longTask": true,
+          "jsHeap": true
+        }
+      },
+      "session": "existing-session",
+      "firstEditable": {
+        "ms": 674.2,
+        "method": "outliner-button",
+        "outlinerButtonMs": 674.2,
+        "sceneResponseCanvasMs": 674.2,
+        "sceneResponseEndMs": 225.1
+      },
+      "resourceTimingAtFirstEditable": {
+        "totalTransferBytes": 6671,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 1,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 600,
+            "cache": 0,
+            "revalidated": 2,
+            "network": 0,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 900,
+            "cache": 0,
+            "revalidated": 3,
+            "network": 0,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 0,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 4,
+            "transferBytes": 4571,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 4,
+            "unknown": 0
+          }
+        }
+      },
+      "orbit": {
+        "seconds": 10,
+        "frames": 495,
+        "p50Ms": 16.7,
+        "p95Ms": 33.4,
+        "maxMs": 83.3,
+        "over50Ms": 1,
+        "inputMoves": 120,
+        "performed": true
+      },
+      "inputDelay": {
+        "supported": true,
+        "source": "Event Timing API (entries >= 16 ms plus first-input)",
+        "count": 172,
+        "delayP50Ms": 17,
+        "delayP95Ms": 21,
+        "delayMaxMs": 21.3,
+        "durationP95Ms": 832,
+        "types": {
+          "pointerover": 24,
+          "pointerenter": 43,
+          "mouseover": 24,
+          "pointerout": 23,
+          "mouseout": 23,
+          "pointerleave": 29,
+          "pointerdown": 2,
+          "mousedown": 1,
+          "pointerup": 1,
+          "mouseup": 1,
+          "click": 1
+        }
+      },
+      "peakJsHeapBytes": 59489773,
+      "resourceTimingSettled": {
+        "totalTransferBytes": 14207,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 1,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 600,
+            "cache": 0,
+            "revalidated": 2,
+            "network": 0,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 900,
+            "cache": 0,
+            "revalidated": 3,
+            "network": 0,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 0,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 7,
+            "transferBytes": 12107,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 7,
+            "unknown": 0
+          }
+        }
+      },
+      "frameViewport": "1440x900",
+      "navigation": {
+        "domContentLoadedMs": 52.4,
+        "loadMs": 52.5
+      },
+      "ok": true
+    },
+    {
+      "kind": "measurement",
+      "collector": "scenographist.device-collector/1",
+      "id": "obs-mxhop4cl-pwdkoxbn",
+      "recordedAt": "2026-12-10T15:00:35.013Z",
+      "label": "venue",
+      "route": "/studio/scene-2f8c0c5a-04fa-4ae6-835c-d1f6725db60d",
+      "load": "warm",
+      "sample": 2,
+      "environment": {
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "viewport": "1440x900",
+        "screen": "1440x900",
+        "devicePixelRatio": 1,
+        "secureContext": true,
+        "webgl": "webgl2",
+        "timeZone": "UTC",
+        "utcOffsetMinutes": 0,
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "vendor": "Google Inc. (Google)",
+        "effectiveType": "4g",
+        "downlinkMbps": 1.35,
+        "rttMs": 100,
+        "supports": {
+          "eventTiming": true,
+          "longTask": true,
+          "jsHeap": true
+        }
+      },
+      "session": "existing-session",
+      "firstEditable": {
+        "ms": 800.8,
+        "method": "outliner-button",
+        "outlinerButtonMs": 800.8,
+        "sceneResponseCanvasMs": 800.8,
+        "sceneResponseEndMs": 230.2
+      },
+      "resourceTimingAtFirstEditable": {
+        "totalTransferBytes": 6671,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 1,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 600,
+            "cache": 0,
+            "revalidated": 2,
+            "network": 0,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 0,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 900,
+            "cache": 0,
+            "revalidated": 3,
+            "network": 0,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 4,
+            "transferBytes": 4571,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 4,
+            "unknown": 0
+          }
+        }
+      },
+      "orbit": {
+        "seconds": 10,
+        "frames": 507,
+        "p50Ms": 16.7,
+        "p95Ms": 33.4,
+        "maxMs": 50.1,
+        "over50Ms": 1,
+        "inputMoves": 125,
+        "performed": true
+      },
+      "inputDelay": {
+        "supported": true,
+        "source": "Event Timing API (entries >= 16 ms plus first-input)",
+        "count": 166,
+        "delayP50Ms": 15.4,
+        "delayP95Ms": 26.3,
+        "delayMaxMs": 27.5,
+        "durationP95Ms": 744,
+        "types": {
+          "pointerout": 23,
+          "pointerover": 23,
+          "pointerenter": 39,
+          "mouseout": 23,
+          "mouseover": 23,
+          "pointerleave": 29,
+          "pointerdown": 2,
+          "mousedown": 1,
+          "pointerup": 1,
+          "mouseup": 1,
+          "click": 1
+        }
+      },
+      "peakJsHeapBytes": 76252079,
+      "resourceTimingSettled": {
+        "totalTransferBytes": 11022,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 1,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 600,
+            "cache": 0,
+            "revalidated": 2,
+            "network": 0,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 0,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 900,
+            "cache": 0,
+            "revalidated": 3,
+            "network": 0,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 6,
+            "transferBytes": 8922,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 6,
+            "unknown": 0
+          }
+        }
+      },
+      "frameViewport": "1440x900",
+      "navigation": {
+        "domContentLoadedMs": 40,
+        "loadMs": 40.9
+      },
+      "ok": true
+    },
+    {
+      "kind": "measurement",
+      "collector": "scenographist.device-collector/1",
+      "id": "obs-mxhopi0k-acpeeil9",
+      "recordedAt": "2026-12-10T15:00:52.724Z",
+      "label": "venue",
+      "route": "/studio/scene-2f8c0c5a-04fa-4ae6-835c-d1f6725db60d",
+      "load": "warm",
+      "sample": 3,
+      "environment": {
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "viewport": "1440x900",
+        "screen": "1440x900",
+        "devicePixelRatio": 1,
+        "secureContext": true,
+        "webgl": "webgl2",
+        "timeZone": "UTC",
+        "utcOffsetMinutes": 0,
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "vendor": "Google Inc. (Google)",
+        "effectiveType": "4g",
+        "downlinkMbps": 1.35,
+        "rttMs": 100,
+        "supports": {
+          "eventTiming": true,
+          "longTask": true,
+          "jsHeap": true
+        }
+      },
+      "session": "existing-session",
+      "firstEditable": {
+        "ms": 711.4,
+        "method": "outliner-button",
+        "outlinerButtonMs": 711.4,
+        "sceneResponseCanvasMs": 711.4,
+        "sceneResponseEndMs": 193.9
+      },
+      "resourceTimingAtFirstEditable": {
+        "totalTransferBytes": 6671,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 1,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 600,
+            "cache": 0,
+            "revalidated": 2,
+            "network": 0,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 900,
+            "cache": 0,
+            "revalidated": 3,
+            "network": 0,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 0,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 4,
+            "transferBytes": 4571,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 4,
+            "unknown": 0
+          }
+        }
+      },
+      "orbit": {
+        "seconds": 10,
+        "frames": 524,
+        "p50Ms": 16.7,
+        "p95Ms": 33.3,
+        "maxMs": 50,
+        "over50Ms": 0,
+        "inputMoves": 130,
+        "performed": true
+      },
+      "inputDelay": {
+        "supported": true,
+        "source": "Event Timing API (entries >= 16 ms plus first-input)",
+        "count": 172,
+        "delayP50Ms": 15.7,
+        "delayP95Ms": 31.7,
+        "delayMaxMs": 35.3,
+        "durationP95Ms": 912,
+        "types": {
+          "pointerout": 24,
+          "pointerover": 24,
+          "pointerenter": 39,
+          "mouseout": 24,
+          "mouseover": 24,
+          "pointerleave": 31,
+          "pointerdown": 2,
+          "mousedown": 1,
+          "pointerup": 1,
+          "mouseup": 1,
+          "click": 1
+        }
+      },
+      "peakJsHeapBytes": 73693149,
+      "resourceTimingSettled": {
+        "totalTransferBytes": 11022,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 1,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 600,
+            "cache": 0,
+            "revalidated": 2,
+            "network": 0,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 900,
+            "cache": 0,
+            "revalidated": 3,
+            "network": 0,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 0,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 6,
+            "transferBytes": 8922,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 6,
+            "unknown": 0
+          }
+        }
+      },
+      "frameViewport": "1440x900",
+      "navigation": {
+        "domContentLoadedMs": 40.1,
+        "loadMs": 40.2
+      },
+      "ok": true
+    },
+    {
+      "kind": "measurement",
+      "collector": "scenographist.device-collector/1",
+      "id": "obs-mxhopvrk-n0wion9g",
+      "recordedAt": "2026-12-10T15:01:10.544Z",
+      "label": "venue",
+      "route": "/studio/scene-2f8c0c5a-04fa-4ae6-835c-d1f6725db60d",
+      "load": "warm",
+      "sample": 4,
+      "environment": {
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "viewport": "1440x900",
+        "screen": "1440x900",
+        "devicePixelRatio": 1,
+        "secureContext": true,
+        "webgl": "webgl2",
+        "timeZone": "UTC",
+        "utcOffsetMinutes": 0,
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "vendor": "Google Inc. (Google)",
+        "effectiveType": "4g",
+        "downlinkMbps": 1.35,
+        "rttMs": 100,
+        "supports": {
+          "eventTiming": true,
+          "longTask": true,
+          "jsHeap": true
+        }
+      },
+      "session": "existing-session",
+      "firstEditable": {
+        "ms": 704,
+        "method": "outliner-button",
+        "outlinerButtonMs": 704,
+        "sceneResponseCanvasMs": 704,
+        "sceneResponseEndMs": 222.3
+      },
+      "resourceTimingAtFirstEditable": {
+        "totalTransferBytes": 6671,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 1,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 600,
+            "cache": 0,
+            "revalidated": 2,
+            "network": 0,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 900,
+            "cache": 0,
+            "revalidated": 3,
+            "network": 0,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 0,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 4,
+            "transferBytes": 4571,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 4,
+            "unknown": 0
+          }
+        }
+      },
+      "orbit": {
+        "seconds": 10,
+        "frames": 539,
+        "p50Ms": 16.7,
+        "p95Ms": 33.3,
+        "maxMs": 50,
+        "over50Ms": 0,
+        "inputMoves": 134,
+        "performed": true
+      },
+      "inputDelay": {
+        "supported": true,
+        "source": "Event Timing API (entries >= 16 ms plus first-input)",
+        "count": 174,
+        "delayP50Ms": 17.5,
+        "delayP95Ms": 22.3,
+        "delayMaxMs": 23.5,
+        "durationP95Ms": 736,
+        "types": {
+          "pointerover": 25,
+          "pointerenter": 41,
+          "mouseover": 25,
+          "pointerout": 24,
+          "mouseout": 24,
+          "pointerleave": 29,
+          "pointerdown": 2,
+          "mousedown": 1,
+          "pointerup": 1,
+          "mouseup": 1,
+          "click": 1
+        }
+      },
+      "peakJsHeapBytes": 91047905,
+      "resourceTimingSettled": {
+        "totalTransferBytes": 11022,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 1,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 600,
+            "cache": 0,
+            "revalidated": 2,
+            "network": 0,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 900,
+            "cache": 0,
+            "revalidated": 3,
+            "network": 0,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 0,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 6,
+            "transferBytes": 8922,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 6,
+            "unknown": 0
+          }
+        }
+      },
+      "frameViewport": "1440x900",
+      "navigation": {
+        "domContentLoadedMs": 51.7,
+        "loadMs": 52.5
+      },
+      "ok": true
+    },
+    {
+      "kind": "measurement",
+      "collector": "scenographist.device-collector/1",
+      "id": "obs-mxhoq9dy-9v9ffh4u",
+      "recordedAt": "2026-12-10T15:01:28.198Z",
+      "label": "venue",
+      "route": "/studio/scene-2f8c0c5a-04fa-4ae6-835c-d1f6725db60d",
+      "load": "warm",
+      "sample": 5,
+      "environment": {
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "viewport": "1440x900",
+        "screen": "1440x900",
+        "devicePixelRatio": 1,
+        "secureContext": true,
+        "webgl": "webgl2",
+        "timeZone": "UTC",
+        "utcOffsetMinutes": 0,
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "vendor": "Google Inc. (Google)",
+        "effectiveType": "4g",
+        "downlinkMbps": 1.35,
+        "rttMs": 100,
+        "supports": {
+          "eventTiming": true,
+          "longTask": true,
+          "jsHeap": true
+        }
+      },
+      "session": "existing-session",
+      "firstEditable": {
+        "ms": 654.1,
+        "method": "outliner-button",
+        "outlinerButtonMs": 654.1,
+        "sceneResponseCanvasMs": 654.1,
+        "sceneResponseEndMs": 213.5
+      },
+      "resourceTimingAtFirstEditable": {
+        "totalTransferBytes": 6671,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 1,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 600,
+            "cache": 0,
+            "revalidated": 2,
+            "network": 0,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 0,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 900,
+            "cache": 0,
+            "revalidated": 3,
+            "network": 0,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 4,
+            "transferBytes": 4571,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 4,
+            "unknown": 0
+          }
+        }
+      },
+      "orbit": {
+        "seconds": 10,
+        "frames": 518,
+        "p50Ms": 16.7,
+        "p95Ms": 33.4,
+        "maxMs": 66.7,
+        "over50Ms": 1,
+        "inputMoves": 129,
+        "performed": true
+      },
+      "inputDelay": {
+        "supported": true,
+        "source": "Event Timing API (entries >= 16 ms plus first-input)",
+        "count": 168,
+        "delayP50Ms": 16.4,
+        "delayP95Ms": 21,
+        "delayMaxMs": 28.9,
+        "durationP95Ms": 888,
+        "types": {
+          "pointerout": 24,
+          "pointerover": 24,
+          "pointerenter": 37,
+          "mouseout": 24,
+          "mouseover": 24,
+          "pointerleave": 29,
+          "pointerdown": 2,
+          "mousedown": 1,
+          "pointerup": 1,
+          "mouseup": 1,
+          "click": 1
+        }
+      },
+      "peakJsHeapBytes": 93964093,
+      "resourceTimingSettled": {
+        "totalTransferBytes": 11022,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 1,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 600,
+            "cache": 0,
+            "revalidated": 2,
+            "network": 0,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 0,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 900,
+            "cache": 0,
+            "revalidated": 3,
+            "network": 0,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 6,
+            "transferBytes": 8922,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 6,
+            "unknown": 0
+          }
+        }
+      },
+      "frameViewport": "1440x900",
+      "navigation": {
+        "domContentLoadedMs": 49.1,
+        "loadMs": 50.4
+      },
+      "ok": true
+    },
+    {
+      "kind": "measurement",
+      "collector": "scenographist.device-collector/1",
+      "id": "obs-mxhoqnix-c7k0bbls",
+      "recordedAt": "2026-12-10T15:01:46.521Z",
+      "label": "large asset",
+      "route": "/studio/scene-34b3d17c-2b69-485f-bf4b-af93b15c423a",
+      "load": "cold",
+      "sample": 1,
+      "environment": {
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "viewport": "1440x900",
+        "screen": "1440x900",
+        "devicePixelRatio": 1,
+        "secureContext": true,
+        "webgl": "webgl2",
+        "timeZone": "UTC",
+        "utcOffsetMinutes": 0,
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "vendor": "Google Inc. (Google)",
+        "effectiveType": "4g",
+        "downlinkMbps": 1.3,
+        "rttMs": 100,
+        "supports": {
+          "eventTiming": true,
+          "longTask": true,
+          "jsHeap": true
+        }
+      },
+      "session": "signed-in",
+      "firstEditable": {
+        "ms": 652.6,
+        "method": "outliner-button",
+        "outlinerButtonMs": 652.6,
+        "sceneResponseCanvasMs": 652.6,
+        "sceneResponseEndMs": 421.5
+      },
+      "resourceTimingAtFirstEditable": {
+        "totalTransferBytes": 1001910,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 853,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 1,
+            "transferBytes": 91626,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 18086,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 889557,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 3,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 3,
+            "transferBytes": 1788,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 3,
+            "unknown": 0
+          }
+        }
+      },
+      "contentVisibleMs": 2071.9,
+      "contentVisibleMethod": "viewport stats report >= 980000 triangles (polled every 50 ms: an upper bound)",
+      "assetRequests": [
+        {
+          "startMs": 508,
+          "responseEndMs": 1135,
+          "transferSize": 300,
+          "encodedBodySize": 0,
+          "deliveryType": ""
+        },
+        {
+          "startMs": 612,
+          "responseEndMs": 1137,
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "deliveryType": "cache"
+        },
+        {
+          "startMs": 954,
+          "responseEndMs": 1363,
+          "transferSize": 0,
+          "encodedBodySize": 17657396,
+          "deliveryType": "cache"
+        }
+      ],
+      "orbit": {
+        "seconds": 10,
+        "frames": 139,
+        "p50Ms": 66.7,
+        "p95Ms": 100,
+        "maxMs": 116.7,
+        "over50Ms": 127,
+        "inputMoves": 45,
+        "performed": true
+      },
+      "inputDelay": {
+        "supported": true,
+        "source": "Event Timing API (entries >= 16 ms plus first-input)",
+        "count": 28,
+        "delayP50Ms": 88.9,
+        "delayP95Ms": 89.3,
+        "delayMaxMs": 90.1,
+        "durationP95Ms": 184,
+        "types": {
+          "pointerover": 1,
+          "pointerenter": 18,
+          "mouseover": 1,
+          "pointerdown": 2,
+          "mousedown": 1,
+          "gotpointercapture": 1,
+          "pointerup": 1,
+          "mouseup": 1,
+          "lostpointercapture": 1,
+          "click": 1
+        }
+      },
+      "peakJsHeapBytes": 94262090,
+      "resourceTimingSettled": {
+        "totalTransferBytes": 1041774,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 853,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 128825,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 2,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 18086,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 889557,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 3,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 7,
+            "transferBytes": 4153,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 7,
+            "unknown": 0
+          },
+          "asset": {
+            "requests": 3,
+            "transferBytes": 300,
+            "cache": 2,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          }
+        }
+      },
+      "frameViewport": "1440x900",
+      "navigation": {
+        "domContentLoadedMs": 154.1,
+        "loadMs": 156.4
+      },
+      "ok": true
+    },
+    {
+      "kind": "measurement",
+      "collector": "scenographist.device-collector/1",
+      "id": "obs-mxhor2io-3lt8uc4e",
+      "recordedAt": "2026-12-10T15:02:05.952Z",
+      "label": "large asset",
+      "route": "/studio/scene-34b3d17c-2b69-485f-bf4b-af93b15c423a",
+      "load": "cold",
+      "sample": 2,
+      "environment": {
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "viewport": "1440x900",
+        "screen": "1440x900",
+        "devicePixelRatio": 1,
+        "secureContext": true,
+        "webgl": "webgl2",
+        "timeZone": "UTC",
+        "utcOffsetMinutes": 0,
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "vendor": "Google Inc. (Google)",
+        "effectiveType": "4g",
+        "downlinkMbps": 1.55,
+        "rttMs": 100,
+        "supports": {
+          "eventTiming": true,
+          "longTask": true,
+          "jsHeap": true
+        }
+      },
+      "session": "signed-in",
+      "firstEditable": {
+        "ms": 652.3,
+        "method": "outliner-button",
+        "outlinerButtonMs": 652.3,
+        "sceneResponseCanvasMs": 652.3,
+        "sceneResponseEndMs": 400.6
+      },
+      "resourceTimingAtFirstEditable": {
+        "totalTransferBytes": 1002258,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 853,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 1,
+            "transferBytes": 91626,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 889557,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 3,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 18086,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 4,
+            "transferBytes": 2136,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 4,
+            "unknown": 0
+          }
+        }
+      },
+      "contentVisibleMs": 1997,
+      "contentVisibleMethod": "viewport stats report >= 980000 triangles (polled every 50 ms: an upper bound)",
+      "assetRequests": [
+        {
+          "startMs": 492,
+          "responseEndMs": 1212,
+          "transferSize": 300,
+          "encodedBodySize": 0,
+          "deliveryType": ""
+        },
+        {
+          "startMs": 606,
+          "responseEndMs": 1212,
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "deliveryType": "cache"
+        },
+        {
+          "startMs": 996,
+          "responseEndMs": 1272,
+          "transferSize": 0,
+          "encodedBodySize": 17657396,
+          "deliveryType": "cache"
+        }
+      ],
+      "orbit": {
+        "seconds": 10,
+        "frames": 130,
+        "p50Ms": 66.7,
+        "p95Ms": 133.3,
+        "maxMs": 150.1,
+        "over50Ms": 122,
+        "inputMoves": 42,
+        "performed": true
+      },
+      "inputDelay": {
+        "supported": true,
+        "source": "Event Timing API (entries >= 16 ms plus first-input)",
+        "count": 20,
+        "delayP50Ms": 121.7,
+        "delayP95Ms": 121.7,
+        "delayMaxMs": 121.7,
+        "durationP95Ms": 256,
+        "types": {
+          "pointerover": 1,
+          "pointerenter": 18,
+          "mouseover": 1
+        }
+      },
+      "peakJsHeapBytes": 94128912,
+      "resourceTimingSettled": {
+        "totalTransferBytes": 1041024,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 853,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 128825,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 2,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 889557,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 3,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 18086,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 6,
+            "transferBytes": 3403,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 6,
+            "unknown": 0
+          },
+          "asset": {
+            "requests": 3,
+            "transferBytes": 300,
+            "cache": 2,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          }
+        }
+      },
+      "frameViewport": "1440x900",
+      "navigation": {
+        "domContentLoadedMs": 148.1,
+        "loadMs": 150.1
+      },
+      "ok": true
+    },
+    {
+      "kind": "measurement",
+      "collector": "scenographist.device-collector/1",
+      "id": "obs-mxhorhr2-l4k8smyd",
+      "recordedAt": "2026-12-10T15:02:25.694Z",
+      "label": "large asset",
+      "route": "/studio/scene-34b3d17c-2b69-485f-bf4b-af93b15c423a",
+      "load": "cold",
+      "sample": 3,
+      "environment": {
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "viewport": "1440x900",
+        "screen": "1440x900",
+        "devicePixelRatio": 1,
+        "secureContext": true,
+        "webgl": "webgl2",
+        "timeZone": "UTC",
+        "utcOffsetMinutes": 0,
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "vendor": "Google Inc. (Google)",
+        "effectiveType": "4g",
+        "downlinkMbps": 1.5,
+        "rttMs": 100,
+        "supports": {
+          "eventTiming": true,
+          "longTask": true,
+          "jsHeap": true
+        }
+      },
+      "session": "signed-in",
+      "firstEditable": {
+        "ms": 617,
+        "method": "outliner-button",
+        "outlinerButtonMs": 617,
+        "sceneResponseCanvasMs": 617,
+        "sceneResponseEndMs": 407.6
+      },
+      "resourceTimingAtFirstEditable": {
+        "totalTransferBytes": 1002258,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 853,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 1,
+            "transferBytes": 91626,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 889557,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 3,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 18086,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 4,
+            "transferBytes": 2136,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 4,
+            "unknown": 0
+          }
+        }
+      },
+      "contentVisibleMs": 1922.5,
+      "contentVisibleMethod": "viewport stats report >= 980000 triangles (polled every 50 ms: an upper bound)",
+      "assetRequests": [
+        {
+          "startMs": 482,
+          "responseEndMs": 1119,
+          "transferSize": 300,
+          "encodedBodySize": 0,
+          "deliveryType": ""
+        },
+        {
+          "startMs": 563,
+          "responseEndMs": 1119,
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "deliveryType": "cache"
+        },
+        {
+          "startMs": 922,
+          "responseEndMs": 1171,
+          "transferSize": 0,
+          "encodedBodySize": 17657396,
+          "deliveryType": "cache"
+        }
+      ],
+      "orbit": {
+        "seconds": 10,
+        "frames": 127,
+        "p50Ms": 66.7,
+        "p95Ms": 116.7,
+        "maxMs": 150.1,
+        "over50Ms": 117,
+        "inputMoves": 41,
+        "performed": true
+      },
+      "inputDelay": {
+        "supported": true,
+        "source": "Event Timing API (entries >= 16 ms plus first-input)",
+        "count": 28,
+        "delayP50Ms": 88.8,
+        "delayP95Ms": 104.7,
+        "delayMaxMs": 104.9,
+        "durationP95Ms": 176,
+        "types": {
+          "pointerover": 1,
+          "pointerenter": 18,
+          "mouseover": 1,
+          "pointerdown": 2,
+          "mousedown": 1,
+          "gotpointercapture": 1,
+          "pointerup": 1,
+          "mouseup": 1,
+          "lostpointercapture": 1,
+          "click": 1
+        }
+      },
+      "peakJsHeapBytes": 94664626,
+      "resourceTimingSettled": {
+        "totalTransferBytes": 1041024,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 853,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 128825,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 2,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 889557,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 3,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 18086,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 1,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 6,
+            "transferBytes": 3403,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 6,
+            "unknown": 0
+          },
+          "asset": {
+            "requests": 3,
+            "transferBytes": 300,
+            "cache": 2,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          }
+        }
+      },
+      "frameViewport": "1440x900",
+      "navigation": {
+        "domContentLoadedMs": 165.2,
+        "loadMs": 165.3
+      },
+      "ok": true
+    },
+    {
+      "kind": "measurement",
+      "collector": "scenographist.device-collector/1",
+      "id": "obs-mxhorw20-0nyddlut",
+      "recordedAt": "2026-12-10T15:02:44.232Z",
+      "label": "large asset",
+      "route": "/studio/scene-34b3d17c-2b69-485f-bf4b-af93b15c423a",
+      "load": "warm",
+      "sample": 1,
+      "environment": {
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "viewport": "1440x900",
+        "screen": "1440x900",
+        "devicePixelRatio": 1,
+        "secureContext": true,
+        "webgl": "webgl2",
+        "timeZone": "UTC",
+        "utcOffsetMinutes": 0,
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "vendor": "Google Inc. (Google)",
+        "effectiveType": "4g",
+        "downlinkMbps": 1.5,
+        "rttMs": 100,
+        "supports": {
+          "eventTiming": true,
+          "longTask": true,
+          "jsHeap": true
+        }
+      },
+      "session": "existing-session",
+      "firstEditable": {
+        "ms": 426.4,
+        "method": "outliner-button",
+        "outlinerButtonMs": 426.4,
+        "sceneResponseCanvasMs": 426.4,
+        "sceneResponseEndMs": 238.2
+      },
+      "resourceTimingAtFirstEditable": {
+        "totalTransferBytes": 4236,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 1,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 600,
+            "cache": 0,
+            "revalidated": 2,
+            "network": 0,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 900,
+            "cache": 0,
+            "revalidated": 3,
+            "network": 0,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 0,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 4,
+            "transferBytes": 2136,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 4,
+            "unknown": 0
+          }
+        }
+      },
+      "contentVisibleMs": 1757.9,
+      "contentVisibleMethod": "viewport stats report >= 980000 triangles (polled every 50 ms: an upper bound)",
+      "assetRequests": [
+        {
+          "startMs": 282,
+          "responseEndMs": 906,
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "deliveryType": "cache"
+        },
+        {
+          "startMs": 365,
+          "responseEndMs": 906,
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "deliveryType": "cache"
+        },
+        {
+          "startMs": 711,
+          "responseEndMs": 949,
+          "transferSize": 0,
+          "encodedBodySize": 17657396,
+          "deliveryType": "cache"
+        }
+      ],
+      "orbit": {
+        "seconds": 10,
+        "frames": 134,
+        "p50Ms": 66.8,
+        "p95Ms": 100,
+        "maxMs": 116.8,
+        "over50Ms": 119,
+        "inputMoves": 43,
+        "performed": true
+      },
+      "inputDelay": {
+        "supported": true,
+        "source": "Event Timing API (entries >= 16 ms plus first-input)",
+        "count": 24,
+        "delayP50Ms": 5.6,
+        "delayP95Ms": 81.6,
+        "delayMaxMs": 82,
+        "durationP95Ms": 264,
+        "types": {
+          "pointerover": 2,
+          "pointerenter": 10,
+          "mouseover": 2,
+          "pointerout": 1,
+          "mouseout": 1,
+          "pointerdown": 2,
+          "mousedown": 1,
+          "gotpointercapture": 1,
+          "pointerup": 1,
+          "mouseup": 1,
+          "lostpointercapture": 1,
+          "click": 1
+        }
+      },
+      "peakJsHeapBytes": 132557229,
+      "resourceTimingSettled": {
+        "totalTransferBytes": 5503,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 1,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 600,
+            "cache": 0,
+            "revalidated": 2,
+            "network": 0,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 900,
+            "cache": 0,
+            "revalidated": 3,
+            "network": 0,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 0,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 6,
+            "transferBytes": 3403,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 6,
+            "unknown": 0
+          },
+          "asset": {
+            "requests": 3,
+            "transferBytes": 0,
+            "cache": 3,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          }
+        }
+      },
+      "frameViewport": "1440x900",
+      "navigation": {
+        "domContentLoadedMs": 43.6,
+        "loadMs": 44.5
+      },
+      "ok": true
+    },
+    {
+      "kind": "measurement",
+      "collector": "scenographist.device-collector/1",
+      "id": "obs-mxhosadz-81ib20fd",
+      "recordedAt": "2026-12-10T15:03:02.807Z",
+      "label": "large asset",
+      "route": "/studio/scene-34b3d17c-2b69-485f-bf4b-af93b15c423a",
+      "load": "warm",
+      "sample": 2,
+      "environment": {
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "viewport": "1440x900",
+        "screen": "1440x900",
+        "devicePixelRatio": 1,
+        "secureContext": true,
+        "webgl": "webgl2",
+        "timeZone": "UTC",
+        "utcOffsetMinutes": 0,
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "vendor": "Google Inc. (Google)",
+        "effectiveType": "4g",
+        "downlinkMbps": 1.5,
+        "rttMs": 100,
+        "supports": {
+          "eventTiming": true,
+          "longTask": true,
+          "jsHeap": true
+        }
+      },
+      "session": "existing-session",
+      "firstEditable": {
+        "ms": 405,
+        "method": "outliner-button",
+        "outlinerButtonMs": 405,
+        "sceneResponseCanvasMs": 405,
+        "sceneResponseEndMs": 223.1
+      },
+      "resourceTimingAtFirstEditable": {
+        "totalTransferBytes": 4236,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 1,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 600,
+            "cache": 0,
+            "revalidated": 2,
+            "network": 0,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 0,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 900,
+            "cache": 0,
+            "revalidated": 3,
+            "network": 0,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 4,
+            "transferBytes": 2136,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 4,
+            "unknown": 0
+          }
+        }
+      },
+      "contentVisibleMs": 1735.2,
+      "contentVisibleMethod": "viewport stats report >= 980000 triangles (polled every 50 ms: an upper bound)",
+      "assetRequests": [
+        {
+          "startMs": 261,
+          "responseEndMs": 889,
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "deliveryType": "cache"
+        },
+        {
+          "startMs": 338,
+          "responseEndMs": 889,
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "deliveryType": "cache"
+        },
+        {
+          "startMs": 710,
+          "responseEndMs": 935,
+          "transferSize": 0,
+          "encodedBodySize": 17657396,
+          "deliveryType": "cache"
+        }
+      ],
+      "orbit": {
+        "seconds": 10,
+        "frames": 140,
+        "p50Ms": 66.7,
+        "p95Ms": 100,
+        "maxMs": 116.7,
+        "over50Ms": 125,
+        "inputMoves": 45,
+        "performed": true
+      },
+      "inputDelay": {
+        "supported": true,
+        "source": "Event Timing API (entries >= 16 ms plus first-input)",
+        "count": 34,
+        "delayP50Ms": 3.1,
+        "delayP95Ms": 64.1,
+        "delayMaxMs": 98.9,
+        "durationP95Ms": 280,
+        "types": {
+          "pointerover": 3,
+          "pointerenter": 15,
+          "mouseover": 3,
+          "pointerout": 2,
+          "mouseout": 2,
+          "pointerleave": 1,
+          "pointerdown": 2,
+          "mousedown": 1,
+          "gotpointercapture": 1,
+          "pointerup": 1,
+          "mouseup": 1,
+          "lostpointercapture": 1,
+          "click": 1
+        }
+      },
+      "peakJsHeapBytes": 177339579,
+      "resourceTimingSettled": {
+        "totalTransferBytes": 5503,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 1,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 600,
+            "cache": 0,
+            "revalidated": 2,
+            "network": 0,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 0,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 900,
+            "cache": 0,
+            "revalidated": 3,
+            "network": 0,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 6,
+            "transferBytes": 3403,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 6,
+            "unknown": 0
+          },
+          "asset": {
+            "requests": 3,
+            "transferBytes": 0,
+            "cache": 3,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          }
+        }
+      },
+      "frameViewport": "1440x900",
+      "navigation": {
+        "domContentLoadedMs": 61.7,
+        "loadMs": 62.4
+      },
+      "ok": true
+    },
+    {
+      "kind": "measurement",
+      "collector": "scenographist.device-collector/1",
+      "id": "obs-mxhosooh-0nqz8p3r",
+      "recordedAt": "2026-12-10T15:03:21.329Z",
+      "label": "large asset",
+      "route": "/studio/scene-34b3d17c-2b69-485f-bf4b-af93b15c423a",
+      "load": "warm",
+      "sample": 3,
+      "environment": {
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "viewport": "1440x900",
+        "screen": "1440x900",
+        "devicePixelRatio": 1,
+        "secureContext": true,
+        "webgl": "webgl2",
+        "timeZone": "UTC",
+        "utcOffsetMinutes": 0,
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "vendor": "Google Inc. (Google)",
+        "effectiveType": "4g",
+        "downlinkMbps": 1.5,
+        "rttMs": 100,
+        "supports": {
+          "eventTiming": true,
+          "longTask": true,
+          "jsHeap": true
+        }
+      },
+      "session": "existing-session",
+      "firstEditable": {
+        "ms": 388.5,
+        "method": "outliner-button",
+        "outlinerButtonMs": 388.5,
+        "sceneResponseCanvasMs": 388.5,
+        "sceneResponseEndMs": 210.4
+      },
+      "resourceTimingAtFirstEditable": {
+        "totalTransferBytes": 4236,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 1,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 600,
+            "cache": 0,
+            "revalidated": 2,
+            "network": 0,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 900,
+            "cache": 0,
+            "revalidated": 3,
+            "network": 0,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 0,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 4,
+            "transferBytes": 2136,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 4,
+            "unknown": 0
+          }
+        }
+      },
+      "contentVisibleMs": 1850.5,
+      "contentVisibleMethod": "viewport stats report >= 980000 triangles (polled every 50 ms: an upper bound)",
+      "assetRequests": [
+        {
+          "startMs": 257,
+          "responseEndMs": 910,
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "deliveryType": "cache"
+        },
+        {
+          "startMs": 341,
+          "responseEndMs": 910,
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "deliveryType": "cache"
+        },
+        {
+          "startMs": 713,
+          "responseEndMs": 1100,
+          "transferSize": 0,
+          "encodedBodySize": 17657396,
+          "deliveryType": "cache"
+        }
+      ],
+      "orbit": {
+        "seconds": 10,
+        "frames": 132,
+        "p50Ms": 66.7,
+        "p95Ms": 116.6,
+        "maxMs": 166.7,
+        "over50Ms": 119,
+        "inputMoves": 43,
+        "performed": true
+      },
+      "inputDelay": {
+        "supported": true,
+        "source": "Event Timing API (entries >= 16 ms plus first-input)",
+        "count": 20,
+        "delayP50Ms": 2.6,
+        "delayP95Ms": 3,
+        "delayMaxMs": 3,
+        "durationP95Ms": 296,
+        "types": {
+          "pointerout": 2,
+          "pointerover": 2,
+          "pointerenter": 11,
+          "mouseout": 2,
+          "mouseover": 2,
+          "pointerleave": 1
+        }
+      },
+      "peakJsHeapBytes": 216893606,
+      "resourceTimingSettled": {
+        "totalTransferBytes": 5503,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 1,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 600,
+            "cache": 0,
+            "revalidated": 2,
+            "network": 0,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 900,
+            "cache": 0,
+            "revalidated": 3,
+            "network": 0,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 0,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 6,
+            "transferBytes": 3403,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 6,
+            "unknown": 0
+          },
+          "asset": {
+            "requests": 3,
+            "transferBytes": 0,
+            "cache": 3,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          }
+        }
+      },
+      "frameViewport": "1440x900",
+      "navigation": {
+        "domContentLoadedMs": 46.6,
+        "loadMs": 47.3
+      },
+      "ok": true
+    },
+    {
+      "kind": "measurement",
+      "collector": "scenographist.device-collector/1",
+      "id": "obs-mxhot302-erk5258h",
+      "recordedAt": "2026-12-10T15:03:39.890Z",
+      "label": "large asset",
+      "route": "/studio/scene-34b3d17c-2b69-485f-bf4b-af93b15c423a",
+      "load": "warm",
+      "sample": 4,
+      "environment": {
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "viewport": "1440x900",
+        "screen": "1440x900",
+        "devicePixelRatio": 1,
+        "secureContext": true,
+        "webgl": "webgl2",
+        "timeZone": "UTC",
+        "utcOffsetMinutes": 0,
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "vendor": "Google Inc. (Google)",
+        "effectiveType": "4g",
+        "downlinkMbps": 1.5,
+        "rttMs": 100,
+        "supports": {
+          "eventTiming": true,
+          "longTask": true,
+          "jsHeap": true
+        }
+      },
+      "session": "existing-session",
+      "firstEditable": {
+        "ms": 481.7,
+        "method": "outliner-button",
+        "outlinerButtonMs": 481.7,
+        "sceneResponseCanvasMs": 481.7,
+        "sceneResponseEndMs": 268.7
+      },
+      "resourceTimingAtFirstEditable": {
+        "totalTransferBytes": 4236,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 1,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 600,
+            "cache": 0,
+            "revalidated": 2,
+            "network": 0,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 900,
+            "cache": 0,
+            "revalidated": 3,
+            "network": 0,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 0,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 4,
+            "transferBytes": 2136,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 4,
+            "unknown": 0
+          }
+        }
+      },
+      "contentVisibleMs": 1818.2,
+      "contentVisibleMethod": "viewport stats report >= 980000 triangles (polled every 50 ms: an upper bound)",
+      "assetRequests": [
+        {
+          "startMs": 317,
+          "responseEndMs": 1054,
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "deliveryType": "cache"
+        },
+        {
+          "startMs": 432,
+          "responseEndMs": 1054,
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "deliveryType": "cache"
+        },
+        {
+          "startMs": 842,
+          "responseEndMs": 1095,
+          "transferSize": 0,
+          "encodedBodySize": 17657396,
+          "deliveryType": "cache"
+        }
+      ],
+      "orbit": {
+        "seconds": 10,
+        "frames": 132,
+        "p50Ms": 66.7,
+        "p95Ms": 100.1,
+        "maxMs": 116.7,
+        "over50Ms": 125,
+        "inputMoves": 42,
+        "performed": true
+      },
+      "inputDelay": {
+        "supported": true,
+        "source": "Event Timing API (entries >= 16 ms plus first-input)",
+        "count": 28,
+        "delayP50Ms": 2.8,
+        "delayP95Ms": 59.4,
+        "delayMaxMs": 64,
+        "durationP95Ms": 336,
+        "types": {
+          "pointerout": 2,
+          "pointerover": 2,
+          "pointerenter": 11,
+          "mouseout": 2,
+          "mouseover": 2,
+          "pointerleave": 1,
+          "pointerdown": 2,
+          "mousedown": 1,
+          "gotpointercapture": 1,
+          "pointerup": 1,
+          "mouseup": 1,
+          "lostpointercapture": 1,
+          "click": 1
+        }
+      },
+      "peakJsHeapBytes": 256270632,
+      "resourceTimingSettled": {
+        "totalTransferBytes": 5503,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 1,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 600,
+            "cache": 0,
+            "revalidated": 2,
+            "network": 0,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 900,
+            "cache": 0,
+            "revalidated": 3,
+            "network": 0,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 0,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 6,
+            "transferBytes": 3403,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 6,
+            "unknown": 0
+          },
+          "asset": {
+            "requests": 3,
+            "transferBytes": 0,
+            "cache": 3,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          }
+        }
+      },
+      "frameViewport": "1440x900",
+      "navigation": {
+        "domContentLoadedMs": 70.6,
+        "loadMs": 71.2
+      },
+      "ok": true
+    },
+    {
+      "kind": "measurement",
+      "collector": "scenographist.device-collector/1",
+      "id": "obs-mxhoth9n-0cqx2467",
+      "recordedAt": "2026-12-10T15:03:58.379Z",
+      "label": "large asset",
+      "route": "/studio/scene-34b3d17c-2b69-485f-bf4b-af93b15c423a",
+      "load": "warm",
+      "sample": 5,
+      "environment": {
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "viewport": "1440x900",
+        "screen": "1440x900",
+        "devicePixelRatio": 1,
+        "secureContext": true,
+        "webgl": "webgl2",
+        "timeZone": "UTC",
+        "utcOffsetMinutes": 0,
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "vendor": "Google Inc. (Google)",
+        "effectiveType": "4g",
+        "downlinkMbps": 1.5,
+        "rttMs": 100,
+        "supports": {
+          "eventTiming": true,
+          "longTask": true,
+          "jsHeap": true
+        }
+      },
+      "session": "existing-session",
+      "firstEditable": {
+        "ms": 400.5,
+        "method": "outliner-button",
+        "outlinerButtonMs": 400.5,
+        "sceneResponseCanvasMs": 400.5,
+        "sceneResponseEndMs": 220.1
+      },
+      "resourceTimingAtFirstEditable": {
+        "totalTransferBytes": 4236,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 1,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 600,
+            "cache": 0,
+            "revalidated": 2,
+            "network": 0,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 900,
+            "cache": 0,
+            "revalidated": 3,
+            "network": 0,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 0,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 4,
+            "transferBytes": 2136,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 4,
+            "unknown": 0
+          }
+        }
+      },
+      "contentVisibleMs": 1741.1,
+      "contentVisibleMethod": "viewport stats report >= 980000 triangles (polled every 50 ms: an upper bound)",
+      "assetRequests": [
+        {
+          "startMs": 264,
+          "responseEndMs": 899,
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "deliveryType": "cache"
+        },
+        {
+          "startMs": 357,
+          "responseEndMs": 899,
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "deliveryType": "cache"
+        },
+        {
+          "startMs": 699,
+          "responseEndMs": 983,
+          "transferSize": 0,
+          "encodedBodySize": 17657396,
+          "deliveryType": "cache"
+        }
+      ],
+      "orbit": {
+        "seconds": 10,
+        "frames": 130,
+        "p50Ms": 66.7,
+        "p95Ms": 116.7,
+        "maxMs": 133.3,
+        "over50Ms": 119,
+        "inputMoves": 42,
+        "performed": true
+      },
+      "inputDelay": {
+        "supported": true,
+        "source": "Event Timing API (entries >= 16 ms plus first-input)",
+        "count": 26,
+        "delayP50Ms": 1.8,
+        "delayP95Ms": 6.1,
+        "delayMaxMs": 6.2,
+        "durationP95Ms": 280,
+        "types": {
+          "pointerover": 3,
+          "pointerenter": 15,
+          "mouseover": 3,
+          "pointerout": 2,
+          "mouseout": 2,
+          "pointerleave": 1
+        }
+      },
+      "peakJsHeapBytes": 294149185,
+      "resourceTimingSettled": {
+        "totalTransferBytes": 5503,
+        "transferSizeExposed": true,
+        "byCategory": {
+          "document": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 1,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          },
+          "font": {
+            "requests": 2,
+            "transferBytes": 600,
+            "cache": 0,
+            "revalidated": 2,
+            "network": 0,
+            "unknown": 0
+          },
+          "js": {
+            "requests": 3,
+            "transferBytes": 900,
+            "cache": 0,
+            "revalidated": 3,
+            "network": 0,
+            "unknown": 0
+          },
+          "css": {
+            "requests": 1,
+            "transferBytes": 300,
+            "cache": 0,
+            "revalidated": 1,
+            "network": 0,
+            "unknown": 0
+          },
+          "api": {
+            "requests": 6,
+            "transferBytes": 3403,
+            "cache": 0,
+            "revalidated": 0,
+            "network": 6,
+            "unknown": 0
+          },
+          "asset": {
+            "requests": 3,
+            "transferBytes": 0,
+            "cache": 3,
+            "revalidated": 0,
+            "network": 0,
+            "unknown": 0
+          }
+        }
+      },
+      "frameViewport": "1440x900",
+      "navigation": {
+        "domContentLoadedMs": 51.1,
+        "loadMs": 52
+      },
+      "ok": true
+    },
+    {
+      "kind": "background",
+      "collector": "scenographist.device-collector/1",
+      "id": "obs-mxhotw2o-6frp9jvv",
+      "recordedAt": "2026-12-10T15:04:17.568Z",
+      "route": "/studio/scene-2f8c0c5a-04fa-4ae6-835c-d1f6725db60d",
+      "environment": {
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "viewport": "1440x900",
+        "screen": "1440x900",
+        "devicePixelRatio": 1,
+        "secureContext": true,
+        "webgl": "webgl2",
+        "timeZone": "UTC",
+        "utcOffsetMinutes": 0,
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "vendor": "Google Inc. (Google)",
+        "effectiveType": "4g",
+        "downlinkMbps": 1.55,
+        "rttMs": 100,
+        "supports": {
+          "eventTiming": true,
+          "longTask": true,
+          "jsHeap": true
+        }
+      },
+      "events": [
+        {
+          "type": "webglcontextlost",
+          "atMs": 4811
+        }
+      ],
+      "hiddenForMs": null,
+      "afterReturn": {
+        "frameReloaded": false,
+        "canvasPresent": true,
+        "resetNoticeVisible": true,
+        "restartControl": true,
+        "trianglesShown": 3632,
+        "assetRequestsAfterHidden": null,
+        "assetRequestsTotal": []
+      },
+      "manual": {
+        "outcome": null,
+        "editKept": null,
+        "selectionKept": null,
+        "note": "CDP freeze and WEBGL_lose_context: event capture only, not OS backgrounding"
+      }
+    }
+  ],
+  "wire": [
+    {
+      "route": "venue",
+      "load": "cold",
+      "sample": 1,
+      "downBytes": 1050536,
+      "source": "lan-proxy"
+    },
+    {
+      "route": "venue",
+      "load": "cold",
+      "sample": 2,
+      "downBytes": 1050541,
+      "source": "lan-proxy"
+    },
+    {
+      "route": "venue",
+      "load": "cold",
+      "sample": 3,
+      "downBytes": 1050541,
+      "source": "lan-proxy"
+    },
+    {
+      "route": "venue",
+      "load": "warm",
+      "sample": 1,
+      "downBytes": 17030,
+      "source": "lan-proxy"
+    },
+    {
+      "route": "venue",
+      "load": "warm",
+      "sample": 2,
+      "downBytes": 13508,
+      "source": "lan-proxy"
+    },
+    {
+      "route": "venue",
+      "load": "warm",
+      "sample": 3,
+      "downBytes": 13508,
+      "source": "lan-proxy"
+    },
+    {
+      "route": "venue",
+      "load": "warm",
+      "sample": 4,
+      "downBytes": 13508,
+      "source": "lan-proxy"
+    },
+    {
+      "route": "venue",
+      "load": "warm",
+      "sample": 5,
+      "downBytes": 13508,
+      "source": "lan-proxy"
+    },
+    {
+      "route": "largeAsset",
+      "load": "cold",
+      "sample": 1,
+      "downBytes": 18704240,
+      "source": "lan-proxy"
+    },
+    {
+      "route": "largeAsset",
+      "load": "cold",
+      "sample": 2,
+      "downBytes": 18703153,
+      "source": "lan-proxy"
+    },
+    {
+      "route": "largeAsset",
+      "load": "cold",
+      "sample": 3,
+      "downBytes": 18703161,
+      "source": "lan-proxy"
+    },
+    {
+      "route": "largeAsset",
+      "load": "warm",
+      "sample": 1,
+      "downBytes": 7989,
+      "source": "lan-proxy"
+    },
+    {
+      "route": "largeAsset",
+      "load": "warm",
+      "sample": 2,
+      "downBytes": 7989,
+      "source": "lan-proxy"
+    },
+    {
+      "route": "largeAsset",
+      "load": "warm",
+      "sample": 3,
+      "downBytes": 7989,
+      "source": "lan-proxy"
+    },
+    {
+      "route": "largeAsset",
+      "load": "warm",
+      "sample": 4,
+      "downBytes": 7989,
+      "source": "lan-proxy"
+    },
+    {
+      "route": "largeAsset",
+      "load": "warm",
+      "sample": 5,
+      "downBytes": 7989,
+      "source": "lan-proxy"
+    }
+  ],
+  "memory": [],
+  "briefToReview": [],
+  "announcements": [],
+  "blocked": [
+    {
+      "step": "spoken AT, OS backgrounding, real GPU, radio",
+      "reason": "no physical device or screen reader in this session",
+      "nextOwnerAction": "run docs/devices/operator-packet.md on named hardware"
+    }
+  ],
+  "limitations": [
+    "Chromium device emulation with SwiftShader: not a phone, tablet or GPU measurement."
+  ]
+}

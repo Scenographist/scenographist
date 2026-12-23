@@ -1,0 +1,50 @@
+{
+  "contractVersion": 1,
+  "fileUnits": "mm",
+  "axes": "Piece-local X=scene X, Y=scene Z, Z=scene Y; this axis permutation reverses handedness",
+  "source": {
+    "kind": "authored-custom",
+    "dimensionReview": "unreviewed",
+    "structuralCertification": false
+  },
+  "cases": [
+    {
+      "file": "part-0.step",
+      "name": "Custom platform",
+      "expected": {
+        "volumeM3": 0.4,
+        "dimensionsMm": [
+          2000,
+          1000,
+          200
+        ],
+        "solids": 1,
+        "faces": 6
+      }
+    },
+    {
+      "file": "platform.step",
+      "name": "platform",
+      "expected": {
+        "volumeM3": 1.152,
+        "solids": 2,
+        "faces": 12,
+        "dimensionsMm": [
+          2400,
+          1200,
+          400
+        ],
+        "minMm": [
+          -1200,
+          0,
+          0
+        ],
+        "maxMm": [
+          1200,
+          1200,
+          400
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,75 @@
+# EXAMPLE ONLY. NOT DEPLOYABLE. SCENO-INT-18 (#598).
+#
+# Local description of the separate intelligence stack in
+# docs/intelligence/resource-plan.json. It provisions nothing and cannot deploy:
+#   - account_id, both database_id values and the owner alert's destination_address are
+#     REPLACE_WITH_... placeholders, not ids or addresses;
+#   - main names intelligence-worker/src/index.ts (#599), but nothing builds or deploys it;
+#   - workers_dev and preview_urls are false and there are no routes.
+# Wrangler reads only wrangler.toml, wrangler.json or wrangler.jsonc by default,
+# so this file is used only if someone passes it with --config. Do not.
+# Nothing in CI or scripts/deployment reads it. The owner approves each step in
+# the plan's approvals block before anything is created.
+#
+# scripts/intelligence/resource-plan.mjs checks that every name, binding,
+# placeholder, queue setting and cron here matches the plan exactly, and that no
+# name equals a production name.
+
+name = "sceno-intel-ingest"
+main = "intelligence-worker/src/index.ts"
+compatibility_date = "2026-08-01"
+account_id = "REPLACE_WITH_INTELLIGENCE_ACCOUNT_ID"
+workers_dev = false
+preview_urls = false
+routes = []
+
+[triggers]
+crons = ["17 3 * * *", "23 3 * * *", "41 4 * * 0"]
+
+[[d1_databases]]
+binding = "INTEL_DB"
+database_name = "sceno-intel-metadata"
+database_id = "REPLACE_WITH_INTEL_D1_DATABASE_ID"
+migrations_dir = "intelligence-worker/migrations"
+
+# The public key registry, in a database of its own. Read-only by declaration:
+# a D1 binding cannot be made read-only, so the Worker runs only SELECT through
+# INTEL_KEYS (#599 tests this). The owner writes key rows in the D1 console.
+[[d1_databases]]
+binding = "INTEL_KEYS"
+database_name = "sceno-intel-keys"
+database_id = "REPLACE_WITH_INTEL_KEYS_D1_DATABASE_ID"
+
+[[r2_buckets]]
+binding = "INTEL_OBJECTS"
+bucket_name = "sceno-intel-objects"
+
+[[r2_buckets]]
+binding = "INTEL_QUARANTINE"
+bucket_name = "sceno-intel-quarantine"
+
+[[queues.producers]]
+binding = "INTEL_QUEUE"
+queue = "sceno-intel-processing"
+
+# Metrics only: the daily cron reads INTEL_DLQ_METRICS.metrics() (depth and
+# oldest message age). It is a service binding to the metrics Worker
+# (wrangler.intelligence-dlq-metrics.example.toml), which alone holds a producer
+# binding on the dead-letter queue: every queue binding can send, so this Worker
+# has none. Messages reach that queue only through dead_letter_queue below.
+[[services]]
+binding = "INTEL_DLQ_METRICS"
+service = "sceno-intel-dlq-metrics"
+
+[[queues.consumers]]
+queue = "sceno-intel-processing"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 3
+dead_letter_queue = "sceno-intel-processing-dlq"
+
+# Owner alert: sends only to the one destination address the owner verifies at
+# provisioning. The address never enters the repository.
+[[send_email]]
+name = "INTEL_OWNER_ALERT"
+destination_address = "REPLACE_WITH_OWNER_ALERT_ADDRESS"

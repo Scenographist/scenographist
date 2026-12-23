@@ -1,0 +1,47 @@
+{
+  "sourceRevision": "dcd087ef4e380bd20017e3cbf2245442db17433e",
+  "fixedDate": "2026-12-08T00:00:00.000Z",
+  "clockPolicy": "UTC Date frozen; deterministic MVR UUIDs. Production PDF/MVR timestamps are not claimed identical across separate wall-clock runs.",
+  "files": {
+    "engine/scene.glb": {
+      "bytes": 2692,
+      "sha256": "4af57d0817d3654269ba202ec2b8eb41d2917bbc8bbe7e9309ec08e524dcb329"
+    },
+    "stage/layout.dxf": {
+      "bytes": 2827,
+      "sha256": "3afdc8e0cf3de67b5e1891939492f16ffd41093bebeba88c19a5e7e174ad2eb3"
+    },
+    "bim/scene.ifc": {
+      "bytes": 6714,
+      "sha256": "bf7fee6e5d245ee0e01e2958740dfdfc6a9498acbc3a9747e97bae58a45e64e7"
+    },
+    "previs/scene.usda": {
+      "bytes": 408,
+      "sha256": "0541af8f4cc77958a878bea423bb76953f5c21323e7d9ea62c3520c7947eaf72"
+    },
+    "previs/layout.usda": {
+      "bytes": 2482,
+      "sha256": "846f9000ed2c502b62107d46315caa0090f18a825a12db7e3a0c534bec24d9b1"
+    },
+    "previs/assets.usda": {
+      "bytes": 892,
+      "sha256": "b572e66a3f0d719770e78d242dffe7674b4bf7b742c93a4427ddf54f29bcf738"
+    },
+    "stage/ground-plan.pdf": {
+      "bytes": 2375,
+      "sha256": "4f09ff0637a02479d574dc530bad8615606b6e6f3cae0fa5228f0e8226bf4b98"
+    },
+    "stage/section.pdf": {
+      "bytes": 1867,
+      "sha256": "f24cc376ebbe6d2cbf3fe545471e511ab3a3776559e1954b61b7089e74ff557b"
+    },
+    "previs/plan.pdf": {
+      "bytes": 2223,
+      "sha256": "6a3f74d3b05b42e47e16f896eb4b33529a2b605d76048cfe5d86f6ce2bf76a02"
+    },
+    "stage/rig.mvr": {
+      "bytes": 429,
+      "sha256": "0bf1ec5dc8a28ad67ff2845d973f85e14990bb5549d8574a8fd98a5f8245c3d5"
+    }
+  }
+}

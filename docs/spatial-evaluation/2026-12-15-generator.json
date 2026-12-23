@@ -1,0 +1,578 @@
+{
+  "schema": "scenographist.spatial-report/v0-local",
+  "fixtures": [
+    {
+      "id": "heldout-416-three-room",
+      "familyId": "heldout-fam-416-three-room",
+      "planDigest": "775e96226b1a0123773ccc7a9bfe55eed1f3b00f6aabab9e3bea98e7c70d78ce",
+      "inputRevision": 7
+    },
+    {
+      "id": "heldout-416-no-scale",
+      "familyId": "heldout-fam-416-three-room",
+      "planDigest": "3f2fb898ed57a00c9235c05d3739277256b39a5abf211c2849ac18e87c772481",
+      "inputRevision": 7
+    },
+    {
+      "id": "heldout-416-conflict",
+      "familyId": "heldout-fam-416-three-room",
+      "planDigest": "6751a651d3ea81cc64614d25a30db0a02f291d73cbd47c1ccc1ba82b8826e554",
+      "inputRevision": 7
+    }
+  ],
+  "sources": [
+    "scenographist/opening-alternatives/v1"
+  ],
+  "totals": {
+    "runs": 12,
+    "passed": 12,
+    "failed": 0
+  },
+  "failures": [],
+  "stability": [
+    {
+      "fixtureId": "heldout-416-three-room",
+      "seeds": 4,
+      "distinctResults": 1,
+      "stable": true
+    },
+    {
+      "fixtureId": "heldout-416-no-scale",
+      "seeds": 4,
+      "distinctResults": 1,
+      "stable": true
+    },
+    {
+      "fixtureId": "heldout-416-conflict",
+      "seeds": 4,
+      "distinctResults": 1,
+      "stable": true
+    }
+  ],
+  "baseline": [
+    {
+      "fixtureId": "heldout-416-three-room",
+      "rows": [
+        {
+          "check": "width op-ab",
+          "expected": 1,
+          "baseline": 1,
+          "correct": true
+        },
+        {
+          "check": "width op-ac",
+          "expected": 0.6,
+          "baseline": 0.6000000000000001,
+          "correct": true
+        },
+        {
+          "check": "width op-bc2",
+          "expected": 1,
+          "baseline": 1,
+          "correct": true
+        },
+        {
+          "check": "width op-bc",
+          "expected": 1.2,
+          "baseline": 1.1999999999999993,
+          "correct": true
+        },
+        {
+          "check": "usable openings",
+          "expected": [
+            "op-ab",
+            "op-bc",
+            "op-bc2"
+          ],
+          "baseline": [
+            "op-ab",
+            "op-bc",
+            "op-bc2"
+          ],
+          "correct": true
+        },
+        {
+          "check": "undersized openings",
+          "expected": [
+            "op-ac"
+          ],
+          "baseline": [
+            "op-ac"
+          ],
+          "correct": true
+        },
+        {
+          "check": "walls with no passage",
+          "expected": [
+            "w-cd"
+          ],
+          "baseline": [
+            "w-cd"
+          ],
+          "correct": true
+        },
+        {
+          "check": "before length",
+          "expected": 26.106549570167537,
+          "baseline": 26.106549570167537,
+          "correct": true
+        },
+        {
+          "check": "before feasible",
+          "expected": false,
+          "baseline": false,
+          "correct": true
+        },
+        {
+          "check": "reroute-bc2 length",
+          "expected": 20.311450126852364,
+          "baseline": 20.311450126852364,
+          "correct": true
+        },
+        {
+          "check": "move-plinth length",
+          "expected": 26.106549570167537,
+          "baseline": 26.106549570167537,
+          "correct": true
+        }
+      ]
+    },
+    {
+      "fixtureId": "heldout-416-no-scale",
+      "rows": [
+        {
+          "check": "scale",
+          "expected": "missing-scale",
+          "baseline": "no scale check: widths read as metres",
+          "correct": false
+        }
+      ]
+    },
+    {
+      "fixtureId": "heldout-416-conflict",
+      "rows": [
+        {
+          "check": "width op-ab",
+          "expected": 1,
+          "baseline": 1,
+          "correct": true
+        },
+        {
+          "check": "width op-ac",
+          "expected": 0.6,
+          "baseline": 0.6000000000000001,
+          "correct": true
+        },
+        {
+          "check": "width op-bc2",
+          "expected": 1,
+          "baseline": 1,
+          "correct": true
+        },
+        {
+          "check": "width op-bc",
+          "expected": 1.2,
+          "baseline": 1.1999999999999993,
+          "correct": true
+        },
+        {
+          "check": "usable openings",
+          "expected": [],
+          "baseline": [],
+          "correct": true
+        },
+        {
+          "check": "undersized openings",
+          "expected": [
+            "op-ab",
+            "op-ac",
+            "op-bc2",
+            "op-bc"
+          ],
+          "baseline": [
+            "op-ab",
+            "op-ac",
+            "op-bc2",
+            "op-bc"
+          ],
+          "correct": true
+        },
+        {
+          "check": "walls with no passage",
+          "expected": [
+            "w-cd"
+          ],
+          "baseline": [
+            "w-cd"
+          ],
+          "correct": true
+        }
+      ]
+    }
+  ],
+  "reviews": {
+    "synthetic": 0,
+    "professional": 0,
+    "disputed": []
+  },
+  "professionalReview": {
+    "status": "pending",
+    "rows": 0
+  },
+  "timing": null,
+  "cost": {
+    "providerCalls": 0,
+    "costCredits": 0
+  },
+  "actualGenerator": true,
+  "generatorTiming": {
+    "host": {
+      "runtime": "v22.23.4",
+      "platform": "darwin-arm64",
+      "cpu": "Apple M3 Pro"
+    },
+    "rows": [
+      {
+        "objects": 3,
+        "samples": 30,
+        "p50Ms": 1.2447090000000571,
+        "p95Ms": 3.1647499999999127
+      },
+      {
+        "objects": 13,
+        "samples": 30,
+        "p50Ms": 2.791249999999991,
+        "p95Ms": 4.215874999999983
+      },
+      {
+        "objects": 103,
+        "samples": 30,
+        "p50Ms": 9.706458999999995,
+        "p95Ms": 21.81295799999998
+      },
+      {
+        "objects": 403,
+        "samples": 30,
+        "p50Ms": 27.489708000000064,
+        "p95Ms": 41.85670899999991
+      }
+    ]
+  },
+  "traces": [
+    {
+      "schema": "scenographist.layout-preview/v1",
+      "input": {
+        "familyId": "heldout-fam-416-three-room",
+        "revision": 7,
+        "planDigest": "775e96226b1a0123773ccc7a9bfe55eed1f3b00f6aabab9e3bea98e7c70d78ce",
+        "units": "m",
+        "scaleSource": "authored",
+        "toleranceM": 0.001,
+        "minClearWidthM": 0.9,
+        "openings": [
+          {
+            "id": "op-ab",
+            "provenance": "measured",
+            "widthM": 1,
+            "rooms": [
+              "A",
+              "B"
+            ]
+          },
+          {
+            "id": "op-ac",
+            "provenance": "authored",
+            "widthM": 0.6000000000000001,
+            "rooms": [
+              "A",
+              "C"
+            ]
+          },
+          {
+            "id": "op-bc",
+            "provenance": "authored",
+            "widthM": 1.1999999999999993,
+            "rooms": [
+              "B",
+              "C"
+            ]
+          },
+          {
+            "id": "op-bc2",
+            "provenance": "authored",
+            "widthM": 1,
+            "rooms": [
+              "B",
+              "C"
+            ]
+          }
+        ],
+        "routeId": "r-main",
+        "stopIds": [
+          "s1",
+          "s2",
+          "s3",
+          "s1-repeat"
+        ],
+        "segmentIds": [
+          "seg-1",
+          "seg-2",
+          "seg-3"
+        ]
+      },
+      "response": {
+        "schema": "scenographist.spatial-response/v0-local",
+        "fixtureId": "heldout-416-three-room",
+        "inputRevision": 7,
+        "seed": 17,
+        "source": "scenographist/opening-alternatives/v1",
+        "refusal": null,
+        "candidates": [
+          {
+            "id": "alternative-1",
+            "ops": [],
+            "route": [
+              {
+                "segment": "seg-1",
+                "via": [
+                  "op-ab"
+                ]
+              },
+              {
+                "segment": "seg-2",
+                "via": [
+                  "op-bc2"
+                ]
+              },
+              {
+                "segment": "seg-3",
+                "via": [
+                  "op-bc2",
+                  "op-ab"
+                ]
+              }
+            ],
+            "lengthBeforeM": 26.106549570167537,
+            "lengthAfterM": 20.311450126852364,
+            "moved": [],
+            "explains": [
+              "c-locked-ex",
+              "c-min-width"
+            ]
+          },
+          {
+            "id": "alternative-2",
+            "ops": [
+              {
+                "type": "move",
+                "id": "plinth",
+                "to": {
+                  "x": 10.733333333333334,
+                  "z": 4.8
+                }
+              }
+            ],
+            "route": [
+              {
+                "segment": "seg-1",
+                "via": [
+                  "op-ab"
+                ]
+              },
+              {
+                "segment": "seg-2",
+                "via": [
+                  "op-bc"
+                ]
+              },
+              {
+                "segment": "seg-3",
+                "via": [
+                  "op-bc",
+                  "op-ab"
+                ]
+              }
+            ],
+            "lengthBeforeM": 26.106549570167537,
+            "lengthAfterM": 26.106549570167537,
+            "moved": [
+              "plinth"
+            ],
+            "explains": [
+              "c-locked-ex",
+              "c-min-width"
+            ]
+          }
+        ]
+      },
+      "applied": false,
+      "notice": "Plan geometry and supplied evidence only; not crowd, egress, accessibility or safety certification"
+    },
+    {
+      "schema": "scenographist.layout-preview/v1",
+      "input": {
+        "familyId": "heldout-fam-416-three-room",
+        "revision": 7,
+        "planDigest": "3f2fb898ed57a00c9235c05d3739277256b39a5abf211c2849ac18e87c772481",
+        "units": null,
+        "scaleSource": "unknown",
+        "toleranceM": 0.001,
+        "minClearWidthM": 0.9,
+        "openings": [
+          {
+            "id": "op-ab",
+            "provenance": "measured",
+            "widthM": null,
+            "rooms": [
+              "A",
+              "B"
+            ]
+          },
+          {
+            "id": "op-ac",
+            "provenance": "authored",
+            "widthM": null,
+            "rooms": [
+              "A",
+              "C"
+            ]
+          },
+          {
+            "id": "op-bc",
+            "provenance": "authored",
+            "widthM": null,
+            "rooms": [
+              "B",
+              "C"
+            ]
+          },
+          {
+            "id": "op-bc2",
+            "provenance": "authored",
+            "widthM": null,
+            "rooms": [
+              "B",
+              "C"
+            ]
+          }
+        ],
+        "routeId": "r-main",
+        "stopIds": [
+          "s1",
+          "s2",
+          "s3",
+          "s1-repeat"
+        ],
+        "segmentIds": [
+          "seg-1",
+          "seg-2",
+          "seg-3"
+        ]
+      },
+      "response": {
+        "schema": "scenographist.spatial-response/v0-local",
+        "fixtureId": "heldout-416-no-scale",
+        "inputRevision": 7,
+        "seed": 17,
+        "source": "scenographist/opening-alternatives/v1",
+        "refusal": {
+          "reason": "missing-scale",
+          "detail": "A measured or authored metre scale is needed",
+          "cites": [],
+          "missing": [
+            "plan scale"
+          ]
+        },
+        "candidates": []
+      },
+      "applied": false,
+      "notice": "Plan geometry and supplied evidence only; not crowd, egress, accessibility or safety certification"
+    },
+    {
+      "schema": "scenographist.layout-preview/v1",
+      "input": {
+        "familyId": "heldout-fam-416-three-room",
+        "revision": 7,
+        "planDigest": "6751a651d3ea81cc64614d25a30db0a02f291d73cbd47c1ccc1ba82b8826e554",
+        "units": "m",
+        "scaleSource": "authored",
+        "toleranceM": 0.001,
+        "minClearWidthM": 1.3,
+        "openings": [
+          {
+            "id": "op-ab",
+            "provenance": "measured",
+            "widthM": 1,
+            "rooms": [
+              "A",
+              "B"
+            ]
+          },
+          {
+            "id": "op-ac",
+            "provenance": "authored",
+            "widthM": 0.6000000000000001,
+            "rooms": [
+              "A",
+              "C"
+            ]
+          },
+          {
+            "id": "op-bc",
+            "provenance": "authored",
+            "widthM": 1.1999999999999993,
+            "rooms": [
+              "B",
+              "C"
+            ]
+          },
+          {
+            "id": "op-bc2",
+            "provenance": "authored",
+            "widthM": 1,
+            "rooms": [
+              "B",
+              "C"
+            ]
+          }
+        ],
+        "routeId": "r-main",
+        "stopIds": [
+          "s1",
+          "s2",
+          "s3",
+          "s1-repeat"
+        ],
+        "segmentIds": [
+          "seg-1",
+          "seg-2",
+          "seg-3"
+        ]
+      },
+      "response": {
+        "schema": "scenographist.spatial-response/v0-local",
+        "fixtureId": "heldout-416-conflict",
+        "inputRevision": 7,
+        "seed": 17,
+        "source": "scenographist/opening-alternatives/v1",
+        "refusal": {
+          "reason": "incompatible-constraints",
+          "detail": "The bounded search found fewer than two feasible alternatives; no applicable edits returned",
+          "cites": [
+            "op-ab",
+            "op-ac"
+          ],
+          "missing": []
+        },
+        "candidates": []
+      },
+      "applied": false,
+      "notice": "Plan geometry and supplied evidence only; not crowd, egress, accessibility or safety certification"
+    }
+  ],
+  "limitations": [
+    "Pure geometry preview; no Studio Apply, persisted route edit, native take admission or designer usefulness acceptance.",
+    "Bounded convex rooms and consistent parallel-opening choices; not exhaustive path planning.",
+    "No crowd, evacuation, accessibility or safety certification."
+  ]
+}

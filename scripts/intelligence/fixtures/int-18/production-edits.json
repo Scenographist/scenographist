@@ -1,0 +1,36 @@
+{
+  "description": "Text appended to the production wrangler.toml (SCENO-INT-18, #598). Every adversarial case is valid TOML that the reader cannot read completely, so reading production names must stop with the named error code instead of skipping it; the command line must exit 2. Positive cases must still be read. All names and ids are synthetic.",
+  "adversarial": [
+    {
+      "id": "R-01",
+      "description": "D1 databases as an array of inline tables that reuse the plan's database name and carry a UUID.",
+      "expect": "PRODUCTION_SOURCE_UNREADABLE",
+      "append": "\n[env.staging]\nd1_databases = [ { binding = \"DB\", database_name = \"sceno-intel-metadata\", database_id = \"11111111-2222-3333-4444-555555555555\" } ]\n"
+    },
+    {
+      "id": "R-02",
+      "description": "R2 buckets as an array of inline tables with a trailing comma, reusing the plan's bucket name.",
+      "expect": "PRODUCTION_SOURCE_UNREADABLE",
+      "append": "\n[env.staging]\nr2_buckets = [ { binding = \"ASSETS2\", bucket_name = \"sceno-intel-objects\" }, ]\n"
+    },
+    {
+      "id": "R-03",
+      "description": "Queue producers as a multi-line array of inline tables inside a table.",
+      "expect": "PRODUCTION_SOURCE_UNREADABLE",
+      "append": "\n[env.staging.queues]\nproducers = [\n  { binding = \"Q\", queue = \"sceno-intel-processing\" },\n]\n"
+    },
+    {
+      "id": "R-04",
+      "description": "A name with a TOML \\U escape that the string reader does not decode.",
+      "expect": "PRODUCTION_SOURCE_UNREADABLE",
+      "append": "\n[env.staging]\nname = \"scen\\U0000006Fgraphist-dev\"\n"
+    }
+  ],
+  "positive": [
+    {
+      "id": "RP-01",
+      "description": "An array of inline tables that sets no name, binding or id is still read.",
+      "append": "\n[env.staging]\nlimits_list = [ { cpu_ms = 50 }, { cpu_ms = 60 } ]\n"
+    }
+  ]
+}

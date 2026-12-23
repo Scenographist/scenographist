@@ -4,6 +4,7 @@
 // The viewport reads it every frame; panels clear what they set on unmount.
 import { useSyncExternalStore } from "react";
 import type * as THREE from "three";
+import type { GeometryMeasurement } from "@/lib/geometry-measure";
 
 export interface Pose {
   position: { x: number; y: number; z: number };
@@ -29,23 +30,47 @@ export interface ObjectStats {
   textureBytes: number;
   drawCalls: number;
   measured: "browser";
+  vertices?: number;
+  geometryBytes?: number;
+  /** Full active scene of this exact source file, separate from visible part roots. */
+  asset?: GeometryMeasurement & {
+    key: string;
+    bytes: number;
+    fetchMs: number;
+    decodeMs: number;
+    bounds: { min: number[]; max: number[] };
+  };
 }
 type Overlay = (three: typeof THREE) => THREE.Object3D;
+type ManagedOverlay = (
+  three: typeof THREE,
+  renderer: THREE.WebGLRenderer,
+) => { object: THREE.Object3D; dispose: () => void };
 const state = {
   view: null as ViewOverride | null,
   overlays: new Map<string, Overlay>(),
+  managedOverlays: new Map<string, ManagedOverlay>(),
+  overlayVersion: 0,
   snap: null as number | null,
   sun: null as SunLight | null,
   stats: new Map<string, ObjectStats>(),
   version: 0,
 };
 let capture: (() => string | null) | null = null;
+const renderers = new Set<THREE.WebGLRenderer>();
 const listeners = new Set<() => void>();
 function publish() {
   state.version++;
   for (const fn of Array.from(listeners)) fn();
 }
 export const viewportBridge = {
+  registerRenderer(renderer: THREE.WebGLRenderer) {
+    renderers.add(renderer);
+    return () => {
+      renderers.delete(renderer);
+    };
+  },
+  renderer: () => Array.from(renderers).at(-1),
   get: () => state,
   version: () => state.version,
   setView(view: ViewOverride | null) {
@@ -55,6 +80,13 @@ export const viewportBridge = {
   setOverlay(id: string, overlay: Overlay | null) {
     if (overlay) state.overlays.set(id, overlay);
     else state.overlays.delete(id);
+    state.overlayVersion++;
+    publish();
+  },
+  setManagedOverlay(id: string, make: ManagedOverlay | null) {
+    if (make) state.managedOverlays.set(id, make);
+    else state.managedOverlays.delete(id);
+    state.overlayVersion++;
     publish();
   },
   setSnap(snap: number | null) {
@@ -63,6 +95,7 @@ export const viewportBridge = {
   },
   setSun(sun: SunLight | null) {
     state.sun = sun;
+    state.overlayVersion++;
     publish();
   },
   /** Called by the viewport after models load; not a publish (render loop data). */

@@ -1,0 +1,71 @@
+/** Bounded first-party ear clipping with visible vertex bridges for disjoint
+ * holes. Inputs are validated simple, closed contours by the planar kernel.
+ * No generated intersection point changes the analytic boundary.
+ */
+type Point=[number,number];
+const equal=(a:Point,b:Point)=>a[0]===b[0]&&a[1]===b[1];
+const turn=(a:Point,b:Point,c:Point)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+function inside(p:Point,poly:Point[]) {
+  let result=false;
+  for(let i=0,j=poly.length-1;i<poly.length;j=i++)if((poly[i][1]>p[1])!==(poly[j][1]>p[1])&&p[0]<(poly[j][0]-poly[i][0])*(p[1]-poly[i][1])/(poly[j][1]-poly[i][1])+poly[i][0])result=!result;
+  return result;
+}
+function crosses(a:Point,b:Point,c:Point,d:Point) {
+  return Math.max(Math.min(a[0],b[0]),Math.min(c[0],d[0]))<=Math.min(Math.max(a[0],b[0]),Math.max(c[0],d[0]))&&
+    Math.max(Math.min(a[1],b[1]),Math.min(c[1],d[1]))<=Math.min(Math.max(a[1],b[1]),Math.max(c[1],d[1]))&&
+    turn(a,b,c)*turn(a,b,d)<=0&&turn(c,d,a)*turn(c,d,b)<=0;
+}
+export function triangulateProfile(outerClosed:Point[],holesClosed:Point[][],tolerance:number):Point[][] {
+  const outer=outerClosed.slice(0,-1),holes=holesClosed.map(h=>h.slice(0,-1));
+  if(outer.length+holes.reduce((n,h)=>n+h.length+2,0)>512)throw new Error('CAD triangulation vertex budget exceeded (512)');
+  let checks=0;
+  const check=()=>{if(++checks>8_000_000)throw new Error('CAD triangulation complexity budget exceeded');};
+  const edges=(poly:Point[])=>poly.map((a,i)=>[a,poly[(i+1)%poly.length]] as [Point,Point]);
+  let polygon=[...outer];
+  // Rightmost holes first make bridge choice and tie ordering reproducible.
+  const ordered=holes.map(h=>{
+    const loop=[...h].reverse();
+    let at=0;for(let i=1;i<loop.length;i++)if(loop[i][0]>loop[at][0]||(loop[i][0]===loop[at][0]&&loop[i][1]<loop[at][1]))at=i;
+    return {loop,at,point:loop[at]};
+  }).sort((a,b)=>b.point[0]-a.point[0]||a.point[1]-b.point[1]);
+  for(const hole of ordered) {
+    const h=hole.point;
+    const choices=polygon.map((point,index)=>({point,index,distance:(point[0]-h[0])**2+(point[1]-h[1])**2})).sort((a,b)=>a.distance-b.distance||a.point[0]-b.point[0]||a.point[1]-b.point[1]||a.index-b.index);
+    const candidate=choices.find(({point:o})=>{
+      check();
+      const mid:Point=[(o[0]+h[0])/2,(o[1]+h[1])/2];
+      if(!inside(mid,outer)||holes.some(p=>inside(mid,p)))return false;
+      for(const contour of [polygon,...holes])for(const [a,b] of edges(contour)) {
+        check();if(equal(a,o)||equal(b,o)||equal(a,h)||equal(b,h))continue;
+        if(crosses(h,o,a,b))return false;
+      }
+      return true;
+    });
+    if(!candidate)throw new Error('No supported interior bridge for CAD opening');
+    const path=[...hole.loop.slice(hole.at),...hole.loop.slice(0,hole.at)];
+    polygon=[...polygon.slice(0,candidate.index+1),...path,h,candidate.point,...polygon.slice(candidate.index+1)];
+  }
+  const result:Point[][]=[];
+  while(polygon.length>3) {
+    let clipped=false;
+    for(let i=0;i<polygon.length;i++) {
+      check();const a=polygon[(i+polygon.length-1)%polygon.length],b=polygon[i],c=polygon[(i+1)%polygon.length];
+      if(turn(a,b,c)<=tolerance*tolerance)continue;
+      let blocked=false;
+      for(const p of polygon) {
+        check();if(equal(p,a)||equal(p,b)||equal(p,c))continue;
+        if(turn(a,b,p)>=0&&turn(b,c,p)>=0&&turn(c,a,p)>=0){blocked=true;break;}
+      }
+      if(blocked)continue;
+      for(const [p,q] of edges(polygon)) {
+        check();if(equal(p,a)||equal(q,a)||equal(p,c)||equal(q,c))continue;
+        if(crosses(a,c,p,q)){blocked=true;break;}
+      }
+      if(blocked)continue;
+      result.push([a,b,c]);polygon.splice(i,1);clipped=true;break;
+    }
+    if(!clipped)throw new Error('CAD profile cannot be triangulated within its tolerance');
+  }
+  if(polygon.length!==3||turn(polygon[0],polygon[1],polygon[2])<=tolerance*tolerance)throw new Error('Degenerate CAD triangulation');
+  result.push(polygon);return result;
+}

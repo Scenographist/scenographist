@@ -117,6 +117,8 @@ export interface SeatResult {
   seat: Seat;
   visible: number;
   blockers: string[];
+  /** Share of the offstage wing points this seat can see (0 = fully masked). */
+  wings: number;
 }
 export interface SightlineResult {
   seats: SeatResult[];
@@ -124,6 +126,27 @@ export interface SightlineResult {
   /** For each set piece id, seats from which it is fully hidden. */
   lost: Record<string, number>;
   worst: { id: string; name: string; seats: number } | null;
+  /** Seats that see at least one offstage wing point. */
+  seeWings: number;
+}
+/**
+ * Offstage points either side of the acting area, at several distances,
+ * depths and heights: what masking legs are meant to hide from the audience.
+ */
+export function sampleWings(area: Vec2[], offsets = [1, 2.5], heights = [1, 2.5]): Vec3[] {
+  const xs = area.map((p) => p.x),
+    zs = area.map((p) => p.z);
+  const minX = Math.min(...xs),
+    maxX = Math.max(...xs),
+    minZ = Math.min(...zs),
+    maxZ = Math.max(...zs);
+  const out: Vec3[] = [];
+  for (const side of [-1, 1])
+    for (const d of offsets)
+      for (const f of [1 / 6, 1 / 2, 5 / 6])
+        for (const y of heights)
+          out.push({ x: side < 0 ? minX - d : maxX + d, y, z: minZ + f * (maxZ - minZ) });
+  return out;
 }
 /**
  * Cast a ray from every seat's eye to every acting-area target; an object
@@ -140,6 +163,8 @@ export function sightlines(
     blockers = occluders(objects),
     targets = sampleActingArea(settings.actingArea, options.spacing ?? 1, settings.targetHeight);
   const skip = targets.map((t) => containing(t, blockers));
+  const wings = sampleWings(settings.actingArea);
+  const wingSkip = wings.map((w) => containing(w, blockers));
   const pieces = blockers.filter((o) => o.group === "set" && o.kind !== "masking");
   const lost: Record<string, number> = Object.fromEntries(pieces.map((p) => [p.id, 0]));
   const results = seats.map((seat, i) => {
@@ -164,11 +189,15 @@ export function sightlines(
       );
       if (hidden) lost[piece.id]++;
     }
+    const wingsSeen = wings.filter((w, k) =>
+      blockers.every((o) => wingSkip[k].has(o.id) || segmentHitsObject(seat.eye, w, o, 1e-4) === null),
+    ).length;
     options.onProgress?.(i + 1, seats.length);
     return {
       seat,
       visible: targets.length ? seen / targets.length : 0,
       blockers: Array.from(blocked),
+      wings: wings.length ? wingsSeen / wings.length : 0,
     };
   });
   const worstPiece = pieces
@@ -181,7 +210,15 @@ export function sightlines(
       : 0,
     lost,
     worst: worstPiece && worstPiece.seats > 0 ? worstPiece : null,
+    seeWings: results.filter((r) => r.wings > 0).length,
   };
+}
+/** How many seats see into the wings, for the wings heat map. */
+export function wingsLine(result: SightlineResult) {
+  const n = result.seeWings;
+  return n
+    ? `${n} of ${result.seats.length} seat${result.seats.length === 1 ? "" : "s"} see into the wings.`
+    : "No seat sees into the wings.";
 }
 export function summaryLine(result: SightlineResult) {
   const percent = Math.round(result.fullView * 100);

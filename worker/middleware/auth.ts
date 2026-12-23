@@ -9,13 +9,25 @@
  * default.
  */
 import { createMiddleware } from "hono/factory";
+import type { MiddlewareHandler } from "hono";
 import type { AppEnv } from "../env";
-import { getSessionUser } from "../auth/session";
+import { bearerAuth } from "../auth/bearer";
+import { reviewLinkAuth } from "../review/auth";
+import { getSession } from "../auth/session";
 import { unauthorized, forbidden } from "../lib/errors";
 
 /** Paths reachable without a session. Everything else under /api requires one. */
 const PUBLIC_PATHS = new Set([
   "/api/health",
+  // Fleet fixture routes perform their own one-use enrollment or node authentication.
+  "/api/fleet/v1/enroll",
+  "/api/fleet/v1/rotate",
+  "/api/fleet/v1/heartbeat",
+  "/api/fleet/v1/claim",
+  "/api/fleet/v1/renew",
+  "/api/fleet/v1/complete",
+  "/api/release",
+  "/api/capabilities",
   "/api/auth/login",
   "/api/auth/register",
   "/api/auth/user",
@@ -27,20 +39,66 @@ const PUBLIC_PATHS = new Set([
   "/api/stripe/publishable-key",
   "/api/stripe/products",
   "/api/stripe/prices",
+  // #142 OAuth: authorize reads the session itself; the others authenticate
+  // by what they are sent (a code and PKCE verifier, a refresh token).
+  "/api/oauth/authorize",
+  "/api/oauth/resume",
+  "/api/oauth/token",
+  "/api/oauth/revoke",
+  "/api/oauth/register",
 ]);
 
+/**
+ * Path prefix to authenticator. A request whose path starts with a prefix here
+ * is authenticated only by that authenticator; the session cookie is never
+ * consulted for it, and its credential is never accepted anywhere else.
+ * Everything not listed stays deny-by-default on the session check.
+ *
+ *  - /api/review/ : review-link token (#19), sets `review` instead of userId.
+ *  - /api/mcp     : API bearer token (#21), sets `user` and `userId`.
+ *  - /api/host-files/ : signed URL (#31); the route verifies the token in its
+ *    path and sets nothing. Only the GPU host's file reads and uploads.
+ */
+export const AUTHENTICATORS: ReadonlyArray<{
+  prefix: string;
+  name: "link-token" | "bearer" | "signed-url";
+  authenticate: MiddlewareHandler<AppEnv>;
+}> = [
+  { prefix: "/api/review/", name: "link-token", authenticate: reviewLinkAuth },
+  { prefix: "/api/mcp", name: "bearer", authenticate: bearerAuth },
+  { prefix: "/api/host-files/", name: "signed-url", authenticate: (_c, next) => next() },
+];
+
+export function authenticatorFor(pathname: string) {
+  return AUTHENTICATORS.find(
+    (a) =>
+      pathname.startsWith(a.prefix) &&
+      // "/api/mcp" must not also match "/api/mcpfoo".
+      (a.prefix.endsWith("/") ||
+        pathname.length === a.prefix.length ||
+        pathname[a.prefix.length] === "/"),
+  );
+}
+
 export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
-  if (PUBLIC_PATHS.has(new URL(c.req.url).pathname)) {
+  // Classify the same canonical (percent-decoded) path Hono routes on, so an
+  // encoded segment such as /api/%61dmin cannot select a different
+  // authenticator from the handler it reaches (ported from #165).
+  const pathname = c.req.path;
+  if (PUBLIC_PATHS.has(pathname)) {
     return next();
   }
+  const special = authenticatorFor(pathname);
+  if (special) return special.authenticate(c, next);
 
-  const user = await getSessionUser(c);
-  if (!user) {
+  const session = await getSession(c);
+  if (!session) {
     throw unauthorized();
   }
 
-  c.set("user", user);
-  c.set("userId", user.id);
+  c.set("user", session.user);
+  c.set("userId", session.user.id);
+  c.set("sessionAuth", session.auth);
   await next();
 });
 

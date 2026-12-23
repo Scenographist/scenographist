@@ -11,6 +11,8 @@
 -- it to production: it opens with DELETE statements.
 
 DELETE FROM breakdowns;
+DELETE FROM scene_commands;
+DELETE FROM takes;
 DELETE FROM scene_operations;
 DELETE FROM scenes;
 DELETE FROM generation_jobs;

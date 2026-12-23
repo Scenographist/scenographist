@@ -2,12 +2,16 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import { hashPassword, verifyPassword } from "../lib/password";
-import { createSession, destroySession, getSessionUser } from "../auth/session";
+import { createSession, destroySession, getSession } from "../auth/session";
 import { randomToken, codeChallenge, storeOAuthState, takeOAuthState } from "../auth/oauth";
-import { toSessionUser, type UserRow } from "../db/rows";
+import { PRIVILEGED_COLUMN, redactPrivileged, toSessionUser, type UserRow } from "../db/rows";
 import { rateLimit } from "../middleware/rateLimit";
-import { badRequest, unauthorized, serviceUnavailable, ApiError } from "../lib/errors";
+import { badRequest, unauthorized, capabilityRefused, ApiError } from "../lib/errors";
 import { secureId, now } from "../lib/ids";
+import { recordAuthEvent } from "../middleware/telemetry";
+import { bootstrapSuperAdmin, isSuperAdminSession } from "../services/admin/grants";
+import { getCookie } from "hono/cookie";
+import { OAUTH_RESUME_COOKIE } from "../services/oauth";
 
 const auth = new Hono<AppEnv>();
 
@@ -37,7 +41,7 @@ auth.use("/api/auth/register", rateLimit("RL_AUTH"));
 auth.post("/api/auth/register", async (c) => {
   const parsed = registerSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) {
-    throw badRequest(parsed.error.errors[0]?.message ?? "Invalid request");
+    throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
   }
   const { email, password, firstName, lastName } = parsed.data;
   const normalizedEmail = email.toLowerCase();
@@ -72,24 +76,29 @@ auth.post("/api/auth/register", async (c) => {
 
   if (!row) throw new ApiError(500, "Registration failed");
 
-  await createSession(c, row.id);
+  await createSession(c, row.id, "password");
+  recordAuthEvent(c, "signin.success.password");
   return c.json(toSessionUser(row), 201);
 });
 
 auth.post("/api/auth/login", async (c) => {
   const parsed = loginSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) {
-    throw badRequest(parsed.error.errors[0]?.message ?? "Invalid request");
+    throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
   }
   const { email, password } = parsed.data;
 
-  const row = await c.env.DB.prepare("SELECT * FROM users WHERE email = ?")
+  const row = await c.env.DB.prepare(`SELECT u.*, ${PRIVILEGED_COLUMN} FROM users u WHERE u.email = ?`)
     .bind(email.toLowerCase())
-    .first<UserRow>();
+    .first<UserRow & { privileged: number }>();
 
   // Same message whether the account is missing or the password is wrong, so
   // the endpoint cannot be used to enumerate registered emails.
   const invalid = unauthorized("Invalid email or password");
+  const failed = (error: ApiError) => {
+    recordAuthEvent(c, "signin.failure.password");
+    return error;
+  };
 
   if (!row) {
     // Compare against a real hash so a missing account doesn't return
@@ -97,19 +106,20 @@ auth.post("/api/auth/login", async (c) => {
     // bcrypt rejects a malformed hash in ~1ms instead of the ~80ms a genuine
     // comparison takes, which would leak exactly the signal this hides.
     await verifyPassword(password, DUMMY_HASH);
-    throw invalid;
+    throw failed(invalid);
   }
 
   if (!row.password_hash) {
-    throw unauthorized("Please sign in with your social account");
+    throw failed(unauthorized("Please sign in with your social account"));
   }
 
   if (!(await verifyPassword(password, row.password_hash))) {
-    throw invalid;
+    throw failed(invalid);
   }
 
-  await createSession(c, row.id);
-  return c.json(toSessionUser(row));
+  await createSession(c, row.id, "password");
+  recordAuthEvent(c, "signin.success.password");
+  return c.json(redactPrivileged(toSessionUser(row), row.privileged));
 });
 
 /**
@@ -117,9 +127,15 @@ auth.post("/api/auth/login", async (c) => {
  * can treat "not logged in" as an ordinary state.
  */
 auth.get("/api/auth/user", async (c) => {
-  const user = await getSessionUser(c);
-  if (!user) return c.json({ message: "Not authenticated" }, 401);
-  return c.json(user);
+  const session = await getSession(c);
+  if (!session) return c.json({ message: "Not authenticated" }, 401);
+  // True only for this session, not for the account: see services/admin/grants.ts.
+  // requireSuperAdmin refuses any request carrying an Authorization header
+  // (bearer tokens never reach the console), so the flag does too: otherwise
+  // it would advertise a console the same request cannot open.
+  const isSuperAdmin =
+    !c.req.header("Authorization") && (await isSuperAdminSession(c.env, session.user.id, session.auth));
+  return c.json({ ...session.user, isSuperAdmin });
 });
 
 auth.post("/api/logout", async (c) => {
@@ -138,7 +154,7 @@ function googleRedirectUri(c: { req: { url: string } }): string {
 auth.get("/api/auth/google", async (c) => {
   const clientId = c.env.GOOGLE_CLIENT_ID;
   if (!clientId || !c.env.GOOGLE_CLIENT_SECRET) {
-    throw serviceUnavailable("Google sign-in is not configured");
+    throw capabilityRefused("Google sign-in is not configured", "sign-in.google", "setting_missing");
   }
 
   // Random state, echoed back by Google and compared on return: without it an
@@ -156,28 +172,38 @@ auth.get("/api/auth/google", async (c) => {
   return c.redirect(url.toString());
 });
 
-interface GoogleUserInfo {
-  sub: string;
-  email?: string;
-  email_verified?: boolean;
-  given_name?: string;
-  family_name?: string;
-  picture?: string;
-}
+/**
+ * Google's userinfo answer, validated rather than cast (ported from #165).
+ * `sub` is the stable identity every grant binds to, so it must be a
+ * non-empty printable-ASCII string within the column's 255-character limit.
+ * `email_verified` is read as verified only when it is the boolean `true`; a
+ * string "true" or any other value counts as unverified.
+ */
+const googleProfileSchema = z.object({
+  sub: z.string().min(1).max(255).regex(/^[\x21-\x7e]+$/),
+  email: z.string().optional(),
+  email_verified: z.unknown().optional(),
+  given_name: z.string().optional(),
+  family_name: z.string().optional(),
+  picture: z.string().optional(),
+});
 
 auth.get("/api/auth/google/callback", async (c) => {
   const clientId = c.env.GOOGLE_CLIENT_ID;
   const clientSecret = c.env.GOOGLE_CLIENT_SECRET;
   if (!clientId || !clientSecret) {
-    throw serviceUnavailable("Google sign-in is not configured");
+    throw capabilityRefused("Google sign-in is not configured", "sign-in.google", "setting_missing");
   }
 
   const code = c.req.query("code");
   const { ok } = takeOAuthState(c, c.req.query("state"));
 
-  if (!code || !ok) {
+  const failed = () => {
+    recordAuthEvent(c, "signin.failure.google");
     return c.redirect("/login?error=google_failed");
-  }
+  };
+
+  if (!code || !ok) return failed();
 
   const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
@@ -193,21 +219,24 @@ auth.get("/api/auth/google/callback", async (c) => {
 
   if (!tokenRes.ok) {
     console.error("Google token exchange failed:", tokenRes.status);
-    return c.redirect("/login?error=google_failed");
+    return failed();
   }
 
   const { access_token } = (await tokenRes.json()) as { access_token?: string };
-  if (!access_token) return c.redirect("/login?error=google_failed");
+  if (!access_token) return failed();
 
   const profileRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
     headers: { Authorization: `Bearer ${access_token}` },
   });
-  if (!profileRes.ok) return c.redirect("/login?error=google_failed");
+  if (!profileRes.ok) return failed();
 
-  const profile = (await profileRes.json()) as GoogleUserInfo;
+  const parsedProfile = googleProfileSchema.safeParse(await profileRes.json().catch(() => null));
+  if (!parsedProfile.success) return failed();
+  const profile = parsedProfile.data;
+  const verified = profile.email_verified === true;
   // Only link by email when Google says it verified it; otherwise an
   // unverified address could be used to claim an existing account.
-  const email = profile.email_verified ? profile.email?.toLowerCase() ?? null : null;
+  const email = verified ? profile.email?.toLowerCase() ?? null : null;
 
   let user = await c.env.DB.prepare("SELECT * FROM users WHERE google_id = ?")
     .bind(profile.sub)
@@ -218,11 +247,18 @@ auth.get("/api/auth/google/callback", async (c) => {
       .bind(email)
       .first<UserRow>();
     if (user) {
-      await c.env.DB.prepare(
-        "UPDATE users SET google_id = ?, profile_image_url = COALESCE(?, profile_image_url), updated_at = ? WHERE id = ?",
+      // Link only an account that has no Google identity yet. An account
+      // already bound to a different Google subject is never re-bound by
+      // address: that would hand it (and any grant bound to its identity) to
+      // whoever now holds the address at Google. The condition is part of the
+      // UPDATE so a concurrent link cannot slip between check and write.
+      const linked = await c.env.DB.prepare(
+        `UPDATE users SET google_id = ?, profile_image_url = COALESCE(?, profile_image_url), updated_at = ?
+          WHERE id = ? AND google_id IS NULL`,
       )
         .bind(profile.sub, profile.picture ?? null, now(), user.id)
         .run();
+      if (!linked.meta.changes) return failed();
     }
   }
 
@@ -246,10 +282,27 @@ auth.get("/api/auth/google/callback", async (c) => {
       .first<UserRow>();
   }
 
-  if (!user) return c.redirect("/login?error=google_failed");
+  if (!user) return failed();
 
-  await createSession(c, user.id);
-  return c.redirect("/projects");
+  // First-operator bootstrap (#126): this callback is the only place it can
+  // happen, and only for an address Google reports as verified. A failure
+  // here must not block the sign-in, and nothing about the address is logged.
+  if (verified && profile.email) {
+    try {
+      await bootstrapSuperAdmin(c.env, {
+        userId: user.id,
+        googleSub: profile.sub,
+        verifiedEmail: profile.email,
+        correlationId: c.get("correlationId"),
+      });
+    } catch {
+      console.error("Super admin bootstrap check failed");
+    }
+  }
+
+  await createSession(c, user.id, "google", profile.sub);
+  recordAuthEvent(c, "signin.success.google");
+  return c.redirect(getCookie(c, OAUTH_RESUME_COOKIE) ? "/api/oauth/resume" : "/projects");
 });
 
 /* ---------------------------------------------------------------------------
@@ -268,7 +321,7 @@ function xRedirectUri(c: { req: { url: string } }): string {
 auth.get("/api/auth/twitter", async (c) => {
   const clientId = c.env.X_CLIENT_ID;
   if (!clientId || !c.env.X_CLIENT_SECRET) {
-    throw serviceUnavailable("X sign-in is not configured");
+    throw capabilityRefused("X sign-in is not configured", "sign-in.x", "setting_missing");
   }
 
   const state = randomToken();
@@ -291,14 +344,17 @@ auth.get("/api/auth/twitter/callback", async (c) => {
   const clientId = c.env.X_CLIENT_ID;
   const clientSecret = c.env.X_CLIENT_SECRET;
   if (!clientId || !clientSecret) {
-    throw serviceUnavailable("X sign-in is not configured");
+    throw capabilityRefused("X sign-in is not configured", "sign-in.x", "setting_missing");
   }
 
   const code = c.req.query("code");
   const { ok, verifier } = takeOAuthState(c, c.req.query("state"));
-  if (!code || !ok || !verifier) {
+  const failed = () => {
+    recordAuthEvent(c, "signin.failure.twitter");
     return c.redirect("/login?error=twitter_failed");
-  }
+  };
+
+  if (!code || !ok || !verifier) return failed();
 
   const tokenRes = await fetch("https://api.twitter.com/2/oauth2/token", {
     method: "POST",
@@ -318,22 +374,22 @@ auth.get("/api/auth/twitter/callback", async (c) => {
 
   if (!tokenRes.ok) {
     console.error("X token exchange failed:", tokenRes.status);
-    return c.redirect("/login?error=twitter_failed");
+    return failed();
   }
 
   const { access_token } = (await tokenRes.json()) as { access_token?: string };
-  if (!access_token) return c.redirect("/login?error=twitter_failed");
+  if (!access_token) return failed();
 
   const profileRes = await fetch(
     "https://api.twitter.com/2/users/me?user.fields=profile_image_url,name",
     { headers: { Authorization: `Bearer ${access_token}` } },
   );
-  if (!profileRes.ok) return c.redirect("/login?error=twitter_failed");
+  if (!profileRes.ok) return failed();
 
   const profile = (await profileRes.json()) as {
     data?: { id: string; name?: string; profile_image_url?: string };
   };
-  if (!profile.data?.id) return c.redirect("/login?error=twitter_failed");
+  if (!profile.data?.id) return failed();
 
   const twitterId = profile.data.id;
 
@@ -365,10 +421,11 @@ auth.get("/api/auth/twitter/callback", async (c) => {
       .first<UserRow>();
   }
 
-  if (!user) return c.redirect("/login?error=twitter_failed");
+  if (!user) return failed();
 
-  await createSession(c, user.id);
-  return c.redirect("/projects");
+  await createSession(c, user.id, "twitter", twitterId);
+  recordAuthEvent(c, "signin.success.twitter");
+  return c.redirect(getCookie(c, OAUTH_RESUME_COOKIE) ? "/api/oauth/resume" : "/projects");
 });
 
 export default auth;

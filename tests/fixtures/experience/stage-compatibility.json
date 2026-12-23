@@ -1,0 +1,289 @@
+{
+  "sourceMain": "dcd087ef4e380bd20017e3cbf2245442db17433e",
+  "fixedTime": "2026-12-08T00:00:00Z",
+  "scene": {
+    "id": "fixture-scene",
+    "projectId": "fixture-project",
+    "title": "Export fixture",
+    "discipline": "stage",
+    "bounds": {
+      "width": 20,
+      "depth": 14,
+      "height": 10
+    },
+    "revision": 7,
+    "settings": {},
+    "objects": [
+      {
+        "id": "deck",
+        "parentId": null,
+        "name": "Deck",
+        "group": "set",
+        "role": "",
+        "kind": "box",
+        "params": {},
+        "position": {
+          "x": 0,
+          "y": 0.2,
+          "z": 0
+        },
+        "size": {
+          "width": 8,
+          "depth": 4,
+          "height": 0.4
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "status": "blockout",
+        "provenance": "exact",
+        "asset": null,
+        "material": null,
+        "notes": null,
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "flat",
+        "parentId": null,
+        "name": "Flat",
+        "group": "set",
+        "role": "",
+        "kind": "box",
+        "params": {},
+        "position": {
+          "x": -3,
+          "y": 1.9,
+          "z": -1.5
+        },
+        "size": {
+          "width": 3,
+          "depth": 0.1,
+          "height": 3
+        },
+        "rotation": {
+          "x": 0,
+          "y": 30,
+          "z": 0
+        },
+        "status": "blockout",
+        "provenance": "exact",
+        "asset": null,
+        "material": null,
+        "notes": null,
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "chair",
+        "parentId": null,
+        "name": "Chair",
+        "group": "props",
+        "role": "",
+        "kind": "box",
+        "params": {},
+        "position": {
+          "x": 2,
+          "y": 0.85,
+          "z": 1
+        },
+        "size": {
+          "width": 0.5,
+          "depth": 0.5,
+          "height": 0.9
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "status": "draft",
+        "provenance": "visual only",
+        "asset": "users/u/models/chair.glb",
+        "material": null,
+        "notes": null,
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "lx1",
+        "parentId": null,
+        "name": "LX1",
+        "group": "lights",
+        "role": "",
+        "kind": "lighting_position",
+        "params": {
+          "type": "bar",
+          "label": "LX1",
+          "length": 10,
+          "height": 7
+        },
+        "position": {
+          "x": 0,
+          "y": 7,
+          "z": -2
+        },
+        "size": {
+          "width": 10,
+          "depth": 0.1,
+          "height": 0.1
+        },
+        "rotation": {
+          "x": 0,
+          "y": 15,
+          "z": 0
+        },
+        "status": "blockout",
+        "provenance": "exact",
+        "asset": null,
+        "material": null,
+        "notes": null,
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "f1",
+        "parentId": null,
+        "name": "Profile 1",
+        "group": "lights",
+        "role": "",
+        "kind": "fixture",
+        "params": {
+          "type": "profile",
+          "mode": "1ch",
+          "channel": 1,
+          "universe": 1,
+          "address": 1,
+          "colour": "#ffcc88",
+          "purpose": "Front light",
+          "positionId": "lx1",
+          "offset": 2,
+          "focus": {
+            "x": 1,
+            "y": 0,
+            "z": 1
+          },
+          "beamAngle": 26
+        },
+        "position": {
+          "x": -2.897777478867205,
+          "y": 7,
+          "z": -1.2235428646924378
+        },
+        "size": {
+          "width": 0.3,
+          "depth": 0.3,
+          "height": 0.4
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "status": "blockout",
+        "provenance": "exact",
+        "asset": null,
+        "material": null,
+        "notes": null,
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "f2",
+        "parentId": null,
+        "name": "Mover 2",
+        "group": "lights",
+        "role": "",
+        "kind": "fixture",
+        "params": {
+          "type": "moving head",
+          "mode": "Basic",
+          "channel": 2,
+          "universe": 1,
+          "address": 11,
+          "colour": "#ffcc88",
+          "purpose": "Front light",
+          "positionId": "lx1",
+          "offset": 6,
+          "focus": {
+            "x": 1,
+            "y": 0,
+            "z": 1
+          },
+          "beamAngle": 26
+        },
+        "position": {
+          "x": 0.9659258262890683,
+          "y": 7,
+          "z": -2.2588190451025207
+        },
+        "size": {
+          "width": 0.3,
+          "depth": 0.3,
+          "height": 0.4
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "status": "blockout",
+        "provenance": "exact",
+        "asset": null,
+        "material": null,
+        "notes": null,
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "cam",
+        "parentId": null,
+        "name": "Camera A",
+        "group": "cameras",
+        "role": "",
+        "kind": "camera",
+        "params": {
+          "sensorFormat": "Super 35",
+          "sensorWidth": 24.89,
+          "sensorHeight": 18.66,
+          "focalLength": 35,
+          "focusDistance": 6,
+          "aperture": 2.8,
+          "aspect": "2.39:1"
+        },
+        "position": {
+          "x": 0,
+          "y": 1.6,
+          "z": 8
+        },
+        "size": {
+          "width": 0.3,
+          "depth": 0.5,
+          "height": 0.3
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "status": "blockout",
+        "provenance": "exact",
+        "asset": null,
+        "material": null,
+        "notes": null,
+        "visible": true,
+        "locked": false
+      }
+    ]
+  },
+  "opened": "{\"id\":\"fixture-scene\",\"projectId\":\"fixture-project\",\"title\":\"Export fixture\",\"discipline\":\"stage\",\"bounds\":{\"width\":20,\"depth\":14,\"height\":10},\"revision\":7,\"settings\":{},\"objects\":[{\"id\":\"deck\",\"parentId\":null,\"name\":\"Deck\",\"group\":\"set\",\"role\":\"\",\"kind\":\"box\",\"params\":{},\"position\":{\"x\":0,\"y\":0.2,\"z\":0},\"size\":{\"width\":8,\"depth\":4,\"height\":0.4},\"rotation\":{\"x\":0,\"y\":0,\"z\":0},\"status\":\"blockout\",\"asset\":null,\"material\":null,\"notes\":null,\"visible\":true,\"locked\":false,\"provenance\":\"exact\"},{\"id\":\"flat\",\"parentId\":null,\"name\":\"Flat\",\"group\":\"set\",\"role\":\"\",\"kind\":\"box\",\"params\":{},\"position\":{\"x\":-3,\"y\":1.9,\"z\":-1.5},\"size\":{\"width\":3,\"depth\":0.1,\"height\":3},\"rotation\":{\"x\":0,\"y\":30,\"z\":0},\"status\":\"blockout\",\"asset\":null,\"material\":null,\"notes\":null,\"visible\":true,\"locked\":false,\"provenance\":\"exact\"},{\"id\":\"chair\",\"parentId\":null,\"name\":\"Chair\",\"group\":\"props\",\"role\":\"\",\"kind\":\"box\",\"params\":{},\"position\":{\"x\":2,\"y\":0.85,\"z\":1},\"size\":{\"width\":0.5,\"depth\":0.5,\"height\":0.9},\"rotation\":{\"x\":0,\"y\":0,\"z\":0},\"status\":\"draft\",\"asset\":\"users/u/models/chair.glb\",\"material\":null,\"notes\":null,\"visible\":true,\"locked\":false,\"provenance\":\"visual only\"},{\"id\":\"lx1\",\"parentId\":null,\"name\":\"LX1\",\"group\":\"lights\",\"role\":\"\",\"kind\":\"lighting_position\",\"params\":{\"type\":\"bar\",\"label\":\"LX1\",\"length\":10,\"height\":7},\"position\":{\"x\":0,\"y\":7,\"z\":-2},\"size\":{\"width\":10,\"depth\":0.1,\"height\":0.1},\"rotation\":{\"x\":0,\"y\":15,\"z\":0},\"status\":\"blockout\",\"asset\":null,\"material\":null,\"notes\":null,\"visible\":true,\"locked\":false,\"provenance\":\"exact\"},{\"id\":\"f1\",\"parentId\":null,\"name\":\"Profile 1\",\"group\":\"lights\",\"role\":\"\",\"kind\":\"fixture\",\"params\":{\"type\":\"profile\",\"mode\":\"1ch\",\"channel\":1,\"universe\":1,\"address\":1,\"colour\":\"#ffcc88\",\"purpose\":\"Front light\",\"positionId\":\"lx1\",\"offset\":2,\"focus\":{\"x\":1,\"y\":0,\"z\":1},\"beamAngle\":26},\"position\":{\"x\":-2.897777478867205,\"y\":7,\"z\":-1.2235428646924378},\"size\":{\"width\":0.3,\"depth\":0.3,\"height\":0.4},\"rotation\":{\"x\":0,\"y\":0,\"z\":0},\"status\":\"blockout\",\"asset\":null,\"material\":null,\"notes\":null,\"visible\":true,\"locked\":false,\"provenance\":\"exact\"},{\"id\":\"f2\",\"parentId\":null,\"name\":\"Mover 2\",\"group\":\"lights\",\"role\":\"\",\"kind\":\"fixture\",\"params\":{\"type\":\"moving head\",\"mode\":\"Basic\",\"channel\":2,\"universe\":1,\"address\":11,\"colour\":\"#ffcc88\",\"purpose\":\"Front light\",\"positionId\":\"lx1\",\"offset\":6,\"focus\":{\"x\":1,\"y\":0,\"z\":1},\"beamAngle\":26},\"position\":{\"x\":0.9659258262890683,\"y\":7,\"z\":-2.2588190451025207},\"size\":{\"width\":0.3,\"depth\":0.3,\"height\":0.4},\"rotation\":{\"x\":0,\"y\":0,\"z\":0},\"status\":\"blockout\",\"asset\":null,\"material\":null,\"notes\":null,\"visible\":true,\"locked\":false,\"provenance\":\"exact\"},{\"id\":\"cam\",\"parentId\":null,\"name\":\"Camera A\",\"group\":\"cameras\",\"role\":\"\",\"kind\":\"camera\",\"params\":{\"sensorFormat\":\"Super 35\",\"sensorWidth\":24.89,\"sensorHeight\":18.66,\"focalLength\":35,\"focusDistance\":6,\"aperture\":2.8,\"aspect\":\"2.39:1\"},\"position\":{\"x\":0,\"y\":1.6,\"z\":8},\"size\":{\"width\":0.3,\"depth\":0.5,\"height\":0.3},\"rotation\":{\"x\":0,\"y\":0,\"z\":0},\"status\":\"blockout\",\"asset\":null,\"material\":null,\"notes\":null,\"visible\":true,\"locked\":false,\"provenance\":\"exact\"}]}",
+  "sha256": {
+    "stage/ground-plan.pdf": "4bee007270b45987d0d217441d3981baa238df0ac2cfa47711dd5f938c40129a",
+    "stage/section.pdf": "f1c3ddd4353bac5480e1560c7936e64e7037ed7d3e3381e5a7837955c559904a",
+    "stage/rig.mvr": "9954854bf1420ea866ab2dfb1a644c095cf186544f936432f33ee82a885cb5b3",
+    "stage/layout.dxf": "fa06080d29618abe08d4fdeba3455e80f12ec8caa1fe08f53c7e005dd05d274d",
+    "materials.json": "92b9996409a35cb5fe069f9b9a0fc792b34d5d6dda9fb87b8ded5872d48665a1"
+  }
+}

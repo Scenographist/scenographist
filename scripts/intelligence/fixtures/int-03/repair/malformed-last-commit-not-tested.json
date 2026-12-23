@@ -1,0 +1,43 @@
+{
+  "schema": "sceno.intelligence.repair/v1",
+  "repository": "Scenographist/scenographist",
+  "testedSha": "b1e5c0a2d4f6e8091a2b3c4d5e6f708192a3b4c5",
+  "run": {
+    "id": "557",
+    "attempt": 1,
+    "job": "validate"
+  },
+  "id": "r_453b219c06fa96f450bd4c8ad20ef7ef",
+  "status": "verified",
+  "failure": {
+    "fingerprint": "f_62933e247265731d519a08e3ce28b2ea",
+    "beforeSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+    "assertions": [
+      "a_8434095eafd71130c065a63c8fa651c2",
+      "a_de168436a7bdc269d67015b7f1221229"
+    ],
+    "evidence": [
+      "23e7c345ff98425b4635312e4cb8e890196e71f5f7a2eb865753586d8712383f",
+      "f0b4cd5e6db2eca01cd4ec22a14b4199c37ed3bcc1866de01ddfc3ab3aebcfad"
+    ]
+  },
+  "fix": {
+    "commits": [
+      "b1e5c0a2d4f6e8091a2b3c4d5e6f708192a3b4c5",
+      "a0d4c3b2e1f00918273645a5b6c7d8e9f0a1b2c3"
+    ],
+    "patchSha256": "3cd0d1dcedc64d865c0a7bb168cea1ee0c0f73df66a7a2a044411129e904216f"
+  },
+  "verification": {
+    "passed": [
+      "a_0147d98cb4e53a64e69dd6317b11c5b8",
+      "a_8434095eafd71130c065a63c8fa651c2",
+      "a_de168436a7bdc269d67015b7f1221229"
+    ],
+    "failed": [],
+    "evidence": [
+      "2f8e7baf4c59c8075757a7b55d86df1f5dab0948452cfa275bb7e36d78bc03ce"
+    ]
+  },
+  "recordedAt": "2026-12-19T11:00:00Z"
+}

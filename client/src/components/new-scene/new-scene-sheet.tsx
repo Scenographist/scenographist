@@ -1,9 +1,11 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type ReactNode,
+  type MutableRefObject,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
@@ -16,6 +18,7 @@ import {
 } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { LengthInput } from "@/components/ui/length-input";
 import { Input } from "@/components/ui/input";
 import { CostLine } from "@/components/ui/cost-line";
 import {
@@ -23,54 +26,161 @@ import {
   useWholeSceneParameters,
 } from "@/components/studio/whole-scene-parameters";
 import { useDebouncedCallback } from "@/hooks/use-debounce";
+import { uploadFailure } from "@/lib/upload-failure";
 import { useShortcut } from "@/lib/shortcuts";
-import { formatLength } from "@/lib/units";
-import { apiRequest } from "@/lib/queryClient";
+import { formatLength, useDisplayUnits } from "@/lib/units";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useFreeSceneRecovery } from "@/lib/free-scene-recovery";
+import { FREE_SAMPLES, sceneCreationSchema } from "@shared/scene-creation";
 import {
   breakdownSummary,
+  REFERENCE_IMAGE_TYPES, MAX_REFERENCE_IMAGE_BYTES, MAX_REFERENCE_TOTAL_BYTES,
   type Breakdown,
   type BreakdownRow,
 } from "@shared/breakdown";
-import { disciplineSchema, type Discipline, type Scene } from "@shared/scene";
+import { boundsSchema, disciplineSchema, type Discipline, type Scene } from "@shared/scene";
 import type { Project } from "@shared/schema";
+import { useAuth } from "@/hooks/use-auth";
+import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
+import { deterministicBreakdown, THREE_ROOM_BRIEF } from "@shared/deterministic-breakdown";
+import { createFreeBreakdown, FreeDraftError, freeBreakdownRequestSchema, type FreeBreakdownRequest } from "@/lib/free-breakdown";
+import { CreationPanel, InterruptedCreation, type CreationStart, type DestinationState } from "./creation-panel";
+import { MIN_BRIEF_WORDS, briefReady, checkBrief, countWords, missingItems, type BriefCheck } from "./brief-check";
+/** A sample brief for "Use sample": illustrative text only, not a saved scene. */
+export const SAMPLE_BRIEF =
+  "INT. ORBITAL OPERA HOUSE, NIGHT. A circular stage about 14 m across sits under a floating ring truss. Three stepped platforms rise upstage for a chorus of twelve, with a single spiral stair to the top step and two follow-spot towers at the edges.";
+const breakdownTypes = ["set", "prop", "light", "people"] as const;
+/** An error message, with a server "Brief is missing: …" shown as a list. */
+function ErrorMessage({ message }: { message: string }) {
+  const items = missingItems(message);
+  if (!items) return <>{message}</>;
+  return (
+    <>
+      Brief is missing:
+      <ul className="list-disc pl-5 mt-1" aria-label="Missing from the brief">
+        {items.map((item) => <li key={item}>{item}</li>)}
+      </ul>
+    </>
+  );
+}
+/** GET /api/breakdowns/price: one model call, priced from the #9 table. */
+export interface BreakdownPrice {
+  state: "known";
+  credits: number;
+  usd: number;
+  unit: string;
+  minutes: number;
+  model: string;
+  readsImages: boolean;
+  imagesNote: string | null;
+}
+/** The failed breakdown id an error response carries, if any. */
+export function failedBreakdownId(message: string): string | null {
+  const body = message.replace(/^\d{3}:\s*/, "");
+  try {
+    const parsed = JSON.parse(body) as { details?: { breakdownId?: unknown } };
+    return typeof parsed.details?.breakdownId === "string" ? parsed.details.breakdownId : null;
+  } catch {
+    return null;
+  }
+}
+/** The readable part of an API error ("502: {json}" → its error text). */
+export function errorText(message: string): string {
+  const body = message.replace(/^\d{3}:\s*/, "");
+  try {
+    const parsed = JSON.parse(body) as { error?: unknown };
+    return typeof parsed.error === "string" ? parsed.error : message;
+  } catch {
+    return message;
+  }
+}
 export interface NewSceneInput {
   projectId?: string;
+  /**
+   * A project to create for the scene when the user has none. It is created
+   * only when the flow first sends something (the breakdown or an empty
+   * scene), so a brief that fails its check or a closed sheet leaves nothing.
+   */
+  newProject?: { title: string; category: string };
   brief?: string;
   discipline?: Discipline;
   referenceKeys?: string[];
+  fixedDimensions?: { width: number; depth: number; height: number };
   startBreakdown?: boolean;
+  /** #362: the start the Scenes page chose (Try a sample or Start blank). */
+  start?: CreationStart;
 }
+/** Select value for the project that newProject describes, before it exists. */
+export const NEW_PROJECT = "new";
 export function openNewScene(input: NewSceneInput = {}) {
   window.dispatchEvent(
     new CustomEvent("scenographist:new-scene", { detail: input }),
   );
 }
 export function NewSceneSheet({ children }: { children?: ReactNode }) {
-  const [input, setInput] = useState<NewSceneInput | null>(null);
+  const {user}=useAuth();
+  const accountId=user?.id??null;
+  const activeAccount=useRef(accountId);activeAccount.current=accountId;
+  const previousAccount=useRef(accountId);
+  const sequence = useRef(0);
+  const beforeClose = useRef<(() => Promise<boolean>) | null>(null);
+  const [input, setInput] = useState<{ value: NewSceneInput; id: number; accountId:string|null } | null>(null);
+  useEffect(()=>{
+    if(previousAccount.current!==accountId){
+      previousAccount.current=accountId;
+      sequence.current++;
+      setInput(null);
+    }
+  },[accountId]);
+  // The sheet opens from an event, not a Radix trigger, so remember the
+  // control that opened it (the Brief, for ⌘/Ctrl+Enter) to return focus (#134).
+  const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    const open = (e: Event) =>
-      setInput((e as CustomEvent<NewSceneInput>).detail);
+    const open = (e: Event) => {
+      if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body)
+        opener.current = document.activeElement;
+      setInput({ value: (e as CustomEvent<NewSceneInput>).detail, id: ++sequence.current,accountId:activeAccount.current });
+    };
     window.addEventListener("scenographist:new-scene", open);
     return () => window.removeEventListener("scenographist:new-scene", open);
   }, []);
   return (
     <Sheet
-      open={input !== null}
+      open={input !== null && input.accountId===accountId}
       onOpenChange={(open) => {
-        if (!open) setInput(null);
+        if (!open) {
+          const closingId = input?.id;
+          void (beforeClose.current?.() ?? Promise.resolve(true)).then(saved => {
+            if (saved) setInput(current => current?.id === closingId ? null : current);
+          });
+        }
       }}
     >
-      <SheetContent className="w-full sm:max-w-5xl overflow-y-auto">
+      <SheetContent
+        className="w-full sm:max-w-5xl overflow-y-auto"
+        onCloseAutoFocus={(e) => {
+          const target = opener.current;
+          opener.current = null;
+          if (target?.isConnected) {
+            e.preventDefault();
+            target.focus();
+          }
+        }}
+      >
         <SheetHeader>
           <SheetTitle>New scene</SheetTitle>
           <SheetDescription>
-            Brief → Breakdown → Confirm. No scene objects are saved before
-            confirmation.
+            One sheet from Projects, Scenes and Studio. Start blank or try a
+            sample, both free, or write a brief. Nothing is saved until you
+            create or confirm.
           </SheetDescription>
         </SheetHeader>
-        {input &&
+        {input && input.accountId===accountId &&
           (children ?? (
-            <BreakdownFlow initial={input} onClose={() => setInput(null)} />
+            <BreakdownFlow key={input.id} initial={input.value}
+              beforeClose={beforeClose}
+              isCurrent={() => sequence.current === input.id && activeAccount.current===input.accountId}
+              onClose={() => setInput(current => current?.id === input.id ? null : current)} />
           ))}
       </SheetContent>
     </Sheet>
@@ -79,23 +189,60 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
 function BreakdownFlow({
   initial,
   onClose,
+  isCurrent,
+  beforeClose,
 }: {
   initial: NewSceneInput;
   onClose: () => void;
+  isCurrent: () => boolean;
+  beforeClose: MutableRefObject<(() => Promise<boolean>) | null>;
 }) {
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const {creationKey,pendingCreation,setPendingCreation,isCreationOwner}=useFreeSceneRecovery();
+  const [newProjectTitle, setNewProjectTitle] = useState(initial.newProject?.title ?? "My first project");
+  const units = useDisplayUnits();
+  const { user } = useAuth();
+  const freeRequestKey = `free-breakdown-request:${user?.id ?? "unknown"}`;
+  const [freeRequest, setFreeRequest] = useState<FreeBreakdownRequest | null>(() => {
+    try { return freeBreakdownRequestSchema.parse(JSON.parse(sessionStorage.getItem(freeRequestKey) ?? "null")); }
+    catch { return null; }
+  });
   const [, navigate] = useLocation(),
     parameters = useWholeSceneParameters(initial.brief ?? "");
   const { message: brief, setMessage: setBrief } = parameters;
-  const { data: projects = [] } = useQuery<Project[]>({
+  const projectsQuery = useQuery<Project[]>({
     queryKey: ["/api/projects"],
   });
-  const [projectId, setProjectId] = useState(initial.projectId ?? ""),
+  const projects = projectsQuery.data ?? [];
+  // #353: without a brief the sheet opens on the shared creation view (Start
+  // blank / Try a sample). A supplied brief, or an unacknowledged free draft,
+  // keeps the Brief → Breakdown → Confirm flow.
+  const [mode, setMode] = useState<"create" | "brief">(() =>
+    initial.brief !== undefined || initial.startBreakdown || freeRequest ? "brief" : "create");
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const [creationStart, setCreationStart] = useState<CreationStart>(initial.start ?? "blank");
+  const [sceneName, setSceneName] = useState(initial.start && initial.start !== "blank" ? FREE_SAMPLES[initial.start].label : "Scene 1");
+  const sceneNameTouched = useRef(false);
+  const [failures, setFailures] = useState(0);
+  const [failure, setFailure] = useState<{ at: Date; lost: boolean } | null>(null);
+  const [projectId, setProjectId] = useState(
+      initial.projectId ?? NEW_PROJECT,
+    ),
+    destinationTouched = useRef(!!initial.projectId || !!initial.newProject),
+    // Bumped on every explicit destination pick, so choosing the project that
+    // is already the default still restores its saved brief run.
+    [destinationPicks, setDestinationPicks] = useState(0),
     [discipline, setDiscipline] = useState<Discipline>(
       initial.discipline ?? "stage",
     ),
     [references, setReferences] = useState(initial.referenceKeys ?? []),
-    [fixed, setFixed] = useState(false),
-    [dimensions, setDimensions] = useState({
+    [fixed, setFixed] = useState(!!initial.fixedDimensions),
+    [dimensions, setDimensions] = useState(initial.fixedDimensions ?? {
       width: 24,
       depth: 18,
       height: 12,
@@ -106,13 +253,62 @@ function BreakdownFlow({
     [saving, setSaving] = useState(false),
     [error, setError] = useState(""),
     [hover, setHover] = useState<number | null>(null),
-    [uploading, setUploading] = useState(false);
+    [uploading, setUploading] = useState(false),
+    [closeRefused, setCloseRefused] = useState(false),
+    [precheck, setPrecheck] = useState<BriefCheck[] | null>(null);
+  const briefHelpId = useId();
   const latest = useRef(breakdown);
   latest.current = breakdown;
+  const {query:assistance,available:assistanceAvailable,reason:assistanceReason}=useAssistanceAvailability();
+  const priceQuery = useQuery<BreakdownPrice>({
+    queryKey: [`/api/breakdowns/price?references=${references.length}`],
+    staleTime: 0,
+  });
+  const price = priceQuery.data;
+  const priceReady = !!price && !priceQuery.isError && !priceQuery.isFetching;
   const dirty = useRef(false),
     savingPromise = useRef<Promise<boolean> | null>(null),
     started = useRef(false);
+  useEffect(() => { if (pendingCreation) started.current = true; }, [pendingCreation]);
+  const creating = useRef<Promise<string> | null>(null);
+  /** The real project id, creating the described new project once if chosen. */
+  const ensureProject = useCallback(async (): Promise<string> => {
+    if (projectId !== NEW_PROJECT) return projectId;
+    creating.current ??= apiRequest("POST", "/api/projects", {
+      title: newProjectTitle.trim(),
+      category: initial.newProject?.category ?? "stage-design",
+      chatType: "concept",
+    })
+      .then((r) => r.json())
+      .then((p: Project) => p.id);
+    try {
+      const id = await creating.current;
+      if (mounted.current) setProjectId(id);
+      void queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
+      return id;
+    } catch (e) {
+      creating.current = null;
+      throw e;
+    }
+  }, [projectId, initial.newProject, newProjectTitle]);
+  // #353: with several projects the most recent one is the selected
+  // destination until the user changes it; a zero-project account gets a new
+  // project proposed together with the scene.
+  useEffect(() => {
+    if (mode !== "create" || destinationTouched.current) return;
+    const list = projectsQuery.data;
+    if (list?.length && (projectId === NEW_PROJECT || !list.some(p => p.id === projectId))) setProjectId(list[0].id);
+  }, [mode, projectsQuery.data, projectId]);
+  // A confirmed-empty account always creates the project with the scene.
+  const destinationId = mode === "create" && projectsQuery.data?.length === 0 ? NEW_PROJECT : projectId;
   const storageKey = `breakdown-draft:${projectId}`;
+  // A create that lands after the sheet was closed or moved on is still a
+  // quoted run of its project: record it so choosing that project restores it
+  // instead of charging a second call (#6). A stale flow never replaces a run
+  // a newer flow already recorded for the same project.
+  const remember = useCallback((key: string, breakdownId: string) => {
+    if (isCurrent() || !sessionStorage.getItem(key)) sessionStorage.setItem(key, breakdownId);
+  }, [isCurrent]);
   const saveNow = useCallback(async (): Promise<boolean> => {
     if (savingPromise.current) {
       if (!(await savingPromise.current)) return false;
@@ -127,18 +323,27 @@ function BreakdownFlow({
         const result = await apiRequest(
           "PATCH",
           `/api/breakdowns/${current.id}`,
-          { rows, header: current.header },
+          // #6: the stamp of the draft as this sheet last saw it from the
+          // Worker; another tab's later edit is refused, not overwritten.
+          { rows, header: current.header, expectedUpdatedAt: current.updatedAt },
         );
         const saved = (await result.json()) as Breakdown;
         if (!dirty.current) {
           latest.current = saved;
           setBreakdown(saved);
+        } else if (latest.current?.id === saved.id) {
+          // Edits typed while this save was in flight stay local, but they now
+          // build on this save: the next save or confirm must name its stamp,
+          // or the Worker refuses the sheet's own edit as draft_changed (#338).
+          const next = { ...latest.current, updatedAt: saved.updatedAt };
+          latest.current = next;
+          setBreakdown(next);
         }
         setError("");
         return true;
       } catch (e) {
         dirty.current = true;
-        setError(e instanceof Error ? e.message : "Could not save edits");
+        setError(e instanceof Error ? errorText(e.message) : "Could not save edits");
         return false;
       } finally {
         setSaving(false);
@@ -148,6 +353,15 @@ function BreakdownFlow({
     savingPromise.current = task;
     return task;
   }, []);
+  useEffect(() => {
+    const close = async () => {
+      const saved = await saveNow();
+      setCloseRefused(!saved);
+      return saved;
+    };
+    beforeClose.current = close;
+    return () => { if (beforeClose.current === close) beforeClose.current = null; };
+  }, [beforeClose, saveNow]);
   const debounceSave = useDebouncedCallback(
     useCallback(() => {
       void saveNow();
@@ -161,16 +375,37 @@ function BreakdownFlow({
     debounceSave();
   }
   const start = useCallback(async () => {
+    // Checked locally before any priced call: nothing is sent or charged.
+    if (!briefReady(brief)) {
+      setPrecheck(checkBrief(brief));
+      setStep(0);
+      return;
+    }
+    setPrecheck(null);
+    if (!assistanceAvailable) {setError(assistanceReason);setStep(0);return;}
+    if (!priceReady) {
+      setError("Breakdown price unavailable. Retry the price before starting.");
+      return;
+    }
     if (!projectId) {
-      setError("Choose a project for the scene");
+      setError(projectId === NEW_PROJECT ? "Enter a project name" : "Choose a project for the scene");
       return;
     }
     setBusy(true);
     setError("");
     setStep(1);
+    let id: string;
+    try {
+      id = await ensureProject();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not create the project");
+      setStep(0);
+      setBusy(false);
+      return;
+    }
     try {
       const res = await apiRequest("POST", "/api/breakdowns", {
-        projectId,
+        projectId: id,
         brief,
         discipline,
         referenceKeys: references,
@@ -178,21 +413,89 @@ function BreakdownFlow({
       });
       const b = (await res.json()) as Breakdown;
       setBreakdown(b);
-      sessionStorage.setItem(`breakdown-draft:${projectId}`, b.id);
+      remember(`breakdown-draft:${id}`, b.id);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Breakdown failed");
+      const message = e instanceof Error ? e.message : "Breakdown failed";
+      setError(errorText(message));
+      // The run is stored as failed; load it so the failed state can retry it.
+      const failedId = failedBreakdownId(message);
+      if (failedId) remember(`breakdown-draft:${id}`, failedId);
+      if (failedId && isCurrent()) {
+        await apiRequest("GET", `/api/breakdowns/${failedId}`)
+          .then((r) => r.json())
+          .then((b: Breakdown) => setBreakdown(b))
+          .catch(() => undefined);
+      }
     } finally {
       setBusy(false);
     }
-  }, [projectId, brief, discipline, references, fixed, dimensions]);
+  }, [projectId, ensureProject, brief, discipline, references, fixed, dimensions, priceReady, isCurrent, remember, assistanceAvailable, assistanceReason]);
+  const retry = useCallback(async () => {
+    if (!latest.current || !priceReady || !assistanceAvailable) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await apiRequest("POST", `/api/breakdowns/${latest.current.id}/retry`, {});
+      setBreakdown((await res.json()) as Breakdown);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "Breakdown failed";
+      setError(errorText(message));
+      await apiRequest("GET", `/api/breakdowns/${latest.current.id}`)
+        .then((r) => r.json())
+        .then((b: Breakdown) => setBreakdown(b))
+        .catch(() => undefined);
+    } finally {
+      setBusy(false);
+    }
+  }, [priceReady, assistanceAvailable]);
+  const startFree = async (method: "manual" | "deterministic") => {
+    if (busy) return;
+    // The user has chosen free authoring. A late availability/quote reply
+    // must never revive the earlier assisted-entry intent over this draft.
+    started.current = true;
+    setError(""); setBusy(true);
+    try {
+      let request = freeRequest;
+      if (!request) {
+        if (!projectId) throw new Error("Choose a project for the draft");
+        if (method === "deterministic") deterministicBreakdown(brief); // Refuse missing scale before a project write.
+        const id = await ensureProject();
+        const input = { projectId: id, requestId: crypto.randomUUID(), brief: brief.trim() ? brief : "Manual scene elements", discipline,
+          ...(fixed ? {fixedDimensions: dimensions} : {}) };
+        request = method === "deterministic" ? { method, input } : {method, input:{...input,rows:[{
+          element:"New element",type:"set",quantity:1,size:{width:1,depth:1,height:1},material:"",sourcePhrase:null,
+        }]}};
+        sessionStorage.setItem(freeRequestKey,JSON.stringify(request));
+        setFreeRequest(request);
+      }
+      const draft = await createFreeBreakdown(request);
+      sessionStorage.removeItem(freeRequestKey); setFreeRequest(null);
+      remember(`breakdown-draft:${draft.projectId}`,draft.id);
+      if (!mounted.current || !isCurrent()) return;
+      if (draft.status === "confirmed" && draft.sceneId) { navigate(`/studio/${draft.sceneId}`); onClose(); return; }
+      setBrief(draft.brief); setDiscipline(draft.discipline);
+      setBreakdown(draft); setStep(1); setProjectId(draft.projectId);
+    } catch (error) {
+      if (error instanceof FreeDraftError && !error.uncertain) { sessionStorage.removeItem(freeRequestKey); setFreeRequest(null); }
+      if (mounted.current && isCurrent()) setError(error instanceof Error ? error.message : "Could not start a free draft");
+    } finally { if (mounted.current) setBusy(false); }
+  };
   useEffect(() => {
-    if (initial.startBreakdown && !started.current) {
+    if (!initial.startBreakdown || started.current || freeRequest) return;
+    // A short supplied brief fails the precheck at once, without a quote.
+    if (briefReady(brief) && (assistance.isError || (assistance.isSuccess && !assistanceAvailable))) {
+      started.current = true; setStep(0); return;
+    }
+    if ((priceReady && assistanceAvailable) || !briefReady(brief)) {
       started.current = true;
       void start();
     }
-  }, [initial.startBreakdown, start]);
+  }, [initial.startBreakdown, start, priceReady, brief, freeRequest, assistance.isError, assistance.isSuccess, assistanceAvailable]);
   useEffect(() => {
-    if (initial.startBreakdown || !projectId) return;
+    if (initial.startBreakdown || !projectId || projectId === NEW_PROJECT) return;
+    // The creation view's own default destination never pulls the user into a
+    // brief run; an entry's project or the user's choice does.
+    if (modeRef.current === "create" && !destinationTouched.current) return;
     const id = sessionStorage.getItem(storageKey);
     if (!id) return;
     let active = true;
@@ -200,6 +503,9 @@ function BreakdownFlow({
       .then((r) => r.json())
       .then((b: Breakdown) => {
         if (active && b.status !== "confirmed") {
+          // Reopening a pending brief run restores its step (#6, #353),
+          // even from the creation view: it is never charged twice.
+          setMode("brief");
           setBreakdown(b);
           setBrief(b.brief);
           setDiscipline(b.discipline);
@@ -211,7 +517,7 @@ function BreakdownFlow({
     return () => {
       active = false;
     };
-  }, [projectId, storageKey, initial.startBreakdown]);
+  }, [projectId, storageKey, initial.startBreakdown, destinationPicks]);
   useEffect(() => {
     if (breakdown?.status !== "working") return;
     const timer = setInterval(() => {
@@ -232,18 +538,34 @@ function BreakdownFlow({
       const res = await apiRequest(
         "POST",
         `/api/breakdowns/${latest.current.id}/confirm`,
-        {},
+        // #6: confirm only the rows the designer reviewed (#338 answers 409
+        // draft_changed if another tab edited them since).
+        { expectedUpdatedAt: latest.current.updatedAt },
       );
       const scene = (await res.json()) as Scene;
+      if (!mounted.current || !isCurrent()) return;
       sessionStorage.removeItem(storageKey);
       navigate(`/studio/${scene.id}`);
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Confirmation refused");
+      // The server's own sentence, e.g. the 409 for a blockout whose scene was
+      // deleted ("… It is not rebuilt; start a new breakdown from the brief."),
+      // not the raw "409: {json}" body.
+      setError(e instanceof Error ? errorText(e.message) : "Confirmation refused");
+      refusedConfirm.current = true;
     } finally {
       setBusy(false);
     }
-  }, [busy, saveNow, storageKey, navigate, onClose]);
+  }, [busy, saveNow, storageKey, navigate, onClose, isCurrent]);
+  // Disabling Draft blockout while it saved dropped focus to the page; after a
+  // refusal, put it back on the control the designer used, beside the alert.
+  const confirmButton = useRef<HTMLButtonElement>(null), refusedConfirm = useRef(false);
+  useEffect(() => {
+    if (busy || !refusedConfirm.current) return;
+    refusedConfirm.current = false;
+    const at = document.activeElement;
+    if (!at || at === document.body) confirmButton.current?.focus();
+  }, [busy]);
   useShortcut({
     id: "breakdown-confirm",
     label: "Draft blockout",
@@ -251,29 +573,87 @@ function BreakdownFlow({
     run: confirm,
     enabled: () => step === 2 && !busy && breakdown?.status === "draft",
   });
-  const empty = async () => {
-    if (!projectId) {
-      setError("Choose a project for the scene");
+  // One guard for click, Enter and a rapid double submit: one request at a time.
+  const sending = useRef(false);
+  /**
+   * The one free creation operation (#353): Projects, Scenes, Studio and the
+   * Brief footer all send POST /api/scenes/create. The request is stored
+   * before it is sent, so a lost acknowledgement retries the same request id
+   * (no duplicate) and Cancel before sending writes nothing.
+   */
+  const empty = async (start: CreationStart = "blank") => {
+    if (sending.current) return;
+    if (!pendingCreation && (!destinationId || (destinationId === NEW_PROJECT && !newProjectTitle.trim()))) {
+      setError(destinationId === NEW_PROJECT ? "Enter a project name" : "Choose a project for the scene");
       return;
     }
+    sending.current = true;
     setBusy(true);
     setError("");
     try {
-      const res = await apiRequest(
-        "POST",
-        `/api/projects/${projectId}/scenes`,
-        {
-          title: brief.trim().slice(0, 80) || "Untitled scene",
-          ...(fixed ? { bounds: dimensions } : {}),
-        },
-      );
+      const spatial = projects.find(project => project.id === destinationId)?.spatialConstraints;
+      const venue = boundsSchema.safeParse({width:spatial?.width,depth:spatial?.depth,height:spatial?.height});
+      const title = mode === "create" ? sceneName.trim() : brief.trim().slice(0, 80);
+      const request = pendingCreation ?? sceneCreationSchema.parse({
+        requestId: crypto.randomUUID(),
+        project: destinationId === NEW_PROJECT
+          ? { kind: "new", title: newProjectTitle.trim(), category: initial.newProject?.category ?? "stage-design" }
+          : { kind: "existing", id: destinationId },
+        title: title || "Untitled scene",
+        discipline,
+        bounds: fixed ? dimensions : venue.success ? venue.data : { width: 24, depth: 18, height: 12 },
+        ...(start !== "blank" ? { sample: start } : {}),
+      });
+      // Persist before dispatch. Closing the sheet or losing its acknowledgement
+      // must retry the same operation, including its original inputs.
+      sessionStorage.setItem(creationKey, JSON.stringify(request));
+      setPendingCreation(request);
+      let res: Response;
+      try {
+        res = await apiRequest("POST", "/api/scenes/create", request);
+      } catch (e) {
+        // A refusal the server answered for certain (4xx other than a lost
+        // reply) never committed: drop the stored request and keep the
+        // choices in the form, instead of offering a retry that cannot pass.
+        const status = e instanceof Error ? Number(/^(\d{3}):/.exec(e.message)?.[1]) : NaN;
+        if (status === 400 || status === 422) {
+          sessionStorage.removeItem(creationKey);
+          setPendingCreation(null);
+        }
+        throw e;
+      }
       const scene = (await res.json()) as Scene;
+      sessionStorage.removeItem(creationKey);
+      setPendingCreation(null);
+      if (!isCreationOwner()) return;
+      void queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
+      void queryClient.invalidateQueries({ queryKey: [`/api/projects/${scene.projectId}/scenes`] });
+      if (!mounted.current || !isCurrent()) return;
       navigate(`/studio/${scene.id}`);
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not create scene");
+      if (!mounted.current) return;
+      const reason = e instanceof Error ? errorText(e.message) : "Could not create scene";
+      const status = e instanceof Error ? Number(/^(\d{3}):/.exec(e.message)?.[1]) : NaN;
+      if (status === 400 || status === 422) {
+        // A certain refusal cleared the stored request; the form is back, so
+        // the next attempt starts a fresh Retry once / Create again sequence.
+        setFailures(0);
+        setFailure(null);
+        setError(reason);
+        return;
+      }
+      // No reply, or a 5xx (a gateway can answer after the Worker committed):
+      // the scene may exist, so only a 4xx counts as "not created".
+      const lost = !(status >= 400 && status < 500);
+      setFailures(n => n + 1);
+      setFailure({ at: new Date(), lost });
+      setError(lost
+        ? `Creation was not acknowledged. Retry the same request to recover its scene. ${reason}`
+        : reason);
     } finally {
-      setBusy(false);
+      sending.current = false;
+      if (mounted.current) setBusy(false);
     }
   };
   const upload = async (files: File[]) => {
@@ -284,26 +664,29 @@ function BreakdownFlow({
     setUploading(true);
     setError("");
     try {
-      const keys: string[] = [];
+      if (files.reduce((total, file) => total + file.size, 0) > MAX_REFERENCE_TOTAL_BYTES)
+        throw new Error("Reference images must total at most 15 MB");
       for (const file of files) {
-        if (
-          !["image/png", "image/jpeg", "image/webp", "image/gif"].includes(
-            file.type,
-          )
-        )
-          throw new Error("Use PNG, JPEG, WebP or GIF images");
-        if (file.size > 25 * 1024 * 1024)
-          throw new Error("Reference image exceeds 25 MB");
+        if (!(REFERENCE_IMAGE_TYPES as readonly string[]).includes(file.type))
+          throw new Error("Use PNG, JPEG or WebP images");
+        if (!file.size || file.size > MAX_REFERENCE_IMAGE_BYTES)
+          throw new Error("Each reference image must be non-empty and at most 5 MB");
+      }
+      for (const file of files) {
         const res = await fetch("/api/assets", {
           method: "POST",
           credentials: "include",
           headers: { "Content-Type": file.type },
           body: file,
         });
-        if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
-        keys.push((await res.json()).key);
+        if (!res.ok) throw await uploadFailure(res);
+        const receipt = await res.json();
+        if (typeof receipt?.key !== "string" || !receipt.key.trim())
+          throw new Error("Upload failed: missing asset receipt");
+        // Keep each acknowledged upload if a later file is interrupted, so
+        // retrying that file does not discard or upload its siblings again.
+        setReferences((values) => [...values, receipt.key]);
       }
-      setReferences((values) => [...values, ...keys]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Upload failed");
     } finally {
@@ -311,6 +694,17 @@ function BreakdownFlow({
     }
   };
   const active = hover === null ? null : breakdown?.rows[hover]?.source;
+  // Every attributed phrase, numbered like its row; the active row wins overlaps.
+  const sourceMarks = (() => {
+    const all = (breakdown?.rows ?? [])
+      .map((row, i) => ({ index: i, source: row.source }))
+      .filter((m): m is { index: number; source: NonNullable<BreakdownRow["source"]> } => !!m.source && m.source.end <= brief.length);
+    const ordered = [...all.filter((m) => m.index === hover), ...all.filter((m) => m.index !== hover)];
+    const kept: typeof all = [];
+    for (const m of ordered)
+      if (!kept.some((k) => m.source.start < k.source.end && k.source.start < m.source.end)) kept.push(m);
+    return kept.sort((a, b) => a.source.start - b.source.start);
+  })();
   let summary;
   try {
     summary = breakdown
@@ -319,6 +713,26 @@ function BreakdownFlow({
   } catch {
     summary = null;
   }
+  const addRow = () => {
+    if (!breakdown) return;
+    change({
+      ...breakdown,
+      rows: [
+        ...breakdown.rows,
+        { element: "New element", type: "set", quantity: 1, size: { width: 1, depth: 1, height: 1 }, material: "", sourcePhrase: null, source: null, assumed: true },
+      ],
+    });
+  };
+  const deleteRow = (index: number) => {
+    if (!breakdown || breakdown.rows.length <= 1) return;
+    setHover(null);
+    change({ ...breakdown, rows: breakdown.rows.filter((_, i) => i !== index) });
+  };
+  const typeCounts = breakdown
+    ? breakdownTypes
+        .map((t) => [t, breakdown.rows.filter((r) => r.type === t).reduce((n, r) => n + (Number.isFinite(r.quantity) ? r.quantity : 0), 0)] as const)
+        .filter(([, n]) => n > 0)
+    : [];
   const editRow = (index: number, patch: Partial<BreakdownRow>) => {
     if (!breakdown) return;
     change({
@@ -328,6 +742,59 @@ function BreakdownFlow({
       ),
     });
   };
+  if (pendingCreation) return (
+    <InterruptedCreation request={pendingCreation} projects={projectsQuery.data} failure={failure} failures={failures}
+      busy={busy} error={error} onRetry={() => void empty()}
+      onStartOver={() => {sessionStorage.removeItem(creationKey);setPendingCreation(null);setError("");setFailures(0);setFailure(null);void queryClient.invalidateQueries({queryKey:["/api/projects"]});}} />
+  );
+  if (mode === "create") {
+    const destination: DestinationState = projectsQuery.data
+      ? projectsQuery.data.length ? { state: "chosen", projects: projectsQuery.data } : { state: "empty" }
+      : projectsQuery.isError
+        ? { state: "failed", retry: () => void projectsQuery.refetch(), retrying: projectsQuery.isFetching }
+        : { state: "loading" };
+    return (
+      <CreationPanel
+        destination={destination}
+        projectId={destinationId}
+        onProjectChange={(id) => { destinationTouched.current = true; setProjectId(id); setDestinationPicks(n => n + 1); }}
+        projectName={newProjectTitle}
+        onProjectNameChange={setNewProjectTitle}
+        sceneName={sceneName}
+        onSceneNameChange={(name) => { sceneNameTouched.current = true; setSceneName(name); }}
+        start={creationStart}
+        onStartChange={(start) => {
+          setCreationStart(start);
+          if (!sceneNameTouched.current) setSceneName(start === "blank" ? "Scene 1" : FREE_SAMPLES[start].label);
+        }}
+        discipline={discipline}
+        onDisciplineChange={setDiscipline}
+        unitsLabel={units === "imperial" ? "feet and inches" : "metres"}
+        sizeFields={<>
+          <label className="flex gap-2 items-center min-h-11 sm:min-h-0">
+            <input type="checkbox" checked={fixed} onChange={(e) => setFixed(e.target.checked)} />
+            Set scene size
+          </label>
+          {fixed && (
+            <div className="grid grid-cols-3 gap-3">
+              {(["width", "depth", "height"] as const).map((axis) => (
+                <label key={axis}>
+                  {axis} ({units === "imperial" ? "ft & in" : "m"})
+                  <LengthInput aria-label={`Scene ${axis}`} min={0.1} value={dimensions[axis]} onCommit={v => setDimensions({ ...dimensions, [axis]: v })} />
+                </label>
+              ))}
+            </div>
+          )}
+          {!fixed && <p className="text-muted-foreground text-xs">Size · {formatLength(24, units)} × {formatLength(18, units)} × {formatLength(12, units)}, or the project venue when it has one.</p>}
+        </>}
+        busy={busy}
+        error={error}
+        onCreate={() => void empty(creationStart)}
+        onCancel={onClose}
+        onWriteBrief={() => { setError(""); setMode("brief"); }}
+      />
+    );
+  }
   return (
     <div className="py-5 space-y-5 text-xs font-mono">
       <nav className="flex gap-6 border-b pb-3" aria-label="New scene steps">
@@ -340,14 +807,37 @@ function BreakdownFlow({
           </span>
         ))}
       </nav>
+      {priceQuery.isError && assistanceAvailable && step !== 2 && (
+        <div role="alert" className="border border-destructive p-3">
+          Breakdown price unavailable. Retry before starting a model call.
+          <Button variant="outline" disabled={priceQuery.isFetching} onClick={() => void priceQuery.refetch()}>Retry price</Button>
+        </div>
+      )}
       {error && (
         <div
           role="alert"
           className="border border-destructive p-3 whitespace-pre-wrap break-words"
         >
-          {error}
+          <ErrorMessage message={error} />
+          {closeRefused && <Button variant="outline" onClick={onClose}>Discard unsaved edits and close</Button>}
         </div>
       )}
+      {(!breakdown || breakdown.status === "failed") && <section aria-label="Free breakdown authoring" className="border p-3 space-y-3">
+        <h2 className="font-serif text-xl">Write an editable breakdown · free</h2>
+        <p>No model or image analysis. Manual rows begin with assumed 1 m boxes for you to edit. The explicit-lines/v1 recipe reads only named elements and supplied dimensions; its room boxes are proxies, not surveyed geometry.</p>
+        {freeRequest ? <>
+          <p role="status">An earlier draft request has no acknowledgement. Recover its original inputs before starting another.</p>
+          <Button disabled={busy} onClick={() => void startFree(freeRequest.method)}>Retry original draft</Button>
+        </> : <>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={busy} onClick={() => void startFree("manual")}>Write rows manually</Button>
+            <Button variant="outline" disabled={busy || !brief.trim()} onClick={() => void startFree("deterministic")}>Parse explicit dimensions</Button>
+            <Button variant="outline" disabled={busy} onClick={() => {setBrief(THREE_ROOM_BRIEF);setStep(0);setPrecheck(null);}}>Use three-room sample</Button>
+          </div>
+          <p>Recipe: Name | set/prop/light/people | quantity | width x depth x height (each with units) | material. Prefix a room name with “room:”. Missing scale stays unresolved; edit manually instead. These actions do not analyze or attach images. Keep project reference files in Files; existing saved brief drafts are unchanged.</p>
+        </>}
+        <p className="text-muted-foreground">Hosted assistance remains unavailable under the current execution policy. Free authoring does not require its historical quote.</p>
+      </section>}
       {step === 0 && (
         <>
           <label className="block">
@@ -358,6 +848,7 @@ function BreakdownFlow({
               onChange={(e) => setProjectId(e.target.value)}
             >
               <option value="">Choose a project</option>
+              <option value={NEW_PROJECT}>{initial.newProject ? `New project: ${newProjectTitle}` : "Create a new project"}</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.title}
@@ -365,15 +856,63 @@ function BreakdownFlow({
               ))}
             </select>
           </label>
-          <label className="block">
-            Design brief or script page
-            <Textarea
-              className="min-h-40 mt-2"
-              value={brief}
-              onChange={(e) => setBrief(e.target.value)}
-              placeholder="INT. ORBITAL OPERA HOUSE, NIGHT. A circular stage under a floating ring truss…"
-            />
-          </label>
+          {projectId === NEW_PROJECT && <label className="block">Project name
+            <Input value={newProjectTitle} maxLength={200} onChange={e => setNewProjectTitle(e.target.value)} />
+          </label>}
+          <p className="text-muted-foreground">Create an empty scene below: 0 credits, no model call. Choose its discipline and optional dimensions before creating.</p>
+          {precheck && (
+            <div role="alert" className="border border-destructive p-3 space-y-2" data-testid="brief-precheck">
+              <p>
+                Too short to break down: {countWords(brief)} word{countWords(brief) === 1 ? "" : "s"}
+                {countWords(brief) < MIN_BRIEF_WORDS ? `, and at least ${MIN_BRIEF_WORDS} are needed` : ""}.
+              </p>
+              <ul className="space-y-1" aria-label="Brief checks">
+                {precheck.map((c) => (
+                  <li key={c.key} className="grid grid-cols-[1rem_1fr] gap-2">
+                    <span aria-hidden className={c.ok ? "text-primary" : c.blocking ? "text-destructive" : "text-amber-500"}>
+                      {c.ok ? "✓" : "✕"}
+                    </span>
+                    <span>
+                      <span className="sr-only">{c.ok ? "Passed: " : c.blocking ? "Failed: " : "Advisory: "}</span>
+                      {c.label} · {c.hint}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <p className="text-muted-foreground">Nothing was generated and no credits were used.</p>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor={`${briefHelpId}-brief`}>Design brief or script page</label>
+            <span className="flex gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => { setBrief(SAMPLE_BRIEF); setPrecheck(null); }}>
+                Use sample
+              </Button>
+              <Button type="button" variant="outline" size="sm" disabled={!brief} onClick={() => { setBrief(""); setPrecheck(null); }}>
+                Clear
+              </Button>
+            </span>
+          </div>
+          <Textarea
+            id={`${briefHelpId}-brief`}
+            className="min-h-40"
+            value={brief}
+            onChange={(e) => { setBrief(e.target.value); setPrecheck(null); }}
+            aria-describedby={briefHelpId}
+            aria-invalid={precheck ? true : undefined}
+            placeholder="INT. ORBITAL OPERA HOUSE, NIGHT. A circular stage under a floating ring truss…"
+          />
+          <p id={briefHelpId} className="flex flex-wrap justify-between gap-2 text-muted-foreground" data-testid="brief-readiness">
+            <span>
+              {countWords(brief)} word{countWords(brief) === 1 ? "" : "s"} · {brief.length} characters ·{" "}
+              {!brief.trim()
+                ? `at least ${MIN_BRIEF_WORDS} words`
+                : countWords(brief) < MIN_BRIEF_WORDS
+                  ? `${MIN_BRIEF_WORDS - countWords(brief)} more word${MIN_BRIEF_WORDS - countWords(brief) === 1 ? "" : "s"} needed`
+                  : "ready to break down"}
+            </span>
+            <span>Scene headings (INT. / EXT.) set the location</span>
+          </p>
           <label className="block">
             Discipline
             <select
@@ -402,7 +941,7 @@ function BreakdownFlow({
                 className="block my-2"
                 type="file"
                 multiple
-                accept="image/png,image/jpeg,image/webp,image/gif"
+                accept={REFERENCE_IMAGE_TYPES.join(",")}
                 disabled={uploading || references.length >= 6}
                 onChange={(e) => void upload(Array.from(e.target.files ?? []))}
               />
@@ -439,19 +978,8 @@ function BreakdownFlow({
             <div className="grid grid-cols-3 gap-3">
               {(["width", "depth", "height"] as const).map((axis) => (
                 <label key={axis}>
-                  {axis} (m)
-                  <Input
-                    type="number"
-                    min="0.1"
-                    step="0.1"
-                    value={dimensions[axis]}
-                    onChange={(e) =>
-                      setDimensions({
-                        ...dimensions,
-                        [axis]: e.target.valueAsNumber,
-                      })
-                    }
-                  />
+                  {axis} ({units === 'imperial' ? 'ft & in' : 'm'})
+                  <LengthInput aria-label={`Scene ${axis}`} min={0.1} value={dimensions[axis]} onCommit={v => setDimensions({ ...dimensions, [axis]:v })} />
                 </label>
               ))}
             </div>
@@ -460,9 +988,24 @@ function BreakdownFlow({
             <summary>Advanced · whole-scene parameters</summary>
             <WholeSceneParameters value={parameters} />
           </details>
-          <CostLine />
+          {!assistanceAvailable ? <p role="status">{assistanceReason} No assisted run will start here.</p> : price && !priceQuery.isError ? (
+            <div data-testid="breakdown-price">
+              <CostLine state="known" amount={price.credits} unit={price.unit} />
+              <p className="text-xs text-muted-foreground">
+                ${price.usd.toFixed(2)} · one model call ({price.model.split("/").pop()}) · about{" "}
+                {price.minutes} min
+              </p>
+              {price.imagesNote && (
+                <p className="text-xs text-muted-foreground" data-testid="images-note">
+                  {price.imagesNote}
+                </p>
+              )}
+            </div>
+          ) : (
+            <CostLine state={priceQuery.isError ? "unavailable" : "estimating"} unavailableReason="price could not be read" />
+          )}
           <Button
-            disabled={busy || uploading || !brief.trim()}
+            disabled={busy || uploading || !brief.trim() || !priceReady || !assistanceAvailable}
             onClick={() => void start()}
           >
             Start breakdown
@@ -547,31 +1090,43 @@ function BreakdownFlow({
                 </label>
               </div>
               <div className="grid lg:grid-cols-[1fr_3fr] gap-4">
-                <div className="border p-3 whitespace-pre-wrap leading-6">
-                  {active ? (
-                    <>
-                      {brief.slice(0, active.start)}
-                      <mark>{brief.slice(active.start, active.end)}</mark>
-                      {brief.slice(active.end)}
-                    </>
-                  ) : (
-                    brief
-                  )}
+                <div role="region" aria-label="Brief source" className="border p-3 whitespace-pre-wrap leading-6">
+                  {sourceMarks.length
+                    ? sourceMarks.map((m, k) => {
+                        const from = k === 0 ? 0 : sourceMarks[k - 1].source.end;
+                        const text = brief.slice(m.source.start, m.source.end);
+                        const isActive = active && m.index === hover;
+                        return (
+                          <span key={m.index}>
+                            {brief.slice(from, m.source.start)}
+                            <sup aria-hidden className={isActive ? "text-primary" : "text-muted-foreground"}>{m.index + 1}</sup>
+                            {isActive ? (
+                              <mark className="bg-primary/15 text-foreground">{text}</mark>
+                            ) : (
+                              <span className="underline decoration-dotted underline-offset-4" data-source-row={m.index + 1}>{text}</span>
+                            )}
+                            {k === sourceMarks.length - 1 && brief.slice(m.source.end)}
+                          </span>
+                        );
+                      })
+                    : brief}
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left">
+                <div role="region" aria-label="Breakdown elements" tabIndex={0} className="overflow-x-auto">
+                  <table className="w-full min-w-[56rem] border-collapse text-left">
                     <thead>
                       <tr>
                         {[
+                          "#",
                           "Element",
                           "Type",
                           "Qty",
-                          "Size (metres)",
+                          units === "imperial" ? "Size (ft & in)" : "Size (metres)",
                           "Material",
                           "Source",
-                        ].map((h) => (
-                          <th className="border-b p-2" key={h}>
-                            {h}
+                          "",
+                        ].map((h, k) => (
+                          <th className="border-b p-2" key={k}>
+                            {h || <span className="sr-only">Actions</span>}
                           </th>
                         ))}
                       </tr>
@@ -582,12 +1137,15 @@ function BreakdownFlow({
                           key={i}
                           className="border-b"
                           onMouseEnter={() => setHover(i)}
-                          onMouseLeave={() => setHover(null)}
+                          onMouseLeave={(event) => { if (!event.currentTarget.contains(document.activeElement)) setHover(null); }}
                           onFocus={() => setHover(i)}
+                          onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setHover(null); }}
                         >
+                          <td className="p-2 text-muted-foreground">{i + 1}</td>
                           <td>
                             <Input
                               aria-label={`Element ${i + 1}`}
+                              className="min-w-32"
                               value={row.element}
                               onChange={(e) =>
                                 editRow(i, { element: e.target.value })
@@ -630,22 +1188,8 @@ function BreakdownFlow({
                                   className="inline-flex items-center"
                                 >
                                   <span className="sr-only">{axis}</span>
-                                  <Input
-                                    aria-label={`${axis} ${i + 1}`}
-                                    type="number"
-                                    className="w-20"
-                                    step="0.1"
-                                    value={row.size[axis]}
-                                    onChange={(e) =>
-                                      editRow(i, {
-                                        size: {
-                                          ...row.size,
-                                          [axis]: e.target.valueAsNumber,
-                                        },
-                                      })
-                                    }
-                                  />
-                                  <span className="text-muted-foreground mr-1">
+                                  <LengthInput aria-label={`${axis} ${i + 1}`} className="w-32" min={0.01} value={row.size[axis]} onCommit={v => editRow(i, {size:{...row.size,[axis]:v}})} />
+                                  <span className="text-muted-foreground mr-1 whitespace-nowrap">
                                     {formatLength(row.size[axis])}
                                   </span>
                                 </label>
@@ -655,6 +1199,7 @@ function BreakdownFlow({
                           <td>
                             <Input
                               aria-label={`Material ${i + 1}`}
+                              className="min-w-28"
                               value={row.material}
                               onChange={(e) =>
                                 editRow(i, { material: e.target.value })
@@ -664,6 +1209,7 @@ function BreakdownFlow({
                           <td>
                             <Input
                               aria-label={`Source ${i + 1}`}
+                              className="min-w-40"
                               value={row.sourcePhrase ?? ""}
                               onChange={(e) =>
                                 editRow(i, {
@@ -675,27 +1221,57 @@ function BreakdownFlow({
                               <span className="text-amber-500">assumed</span>
                             )}
                           </td>
+                          <td>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Delete element ${i + 1}`}
+                              title={breakdown.rows.length <= 1 ? "A breakdown needs at least one element" : undefined}
+                              disabled={saving || breakdown.rows.length <= 1}
+                              onClick={() => deleteRow(i)}
+                            >
+                              ×
+                            </Button>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
               </div>
-              <Button
-                disabled={saving}
-                onClick={async () => {
-                  if (await saveNow()) setStep(2);
-                }}
-              >
-                Review confirmation
-              </Button>
+              <div className="flex flex-col sm:flex-row gap-3">
+                <Button type="button" variant="outline" disabled={saving} onClick={addRow}>
+                  + Add element
+                </Button>
+                <Button
+                  disabled={saving}
+                  onClick={async () => {
+                    if (await saveNow()) setStep(2);
+                  }}
+                >
+                  Review confirmation
+                </Button>
+              </div>
             </>
           ) : (
-            <div>
-              <p>No breakdown available. {breakdown?.error}</p>
-              <Button variant="outline" onClick={() => setStep(0)}>
-                Edit brief and retry
-              </Button>
+            <div data-testid="breakdown-failed" className="space-y-3">
+              <div>No breakdown available. {breakdown?.error && <ErrorMessage message={breakdown.error} />}</div>
+              <p className="text-sm text-muted-foreground">
+                Nothing was added to a scene. A model or validation failure can be
+                retried as is; a brief that is too short needs editing first.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-3">
+                <Button variant="outline" onClick={() => setStep(0)}>
+                  Edit brief and retry
+                </Button>
+                {breakdown?.status === "failed" && (
+                  <Button disabled={busy || !priceReady || !assistanceAvailable} onClick={() => void retry()} data-testid="button-retry-breakdown">
+                    Retry this brief
+                    {price ? ` · ${price.credits} ${price.unit}` : ""}
+                  </Button>
+                )}
+              </div>
             </div>
           )}
         </>
@@ -709,24 +1285,52 @@ function BreakdownFlow({
             {formatLength(summary?.depth ?? 0)} · height{" "}
             {formatLength(summary?.height ?? 0)}
           </p>
+          <ul className="flex flex-wrap gap-2" aria-label="Blockout summary">
+            <li className="border px-2 py-0.5" data-testid="confirm-type-counts">
+              {typeCounts.map(([t, n]) => `${n} ${t}`).join(" · ") || "no units"}
+            </li>
+            <li className="border px-2 py-0.5 capitalize">{breakdown.discipline}</li>
+            <li className="border px-2 py-0.5">
+              {breakdown.fixedDimensions
+                ? `fixed ${formatLength(breakdown.fixedDimensions.width)} × ${formatLength(breakdown.fixedDimensions.depth)} × ${formatLength(breakdown.fixedDimensions.height)}`
+                : "footprint from brief"}
+            </li>
+          </ul>
+          {(breakdown.header.period || breakdown.header.mood || breakdown.header.palette.length > 0 || breakdown.header.performerCount > 0) && (
+            <p className="flex flex-wrap items-center gap-2 text-muted-foreground" data-testid="confirm-header">
+              {[breakdown.header.period, breakdown.header.mood].filter(Boolean).join(" · ")}
+              {breakdown.header.palette.length > 0 && (
+                <span className="flex gap-1" aria-hidden>
+                  {breakdown.header.palette.map((colour, i) => (
+                    <span key={i} className="h-3 w-3 border" style={{ backgroundColor: colour }} />
+                  ))}
+                </span>
+              )}
+              {breakdown.header.palette.length > 0 && <span className="sr-only">Palette: {breakdown.header.palette.join(", ")}</span>}
+              {breakdown.header.performerCount > 0 && (
+                <span>· {breakdown.header.performerCount} performer{breakdown.header.performerCount === 1 ? "" : "s"}</span>
+              )}
+            </p>
+          )}
           <p className="text-muted-foreground">
             One measured box per unit. Materials and confirmed dimensions are
             retained. No meshes are generated.
           </p>
-          <CostLine />
-          <p>Time estimate unavailable · local validation and save only</p>
-          <div className="flex gap-3">
+          {/* Confirm makes no model call: boxes are validated and saved. */}
+          <CostLine state="known" amount={0} unit={price?.unit ?? "credits"} />
+          <p>Time estimate · under a minute · validation and save only, no model call</p>
+          <div className="flex flex-col sm:flex-row gap-3">
             <Button variant="outline" onClick={() => setStep(1)}>
               Back to breakdown
             </Button>
-            <Button disabled={busy || saving} onClick={() => void confirm()}>
+            <Button ref={confirmButton} disabled={busy || saving} onClick={() => void confirm()}>
               {busy ? "Saving blockout…" : "Draft blockout"}{" "}
               <kbd className="ml-3">⌘↵</kbd>
             </Button>
           </div>
         </>
       )}
-      <footer className="border-t pt-4 flex justify-between items-center">
+      <footer className="border-t pt-4 flex flex-col sm:flex-row gap-3 sm:justify-between sm:items-center">
         <span className="text-muted-foreground">
           No model call for an empty scene
         </span>

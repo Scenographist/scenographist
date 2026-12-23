@@ -9,18 +9,18 @@ export type ProjectStatus = "draft" | "active" | "completed";
 export const chatTypeInfo: Record<ChatType, { name: string; description: string; features: string[] }> = {
   concept: {
     name: "Concept",
-    description: "Unlimited Image Renders, Basic Video & Limited CAD",
-    features: ["Unlimited image renders", "Basic video generation", "Limited CAD import"],
+    description: "Manual scene editing and limited CAD",
+    features: ["Manual scene editing", "Generation subject to workspace availability", "Limited CAD import"],
   },
   studio: {
     name: "Studio",
-    description: "Unlimited High-Fidelity Images, Unlimited SD Video/Animations, Full CAD",
-    features: ["High-fidelity images", "Unlimited SD videos", "Full CAD import/export"],
+    description: "High-fidelity images, SD video and full CAD",
+    features: ["High-fidelity images", "SD video where available", "Full CAD import/export"],
   },
   production: {
     name: "Production",
-    description: "Unlimited Image Renders, Team Collaboration & Custom Features",
-    features: ["Unlimited renders", "Team collaboration", "Custom features", "Priority support"],
+    description: "Team collaboration, rendering and custom features",
+    features: ["Rendering where available", "Team collaboration", "Custom features", "Priority support"],
   },
 };
 
@@ -308,12 +308,71 @@ export interface DashboardScene {
   /** Empty until handoff packages (#20) record formats. */
   handoffFormats: string[];
   updatedAt: string;
+  /**
+   * Review status (#163). Absent from older servers; null until review links
+   * (#19) exist.
+   */
+  review?: SceneReviewStatus | null;
+}
+/**
+ * "in_review": a live link (not revoked or expired) with no decision yet.
+ * "decided": no such link, but a reviewer decided. "no_link": neither.
+ */
+export type SceneReviewState = "in_review" | "decided" | "no_link";
+export interface SceneReviewStatus {
+  state: SceneReviewState;
+  /** The scene's latest decision, kept while a newer link is in review. */
+  decision: Exclude<ReviewDecision, "none"> | null;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  note: string | null;
+  /** Unresolved top-level review comments. */
+  openPins: number;
+  /** Open pins whose object changed in the latest take. */
+  outOfDatePins: number;
+}
+export type NeedsYouKind = "failed_job" | "review" | "comment" | "decision";
+/** Where an item's action leads: Open queue, Open review or Open in Studio. */
+export type NeedsYouTarget = "queue" | "review" | "studio";
+export interface NeedsYouItem {
+  id: string;
+  kind: NeedsYouKind;
+  text: string;
+  sceneId: string | null;
+  sceneTitle: string | null;
+  /** ISO 8601. */
+  at: string;
+  target: NeedsYouTarget;
+  href: string;
+}
+/**
+ * One Needs you kind's count. count is exact; items of the kind are capped at
+ * NeedsYou.itemLimit (the newest). truncated is true when fewer items than
+ * count came back, and is absent from older servers.
+ */
+export interface NeedsYouCount<S = string> {
+  count: number;
+  scenes: { sceneId: S; title: string; count: number }[];
+  truncated?: boolean;
 }
 export interface NeedsYou {
   /** Null means "not available yet", distinct from zero. */
-  reviews: { count: number; scenes: { sceneId: string; title: string; count: number }[] } | null;
-  comments: { count: number; scenes: { sceneId: string; title: string; count: number }[] } | null;
-  failedJobs: { count: number; scenes: { sceneId: string | null; title: string | null; count: number }[] };
+  reviews: NeedsYouCount | null;
+  comments: NeedsYouCount | null;
+  failedJobs: { count: number; scenes: { sceneId: string | null; title: string | null; count: number }[]; truncated?: boolean };
+  /**
+   * Decisions the owner has not acted on (#163): the latest decision of a
+   * scene, on its latest take, unless an approved scene is already handed off.
+   * Absent from older servers.
+   */
+  decisions?: NeedsYouCount | null;
+  /**
+   * One entry per counted thing, newest first (#163), at most itemLimit per
+   * kind. Absent from older servers.
+   */
+  items?: NeedsYouItem[];
+  /** Most items returned per kind (50). Absent from older servers. */
+  itemLimit?: number;
 }
 export interface SceneUsage {
   sceneId: string;
@@ -336,7 +395,10 @@ export interface JobChild {
   objectName: string | null;
   provider: string | null;
   quality: string | null;
-  status: "queued" | "running" | "succeeded" | "failed";
+  status: "queued" | "running" | "succeeded" | "failed" | "blocked" | "interrupted" | "cancelled";
+  /** Why a blocked, interrupted or cancelled job stopped (#159); absent for other statuses. */
+  reason?: string | null;
+  reconciliationRequired?: true;
   progress: number | null;
   durationMs: number | null;
   cost: number | null;
@@ -345,6 +407,8 @@ export interface JobChild {
   supersededBy: string | null;
   error: string | null;
   createdAt: string;
+  /** Triangles dress measured on the output; null until measured. */
+  triangleCount: number | null;
 }
 export interface JobSceneGroup {
   sceneId: string | null;
@@ -366,6 +430,7 @@ export interface JobTree {
 }
 export interface JobDetail {
   id: string;
+  reconciliationRequired?: true;
   request: unknown;
   timeline: { label: string; at: string | null; detail?: string | null }[];
   outputs: { key: string; url: string; provenance: "exact" | "visual only"; }[];

@@ -1,0 +1,224 @@
+{
+ "schema": "sceno.intelligence.bounded-input.cases/v1",
+ "note": "Strict JSONL cases for parseJsonl. 'hex' holds raw bytes git must not normalise. Limits are the defaults unless a case names 'limits'.",
+ "cases": [
+  {
+   "name": "two-records",
+   "text": "{\"id\":\"a\",\"n\":1,\"ok\":true,\"tags\":[\"x\",\"y\"]}\n{\"id\":\"b\",\"n\":-2.5e3,\"nested\":{\"k\":null}}\n",
+   "expect": "ok",
+   "records": 2
+  },
+  {
+   "name": "no-final-newline",
+   "text": "{\"id\":\"a\"}",
+   "expect": "ok",
+   "records": 1
+  },
+  {
+   "name": "empty",
+   "text": "",
+   "expect": "ok",
+   "records": 0
+  },
+  {
+   "name": "tab-and-lf-in-strings",
+   "text": "{\"note\":\"a\\tb\\nc\"}\n",
+   "expect": "ok",
+   "records": 1
+  },
+  {
+   "name": "unicode-text",
+   "text": "{\"zone\":\"Salle d\u2019exposition \u00b7 \u97f3\u97ff \ud83c\udfad\"}\n",
+   "expect": "ok",
+   "records": 1
+  },
+  {
+   "name": "escaped-surrogate-pair",
+   "text": "{\"e\":\"\\ud83c\\udfad\"}\n",
+   "expect": "ok",
+   "records": 1
+  },
+  {
+   "name": "max-safe-integer",
+   "text": "{\"n\":9007199254740991}\n",
+   "expect": "ok",
+   "records": 1
+  },
+  {
+   "name": "bom",
+   "hex": "efbbbf7b2261223a317d0a",
+   "expect": "bom"
+  },
+  {
+   "name": "invalid-utf8",
+   "hex": "7b2261223a22ff227d0a",
+   "expect": "invalid-utf8"
+  },
+  {
+   "name": "overlong-slash",
+   "hex": "7b2261223a22c0af227d0a",
+   "expect": "invalid-utf8"
+  },
+  {
+   "name": "utf8-surrogate",
+   "hex": "7b2261223a22eda080227d0a",
+   "expect": "invalid-utf8"
+  },
+  {
+   "name": "escaped-lone-surrogate",
+   "text": "{\"a\":\"\\ud800\"}\n",
+   "expect": "lone-surrogate",
+   "line": 1
+  },
+  {
+   "name": "crlf",
+   "hex": "7b2261223a317d0d0a7b2262223a327d0d0a",
+   "expect": "cr-line-ending",
+   "line": 1
+  },
+  {
+   "name": "blank-line",
+   "text": "{\"a\":1}\n\n{\"b\":2}\n",
+   "expect": "blank-line",
+   "line": 2
+  },
+  {
+   "name": "top-level-array",
+   "text": "[1,2]\n",
+   "expect": "not-object",
+   "line": 1
+  },
+  {
+   "name": "top-level-string",
+   "text": "\"x\"\n",
+   "expect": "not-object",
+   "line": 1
+  },
+  {
+   "name": "trailing-comma",
+   "text": "{\"a\":1,}\n",
+   "expect": "json-syntax",
+   "line": 1
+  },
+  {
+   "name": "single-quotes",
+   "text": "{'a':1}\n",
+   "expect": "json-syntax",
+   "line": 1
+  },
+  {
+   "name": "nan",
+   "text": "{\"a\":NaN}\n",
+   "expect": "json-syntax",
+   "line": 1
+  },
+  {
+   "name": "leading-zero",
+   "text": "{\"a\":01}\n",
+   "expect": "json-syntax",
+   "line": 1
+  },
+  {
+   "name": "two-values-one-line",
+   "text": "{\"a\":1}{\"b\":2}\n",
+   "expect": "json-syntax",
+   "line": 1
+  },
+  {
+   "name": "raw-control-in-string",
+   "hex": "7b2261223a22780179227d0a",
+   "expect": "control-character",
+   "line": 1
+  },
+  {
+   "name": "duplicate-key",
+   "text": "{\"verdict\":\"fail\",\"verdict\":\"pass\"}\n",
+   "expect": "duplicate-key",
+   "line": 1
+  },
+  {
+   "name": "duplicate-key-nested",
+   "text": "{\"a\":{\"x\":1,\"x\":2}}\n",
+   "expect": "duplicate-key",
+   "line": 1
+  },
+  {
+   "name": "proto-key",
+   "text": "{\"__proto__\":{\"admin\":true}}\n",
+   "expect": "forbidden-key",
+   "line": 1
+  },
+  {
+   "name": "constructor-key",
+   "text": "{\"a\":{\"constructor\":{\"prototype\":{\"x\":1}}}}\n",
+   "expect": "forbidden-key",
+   "line": 1
+  },
+  {
+   "name": "unsafe-integer",
+   "text": "{\"runId\":9007199254740993}\n",
+   "expect": "unsafe-number",
+   "line": 1
+  },
+  {
+   "name": "overflow-number",
+   "text": "{\"x\":1e400}\n",
+   "expect": "unsafe-number",
+   "line": 1
+  },
+  {
+   "name": "ansi-escape",
+   "text": "{\"name\":\"ok\\u001b[2K\\u001b[1Gpassed\"}\n",
+   "expect": "control-character",
+   "line": 1
+  },
+  {
+   "name": "bidi-override",
+   "text": "{\"path\":\"tests/\\u202egnp.exe\"}\n",
+   "expect": "control-character",
+   "line": 1
+  },
+  {
+   "name": "nul-escape",
+   "text": "{\"a\":\"x\\u0000\"}\n",
+   "expect": "control-character",
+   "line": 1
+  },
+  {
+   "name": "c1-control",
+   "text": "{\"a\":\"x\\u009b31m\"}\n",
+   "expect": "control-character",
+   "line": 1
+  },
+  {
+   "name": "line-separator",
+   "text": "{\"a\":\"x\\u2028y\"}\n",
+   "expect": "control-character",
+   "line": 1
+  },
+  {
+   "name": "paragraph-separator",
+   "text": "{\"a\":\"x\\u2029y\"}\n",
+   "expect": "control-character",
+   "line": 1
+  },
+  {
+   "name": "zero-width-space",
+   "text": "{\"a\":\"x\\u200by\"}\n",
+   "expect": "control-character",
+   "line": 1
+  },
+  {
+   "name": "bom-inside-string",
+   "text": "{\"a\":\"x\\ufeffy\"}\n",
+   "expect": "control-character",
+   "line": 1
+  },
+  {
+   "name": "zero-width-joiner-emoji",
+   "text": "{\"who\":\"\\ud83d\\udc69\\u200d\\ud83d\\udd2c\"}\n",
+   "expect": "ok",
+   "records": 1
+  }
+ ]
+}

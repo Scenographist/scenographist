@@ -1,0 +1,502 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import ReviewPage from "@/pages/review";
+import type { Scene } from "@shared/scene";
+
+const scene: Scene = {
+  id: "scene",
+  projectId: "project",
+  title: "Main stage",
+  discipline: "stage",
+  revision: 3,
+  settings: {},
+  bounds: { width: 24, depth: 18, height: 12 },
+  objects: [
+    {
+      id: "gen",
+      parentId: null,
+      name: "Bar counter",
+      group: "set",
+      role: "bar",
+      kind: "box",
+      params: {},
+      position: { x: 0, y: 0.5, z: 0 },
+      size: { width: 3, height: 1, depth: 1 },
+      rotation: { x: 0, y: 0, z: 0 },
+      status: "draft",
+      asset: null,
+      material: null,
+      notes: null,
+      visible: true,
+      locked: false,
+      provenance: "visual only",
+    },
+  ],
+};
+const respond = (status: number, body: unknown) =>
+  Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+
+class FakeSocket {
+  static instances: FakeSocket[] = [];
+  constructor() { FakeSocket.instances.push(this); }
+  static OPEN = 1;
+  readyState = 0;
+  sent: unknown[] = [];
+  onopen?: () => void;
+  onmessage?: (e: unknown) => void;
+  onclose?: (e: { code: number; reason?: string }) => void;
+  // Like a browser: sending before the socket opens throws.
+  send(data: string) {
+    if (this.readyState !== FakeSocket.OPEN) throw new DOMException("Still in CONNECTING state.", "InvalidStateError");
+    this.sent.push(JSON.parse(data));
+  }
+  open() { this.readyState = FakeSocket.OPEN; this.onopen?.(); }
+  close() {}
+}
+beforeEach(() => {
+  vi.stubGlobal("WebSocket", FakeSocket);
+  vi.stubGlobal("matchMedia", () => ({ addEventListener() {}, removeEventListener() {} }));
+});
+// The command palette's list (cmdk) measures itself; jsdom has neither API.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= () => {};
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+  FakeSocket.instances = [];
+});
+
+it("shows a refusal and no scene for a revoked link", async () => {
+  vi.stubGlobal("fetch", vi.fn(() => respond(410, { error: "This review link has been revoked" })));
+  render(<ReviewPage token="t" />);
+  expect((await screen.findByRole("alert")).textContent).toContain("revoked");
+  expect(screen.queryByText("Main stage")).toBeNull();
+});
+
+it("asks for the password and keeps the grant", async () => {
+  const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+    if (url.endsWith("/unlock")) return respond(200, { grant: "g1" });
+    const grant = new Headers(init?.headers).get("X-Review-Grant");
+    if (!grant) return respond(401, { error: "This review link needs a password", details: { passwordRequired: true } });
+    if (url.endsWith("/comments")) return respond(200, { threads: [], decisions: [] });
+    return respond(200, {
+      link: { access: "view", takeName: "Revision 3", takeDate: "2026-12-04T10:00:00Z", sceneName: "Main stage" },
+      scene,
+      viewpoints: [],
+    });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(<ReviewPage token="t" />);
+  fireEvent.change(await screen.findByLabelText("Password"), { target: { value: "secret" } });
+  fireEvent.click(screen.getByRole("button", { name: "Open" }));
+  expect(await screen.findByText("Main stage")).toBeTruthy();
+  expect(sessionStorage.getItem("review-grant:t")).toBe("g1");
+  // View links offer no decision bar.
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(screen.getByText(/Revision 3/)).toBeTruthy();
+});
+
+it("moves between guided stops with the arrow keys and tags generated objects", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      url.endsWith("/comments")
+        ? respond(200, { threads: [], decisions: [] })
+        : respond(200, {
+            link: { access: "comment", takeName: "Revision 3", takeDate: "2026-12-04T10:00:00Z", sceneName: "Main stage" },
+            scene,
+            viewpoints: ["From the house", "Upstage looking out"].map((name, i) => ({
+              id: `vp-${i}`,
+              name,
+              position: { x: 0, y: 1.6, z: 10 },
+              target: { x: 0, y: 1, z: 0 },
+            })),
+          }),
+    ),
+  );
+  render(<ReviewPage token="t" />);
+  const first = await screen.findByRole("button", { name: "From the house" });
+  fireEvent.keyDown(document.body, { key: "ArrowRight" });
+  await waitFor(() => expect(first.getAttribute("aria-current")).toBe("step"));
+  fireEvent.keyDown(document.body, { key: "ArrowRight" });
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Upstage looking out" }).getAttribute("aria-current")).toBe("step"),
+  );
+  expect((screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByText(/Objects in this take/));
+  expect(screen.getByText("visual only")).toBeTruthy();
+});
+
+it("offers View in your space only when the take has a stored USDZ", async () => {
+  const body = (ar: Record<string, string>) => ({
+    link: { access: "view", takeName: "Take 2", takeDate: "2026-12-04T10:00:00Z", sceneName: "Main stage" },
+    scene,
+    viewpoints: [],
+    ar,
+  });
+  vi.stubGlobal("innerWidth", 390);
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => (url.endsWith("/comments") ? respond(200, { threads: [], decisions: [] }) : respond(200, body({})))),
+  );
+  render(<ReviewPage token="t" />);
+  await screen.findByTestId("review-phone");
+  expect(screen.queryByText("View in your space")).toBeNull();
+  cleanup();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      url.endsWith("/comments")
+        ? respond(200, { threads: [], decisions: [] })
+        : respond(200, body({ gen: "users/u/models/bar.usdz" })),
+    ),
+  );
+  render(<ReviewPage token="t" />);
+  const link = (await screen.findByText("View in your space")).closest("a")!;
+  expect(link.getAttribute("rel")).toBe("ar");
+  expect(link.getAttribute("href")).toContain("bar.usdz");
+});
+
+it("preserves a failed reply for retry instead of deleting the reviewer's text", async () => {
+  const thread = { id: "comment", objectId: "gen", anchor: { x: 0, y: 0, z: 0 }, pinNumber: 1, authorName: "Director", body: "Check height", resolvedAt: null, outOfDate: false, replies: [] };
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (init?.method === "POST") return respond(503, { error: "Review store unavailable" });
+    if (url.endsWith("/comments")) return respond(200, { threads: [thread], decisions: [] });
+    return respond(200, { link: { access: "comment", takeName: "Take1", takeDate: "2026-12-04", sceneName: "Main stage" }, scene, viewpoints: [], ar: {} });
+  }));
+  render(<ReviewPage token="t" />);
+  fireEvent.change(await screen.findByLabelText("Your name"), { target: { value: "Designer" } });
+  fireEvent.change(await screen.findByLabelText("Reply to comment"), { target: { value: "Keep this draft after failure" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Reply$/ }));
+  await waitFor(() => expect(screen.getByText("Review store unavailable").getAttribute("role")).toBe("alert"));
+  expect((screen.getByLabelText("Reply to comment") as HTMLInputElement).value).toBe("Keep this draft after failure");
+});
+
+it("shows a failed phone decision outside the closed comments drawer", async () => {
+  vi.stubGlobal("innerWidth", 390);
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => init?.method === "POST"
+    ? respond(503, { error: "Decision unavailable" })
+    : respond(200, url.endsWith("/comments") ? { threads: [], decisions: [] } : { link: { access: "comment", takeName: "Take1", takeDate: "2026-12-04", sceneName: "Main stage" }, scene, viewpoints: [], ar: {} })));
+  render(<ReviewPage token="t" />);
+  fireEvent.change(await screen.findByLabelText("Your name"), { target: { value: "Director" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Approve$/ }));
+  const alert = await screen.findByText("Decision unavailable");
+  expect(alert.getAttribute("role")).toBe("alert");
+  expect(alert.closest("header")).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+
+it("removes expired socket content and displays the server's expiry reason", async () => {
+  vi.stubGlobal("fetch", vi.fn((url: string) => respond(200, url.endsWith("/comments") ? { threads: [], decisions: [] } : { link: { access: "view", takeName: "Take1", takeDate: "2026-12-04", sceneName: "Main stage" }, scene, viewpoints: [], ar: {} })));
+  render(<ReviewPage token="t" />);
+  await screen.findByRole("heading", { name: "Main stage" });
+  act(() => FakeSocket.instances[0].onclose?.({ code: 4403, reason: "Review access has expired; reconnect" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("expired");
+  expect(screen.queryByRole("heading", { name: "Main stage" })).toBeNull();
+  expect(screen.queryByLabelText("Scene viewport")).toBeNull();
+});
+
+it("removes the open review content when the owner revokes its socket", async () => {
+  vi.stubGlobal("fetch", vi.fn((url: string) => respond(200, url.endsWith("/comments") ? { threads: [], decisions: [] } : { link: { access: "view", takeName: "Take1", takeDate: "2026-12-04", sceneName: "Main stage" }, scene, viewpoints: [], ar: {} })));
+  render(<ReviewPage token="t" />);
+  await screen.findByRole("heading", { name: "Main stage" });
+  act(() => FakeSocket.instances[0].onclose?.({ code: 4403 }));
+  expect((await screen.findByRole("alert")).textContent).toContain("revoked");
+  expect(screen.queryByRole("heading", { name: "Main stage" })).toBeNull();
+  expect(screen.queryByLabelText("Scene viewport")).toBeNull();
+});
+
+const link = (access: "view" | "comment") => ({ access, takeName: "Take 4", takeDate: "2026-12-04T10:00:00Z", sceneName: "Main stage" });
+const pin = (id: string, n: number, extra: Record<string, unknown> = {}) => ({
+  id, objectId: "gen", anchor: { x: 0, y: 0, z: 0 }, pinNumber: n, authorName: "Director", body: `Note ${n}`,
+  resolvedAt: null, createdAt: "2026-12-04T10:00:00Z", outOfDate: false, replies: [], ...extra,
+});
+const stops = ["From the house", "Upstage looking out", "Wing left"].map((name, i) => ({
+  id: `vp-${i}`, name, position: { x: 0, y: 1.6, z: 10 }, target: { x: 0, y: 1, z: 0 },
+}));
+function serve(access: "view" | "comment", threads: unknown[], post?: () => Promise<Response>) {
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (init?.method === "POST") return post ? post() : respond(200, { threads });
+    if (url.endsWith("/comments")) return respond(200, { threads, decisions: [] });
+    return respond(200, { link: link(access), scene, viewpoints: stops, ar: {} });
+  }));
+}
+const phone = () => {
+  vi.stubGlobal("innerWidth", 390);
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+};
+
+it("marks the header take as pinned so reviewers know later edits do not appear", async () => {
+  serve("comment", []);
+  render(<ReviewPage token="t" />);
+  const pinned = await screen.findByTitle("Pinned take · later edits don't appear");
+  expect(pinned.textContent).toContain("pinned");
+  expect(pinned.closest("p")!.textContent).toMatch(/^Take 4 · .+ · pinned/);
+});
+
+it("counts open threads, hides resolved ones by default and shows them on request", async () => {
+  serve("comment", [pin("a", 1), pin("b", 2, { outOfDate: true }), pin("c", 3, { resolvedAt: "2026-12-05T10:00:00Z" })]);
+  render(<ReviewPage token="t" />);
+  expect(await screen.findByRole("heading", { name: "Comments · 2 open" })).toBeTruthy();
+  expect(screen.queryByText("Note 3")).toBeNull();
+  expect(document.querySelector('[data-marker="pin-c"]')).toBeNull();
+  expect(document.querySelector('[data-marker="pin-a"]')!.getAttribute("data-tone")).toBe("open");
+  expect(document.querySelector('[data-marker="pin-b"]')!.getAttribute("data-tone")).toBe("out-of-date");
+  fireEvent.click(screen.getByRole("button", { name: "Show resolved" }));
+  expect(screen.getByText("Note 3")).toBeTruthy();
+  expect(document.querySelector('[data-marker="pin-c"]')!.getAttribute("data-tone")).toBe("resolved");
+  fireEvent.click(screen.getByRole("button", { name: "Hide resolved" }));
+  expect(screen.queryByText("Note 3")).toBeNull();
+});
+
+it("says when every thread is resolved instead of showing an empty panel", async () => {
+  serve("comment", [pin("c", 1, { resolvedAt: "2026-12-05T10:00:00Z" })]);
+  render(<ReviewPage token="t" />);
+  expect(await screen.findByRole("heading", { name: "Comments · 0 open" })).toBeTruthy();
+  expect(screen.getByText("No open comments. Every thread is resolved.")).toBeTruthy();
+});
+
+it("explains a view-only link instead of silently removing comment and decision controls", async () => {
+  serve("view", [pin("a", 1)]);
+  render(<ReviewPage token="t" />);
+  expect(await screen.findByText("View-only link · comments are off")).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Decision" }).textContent).toBe("View-only link · approving and requesting changes are off");
+  expect(screen.getByText("Note 1")).toBeTruthy();
+  for (const name of ["Approve", "Request changes", "Reply", "Resolve"])
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  expect(screen.queryByLabelText("Reply to comment")).toBeNull();
+});
+
+it("jumps to a stop with its number key, but not while typing, and lists review shortcuts", async () => {
+  serve("comment", []);
+  render(<ReviewPage token="t" />);
+  const third = await screen.findByRole("button", { name: "Wing left" });
+  const name = screen.getByLabelText("Your name");
+  fireEvent.keyDown(name, { key: "3" });
+  expect(third.getAttribute("aria-current")).toBeNull();
+  fireEvent.keyDown(document.body, { key: "3" });
+  await waitFor(() => expect(third.getAttribute("aria-current")).toBe("step"));
+  fireEvent.keyDown(document.body, { key: "ArrowRight" });
+  await waitFor(() => expect(screen.getByRole("button", { name: "From the house" }).getAttribute("aria-current")).toBe("step"));
+  fireEvent.keyDown(document.body, { key: "?" });
+  const list = await screen.findByRole("dialog");
+  expect(list.textContent).toContain("Go to viewpoint: Wing left");
+  expect(list.textContent).toContain("Next viewpoint");
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  expect((await screen.findByRole("dialog")).textContent).toContain("Previous viewpoint");
+});
+
+it("toggles the phone comments sheet with C", async () => {
+  phone();
+  serve("comment", [pin("a", 1)]);
+  render(<ReviewPage token="t" />);
+  await screen.findByTestId("review-phone");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.keyDown(document.body, { key: "c" });
+  const sheet = await screen.findByRole("dialog");
+  expect(sheet.textContent).toContain("Comments · 1 open");
+  expect(sheet.textContent).toContain("Note 1");
+});
+
+it("relabels a failed reply Retry and explains the failure on that thread", async () => {
+  serve("comment", [pin("a", 1), pin("b", 2)], () => respond(503, { error: "Review store unavailable" }));
+  render(<ReviewPage token="t" />);
+  fireEvent.change(await screen.findByLabelText("Your name"), { target: { value: "Designer" } });
+  const [first] = await screen.findAllByLabelText("Reply to comment");
+  fireEvent.change(first, { target: { value: "Lower it" } });
+  fireEvent.click(screen.getAllByRole("button", { name: /^Reply$/ })[0]);
+  const inline = await screen.findByTestId("thread-write-error");
+  expect(inline.textContent).toBe("Reply not saved · Review store unavailable. Your text is kept below.");
+  expect(inline.closest("article")!.textContent).toContain("Note 1");
+  expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(1);
+  expect((screen.getAllByLabelText("Reply to comment")[0] as HTMLInputElement).value).toBe("Lower it");
+});
+
+it("offers Open comments to retry beside a failed phone reply and opens the sheet", async () => {
+  phone();
+  serve("comment", [pin("a", 1)], () => respond(503, { error: "Review store unavailable" }));
+  render(<ReviewPage token="t" />);
+  fireEvent.change(await screen.findByLabelText("Your name"), { target: { value: "Designer" } });
+  fireEvent.click(screen.getByRole("button", { name: "Comments (1)" }));
+  fireEvent.change(await screen.findByLabelText("Reply to comment"), { target: { value: "Lower it" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Reply$/ }));
+  await screen.findByTestId("thread-write-error");
+  expect(screen.queryByRole("button", { name: "Open comments to retry" })).toBeNull();
+  fireEvent.keyDown(document.body, { key: "c" });
+  const reopen = await screen.findByRole("button", { name: "Open comments to retry" });
+  const alert = screen.getByText("Review store unavailable");
+  expect(alert.closest("header")).toBeTruthy();
+  fireEvent.click(reopen);
+  const sheet = await screen.findByRole("dialog");
+  expect((sheet.querySelector('input[aria-label="Reply to comment"]') as HTMLInputElement).value).toBe("Lower it");
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+});
+
+it("keeps the requested-changes note and relabels Send request Retry after a failure", async () => {
+  serve("comment", [], () => respond(503, { error: "Decision unavailable" }));
+  render(<ReviewPage token="t" />);
+  fireEvent.change(await screen.findByLabelText("Your name"), { target: { value: "Director" } });
+  fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
+  fireEvent.change(screen.getByLabelText("Requested changes"), { target: { value: "Raise the rail" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+  expect((await screen.findByText("Decision unavailable")).getAttribute("role")).toBe("alert");
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
+  expect((screen.getByLabelText("Requested changes") as HTMLInputElement).value).toBe("Raise the rail");
+  expect(screen.queryByTestId("thread-write-error")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open comments to retry" })).toBeNull();
+});
+
+it("does not carry a failed Approve over to the change-request Retry label", async () => {
+  serve("comment", [], () => respond(503, { error: "Decision unavailable" }));
+  render(<ReviewPage token="t" />);
+  fireEvent.change(await screen.findByLabelText("Your name"), { target: { value: "Director" } });
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  await screen.findByText("Decision unavailable");
+  await waitFor(() => expect((screen.getByRole("button", { name: "Request changes" }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
+  expect(screen.getByRole("button", { name: "Send request" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+it("labels a resolved pin resolved even when it is also out of date", async () => {
+  serve("comment", [pin("c", 1, { resolvedAt: "2026-12-05T10:00:00Z", outOfDate: true })]);
+  render(<ReviewPage token="t" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Show resolved" }));
+  const marker = document.querySelector('[data-marker="pin-c"]')!;
+  expect(marker.getAttribute("data-tone")).toBe("resolved");
+  expect(marker.getAttribute("aria-label")).toBe("Pin 1 · resolved");
+});
+
+it("reopens a resolved thread from the thread list", async () => {
+  const resolved = pin("c", 1, { resolvedAt: "2026-12-05T10:00:00Z" });
+  const posts: string[] = [];
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      posts.push(url);
+      return respond(200, { threads: [{ ...resolved, resolvedAt: null }] });
+    }
+    if (url.endsWith("/comments")) return respond(200, { threads: [resolved], decisions: [] });
+    return respond(200, { link: link("comment"), scene, viewpoints: stops, ar: {} });
+  }));
+  render(<ReviewPage token="t" />);
+  expect(await screen.findByRole("heading", { name: "Comments · 0 open" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Show resolved" }));
+  expect(screen.queryByRole("button", { name: /^Resolve comment/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /^Reopen comment/ }));
+  expect(await screen.findByRole("heading", { name: "Comments · 1 open" })).toBeTruthy();
+  expect(posts).toEqual(["/api/review/t/comments/c/reopen"]);
+  expect(screen.queryByRole("button", { name: /^Reopen comment/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /^Resolve comment/ })).toBeTruthy();
+});
+
+it("relabels a failed Reopen Retry and explains the failure on that thread", async () => {
+  serve("comment", [pin("a", 1), pin("c", 2, { resolvedAt: "2026-12-05T10:00:00Z" })], () => respond(503, { error: "Review store unavailable" }));
+  render(<ReviewPage token="t" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Show resolved" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Reopen comment/ }));
+  const inline = await screen.findByTestId("thread-write-error");
+  expect(inline.textContent).toBe("Not reopened · Review store unavailable.");
+  expect(inline.closest("article")!.textContent).toContain("Note 2");
+  // The resolved thread's content is faded, but the error and Retry are not.
+  expect(inline.closest("article")!.querySelector(".opacity-60")!.textContent).toContain("Note 2");
+  expect(inline.closest(".opacity-60")).toBeNull();
+  const retry = await screen.findByRole("button", { name: "Retry reopening comment 2" });
+  expect((retry as HTMLButtonElement).disabled).toBe(false);
+  expect(retry.closest(".opacity-60")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Reopen comment/ })).toBeNull();
+});
+
+it("names each thread's Reopen and Resolve by its pin for screen readers", async () => {
+  serve("comment", [
+    pin("a", 1),
+    pin("b", 2),
+    pin("c", 3, { resolvedAt: "2026-12-05T10:00:00Z" }),
+    pin("d", 4, { resolvedAt: "2026-12-05T10:00:00Z" }),
+  ]);
+  render(<ReviewPage token="t" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Show resolved" }));
+  expect(screen.getAllByRole("button", { name: /^Resolve comment/ }).map((b) => b.getAttribute("aria-label"))).toEqual(["Resolve comment 1", "Resolve comment 2"]);
+  expect(screen.getAllByRole("button", { name: /^Reopen comment/ }).map((b) => b.getAttribute("aria-label"))).toEqual(["Reopen comment 3", "Reopen comment 4"]);
+});
+
+it("offers no Reopen on a view-only link", async () => {
+  serve("view", [pin("c", 1, { resolvedAt: "2026-12-05T10:00:00Z" })]);
+  render(<ReviewPage token="t" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Show resolved" }));
+  expect(screen.getByText("Note 1")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Reopen comment/ })).toBeNull();
+});
+
+it("keeps the review on screen when a name is typed before the live socket opens, and sends it on open", async () => {
+  // CI runs 48546150651 and 48549935564: send() while connecting threw and the
+  // error boundary replaced the review.
+  vi.stubGlobal("fetch", vi.fn((url: string) =>
+    url.endsWith("/comments")
+      ? respond(200, { threads: [], decisions: [] })
+      : respond(200, { link: { access: "comment", takeName: "Take1", takeDate: "2026-12-04", sceneName: "Main stage" }, scene, viewpoints: [], ar: {} })));
+  render(<ReviewPage token="t" />);
+  fireEvent.change(await screen.findByLabelText("Your name"), { target: { value: "Early reviewer" } });
+  expect(screen.queryByText("Something went wrong")).toBeNull();
+  expect(screen.getByText("Main stage")).toBeTruthy();
+  const socket = FakeSocket.instances.at(-1)!;
+  expect(socket.sent).toEqual([]);
+  act(() => socket.open());
+  expect(socket.sent).toEqual([{ type: "presence", name: "Early reviewer" }]);
+  // Once open, a changed name is sent at once.
+  fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Renamed reviewer" } });
+  expect(socket.sent.at(-1)).toEqual({ type: "presence", name: "Renamed reviewer" });
+});
+
+it("mints a new Idempotency-Key when the reviewer renames before Retry, so a pin or reply is not refused forever (#138)", async () => {
+  // Like the Worker: the first attempt under a key is stored but its answer is
+  // lost; a repeat under that key must match what was stored, or it is a 409.
+  const stored = new Map<string, string>();
+  const keys: string[] = [];
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      const key = new Headers(init.headers).get("Idempotency-Key")!;
+      const { authorName, body, objectId, anchor, parentId } = JSON.parse(String(init.body));
+      const content = JSON.stringify([authorName, body, objectId, anchor, parentId]);
+      keys.push(key);
+      if (!stored.has(key)) { stored.set(key, content); return respond(503, { error: "Synthetic: stored, but the answer was lost" }); }
+      if (stored.get(key) !== content) return respond(409, { error: "This retry does not match the comment it repeats. Post it as a new comment." });
+      return respond(200, { threads: [pin("a", 1)], replayed: true });
+    }
+    if (url.endsWith("/comments")) return respond(200, { threads: [pin("a", 1)], decisions: [] });
+    return respond(200, { link: link("comment"), scene, viewpoints: [], ar: {} });
+  }));
+  render(<ReviewPage token="t" />);
+  const name = await screen.findByLabelText("Your name");
+  fireEvent.change(name, { target: { value: "Designer" } });
+  // A pin: the answer is lost, the reviewer fixes their name, then Retry.
+  fireEvent.click(await screen.findByRole("button", { name: "Pin comment" }));
+  fireEvent.change(await screen.findByLabelText("Comment on pinned object"), { target: { value: "Lower the bar" } });
+  fireEvent.click(screen.getByRole("button", { name: "Post" }));
+  await screen.findByRole("button", { name: "Retry" });
+  fireEvent.change(name, { target: { value: "Designer B" } });
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(keys).toHaveLength(2));
+  expect(keys[1]).not.toBe(keys[0]);
+  // A reply, the same way.
+  fireEvent.change(screen.getByLabelText("Reply to comment"), { target: { value: "Agreed" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Reply$/ }));
+  await waitFor(() => expect(keys).toHaveLength(3));
+  const reply = within(screen.getByLabelText("Reply to comment").closest("form")!);
+  await reply.findByRole("button", { name: "Retry" });
+  fireEvent.change(name, { target: { value: "Designer C" } });
+  fireEvent.click(reply.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(keys).toHaveLength(4));
+  expect(keys[3]).not.toBe(keys[2]);
+  // The refused reply keeps its text for the next Retry.
+  await waitFor(() => expect((screen.getByLabelText("Reply to comment") as HTMLInputElement).value).toBe("Agreed"));
+});

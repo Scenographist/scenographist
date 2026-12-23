@@ -1,17 +1,22 @@
 // Architecture and interiors lens (#18): plan, clearances, daylight and schedule.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { archSettings, northAngle, type ArchSettings } from "@shared/lens/arch/schema";
-import { areaTable, clearances, dimensionStrings, planOpenings, planRooms, planWalls, sectionCut, isFurniture } from "@shared/lens/arch/plan";
+import { areaTable, clearances, dimensionStrings, planOpenings, planRooms, planWalls, sectionCut, traceRooms, isFurniture } from "@shared/lens/arch/plan";
+import { archPlanPdf } from "@shared/export/plans";
 import { cities, sunDirection, sunPath, sunPosition } from "@shared/lens/arch/sun";
-import { catalogue, finishesBoard, scheduleCsv, scheduleRows } from "@shared/lens/arch/schedule";
+import { catalogue, finishesBoard, scheduleCsv, scheduleRows, selectedRows, type CatalogueReplacementPreview, type CatalogueReplacementRequest } from "@shared/lens/arch/schedule";
 import { formatArea } from "@shared/units";
 import type { Vec2 } from "@shared/lens/geometry";
-import type { SceneOp } from "@shared/scene";
+import { materialName, type SceneOp } from "@shared/scene";
+import { apiRequest } from "@/lib/queryClient";
+import { useMaterialHistory } from "@/components/studio/material-history";
+import { LengthInput } from "@/components/ui/length-input";
 import { Button } from "@/components/ui/button";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { formatLength } from "@/lib/units";
 import type { PanelProps } from "@/components/studio/mode-panels";
-import { Footprints, PlanSvg, Section, download, pts, setSetting, slug, useOverlay, useSun } from "./common";
+import { Footprints, PlanSvg, Section, addObject, download, pts, setSetting, slug, useOverlay, useSun, selectedStroke } from "./common";
+import { useToast } from "@/hooks/use-toast";
 
 const CORAL = "#f0806a";
 function useArch(scene: PanelProps["scene"], onEdit: PanelProps["onEdit"]) {
@@ -25,6 +30,80 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
   const [showClear, setShowClear] = useState(true);
   const [cut, setCut] = useState<Vec2[] | null>(null);
   const [picking, setPicking] = useState(false);
+  // Which end of the section line is being dragged (0 = A, 1 = A').
+  const [dragEnd, setDragEnd] = useState<0 | 1 | null>(null);
+  const [traceNote, setTraceNote] = useState("");
+  const [pdf, setPdf] = useState<{ busy: boolean; error: string }>({ busy: false, error: "" });
+  const { toast } = useToast();
+  const writePdf = async () => {
+    setPdf({ busy: true, error: "" });
+    try {
+      const both = cut && cut.length === 2 ? ([cut[0], cut[1]] as [Vec2, Vec2]) : null;
+      download(await archPlanPdf(scene, both), `${slug(scene)}-${both ? "plan-and-section" : "plan"}.pdf`, "application/pdf");
+      setPdf({ busy: false, error: "" });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      setPdf({ busy: false, error: message });
+      toast({ title: "Plan PDF failed", description: message, variant: "destructive" });
+    }
+  };
+  const trace = () => {
+    const { rooms: found, skipped } = traceRooms(scene.objects);
+    const extra = skipped ? ` ${skipped} enclosed shape${skipped === 1 ? " was" : "s were"} not rectangular or already a room, and ${skipped === 1 ? "was" : "were"} left out.` : "";
+    if (!found.length) return setTraceNote(`No closed rooms found. Rooms are traced from walls whose ends meet.${extra}`);
+    const taken = planRooms(scene.objects).length;
+    onEdit(
+      found.map((r, i) =>
+        addObject({
+          kind: "volume",
+          role: "room",
+          name: `Room ${taken + i + 1}`,
+          params: {},
+          position: { x: r.centre.x, y: r.floor + r.height / 2, z: r.centre.z },
+          size: { width: r.width, depth: r.depth, height: r.height },
+          rotation: { x: 0, y: r.rotation, z: 0 },
+        }),
+      ),
+    );
+    setTraceNote(`Traced ${found.length} room${found.length === 1 ? "" : "s"} from the walls.${extra}`);
+  };
+  const nudge = (end: 0 | 1, e: React.KeyboardEvent) => {
+    const step = e.shiftKey ? 0.5 : 0.1;
+    const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+    if (!d || !cut || cut.length !== 2) return;
+    e.preventDefault();
+    const next = [...cut];
+    next[end] = { x: next[end].x + d[0], z: next[end].z + d[1] };
+    setCut(next);
+  };
+  const onPointer = (type: "down" | "move" | "up", p: Vec2) => {
+    if (type === "down") {
+      if (picking) {
+        if (cut && cut.length === 1) {
+          setCut([cut[0], p]);
+          setPicking(false);
+        } else {
+          setCut([p, p]);
+          setDragEnd(1);
+        }
+        return;
+      }
+      if (cut && cut.length === 2) {
+        const near = cut.findIndex((c) => Math.hypot(c.x - p.x, c.z - p.z) < 0.4);
+        if (near >= 0) setDragEnd(near as 0 | 1);
+      }
+      return;
+    }
+    if (dragEnd === null || !cut || cut.length !== 2) return;
+    const next = [...cut];
+    next[dragEnd] = p;
+    if (type === "move") return setCut(next);
+    setDragEnd(null);
+    // A press without a drag starts a two-click cut instead.
+    if (picking && Math.hypot(next[1].x - next[0].x, next[1].z - next[0].z) < 0.1) return setCut([next[0]]);
+    setCut(next);
+    setPicking(false);
+  };
   const walls = planWalls(scene.objects),
     openings = planOpenings(scene.objects),
     rooms = planRooms(scene.objects),
@@ -68,22 +147,14 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
             setCut(picking ? cut : []);
           }}
         >
-          {picking ? "Click two points…" : "Section cut"}
+          {picking ? "Drag or click two points…" : "Section cut"}
+        </Button>
+        <Button size="sm" variant="ghost" disabled={pdf.busy} onClick={() => void writePdf()}>
+          {cut && cut.length === 2 ? "Plan and section PDF" : "Plan PDF"}
         </Button>
         <label className="text-xs flex items-center gap-1">
           Route ≥
-          <input
-            key={a.minRouteWidth}
-            type="number"
-            aria-label="Minimum route width"
-            step={0.05}
-            min={0.5}
-            className="w-16 border rounded-sm bg-background px-1"
-            defaultValue={a.minRouteWidth}
-            disabled={disabled}
-            onBlur={(e) => Number(e.target.value) > 0 && Number(e.target.value) !== a.minRouteWidth && save({ minRouteWidth: Number(e.target.value) })}
-          />
-          m
+          <LengthInput className="w-32" aria-label="Minimum route width" units={u} value={a.minRouteWidth} min={0.5} disabled={disabled} onCommit={v => save({ minRouteWidth:v })} />
         </label>
       </div>
       <PlanSvg
@@ -92,30 +163,27 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
         fit="objects"
         className="w-full h-72 bg-muted/30 rounded-sm"
         padding={1.5}
-        onClick={
-          picking
-            ? (p) => {
-                const next = [...(cut ?? []), p];
-                setCut(next);
-                if (next.length === 2) setPicking(false);
-              }
-            : undefined
-        }
+        onPointer={picking || (cut && cut.length === 2) ? onPointer : undefined}
+        role={cut && cut.length === 2 ? "group" : "img"}
       >
         {rooms.map((r) => (
           <g key={r.id}>
             <polygon points={pts(r.outline)} fill="#6ee7b7" fillOpacity={0.05} stroke="none" />
             <text x={r.centre.x} y={r.centre.z} fontSize={0.35} textAnchor="middle" fill="currentColor">{r.name}</text>
-            <text x={r.centre.x} y={r.centre.z + 0.45} fontSize={0.28} textAnchor="middle" fill="currentColor" opacity={0.7}>{formatArea(r.area)}</text>
+            <text x={r.centre.x} y={r.centre.z + 0.45} fontSize={0.28} textAnchor="middle" fill="currentColor" opacity={0.7}>{formatArea(r.area, u)}</text>
           </g>
         ))}
         <Footprints objects={scene.objects.filter((o) => !walls.some((w) => w.id === o.id) && !openings.some((x) => x.id === o.id) && !rooms.some((r) => r.id === o.id))} selected={selected} onSelect={picking ? undefined : onSelect} highlight={showClear ? conflictIds : undefined} />
         {walls.map((w) => (
-          <polygon key={w.id} points={pts(w.outline)} fill="currentColor" fillOpacity={0.7} stroke={selected.includes(w.id) ? "#6ee7b7" : "none"} strokeWidth={0.04} onClick={(e) => (e.stopPropagation(), onSelect(w.id, e.shiftKey))} />
+          <polygon key={w.id} points={pts(w.outline)} fill="currentColor" fillOpacity={0.7} stroke="none" style={selected.includes(w.id) ? selectedStroke : undefined} strokeWidth={0.04} onClick={(e) => (e.stopPropagation(), onSelect(w.id, e.shiftKey))} />
         ))}
         {openings.map((o) => (
-          <g key={o.id}>
+          <g key={o.id} data-testid={`opening-${o.type}`}>
             <polygon points={pts(o.outline)} fill="var(--background, #111)" stroke="currentColor" strokeWidth={0.02} />
+            {o.type === "window" &&
+              glazing(o.outline).map(([a, b], i) => (
+                <line key={i} x1={a.x} y1={a.z} x2={b.x} y2={b.z} stroke="#7dd3fc" strokeWidth={0.025} />
+              ))}
             {o.swing && <polyline points={pts([o.swing.hinge, ...o.swing.arc, o.swing.hinge])} fill="none" stroke="currentColor" strokeWidth={0.02} strokeDasharray="0.06 0.04" />}
           </g>
         ))}
@@ -151,7 +219,22 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
             </g>
           ))}
         {cut && cut.length > 0 && <polyline points={pts(cut)} stroke="#e879f9" strokeWidth={0.05} fill="none" />}
-        {cut?.map((p, i) => <text key={i} x={p.x} y={p.z - 0.2} fontSize={0.4} fill="#e879f9">{i ? "A'" : "A"}</text>)}
+        {cut?.map((p, i) => (
+          <g
+            key={i}
+            data-testid={`section-end-${i}`}
+            role={cut.length === 2 ? "slider" : undefined}
+            tabIndex={cut.length === 2 ? 0 : undefined}
+            aria-label={cut.length === 2 ? `Section end ${i ? "A'" : "A"}` : undefined}
+            aria-valuenow={cut.length === 2 ? Math.round(p.x * 100) / 100 : undefined}
+            aria-valuetext={cut.length === 2 ? `x ${formatLength(p.x, u)}, z ${formatLength(p.z, u)}` : undefined}
+            className="outline-none [&:focus>circle]:stroke-white"
+            onKeyDown={cut.length === 2 ? (e) => nudge(i as 0 | 1, e) : undefined}
+          >
+            <circle cx={p.x} cy={p.z} r={0.15} fill="#e879f9" stroke="transparent" strokeWidth={0.06} className="cursor-move" />
+            <text x={p.x} y={p.z - 0.25} fontSize={0.4} fill="#e879f9">{i ? "A'" : "A"}</text>
+          </g>
+        ))}
       </PlanSvg>
       {showClear && clear.conflicts.length > 0 && (
         <ul className="text-xs space-y-0.5" aria-label="Clearance conflicts">
@@ -164,29 +247,87 @@ export function ArchPlanPanel({ scene, selected, onSelect, onEdit, disabled }: P
           ))}
         </ul>
       )}
+      {pdf.busy && <p role="status" className="text-xs text-muted-foreground">Writing plan PDF…</p>}
+      {pdf.error && (
+        <p role="alert" className="text-xs text-destructive">
+          Plan PDF failed: {pdf.error}. The scene is unchanged.{" "}
+          <Button size="sm" variant="outline" onClick={() => void writePdf()}>Retry</Button>
+        </p>
+      )}
+      {cut && cut.length === 2 && <p className="text-[11px] text-muted-foreground">Focus A or A' and use the arrow keys to nudge the cut (Shift for 0.5 m).</p>}
       {section && <SectionView section={section} units={u} />}
       <Section title="Areas">
         {areas.rows.length ? (
           <table className="w-full text-xs" aria-label="Area table">
             <tbody>
               {areas.rows.map((r) => (
-                <tr key={r.id}>
+                <tr
+                  key={r.id}
+                  tabIndex={0}
+                  className={`outline-none focus-visible:ring-1 focus-visible:ring-primary ${selected.includes(r.id) ? "cursor-pointer bg-primary/10 text-primary" : "cursor-pointer hover:bg-muted/40"}`}
+                  aria-selected={selected.includes(r.id)}
+                  onClick={(e) => onSelect(r.id, e.shiftKey)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter" && e.key !== " ") return;
+                    e.preventDefault();
+                    onSelect(r.id, e.shiftKey);
+                  }}
+                >
                   <td>{r.name}</td>
+                  <td className="text-right text-muted-foreground">{r.ceiling === null ? "" : `ceiling ${formatLength(r.ceiling, u, 2)}`}</td>
                   <td className="text-right">{formatArea(r.area, u)}</td>
                 </tr>
               ))}
               <tr className="border-t font-semibold">
                 <td>Total</td>
+                <td />
                 <td className="text-right">{formatArea(areas.total, u)}</td>
               </tr>
             </tbody>
           </table>
         ) : (
-          <p className="text-xs text-muted-foreground">No rooms yet. Rooms are volumes, or objects whose role starts with "room".</p>
+          <div className="space-y-1">
+            <p className="text-xs text-muted-foreground">No rooms yet. Rooms are volumes, or objects whose role starts with "room".</p>
+            <Button size="sm" variant="outline" disabled={disabled || !walls.length} onClick={trace}>Trace rooms from walls</Button>
+          </div>
+        )}
+        {traceNote && <p role="status" className="text-xs" data-testid="trace-note">{traceNote}</p>}
+      </Section>
+      <Section title="Doors and windows">
+        {openings.length ? (
+          <ul className="text-xs" aria-label="Doors and windows">
+            {openings.map((o) => {
+              const name = scene.objects.find((x) => x.id === o.id)?.name ?? o.id;
+              return (
+                <li key={o.id}>
+                  <button
+                    className={`w-full flex justify-between text-left px-1 rounded-sm hover:bg-muted/40 ${selected.includes(o.id) ? "bg-primary/10 text-primary" : ""}`}
+                    aria-pressed={selected.includes(o.id)}
+                    onClick={(e) => onSelect(o.id, e.shiftKey)}
+                  >
+                    <span>{name} · {o.type}</span>
+                    <span>{formatLength(o.width, u, 2)} wide</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="text-xs text-muted-foreground">No doors or windows yet.</p>
         )}
       </Section>
     </div>
   );
+}
+
+/** Two glazing lines along a window's long axis, a third of its depth apart. */
+function glazing(outline: Vec2[]): [Vec2, Vec2][] {
+  if (outline.length !== 4) return [];
+  const len = (a: Vec2, b: Vec2) => Math.hypot(b.x - a.x, b.z - a.z);
+  // Short edges are the jambs; join their thirds.
+  const [p0, p1, p2, p3] = len(outline[0], outline[1]) < len(outline[1], outline[2]) ? outline : [outline[1], outline[2], outline[3], outline[0]];
+  const at = (a: Vec2, b: Vec2, t: number) => ({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+  return [1 / 3, 2 / 3].map((t) => [at(p0, p1, t), at(p3, p2, t)] as [Vec2, Vec2]);
 }
 
 function SectionView({ section, units }: { section: ReturnType<typeof sectionCut>; units: ArchSettings["units"] }) {
@@ -202,7 +343,7 @@ function SectionView({ section, units }: { section: ReturnType<typeof sectionCut
           </g>
         ))}
         {section.levels.map((l) => (
-          <text key={l} x={section.length + 0.1} y={-l} fontSize={0.22} fill="currentColor">+{formatLength(l, units)}</text>
+          <text key={l} x={section.length + 0.1} y={-l} fontSize={0.22} fill="currentColor">{l >= 0 ? "+" : ""}{formatLength(l, units)}</text>
         ))}
         {section.ceilings.map((c) => (
           <text key={c.id} x={0.1} y={-c.top + 0.3} fontSize={0.22} fill="currentColor">{c.name}: ceiling {formatLength(c.height, units)}</text>
@@ -274,7 +415,7 @@ export function ArchDaylightPanel({ scene, onEdit, disabled }: PanelProps) {
           <Button size="sm" disabled={disabled || !dirty} onClick={() => save({ sun: draft })}>Save daylight</Button>
           {a.sun && <Button size="sm" variant="ghost" disabled={disabled} onClick={() => save({ sun: null })}>Clear</Button>}
         </div>
-        <p className="text-[11px] text-muted-foreground">A preview using NOAA's solar position equations (about one degree), not a compliance calculation. North comes from the blockout setting.</p>
+        <p className="text-[11px] text-muted-foreground">Preview, not a compliance calculation. The sun uses NOAA's solar position equations (about one degree); north comes from the blockout setting.</p>
       </Section>
     </div>
   );
@@ -283,27 +424,45 @@ export function ArchDaylightPanel({ scene, onEdit, disabled }: PanelProps) {
 export function ArchSchedulePanel({ scene, selected, onSelect, onEdit, disabled }: PanelProps) {
   const { a } = useArch(scene, onEdit);
   const rows = scheduleRows(scene.objects);
-  const finishes = finishesBoard(scene.objects);
-  const target = scene.objects.find((o) => selected.includes(o.id) && isFurniture(o));
-  const replace = (id: string) => {
-    const item = catalogue.find((c) => c.id === id);
-    if (!item || !target) return;
-    const bottom = target.position.y - target.size.height / 2;
-    const ops: SceneOp[] = [
-      { type: "rename", id: target.id, name: item.name },
-      { type: "resize", id: target.id, size: { width: item.width, depth: item.depth, height: item.height } },
-      { type: "move", id: target.id, position: { ...target.position, y: bottom + item.height / 2 } },
-      { type: "set material", id: target.id, material: item.finish },
-      { type: "set notes", id: target.id, notes: `Catalogue: ${item.id}` },
-    ];
-    onEdit(ops);
+  const finishes = finishesBoard(scene.objects, scene);
+  // #18: a catalogue swap replaces every object in the selected schedule rows.
+  const targets = selectedRows(scene.objects, selected);
+  const count = targets.reduce((n, r) => n + r.quantity, 0);
+  const history=useMaterialHistory(scene);
+  const [candidate,setCandidate]=useState(''), [overrideFinish,setOverrideFinish]=useState(false);
+  const [preview,setPreview]=useState<(CatalogueReplacementPreview & {request:CatalogueReplacementRequest})|null>(null), [error,setError]=useState(''), [working,setWorking]=useState<''|'inspect'|'apply'|'history'>('');
+  const [applyFailed,setApplyFailed]=useState(false);
+  const rowRefs=useRef<(HTMLTableRowElement|null)[]>([]);
+  const ticket=useRef(0), owner=useRef(scene.id); owner.current=scene.id;
+  const selectionKey=JSON.stringify(selected);
+  useEffect(()=>{ticket.current++;setPreview(null);setError('');setWorking('');setApplyFailed(false);},[scene.id,scene.revision,selectionKey,candidate,overrideFinish]);
+  const run=async(action:()=>Promise<void>,kind:'inspect'|'apply'|'history'='history')=>{
+    const request=++ticket.current, sceneId=scene.id;
+    setWorking(kind);setError('');
+    try {await action(); if(kind==='apply'&&ticket.current===request)setApplyFailed(false);}
+    catch(e) {if(ticket.current===request&&owner.current===sceneId){setError(e instanceof Error?e.message:'Replacement failed');if(kind==='apply')setApplyFailed(true);}}
+    finally {if(ticket.current===request&&owner.current===sceneId)setWorking('');}
   };
+  const pick=(i:number)=>rows[i]?.objectIds.forEach((id, k) => onSelect(id, k > 0));
+  const inspect=()=>run(async()=>{
+    const request=ticket.current, sceneId=scene.id;
+    const body={baseRevision:scene.revision,objectIds:[...selected],itemId:candidate,overrideFinish};
+    const result=await (await apiRequest('POST',`/api/scenes/${scene.id}/catalogue/replace`,{...body,dryRun:true})).json();
+    if(ticket.current===request&&owner.current===sceneId)setPreview({...result,request:body});
+  },'inspect');
+  const apply=()=>run(async()=>{
+    if(!preview) return;
+    const before=scene;
+    const result=await (await apiRequest('POST',`/api/scenes/${scene.id}/catalogue/replace`,{...preview.request,baseRevision:preview.revision})).json();
+    history.record(before,result.scene,'catalogue replacement');
+    setPreview(null);
+  },'apply');
   return (
     <div className="space-y-2 text-foreground" data-testid="arch-schedule-panel">
       <Section
         title={`Schedule · ${rows.length} items`}
         action={
-          <Button size="sm" variant="ghost" disabled={!rows.length} onClick={() => download(scheduleCsv(rows), `${slug(scene)}-schedule.csv`, "text/csv")}>
+          <Button size="sm" variant="ghost" disabled={!rows.length} onClick={() => download(scheduleCsv(rows, scene), `${slug(scene)}-schedule.csv`, "text/csv")}>
             CSV
           </Button>
         }
@@ -312,16 +471,36 @@ export function ArchSchedulePanel({ scene, selected, onSelect, onEdit, disabled 
           <table className="w-full text-[11px]" aria-label="Schedule">
             <thead>
               <tr className="text-left text-muted-foreground">
-                <th>Item</th><th>Qty</th><th>W × D × H</th><th>Finish</th><th />
+                <th>Item</th><th>Qty</th><th>W × D × H</th><th>Finish</th><th>Notes</th><th />
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => (
-                <tr key={r.key} onClick={() => r.objectIds.forEach((id, i) => onSelect(id, i > 0))} className="cursor-pointer">
+              {rows.map((r, i) => (
+                <tr
+                  key={r.key}
+                  ref={(el) => {
+                    rowRefs.current[i] = el;
+                  }}
+                  tabIndex={0}
+                  aria-selected={r.objectIds.every((id) => selected.includes(id))}
+                  onClick={() => pick(i)}
+                  onKeyDown={(e) => {
+                    const to = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 : null;
+                    if (to !== null) {
+                      e.preventDefault();
+                      rowRefs.current[Math.max(0, Math.min(rows.length - 1, to))]?.focus();
+                    } else if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      pick(i);
+                    }
+                  }}
+                  className="cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                >
                   <td>{r.item}</td>
                   <td>{r.quantity}</td>
                   <td>{[r.width, r.depth, r.height].map((v) => formatLength(v, a.units)).join(" × ")}</td>
-                  <td>{r.finish ?? "—"}</td>
+                  <td>{materialName(scene,r.finish) ?? "—"}</td>
+                  <td>{r.notes || "—"}</td>
                   <td><ProvenanceTag value={r.provenance.includes("visual only") ? "visual only" : "exact"} /></td>
                 </tr>
               ))}
@@ -332,10 +511,10 @@ export function ArchSchedulePanel({ scene, selected, onSelect, onEdit, disabled 
         )}
       </Section>
       <Section title="Replace from catalogue">
-        {target ? (
-          <label className="text-xs block">
-            Replace {target.name} with
-            <select aria-label="Catalogue item" className="mt-1 w-full border rounded-sm bg-background px-1 py-1" value="" disabled={disabled} onChange={(e) => replace(e.target.value)}>
+        {targets.length ? (
+          <div className="space-y-2"><label className="text-xs block">
+            Replace {targets.map((r) => `${r.item} ×${r.quantity}`).join(", ")} ({count} item{count === 1 ? "" : "s"}) with
+            <select aria-label="Catalogue item" className="mt-1 w-full border rounded-sm bg-background px-1 py-1" value={candidate} disabled={disabled || !!working} onChange={(e) => setCandidate(e.target.value)}>
               <option value="" disabled>Choose an item…</option>
               {catalogue.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -344,16 +523,40 @@ export function ArchSchedulePanel({ scene, selected, onSelect, onEdit, disabled 
               ))}
             </select>
           </label>
+            <label className="flex gap-2 items-center"><input type="checkbox" aria-label="Use catalogue finish" checked={overrideFinish} disabled={disabled||!!working} onChange={e=>setOverrideFinish(e.target.checked)} />Use catalogue finish instead of existing assignments</label>
+            <Button size="sm" variant="outline" disabled={disabled||!!working||!candidate} onClick={inspect}>Preview replacement</Button>
+            {preview && <div role="dialog" aria-label="Catalogue replacement preview" className="border p-2 space-y-2">
+              <p>{preview.changed} objects will change; {preview.skipped.length} locked objects skipped.</p>
+              <ul aria-label="Catalogue affected objects" className="max-h-40 overflow-auto">{preview.affected.map(o=><li key={o.id}>{o.name} · {o.id} · {o.from??'no finish'} → {o.to??'no finish'}{o.assetRemoved?' · generated asset detached':''}</li>)}</ul>
+              {preview.skipped.map(o=><p key={o.id}>{o.name} · {o.reason}</p>)}
+              {preview.createdMaterial && <p>Add scene material: {preview.createdMaterial.name}</p>}
+              {preview.parts.length>0 && <p>{preview.parts.length} existing part mesh references will become unmatched; names, IDs and assignments remain.</p>}
+              {preview.warnings.map((message:string)=><p key={message} className="text-xs text-muted-foreground">{message}</p>)}
+              {preview.violations.map((v,i)=><p role="alert" key={i}>{v.message}</p>)}
+              <Button size="sm" disabled={disabled||!!working||!preview.changed||!!preview.violations.length||preview.revision!==scene.revision} onClick={apply}>{applyFailed ? "Retry replacement" : "Apply catalogue replacement"}</Button>
+              <Button size="sm" variant="outline" onClick={()=>{ticket.current++;setPreview(null);setWorking('');setApplyFailed(false);}}>Cancel preview</Button>
+            </div>}
+          </div>
         ) : (
-          <p className="text-xs text-muted-foreground">Select a furniture object to swap it for a generic catalogue item at its nominal size.</p>
+          <p className="text-xs text-muted-foreground">Select a furniture object, or click a schedule row, to swap the whole row for a generic catalogue item at its nominal size.</p>
         )}
       </Section>
+      {working === "inspect" && <p role="status" className="text-xs text-muted-foreground">Checking replacement…</p>}
+      {working === "apply" && preview && <p role="status" className="text-xs text-muted-foreground">Replacing {preview.changed} item{preview.changed === 1 ? "" : "s"}…</p>}
+      {error && <p role="alert" className="text-xs text-destructive">{applyFailed ? error.replace(/\.$/, "") : error}{applyFailed ? ". Nothing in the scene changed: the row, your choice and the preview are kept." : ""}</p>}
+      <div className="flex gap-2">
+        <Button size="sm" variant="outline" disabled={disabled||!!working||!history.canUndo} onClick={()=>run(history.undo)}>Undo material change</Button>
+        <Button size="sm" variant="outline" disabled={disabled||!!working||!history.canRedo} onClick={()=>run(history.redo)}>Redo material change</Button>
+      </div>
       <Section title="Finishes">
         {finishes.length ? (
           <ul className="grid grid-cols-2 gap-1" aria-label="Finishes board">
             {finishes.map((f) => (
-              <li key={f.name} className="border rounded-sm p-1 text-xs">
-                <p className="font-semibold">{f.name}</p>
+              <li key={f.key} className="border rounded-sm p-1 text-xs">
+                <p className="font-semibold flex items-center gap-1">
+                  <span aria-hidden className="inline-block h-4 w-4 rounded-sm border" style={{ background: f.swatch }} data-testid="finish-swatch" />
+                  {f.name}
+                </p>
                 <p className="text-muted-foreground text-[11px]">{f.objects.map((o) => o.name).join(", ")}</p>
               </li>
             ))}

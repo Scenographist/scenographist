@@ -1,0 +1,1320 @@
+{
+ "date": "2026-12-10",
+ "issue": "#144/#148: two modes in one GDTF profile; writer, archive, parser and receiver",
+ "main": "1d0bc3881e3ec826a1d567517cd164ad01e7db42",
+ "command": "bash scripts/receiving/run_gdtf_modes.sh <out>",
+ "receiver": {
+  "tool": "BlenderDMX",
+  "toolVersion": "2.3.2",
+  "blender": "5.3.1",
+  "blenderBuildHash": "6dba84d904e6",
+  "importer": "scene.dmx.addMVR_steps (defaults of dmx.import_mvr_into_scene)",
+  "access": "local MVR file import only; no DMX, Art-Net or network output"
+ },
+ "parser": "pygdtf 1.4.5",
+ "evidenceKind": {
+  "writer": "multimode-flat.mvr and multimode-nested.mvr: rigMvr on the concert rig with two fixtures per profile naming different modes; <rig>-appdefault.mvr and <rig>-appdefault-flat.mvr: all five rigs with the Stage lens default modes ('1ch', '3ch' for a moving head), nested (default) and flat (scripts/receiving/gdtf-modes-fixture.ts)",
+  "archive": "parser evidence (raw file): MVR GeneralSceneDescription.xml and each GDTF description.xml DMXMode, read with ElementTree; not an application import",
+  "parser": "parser evidence: pygdtf FixtureType.dmx_modes; not an application import",
+  "receiver": "BlenderDMX fixtures after its own MVR import: profile, mode, loaded channels, DMX break and channel count (blenderdmx_modes.py)",
+  "probes": "probe-footprint.mvr and probe-unknown.mvr are HAND-EDITED copies of the writer archive (gdtf_modes.py probes). They test the receiver only; the writer cannot produce them"
+ },
+ "archives": {
+  "multimode-flat": [
+   {
+    "name": "concert moving head 1",
+    "profile": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+    "mode": "Generic 3ch",
+    "profileModes": [
+     "Generic 3ch",
+     "Show 3ch"
+    ],
+    "archiveChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "parserChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "patch": "1.1",
+    "receiver": {
+     "mode": "Generic 3ch",
+     "profile": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+     "channels": [
+      "Dimmer",
+      "Pan",
+      "Tilt"
+     ],
+     "patch": "1.1",
+     "footprint": 3
+    },
+    "ok": true
+   },
+   {
+    "name": "concert moving head 2",
+    "profile": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+    "mode": "Show 3ch",
+    "profileModes": [
+     "Generic 3ch",
+     "Show 3ch"
+    ],
+    "archiveChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "parserChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "patch": "1.510",
+    "receiver": {
+     "mode": "Show 3ch",
+     "profile": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+     "channels": [
+      "Dimmer",
+      "Pan",
+      "Tilt"
+     ],
+     "patch": "1.510",
+     "footprint": 3
+    },
+    "ok": true
+   },
+   {
+    "name": "concert wash 3",
+    "profile": "Scenographist@Generic_Wash_36deg.gdtf",
+    "mode": "Generic 1ch",
+    "profileModes": [
+     "Generic 1ch",
+     "Studio 1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "2.1",
+    "receiver": {
+     "mode": "Generic 1ch",
+     "profile": "Scenographist@Generic_Wash_36deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "2.1",
+     "footprint": 1
+    },
+    "ok": true
+   },
+   {
+    "name": "concert wash 4",
+    "profile": "Scenographist@Generic_Wash_36deg.gdtf",
+    "mode": "Studio 1ch",
+    "profileModes": [
+     "Generic 1ch",
+     "Studio 1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "2.512",
+    "receiver": {
+     "mode": "Studio 1ch",
+     "profile": "Scenographist@Generic_Wash_36deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "2.512",
+     "footprint": 1
+    },
+    "ok": true
+   }
+  ],
+  "probe-footprint": [
+   {
+    "name": "concert moving head 1",
+    "profile": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+    "mode": "Generic 3ch",
+    "profileModes": [
+     "Generic 3ch",
+     "Show 3ch"
+    ],
+    "archiveChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "parserChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "patch": "1.1",
+    "receiver": {
+     "mode": "Generic 3ch",
+     "profile": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+     "channels": [
+      "Dimmer",
+      "Pan",
+      "Tilt"
+     ],
+     "patch": "1.1",
+     "footprint": 3
+    },
+    "ok": true
+   },
+   {
+    "name": "concert moving head 2",
+    "profile": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+    "mode": "Show 3ch",
+    "profileModes": [
+     "Generic 3ch",
+     "Show 3ch"
+    ],
+    "archiveChannels": [
+     "Pan",
+     "Tilt"
+    ],
+    "parserChannels": [
+     "Pan",
+     "Tilt"
+    ],
+    "patch": "1.510",
+    "receiver": {
+     "mode": "Show 3ch",
+     "profile": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+     "channels": [
+      "Pan",
+      "Tilt"
+     ],
+     "patch": "1.510",
+     "footprint": 2
+    },
+    "ok": true
+   },
+   {
+    "name": "concert wash 3",
+    "profile": "Scenographist@Generic_Wash_36deg.gdtf",
+    "mode": "Generic 1ch",
+    "profileModes": [
+     "Generic 1ch",
+     "Studio 1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "2.1",
+    "receiver": {
+     "mode": "Generic 1ch",
+     "profile": "Scenographist@Generic_Wash_36deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "2.1",
+     "footprint": 1
+    },
+    "ok": true
+   },
+   {
+    "name": "concert wash 4",
+    "profile": "Scenographist@Generic_Wash_36deg.gdtf",
+    "mode": "Studio 1ch",
+    "profileModes": [
+     "Generic 1ch",
+     "Studio 1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "2.512",
+    "receiver": {
+     "mode": "Studio 1ch",
+     "profile": "Scenographist@Generic_Wash_36deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "2.512",
+     "footprint": 1
+    },
+    "ok": true
+   }
+  ],
+  "probe-unknown": [
+   {
+    "name": "concert moving head 1",
+    "profile": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+    "mode": "Generic 3ch",
+    "profileModes": [
+     "Generic 3ch",
+     "Show 3ch"
+    ],
+    "archiveChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "parserChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "patch": "1.1",
+    "receiver": {
+     "mode": "Generic 3ch",
+     "profile": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+     "channels": [
+      "Dimmer",
+      "Pan",
+      "Tilt"
+     ],
+     "patch": "1.1",
+     "footprint": 3
+    },
+    "ok": true
+   },
+   {
+    "name": "concert moving head 2",
+    "profile": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+    "mode": "Absent 3ch",
+    "profileModes": [
+     "Generic 3ch",
+     "Show 3ch"
+    ],
+    "archiveChannels": null,
+    "parserChannels": null,
+    "patch": "1.510",
+    "receiver": {
+     "mode": "Generic 3ch",
+     "profile": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+     "channels": [
+      "Dimmer",
+      "Pan",
+      "Tilt"
+     ],
+     "patch": "1.510",
+     "footprint": 3
+    },
+    "ok": true
+   },
+   {
+    "name": "concert wash 3",
+    "profile": "Scenographist@Generic_Wash_36deg.gdtf",
+    "mode": "Generic 1ch",
+    "profileModes": [
+     "Generic 1ch",
+     "Studio 1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "2.1",
+    "receiver": {
+     "mode": "Generic 1ch",
+     "profile": "Scenographist@Generic_Wash_36deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "2.1",
+     "footprint": 1
+    },
+    "ok": true
+   },
+   {
+    "name": "concert wash 4",
+    "profile": "Scenographist@Generic_Wash_36deg.gdtf",
+    "mode": "Studio 1ch",
+    "profileModes": [
+     "Generic 1ch",
+     "Studio 1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "2.512",
+    "receiver": {
+     "mode": "Studio 1ch",
+     "profile": "Scenographist@Generic_Wash_36deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "2.512",
+     "footprint": 1
+    },
+    "ok": true
+   }
+  ],
+  "multimode-nested": [
+   {
+    "name": "concert moving head 1",
+    "profile": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+    "mode": "Generic 3ch",
+    "profileModes": [
+     "Generic 3ch",
+     "Show 3ch"
+    ],
+    "archiveChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "parserChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "patch": "1.1",
+    "receiver": {
+     "mode": "Generic 3ch",
+     "profile": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+     "channels": [
+      "Dimmer",
+      "Pan",
+      "Tilt"
+     ],
+     "patch": "1.1",
+     "footprint": 3
+    },
+    "ok": true
+   },
+   {
+    "name": "concert moving head 2",
+    "profile": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+    "mode": "Show 3ch",
+    "profileModes": [
+     "Generic 3ch",
+     "Show 3ch"
+    ],
+    "archiveChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "parserChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "patch": "1.510",
+    "receiver": {
+     "mode": "Show 3ch",
+     "profile": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+     "channels": [
+      "Dimmer",
+      "Pan",
+      "Tilt"
+     ],
+     "patch": "1.510",
+     "footprint": 3
+    },
+    "ok": true
+   },
+   {
+    "name": "concert wash 3",
+    "profile": "Scenographist@Generic_Wash_36deg.gdtf",
+    "mode": "Generic 1ch",
+    "profileModes": [
+     "Generic 1ch",
+     "Studio 1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "2.1",
+    "receiver": {
+     "mode": "Generic 1ch",
+     "profile": "Scenographist@Generic_Wash_36deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "2.1",
+     "footprint": 1
+    },
+    "ok": true
+   },
+   {
+    "name": "concert wash 4",
+    "profile": "Scenographist@Generic_Wash_36deg.gdtf",
+    "mode": "Studio 1ch",
+    "profileModes": [
+     "Generic 1ch",
+     "Studio 1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "2.512",
+    "receiver": {
+     "mode": "Studio 1ch",
+     "profile": "Scenographist@Generic_Wash_36deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "2.512",
+     "footprint": 1
+    },
+    "ok": true
+   }
+  ],
+  "architectural-appdefault": [
+   {
+    "name": "architectural wash 1",
+    "profile": "Scenographist@Generic_Wash_26deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "1.1",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Wash_26deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "1.1",
+     "footprint": 1
+    },
+    "ok": true
+   },
+   {
+    "name": "architectural profile 2",
+    "profile": "Scenographist@Generic_Profile_26deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "1.510",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Profile_26deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "1.510",
+     "footprint": 1
+    },
+    "ok": true
+   },
+   {
+    "name": "architectural fresnel 3",
+    "profile": "Scenographist@Generic_Fresnel_36deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "2.1",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Fresnel_36deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "2.1",
+     "footprint": 1
+    },
+    "ok": true
+   }
+  ],
+  "architectural-appdefault-flat": [
+   {
+    "name": "architectural wash 1",
+    "profile": "Scenographist@Generic_Wash_26deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "1.1",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Wash_26deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "1.1",
+     "footprint": 1
+    },
+    "ok": true
+   },
+   {
+    "name": "architectural profile 2",
+    "profile": "Scenographist@Generic_Profile_26deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "1.510",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Profile_26deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "1.510",
+     "footprint": 1
+    },
+    "ok": true
+   },
+   {
+    "name": "architectural fresnel 3",
+    "profile": "Scenographist@Generic_Fresnel_36deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "2.1",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Fresnel_36deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "2.1",
+     "footprint": 1
+    },
+    "ok": true
+   }
+  ],
+  "concert-appdefault": [
+   {
+    "name": "concert moving head 1",
+    "profile": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+    "mode": "3ch",
+    "profileModes": [
+     "3ch"
+    ],
+    "archiveChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "parserChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "patch": "1.1",
+    "receiver": {
+     "mode": "3ch",
+     "profile": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+     "channels": [
+      "Dimmer",
+      "Pan",
+      "Tilt"
+     ],
+     "patch": "1.1",
+     "footprint": 3
+    },
+    "ok": true
+   },
+   {
+    "name": "concert moving head 2",
+    "profile": "Scenographist@Generic_Moving_Head_26deg.gdtf",
+    "mode": "3ch",
+    "profileModes": [
+     "3ch"
+    ],
+    "archiveChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "parserChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "patch": "1.510",
+    "receiver": {
+     "mode": "3ch",
+     "profile": "Scenographist@Generic_Moving_Head_26deg.gdtf",
+     "channels": [
+      "Dimmer",
+      "Pan",
+      "Tilt"
+     ],
+     "patch": "1.510",
+     "footprint": 3
+    },
+    "ok": true
+   },
+   {
+    "name": "concert wash 3",
+    "profile": "Scenographist@Generic_Wash_36deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "2.1",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Wash_36deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "2.1",
+     "footprint": 1
+    },
+    "ok": true
+   }
+  ],
+  "concert-appdefault-flat": [
+   {
+    "name": "concert moving head 1",
+    "profile": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+    "mode": "3ch",
+    "profileModes": [
+     "3ch"
+    ],
+    "archiveChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "parserChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "patch": "1.1",
+    "receiver": {
+     "mode": "3ch",
+     "profile": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+     "channels": [
+      "Dimmer",
+      "Pan",
+      "Tilt"
+     ],
+     "patch": "1.1",
+     "footprint": 3
+    },
+    "ok": true
+   },
+   {
+    "name": "concert moving head 2",
+    "profile": "Scenographist@Generic_Moving_Head_26deg.gdtf",
+    "mode": "3ch",
+    "profileModes": [
+     "3ch"
+    ],
+    "archiveChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "parserChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "patch": "1.510",
+    "receiver": {
+     "mode": "3ch",
+     "profile": "Scenographist@Generic_Moving_Head_26deg.gdtf",
+     "channels": [
+      "Dimmer",
+      "Pan",
+      "Tilt"
+     ],
+     "patch": "1.510",
+     "footprint": 3
+    },
+    "ok": true
+   },
+   {
+    "name": "concert wash 3",
+    "profile": "Scenographist@Generic_Wash_36deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "2.1",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Wash_36deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "2.1",
+     "footprint": 1
+    },
+    "ok": true
+   }
+  ],
+  "immersive-appdefault": [
+   {
+    "name": "immersive wash 1",
+    "profile": "Scenographist@Generic_Wash_26deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "1.1",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Wash_26deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "1.1",
+     "footprint": 1
+    },
+    "ok": true
+   },
+   {
+    "name": "immersive fresnel 2",
+    "profile": "Scenographist@Generic_Fresnel_26deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "1.510",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Fresnel_26deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "1.510",
+     "footprint": 1
+    },
+    "ok": true
+   },
+   {
+    "name": "immersive profile 3",
+    "profile": "Scenographist@Generic_Profile_36deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "2.1",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Profile_36deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "2.1",
+     "footprint": 1
+    },
+    "ok": true
+   }
+  ],
+  "immersive-appdefault-flat": [
+   {
+    "name": "immersive wash 1",
+    "profile": "Scenographist@Generic_Wash_26deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "1.1",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Wash_26deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "1.1",
+     "footprint": 1
+    },
+    "ok": true
+   },
+   {
+    "name": "immersive fresnel 2",
+    "profile": "Scenographist@Generic_Fresnel_26deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "1.510",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Fresnel_26deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "1.510",
+     "footprint": 1
+    },
+    "ok": true
+   },
+   {
+    "name": "immersive profile 3",
+    "profile": "Scenographist@Generic_Profile_36deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "2.1",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Profile_36deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "2.1",
+     "footprint": 1
+    },
+    "ok": true
+   }
+  ],
+  "theatre-appdefault": [
+   {
+    "name": "theatre profile 1",
+    "profile": "Scenographist@Generic_Profile_26deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "1.1",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Profile_26deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "1.1",
+     "footprint": 1
+    },
+    "ok": true
+   },
+   {
+    "name": "theatre moving head 2",
+    "profile": "Scenographist@Generic_Moving_Head_26deg.gdtf",
+    "mode": "3ch",
+    "profileModes": [
+     "3ch"
+    ],
+    "archiveChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "parserChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "patch": "1.510",
+    "receiver": {
+     "mode": "3ch",
+     "profile": "Scenographist@Generic_Moving_Head_26deg.gdtf",
+     "channels": [
+      "Dimmer",
+      "Pan",
+      "Tilt"
+     ],
+     "patch": "1.510",
+     "footprint": 3
+    },
+    "ok": true
+   },
+   {
+    "name": "theatre profile 3",
+    "profile": "Scenographist@Generic_Profile_36deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "2.1",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Profile_36deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "2.1",
+     "footprint": 1
+    },
+    "ok": true
+   }
+  ],
+  "theatre-appdefault-flat": [
+   {
+    "name": "theatre profile 1",
+    "profile": "Scenographist@Generic_Profile_26deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "1.1",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Profile_26deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "1.1",
+     "footprint": 1
+    },
+    "ok": true
+   },
+   {
+    "name": "theatre moving head 2",
+    "profile": "Scenographist@Generic_Moving_Head_26deg.gdtf",
+    "mode": "3ch",
+    "profileModes": [
+     "3ch"
+    ],
+    "archiveChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "parserChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "patch": "1.510",
+    "receiver": {
+     "mode": "3ch",
+     "profile": "Scenographist@Generic_Moving_Head_26deg.gdtf",
+     "channels": [
+      "Dimmer",
+      "Pan",
+      "Tilt"
+     ],
+     "patch": "1.510",
+     "footprint": 3
+    },
+    "ok": true
+   },
+   {
+    "name": "theatre profile 3",
+    "profile": "Scenographist@Generic_Profile_36deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "2.1",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Profile_36deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "2.1",
+     "footprint": 1
+    },
+    "ok": true
+   }
+  ],
+  "virtual-production-appdefault": [
+   {
+    "name": "virtual-production fresnel 1",
+    "profile": "Scenographist@Generic_Fresnel_26deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "1.1",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Fresnel_26deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "1.1",
+     "footprint": 1
+    },
+    "ok": true
+   },
+   {
+    "name": "virtual-production wash 2",
+    "profile": "Scenographist@Generic_Wash_26deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "1.510",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Wash_26deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "1.510",
+     "footprint": 1
+    },
+    "ok": true
+   },
+   {
+    "name": "virtual-production moving head 3",
+    "profile": "Scenographist@Generic_Moving_Head_36deg.gdtf",
+    "mode": "3ch",
+    "profileModes": [
+     "3ch"
+    ],
+    "archiveChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "parserChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "patch": "2.1",
+    "receiver": {
+     "mode": "3ch",
+     "profile": "Scenographist@Generic_Moving_Head_36deg.gdtf",
+     "channels": [
+      "Dimmer",
+      "Pan",
+      "Tilt"
+     ],
+     "patch": "2.1",
+     "footprint": 3
+    },
+    "ok": true
+   }
+  ],
+  "virtual-production-appdefault-flat": [
+   {
+    "name": "virtual-production fresnel 1",
+    "profile": "Scenographist@Generic_Fresnel_26deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "1.1",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Fresnel_26deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "1.1",
+     "footprint": 1
+    },
+    "ok": true
+   },
+   {
+    "name": "virtual-production wash 2",
+    "profile": "Scenographist@Generic_Wash_26deg.gdtf",
+    "mode": "1ch",
+    "profileModes": [
+     "1ch"
+    ],
+    "archiveChannels": [
+     "Dimmer"
+    ],
+    "parserChannels": [
+     "Dimmer"
+    ],
+    "patch": "1.510",
+    "receiver": {
+     "mode": "1ch",
+     "profile": "Scenographist@Generic_Wash_26deg.gdtf",
+     "channels": [
+      "Dimmer"
+     ],
+     "patch": "1.510",
+     "footprint": 1
+    },
+    "ok": true
+   },
+   {
+    "name": "virtual-production moving head 3",
+    "profile": "Scenographist@Generic_Moving_Head_36deg.gdtf",
+    "mode": "3ch",
+    "profileModes": [
+     "3ch"
+    ],
+    "archiveChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "parserChannels": [
+     "Dimmer",
+     "Pan",
+     "Tilt"
+    ],
+    "patch": "2.1",
+    "receiver": {
+     "mode": "3ch",
+     "profile": "Scenographist@Generic_Moving_Head_36deg.gdtf",
+     "channels": [
+      "Dimmer",
+      "Pan",
+      "Tilt"
+     ],
+     "patch": "2.1",
+     "footprint": 3
+    },
+    "ok": true
+   }
+  ]
+ },
+ "ok": true,
+ "summary": {
+  "multimode-flat": "4/4",
+  "probe-footprint": "4/4",
+  "probe-unknown": "4/4",
+  "multimode-nested": "4/4",
+  "architectural-appdefault": "3/3",
+  "architectural-appdefault-flat": "3/3",
+  "concert-appdefault": "3/3",
+  "concert-appdefault-flat": "3/3",
+  "immersive-appdefault": "3/3",
+  "immersive-appdefault-flat": "3/3",
+  "theatre-appdefault": "3/3",
+  "theatre-appdefault-flat": "3/3",
+  "virtual-production-appdefault": "3/3",
+  "virtual-production-appdefault-flat": "3/3"
+ }
+}

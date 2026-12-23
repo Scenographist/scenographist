@@ -1,0 +1,72 @@
+{
+  "name": "take-publication-v1-variants",
+  "note": "Synthetic. Cases absent from frozen-take.json and the #174 records: two same-size chairs with different materials, nonuniform scale with rotation on all three axes, a proxy marked by provenance alone (no asset), and a live edit after freeze that swaps the two chairs' materials and turns the tall panel.",
+  "ownerId": "usr_synthetic_owner",
+  "otherProjectId": "prj_synthetic_other",
+  "take": {
+    "id": "take_synthetic_variants",
+    "sceneId": "scn_synthetic_variants",
+    "number": 5,
+    "name": "Take 5, twin chairs, tilted panel, scan proxy",
+    "sceneRevision": 21,
+    "createdAt": "2026-12-09T14:00:00.000Z"
+  },
+  "snapshot": {
+    "id": "scn_synthetic_variants",
+    "projectId": "prj_synthetic_venue",
+    "title": "Synthetic variants",
+    "discipline": "interior",
+    "bounds": { "width": 12, "depth": 10, "height": 5 },
+    "revision": 21,
+    "settings": {
+      "parts-materials": {
+        "locked": false,
+        "materials": [
+          { "id": "mat_oak", "name": "Oak veneer", "color": "#a0703c", "roughness": 0.6, "metalness": 0 },
+          { "id": "mat_steel", "name": "Brushed steel", "color": "#9aa0a6", "roughness": 0.35, "metalness": 1 },
+          { "id": "mat_felt", "name": "Grey felt", "color": "#5a5d61", "roughness": 0.95, "metalness": 0 }
+        ]
+      }
+    },
+    "objects": [
+      {
+        "id": "obj_chair_a", "parentId": null, "name": "Chair", "group": "props", "role": "", "kind": "box", "params": {},
+        "position": { "x": -1, "y": 0.45, "z": 0 },
+        "size": { "width": 0.5, "depth": 0.55, "height": 0.9 },
+        "rotation": { "x": 0, "y": 90, "z": 0 },
+        "status": "final", "provenance": "exact", "asset": null, "material": "mat_oak", "notes": null, "visible": true, "locked": false
+      },
+      {
+        "id": "obj_chair_b", "parentId": null, "name": "Chair", "group": "props", "role": "", "kind": "box", "params": {},
+        "position": { "x": 1, "y": 0.45, "z": 0 },
+        "size": { "width": 0.5, "depth": 0.55, "height": 0.9 },
+        "rotation": { "x": 0, "y": 90, "z": 0 },
+        "status": "final", "provenance": "exact", "asset": null, "material": "mat_steel", "notes": null, "visible": true, "locked": false
+      },
+      {
+        "id": "obj_panel", "parentId": null, "name": "Tilted panel", "group": "set", "role": "", "kind": "box", "params": {},
+        "position": { "x": 0, "y": 1.6, "z": -3 },
+        "size": { "width": 0.4, "depth": 0.08, "height": 2.2 },
+        "rotation": { "x": 20, "y": -35, "z": 50 },
+        "status": "draft", "provenance": "exact", "asset": null, "material": "mat_felt", "notes": null, "visible": true, "locked": false
+      },
+      {
+        "id": "obj_scan", "parentId": null, "name": "Scanned column", "group": "set", "role": "", "kind": "box", "params": {},
+        "position": { "x": 4, "y": 1.5, "z": 2 },
+        "size": { "width": 0.7, "depth": 0.7, "height": 3 },
+        "rotation": { "x": 0, "y": 12.5, "z": 0 },
+        "status": "draft", "provenance": "visual only", "asset": null, "material": null, "notes": null, "visible": true, "locked": false
+      }
+    ]
+  },
+  "liveAfterFreeze": {
+    "revision": 24,
+    "changes": "The two chairs swap materials, the panel turns 10 degrees more about Z, and a new riser is added.",
+    "objectPatches": {
+      "obj_chair_a": { "material": "mat_steel" },
+      "obj_chair_b": { "material": "mat_oak" },
+      "obj_panel": { "rotation": { "x": 20, "y": -35, "z": 60 } }
+    },
+    "addedObjectId": "obj_riser"
+  }
+}

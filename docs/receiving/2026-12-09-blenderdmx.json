@@ -1,0 +1,2540 @@
+{
+ "date": "2026-12-09",
+ "receiver": {
+  "tool": "BlenderDMX",
+  "toolVersion": "2.3.2",
+  "blender": "5.3.1",
+  "blenderBuildHash": "6dba84d904e6",
+  "platform": "Linux-6.18.44-fc-v1422-x86_64-with-glibc2.39",
+  "importer": "scene.dmx.addMVR_steps (defaults of dmx.import_mvr_into_scene)"
+ },
+ "fixture": "tests/fixtures/mvr/rigs.json (all five rigs), written by rigMvr as stage/rig.mvr; each also written flat",
+ "tolerance": {
+  "m": 0.001,
+  "deg": 0.1
+ },
+ "fileSelfCheck": "ok",
+ "negativeControls": {
+  "euler-xyz": "rejected by every passing pose",
+  "centimetres": "rejected by every passing pose",
+  "y-up-unmapped": "rejected by every passing pose"
+ },
+ "summary": {
+  "nested:identity (UUID)": {
+   "ok": 15
+  },
+  "nested:name": {
+   "ok": 15
+  },
+  "nested:fixture id": {
+   "ok": 15
+  },
+  "nested:GDTF profile": {
+   "ok": 15
+  },
+  "nested:DMX mode": {
+   "ok": 15
+  },
+  "nested:patch (universe.address)": {
+   "ok": 15
+  },
+  "nested:position": {
+   "mismatch": 15
+  },
+  "nested:mounting orientation": {
+   "mismatch": 15
+  },
+  "nested:focus target": {
+   "lost": 15
+  },
+  "nested:beam aim at focus": {
+   "mismatch": 15
+  },
+  "nested:source provenance (UserData)": {
+   "lost": 5
+  },
+  "flat:identity (UUID)": {
+   "ok": 15
+  },
+  "flat:name": {
+   "ok": 15
+  },
+  "flat:fixture id": {
+   "ok": 15
+  },
+  "flat:GDTF profile": {
+   "ok": 15
+  },
+  "flat:DMX mode": {
+   "ok": 15
+  },
+  "flat:patch (universe.address)": {
+   "ok": 15
+  },
+  "flat:position": {
+   "ok": 15
+  },
+  "flat:mounting orientation": {
+   "mismatch": 11,
+   "ok": 4
+  },
+  "flat:focus target": {
+   "ok": 15
+  },
+  "flat:beam aim at focus": {
+   "ok": 15
+  },
+  "flat:source provenance (UserData)": {
+   "lost": 5
+  }
+ },
+ "rows": [
+  {
+   "rig": "architectural",
+   "object": "fixture-2",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "66ECEC8B-2AE0-5D38-94B4-9C11E3172D1F",
+   "got": "66ECEC8B-2AE0-5D38-94B4-9C11E3172D1F"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-2",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "architectural fresnel 3",
+   "got": "architectural fresnel 3",
+   "note": "Blender object and collection renamed to 'Generic_Fresnel 0001'"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-2",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 3,
+   "got": "3"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-2",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Fresnel_36deg.gdtf",
+   "got": "Scenographist@Generic_Fresnel_36deg.gdtf"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-2",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-2",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "2.1",
+   "got": "2.1"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-2",
+   "attribute": "position",
+   "status": "mismatch",
+   "error": 3.974585
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-2",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 119.121642,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-2",
+   "attribute": "focus target",
+   "status": "lost",
+   "error": 1.0,
+   "note": "FocusPoint not linked; BlenderDMX created a default target at the origin"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-2",
+   "attribute": "beam aim at focus",
+   "status": "mismatch",
+   "error": 46.308986,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-1",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "1E189E9D-C504-5E75-80ED-B07AE141A62C",
+   "got": "1E189E9D-C504-5E75-80ED-B07AE141A62C"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-1",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "architectural profile 2",
+   "got": "architectural profile 2",
+   "note": "Blender object and collection renamed to 'Generic_Profile 0001'"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-1",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 2,
+   "got": "2"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-1",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Profile_26deg.gdtf",
+   "got": "Scenographist@Generic_Profile_26deg.gdtf"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-1",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-1",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "1.510",
+   "got": "1.510"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-1",
+   "attribute": "position",
+   "status": "mismatch",
+   "error": 6.175233
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-1",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 161.678513,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-1",
+   "attribute": "focus target",
+   "status": "lost",
+   "error": 0.0,
+   "note": "FocusPoint not linked; BlenderDMX created a default target at the origin"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-1",
+   "attribute": "beam aim at focus",
+   "status": "mismatch",
+   "error": 117.405084,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-0",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "6662D77C-514C-54AB-B675-6F7E31967451",
+   "got": "6662D77C-514C-54AB-B675-6F7E31967451"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-0",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "architectural wash 1",
+   "got": "architectural wash 1",
+   "note": "Blender object and collection renamed to 'Generic_Wash 0001'"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-0",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 1,
+   "got": "1"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-0",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Wash_26deg.gdtf",
+   "got": "Scenographist@Generic_Wash_26deg.gdtf"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-0",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-0",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "1.1",
+   "got": "1.1"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-0",
+   "attribute": "position",
+   "status": "mismatch",
+   "error": 5.873767
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-0",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 124.195427,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-0",
+   "attribute": "focus target",
+   "status": "lost",
+   "error": 1.0,
+   "note": "FocusPoint not linked; BlenderDMX created a default target at the origin"
+  },
+  {
+   "rig": "architectural",
+   "object": "fixture-0",
+   "attribute": "beam aim at focus",
+   "status": "mismatch",
+   "error": 70.48189,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "architectural",
+   "object": "*",
+   "attribute": "source provenance (UserData)",
+   "status": "lost",
+   "note": "MVR UserData is optional for receivers; the file says it may be discarded"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-2",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "66ECEC8B-2AE0-5D38-94B4-9C11E3172D1F",
+   "got": "66ECEC8B-2AE0-5D38-94B4-9C11E3172D1F"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-2",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "architectural fresnel 3",
+   "got": "architectural fresnel 3",
+   "note": "Blender object and collection renamed to 'Generic_Fresnel 0001'"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-2",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 3,
+   "got": "3"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-2",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Fresnel_36deg.gdtf",
+   "got": "Scenographist@Generic_Fresnel_36deg.gdtf"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-2",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-2",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "2.1",
+   "got": "2.1"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-2",
+   "attribute": "position",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-2",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 75.700422,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-2",
+   "attribute": "focus target",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-2",
+   "attribute": "beam aim at focus",
+   "status": "ok",
+   "error": 1e-06,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-1",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "1E189E9D-C504-5E75-80ED-B07AE141A62C",
+   "got": "1E189E9D-C504-5E75-80ED-B07AE141A62C"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-1",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "architectural profile 2",
+   "got": "architectural profile 2",
+   "note": "Blender object and collection renamed to 'Generic_Profile 0001'"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-1",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 2,
+   "got": "2"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-1",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Profile_26deg.gdtf",
+   "got": "Scenographist@Generic_Profile_26deg.gdtf"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-1",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-1",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "1.510",
+   "got": "1.510"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-1",
+   "attribute": "position",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-1",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 94.597617,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-1",
+   "attribute": "focus target",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-1",
+   "attribute": "beam aim at focus",
+   "status": "ok",
+   "error": 1e-06,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-0",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "6662D77C-514C-54AB-B675-6F7E31967451",
+   "got": "6662D77C-514C-54AB-B675-6F7E31967451"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-0",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "architectural wash 1",
+   "got": "architectural wash 1",
+   "note": "Blender object and collection renamed to 'Generic_Wash 0001'"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-0",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 1,
+   "got": "1"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-0",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Wash_26deg.gdtf",
+   "got": "Scenographist@Generic_Wash_26deg.gdtf"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-0",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-0",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "1.1",
+   "got": "1.1"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-0",
+   "attribute": "position",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-0",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 121.730085,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-0",
+   "attribute": "focus target",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "fixture-0",
+   "attribute": "beam aim at focus",
+   "status": "ok",
+   "error": 1e-06,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "architectural-flat",
+   "object": "*",
+   "attribute": "source provenance (UserData)",
+   "status": "lost",
+   "note": "MVR UserData is optional for receivers; the file says it may be discarded"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-0",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "7DD2945F-D6FF-54F9-9CAC-99BDA64378BD",
+   "got": "7DD2945F-D6FF-54F9-9CAC-99BDA64378BD"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-0",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "concert moving head 1",
+   "got": "concert moving head 1",
+   "note": "Blender object and collection renamed to 'Generic_Moving_Head 0001'"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-0",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 1,
+   "got": "1"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-0",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+   "got": "Scenographist@Generic_Moving_Head_18deg.gdtf"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-0",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 3ch",
+   "got": "Generic 3ch"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-0",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "1.1",
+   "got": "1.1"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-0",
+   "attribute": "position",
+   "status": "mismatch",
+   "error": 10.159964
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-0",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 53.396242
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-0",
+   "attribute": "focus target",
+   "status": "lost",
+   "error": 1.0,
+   "note": "FocusPoint not linked; BlenderDMX created a default target at the origin"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-0",
+   "attribute": "beam aim at focus",
+   "status": "mismatch",
+   "error": 88.527846,
+   "note": "LOCKED_TRACK on head"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-1",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "B2208C63-BA52-5380-8555-24826FAD0827",
+   "got": "B2208C63-BA52-5380-8555-24826FAD0827"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-1",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "concert moving head 2",
+   "got": "concert moving head 2",
+   "note": "Blender object and collection renamed to 'Generic_Moving_Head 0002'"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-1",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 2,
+   "got": "2"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-1",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Moving_Head_26deg.gdtf",
+   "got": "Scenographist@Generic_Moving_Head_26deg.gdtf"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-1",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 3ch",
+   "got": "Generic 3ch"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-1",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "1.510",
+   "got": "1.510"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-1",
+   "attribute": "position",
+   "status": "mismatch",
+   "error": 11.236724
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-1",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 53.396242
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-1",
+   "attribute": "focus target",
+   "status": "lost",
+   "error": 0.0,
+   "note": "FocusPoint not linked; BlenderDMX created a default target at the origin"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-1",
+   "attribute": "beam aim at focus",
+   "status": "mismatch",
+   "error": 135.512467,
+   "note": "LOCKED_TRACK on head"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-2",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "3912B6F2-BF0F-5DA6-B80A-C839D2075E16",
+   "got": "3912B6F2-BF0F-5DA6-B80A-C839D2075E16"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-2",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "concert wash 3",
+   "got": "concert wash 3",
+   "note": "Blender object and collection renamed to 'Generic_Wash 0001'"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-2",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 3,
+   "got": "3"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-2",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Wash_36deg.gdtf",
+   "got": "Scenographist@Generic_Wash_36deg.gdtf"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-2",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-2",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "2.1",
+   "got": "2.1"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-2",
+   "attribute": "position",
+   "status": "mismatch",
+   "error": 8.223593
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-2",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 151.768822,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-2",
+   "attribute": "focus target",
+   "status": "lost",
+   "error": 1.0,
+   "note": "FocusPoint not linked; BlenderDMX created a default target at the origin"
+  },
+  {
+   "rig": "concert",
+   "object": "fixture-2",
+   "attribute": "beam aim at focus",
+   "status": "mismatch",
+   "error": 47.39104,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "concert",
+   "object": "*",
+   "attribute": "source provenance (UserData)",
+   "status": "lost",
+   "note": "MVR UserData is optional for receivers; the file says it may be discarded"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-0",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "7DD2945F-D6FF-54F9-9CAC-99BDA64378BD",
+   "got": "7DD2945F-D6FF-54F9-9CAC-99BDA64378BD"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-0",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "concert moving head 1",
+   "got": "concert moving head 1",
+   "note": "Blender object and collection renamed to 'Generic_Moving_Head 0001'"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-0",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 1,
+   "got": "1"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-0",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Moving_Head_18deg.gdtf",
+   "got": "Scenographist@Generic_Moving_Head_18deg.gdtf"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-0",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 3ch",
+   "got": "Generic 3ch"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-0",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "1.1",
+   "got": "1.1"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-0",
+   "attribute": "position",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-0",
+   "attribute": "mounting orientation",
+   "status": "ok",
+   "error": 3e-06
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-0",
+   "attribute": "focus target",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-0",
+   "attribute": "beam aim at focus",
+   "status": "ok",
+   "error": 0.0,
+   "note": "LOCKED_TRACK on head"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-1",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "B2208C63-BA52-5380-8555-24826FAD0827",
+   "got": "B2208C63-BA52-5380-8555-24826FAD0827"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-1",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "concert moving head 2",
+   "got": "concert moving head 2",
+   "note": "Blender object and collection renamed to 'Generic_Moving_Head 0002'"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-1",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 2,
+   "got": "2"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-1",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Moving_Head_26deg.gdtf",
+   "got": "Scenographist@Generic_Moving_Head_26deg.gdtf"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-1",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 3ch",
+   "got": "Generic 3ch"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-1",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "1.510",
+   "got": "1.510"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-1",
+   "attribute": "position",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-1",
+   "attribute": "mounting orientation",
+   "status": "ok",
+   "error": 5e-06
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-1",
+   "attribute": "focus target",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-1",
+   "attribute": "beam aim at focus",
+   "status": "ok",
+   "error": 3e-06,
+   "note": "LOCKED_TRACK on head"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-2",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "3912B6F2-BF0F-5DA6-B80A-C839D2075E16",
+   "got": "3912B6F2-BF0F-5DA6-B80A-C839D2075E16"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-2",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "concert wash 3",
+   "got": "concert wash 3",
+   "note": "Blender object and collection renamed to 'Generic_Wash 0001'"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-2",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 3,
+   "got": "3"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-2",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Wash_36deg.gdtf",
+   "got": "Scenographist@Generic_Wash_36deg.gdtf"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-2",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-2",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "2.1",
+   "got": "2.1"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-2",
+   "attribute": "position",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-2",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 102.493235,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-2",
+   "attribute": "focus target",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "concert-flat",
+   "object": "fixture-2",
+   "attribute": "beam aim at focus",
+   "status": "ok",
+   "error": 1e-06,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "concert-flat",
+   "object": "*",
+   "attribute": "source provenance (UserData)",
+   "status": "lost",
+   "note": "MVR UserData is optional for receivers; the file says it may be discarded"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-1",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "63064724-C26A-55C7-BC70-C2B1DE551BA2",
+   "got": "63064724-C26A-55C7-BC70-C2B1DE551BA2"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-1",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "immersive fresnel 2",
+   "got": "immersive fresnel 2",
+   "note": "Blender object and collection renamed to 'Generic_Fresnel 0001'"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-1",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 2,
+   "got": "2"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-1",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Fresnel_26deg.gdtf",
+   "got": "Scenographist@Generic_Fresnel_26deg.gdtf"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-1",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-1",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "1.510",
+   "got": "1.510"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-1",
+   "attribute": "position",
+   "status": "mismatch",
+   "error": 6.715697
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-1",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 129.647465,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-1",
+   "attribute": "focus target",
+   "status": "lost",
+   "error": 0.0,
+   "note": "FocusPoint not linked; BlenderDMX created a default target at the origin"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-1",
+   "attribute": "beam aim at focus",
+   "status": "mismatch",
+   "error": 74.654128,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-2",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "A9FF3769-2613-57D8-90E4-DE7AB31B2B91",
+   "got": "A9FF3769-2613-57D8-90E4-DE7AB31B2B91"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-2",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "immersive profile 3",
+   "got": "immersive profile 3",
+   "note": "Blender object and collection renamed to 'Generic_Profile 0001'"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-2",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 3,
+   "got": "3"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-2",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Profile_36deg.gdtf",
+   "got": "Scenographist@Generic_Profile_36deg.gdtf"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-2",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-2",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "2.1",
+   "got": "2.1"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-2",
+   "attribute": "position",
+   "status": "mismatch",
+   "error": 2.958529
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-2",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 141.353433,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-2",
+   "attribute": "focus target",
+   "status": "lost",
+   "error": 1.0,
+   "note": "FocusPoint not linked; BlenderDMX created a default target at the origin"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-2",
+   "attribute": "beam aim at focus",
+   "status": "mismatch",
+   "error": 31.959776,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-0",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "590EB1C4-6A6C-57A2-8F43-4625BF4AFC13",
+   "got": "590EB1C4-6A6C-57A2-8F43-4625BF4AFC13"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-0",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "immersive wash 1",
+   "got": "immersive wash 1",
+   "note": "Blender object and collection renamed to 'Generic_Wash 0001'"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-0",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 1,
+   "got": "1"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-0",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Wash_26deg.gdtf",
+   "got": "Scenographist@Generic_Wash_26deg.gdtf"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-0",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-0",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "1.1",
+   "got": "1.1"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-0",
+   "attribute": "position",
+   "status": "mismatch",
+   "error": 5.748562
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-0",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 22.940653,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-0",
+   "attribute": "focus target",
+   "status": "lost",
+   "error": 1.0,
+   "note": "FocusPoint not linked; BlenderDMX created a default target at the origin"
+  },
+  {
+   "rig": "immersive",
+   "object": "fixture-0",
+   "attribute": "beam aim at focus",
+   "status": "mismatch",
+   "error": 18.665334,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "immersive",
+   "object": "*",
+   "attribute": "source provenance (UserData)",
+   "status": "lost",
+   "note": "MVR UserData is optional for receivers; the file says it may be discarded"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-1",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "63064724-C26A-55C7-BC70-C2B1DE551BA2",
+   "got": "63064724-C26A-55C7-BC70-C2B1DE551BA2"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-1",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "immersive fresnel 2",
+   "got": "immersive fresnel 2",
+   "note": "Blender object and collection renamed to 'Generic_Fresnel 0001'"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-1",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 2,
+   "got": "2"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-1",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Fresnel_26deg.gdtf",
+   "got": "Scenographist@Generic_Fresnel_26deg.gdtf"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-1",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-1",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "1.510",
+   "got": "1.510"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-1",
+   "attribute": "position",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-1",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 65.530988,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-1",
+   "attribute": "focus target",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-1",
+   "attribute": "beam aim at focus",
+   "status": "ok",
+   "error": 0.0,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-2",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "A9FF3769-2613-57D8-90E4-DE7AB31B2B91",
+   "got": "A9FF3769-2613-57D8-90E4-DE7AB31B2B91"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-2",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "immersive profile 3",
+   "got": "immersive profile 3",
+   "note": "Blender object and collection renamed to 'Generic_Profile 0001'"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-2",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 3,
+   "got": "3"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-2",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Profile_36deg.gdtf",
+   "got": "Scenographist@Generic_Profile_36deg.gdtf"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-2",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-2",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "2.1",
+   "got": "2.1"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-2",
+   "attribute": "position",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-2",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 115.706885,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-2",
+   "attribute": "focus target",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-2",
+   "attribute": "beam aim at focus",
+   "status": "ok",
+   "error": 1e-06,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-0",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "590EB1C4-6A6C-57A2-8F43-4625BF4AFC13",
+   "got": "590EB1C4-6A6C-57A2-8F43-4625BF4AFC13"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-0",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "immersive wash 1",
+   "got": "immersive wash 1",
+   "note": "Blender object and collection renamed to 'Generic_Wash 0001'"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-0",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 1,
+   "got": "1"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-0",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Wash_26deg.gdtf",
+   "got": "Scenographist@Generic_Wash_26deg.gdtf"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-0",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-0",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "1.1",
+   "got": "1.1"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-0",
+   "attribute": "position",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-0",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 29.571101,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-0",
+   "attribute": "focus target",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "fixture-0",
+   "attribute": "beam aim at focus",
+   "status": "ok",
+   "error": 1e-06,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "immersive-flat",
+   "object": "*",
+   "attribute": "source provenance (UserData)",
+   "status": "lost",
+   "note": "MVR UserData is optional for receivers; the file says it may be discarded"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-1",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "D753B2B4-ED92-58B6-B023-11AFCB25F2F3",
+   "got": "D753B2B4-ED92-58B6-B023-11AFCB25F2F3"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-1",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "theatre moving head 2",
+   "got": "theatre moving head 2",
+   "note": "Blender object and collection renamed to 'Generic_Moving_Head 0001'"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-1",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 2,
+   "got": "2"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-1",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Moving_Head_26deg.gdtf",
+   "got": "Scenographist@Generic_Moving_Head_26deg.gdtf"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-1",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 3ch",
+   "got": "Generic 3ch"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-1",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "1.510",
+   "got": "1.510"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-1",
+   "attribute": "position",
+   "status": "mismatch",
+   "error": 10.240132
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-1",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 32.376699
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-1",
+   "attribute": "focus target",
+   "status": "lost",
+   "error": 0.0,
+   "note": "FocusPoint not linked; BlenderDMX created a default target at the origin"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-1",
+   "attribute": "beam aim at focus",
+   "status": "mismatch",
+   "error": 101.400126,
+   "note": "LOCKED_TRACK on head"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-0",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "536040AD-9533-5449-BC41-5C0304AAA8A8",
+   "got": "536040AD-9533-5449-BC41-5C0304AAA8A8"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-0",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "theatre profile 1",
+   "got": "theatre profile 1",
+   "note": "Blender object and collection renamed to 'Generic_Profile 0002'"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-0",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 1,
+   "got": "1"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-0",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Profile_26deg.gdtf",
+   "got": "Scenographist@Generic_Profile_26deg.gdtf"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-0",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-0",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "1.1",
+   "got": "1.1"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-0",
+   "attribute": "position",
+   "status": "mismatch",
+   "error": 10.656127
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-0",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 161.417778,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-0",
+   "attribute": "focus target",
+   "status": "lost",
+   "error": 1.0,
+   "note": "FocusPoint not linked; BlenderDMX created a default target at the origin"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-0",
+   "attribute": "beam aim at focus",
+   "status": "mismatch",
+   "error": 62.597604,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-2",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "6E34D1C2-7D31-50CD-BE1F-F7A61FBDEF69",
+   "got": "6E34D1C2-7D31-50CD-BE1F-F7A61FBDEF69"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-2",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "theatre profile 3",
+   "got": "theatre profile 3",
+   "note": "Blender object and collection renamed to 'Generic_Profile 0001'"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-2",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 3,
+   "got": "3"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-2",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Profile_36deg.gdtf",
+   "got": "Scenographist@Generic_Profile_36deg.gdtf"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-2",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-2",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "2.1",
+   "got": "2.1"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-2",
+   "attribute": "position",
+   "status": "mismatch",
+   "error": 2.956775
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-2",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 156.507548,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-2",
+   "attribute": "focus target",
+   "status": "lost",
+   "error": 1.0,
+   "note": "FocusPoint not linked; BlenderDMX created a default target at the origin"
+  },
+  {
+   "rig": "theatre",
+   "object": "fixture-2",
+   "attribute": "beam aim at focus",
+   "status": "mismatch",
+   "error": 23.845024,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "theatre",
+   "object": "*",
+   "attribute": "source provenance (UserData)",
+   "status": "lost",
+   "note": "MVR UserData is optional for receivers; the file says it may be discarded"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-1",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "D753B2B4-ED92-58B6-B023-11AFCB25F2F3",
+   "got": "D753B2B4-ED92-58B6-B023-11AFCB25F2F3"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-1",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "theatre moving head 2",
+   "got": "theatre moving head 2",
+   "note": "Blender object and collection renamed to 'Generic_Moving_Head 0001'"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-1",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 2,
+   "got": "2"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-1",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Moving_Head_26deg.gdtf",
+   "got": "Scenographist@Generic_Moving_Head_26deg.gdtf"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-1",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 3ch",
+   "got": "Generic 3ch"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-1",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "1.510",
+   "got": "1.510"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-1",
+   "attribute": "position",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-1",
+   "attribute": "mounting orientation",
+   "status": "ok",
+   "error": 2e-06
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-1",
+   "attribute": "focus target",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-1",
+   "attribute": "beam aim at focus",
+   "status": "ok",
+   "error": 7e-06,
+   "note": "LOCKED_TRACK on head"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-0",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "536040AD-9533-5449-BC41-5C0304AAA8A8",
+   "got": "536040AD-9533-5449-BC41-5C0304AAA8A8"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-0",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "theatre profile 1",
+   "got": "theatre profile 1",
+   "note": "Blender object and collection renamed to 'Generic_Profile 0001'"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-0",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 1,
+   "got": "1"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-0",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Profile_26deg.gdtf",
+   "got": "Scenographist@Generic_Profile_26deg.gdtf"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-0",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-0",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "1.1",
+   "got": "1.1"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-0",
+   "attribute": "position",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-0",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 145.974065,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-0",
+   "attribute": "focus target",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-0",
+   "attribute": "beam aim at focus",
+   "status": "ok",
+   "error": 1e-06,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-2",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "6E34D1C2-7D31-50CD-BE1F-F7A61FBDEF69",
+   "got": "6E34D1C2-7D31-50CD-BE1F-F7A61FBDEF69"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-2",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "theatre profile 3",
+   "got": "theatre profile 3",
+   "note": "Blender object and collection renamed to 'Generic_Profile 0002'"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-2",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 3,
+   "got": "3"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-2",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Profile_36deg.gdtf",
+   "got": "Scenographist@Generic_Profile_36deg.gdtf"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-2",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-2",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "2.1",
+   "got": "2.1"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-2",
+   "attribute": "position",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-2",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 112.869584,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-2",
+   "attribute": "focus target",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "fixture-2",
+   "attribute": "beam aim at focus",
+   "status": "ok",
+   "error": 1e-06,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "theatre-flat",
+   "object": "*",
+   "attribute": "source provenance (UserData)",
+   "status": "lost",
+   "note": "MVR UserData is optional for receivers; the file says it may be discarded"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-0",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "404BD03B-AACA-5113-AF7B-B54074EF0106",
+   "got": "404BD03B-AACA-5113-AF7B-B54074EF0106"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-0",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "virtual-production fresnel 1",
+   "got": "virtual-production fresnel 1",
+   "note": "Blender object and collection renamed to 'Generic_Fresnel 0001'"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-0",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 1,
+   "got": "1"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-0",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Fresnel_26deg.gdtf",
+   "got": "Scenographist@Generic_Fresnel_26deg.gdtf"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-0",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-0",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "1.1",
+   "got": "1.1"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-0",
+   "attribute": "position",
+   "status": "mismatch",
+   "error": 6.942982
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-0",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 96.811034,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-0",
+   "attribute": "focus target",
+   "status": "lost",
+   "error": 1.0,
+   "note": "FocusPoint not linked; BlenderDMX created a default target at the origin"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-0",
+   "attribute": "beam aim at focus",
+   "status": "mismatch",
+   "error": 87.940874,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-2",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "42590CE4-857A-58D9-B5C1-48D4B69F06FE",
+   "got": "42590CE4-857A-58D9-B5C1-48D4B69F06FE"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-2",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "virtual-production moving head 3",
+   "got": "virtual-production moving head 3",
+   "note": "Blender object and collection renamed to 'Generic_Moving_Head 0001'"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-2",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 3,
+   "got": "3"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-2",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Moving_Head_36deg.gdtf",
+   "got": "Scenographist@Generic_Moving_Head_36deg.gdtf"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-2",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 3ch",
+   "got": "Generic 3ch"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-2",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "2.1",
+   "got": "2.1"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-2",
+   "attribute": "position",
+   "status": "mismatch",
+   "error": 7.425222
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-2",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 47.688126
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-2",
+   "attribute": "focus target",
+   "status": "lost",
+   "error": 1.0,
+   "note": "FocusPoint not linked; BlenderDMX created a default target at the origin"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-2",
+   "attribute": "beam aim at focus",
+   "status": "mismatch",
+   "error": 56.294881,
+   "note": "LOCKED_TRACK on head"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-1",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "5F58B1C9-D6F0-5DF6-9D23-27878D35DE81",
+   "got": "5F58B1C9-D6F0-5DF6-9D23-27878D35DE81"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-1",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "virtual-production wash 2",
+   "got": "virtual-production wash 2",
+   "note": "Blender object and collection renamed to 'Generic_Wash 0001'"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-1",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 2,
+   "got": "2"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-1",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Wash_26deg.gdtf",
+   "got": "Scenographist@Generic_Wash_26deg.gdtf"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-1",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-1",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "1.510",
+   "got": "1.510"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-1",
+   "attribute": "position",
+   "status": "mismatch",
+   "error": 8.28959
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-1",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 113.6665,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-1",
+   "attribute": "focus target",
+   "status": "lost",
+   "error": 0.0,
+   "note": "FocusPoint not linked; BlenderDMX created a default target at the origin"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "fixture-1",
+   "attribute": "beam aim at focus",
+   "status": "mismatch",
+   "error": 173.568942,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "virtual-production",
+   "object": "*",
+   "attribute": "source provenance (UserData)",
+   "status": "lost",
+   "note": "MVR UserData is optional for receivers; the file says it may be discarded"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-0",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "404BD03B-AACA-5113-AF7B-B54074EF0106",
+   "got": "404BD03B-AACA-5113-AF7B-B54074EF0106"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-0",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "virtual-production fresnel 1",
+   "got": "virtual-production fresnel 1",
+   "note": "Blender object and collection renamed to 'Generic_Fresnel 0001'"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-0",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 1,
+   "got": "1"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-0",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Fresnel_26deg.gdtf",
+   "got": "Scenographist@Generic_Fresnel_26deg.gdtf"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-0",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-0",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "1.1",
+   "got": "1.1"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-0",
+   "attribute": "position",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-0",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 177.550254,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-0",
+   "attribute": "focus target",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-0",
+   "attribute": "beam aim at focus",
+   "status": "ok",
+   "error": 1e-06,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-2",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "42590CE4-857A-58D9-B5C1-48D4B69F06FE",
+   "got": "42590CE4-857A-58D9-B5C1-48D4B69F06FE"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-2",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "virtual-production moving head 3",
+   "got": "virtual-production moving head 3",
+   "note": "Blender object and collection renamed to 'Generic_Moving_Head 0001'"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-2",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 3,
+   "got": "3"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-2",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Moving_Head_36deg.gdtf",
+   "got": "Scenographist@Generic_Moving_Head_36deg.gdtf"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-2",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 3ch",
+   "got": "Generic 3ch"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-2",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "2.1",
+   "got": "2.1"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-2",
+   "attribute": "position",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-2",
+   "attribute": "mounting orientation",
+   "status": "ok",
+   "error": 9e-06
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-2",
+   "attribute": "focus target",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-2",
+   "attribute": "beam aim at focus",
+   "status": "ok",
+   "error": 1.1e-05,
+   "note": "LOCKED_TRACK on head"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-1",
+   "attribute": "identity (UUID)",
+   "status": "ok",
+   "expected": "5F58B1C9-D6F0-5DF6-9D23-27878D35DE81",
+   "got": "5F58B1C9-D6F0-5DF6-9D23-27878D35DE81"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-1",
+   "attribute": "name",
+   "status": "ok",
+   "expected": "virtual-production wash 2",
+   "got": "virtual-production wash 2",
+   "note": "Blender object and collection renamed to 'Generic_Wash 0001'"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-1",
+   "attribute": "fixture id",
+   "status": "ok",
+   "expected": 2,
+   "got": "2"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-1",
+   "attribute": "GDTF profile",
+   "status": "ok",
+   "expected": "Scenographist@Generic_Wash_26deg.gdtf",
+   "got": "Scenographist@Generic_Wash_26deg.gdtf"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-1",
+   "attribute": "DMX mode",
+   "status": "ok",
+   "expected": "Generic 1ch",
+   "got": "Generic 1ch"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-1",
+   "attribute": "patch (universe.address)",
+   "status": "ok",
+   "expected": "1.510",
+   "got": "1.510"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-1",
+   "attribute": "position",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-1",
+   "attribute": "mounting orientation",
+   "status": "mismatch",
+   "error": 169.487574,
+   "note": "body is driven by BlenderDMX's aim (Track To) constraint"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-1",
+   "attribute": "focus target",
+   "status": "ok",
+   "error": 0.0
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "fixture-1",
+   "attribute": "beam aim at focus",
+   "status": "ok",
+   "error": 3e-06,
+   "note": "TRACK_TO on body"
+  },
+  {
+   "rig": "virtual-production-flat",
+   "object": "*",
+   "attribute": "source provenance (UserData)",
+   "status": "lost",
+   "note": "MVR UserData is optional for receivers; the file says it may be discarded"
+  }
+ ]
+}

@@ -1,8 +1,13 @@
+import { hasNativeGeometry } from "@/components/studio/native-starters";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { useCallback, useEffect, useState } from "react";
-import { Link, useRoute } from "wouter";
+import { useAuth } from "@/hooks/use-auth";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation, useRoute, useSearch } from "wouter";
+import { useAppContext } from "@/App";
+import { TakesPanel } from "@/components/takes/takes-panel";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useScene } from "@/hooks/use-scene";
+import { SceneHistoryControls } from "@/components/studio/scene-history-controls";
 import { Button } from "@/components/ui/button";
 import {
   ResizablePanelGroup,
@@ -13,32 +18,293 @@ import { Outliner } from "@/components/studio/outliner";
 import { Inspector } from "@/components/studio/inspector";
 import { Viewport, type ViewportTool } from "@/components/studio/viewport";
 import { modePanels, type StudioMode } from "@/components/studio/mode-panels";
-import { StudioConsole } from "@/components/studio/console";
+import { StudioConsole, type ConsoleRow } from "@/components/studio/console";
+import {
+  CommandRail,
+  type Applied,
+  type CommandRailHandle,
+} from "@/components/studio/command-rail";
+import type { ViewportExtras } from "@/components/studio/viewport";
+import { newWorldObject } from "@shared/world";
 import { StudioOutputs, type OutputRow } from "@/components/studio/outputs";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { registerShortcut } from "@/lib/shortcuts";
-import { formatLength } from "@/lib/units";
+import { formatLength, setDisplayUnits, useDisplayUnits } from "@/lib/units";
+import { archSettings } from "@shared/lens/arch/schema";
+import { displayUnitsFor } from '@shared/units';
+import { registerFromImagePanel } from "@/components/studio/from-image";
+import { MaterialPalette } from "@/components/studio/material-palette";
+import { ExplodeSlider } from "@/components/studio/part-view";
+import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
+import { ExportDialog } from "@/components/export/ExportDialog";
+import { ViewpointEditor } from "@/components/review/viewpoint-editor";
+import { RehearsalDock } from "@/components/rehearsal/rehearsal-dock";
+import type { CameraPose } from "@/components/studio/viewport";
+import { BuildSheet } from "@/components/build-sheet/BuildSheet";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import { useShortcut } from "@/lib/shortcuts";
+import { blockoutSettings, type Scene, type SceneOp } from "@shared/scene";
+import { CAD_KIND } from "@shared/native-cad/saved";
+import { BlockoutWorkspace } from "@/components/studio/blockout";
+import { experienceOf } from "@shared/lens/experience/saved";
+import { usePlanFirstDock } from "@/components/experience/plan-first-dock";
+import {
+  BudgetBar,
+  chosenJob,
+  DressAllSheet,
+  DressControls,
+  DressedHeader,
+  DressEstimateLine,
+  progressExtras,
+  useSceneJobs,
+} from "@/components/studio/dress";
+import { apiRequest } from "@/lib/queryClient";
+import { serverReason } from "@/lib/request-reason";
+import {
+  DressEmptyNote,
+  EditConflictBanner,
+  RefusedEditBanner,
+  sceneGone,
+  SceneLoadFailed,
+} from "@/components/studio/studio-states";
+import { rejectedPrimitive } from "@/components/studio/blockout";
+import { useStudioShortcuts } from "@/components/studio/studio-shortcuts";
+import { FieldStudio, type FieldPanel } from "@/components/studio/field-studio";
+import { useFieldNotes } from "@/components/studio/field-notes";
+import { partParams } from "@/components/studio/part-view";
+import { closeSheetEntry } from "@/lib/sheet-history";
+import { PendingWalk, useStudioGuidanceCommand } from "@/components/studio/studio-guide";
+import { GuidedStudio, WorkspaceSwitch, type GuidedView } from "@/components/studio/guided-studio";
+import { readStudioWorkspace, requestedStudioWorkspace, storeStudioWorkspace, STUDIO_WORKSPACE_PARAM, type StudioWorkspace } from "@/components/studio/guided-model";
 import "@/components/lens";
-import type { Scene } from "@shared/scene";
 import type { Project } from "@shared/schema";
+// #22: the From image entry point lives in Blockout mode.
+registerFromImagePanel();
 const modes: StudioMode[] = ["Blockout", "Dress", "Light", "Shoot"];
 const tools: ViewportTool[] = ["select", "move", "rotate", "scale", "measure"];
 const resolveAsset = (key: string) =>
   `/api/assets/${key.split("/").map(encodeURIComponent).join("/")}`;
 export default function Studio() {
+  const [, navigate] = useLocation();
   const [, params] = useRoute("/studio/:id"),
     id = params?.id;
   const query = useScene(id),
     client = useQueryClient();
-  const mobile = useIsMobile(),
+  const mobile = useIsMobile(1024),
     [mobilePanel, setMobilePanel] = useState("Viewport");
   const [selected, setSelected] = useState<string[]>([]),
     [mode, setMode] = useState<StudioMode>("Blockout"),
     [tool, setTool] = useState<ViewportTool>("select"),
     [dock, setDock] = useState("Scene"),
-    [dockOpen, setDockOpen] = useState(true),
-    [projectId, setProjectId] = useState("");
+    [dockOpen, setDockOpen] = usePlanFirstDock(mode === "Blockout" && !!query.data && !!experienceOf(query.data)),
+    [projectId, setProjectId] = useState(""),
+    [isolated, setIsolated] = useState<string | null>(null),
+    [hovered, setHovered] = useState<string | null>(null),
+    [explode, setExplode] = useState(0),
+    [shareOpen, setShareOpen] = useState(false),
+    [exportOpen, setExportOpen] = useState(false),
+    // null: closed; objectId null: open on the "No piece selected" state.
+    [buildSheetFor, setBuildSheetFor] = useState<{ objectId: string | null } | null>(null),
+    [goTo, setGoTo] = useState<(CameraPose & { key: string }) | undefined>();
+  const pose = useRef<CameraPose | null>(null);
+  // #5: new users start in Guided; a stored choice is never reset by Studio.
+  // The switch changes only which controls show: selection, tool, mode, camera,
+  // take, dock and undo history all stay on this page and carry over.
+  const { user: account } = useAuth();
+  // A link's ?workspace= opens this visit in that workspace without storing it
+  // (see readStudioWorkspace for the order).
+  const search = useSearch();
+  const requestedWorkspace = requestedStudioWorkspace(search);
+  const [workspace,setWorkspace]=useState<StudioWorkspace>(()=>readStudioWorkspace(undefined,account?.createdAt,requestedWorkspace));
+  useEffect(()=>{ if(requestedWorkspace) setWorkspace(requestedWorkspace); },[requestedWorkspace, id]);
+  const guided=workspace==='guided';
+  const [guidedView,setGuidedView]=useState<GuidedView>("perspective");
+  const guidedButton=useRef<HTMLButtonElement>(null);
+  const modeRef=useRef(mode);
+  modeRef.current=mode;
+  // A layout switch keeps the camera: the next viewport opens at the last
+  // perspective pose (Viewport reads goTo when it mounts). The pose is read
+  // in an effect after the layout change commits (see cameraLayout below),
+  // once the old viewport's unmount has reported its final pose; the
+  // throttled reports during an orbit can miss the last steps.
+  const cameraPending=useRef(false);
+  const reopenCamera=useCallback(()=>{cameraPending.current=true;},[]);
+  const applyWorkspace=useCallback((next:StudioWorkspace,focus?:(()=>void)|null)=>{
+    storeStudioWorkspace(next);
+    setWorkspace(next);
+    // The person chose: a reload follows that choice, not the link's.
+    if(requestedWorkspace&&id){
+      const params=new URLSearchParams(search);
+      params.delete(STUDIO_WORKSPACE_PARAM);
+      navigate(`/studio/${id}${params.size?`?${params}`:""}`,{replace:true});
+    }
+    reopenCamera();
+    if(focus===null)return;
+    requestAnimationFrame(()=>{
+      if(focus)focus();
+      else (next==='guided'?guidedButton.current:modeButtons.current[modeRef.current])?.focus({preventScroll:true});
+    });
+  },[reopenCamera,requestedWorkspace,id,search,navigate]);
+  const changeGuidance=useCallback((enabled:boolean)=>applyWorkspace(enabled?'guided':'advanced'),[applyWorkspace]);
+  const changeGuidedView=useCallback((view:GuidedView)=>{reopenCamera();setGuidedView(view);},[reopenCamera]);
+  const guidedViewRef=useRef(guidedView);
+  guidedViewRef.current=guidedView;
+  const [walkRequested,setWalkRequested]=useState<string|null>(null);
+  const walkDone=useCallback(()=>setWalkRequested(null),[]);
+  const dockContents = useRef<HTMLDivElement>(null);
+  const [rehearsalRequested, setRehearsalRequested] = useState(false);
+  const openRehearsal = useCallback(() => {
+    setDock("Rehearsal");
+    setDockOpen(true);
+    setRehearsalRequested(true);
+  }, [setDockOpen]);
+  useEffect(() => {
+    if (rehearsalRequested && dock === "Rehearsal" && dockOpen) {
+      dockContents.current?.focus();
+      setRehearsalRequested(false);
+    }
+  }, [rehearsalRequested, dock, dockOpen]);
+  const modeButtons = useRef<Partial<Record<StudioMode, HTMLButtonElement | null>>>({});
+  const changeMode = useCallback((next: StudioMode) => {
+    setMode(next);
+    // A shortcut or a "Dress" action can remove the focused mode-specific
+    // control. Its persistent mode button is the next keyboard destination.
+    modeButtons.current[next]?.focus({ preventScroll: true });
+  }, []);
+  const openShare = useCallback(() => setShareOpen(true), []);
+  const openExport = useCallback(() => setExportOpen(true), []);
+  useShareShortcut(openShare);
+  useShortcut({
+    id: "studio-export",
+    label: "Export handoff package",
+    key: "mod+shift+e",
+    run: openExport,
+  });
   const projects = useQuery<Project[]>({ queryKey: ["/api/projects"] });
+  // A copied take link opens the scene with that take selected (#10).
+  const searchParams = new URLSearchParams(search);
+  const fieldMode = searchParams.get("field") === "1";
+  // Runs after the commit that swapped the viewport: unmount cleanups (the old
+  // viewport's final pose report) run before this parent effect.
+  const cameraLayout=`${workspace}:${guidedView}:${fieldMode}`;
+  useEffect(()=>{
+    if(!cameraPending.current)return;
+    cameraPending.current=false;
+    if(pose.current)setGoTo({...pose.current,key:`layout-${cameraLayout}-${Date.now()}`});
+  },[cameraLayout]);
+  useStudioGuidanceCommand(guided,changeGuidance,!fieldMode && !!id && !!query.data);
+  const [fieldPanel, setFieldPanel] = useState<FieldPanel>(null);
+  const [commentObjectId, setCommentObjectId] = useState<string>();
+  // #156: Field's measurement and drafts live here, so closing a sheet,
+  // rotating or going Back to Studio keeps them. Field shares Guided's Plan/3D.
+  const [fieldMeasurement, setFieldMeasurement] = useState<number | null>(null);
+  const [fieldNotes, setFieldNote] = useFieldNotes(id);
+  const [fieldReturn, setFieldReturn] = useState(false);
+  const fieldNoteTarget = useRef<string | null>(null);
+  const [edited, setEdited] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => { setCommentObjectId(undefined); setFieldPanel(null); setFieldMeasurement(null); setFieldReturn(false); setEdited(new Set()); }, [id]);
+  const fieldEntry = useRef<HTMLButtonElement>(null);
+  const wasField = useRef(fieldMode);
+  const setFieldMode = useCallback((enabled: boolean) => {
+    const params = new URLSearchParams(search);
+    if (enabled) params.set("field", "1"); else params.delete("field");
+    setFieldPanel(null);
+    // The camera carries across the layout change, as Guided/Advanced does.
+    reopenCamera();
+    // An open field sheet's history entry goes first, or Back's restore of
+    // it would undo this URL change (#156).
+    const url = `/studio/${id}${params.size ? `?${params}` : ""}`;
+    void closeSheetEntry().then(() => navigate(url, { replace: true }));
+  }, [search, id, navigate, reopenCamera]);
+  useEffect(() => {
+    if (wasField.current && !fieldMode) {
+      setFieldReturn(true);
+      // Focus returns to the control that opened Field; Guided's opener sat in
+      // the closed Scene tools sheet, so its workspace switch stands in.
+      (fieldEntry.current ?? guidedButton.current)?.focus({ preventScroll: true });
+    }
+    if (fieldMode) setFieldReturn(false);
+    wasField.current = fieldMode;
+  }, [fieldMode]);
+  useShortcut({ id: "studio-field-toggle", label: fieldMode ? "Full Studio" : "Enter viewport-first Field mode", key: "shift+b", run: () => setFieldMode(!fieldMode), enabled: () => !!id && !!query.data });
+  const linkedTake = searchParams.get("take");
+  // The dashboard's "Open review" (?review=1) and "Share a take" (?share=1)
+  // open the share sheet; review also focuses its Review section (#163).
+  const linkedReview = searchParams.get("review") === "1",
+    linkedShare = searchParams.get("share") === "1";
+  useEffect(() => {
+    if (id && (linkedReview || linkedShare)) setShareOpen(true);
+  }, [id, linkedReview, linkedShare]);
+  const [takesOpen, setTakesOpen] = useState(!!linkedTake),
+    [railTake, setRailTake] = useState<string | null>(null);
+  const { setHeaderActions } = useAppContext();
+  useEffect(() => {
+    if (!id) return;
+    setHeaderActions({
+      rightElement: (
+        <Button variant="outline" size="sm" onClick={() => setTakesOpen(true)}>
+          Takes <kbd className="ml-2">T</kbd>
+        </Button>
+      ),
+    });
+    const off = registerShortcut({
+      id: "takes-panel",
+      label: "Open Takes",
+      key: "t",
+      run: () => setTakesOpen(true),
+    });
+    return () => {
+      off();
+      setHeaderActions({});
+    };
+  }, [id, setHeaderActions]);
+  // Command rail (#11): ghosts for checked rows and Console lines with undo.
+  const rail = useRef<CommandRailHandle>(null),
+    [ghosts, setGhosts] = useState<ViewportExtras | undefined>(undefined),
+    [railRows, setRailRows] = useState<(ConsoleRow & { commandId?: string })[]>([]),
+    [undone, setUndone] = useState<Set<string>>(new Set()),
+    undoRail = useRef<(commandId: string) => void>(() => {});
+  // Targeted undo of the last rail command, from the palette (palette-only:
+  // ⌘Z is left free for the editor's own undo).
+  const lastRail = [...railRows].reverse().find((r) => r.commandId && !undone.has(r.commandId))?.commandId;
+  useEffect(() => {
+    if (!lastRail) return;
+    return registerShortcut({
+      id: "command-rail-undo",
+      label: "Command rail: undo last command only",
+      key: "",
+      run: () => undoRail.current(lastRail),
+    });
+  }, [lastRail]);
+  useEffect(() => {
+    setRailRows([]);
+    setGhosts(undefined);
+  }, [id]);
+  useEffect(
+    () =>
+      registerShortcut({
+        id: "command-rail",
+        label: "Command rail",
+        key: "c",
+        run: () => rail.current?.focus(),
+      }),
+    [],
+  );
+  const sceneJobs = useSceneJobs(id),
+    [dressAll, setDressAll] = useState(false),
+    measuredJobs = useRef(new Set<string>());
+  const progress = useMemo(
+    () =>
+      query.data && sceneJobs.data
+        ? progressExtras(query.data, sceneJobs.data.jobs)
+        : undefined,
+    [query.data, sceneJobs.data],
+  );
   useEffect(() => {
     if (!projectId && projects.data?.length) setProjectId(projects.data[0].id);
   }, [projects.data, projectId]);
@@ -52,8 +318,22 @@ export default function Studio() {
     enabled: dockOpen && dock === "Outputs",
   });
   const scene = query.data;
+  // #18: the scene's display units (set in the architecture lens) reach every
+  // length shown in Studio: header, Inspector, viewport readouts and panels.
+  const sceneUnits = scene ? archSettings(scene).units : "metric";
+  useDisplayUnits();
+  useEffect(() => {
+    setDisplayUnits(sceneUnits);
+  }, [sceneUnits]);
+  useEffect(() => () => setDisplayUnits("metric"), []);
   useEffect(() => {
     setSelected([]);
+    setIsolated(null);
+    setHovered(null);
+    setExplode(0);
+    setGoTo(undefined);
+    pose.current = null;
+    measuredJobs.current.clear();
   }, [id]);
   useEffect(() => {
     if (scene)
@@ -81,7 +361,18 @@ export default function Studio() {
           id: `studio-panel-${name}`,
           label: `Studio panel: ${name}`,
           key: ["o", "i", "v"][i],
-          run: () => setMobilePanel(name),
+          run: () => {
+            // In Field, V switches Plan/3D on its one canvas.
+            if (fieldMode) {
+              if (name === "Viewport") { changeGuidedView(guidedViewRef.current === "plan" ? "perspective" : "plan"); setFieldPanel(null); }
+              else setFieldPanel(name === "Outliner" ? "select" : "inspect");
+            }
+            else {
+              setMobilePanel(name);
+              // Outliner and Inspector are Advanced panels (#5).
+              if (guided && name !== "Viewport") applyWorkspace("advanced");
+            }
+          },
         }),
       ),
       ...modes.map((value, i) =>
@@ -89,7 +380,12 @@ export default function Studio() {
           id: `studio-mode-${value}`,
           label: `Studio: ${value}`,
           key: String(i + 1),
-          run: () => setMode(value),
+          run: () => {
+            if (fieldMode) setFieldMode(false);
+            // Modes are Advanced controls: the key opens Advanced in that mode.
+            if (guided) { setMode(value); applyWorkspace("advanced"); }
+            else changeMode(value);
+          },
         }),
       ),
       ...tools.map((value, i) =>
@@ -97,14 +393,25 @@ export default function Studio() {
           id: `studio-tool-${value}`,
           label: `Studio: ${value}`,
           key: ["q", "w", "e", "r", "m"][i],
-          run: () => setTool(value),
+          run: () => {
+            setTool(value);
+            if (fieldMode) {
+              if (value === "select") setFieldPanel("select");
+              else if (value === "measure") setFieldPanel("measure");
+              else setFieldMode(false);
+            }
+          },
         }),
       ),
       registerShortcut({
         id: "studio-new-scene",
-        label: "New scene",
+        // Field (#156): N drafts a note on the selected object instead.
+        label: fieldMode ? "Field: draft a note on the selection" : "New scene",
         key: "n",
-        run: () => openNewScene({ projectId: scene?.projectId ?? projectId }),
+        run: () => {
+          if (!fieldMode) openNewScene({ projectId: scene?.projectId ?? projectId });
+          else if (fieldNoteTarget.current) setFieldPanel("note");
+        },
       }),
       registerShortcut({
         id: "studio-dock",
@@ -114,27 +421,64 @@ export default function Studio() {
       }),
     ];
     return () => unregister.forEach((fn) => fn());
-  }, [scene?.projectId, projectId]);
+  }, [scene?.projectId, projectId, changeMode, fieldMode, setFieldMode, guided, applyWorkspace, changeGuidedView]);
+  useStudioShortcuts({
+    scene,
+    selected,
+    isolated,
+    mode,
+    setSelected,
+    setIsolated,
+    setExplode,
+    openDressAll: () => setDressAll(true),
+  });
   const header = (
-    <header className="flex items-center justify-between border-b p-3 gap-3">
-      <div>
-        <h1 className="text-sm font-mono">{scene?.title ?? "Studio"}</h1>
+    <header className="flex flex-wrap items-center justify-between border-b p-3 gap-3">
+      {/* The name truncates before the actions wrap: a second header or
+          toolbar row leaves Blockout's Plan view no height at 1280×800 (#368). */}
+      <div className="min-w-0 flex-1 basis-48">
+        <h1 className="truncate text-sm font-mono" title={scene?.title}>{scene?.title ?? "Studio"}</h1>
         {scene && (
-          <p className="text-[11px] text-muted-foreground font-mono">
+          <p className="truncate text-[11px] text-muted-foreground font-mono">
             {scene.discipline} · {formatLength(scene.bounds.width)} ×{" "}
             {formatLength(scene.bounds.depth)} ×{" "}
             {formatLength(scene.bounds.height)} · revision {scene.revision}
           </p>
         )}
       </div>
-      <Button
-        size="sm"
-        onClick={() =>
-          openNewScene({ projectId: scene?.projectId ?? projectId })
-        }
-      >
-        + New scene <kbd className="ml-2">N</kbd>
-      </Button>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        {id && scene && (
+          <>
+            <label className="text-xs">Display units
+              <select aria-label="Display units" className="ml-1 rounded border bg-background p-1" value={sceneUnits} disabled={query.pending}
+                onChange={e => void query.edit([{ type: 'set scene setting', key: 'lens-arch', value: { ...archSettings(scene), units: e.target.value } }])}>
+                <option value="metric">Metres</option><option value="imperial">Feet &amp; inches</option>
+              </select>
+            </label>
+            <Button size="sm" variant="outline" onClick={openShare}>
+              Share
+            </Button>
+            <Button size="sm" variant="outline" onClick={openExport}>
+              Export
+            </Button>
+            <Button ref={fieldEntry} size="sm" variant="outline" aria-keyshortcuts="Shift+B" onClick={() => setFieldMode(true)}>
+              Field mode
+            </Button>
+            {/* #5: Guided/Advanced sits with Field mode, the other layout
+                switch. In the mode toolbar it wrapped that row to two lines at
+                1280 px and left the Plan view no height. */}
+            <WorkspaceSwitch value="advanced" onChange={(value) => changeGuidance(value === "guided")} />
+          </>
+        )}
+        <Button
+          size="sm"
+          onClick={() =>
+            openNewScene({ projectId: scene?.projectId ?? projectId })
+          }
+        >
+          + New scene <kbd className="ml-2">N</kbd>
+        </Button>
+      </div>
     </header>
   );
   if (!id)
@@ -170,8 +514,8 @@ export default function Studio() {
                     <h2 className="font-serif text-xl mb-3">{s.title}</h2>
                     <p className="text-xs font-mono text-muted-foreground">
                       {s.discipline} · {s.objects.length} objects ·{" "}
-                      {formatLength(s.bounds.width)} ×{" "}
-                      {formatLength(s.bounds.depth)}
+                      {formatLength(s.bounds.width, displayUnitsFor(s))} ×{" "}
+                      {formatLength(s.bounds.depth, displayUnitsFor(s))}
                     </p>
                   </article>
                 </Link>
@@ -185,9 +529,7 @@ export default function Studio() {
                 objects.
               </p>
               {!projects.data?.length && (
-                <Link href="/projects/new" className="underline">
-                  Create a project first
-                </Link>
+                <Button onClick={() => openNewScene()}>Create project and scene · 0 credits</Button>
               )}
             </div>
           )}
@@ -200,17 +542,243 @@ export default function Studio() {
         Loading scene…
       </div>
     );
-  if (query.error || !scene)
+  if (!scene || sceneGone(query.error))
     return (
-      <div className="p-8 space-y-4" role="alert">
-        <p>{query.error?.message ?? "Scene not found"}</p>
-        <Button onClick={() => void query.refetch()}>Retry</Button>
-        <Link href="/studio">All scenes</Link>
-      </div>
+      <SceneLoadFailed
+        error={query.error}
+        retrying={query.isFetching}
+        unsaved={!!query.unsaved}
+        onRetry={() => void query.refetch()}
+        onNewScene={() => openNewScene({ projectId })}
+      />
     );
   const panels = modePanels(mode, scene.discipline);
+  // A refused draw is shown as "Not added" inside the Blockout workspace.
+  const drawRefused =
+    mode === "Blockout" && !isolated && !!rejectedPrimitive(query.refused);
+  const openConsole = () => {
+    setDock("Console");
+    setDockOpen(true);
+  };
+  const toDressMode = () => {
+    if (isolated) setSelected([isolated]);
+    setIsolated(null);
+    changeMode("Dress");
+  };
+  const openMaterials = () => {
+    setDock("Materials");
+    setDockOpen(true);
+  };
+  const selection = scene.objects.filter((o) => selected.includes(o.id));
+  const edit = (ops: SceneOp[]) => {
+    // #137: the Guided list marks what this visit changed.
+    const ids = ops.flatMap((op) => op.type === "add" ? [op.object.id] : "id" in op ? [op.id] : []);
+    if (ids.some((objectId) => !edited.has(objectId))) setEdited((current) => new Set(Array.from(current).concat(ids)));
+    void query.edit(ops);
+  };
+  const objectJobs = sceneJobs.data?.jobs ?? [];
+  // Record a loaded model's triangles and box once per job (#9).
+  const onMeasured = (
+    _objectId: string,
+    asset: string,
+    measured: { triangleCount: number; bbox: { width: number; depth: number; height: number } },
+  ) => {
+    const job = objectJobs.find((j) => j.assetKey === asset);
+    if (!job || job.triangleCount === measured.triangleCount || measuredJobs.current.has(job.id) || measured.triangleCount < 1 || measured.triangleCount > 100_000_000) return;
+    measuredJobs.current.add(job.id);
+    void apiRequest("POST", `/api/jobs/${job.id}/measure`, measured)
+      .then(() => sceneJobs.refetch())
+      .catch(() => measuredJobs.current.delete(job.id));
+  };
+  const selectedObject = scene.objects.find((o) => o.id === selected[0]);
+  fieldNoteTarget.current = selected.length === 1 && selectedObject?.visible ? selectedObject.id : null;
+  const canIsolate =
+    !isolated && !!selectedObject && selectedObject.kind !== "part" && selected.length === 1;
+  const addWorld = () => {
+    const worldId = `world-${crypto.randomUUID()}`;
+    edit([{ type: "add", object: newWorldObject(worldId, scene.bounds) }]);
+    setSelected([worldId]);
+  };
+  // Build sheets are per piece; parts belong to their parent's sheet.
+  const buildSheetPieces = scene.objects.filter((o) => o.kind !== "part");
+  const buildSheetCandidate = selected.length === 1 && selectedObject && selectedObject.kind !== "part" ? selectedObject.id : null;
+  const dressProgress = mode === "Dress" ? progress : undefined;
+  const extras: ViewportExtras | undefined =
+    dressProgress && ghosts
+      ? (context) => {
+          const a = dressProgress(context),
+            b = ghosts(context);
+          return () => {
+            a?.();
+            b?.();
+          };
+        }
+      : (dressProgress ?? ghosts);
+  const undo = (commandId: string) =>
+    void apiRequest("POST", `/api/commands/${commandId}/undo`, {})
+      .then(() => {
+        setUndone((set) => new Set(set).add(commandId));
+        setRailRows((rows) => [
+          ...rows,
+          { time: new Date().toISOString(), message: "Undid rail command", failed: false },
+        ]);
+        void client.invalidateQueries({ queryKey: ["/api/scenes", scene.id] });
+      })
+      .catch((e: Error) =>
+        setRailRows((rows) => [
+          ...rows,
+          { time: new Date().toISOString(), message: `Undo failed: ${e.message}`, failed: true },
+        ]),
+      );
+  undoRail.current = undo;
+  const onApplied = (applied: Applied) =>
+    setRailRows((rows) => [
+      ...rows.slice(-49),
+      {
+        time: new Date().toISOString(),
+        message: `rail · ${applied.summary || "applied"} · ${applied.takeName}`,
+        failed: false,
+        commandId: applied.command.id,
+        action: {
+          label: "undo",
+          run: () => undo(applied.command.id),
+          note: "reverts only this command's operations",
+        },
+        more: [
+          {
+            label: `open ${applied.takeName}`,
+            run: () => {
+              setRailTake(applied.takeId);
+              setTakesOpen(true);
+            },
+          },
+        ],
+      },
+    ]);
+  const consoleRows = [
+    ...query.entries,
+    ...railRows.map(({ commandId, ...r }) =>
+      r.action && commandId && undone.has(commandId)
+        ? { ...r, action: { ...r.action, label: "undone", disabled: true } }
+        : r,
+    ),
+  ].sort((a, b) => a.time.localeCompare(b.time));
+  const generate =
+    mode === "Dress" && selectedObject ? (
+      <DressControls
+        scene={scene}
+        object={selectedObject}
+        measured={chosenJob(selectedObject, objectJobs)?.bbox ?? null}
+      />
+    ) : undefined;
+  const outlinerHeader =
+    mode === "Dress" ? (
+      <div className="flex items-center justify-between">
+        <DressedHeader scene={scene} />
+        <Button size="sm" variant="outline" onClick={() => setDressAll(true)}>
+          Dress all
+        </Button>
+      </div>
+    ) : undefined;
+  const centre = (
+    <div className={`flex-1 relative flex flex-col ${mobile ? "min-h-[560px]" : "min-h-0"}`}>
+      {mode === "Dress" && (
+        <BudgetBar scene={scene} onEdit={edit} disabled={query.pending} />
+      )}
+      <DressAllSheet scene={scene} open={dressAll} onOpenChange={setDressAll} />
+      {mode === "Blockout" && !isolated ? (
+        // Bottom padding keeps the footer (Dress this blockout, cost line)
+        // clear of the command rail, which floats over the bottom edge.
+        <div className="flex-1 min-h-0 flex flex-col pb-14" data-testid="blockout-area">
+        <BlockoutWorkspace
+          scene={scene}
+          selected={selected}
+          tool={tool}
+          onSelect={choose}
+          onEdit={edit}
+          disabled={query.pending}
+          unsaved={!!query.unsaved}
+          unsavedReason={query.unsavedReason}
+          assetUrl={resolveAsset}
+          onDress={() => changeMode("Dress")}
+          estimate={<DressEstimateLine scene={scene} />}
+          extras={ghosts}
+          refused={query.refused}
+          onDismissRefused={query.dismissRefused}
+          onNewScene={() => openNewScene({ projectId: scene.projectId })}
+          goTo={goTo}
+          onCamera={(p) => (pose.current = p)}
+        />
+        </div>
+      ) : (
+        <>
+        {/* In the page flow, not over the viewport: an overlay with buttons
+            would cover the viewport's own controls at some width. The
+            rollback alert takes this place while it shows. */}
+        {mode === "Dress" && !isolated && !query.refused && (
+          <DressEmptyNote
+            scene={scene}
+            onDressAll={() => setDressAll(true)}
+            onSelect={(objectId) => setSelected([objectId])}
+          />
+        )}
+        <div className="relative flex-1 min-h-0" data-testid="viewport-area">
+        <Viewport
+          scene={scene}
+          selected={selected}
+          tool={tool}
+          onSelect={choose}
+          onEdit={edit}
+          disabled={query.pending}
+          assetUrl={resolveAsset}
+          transformLocked={blockoutSettings(scene).structureLocked}
+          extras={extras}
+          onMeasured={onMeasured}
+          goTo={goTo}
+          onCamera={(p) => (pose.current = p)}
+          isolatedId={isolated}
+          hoveredId={hovered}
+          explode={explode}
+          onDoubleSelect={setIsolated}
+        />
+        {scene.objects.length === 0 && !hasNativeGeometry(scene) && mode !== "Blockout" && (
+          <p className="absolute top-5 left-5 right-5 p-3 bg-background/90 text-xs pointer-events-none">
+            Empty scene · switch to Blockout (1) to draw primitives, or use + New
+            scene to break down a brief.
+          </p>
+        )}
+        </div>
+        </>
+      )}
+      <CommandRail
+        ref={rail}
+        scene={scene}
+        onGhosts={(g) => setGhosts(() => g)}
+        onApplied={onApplied}
+      />
+      {query.refused && !drawRefused && (
+        <RefusedEditBanner
+          scene={scene}
+          refused={query.refused}
+          onConsole={openConsole}
+          onDismiss={query.dismissRefused}
+        />
+      )}
+    </div>
+  );
   const panelArea = (
-    <div className="p-2 border-t text-xs text-muted-foreground max-h-[45%] min-h-0 overflow-auto">
+    <div className="p-2 border-t text-xs text-muted-foreground max-h-[45%] min-h-0 overflow-auto space-y-2">
+      {isolated && (
+        <div className="flex items-center gap-3">
+          <ExplodeSlider value={explode} onChange={setExplode} />
+          <Button size="sm" variant="ghost" onClick={() => setIsolated(null)}>
+            Exit part view
+          </Button>
+        </div>
+      )}
+      <Button size="sm" variant="outline" onClick={() => setBuildSheetFor({ objectId: buildSheetCandidate })}>
+        Build sheet
+      </Button>
       {panels.length
         ? panels.map((p) => (
             <p.component
@@ -218,7 +786,7 @@ export default function Studio() {
               scene={scene}
               selected={selected}
               onSelect={choose}
-              onEdit={(ops) => void query.edit(ops)}
+              onEdit={edit}
               disabled={query.pending}
             />
           ))
@@ -226,15 +794,57 @@ export default function Studio() {
     </div>
   );
   return (
-    <div className="flex flex-col flex-1 min-h-0 font-mono">
+    <div className={`flex flex-col flex-1 min-h-0 font-mono ${mobile && !fieldMode && !guided ? 'overflow-y-auto' : ''}`}>
+      {fieldMode ? <FieldStudio key={scene.id} scene={scene} selected={selected} tool={tool} panel={fieldPanel} onPanelChange={setFieldPanel}
+        onSelect={choose} onEdit={edit} onTool={setTool} onExit={() => setFieldMode(false)}
+        onComment={id => { setCommentObjectId(id); setShareOpen(true); }}
+        onTakes={() => setTakesOpen(true)} onShare={openShare} onExport={openExport}
+        jobs={objectJobs} disabled={query.pending} assetUrl={resolveAsset}
+        history={query} connection={query.connection} refused={query.refused?.message}
+        view={guidedView} onViewChange={changeGuidedView} measurement={fieldMeasurement} onMeasurement={setFieldMeasurement}
+        notes={fieldNotes} onNote={setFieldNote} goTo={goTo} onCamera={(p) => (pose.current = p)}
+        inspector={<Inspector scene={scene} object={selectedObject} selection={selection} mode={mode} onSelect={setSelected} onEdit={edit} disabled={query.pending} />}
+      /> : <>{fieldReturn && <FieldReturnNotice scene={scene} selected={selected} view={guided ? guidedView : undefined}
+        measurement={fieldMeasurement} drafts={Object.keys(fieldNotes).length} onDismiss={() => setFieldReturn(false)} />}
+      {guided ? <GuidedStudio
+        scene={scene} selected={selected} tool={tool} mobile={mobile}
+        onSelect={choose} setSelected={setSelected} onEdit={edit} disabled={query.pending} assetUrl={resolveAsset}
+        history={query} connection={query.connection} refusedMessage={query.refused?.message}
+        refusedBanner={query.refused ? <RefusedEditBanner scene={scene} refused={query.refused}
+          onConsole={() => { applyWorkspace("advanced", null); openConsole(); }} onDismiss={query.dismissRefused} /> : undefined}
+        view={guidedView} onViewChange={changeGuidedView} goTo={goTo} onCamera={(p) => (pose.current = p)}
+        onWorkspace={(value) => applyWorkspace(value)}
+        onNext={(action) => {
+          if (action.id === "walk") {
+            setMode("Blockout");
+            setMobilePanel("Viewport");
+            applyWorkspace("advanced");
+            setWalkRequested(scene.id);
+          } else if (action.id === "export") openExport();
+        }}
+        tools={{
+          onRehearse: () => { applyWorkspace("advanced", null); openRehearsal(); },
+          onExport: openExport,
+          onShare: openShare,
+          onTakes: () => setTakesOpen(true),
+          onField: () => setFieldMode(true),
+          onNewScene: () => openNewScene({ projectId: scene.projectId }),
+          onDraw: () => { setMode("Blockout"); setMobilePanel("Viewport"); applyWorkspace("advanced"); },
+        }}
+        placeKeyAvailable={!buildSheetFor}
+        guidedRef={guidedButton}
+        walkAvailable={scene.discipline === "game" && !walkRequested}
+        edited={edited}
+      /> : <>
       {header}
       <div className="flex flex-wrap items-center gap-1 border-b p-2">
         {modes.map((m, i) => (
           <Button
             key={m}
+            ref={(element) => { modeButtons.current[m] = element; }}
             size="sm"
             variant={mode === m ? "default" : "ghost"}
-            onClick={() => setMode(m)}
+            onClick={() => changeMode(m)}
           >
             {m} <kbd className="ml-2 text-[10px]">{i + 1}</kbd>
           </Button>
@@ -245,6 +855,7 @@ export default function Studio() {
             size="sm"
             key={t}
             variant={tool === t ? "secondary" : "ghost"}
+            aria-pressed={tool === t}
             onClick={() => setTool(t)}
             className="capitalize"
           >
@@ -254,13 +865,22 @@ export default function Studio() {
             </kbd>
           </Button>
         ))}
-        {query.pending && (
+        <SceneHistoryControls history={query} />
+        {id && (query.unsaved || query.connection !== "live") && (
+          <span role="status" className="ml-auto text-xs text-muted-foreground">
+            {query.unsaved ? "Not saved yet" : query.connection === "connecting" ? "Connecting…" : "Reconnecting · checking for saved changes…"}
+          </span>
+        )}
+        {query.pending && !query.unsaved && (
           <span role="status" className="ml-auto text-xs">
             Saving…
           </span>
         )}
       </div>
-      <div className="flex-1 min-h-0">
+      {/* Wrapped mobile chrome must not collapse the workspace to zero and let
+          the dock cover drawing controls. Full Studio scrolls at short sizes;
+          opt-in Field mode retains its separate viewport-first layout. */}
+      <div className={`flex-1 ${mobile ? 'min-h-80 shrink-0' : 'min-h-0'}`}>
         {mobile ? (
           <div className="h-full min-h-0 flex flex-col">
             <div className="flex border-b p-1">
@@ -268,6 +888,7 @@ export default function Studio() {
                 <Button
                   size="sm"
                   variant={mobilePanel === name ? "secondary" : "ghost"}
+                  aria-pressed={mobilePanel === name}
                   key={name}
                   onClick={() => setMobilePanel(name)}
                 >
@@ -279,81 +900,84 @@ export default function Studio() {
               {mobilePanel === "Outliner" ? (
                 <Outliner
                   scene={scene}
+                  header={outlinerHeader}
+                  onAddWorld={addWorld}
                   selected={selected}
                   onSelect={choose}
                   onEdit={(ops) => void query.edit(ops)}
                   disabled={query.pending}
+                  isolated={isolated}
+                  onIsolate={setIsolated}
+                  hovered={hovered}
+                  onHover={setHovered}
+                  mode={mode}
+                  jobs={objectJobs}
+                  onOpenMaterials={openMaterials}
+                  onDressMode={toDressMode}
                 />
-              ) : mobilePanel === "Inspector" ? (
-                <Inspector
-                  scene={scene}
-                  object={scene.objects.find((o) => o.id === selected[0])}
-                  onEdit={(ops) => void query.edit(ops)}
-                  disabled={query.pending}
-                />
-              ) : (
-                <div className="flex flex-col h-full">
-                  <div className="flex-1 relative">
-                    <Viewport
-                      scene={scene}
-                      selected={selected}
-                      tool={tool}
-                      onSelect={choose}
-                      onEdit={(ops) => void query.edit(ops)}
-                      disabled={query.pending}
-                      assetUrl={resolveAsset}
-                    />
-                    {scene.objects.length === 0 && (
-                      <p className="absolute top-5 left-5 right-5 p-3 bg-background/90 text-xs pointer-events-none">
-                        Empty scene · use + New scene to break down a brief.
-                        Primitive drawing tools arrive with Blockout.
-                      </p>
-                    )}
-                  </div>
+              ) : mobilePanel === "Viewport" ? (
+                <div className="flex flex-col h-full overflow-y-auto" role="region" aria-label="Viewport and mode controls" tabIndex={0}>
+                  {centre}
                   {panelArea}
+                </div>
+              ) : null}
+              {/* A selected CAD part keeps its comparison while the phone shows the viewport. */}
+              {(mobilePanel === "Inspector" || selectedObject?.kind === CAD_KIND) && (
+                <div className="h-full" hidden={mobilePanel !== "Inspector"}>
+                  <Inspector
+                    active={mobilePanel === "Inspector"}
+                    scene={scene}
+                    generate={generate}
+                    object={selectedObject}
+                    selection={selection}
+                    mode={mode}
+                    onSelect={setSelected}
+                    onIsolate={canIsolate ? setIsolated : undefined}
+                    onEdit={(ops) => void query.edit(ops)}
+                    disabled={query.pending}
+                  />
                 </div>
               )}
             </div>
           </div>
         ) : (
           <ResizablePanelGroup direction="horizontal">
-            <ResizablePanel defaultSize={20} minSize={12}>
+            <ResizablePanel id="studio-outliner" defaultSize={20} minSize={12}>
               <Outliner
                 scene={scene}
+                header={outlinerHeader}
+                onAddWorld={addWorld}
                 selected={selected}
                 onSelect={choose}
                 onEdit={(ops) => void query.edit(ops)}
                 disabled={query.pending}
+                isolated={isolated}
+                onIsolate={setIsolated}
+                hovered={hovered}
+                onHover={setHovered}
+                mode={mode}
+                jobs={objectJobs}
+                onOpenMaterials={openMaterials}
+                onDressMode={toDressMode}
               />
             </ResizablePanel>
-            <ResizableHandle withHandle />
-            <ResizablePanel defaultSize={55} minSize={25}>
+            <ResizableHandle withHandle aria-label="Resize outliner and viewport" />
+            <ResizablePanel id="studio-viewport" defaultSize={55} minSize={25}>
               <div className="flex flex-col h-full">
-                <div className="flex-1 relative">
-                  <Viewport
-                    scene={scene}
-                    selected={selected}
-                    tool={tool}
-                    onSelect={choose}
-                    onEdit={(ops) => void query.edit(ops)}
-                    disabled={query.pending}
-                    assetUrl={resolveAsset}
-                  />
-                  {scene.objects.length === 0 && (
-                    <p className="absolute top-5 left-5 right-5 p-3 bg-background/90 text-xs pointer-events-none">
-                      Empty scene · use + New scene to break down a brief.
-                      Primitive drawing tools arrive with Blockout.
-                    </p>
-                  )}
-                </div>
+                {centre}
                 {panelArea}
               </div>
             </ResizablePanel>
-            <ResizableHandle withHandle />
-            <ResizablePanel defaultSize={25} minSize={15}>
+            <ResizableHandle withHandle aria-label="Resize viewport and inspector" />
+            <ResizablePanel id="studio-inspector" defaultSize={25} minSize={15}>
               <Inspector
                 scene={scene}
-                object={scene.objects.find((o) => o.id === selected[0])}
+                generate={generate}
+                object={selectedObject}
+                selection={selection}
+                mode={mode}
+                onSelect={setSelected}
+                onIsolate={canIsolate ? setIsolated : undefined}
                 onEdit={(ops) => void query.edit(ops)}
                 disabled={query.pending}
               />
@@ -362,8 +986,8 @@ export default function Studio() {
         )}
       </div>
       <div className="border-t">
-        <div className="flex items-center gap-1 p-1">
-          {["Console", "Outputs", "Scene"].map((name) => (
+        <div className="flex items-center gap-1 p-1 overflow-x-auto [&>button]:shrink-0">
+          {["Console", "Outputs", "Materials", "Viewpoints", "Rehearsal", "Scene"].map((name) => (
             <Button
               size="sm"
               variant={dock === name && dockOpen ? "secondary" : "ghost"}
@@ -387,12 +1011,28 @@ export default function Studio() {
           </Button>
         </div>
         {dockOpen && (
-          <div className="max-h-44 overflow-auto border-t">
+          <div ref={dockContents} role="region" aria-label={`${dock} dock contents`} tabIndex={0} className={`${dock === "Rehearsal" ? "max-h-[min(55dvh,36rem)]" : "max-h-44"} overflow-auto border-t focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring`}>
             {dock === "Console" ? (
-              <StudioConsole rows={query.entries} />
+              <StudioConsole rows={consoleRows} />
+            ) : dock === "Viewpoints" ? (
+              <ViewpointEditor
+                sceneId={scene.id}
+                camera={() => pose.current}
+                onGoTo={setGoTo}
+              />
+            ) : dock === "Materials" ? (
+              <MaterialPalette
+                scene={scene}
+                onEdit={(ops) => void query.edit(ops)}
+                onSelect={setSelected}
+                disabled={query.pending}
+                onDressMode={toDressMode}
+              />
+            ) : dock === "Rehearsal" ? (
+              <RehearsalDock scene={scene} />
             ) : dock === "Outputs" ? (
               jobs.error ? (
-                <p role="alert">{jobs.error.message}</p>
+                <p role="alert">{serverReason(jobs.error.message)}</p>
               ) : (
                 <StudioOutputs rows={jobs.data ?? []} />
               )
@@ -404,6 +1044,77 @@ export default function Studio() {
           </div>
         )}
       </div>
+      </>}</>}
+      <EditConflictBanner scene={scene} conflict={query.conflict} busy={query.pending || !!query.unsaved}
+        onSave={() => void query.resolveConflict()} onKeep={query.dismissConflict} />
+      <PendingWalk sceneId={scene.id} requested={walkRequested} onDone={walkDone} />
+      <TakesPanel
+        scene={scene}
+        open={takesOpen}
+        onOpenChange={(next) => {
+          setTakesOpen(next);
+          // Keep the dialog available from every mobile panel and Studio mode.
+          if (!next) setRailTake(null);
+        }}
+        initialTakeId={railTake ?? linkedTake}
+      />
+      <ShareSheet
+        open={shareOpen}
+        onOpenChange={open => { setShareOpen(open); if (!open) setCommentObjectId(undefined); }}
+        projectId={scene.projectId}
+        sceneId={scene.id}
+        showReview
+        focusReview={linkedReview}
+        commentObjectId={fieldMode ? commentObjectId : undefined}
+      />
+      <ExportDialog
+        scene={scene}
+        open={exportOpen}
+        onOpenChange={setExportOpen}
+      />
+      <Sheet
+        open={!!buildSheetFor}
+        onOpenChange={(open) => !open && setBuildSheetFor(null)}
+      >
+        <SheetContent side="right" className="w-full sm:max-w-4xl overflow-auto">
+          <SheetHeader>
+            <SheetTitle>Build sheet</SheetTitle>
+          </SheetHeader>
+          {buildSheetFor && (
+            <BuildSheet
+              sceneId={scene.id}
+              objectId={buildSheetFor.objectId}
+              pieces={buildSheetPieces}
+              onSelectPiece={(objectId) => setBuildSheetFor({ objectId })}
+              onSceneChanged={() =>
+                void client.invalidateQueries({
+                  queryKey: ["/api/scenes", scene.id],
+                })
+              }
+            />
+          )}
+        </SheetContent>
+      </Sheet>
+    </div>
+  );
+}
+
+/** #156: after Back from Field, say what was kept; the workspace itself is as it was. */
+function FieldReturnNotice({ scene, selected, view, measurement, drafts, onDismiss }: {
+  scene: Scene; selected: string[]; view?: "perspective" | "plan"; measurement: number | null; drafts: number; onDismiss: () => void;
+}) {
+  const object = selected.length === 1 ? scene.objects.find((o) => o.id === selected[0]) : undefined;
+  const name = object ? (object.kind === "part" ? partParams(object).name : object.name) : undefined;
+  const kept = [
+    view && (view === "plan" ? "Plan" : "3D"),
+    name ? `${name} selected` : selected.length > 1 ? `${selected.length} objects selected` : undefined,
+    measurement !== null ? `${formatLength(measurement)} measurement` : undefined,
+    drafts ? `${drafts} draft ${drafts === 1 ? "note" : "notes"}` : undefined,
+  ].filter(Boolean);
+  return (
+    <div role="status" data-testid="field-return-notice" className="flex flex-wrap items-center gap-2 border-b bg-card px-3 py-1 text-xs">
+      <span className="min-w-0 flex-1">Back from Field{kept.length ? ` · ${kept.join(", ")} kept` : ""}</span>
+      <Button size="sm" variant="ghost" className="min-h-9" onClick={onDismiss}>Dismiss</Button>
     </div>
   );
 }

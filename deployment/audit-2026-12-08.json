@@ -1,0 +1,17 @@
+{
+  "observedAt": "2026-12-08",
+  "method": "Read-only Cloudflare account metadata GET requests; no inference or resource writes",
+  "authorizedAccountsExamined": 1,
+  "inventoryCounts": {
+    "workers": 92,
+    "d1Databases": 8,
+    "r2Buckets": 9,
+    "queues": 13,
+    "workerDomains": 5,
+    "aiGateways": 1
+  },
+  "identifiableScenographistMatches": 0,
+  "paginationExhausted": true,
+  "workerSecrets": "Unverified: no identifiable Scenographist Worker was found; no secret values were requested",
+  "limitations": "Name matching in the examined account does not establish absence in other accounts or under other names. This dated observation is not live deployment acceptance. Personal account identifiers and unrelated resource names are omitted."
+}

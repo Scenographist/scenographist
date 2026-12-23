@@ -1,0 +1,138 @@
+# Spatial receipts for experience routes (SCENO-INT-11, #591)
+
+`scripts/intelligence/spatial-receipts.mjs` writes one
+`sceno.intelligence.domain-receipt/v1` record ([schemas.md](schemas.md), #583)
+per authored experience fixture. Each record has check
+`spatial.experience-routes` and domain `spatial`. It reuses the experience
+geometry checker of #496 (`scripts/check-experience-geometry.py`), which works
+every route out again from the authored journey and the source scene, and it
+compares those values with what the product wrote.
+
+**This is geometry evidence about synthetic authored fixtures.** It is not a
+safety, egress, accessibility or building-code assessment, and it says nothing
+about a real venue.
+
+## Run
+
+The `experience-geometry` workflow does this. The checker writes its
+recomputed values with `--report`, then one step builds the receipts. They are
+written at the top level of `test-results/experience-geometry/`, because the
+checker counts the files one level down, and they are uploaded in the
+`experience-geometry` artifact.
+
+```bash
+npm ci
+node --import tsx script/evaluate-experience-geometry.ts test-results/experience-geometry
+python scripts/check-experience-geometry.py test-results/experience-geometry --self-test --report test-results/experience-geometry/route-report.json
+node scripts/intelligence/spatial-receipts.mjs test-results/experience-geometry --route-report test-results/experience-geometry/route-report.json --out test-results/experience-geometry --tested-sha "$(git rev-parse HEAD)"
+node --test scripts/intelligence/spatial-receipts.test.mjs
+```
+
+`--source` defaults to `tests/fixtures/experience`. `--report` records the main
+run only: the checker's self-test mutants are never written to it.
+
+## Measurements
+
+The expected values come from the authored source, from the checker's
+recomputation, or from this builder's own comparison. The actual values come
+from the product outputs (`exhibition-layout.json`, `geometry-analysis.json`
+and `visitor-routes.csv`).
+
+| Name | Quantity, unit | Expected | Actual | Tolerance |
+|---|---|---|---|---|
+| `routes.in-order` | count | number of authored routes | routes whose id is at the authored index in all three outputs | 0 |
+| `routes.count` | count | number of authored routes | routes in the layout | 0 |
+| `route.<id>.waypoints-in-place` | count | authored points | layout points and analysis waypoints equal to the authored point at the same index (builder's own comparison) | 0 |
+| `route.<id>.waypoint-count` | count | authored points | the longer of the layout and analysis lists | 0 |
+| `route.<id>.distance` | length, m | polyline length (checker) | layout `lengthM` | 1e-9 |
+| `route.<id>.distance-schedule` | length, m | the same | `Distance (m)` in the schedule | 1e-9 |
+| `route.<id>.clearance` | length, m | smallest plan distance from the centreline to a scene obstacle (checker) | layout `clearanceM` | 1e-9 |
+| `route.<id>.corridor-width` | length, m | twice the clearance (checker) | layout `centredCorridorWidthM` | 1e-9 |
+| `route.<id>.corridor-width-schedule` | length, m | the same | `Centred corridor width (m)` in the schedule | 1e-9 |
+| `route.<id>.target-width` | length, m | authored `targetWidthM` | layout `targetWidthM` | 0 |
+| `route.<id>.below-target` | count | 1 when the recomputed width is below the authored target (builder's comparison) | layout `underTarget` | 0 |
+
+1e-9 m is the checker's own tolerance (`TOLERANCE_M`). The builder refuses a
+route report made with any other tolerance.
+
+`oracle` is `check-experience-geometry` at
+`sha256-<first 16 hex of the checker file>`. The checker shares no code with
+the TypeScript writer. `receiver` is `null`.
+
+## Outcomes and refusals
+
+- **Failed:** a measurement fails. The receipt is written and the command
+  exits 1.
+- **Incomplete:** a route has no checker value, or is missing from an output.
+  Its measurements are `unmeasured`. Exit 1.
+- **Refused:** exit 2, nothing written.
+
+| Code | When |
+|---|---|
+| `REPORT_DIGEST_MISMATCH` | The route report read another source or layout than the files on disk |
+| `REPORT_UNBOUND` | A report entry has no `sourceSha256` or `layoutSha256` |
+| `UNEXPECTED_FIXTURE`, `DUPLICATE_FIXTURE` | A reported route that is not authored, or one reported twice |
+| `UNSAFE_PATH` | A fixture, source or route name outside its pattern (no `/`, no `..`) |
+| `MALFORMED_REPORT`, `NON_FINITE` | Not JSON (including `NaN`), another report schema or tolerance, a schedule without the route columns, an unterminated CSV quote, or a non-finite value |
+| `MISSING_INPUT` | A file is absent, the report lists no routes, or it has no route from a built fixture that has visitor routes |
+
+## Fixtures
+
+`scripts/intelligence/fixtures/int-11/` holds real output and the matching
+route report for two fixtures:
+- `authored-museum`: one route, four waypoints, below target;
+- `authored-immersive-installation`: two routes, one blocked at the centreline.
+
+It also holds their authored sources. The tests apply the #496 mutation
+classes to copies, rebinding the report's digest so that only a measurement
+can catch the change:
+- a reversed route, which keeps its length;
+- a reversed journey in the analysis only;
+- an inverted below-target flag;
+- a wrong distance in the layout and in the schedule;
+- a corridor 1 mm too wide;
+- swapped routes;
+- a route dropped from the layout.
+
+A route the checker did not report makes the receipt incomplete. If the report
+leaves out every route of a built fixture, the whole run is refused,
+because that fixture would otherwise get no receipt. Every refusal is
+exercised.
+
+## Opening schedule
+
+The opening receipt compares the actual BIM CSV to an independently authored
+schedule. Each of the 17 cells, row identity, uniqueness, row width and sort
+order are checked. Numeric cells carry metres or degrees and have zero
+tolerance against the expected six-decimal CSV value. The Fit cell has a
+separate exact match. The scene input, expected schedule and actual CSV are
+bound by digest to the tested commit.
+
+The synthetic wall is 6 m long, 0.2 m thick and 3 m high. Each 1 m by 1 m
+opening tests one of four boundaries (end, centre line, sill and head), at 1 mm
+and one nanometre below or above. At exactly 1 mm and below, Fit reads
+`within host wall`. At 1 mm plus one nanometre it shows the applicable excess
+even though the displayed dimensions round to the same value. This is the
+geometric convention in #494 for this software check. It provides no evidence
+of building-code, accessibility or safety compliance.
+
+```bash
+node --import tsx script/evaluate-opening-receipts.ts test-results/experience-geometry "$(git rev-parse HEAD)"
+node --test scripts/intelligence/opening-receipts.test.mjs
+```
+
+The independent fixture covers axis-aligned walls. Existing #494 tests
+separately cover translated and rotated placements.
+
+## Not covered yet
+
+- Equipment, installation and material schedules. `check-experience-geometry.py`
+  still joins every row and fails the job on a mismatch, but there is no
+  per-row receipt yet.
+- The A/V inspector (`check-av-inspector.py`).
+
+## Rollback
+
+Revert the commit. Nothing in the product, migrations, deployment or stored
+data reads these receipts. Without `--report`, the checker behaves exactly as
+before.

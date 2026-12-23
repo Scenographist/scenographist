@@ -1,0 +1,11 @@
+{
+  "target": "preview",
+  "accountId": "REPLACE_WITH_ACCOUNT_ID",
+  "workerName": "scenographist-preview",
+  "databaseId": "REPLACE_WITH_D1_UUID",
+  "bucketName": "scenographist-preview-assets",
+  "queueName": "scenographist-preview-generation",
+  "deadLetterQueue": "scenographist-preview-generation-dlq",
+  "publicOrigin": "https://preview.example.invalid",
+  "newWorker": false
+}

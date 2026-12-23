@@ -1,7 +1,11 @@
 import { lazy, Suspense, useEffect } from "react";
 import { useLocation } from "wouter";
 import { registerShortcut } from "@/lib/shortcuts";
+import { sceneIdOf, workspaceHref } from "@/lib/workspaces";
+import { WorkspaceStatus } from "@/components/app-chrome";
+import { AppBreadcrumb, BackToScenes, MoreMenu, ShellCommands } from "@/components/app-shell-nav";
 import { CommandPalette } from "@/components/command-palette";
+import { WorkspaceHelp } from "@/components/workspace-help";
 import { NewSceneSheet, openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { Switch, Route, Redirect, Link } from "wouter";
 import { queryClient } from "./lib/queryClient";
@@ -12,7 +16,7 @@ import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { ThemeProvider } from "@/components/theme-provider";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Button } from "@/components/ui/button";
-import { PenLine, Menu, Sparkles } from "lucide-react";
+import { PenLine } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useState, createContext, useContext } from "react";
 import NotFound from "@/pages/not-found";
@@ -27,10 +31,24 @@ import TasksPage from "@/pages/tasks";
 import VoicePage from "@/pages/voice";
 import DrawPage from "@/pages/draw";
 import LoginPage from "@/pages/login";
-import { ErrorBoundary } from "@/components/error-boundary";
+import LandingPage from "@/pages/landing";
+import { PlanCheckoutRunner } from "@/components/billing/plan-checkout-runner";
+import { ErrorBoundary, lazyRoute } from "@/components/error-boundary";
 import { useAuth } from "@/hooks/use-auth";
+import { isSuperAdmin } from "@/components/admin/api";
 
-const Studio = lazy(() => import("@/pages/studio"));
+const Studio = lazyRoute(() => import("@/pages/studio"));
+const ProjectEstimates = lazy(() => import("@/pages/project-estimates"));
+// Development-only component gallery (#4); tree-shaken from production builds.
+const GalleryPage = import.meta.env.DEV ? lazy(() => import("@/pages/gallery")) : null;
+// Development-only #156 field-mode prototype; not shipped until #158 is signed off.
+const FieldModePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/field-mode-prototype")) : null;
+const HelpPage = lazyRoute(() => import("@/pages/help"));
+const GuidesPage = lazy(() => import("@/pages/guides"));
+const QueuePausePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/queue-pause-prototype")) : null;
+const ReviewPage = lazyRoute(() => import("@/pages/review"));
+// Operations console (#129): loaded only when /admin is opened.
+const AdminPage = lazy(() => import("@/pages/admin"));
 
 interface HeaderActions {
   title?: string;
@@ -57,10 +75,13 @@ export function useAppContext() {
 function NewSceneRoute() {
   useEffect(() => {
     // The sheet mounts after the router; open on the next tick so it is listening.
-    const timer = setTimeout(() => openNewScene(), 0);
-    return () => clearTimeout(timer);
+    // The Redirect below unmounts this route at once, so the timer must not be
+    // cleared on unmount, or the sheet never opens.
+    setTimeout(() => openNewScene(), 0);
   }, []);
-  return <Redirect to="/dashboard" />;
+  // Replace, so /projects/new leaves no history entry: Back returns to the page
+  // the user came from instead of reopening the sheet (or looping on it).
+  return <Redirect to="/dashboard" replace />;
 }
 
 function Router() {
@@ -70,10 +91,17 @@ function Router() {
         <Route path="/">
           <Redirect to="/dashboard" />
         </Route>
+        {/* Signed in, the public landing and login routes go to the dashboard. */}
+        <Route path="/login">
+          <Redirect to="/dashboard" />
+        </Route>
         <Route path="/dashboard" component={Dashboard} />
         <Route path="/projects" component={Projects} />
         <Route path="/projects/new" component={NewSceneRoute} />
         <Route path="/queue" component={RenderQueue} />
+        <Route path="/projects/:id/estimates">
+          <Suspense fallback={<p role="status" className="p-8">Opening project estimates…</p>}><ProjectEstimates /></Suspense>
+        </Route>
         <Route path="/projects/:id" component={ProjectDetail} />
         <Route path="/studio/:id">
           <Suspense
@@ -100,9 +128,23 @@ function Router() {
         <Route path="/apps" component={AppsPage} />
         <Route path="/files" component={FilesPage} />
         <Route path="/settings" component={SettingsPage} />
+        <Route path="/help">
+          <Suspense fallback={<p role="status" className="p-6 text-sm">Opening help…</p>}><HelpPage /></Suspense>
+        </Route>
         <Route path="/tasks" component={TasksPage} />
         <Route path="/voice" component={VoicePage} />
         <Route path="/draw" component={DrawPage} />
+        <Route path="/admin/*?">
+          <Suspense
+            fallback={
+              <div role="status" className="p-8">
+                Loading Operations…
+              </div>
+            }
+          >
+            <AdminPage />
+          </Suspense>
+        </Route>
         <Route component={NotFound} />
       </Switch>
     </ErrorBoundary>
@@ -110,19 +152,36 @@ function Router() {
 }
 
 function AuthenticatedApp() {
-  const [, navigate] = useLocation();
+  const [location, navigate] = useLocation();
+  // S is the Studio row's key in the workspace chooser, so like that row it
+  // keeps the open scene (#149): from Review on a scene it opens that scene.
+  const sceneId = sceneIdOf(location);
   useEffect(
     () =>
       registerShortcut({
         id: "studio-navigation",
         label: "Open Studio",
         key: "s",
-        run: () => navigate("/studio"),
+        run: () => navigate(workspaceHref("studio", sceneId) ?? "/studio"),
       }),
-    [navigate],
+    [navigate, sceneId],
   );
+  // Palette-only, and only for operators; the server still decides access.
+  const { user } = useAuth();
+  const operator = isSuperAdmin(user);
+  useEffect(() => {
+    if (!operator) return;
+    return registerShortcut({
+      id: "admin-open",
+      label: "Open Operations",
+      key: "",
+      run: () => navigate("/admin"),
+      group: "Operations",
+    });
+  }, [operator, navigate]);
   const sidebarStyle = {
-    "--sidebar-width": "16rem",
+    // The rail holds only Scenes and the active workspace (#149).
+    "--sidebar-width": "10rem",
     "--sidebar-width-icon": "3rem",
   };
   const { headerActions } = useAppContext();
@@ -132,57 +191,63 @@ function AuthenticatedApp() {
       <div className="flex h-screen w-full">
         <AppSidebar />
         <div className="flex flex-col flex-1 min-w-0">
-          <header className="flex items-center justify-between gap-4 px-4 py-2 border-b shrink-0 h-14">
-            <div className="flex items-center gap-2">
-              <SidebarTrigger
-                data-testid="button-sidebar-toggle"
-                className="md:hidden"
-              >
-                <Menu className="h-6 w-6 stroke-[2.5]" />
-              </SidebarTrigger>
+          <header className="flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-4 py-2 border-b shrink-0 h-14">
+            <div className="flex items-center gap-2 min-w-0">
               <div className="hidden md:block">
                 <SidebarTrigger data-testid="button-sidebar-toggle-desktop" />
               </div>
-
-              {headerActions.title && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="gap-2 rounded-full h-9 px-4 ml-2"
-                  onClick={headerActions.onTitleClick}
-                  data-testid="button-header-project-title"
-                >
-                  <Sparkles className="h-4 w-4" />
-                  <span className="font-medium truncate max-w-[200px]">
-                    {headerActions.title}
-                  </span>
-                </Button>
-              )}
+              <BackToScenes />
+              <AppBreadcrumb
+                scene={
+                  headerActions.title ? (
+                    <button
+                      type="button"
+                      className="min-w-0 max-w-28 sm:max-w-48 truncate text-left hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-sm"
+                      onClick={headerActions.onTitleClick}
+                      data-testid="button-header-project-title"
+                    >
+                      {headerActions.title}
+                    </button>
+                  ) : undefined
+                }
+              />
             </div>
 
-            <div className="flex items-center gap-2">
-              <CommandPalette />
-              {headerActions.rightElement || (
-                <Link href="/projects/new">
-                  <Button
-                    variant="outline"
-                    size="default"
-                    className="gap-2 rounded-full h-11 size-11 sm:size-auto sm:px-4"
-                    data-testid="button-new-scene-header"
-                  >
-                    <PenLine className="h-4 w-4 shrink-0" />
-                    <span className="hidden sm:inline text-sm">
-                      New scene
-                    </span>
-                  </Button>
+            <div className="flex items-center gap-2 shrink-0">
+              {/* The rail no longer carries New scene (#149), so from md up it
+                  stays in the top bar beside a page's own actions. Phones have
+                  room for one: there a page's actions take its place, and
+                  New scene is the first row in More on every page. */}
+              {headerActions.rightElement}
+              <Button
+                asChild
+                variant="outline"
+                size="default"
+                className={`${headerActions.rightElement ? "hidden md:inline-flex " : ""}gap-2 rounded-md h-11 w-11 md:h-9 md:w-9 lg:w-auto lg:px-3`}
+              >
+                <Link
+                  href="/projects/new"
+                  // Below lg only the icon shows; the name must not depend on it.
+                  aria-label="New scene"
+                  data-testid="button-new-scene-header"
+                >
+                  <PenLine className="h-4 w-4 shrink-0" aria-hidden />
+                  <span className="hidden lg:inline text-sm">
+                    New scene
+                  </span>
                 </Link>
-              )}
+              </Button>
+              <CommandPalette />
+              <WorkspaceHelp />
+              <MoreMenu />
+              <ShellCommands />
             </div>
           </header>
           <main className="flex-1 overflow-hidden flex flex-col">
             <Router />
             <NewSceneSheet />
           </main>
+          <WorkspaceStatus />
         </div>
       </div>
     </SidebarProvider>
@@ -192,6 +257,54 @@ function AuthenticatedApp() {
 function AppContent() {
   const { user, isLoading, isAuthenticated } = useAuth();
   const [headerActions, setHeaderActions] = useState<HeaderActions>({});
+  const [location] = useLocation();
+
+  // Public guides and review links are matched before the session and sidebar.
+  const guide = /^\/guides(?:\/([a-z0-9-]+))?\/?$/.exec(location);
+  if (guide) return <ErrorBoundary><Suspense fallback={<p role="status">Opening guide…</p>}><GuidesPage chapter={guide[1]} /></Suspense></ErrorBoundary>;
+
+  const review = /^\/review\/([^/]+)\/?$/.exec(location);
+  if (review) {
+    return (
+      <ErrorBoundary>
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center text-muted-foreground">
+              Opening the take…
+            </div>
+          }
+        >
+          <ReviewPage token={decodeURIComponent(review[1])} />
+        </Suspense>
+        <Toaster />
+      </ErrorBoundary>
+    );
+  }
+
+  // The gallery needs no account: it renders only shared components.
+  if (FieldModePrototype && /^\/dev\/field-mode\/?$/.test(location)) {
+    return (
+      <Suspense fallback={null}>
+        <FieldModePrototype />
+      </Suspense>
+    );
+  }
+
+  if (QueuePausePrototype && /^\/dev\/queue-pause\/?$/.test(location)) {
+    return (
+      <Suspense fallback={null}>
+        <QueuePausePrototype />
+      </Suspense>
+    );
+  }
+
+  if (GalleryPage && /^\/dev\/gallery\/?$/.test(location)) {
+    return (
+      <Suspense fallback={null}>
+        <GalleryPage />
+      </Suspense>
+    );
+  }
 
   if (isLoading) {
     return (
@@ -202,6 +315,12 @@ function AppContent() {
   }
 
   if (!isAuthenticated) {
+    // Signed-out visitors see the public landing at "/" (Landing v3). "/login"
+    // and every other path keep the existing sign-in form, so deep links still
+    // land on login as before.
+    if (location === "/") return <LandingPage />;
+    // Help without an account is the public guides, not a sign-in form.
+    if (/^\/help\/?$/.test(location)) return <Redirect to="/guides" replace />;
     return <LoginPage />;
   }
 
@@ -210,6 +329,8 @@ function AppContent() {
       <TooltipProvider>
         <AuthenticatedApp />
         <Toaster />
+        {/* After the Toaster, so its effects run once the Toaster listens. */}
+        <PlanCheckoutRunner />
       </TooltipProvider>
     </AppContext.Provider>
   );

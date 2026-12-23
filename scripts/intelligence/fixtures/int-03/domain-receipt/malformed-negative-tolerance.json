@@ -1,0 +1,81 @@
+{
+  "schema": "sceno.intelligence.domain-receipt/v1",
+  "repository": "Scenographist/scenographist",
+  "testedSha": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+  "run": {
+    "id": "555",
+    "attempt": 1,
+    "job": "native-step"
+  },
+  "domain": "cad",
+  "check": "cad.step-readback",
+  "measuredAt": "2026-12-19T09:15:00Z",
+  "inputs": [
+    {
+      "role": "export",
+      "path": "export/fixture-stage.step",
+      "size": 48213,
+      "sha256": "3a6686c67e25e4e669fa7042284f02788127f1baa13a1c620060228d5dfffc09"
+    },
+    {
+      "role": "source",
+      "path": "scripts/export-validation/fixtures/stage.json",
+      "size": 2104,
+      "sha256": "4a7d68a5130d71dc93b77e0e92dd07bf0f415eba3ef0e88b6bd5cd29cdb3d5c6"
+    }
+  ],
+  "oracle": {
+    "name": "step-readback",
+    "version": "1.4.0",
+    "independent": true
+  },
+  "receiver": {
+    "name": "occt-reader",
+    "version": "7.8.1"
+  },
+  "environment": {
+    "kind": "software",
+    "platform": "ubuntu-24.04 x86_64",
+    "backend": null,
+    "driver": null
+  },
+  "measurements": [
+    {
+      "name": "bbox.x",
+      "quantity": "length",
+      "unit": "mm",
+      "expected": 6000,
+      "actual": 6000.0004,
+      "tolerance": 0.001,
+      "outcome": "pass"
+    },
+    {
+      "name": "bbox.y",
+      "quantity": "length",
+      "unit": "mm",
+      "expected": 4000,
+      "actual": 3999.9998,
+      "tolerance": -0.001,
+      "outcome": "pass"
+    },
+    {
+      "name": "solids",
+      "quantity": "count",
+      "unit": "count",
+      "expected": 12,
+      "actual": 12,
+      "tolerance": 0,
+      "outcome": "pass"
+    },
+    {
+      "name": "volume",
+      "quantity": "volume",
+      "unit": "m3",
+      "expected": 18.25,
+      "actual": 18.2501,
+      "tolerance": 0.001,
+      "outcome": "pass"
+    }
+  ],
+  "outcome": "passed"
+}

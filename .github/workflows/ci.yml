@@ -1,0 +1,581 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  # Routing (docs/ci.md): a pull request that changes only Markdown under docs/
+  # (outside docs/receiving/ and docs/contracts/) skips the heavy jobs; any
+  # other path, a push, or any doubt runs everything. Fail-closed.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.route.outputs.full || 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: route
+        if: github.event_name == 'pull_request'
+        run: node scripts/ci/changes.mjs
+
+  # Separate from validate so tests always finish; still blocking through
+  # ci-gate, including when the registry or advisory lookup itself fails.
+  npm-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      # npm audit --audit-level=low; the summary separates an outage from a finding.
+      - run: node scripts/ci/npm-audit.mjs
+
+  # Workflow syntax and expression checks (actionlint, module version pinned and
+  # verified by the Go checksum database) plus the routing and gate tests.
+  workflow-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install --require-hashes -r scripts/ci/lint-requirements.txt
+      - run: node --test scripts/ci/*.test.mjs
+      # Intelligence evidence adapters (SCENO-INT, docs/intelligence/): offline fixtures, no npm dependencies.
+      - run: node --test scripts/intelligence/*.test.mjs
+      - run: node scripts/ci/action-pins.mjs
+      - run: node scripts/ci/dependency-policy.mjs ci HEAD^1
+      # Every pull request: a spec that opens /draw but is not selected for
+      # draw-input.yml (whose paths would miss it) fails here.
+      - run: bash scripts/ci/draw-specs.sh
+      - run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes=
+      # Shell and Python lint, only for run scripts changed since the base (#467).
+      - run: node scripts/ci/script-lint.mjs
+
+  mvr-interop:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - run: npm ci
+      - run: python -m pip install --require-hashes -r scripts/mvr/requirements.txt
+      - run: node --import tsx scripts/mvr/generate.ts test-results/mvr
+      - run: python scripts/mvr/verify.py test-results/mvr --self-test
+      # SCENO-INT-13 (#593): receipt with parser and application receivers kept apart; extra negative controls.
+      - run: python -I scripts/intelligence/domain/mvr/collect.py test-results/mvr --out test-results/mvr-receipt.json --revision "$(git rev-parse HEAD)"
+      - run: node scripts/intelligence/domain/mvr/validate.mjs test-results/mvr-receipt.json --root . --archives test-results/mvr --sha "$(git rev-parse HEAD)"
+      # The same receipt as a shared domain-receipt record (#583). Exits non-zero unless it passed.
+      - run: node scripts/intelligence/domain-envelopes.mjs test-results/mvr-receipt.json --archives test-results/mvr --out test-results/domain-receipts --tested-sha "$(git rev-parse HEAD)"
+      - run: MVR_PYTHON=python node --test scripts/intelligence/domain/mvr/*.test.mjs
+  validate:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Recorded licence evidence matches the packages just installed (#441). Offline.
+      - run: node scripts/ci/dependency-policy.mjs installed
+      - run: node --test scripts/e2e-diagnostics.test.mjs
+      - run: node --import tsx --test scripts/e2e-registration-pacing.test.mjs
+      - run: node --test scripts/device/evidence.test.mjs
+      - run: node --test scripts/device/collector.test.mjs
+      - run: node --import tsx --test scripts/device/release-gate.test.ts
+      - run: node --test scripts/study/score.test.mjs
+      # Offline repository graph and invalidation fixtures (SCENO-INT-23, #603).
+      - run: npm run test:intelligence
+      # Intelligence ingestion API (SCENO-INT-19, #599): emulated D1 (node:sqlite) and R2, no network.
+      - run: npm run test:intelligence-worker
+      - run: npm run check
+      # `npm test`, spelled out: the same two suites in the same order. Each also
+      # writes a JSON report beside the default reporter, for the intelligence
+      # sidecar below; the extra reporter does not change the exit code (#588).
+      - run: npm run test:worker -- --reporter=default --reporter=json --outputFile.json=test-results/vitest-worker.json && npm run test:client -- --reporter=default --reporter=json --outputFile.json=test-results/vitest-client.json
+      - run: node --import tsx --test scripts/security-smoke.test.mjs
+      # #415 offline cloud pilot: fixture-only (fake provider, fake clock), no GPU or network.
+      - run: node --import tsx --test native/cloud/*.test.ts
+      # #391/#392: CPU image and recovery parity. No device setup or external decoder.
+      - run: node --import tsx --test native/render/backend-compare.test.ts native/render/backend-spike.test.ts native/render/image-fixtures.test.ts native/render/kernel-corpus.test.ts
+      # SCENO-INT-14 (#594): GPU device and visual receipt; fixtures only, no GPU.
+      - run: node --import tsx --test scripts/intelligence/domain/gpu/*.test.ts
+      # SCENO-INT-12 (#592): audio timing and gain receipt against an independent reference; offline, software only.
+      - run: node --import tsx --test scripts/intelligence/domain/audio/*.test.ts
+      # #619 render and simulation oracles: CPU reference and closed-form answers only, no GPU.
+      - run: node --import tsx --test scripts/intelligence/domain/oracles/render-sim/*.test.ts
+      # #620 audio interoperability oracles: integer time, offline render and MVR axes; no audio device.
+      - run: node --import tsx --test scripts/intelligence/domain/oracles/audio-interop/*.test.ts
+      # #592, #620: build, replay, then write both audio payloads as shared domain-receipt records (#583).
+      - run: |
+          sha="$(git rev-parse HEAD)" d=scripts/intelligence/domain
+          mkdir -p test-results/domain-payloads
+          node --import tsx $d/audio/receipt.ts --out test-results/domain-payloads/audio.json
+          node --import tsx $d/audio/receipt.ts --verify test-results/domain-payloads/audio.json --sha "$sha"
+          node --import tsx $d/oracles/audio-interop/oracle.ts --out test-results/domain-payloads/audio-interop.json
+          node --import tsx $d/oracles/audio-interop/oracle.ts --verify test-results/domain-payloads/audio-interop.json --sha "$sha"
+          for p in audio audio-interop; do node scripts/intelligence/domain-envelopes.mjs "test-results/domain-payloads/$p.json" --out test-results/domain-receipts --tested-sha "$sha"; done
+      - run: node --import tsx scripts/export-fixtures.ts test-results/export-validation
+      - run: node scripts/export-validation/gltf.mjs test-results/export-validation
+      # SCENO-INT-10 (#590): one domain receipt per GLB from the report above (not uploaded: the artifact allows *report.json only). Exits non-zero unless every receipt passed.
+      - run: node scripts/intelligence/export-receipts.mjs test-results/export-validation --out test-results/export-validation/receipts --tested-sha "$(git rev-parse HEAD)"
+      - run: npm run build
+      # Advisory build-size report (#497): job summary only, never fails the job.
+      - run: node scripts/ci/build-size.mjs ci
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+      - id: artifact
+        if: always()
+        run: node scripts/ci/artifact-check.mjs khronos-validation
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.artifact.outputs.safe == 'true'
+        with:
+          name: khronos-validation
+          path: test-results/export-validation/*report.json
+          retention-days: 7
+      # Intelligence sidecar (SCENO-INT-08, #588, docs/intelligence/ci-sidecars.md):
+      # test-events/v1 from the Vitest reports above, a manifest/v1 over them and
+      # its digest in the job summary. The artifact security check remains required.
+      - id: intelligence-evidence
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        run: node scripts/intelligence/sidecar.mjs vitest --out test-results/intelligence --name intelligence-tests --sha "$(git rev-parse HEAD)" --report worker=test-results/vitest-worker.json --report client=test-results/vitest-client.json
+      - id: artifact-intelligence
+        if: always()
+        run: node scripts/ci/artifact-check.mjs intelligence-tests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.intelligence-evidence.outputs.manifest-ready == 'true' && steps.artifact-intelligence.outputs.safe == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        with:
+          name: intelligence-tests
+          path: test-results/intelligence/
+          if-no-files-found: ignore
+          retention-days: 7
+  studio-e2e-shard:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
+    # The single-job suite (195 cases in 61 files on 1d0bc38) ran past the
+    # 25-minute budget on main, so it runs as two Playwright shards in
+    # parallel. Each shard has a 35-minute budget (owner-approved headroom for
+    # install/build time and software-renderer variance), one worker and every
+    # per-test timeout and assertion unchanged.
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    # Playwright splits by test count and puts the heavy default-worker files
+    # first, so an even split left shard 1 at 17.6-20.3 min and shard 2 at
+    # 11.3-13.0 min. 40:60 moves the boundary only; replaying six measured
+    # runs puts the slower shard at 13.8-16.4 min. Each shard first proves the
+    # split is an exact partition of Playwright's discovery with unchanged
+    # per-test timeouts and skips; an ignored weight warns and falls back to
+    # Playwright's even split. The matrix above is the one shard count: the
+    # steps read strategy.job-total, and scripts/ci/shards.test.mjs fails if the
+    # weight count or any denominator stops following it.
+    env:
+      PWTEST_SHARD_WEIGHTS: '40:60'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node --test scripts/e2e-shards.test.mjs && node scripts/e2e-shards.mjs ${{ strategy.job-total }} --plan "$RUNNER_TEMP/shard-plan.json"
+      - run: bash scripts/ci/drop-microsoft-apt.sh && npx playwright install --with-deps chromium
+      - run: npm run test:e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      # Fails on a missing, empty or all-skipped report, a duplicate id, an
+      # unapproved skip, or executed ids that differ from this slot's plan.
+      - run: node scripts/e2e-diagnostics.mjs test-results/results.json test-results/public-summary.json --plan "$RUNNER_TEMP/shard-plan.json" --shard ${{ matrix.shard }} --summary "studio-e2e ${{ matrix.shard }}/${{ strategy.job-total }}"
+        if: always()
+      # Counts, durations, Playwright id hashes and, on a failed check, spec
+      # file names and line numbers. No titles, reasons or report content.
+      - id: artifact
+        if: always()
+        run: node scripts/ci/artifact-check.mjs studio-e2e-results
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.artifact.outputs.safe == 'true'
+        with:
+          name: studio-e2e-results-${{ matrix.shard }}
+          # Raw JSON can embed base64 images; publish the public summary only.
+          path: test-results/public-summary.json
+          retention-days: 7
+      # Intelligence sidecar (SCENO-INT-08, #588): this slot's browser-receipt/v1
+      # from the report and plan above, a manifest/v1 and its digest in the job
+      # summary. The artifact security check remains required.
+      - id: intelligence-evidence
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        run: node scripts/intelligence/sidecar.mjs e2e --out test-results/intelligence --name intelligence-e2e-${{ matrix.shard }} --sha "$(git rev-parse HEAD)" --results test-results/results.json --plan "$RUNNER_TEMP/shard-plan.json" --shard ${{ matrix.shard }}
+      - id: artifact-intelligence
+        if: always()
+        run: node scripts/ci/artifact-check.mjs intelligence-e2e
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.intelligence-evidence.outputs.manifest-ready == 'true' && steps.artifact-intelligence.outputs.safe == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        with:
+          name: intelligence-e2e-${{ matrix.shard }}
+          path: test-results/intelligence/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # #478: packet tests are software/emulation, not physical-device acceptance.
+  # Original per-case timeouts (up to40min), repeats and assertions are intact.
+  device-software:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/device/lanes.mjs --plan "$RUNNER_TEMP/device-plan.json"
+      - run: bash scripts/ci/drop-microsoft-apt.sh && npx playwright install --with-deps chromium
+      - run: npm run test:device:software -- --trace off
+      # Same strict report reconciliation as a normal shard; no all-skipped pass.
+      # Raw packet/fixture files may contain local credentials; never upload them.
+      - if: always()
+        run: node scripts/e2e-diagnostics.mjs test-results/device-software-results.json test-results/device-software-summary.json --plan "$RUNNER_TEMP/device-plan.json" --shard 1 --summary "device packet SOFTWARE only"
+
+  # Keeps the existing `studio-e2e` check name: passes only when both shards pass.
+  # Passes when both shards pass, or when both were skipped on purpose because
+  # the pull request changes only docs Markdown (see docs/ci.md). Two green
+  # shards are then reconciled: same commit, run and assignment digest, one
+  # result per matrix slot, every planned case completed exactly once.
+  studio-e2e:
+    runs-on: ubuntu-latest
+    needs: [changes, studio-e2e-shard]
+    if: always()
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+            .github/workflows/ci.yml
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.studio-e2e-shard.result == 'success'
+        with:
+          pattern: studio-e2e-results-*
+          path: shard-results
+      - env:
+          SHARDS: ${{ needs.studio-e2e-shard.result }}
+          CHANGES: ${{ needs.changes.result }}
+          FULL: ${{ needs.changes.outputs.full }}
+        run: node scripts/ci/e2e-reconcile.mjs shard-results
+
+  cad-readback:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - run: npm ci
+      - run: python -m pip install -r scripts/cad-validate-requirements.txt
+      - run: node --import tsx script/evaluate-cad-parts.ts test-results/cad/custom
+      - run: node --import tsx scripts/export-validation/templates.ts test-results/cad/templates
+      - run: python scripts/check-cad-step.py test-results/cad/custom --self-test --report test-results/cad/custom/readback.json
+      - run: python scripts/check-cad-step.py test-results/cad/templates --self-test --report test-results/cad/templates/readback.json
+      - run: node --import tsx scripts/native-cad/assembly-fixture.ts test-results/cad/native
+      - run: python scripts/native-cad/verify-assembly.py test-results/cad/native --self-test --report test-results/cad/native/readback.json
+      # SCENO-INT-09 (#589): domain receipts from the readbacks above, uploaded with them. Exits non-zero unless every receipt passed.
+      - run: node scripts/intelligence/cad-receipts.mjs test-results/cad --out test-results/cad/receipts --tested-sha "$(git rev-parse HEAD)"
+      - id: artifact
+        if: always()
+        run: node scripts/ci/artifact-check.mjs cad-readback
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.artifact.outputs.safe == 'true'
+        with:
+          name: cad-readback
+          path: test-results/cad/
+          retention-days: 7
+
+  # Native geometry/document writers and copied USDZ fixtures. OBJ and standalone
+  # glTF are not exporters; see docs/s08-export-validation.md for exact coverage.
+  export-parsers:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsx scripts/export-fixtures.ts export-fixtures
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r scripts/export-validate-requirements.txt -r scripts/export-validation/requirements.txt
+      - run: python scripts/validate_exports.py export-fixtures
+      - run: python scripts/export-validation/validate.py export-fixtures
+      - run: node scripts/intelligence/parser-export-receipts.mjs export-fixtures export-fixtures/receipts "$(git rev-parse HEAD)"
+      - id: artifact
+        if: always()
+        run: node scripts/ci/artifact-check.mjs export-fixtures
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.artifact.outputs.safe == 'true'
+        with:
+          name: export-fixtures
+          path: export-fixtures/
+          retention-days: 7
+
+  # Receiving-tool readback (#148): Blender imports the actual Engine glTF,
+  # Previs USD and Stage DXF with default importer options, and every vertex
+  # is compared with the source scene. Two named versions cover the formats:
+  # Ubuntu 24.04's Blender 4.0.2 (glTF, DXF; built without USD) and the
+  # official Blender 5.3.1 bpy build (glTF, USD; no bundled DXF importer).
+  receiving-blender:
+    runs-on: ubuntu-24.04
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsx scripts/export-fixtures.ts export-fixtures
+      # #481, #482: check_blender.py's own tests on synthetic readbacks (no Blender), and
+      # that those readbacks still match what the writers produce.
+      - run: npx tsx scripts/receiving/blender-synthetic-readbacks.ts --check export-fixtures/contracts
+      - run: python3 -I scripts/receiving/test_check_blender.py
+      - run: bash scripts/ci/apt-install.sh blender python3-numpy
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      # Hash-locked (the inputs are requirements.txt; regenerate with the command in the lock).
+      - run: python -m pip install --require-hashes -r scripts/receiving/requirements.lock
+      - run: bash scripts/receiving/run.sh export-fixtures receiving
+      # #144: BlenderDMX 2.3.2 (owner-approved MVR receiver) imports the oriented rigs.
+      - run: bash scripts/receiving/run_blenderdmx.sh receiving/blenderdmx
+      # Upload only the evidence: inputs, readbacks, per-rig logs and records,
+      # with manifest.json (sizes, SHA-256, the pinned add-on's tag, commit and
+      # archive hash). The BlenderDMX clone, add-on archive and Blender user
+      # directory stay on the runner. On failure, whatever was written is kept.
+      - run: python scripts/receiving/stage_evidence.py stage receiving receiving-evidence
+        if: always()
+      - run: python scripts/receiving/stage_evidence.py verify receiving-evidence
+        if: always()
+      - id: artifact
+        if: always()
+        run: node scripts/ci/artifact-check.mjs receiving-blender
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.artifact.outputs.safe == 'true'
+        with:
+          name: receiving-blender
+          path: receiving-evidence/
+          retention-days: 14
+
+  # Read the uploaded receiving-blender artifact back (a download in the job
+  # that uploaded it is not supported) and check its bytes against the
+  # manifest it carries.
+  receiving-blender-artifact:
+    needs: receiving-blender
+    if: always() && needs.receiving-blender.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/receiving/stage_evidence.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: receiving-blender
+          path: receiving-uploaded
+      - run: python3 scripts/receiving/stage_evidence.py verify receiving-uploaded
+
+  # Frozen-take publication readback (#145), offline: the local file drop for
+  # each synthetic take, read back with pygltflib against the frozen take, and
+  # the live scene edited after the freeze as a negative control. With
+  # --blender, bpy 5.3.1 (the #148 receiver) imports the same GLB. No editor publish.
+  publication-readback:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install --require-hashes -r scripts/receiving/publication.lock
+      # --blender: the same drops imported by bpy 5.3.1, the #148 receiver (file import only).
+      - run: bash scripts/receiving/run_publication.sh publication --blender
+      # The same check on bytes a frozen take's engine package returns through its archive route.
+      - run: bash scripts/receiving/run_stored_publication.sh publication/stored --blender
+      - id: artifact
+        if: always()
+        run: node scripts/ci/artifact-check.mjs publication-readback
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.artifact.outputs.safe == 'true'
+        with:
+          name: publication-readback
+          path: publication/
+          retention-days: 14
+
+  sam3d-cpu:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --require-hashes -r gpu/sam3d/requirements-cpu.lock
+      - run: python -m unittest discover -s gpu/sam3d -v
+      - run: bash -n gpu/sam3d/install-stacks.sh
+
+  sam3d-container-check:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Static BuildKit validation only: no dependency compilation or checkpoints.
+      - run: docker buildx build --check --platform linux/amd64 gpu/sam3d
+
+  deployment-preflight:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
+    timeout-minutes: 20
+    env:
+      # The release smoke's browser cases and hydration step must run here, not be skipped (#474).
+      SCENOGRAPHIST_SMOKE_HYDRATE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: bash scripts/ci/drop-microsoft-apt.sh && npx playwright install --with-deps chromium
+      - run: npm run check:deployment
+      - run: npm run test:deployment
+      - run: node --import tsx --test scripts/drills/*.test.ts
+      - run: node --import tsx scripts/drills/restore-local.ts --record test-results/recovery-local.json
+      # Each #473 case as a real drill (--lose per store, --with-faults, --interrupt-after-d1, --fail-migration).
+      - run: node --import tsx --test scripts/drills/restore-local.cases.ts
+      # Migration history is compared with the base commit's own Git objects
+      # (docs/deployment.md), which this change cannot rewrite.
+      - env:
+          HISTORY_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$HISTORY_BASE"
+          npm run preflight -- --target local --json --history-base "$HISTORY_BASE"
+      # No account token, provisioning, inference or remote deployment.
+      - run: npm run build
+      - run: npx wrangler deploy --dry-run --outdir test-results/deployment/default
+      - run: npx wrangler deploy --env preview --dry-run --outdir test-results/deployment/preview
+      - run: npx wrangler deploy --env production --dry-run --outdir test-results/deployment/production
+      - run: node --import tsx scripts/deployment/ci-smoke.ts
+
+  # The one always-reported check for branch rules (docs/ci.md has the truth
+  # table). Fails on any failure, cancellation, unintended skip, missing job or
+  # unknown route. Requiring it is an owner decision.
+  ci-gate:
+    if: always()
+    needs: [changes, npm-audit, workflow-lint, mvr-interop, validate, studio-e2e-shard, device-software, studio-e2e, cad-readback, export-parsers, receiving-blender, receiving-blender-artifact, publication-readback, sam3d-cpu, sam3d-container-check, deployment-preflight]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: node scripts/ci/gate.mjs

@@ -1,0 +1,335 @@
+{
+  "scene": {
+    "id": "authored-experience",
+    "projectId": "fixture",
+    "title": "Light and Sound pavilion",
+    "discipline": "stage",
+    "bounds": {
+      "width": 20,
+      "depth": 20,
+      "height": 6
+    },
+    "revision": 0,
+    "settings": {},
+    "objects": [
+      {
+        "id": "graphic",
+        "parentId": null,
+        "name": "Arrival graphic",
+        "group": "set",
+        "role": "",
+        "kind": "box",
+        "params": {},
+        "position": {
+          "x": -4,
+          "y": 1.2,
+          "z": 2
+        },
+        "size": {
+          "width": 2,
+          "depth": 0.05,
+          "height": 2.4
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "status": "blockout",
+        "asset": null,
+        "material": "plywood",
+        "notes": null,
+        "visible": true,
+        "locked": false,
+        "provenance": "exact"
+      },
+      {
+        "id": "screen",
+        "parentId": null,
+        "name": "Projection surface",
+        "group": "set",
+        "role": "",
+        "kind": "box",
+        "params": {},
+        "position": {
+          "x": 4,
+          "y": 1.0,
+          "z": 2
+        },
+        "size": {
+          "width": 3,
+          "depth": 0.1,
+          "height": 2
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "status": "blockout",
+        "asset": null,
+        "material": "plywood",
+        "notes": null,
+        "visible": true,
+        "locked": false,
+        "provenance": "exact"
+      },
+      {
+        "id": "speaker",
+        "parentId": null,
+        "name": "Audio speaker",
+        "group": "set",
+        "role": "",
+        "kind": "box",
+        "params": {},
+        "position": {
+          "x": 4,
+          "y": 0.5,
+          "z": -2
+        },
+        "size": {
+          "width": 0.5,
+          "depth": 0.5,
+          "height": 1
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "status": "blockout",
+        "asset": null,
+        "material": "plywood",
+        "notes": null,
+        "visible": true,
+        "locked": false,
+        "provenance": "exact"
+      },
+      {
+        "id": "stand",
+        "parentId": null,
+        "name": "Display stand",
+        "group": "set",
+        "role": "",
+        "kind": "box",
+        "params": {},
+        "position": {
+          "x": -4,
+          "y": 0.5,
+          "z": -2
+        },
+        "size": {
+          "width": 2,
+          "depth": 1,
+          "height": 1
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "status": "blockout",
+        "asset": null,
+        "material": "plywood",
+        "notes": null,
+        "visible": true,
+        "locked": false,
+        "provenance": "exact"
+      }
+    ]
+  },
+  "plan": {
+    "version": 1,
+    "units": "m",
+    "profile": "exhibition-event",
+    "grid": {
+      "origin": {
+        "x": 0,
+        "z": 0
+      },
+      "spacing": 1
+    },
+    "zones": [
+      {
+        "id": "arrival",
+        "name": "Stand A",
+        "kind": "booth",
+        "outline": [
+          {
+            "x": -6,
+            "z": 0
+          },
+          {
+            "x": -2,
+            "z": 0
+          },
+          {
+            "x": -2,
+            "z": 4
+          },
+          {
+            "x": -6,
+            "z": 4
+          }
+        ],
+        "objectIds": [
+          "graphic"
+        ],
+        "notes": "Authored geometric fixture"
+      },
+      {
+        "id": "immersive",
+        "name": "Exhibitor B",
+        "kind": "exhibitor",
+        "outline": [
+          {
+            "x": 2,
+            "z": -4
+          },
+          {
+            "x": 6,
+            "z": -4
+          },
+          {
+            "x": 6,
+            "z": 4
+          },
+          {
+            "x": 2,
+            "z": 4
+          }
+        ],
+        "objectIds": [
+          "screen",
+          "speaker"
+        ],
+        "notes": "Authored geometric fixture"
+      },
+      {
+        "id": "dwell",
+        "name": "Dwell area",
+        "kind": "dwell",
+        "outline": [
+          {
+            "x": -6,
+            "z": -4
+          },
+          {
+            "x": -2,
+            "z": -4
+          },
+          {
+            "x": -2,
+            "z": 0
+          },
+          {
+            "x": -6,
+            "z": 0
+          }
+        ],
+        "objectIds": [
+          "stand"
+        ],
+        "notes": "Authored geometric fixture"
+      }
+    ],
+    "routes": [
+      {
+        "id": "journey",
+        "name": "Arrival to interaction",
+        "points": [
+          {
+            "x": 0,
+            "z": -6
+          },
+          {
+            "x": 0,
+            "z": 0
+          },
+          {
+            "x": 0,
+            "z": 6
+          }
+        ],
+        "targetWidthM": 1.2,
+        "assumedSpeedMps": 1.0
+      }
+    ],
+    "pointsOfInterest": [
+      {
+        "id": "interaction",
+        "name": "Projection interaction",
+        "position": {
+          "x": 3,
+          "z": 1
+        },
+        "zoneId": "immersive",
+        "objectId": "screen",
+        "kind": "interaction",
+        "assumedDwellSeconds": 45
+      }
+    ],
+    "equipment": [
+      {
+        "id": "e-graphic",
+        "objectId": "graphic",
+        "zoneId": "arrival",
+        "kind": "graphics",
+        "ratedWatts": null,
+        "powerSource": "unknown",
+        "notes": "Source fixture only; no operating or circuit certification"
+      },
+      {
+        "id": "e-screen",
+        "objectId": "screen",
+        "zoneId": "immersive",
+        "kind": "projection",
+        "ratedWatts": 400,
+        "powerSource": "manufacturer",
+        "notes": "Source fixture only; no operating or circuit certification"
+      },
+      {
+        "id": "e-speaker",
+        "objectId": "speaker",
+        "zoneId": "immersive",
+        "kind": "audio",
+        "ratedWatts": 200,
+        "powerSource": "owner-estimate",
+        "notes": "Source fixture only; no operating or circuit certification"
+      },
+      {
+        "id": "e-stand",
+        "objectId": "stand",
+        "zoneId": "dwell",
+        "kind": "installation",
+        "ratedWatts": null,
+        "powerSource": "unknown",
+        "notes": "Source fixture only; no operating or circuit certification"
+      }
+    ],
+    "sequence": [
+      {
+        "zoneId": "arrival",
+        "assumedDurationSeconds": 20
+      },
+      {
+        "zoneId": "immersive",
+        "assumedDurationSeconds": 60
+      },
+      {
+        "zoneId": "dwell",
+        "assumedDurationSeconds": null
+      }
+    ]
+  },
+  "expected": {
+    "routeDistanceM": 12,
+    "knownRatedWatts": 600,
+    "unknownPowerItems": 2,
+    "zoneAreasM2": [
+      16,
+      32,
+      16
+    ]
+  }
+}

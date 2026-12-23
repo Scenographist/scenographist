@@ -1,0 +1,373 @@
+{
+  "schema": { "id": "https://scenographist.invalid/intelligence/resource-plan-v1", "version": 1 },
+  "contract": "scenographist.intelligence.resource-plan/1",
+  "issue": 598,
+  "revision": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
+  "status": "plan-only",
+  "authorityMatrix": "docs/intelligence/authority-matrix.json",
+  "productionSources": ["wrangler.toml", "cloudflare-pages/wrangler.toml", "worker/env.ts", ".dev.vars.example"],
+  "exampleConfig": "deployment/intelligence/wrangler.intelligence.example.toml",
+  "namePrefix": "sceno-intel-",
+  "account": {
+    "id": "REPLACE_WITH_INTELLIGENCE_ACCOUNT_ID",
+    "status": "unknown",
+    "reason": "Which Cloudflare account will hold the stack is an owner decision and is not in the repository. A separate account from production is preferred; none existed on 2026-12-22."
+  },
+  "worker": {
+    "id": "worker",
+    "name": "sceno-intel-ingest",
+    "main": "intelligence-worker/src/index.ts",
+    "workersDev": false,
+    "previewUrls": false,
+    "routes": [],
+    "authorityResource": "ingestion-endpoint",
+    "owningIssue": 599,
+    "purpose": "The authenticated ingestion API. Accepts signed batches from the collector and the reviewer only. The entry file is intelligence-worker/src/index.ts (#599); it is tested locally and never deployed from the repository."
+  },
+  "metricsWorker": {
+    "id": "worker-dlq-metrics",
+    "name": "sceno-intel-dlq-metrics",
+    "main": "intelligence-worker/dlq-metrics/index.ts",
+    "exampleConfig": "deployment/intelligence/wrangler.intelligence-dlq-metrics.example.toml",
+    "workersDev": false,
+    "previewUrls": false,
+    "routes": [],
+    "authorityResource": "dlq",
+    "owningIssue": 601,
+    "purpose": "The metrics-only Worker of the dead-letter queue (owner decision of 2026-12-22 on #601). Every queue binding can send, so this Worker alone holds the producer binding on sceno-intel-processing-dlq. It answers one RPC method, metrics(), over the ingestion Worker's service binding, and has no fetch, scheduled or queue handler. It is deployed before the ingestion Worker, whose service binding names it; it is never deployed from the repository."
+  },
+  "databases": [
+    {
+      "id": "d1-metadata",
+      "binding": "INTEL_DB",
+      "name": "sceno-intel-metadata",
+      "databaseId": "REPLACE_WITH_INTEL_D1_DATABASE_ID",
+      "bindingUse": "read-write",
+      "bindingEnforcement": null,
+      "authorityResource": "metadata-store",
+      "owningIssue": 600,
+      "purpose": "Batch and event metadata, provenance, state transitions, the outbox, nonces, the kill switch row and the dead-letter status row (table dlq_status). Written by the ingestion Worker through INTEL_DB. It holds no key."
+    },
+    {
+      "id": "d1-keys",
+      "binding": "INTEL_KEYS",
+      "name": "sceno-intel-keys",
+      "databaseId": "REPLACE_WITH_INTEL_KEYS_D1_DATABASE_ID",
+      "bindingUse": "read-only",
+      "bindingEnforcement": {
+        "allowedStatements": "select",
+        "enforcedBy": 599,
+        "enforcement": "A D1 binding cannot be made read-only, so the Worker only runs SELECT through INTEL_KEYS. #599 adds a static test that fails on any statement other than SELECT through INTEL_KEYS (prepare, exec or batch). The owner writes rows interactively in the D1 console after a dashboard sign-in."
+      },
+      "authorityResource": "public-key-registry",
+      "owningIssue": 599,
+      "purpose": "The public key registry only: table ingestion_public_keys. A database of its own, so no read-write binding of the Worker reaches it, and a bug or injection in the batch write path cannot touch keys."
+    }
+  ],
+  "publicKeyRegistry": {
+    "database": "d1-keys",
+    "table": "ingestion_public_keys",
+    "rowSchema": "schemas/intelligence/ingestion-public-keys.schema.json",
+    "authorityResource": "public-key-registry",
+    "writers": ["owner"],
+    "maxCacheSeconds": 60,
+    "owningIssue": 599,
+    "purpose": "The public halves of the collector and reviewer ingestion keys, one row per key id, in its own database sceno-intel-keys. Only the owner adds or revokes rows, in the D1 console after an interactive dashboard sign-in (authority rule R-19); the Worker binds it read-only by declaration (INTEL_KEYS, SELECT only, tested by #599), and no machine identity holds a write rule on it. The ingestion Worker reads it and may cache it per isolate for at most 60 seconds, so a revoked key is refused within 60 seconds. Public keys are configuration, not secrets."
+  },
+  "buckets": [
+    {
+      "id": "r2-objects",
+      "binding": "INTEL_OBJECTS",
+      "name": "sceno-intel-objects",
+      "public": false,
+      "authorityResource": "object-store",
+      "owningIssue": 602,
+      "purpose": "Private content-addressed evidence objects after verification."
+    },
+    {
+      "id": "r2-quarantine",
+      "binding": "INTEL_QUARANTINE",
+      "name": "sceno-intel-quarantine",
+      "public": false,
+      "authorityResource": "quarantine",
+      "owningIssue": 599,
+      "purpose": "Unverified bytes, inert until checked. Kept apart from verified objects so a retention or deletion rule for one cannot touch the other."
+    }
+  ],
+  "queues": [
+    {
+      "id": "queue-processing",
+      "binding": "INTEL_QUEUE",
+      "name": "sceno-intel-processing",
+      "deadLetterQueue": "sceno-intel-processing-dlq",
+      "maxRetries": 3,
+      "maxBatchSize": 10,
+      "maxBatchTimeoutSeconds": 5,
+      "authorityResource": "queue",
+      "owningIssue": 601,
+      "purpose": "Processing of accepted batches. Written only by the ingestion Worker."
+    }
+  ],
+  "deadLetterQueues": [
+    {
+      "id": "dlq-processing",
+      "name": "sceno-intel-processing-dlq",
+      "consumer": "none",
+      "replay": "owner-approval",
+      "messageRetentionDays": 14,
+      "retentionSetAt": "provisioning",
+      "metricsBinding": {
+        "binding": "INTEL_DLQ_METRICS",
+        "kind": "service",
+        "service": "sceno-intel-dlq-metrics",
+        "producerBinding": "INTEL_DLQ",
+        "use": "metrics-only",
+        "sendCalls": "forbidden",
+        "enforcedBy": 601,
+        "enforcement": "The ingestion Worker binds the metrics Worker as a service and calls its one RPC method, metrics() (backlogCount, backlogBytes, oldestMessageTimestamp); it holds no binding that can send to this queue. The producer binding INTEL_DLQ exists only in the metrics Worker, whose whole source #601 pins by digest and which names no send method. Messages arrive only through the processing consumer's dead_letter_queue."
+      },
+      "monitoring": {
+        "cron": "17 3 * * *",
+        "database": "d1-metadata",
+        "statusTable": "dlq_status",
+        "records": ["backlog-count", "backlog-bytes", "oldest-message-age-seconds", "recorded-at"],
+        "expiryWarningDays": 10,
+        "alert": "owner-alert"
+      },
+      "authorityResource": "dlq",
+      "owningIssue": 601,
+      "purpose": "Messages that failed every retry. Nothing consumes it; replay needs the owner's approval. Without a consumer a message older than the retention (14 days, set when the queue is created; the Workers Paid plan is needed, the Free plan keeps messages 24 hours) is deleted, so the daily cron records the depth and the oldest message's age in dlq_status and alerts the owner about messages older than 10 days."
+    }
+  ],
+  "ownerAlert": {
+    "id": "owner-alert",
+    "kind": "send-email",
+    "binding": "INTEL_OWNER_ALERT",
+    "destinationAddress": "REPLACE_WITH_OWNER_ALERT_ADDRESS",
+    "destinationStatus": "unknown",
+    "recipients": "destination-address-only",
+    "content": "codes-and-counts",
+    "uses": ["dlq-near-expiry", "kill-switch-engaged"],
+    "dlqAlertMaxPerDay": 1,
+    "addressVariables": { "from": "INTEL_ALERT_FROM", "to": "INTEL_ALERT_TO" },
+    "owningIssue": 601,
+    "purpose": "A send_email binding restricted to one destination address, which the owner adds and verifies at provisioning; the address never enters the repository. Cloudflare refuses any other recipient (E_RECIPIENT_NOT_ALLOWED). Messages carry codes and counts only: no payloads, no ids beyond the resource name, no free text from records. Used for dead-letter messages older than 10 days (the daily dead-letter check, at most once a day) and for the reviewer engaging the kill switch. Sender and recipient: the Worker variables in addressVariables, set at provisioning, never committed."
+  },
+  "access": {
+    "id": "access",
+    "application": {
+      "name": "sceno-intel-access",
+      "hostname": "REPLACE_WITH_INTELLIGENCE_HOSTNAME",
+      "hostnameStatus": "unknown",
+      "reason": "The hostname and zone are owner decisions and are not in the repository."
+    },
+    "policies": [
+      {
+        "name": "sceno-intel-machines",
+        "action": "non_identity",
+        "include": [
+          { "kind": "service-token", "identity": "collector" },
+          { "kind": "service-token", "identity": "reviewer" }
+        ],
+        "purpose": "The two ingestion writers reach the Worker with their own service tokens. The Worker still verifies the signed request (authority.md)."
+      },
+      {
+        "name": "sceno-intel-owner",
+        "action": "allow",
+        "include": [
+          { "kind": "owner-login", "identity": "owner" }
+        ],
+        "purpose": "The owner signs in interactively to read status, approve dead-letter replay, engage or release the kill switch, and add or revoke ingestion public keys."
+      }
+    ],
+    "defaultDecision": "deny"
+  },
+  "secrets": [
+    {
+      "name": "INTEL_COLLECTOR_SIGNING_KEY",
+      "holder": "collector",
+      "location": "holder-keystore",
+      "purpose": "Private half of the collector's Ed25519 ingestion key. The Worker reads only the public half, from the public key registry; it is configuration, not a secret.",
+      "rotation": { "intervalDays": 90, "onCompromise": "The owner revokes the key id in the public key registry (refused within 60 seconds); the collector makes a new pair. The private half never leaves the collector's key store." }
+    },
+    {
+      "name": "INTEL_REVIEWER_SIGNING_KEY",
+      "holder": "reviewer",
+      "location": "holder-keystore",
+      "purpose": "Private half of the reviewer's Ed25519 ingestion key, separate from the collector's.",
+      "rotation": { "intervalDays": 90, "onCompromise": "The owner revokes the key id in the public key registry (refused within 60 seconds) and the reviewer makes a new pair. Decisions signed after the compromise time are reviewed again." }
+    },
+    {
+      "name": "INTEL_COLLECTOR_ACCESS_CLIENT_SECRET",
+      "holder": "collector",
+      "location": "holder-keystore",
+      "purpose": "Client secret of the collector's Access service token.",
+      "rotation": { "intervalDays": 90, "onCompromise": "The owner revokes the service token in Access and issues a new one." }
+    },
+    {
+      "name": "INTEL_REVIEWER_ACCESS_CLIENT_SECRET",
+      "holder": "reviewer",
+      "location": "holder-keystore",
+      "purpose": "Client secret of the reviewer's Access service token.",
+      "rotation": { "intervalDays": 90, "onCompromise": "The owner revokes the service token in Access and issues a new one." }
+    },
+    {
+      "name": "INTEL_COLLECTOR_GITHUB_READ_TOKEN",
+      "holder": "collector",
+      "location": "holder-keystore",
+      "purpose": "Read-only GitHub token for Actions metadata, artifacts and repository contents.",
+      "rotation": { "intervalDays": 30, "onCompromise": "The owner revokes the token on GitHub. It has no write scope, so nothing on GitHub needs repair." }
+    }
+  ],
+  "crons": [
+    {
+      "expression": "23 3 * * *",
+      "purpose": "Outbox and partial-write reconciliation, dispatch and the stuck-queued sweep (#600, #601). The dead-letter check has its own cron below.",
+      "stopsWhenKillSwitchEngaged": true
+    },
+    {
+      "expression": "17 3 * * *",
+      "purpose": "The dead-letter check (#601): INTEL_DLQ_METRICS.metrics() gives the depth and the oldest message's age, written to the dlq_status row the owner reads; messages older than 10 days raise one owner alert a day. It keeps running while the kill switch is engaged, because messages already in the dead-letter queue keep ageing towards the 14-day retention whatever the switch says. It does nothing else.",
+      "stopsWhenKillSwitchEngaged": false,
+      "killSwitchExemption": {
+        "task": "dlq-monitor",
+        "allows": ["dlq-metrics-read", "dlq-status-write", "owner-alert-dlq-near-expiry"],
+        "decision": { "by": "owner", "at": "2026-12-20T12:37:34Z", "reference": "Owner answer to Session 01 on #598 (keep the daily dead-letter check running while the kill switch is engaged), recorded by the PR that adds this exemption" }
+      }
+    },
+    {
+      "expression": "41 4 * * 0",
+      "purpose": "Retention report for the buckets, once a week (#602). It reports; deletion needs its own approval.",
+      "stopsWhenKillSwitchEngaged": true
+    }
+  ],
+  "budget": {
+    "currency": "USD",
+    "monthlyCeiling": {
+      "amount": 0,
+      "currency": "USD",
+      "status": "placeholder",
+      "reason": "No spending is approved. The ceiling stays 0 until the owner sets an amount in the spend approval step; its status then becomes owner-set."
+    },
+    "lines": [
+      {
+        "resource": "worker",
+        "kind": "unknown",
+        "reason": "Workers prices are recorded in docs/intelligence/prices/cloudflare-2026-12-22.md. No estimate is entered until the owner chooses the account and sets the ceiling.",
+        "assumptions": [
+          { "status": "assumption", "quantity": 2000, "unit": "requests per day", "note": "Collector and reviewer posts plus cron runs. Not measured." }
+        ]
+      },
+      {
+        "resource": "worker-dlq-metrics",
+        "kind": "unknown",
+        "reason": "Workers prices are recorded in docs/intelligence/prices/cloudflare-2026-12-22.md, which does not price a call over a service binding. No estimate is entered until the owner chooses the account and sets the ceiling.",
+        "assumptions": [
+          { "status": "assumption", "quantity": 1, "unit": "call per day", "note": "The daily dead-letter check over the service binding. Not measured." }
+        ]
+      },
+      {
+        "resource": "d1-metadata",
+        "kind": "unknown",
+        "reason": "D1 prices are recorded in docs/intelligence/prices/cloudflare-2026-12-22.md. No estimate is entered until the owner chooses the account and sets the ceiling.",
+        "assumptions": [
+          { "status": "assumption", "quantity": 1, "unit": "GB stored", "note": "Metadata only; bytes live in R2. Not measured." },
+          { "status": "assumption", "quantity": 50000, "unit": "rows written per day", "note": "Events, outbox and nonce rows. Not measured." }
+        ]
+      },
+      {
+        "resource": "d1-keys",
+        "kind": "unknown",
+        "reason": "D1 prices are recorded in docs/intelligence/prices/cloudflare-2026-12-22.md. No estimate is entered until the owner chooses the account and sets the ceiling.",
+        "assumptions": [
+          { "status": "assumption", "quantity": 10, "unit": "rows stored", "note": "A few key rows, read by the Worker at most once a minute per isolate. Not measured." }
+        ]
+      },
+      {
+        "resource": "r2-objects",
+        "kind": "unknown",
+        "reason": "R2 prices are recorded in docs/intelligence/prices/cloudflare-2026-12-22.md. No estimate is entered until the owner chooses the account and sets the ceiling.",
+        "assumptions": [
+          { "status": "assumption", "quantity": 10, "unit": "GB stored", "note": "Verified evidence objects under retention (#602). Not measured." }
+        ]
+      },
+      {
+        "resource": "r2-quarantine",
+        "kind": "unknown",
+        "reason": "R2 prices are recorded in docs/intelligence/prices/cloudflare-2026-12-22.md. No estimate is entered until the owner chooses the account and sets the ceiling.",
+        "assumptions": [
+          { "status": "assumption", "quantity": 2, "unit": "GB stored", "note": "Short-lived unverified bytes. Not measured." }
+        ]
+      },
+      {
+        "resource": "queue-processing",
+        "kind": "unknown",
+        "reason": "Queues prices are recorded in docs/intelligence/prices/cloudflare-2026-12-22.md; the 14-day retention needs Workers Paid. No estimate is entered until the owner chooses the account and sets the ceiling.",
+        "assumptions": [
+          { "status": "assumption", "quantity": 5000, "unit": "messages per day", "note": "One per accepted batch, with up to 3 retries. Not measured." }
+        ]
+      },
+      {
+        "resource": "dlq-processing",
+        "kind": "unknown",
+        "reason": "Priced as a queue; Queues prices are recorded in docs/intelligence/prices/cloudflare-2026-12-22.md. No estimate is entered until the owner chooses the account and sets the ceiling.",
+        "assumptions": [
+          { "status": "assumption", "quantity": 10, "unit": "messages per day", "note": "Poison messages only. Not measured." }
+        ]
+      },
+      {
+        "resource": "owner-alert",
+        "kind": "unknown",
+        "reason": "Sends to verified recipients are free, as recorded in docs/intelligence/prices/cloudflare-2026-12-22.md, but the chosen account's destination is not confirmed. No estimate is entered until the owner chooses the account and sets the ceiling.",
+        "assumptions": [
+          { "status": "assumption", "quantity": 2, "unit": "messages per day at most", "note": "One dead-letter warning a day at most, plus a kill switch engagement. Not measured." }
+        ]
+      },
+      {
+        "resource": "access",
+        "kind": "unknown",
+        "reason": "The Zero Trust Free allowance is recorded in docs/intelligence/prices/cloudflare-2026-12-22.md, but the chosen account's plan is not confirmed. No estimate is entered until the owner chooses the account and sets the ceiling.",
+        "assumptions": [
+          { "status": "assumption", "quantity": 1, "unit": "human user (the owner)", "note": "Plus two service tokens. Not measured." }
+        ]
+      }
+    ],
+    "unknownResources": ["access", "d1-keys", "d1-metadata", "dlq-processing", "owner-alert", "queue-processing", "r2-objects", "r2-quarantine", "worker", "worker-dlq-metrics"],
+    "ownerMustConfirm": [
+      "Which account holds the stack, and its current Workers plan.",
+      "Workers: price per request and per CPU time, and any included allowance on that plan.",
+      "D1: storage price, rows read and rows written, and any included allowance.",
+      "R2: storage price per GB-month and Class A and Class B operation prices; egress terms.",
+      "Queues: whether the account's plan includes Queues, and the price per operation; and that the plan is Workers Paid, since the 14-day dead-letter retention needs it (the Free plan keeps queue messages 24 hours).",
+      "Email: that a sending domain or Email Routing is set up for the owner alert, that the owner's destination address is verified, and that sends to it are free on the account's plan.",
+      "Access: whether the owner plus two service tokens fit the account's Zero Trust plan without a charge.",
+      "Cron Triggers: whether they cost anything beyond the Worker requests they make.",
+      "Currency and tax on the invoice, and that the monthly ceiling is set in USD.",
+      "That a billing notification or spending limit exists at the provider for the chosen ceiling; this plan cannot read billing settings."
+    ]
+  },
+  "killSwitch": {
+    "authorityResource": "kill-switch",
+    "initialState": "engaged",
+    "disables": ["ingestion-endpoint", "queue-consumer", "cron-triggers", "gpu-consumption", "local-install"],
+    "exemptCrons": ["17 3 * * *"],
+    "engage": ["reviewer", "owner"],
+    "release": ["owner"],
+    "engageRequestKind": "kill-switch",
+    "mechanism": "One D1 row; it starts engaged. The reviewer engages it with a signed kill-switch request (POST /v1/batches/kill-switch), accepted while the switch is engaged (engaging is idempotent and always safe); the owner is alerted. Every other ingestion request reads the switch after verifyIngestionRequest allows it and before any write, never before the signature check, so unauthenticated traffic causes no D1 read. Queue batches and cron runs (bar exemptCrons) read it first; the local agent before GPU use, the collector before a local install. Only the owner releases it, signed in."
+  },
+  "approvals": {
+    "approver": "owner",
+    "steps": [
+      { "id": "provision-worker", "action": "provision", "resources": ["worker-dlq-metrics", "worker"], "status": "not-approved", "approval": null },
+      { "id": "provision-d1", "action": "provision", "resources": ["d1-metadata", "d1-keys"], "status": "not-approved", "approval": null },
+      { "id": "provision-r2", "action": "provision", "resources": ["r2-objects", "r2-quarantine"], "status": "not-approved", "approval": null },
+      { "id": "provision-queues", "action": "provision", "resources": ["queue-processing", "dlq-processing"], "status": "not-approved", "approval": null },
+      { "id": "provision-access", "action": "provision", "resources": ["access"], "status": "not-approved", "approval": null },
+      { "id": "provision-owner-alert", "action": "provision", "resources": ["owner-alert"], "status": "not-approved", "approval": null },
+      { "id": "store-secrets", "action": "store-secret", "resources": ["secrets"], "status": "not-approved", "approval": null },
+      { "id": "set-budget", "action": "spend", "resources": ["budget"], "status": "not-approved", "approval": null },
+      { "id": "first-deploy", "action": "deploy", "resources": ["worker-dlq-metrics", "worker", "crons", "kill-switch"], "status": "not-approved", "approval": null }
+    ]
+  }
+}

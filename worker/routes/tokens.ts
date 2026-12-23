@@ -1,0 +1,212 @@
+/**
+ * API tokens, Live link state and MCP proposals (#21). Session-cookie routes
+ * only: they are not under /api/mcp, so a bearer token gets 401 here, cannot
+ * mint another token and cannot approve its own paid proposal.
+ */
+import { Hono } from "hono";
+import { z } from "zod";
+import type { AppEnv } from "../env";
+import { parseBody } from "./projects";
+import { hashToken } from "../auth/session";
+import { randomToken } from "../auth/oauth";
+import { id as prefixedId, now } from "../lib/ids";
+import { badRequest, notFound } from "../lib/errors";
+import {
+  applyProposal,
+  listProposals,
+  rejectProposal,
+} from "../services/mcp/proposals";
+import { ownedScene } from "../services/scene";
+import { liveLinkState } from "../services/mcp/linkState";
+import { audit, revokeGrant } from "../services/oauth";
+
+const TOKEN_MAX_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const createTokenSchema = z
+  .object({
+    label: z.string().trim().min(1).max(100),
+    clientKind: z.enum(["blender", "unreal", "unity", "other"]),
+    sceneId: z.string().min(1).max(200).nullable().optional(),
+    /** #142: limit the token to one project's scenes. */
+    projectId: z.string().min(1).max(200).nullable().optional(),
+    /** #142: "read" can only list and read scenes. Defaults to "write", as before. */
+    access: z.enum(["read", "write"]).optional(),
+    /** Lets the token itself confirm calls that spend credits (apply_proposal). */
+    allowSpending: z.boolean().optional(),
+    expiresInDays: z.number().int().min(1).max(TOKEN_MAX_DAYS).optional(),
+  })
+  .strict();
+const approveSchema = z
+  .object({ rows: z.array(z.number().int().min(0)).min(1).max(50).optional() })
+  .strict();
+
+interface TokenRow {
+  id: string;
+  label: string;
+  client_kind: string;
+  scene_id: string | null;
+  project_id: string | null;
+  access: "read" | "write";
+  allow_spending: number;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  /** Null only for historical application tokens. */
+  expires_at?: string | null;
+  oauth_client_id?: string | null;
+}
+const toToken = (r: TokenRow) => ({
+  id: r.id,
+  label: r.label,
+  clientKind: r.client_kind,
+  sceneId: r.scene_id,
+  projectId: r.project_id,
+  access: r.access,
+  allowSpending: r.allow_spending === 1,
+  createdAt: r.created_at,
+  lastUsedAt: r.last_used_at,
+  revokedAt: r.revoked_at,
+  /**
+   * #142: when the grant ends, null for historical app tokens. For an OAuth grant this is
+   * its live refresh token's expiry: the hour-long access token rotates on
+   * refresh, so its own expiry would show a usable connection as expired.
+   */
+  expiresAt: r.expires_at ?? null,
+  /** #142: true for a grant a client obtained through OAuth. */
+  oauth: !!r.oauth_client_id,
+});
+
+const tokens = new Hono<AppEnv>();
+
+tokens.post("/api/tokens", async (c) => {
+  const body = await parseBody(await c.req.json().catch(() => null), createTokenSchema);
+  const userId = c.get("userId");
+  if (body.sceneId) await ownedScene(c.env.DB, body.sceneId, userId);
+  if (body.projectId) {
+    const project = await c.env.DB.prepare("SELECT 1 AS ok FROM projects WHERE id = ? AND user_id = ?")
+      .bind(body.projectId, userId)
+      .first();
+    if (!project) throw notFound("Project not found");
+    if (body.sceneId) {
+      const inProject = await c.env.DB.prepare("SELECT 1 AS ok FROM scenes WHERE id = ? AND project_id = ?")
+        .bind(body.sceneId, body.projectId)
+        .first();
+      if (!inProject) throw badRequest("The scene is not in that project");
+    }
+  }
+  // Spending is a write; a read token cannot confirm paid calls.
+  if (body.access === "read" && body.allowSpending) throw badRequest("A read-only token cannot spend credits");
+  const secret = `sgt_${randomToken()}`;
+  const createdAt = now();
+  const row: TokenRow = {
+    id: prefixedId("tok"),
+    label: body.label,
+    client_kind: body.clientKind,
+    scene_id: body.sceneId ?? null,
+    project_id: body.projectId ?? null,
+    access: body.access ?? "write",
+    allow_spending: body.allowSpending ? 1 : 0,
+    created_at: createdAt,
+    expires_at: new Date(Date.parse(createdAt) + (body.expiresInDays ?? TOKEN_MAX_DAYS) * DAY_MS).toISOString(),
+    last_used_at: null,
+    revoked_at: null,
+  };
+  await c.env.DB.prepare(
+    "INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, scene_id, project_id, access, allow_spending, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  )
+    .bind(
+      row.id,
+      userId,
+      await hashToken(secret),
+      row.label,
+      row.client_kind,
+      row.scene_id,
+      row.project_id,
+      row.access,
+      row.allow_spending,
+      row.created_at,
+      row.expires_at,
+    )
+    .run();
+  // The secret is returned once; only its hash is stored.
+  c.header("Cache-Control", "private, no-store");
+  return c.json({ ...toToken(row), token: secret }, 201);
+});
+
+/**
+ * Tokens with what the Connect directory (#141) shows per connection: the
+ * last time a tool call through it reached a scene (scene_links.last_seen_at;
+ * last_used_at is touched by any authenticated request, even a refused one)
+ * and how many scenes hold a refused conflict.
+ */
+tokens.get("/api/tokens", async (c) => {
+  c.header("Cache-Control", "private, no-store");
+  const { results } = await c.env.DB.prepare(
+    `SELECT t.id, t.label, t.client_kind, t.scene_id, t.project_id, t.access, t.allow_spending,
+            t.created_at, t.last_used_at, t.revoked_at, t.oauth_client_id,
+            CASE WHEN t.oauth_client_id IS NULL THEN t.expires_at
+                 ELSE COALESCE((SELECT MAX(r.expires_at) FROM oauth_refresh_tokens r
+                                 WHERE r.token_id = t.id AND r.used_at IS NULL), t.expires_at)
+            END AS expires_at,
+            (SELECT MAX(l.last_seen_at) FROM scene_links l WHERE l.token_id = t.id AND l.user_id = t.user_id) AS last_exchange_at,
+            (SELECT COUNT(*) FROM scene_links l WHERE l.token_id = t.id AND l.user_id = t.user_id AND l.conflicts <> '[]') AS conflict_scenes
+       FROM api_tokens t WHERE t.user_id = ? ORDER BY t.created_at DESC`,
+  )
+    .bind(c.get("userId"))
+    .all<TokenRow & { last_exchange_at: string | null; conflict_scenes: number }>();
+  return c.json(
+    results.map((r) => ({ ...toToken(r), lastExchangeAt: r.last_exchange_at, conflictScenes: r.conflict_scenes })),
+  );
+});
+
+tokens.delete("/api/tokens/:id", async (c) => {
+  const result = await c.env.DB.prepare(
+    "UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
+  )
+    .bind(now(), c.req.param("id"), c.get("userId"))
+    .run();
+  if (!result.meta.changes) throw notFound("Token not found");
+  // #142: an OAuth grant's refresh tokens end with it.
+  const grant = await c.env.DB.prepare("SELECT oauth_client_id FROM api_tokens WHERE id = ?")
+    .bind(c.req.param("id"))
+    .first<{ oauth_client_id: string | null }>();
+  if (grant?.oauth_client_id) {
+    await revokeGrant(c.env, c.req.param("id"));
+    await audit(c.env, {
+      event: "revoke",
+      outcome: "granted",
+      userId: c.get("userId"),
+      clientId: grant.oauth_client_id,
+      tokenId: c.req.param("id"),
+      reason: "revoked_in_app",
+    });
+  }
+  return c.body(null, 204);
+});
+
+tokens.get("/api/live-links", async (c) => {
+  const userId = c.get("userId");
+  const sceneId = c.req.query("sceneId") || null;
+  if (sceneId) await ownedScene(c.env.DB, sceneId, userId);
+  return c.json({ clients: await liveLinkState(c.env, userId, sceneId) });
+});
+
+// Paid MCP calls waiting for the user (tokens without allowSpending).
+tokens.get("/api/live-links/proposals", async (c) => {
+  const userId = c.get("userId");
+  const sceneId = c.req.query("sceneId") || null;
+  if (sceneId) await ownedScene(c.env.DB, sceneId, userId);
+  return c.json({ proposals: await listProposals(c.env, userId, sceneId) });
+});
+
+tokens.post("/api/live-links/proposals/:id/approve", async (c) => {
+  const body = await parseBody((await c.req.json().catch(() => ({}))) ?? {}, approveSchema);
+  return c.json(await applyProposal(c.env, c.get("userId"), c.req.param("id"), body.rows), 201);
+});
+
+tokens.post("/api/live-links/proposals/:id/reject", async (c) => {
+  return c.json(await rejectProposal(c.env, c.get("userId"), c.req.param("id")));
+});
+
+export default tokens;

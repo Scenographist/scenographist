@@ -1,0 +1,586 @@
+[
+  {
+    "name": "overflow-hierarchy",
+    "document": {
+      "asset": {
+        "version": "2.0",
+        "generator": "Scenographist authored regression fixture"
+      },
+      "scene": 0,
+      "scenes": [
+        {
+          "nodes": [
+            0
+          ]
+        }
+      ],
+      "nodes": [
+        {
+          "name": "Root",
+          "children": [
+            1,
+            2
+          ]
+        },
+        {
+          "name": "Valid",
+          "mesh": 0
+        },
+        {
+          "name": "Overflow group",
+          "scale": [
+            1e+308,
+            1e+308,
+            1e+308
+          ],
+          "children": [
+            3
+          ]
+        },
+        {
+          "name": "Invalid",
+          "mesh": 0,
+          "scale": [
+            1e+308,
+            1e+308,
+            1e+308
+          ]
+        }
+      ],
+      "meshes": [
+        {
+          "primitives": [
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 0
+            }
+          ]
+        },
+        {
+          "primitives": [
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 0
+            },
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 1
+            }
+          ]
+        }
+      ],
+      "materials": [
+        {
+          "name": "Red",
+          "pbrMetallicRoughness": {
+            "baseColorFactor": [
+              0.8,
+              0.1,
+              0.1,
+              1
+            ]
+          }
+        },
+        {
+          "name": "Blue",
+          "pbrMetallicRoughness": {
+            "baseColorFactor": [
+              0.1,
+              0.2,
+              0.8,
+              1
+            ]
+          }
+        }
+      ],
+      "buffers": [
+        {
+          "byteLength": 72
+        }
+      ],
+      "bufferViews": [
+        {
+          "buffer": 0,
+          "byteOffset": 0,
+          "byteLength": 48
+        },
+        {
+          "buffer": 0,
+          "byteOffset": 48,
+          "byteLength": 24
+        }
+      ],
+      "accessors": [
+        {
+          "bufferView": 0,
+          "componentType": 5126,
+          "count": 4,
+          "type": "VEC3",
+          "min": [
+            -0.5,
+            -0.5,
+            -0.5
+          ],
+          "max": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        {
+          "bufferView": 1,
+          "componentType": 5123,
+          "count": 12,
+          "type": "SCALAR"
+        }
+      ]
+    },
+    "glbBase64": "Z2xURgIAAABYBAAA9AMAAEpTT057ImFzc2V0Ijp7InZlcnNpb24iOiIyLjAiLCJnZW5lcmF0b3IiOiJTY2Vub2dyYXBoaXN0IGF1dGhvcmVkIHJlZ3Jlc3Npb24gZml4dHVyZSJ9LCJzY2VuZSI6MCwic2NlbmVzIjpbeyJub2RlcyI6WzBdfV0sIm5vZGVzIjpbeyJuYW1lIjoiUm9vdCIsImNoaWxkcmVuIjpbMSwyXX0seyJuYW1lIjoiVmFsaWQiLCJtZXNoIjowfSx7Im5hbWUiOiJPdmVyZmxvdyBncm91cCIsInNjYWxlIjpbMWUrMzA4LDFlKzMwOCwxZSszMDhdLCJjaGlsZHJlbiI6WzNdfSx7Im5hbWUiOiJJbnZhbGlkIiwibWVzaCI6MCwic2NhbGUiOlsxZSszMDgsMWUrMzA4LDFlKzMwOF19XSwibWVzaGVzIjpbeyJwcmltaXRpdmVzIjpbeyJhdHRyaWJ1dGVzIjp7IlBPU0lUSU9OIjowfSwiaW5kaWNlcyI6MSwibWF0ZXJpYWwiOjB9XX0seyJwcmltaXRpdmVzIjpbeyJhdHRyaWJ1dGVzIjp7IlBPU0lUSU9OIjowfSwiaW5kaWNlcyI6MSwibWF0ZXJpYWwiOjB9LHsiYXR0cmlidXRlcyI6eyJQT1NJVElPTiI6MH0sImluZGljZXMiOjEsIm1hdGVyaWFsIjoxfV19XSwibWF0ZXJpYWxzIjpbeyJuYW1lIjoiUmVkIiwicGJyTWV0YWxsaWNSb3VnaG5lc3MiOnsiYmFzZUNvbG9yRmFjdG9yIjpbMC44LDAuMSwwLjEsMV19fSx7Im5hbWUiOiJCbHVlIiwicGJyTWV0YWxsaWNSb3VnaG5lc3MiOnsiYmFzZUNvbG9yRmFjdG9yIjpbMC4xLDAuMiwwLjgsMV19fV0sImJ1ZmZlcnMiOlt7ImJ5dGVMZW5ndGgiOjcyfV0sImJ1ZmZlclZpZXdzIjpbeyJidWZmZXIiOjAsImJ5dGVPZmZzZXQiOjAsImJ5dGVMZW5ndGgiOjQ4fSx7ImJ1ZmZlciI6MCwiYnl0ZU9mZnNldCI6NDgsImJ5dGVMZW5ndGgiOjI0fV0sImFjY2Vzc29ycyI6W3siYnVmZmVyVmlldyI6MCwiY29tcG9uZW50VHlwZSI6NTEyNiwiY291bnQiOjQsInR5cGUiOiJWRUMzIiwibWluIjpbLTAuNSwtMC41LC0wLjVdLCJtYXgiOlswLjUsMC41LDAuNV19LHsiYnVmZmVyVmlldyI6MSwiY29tcG9uZW50VHlwZSI6NTEyMywiY291bnQiOjEyLCJ0eXBlIjoiU0NBTEFSIn1dfSAgSAAAAEJJTgAAAAC/AAAAvwAAAL8AAAA/AAAAPwAAAL8AAAA/AAAAvwAAAD8AAAC/AAAAPwAAAD8AAAIAAQAAAAEAAwAAAAMAAgABAAIAAwA="
+  },
+  {
+    "name": "overflow-y-only",
+    "document": {
+      "asset": {
+        "version": "2.0",
+        "generator": "Scenographist authored regression fixture"
+      },
+      "scene": 0,
+      "scenes": [
+        {
+          "nodes": [
+            0
+          ]
+        }
+      ],
+      "nodes": [
+        {
+          "name": "Root",
+          "children": [
+            1,
+            2
+          ]
+        },
+        {
+          "name": "Valid",
+          "mesh": 0
+        },
+        {
+          "name": "Overflow group",
+          "scale": [
+            1,
+            1e+308,
+            1
+          ],
+          "children": [
+            3
+          ]
+        },
+        {
+          "name": "Invalid",
+          "mesh": 0,
+          "scale": [
+            1,
+            1e+308,
+            1
+          ]
+        }
+      ],
+      "meshes": [
+        {
+          "primitives": [
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 0
+            }
+          ]
+        },
+        {
+          "primitives": [
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 0
+            },
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 1
+            }
+          ]
+        }
+      ],
+      "materials": [
+        {
+          "name": "Red",
+          "pbrMetallicRoughness": {
+            "baseColorFactor": [
+              0.8,
+              0.1,
+              0.1,
+              1
+            ]
+          }
+        },
+        {
+          "name": "Blue",
+          "pbrMetallicRoughness": {
+            "baseColorFactor": [
+              0.1,
+              0.2,
+              0.8,
+              1
+            ]
+          }
+        }
+      ],
+      "buffers": [
+        {
+          "byteLength": 72
+        }
+      ],
+      "bufferViews": [
+        {
+          "buffer": 0,
+          "byteOffset": 0,
+          "byteLength": 48
+        },
+        {
+          "buffer": 0,
+          "byteOffset": 48,
+          "byteLength": 24
+        }
+      ],
+      "accessors": [
+        {
+          "bufferView": 0,
+          "componentType": 5126,
+          "count": 4,
+          "type": "VEC3",
+          "min": [
+            -0.5,
+            -0.5,
+            -0.5
+          ],
+          "max": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        {
+          "bufferView": 1,
+          "componentType": 5123,
+          "count": 12,
+          "type": "SCALAR"
+        }
+      ]
+    },
+    "glbBase64": "Z2xURgIAAABEBAAA4AMAAEpTT057ImFzc2V0Ijp7InZlcnNpb24iOiIyLjAiLCJnZW5lcmF0b3IiOiJTY2Vub2dyYXBoaXN0IGF1dGhvcmVkIHJlZ3Jlc3Npb24gZml4dHVyZSJ9LCJzY2VuZSI6MCwic2NlbmVzIjpbeyJub2RlcyI6WzBdfV0sIm5vZGVzIjpbeyJuYW1lIjoiUm9vdCIsImNoaWxkcmVuIjpbMSwyXX0seyJuYW1lIjoiVmFsaWQiLCJtZXNoIjowfSx7Im5hbWUiOiJPdmVyZmxvdyBncm91cCIsInNjYWxlIjpbMSwxZSszMDgsMV0sImNoaWxkcmVuIjpbM119LHsibmFtZSI6IkludmFsaWQiLCJtZXNoIjowLCJzY2FsZSI6WzEsMWUrMzA4LDFdfV0sIm1lc2hlcyI6W3sicHJpbWl0aXZlcyI6W3siYXR0cmlidXRlcyI6eyJQT1NJVElPTiI6MH0sImluZGljZXMiOjEsIm1hdGVyaWFsIjowfV19LHsicHJpbWl0aXZlcyI6W3siYXR0cmlidXRlcyI6eyJQT1NJVElPTiI6MH0sImluZGljZXMiOjEsIm1hdGVyaWFsIjowfSx7ImF0dHJpYnV0ZXMiOnsiUE9TSVRJT04iOjB9LCJpbmRpY2VzIjoxLCJtYXRlcmlhbCI6MX1dfV0sIm1hdGVyaWFscyI6W3sibmFtZSI6IlJlZCIsInBick1ldGFsbGljUm91Z2huZXNzIjp7ImJhc2VDb2xvckZhY3RvciI6WzAuOCwwLjEsMC4xLDFdfX0seyJuYW1lIjoiQmx1ZSIsInBick1ldGFsbGljUm91Z2huZXNzIjp7ImJhc2VDb2xvckZhY3RvciI6WzAuMSwwLjIsMC44LDFdfX1dLCJidWZmZXJzIjpbeyJieXRlTGVuZ3RoIjo3Mn1dLCJidWZmZXJWaWV3cyI6W3siYnVmZmVyIjowLCJieXRlT2Zmc2V0IjowLCJieXRlTGVuZ3RoIjo0OH0seyJidWZmZXIiOjAsImJ5dGVPZmZzZXQiOjQ4LCJieXRlTGVuZ3RoIjoyNH1dLCJhY2Nlc3NvcnMiOlt7ImJ1ZmZlclZpZXciOjAsImNvbXBvbmVudFR5cGUiOjUxMjYsImNvdW50Ijo0LCJ0eXBlIjoiVkVDMyIsIm1pbiI6Wy0wLjUsLTAuNSwtMC41XSwibWF4IjpbMC41LDAuNSwwLjVdfSx7ImJ1ZmZlclZpZXciOjEsImNvbXBvbmVudFR5cGUiOjUxMjMsImNvdW50IjoxMiwidHlwZSI6IlNDQUxBUiJ9XX0gIEgAAABCSU4AAAAAvwAAAL8AAAC/AAAAPwAAAD8AAAC/AAAAPwAAAL8AAAA/AAAAvwAAAD8AAAA/AAACAAEAAAABAAMAAAADAAIAAQACAAMA"
+  },
+  {
+    "name": "overflow-corner",
+    "document": {
+      "asset": {
+        "version": "2.0",
+        "generator": "Scenographist authored regression fixture"
+      },
+      "scene": 0,
+      "scenes": [
+        {
+          "nodes": [
+            0
+          ]
+        }
+      ],
+      "nodes": [
+        {
+          "name": "Root",
+          "children": [
+            1,
+            2
+          ]
+        },
+        {
+          "name": "Valid",
+          "mesh": 0
+        },
+        {
+          "name": "Invalid",
+          "mesh": 0,
+          "scale": [
+            1.7e+308,
+            1,
+            1
+          ],
+          "translation": [
+            1.7e+308,
+            0,
+            0
+          ]
+        }
+      ],
+      "meshes": [
+        {
+          "primitives": [
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 0
+            }
+          ]
+        },
+        {
+          "primitives": [
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 0
+            },
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 1
+            }
+          ]
+        }
+      ],
+      "materials": [
+        {
+          "name": "Red",
+          "pbrMetallicRoughness": {
+            "baseColorFactor": [
+              0.8,
+              0.1,
+              0.1,
+              1
+            ]
+          }
+        },
+        {
+          "name": "Blue",
+          "pbrMetallicRoughness": {
+            "baseColorFactor": [
+              0.1,
+              0.2,
+              0.8,
+              1
+            ]
+          }
+        }
+      ],
+      "buffers": [
+        {
+          "byteLength": 72
+        }
+      ],
+      "bufferViews": [
+        {
+          "buffer": 0,
+          "byteOffset": 0,
+          "byteLength": 48
+        },
+        {
+          "buffer": 0,
+          "byteOffset": 48,
+          "byteLength": 24
+        }
+      ],
+      "accessors": [
+        {
+          "bufferView": 0,
+          "componentType": 5126,
+          "count": 4,
+          "type": "VEC3",
+          "min": [
+            -0.5,
+            -0.5,
+            -0.5
+          ],
+          "max": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        {
+          "bufferView": 1,
+          "componentType": 5123,
+          "count": 12,
+          "type": "SCALAR"
+        }
+      ]
+    },
+    "glbBase64": "Z2xURgIAAAAkBAAAwAMAAEpTT057ImFzc2V0Ijp7InZlcnNpb24iOiIyLjAiLCJnZW5lcmF0b3IiOiJTY2Vub2dyYXBoaXN0IGF1dGhvcmVkIHJlZ3Jlc3Npb24gZml4dHVyZSJ9LCJzY2VuZSI6MCwic2NlbmVzIjpbeyJub2RlcyI6WzBdfV0sIm5vZGVzIjpbeyJuYW1lIjoiUm9vdCIsImNoaWxkcmVuIjpbMSwyXX0seyJuYW1lIjoiVmFsaWQiLCJtZXNoIjowfSx7Im5hbWUiOiJJbnZhbGlkIiwibWVzaCI6MCwic2NhbGUiOlsxLjdlKzMwOCwxLDFdLCJ0cmFuc2xhdGlvbiI6WzEuN2UrMzA4LDAsMF19XSwibWVzaGVzIjpbeyJwcmltaXRpdmVzIjpbeyJhdHRyaWJ1dGVzIjp7IlBPU0lUSU9OIjowfSwiaW5kaWNlcyI6MSwibWF0ZXJpYWwiOjB9XX0seyJwcmltaXRpdmVzIjpbeyJhdHRyaWJ1dGVzIjp7IlBPU0lUSU9OIjowfSwiaW5kaWNlcyI6MSwibWF0ZXJpYWwiOjB9LHsiYXR0cmlidXRlcyI6eyJQT1NJVElPTiI6MH0sImluZGljZXMiOjEsIm1hdGVyaWFsIjoxfV19XSwibWF0ZXJpYWxzIjpbeyJuYW1lIjoiUmVkIiwicGJyTWV0YWxsaWNSb3VnaG5lc3MiOnsiYmFzZUNvbG9yRmFjdG9yIjpbMC44LDAuMSwwLjEsMV19fSx7Im5hbWUiOiJCbHVlIiwicGJyTWV0YWxsaWNSb3VnaG5lc3MiOnsiYmFzZUNvbG9yRmFjdG9yIjpbMC4xLDAuMiwwLjgsMV19fV0sImJ1ZmZlcnMiOlt7ImJ5dGVMZW5ndGgiOjcyfV0sImJ1ZmZlclZpZXdzIjpbeyJidWZmZXIiOjAsImJ5dGVPZmZzZXQiOjAsImJ5dGVMZW5ndGgiOjQ4fSx7ImJ1ZmZlciI6MCwiYnl0ZU9mZnNldCI6NDgsImJ5dGVMZW5ndGgiOjI0fV0sImFjY2Vzc29ycyI6W3siYnVmZmVyVmlldyI6MCwiY29tcG9uZW50VHlwZSI6NTEyNiwiY291bnQiOjQsInR5cGUiOiJWRUMzIiwibWluIjpbLTAuNSwtMC41LC0wLjVdLCJtYXgiOlswLjUsMC41LDAuNV19LHsiYnVmZmVyVmlldyI6MSwiY29tcG9uZW50VHlwZSI6NTEyMywiY291bnQiOjEyLCJ0eXBlIjoiU0NBTEFSIn1dfSBIAAAAQklOAAAAAL8AAAC/AAAAvwAAAD8AAAA/AAAAvwAAAD8AAAC/AAAAPwAAAL8AAAA/AAAAPwAAAgABAAAAAQADAAAAAwACAAEAAgADAA=="
+  },
+  {
+    "name": "local-shear",
+    "document": {
+      "asset": {
+        "version": "2.0",
+        "generator": "Scenographist authored regression fixture"
+      },
+      "scene": 0,
+      "scenes": [
+        {
+          "nodes": [
+            0
+          ]
+        }
+      ],
+      "nodes": [
+        {
+          "name": "Root",
+          "children": [
+            1,
+            2
+          ]
+        },
+        {
+          "name": "Valid",
+          "mesh": 0
+        },
+        {
+          "name": "Sheared",
+          "matrix": [
+            1,
+            0,
+            0,
+            0,
+            0.25,
+            1,
+            0,
+            0,
+            0,
+            0.1,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "mesh": 1
+        }
+      ],
+      "meshes": [
+        {
+          "primitives": [
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 0
+            }
+          ]
+        },
+        {
+          "primitives": [
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 0
+            },
+            {
+              "attributes": {
+                "POSITION": 0
+              },
+              "indices": 1,
+              "material": 1
+            }
+          ]
+        }
+      ],
+      "materials": [
+        {
+          "name": "Red",
+          "pbrMetallicRoughness": {
+            "baseColorFactor": [
+              0.8,
+              0.1,
+              0.1,
+              1
+            ]
+          }
+        },
+        {
+          "name": "Blue",
+          "pbrMetallicRoughness": {
+            "baseColorFactor": [
+              0.1,
+              0.2,
+              0.8,
+              1
+            ]
+          }
+        }
+      ],
+      "buffers": [
+        {
+          "byteLength": 72
+        }
+      ],
+      "bufferViews": [
+        {
+          "buffer": 0,
+          "byteOffset": 0,
+          "byteLength": 48
+        },
+        {
+          "buffer": 0,
+          "byteOffset": 48,
+          "byteLength": 24
+        }
+      ],
+      "accessors": [
+        {
+          "bufferView": 0,
+          "componentType": 5126,
+          "count": 4,
+          "type": "VEC3",
+          "min": [
+            -0.5,
+            -0.5,
+            -0.5
+          ],
+          "max": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        {
+          "bufferView": 1,
+          "componentType": 5123,
+          "count": 12,
+          "type": "SCALAR"
+        }
+      ]
+    },
+    "glbBase64": "Z2xURgIAAAAgBAAAvAMAAEpTT057ImFzc2V0Ijp7InZlcnNpb24iOiIyLjAiLCJnZW5lcmF0b3IiOiJTY2Vub2dyYXBoaXN0IGF1dGhvcmVkIHJlZ3Jlc3Npb24gZml4dHVyZSJ9LCJzY2VuZSI6MCwic2NlbmVzIjpbeyJub2RlcyI6WzBdfV0sIm5vZGVzIjpbeyJuYW1lIjoiUm9vdCIsImNoaWxkcmVuIjpbMSwyXX0seyJuYW1lIjoiVmFsaWQiLCJtZXNoIjowfSx7Im5hbWUiOiJTaGVhcmVkIiwibWF0cml4IjpbMSwwLDAsMCwwLjI1LDEsMCwwLDAsMC4xLDEsMCwwLDAsMCwxXSwibWVzaCI6MX1dLCJtZXNoZXMiOlt7InByaW1pdGl2ZXMiOlt7ImF0dHJpYnV0ZXMiOnsiUE9TSVRJT04iOjB9LCJpbmRpY2VzIjoxLCJtYXRlcmlhbCI6MH1dfSx7InByaW1pdGl2ZXMiOlt7ImF0dHJpYnV0ZXMiOnsiUE9TSVRJT04iOjB9LCJpbmRpY2VzIjoxLCJtYXRlcmlhbCI6MH0seyJhdHRyaWJ1dGVzIjp7IlBPU0lUSU9OIjowfSwiaW5kaWNlcyI6MSwibWF0ZXJpYWwiOjF9XX1dLCJtYXRlcmlhbHMiOlt7Im5hbWUiOiJSZWQiLCJwYnJNZXRhbGxpY1JvdWdobmVzcyI6eyJiYXNlQ29sb3JGYWN0b3IiOlswLjgsMC4xLDAuMSwxXX19LHsibmFtZSI6IkJsdWUiLCJwYnJNZXRhbGxpY1JvdWdobmVzcyI6eyJiYXNlQ29sb3JGYWN0b3IiOlswLjEsMC4yLDAuOCwxXX19XSwiYnVmZmVycyI6W3siYnl0ZUxlbmd0aCI6NzJ9XSwiYnVmZmVyVmlld3MiOlt7ImJ1ZmZlciI6MCwiYnl0ZU9mZnNldCI6MCwiYnl0ZUxlbmd0aCI6NDh9LHsiYnVmZmVyIjowLCJieXRlT2Zmc2V0Ijo0OCwiYnl0ZUxlbmd0aCI6MjR9XSwiYWNjZXNzb3JzIjpbeyJidWZmZXJWaWV3IjowLCJjb21wb25lbnRUeXBlIjo1MTI2LCJjb3VudCI6NCwidHlwZSI6IlZFQzMiLCJtaW4iOlstMC41LC0wLjUsLTAuNV0sIm1heCI6WzAuNSwwLjUsMC41XX0seyJidWZmZXJWaWV3IjoxLCJjb21wb25lbnRUeXBlIjo1MTIzLCJjb3VudCI6MTIsInR5cGUiOiJTQ0FMQVIifV19IEgAAABCSU4AAAAAvwAAAL8AAAC/AAAAPwAAAD8AAAC/AAAAPwAAAL8AAAA/AAAAvwAAAD8AAAA/AAACAAEAAAABAAMAAAADAAIAAQACAAMA"
+  }
+]

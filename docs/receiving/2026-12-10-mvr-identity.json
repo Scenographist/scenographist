@@ -1,0 +1,108 @@
+{
+ "date": "2026-12-10",
+ "issue": "#144/#148: fixture identity through rename, reorder, replacement and re-import",
+ "main": "1d0bc3881e3ec826a1d567517cd164ad01e7db42",
+ "command": "bash scripts/receiving/run_gdtf_modes.sh <out>  (identity phase: mvr-identity-fixture.ts, blenderdmx_modes.py, blenderdmx_reimport.py, mvr_identity.py)",
+ "receiver": {
+  "tool": "BlenderDMX",
+  "toolVersion": "2.3.2",
+  "commit": "0928495a92a33ff1c4c2a4036d90f0c84669d3e8",
+  "blender": "5.3.1",
+  "blenderBuildHash": "6dba84d904e6",
+  "access": "local MVR file import only; re-import is a second import into the same show"
+ },
+ "writer": "rigMvr on the concert rig (nested default and flat): base; edited (fixture-0 renamed, objects reversed, wash moved from rig to bar); replaced (fixture-1 deleted, added again as fixture-9 with the same name, mode, patch and pose). UUID = uuidV5(scene id / object/<object id>)",
+ "evidenceKind": {
+  "writer": "parser evidence (raw file): Fixture uuid, name, FixtureID, GDTFMode and Address in GeneralSceneDescription.xml (ElementTree)",
+  "receiver": "BlenderDMX fixtures after its own import: uuid, user fixture name, fixture id, mode, DMX break, Blender object name"
+ },
+ "forms": {
+  "nested": {
+   "rows": {
+    "writer: rename and reorder keep UUIDs": true,
+    "writer: exactly one fixture renamed": true,
+    "writer: replacement gives one new UUID": true,
+    "writer: replacement keeps name, id, mode and patch": true,
+    "receiver: base fresh import matches the archive": true,
+    "receiver: edited fresh import matches the archive": true,
+    "receiver: replaced fresh import matches the archive": true,
+    "receiver: re-import of the edited rig updates in place": true,
+    "receiver: re-import of the replaced rig keeps the old fixture and adds the new": true
+   },
+   "renamed": [
+    {
+     "uuid": "7DD2945F-D6FF-54F9-9CAC-99BDA64378BD",
+     "from": "concert moving head 1",
+     "to": "concert key light (renamed)"
+    }
+   ],
+   "replaced": {
+    "old": [
+     "B2208C63-BA52-5380-8555-24826FAD0827"
+    ],
+    "new": [
+     "06CBDF95-6C0B-5EED-801D-0BEC3E78CA91"
+    ]
+   },
+   "blenderObjectNames": {
+    "base": {
+     "3912B6F2-BF0F-5DA6-B80A-C839D2075E16": "Generic_Wash 0001",
+     "7DD2945F-D6FF-54F9-9CAC-99BDA64378BD": "Generic_Moving_Head 0001",
+     "B2208C63-BA52-5380-8555-24826FAD0827": "Generic_Moving_Head 0002"
+    },
+    "edited": {
+     "3912B6F2-BF0F-5DA6-B80A-C839D2075E16": "Generic_Wash 0001",
+     "7DD2945F-D6FF-54F9-9CAC-99BDA64378BD": "Generic_Moving_Head 0002",
+     "B2208C63-BA52-5380-8555-24826FAD0827": "Generic_Moving_Head 0001"
+    }
+   },
+   "reimportReplacedSharedPatch": [
+    "1.510"
+   ]
+  },
+  "flat": {
+   "rows": {
+    "writer: rename and reorder keep UUIDs": true,
+    "writer: exactly one fixture renamed": true,
+    "writer: replacement gives one new UUID": true,
+    "writer: replacement keeps name, id, mode and patch": true,
+    "receiver: base fresh import matches the archive": true,
+    "receiver: edited fresh import matches the archive": true,
+    "receiver: replaced fresh import matches the archive": true,
+    "receiver: re-import of the edited rig updates in place": true,
+    "receiver: re-import of the replaced rig keeps the old fixture and adds the new": true
+   },
+   "renamed": [
+    {
+     "uuid": "7DD2945F-D6FF-54F9-9CAC-99BDA64378BD",
+     "from": "concert moving head 1",
+     "to": "concert key light (renamed)"
+    }
+   ],
+   "replaced": {
+    "old": [
+     "B2208C63-BA52-5380-8555-24826FAD0827"
+    ],
+    "new": [
+     "06CBDF95-6C0B-5EED-801D-0BEC3E78CA91"
+    ]
+   },
+   "blenderObjectNames": {
+    "base": {
+     "3912B6F2-BF0F-5DA6-B80A-C839D2075E16": "Generic_Wash 0001",
+     "7DD2945F-D6FF-54F9-9CAC-99BDA64378BD": "Generic_Moving_Head 0001",
+     "B2208C63-BA52-5380-8555-24826FAD0827": "Generic_Moving_Head 0002"
+    },
+    "edited": {
+     "3912B6F2-BF0F-5DA6-B80A-C839D2075E16": "Generic_Wash 0001",
+     "7DD2945F-D6FF-54F9-9CAC-99BDA64378BD": "Generic_Moving_Head 0002",
+     "B2208C63-BA52-5380-8555-24826FAD0827": "Generic_Moving_Head 0001"
+    }
+   },
+   "reimportReplacedSharedPatch": [
+    "1.510"
+   ]
+  }
+ },
+ "ok": true
+}

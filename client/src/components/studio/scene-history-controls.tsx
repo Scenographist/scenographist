@@ -1,0 +1,24 @@
+import {useCallback} from 'react';
+import {Redo2,Undo2} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {useShortcut} from '@/lib/shortcuts';
+import {typingIn} from './studio-shortcuts';
+interface History {canUndo:boolean;canRedo:boolean;undo:()=>Promise<void>;redo:()=>Promise<void>}
+/** One mounted copy owns ⌘Z and ⌘⇧Z; a second set of buttons passes shortcuts={false}.
+ * Undo and redo stay on while a save is in progress: they are saved in order after it. */
+export function SceneHistoryControls({history,shortcuts=true,icons=false}:{history:History;shortcuts?:boolean;icons?:boolean}){
+ const undo=useCallback(()=>void history.undo(),[history.undo]),redo=useCallback(()=>void history.redo(),[history.redo]);
+ const size=icons?'h-11 w-11 px-0':undefined;
+ return <span role="group" aria-label="Scene history" className={icons?'inline-flex shrink-0':undefined} title="Object edits in this session only; up to 20 steps / 8 MiB serialized snapshots. Reload, take changes or another revision clear history. Text fields retain native text undo.">
+  {shortcuts && <HistoryShortcuts canUndo={history.canUndo} canRedo={history.canRedo} undo={undo} redo={redo}/>}
+  <Button size="sm" variant="ghost" className={size} disabled={!history.canUndo} onClick={undo} aria-label="Undo scene edit">{icons?<Undo2 className="h-4 w-4" aria-hidden/>:'Undo'}</Button>
+  <Button size="sm" variant="ghost" className={size} disabled={!history.canRedo} onClick={redo} aria-label="Redo scene edit">{icons?<Redo2 className="h-4 w-4" aria-hidden/>:'Redo'}</Button>
+ </span>;
+}
+function HistoryShortcuts({canUndo,canRedo,undo,redo}:{canUndo:boolean;canRedo:boolean;undo:()=>void;redo:()=>void}){
+ const undoEnabled=useCallback(()=>canUndo && !typingIn(document.activeElement),[canUndo]);
+ const redoEnabled=useCallback(()=>canRedo && !typingIn(document.activeElement),[canRedo]);
+ useShortcut({id:'studio-undo-edit',key:'mod+z',label:'Studio: undo scene object edit',run:undo,enabled:undoEnabled});
+ useShortcut({id:'studio-redo-edit',key:'mod+shift+z',label:'Studio: redo scene object edit',run:redo,enabled:redoEnabled});
+ return null;
+}

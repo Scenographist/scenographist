@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["tests/e2e/**/*.ts", "tests/advisory/**/*.ts", "playwright*.config.ts"],
+  "exclude": ["node_modules", "dist"],
+  "compilerOptions": {
+    "incremental": false,
+    "resolveJsonModule": true,
+    "target": "es2022"
+  }
+}

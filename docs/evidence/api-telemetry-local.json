@@ -1,0 +1,36 @@
+{
+  "scope": "Local HTTP round trip to real workerd and local D1; response body fully consumed; external Node clock",
+  "node": "v24.22.3",
+  "hardware": "Apple M3 Pro",
+  "iterationsPerRound": 200,
+  "warmupPairs": 30,
+  "rounds": 3,
+  "backgroundRequestsRecorded": 630,
+  "measurements": [
+    {
+      "round": 1,
+      "baselineP50Ms": 0.2762920000000122,
+      "enabledP50Ms": 0.4325420000000122,
+      "addedP50Ms": 0.15625,
+      "pairedAddedP50Ms": 0.15320799999972223
+    },
+    {
+      "round": 2,
+      "baselineP50Ms": 0.21233299999994415,
+      "enabledP50Ms": 0.39675000000033833,
+      "addedP50Ms": 0.18441700000039418,
+      "pairedAddedP50Ms": 0.17708300000003874
+    },
+    {
+      "round": 3,
+      "baselineP50Ms": 0.1995839999999589,
+      "enabledP50Ms": 0.35145799999963856,
+      "addedP50Ms": 0.15187399999967965,
+      "pairedAddedP50Ms": 0.1508750000002692
+    }
+  ],
+  "addedP50Ms": 0.15625,
+  "targetMs": 5,
+  "meetsLocalTarget": true,
+  "limitations": "Synthetic projects handler, loopback, warm runtime, no production/network/provider or physical mobile claim"
+}

@@ -7,6 +7,7 @@
  * implementation returned multi-megabyte base64 data URLs inline, which were
  * then stored verbatim in the message row.
  */
+import { executionRefused, HOSTED_OFF } from "./executionPolicy";
 import type { Context } from "hono";
 import type { AppEnv } from "../env";
 import type { AIOutput, Project } from "@shared/schema";
@@ -78,6 +79,7 @@ export function gatewayOptions(c: { env: AppEnv["Bindings"] }) {
  * or an outage should degrade the result, not fail the user's message.
  */
 export async function refinePrompt(c: Context<AppEnv>, prompt: string): Promise<string> {
+  if (executionRefused(c.env, "workersai")) return prompt;
   try {
     const response = (await c.env.AI.run(
       TEXT_MODEL,
@@ -139,6 +141,7 @@ export async function generateImage(
   c: Context<AppEnv>,
   options: GenerationOptions,
 ): Promise<GenerationResult> {
+  if (executionRefused(c.env, "workersai")) return { success: false, error: HOSTED_OFF, retryable: false };
   const refinedPrompt = await refinePrompt(c, buildCombinedPrompt(options));
 
   try {
@@ -231,4 +234,36 @@ function describeIntent(project: Project): string {
     return `It leans on the ${styles.join(" and ")} direction set for this project.`;
   }
   return "Add styles or spatial constraints in the project parameters to steer the next iteration.";
+}
+
+/** Longest prompt the Meshy text-to-3D client sends. */
+export const OBJECT_PROMPT_LIMIT = 600;
+
+/**
+ * Prompt for one scene object (#9): the Blockout role (or the name), the scene
+ * style, the object's material, and the box proportions in metres, describing
+ * a single object with no surroundings. No model call; the image-oriented
+ * refine prompt is not used here.
+ */
+export function buildObjectPrompt(
+  object: {
+    name: string;
+    role: string;
+    material: string | null;
+    size: { width: number; depth: number; height: number };
+  },
+  style?: string | null,
+): string {
+  const subject = (object.role || object.name).trim();
+  const { width, depth, height } = object.size;
+  const parts = [
+    `A single ${subject}`,
+    style ? `in a ${style.trim()} style` : "",
+    object.material ? `made of ${object.material.trim()}` : "",
+  ].filter(Boolean);
+  const proportions = `Proportions ${width.toFixed(1)} m wide, ${depth.toFixed(1)} m deep, ${height.toFixed(1)} m tall.`;
+  const isolation = "Isolated object, no ground, no surroundings, no other objects.";
+  const lead = `${parts.join(", ")}.`;
+  const room = OBJECT_PROMPT_LIMIT - proportions.length - isolation.length - 2;
+  return `${lead.length > room ? `${lead.slice(0, room - 1)}…` : lead} ${proportions} ${isolation}`;
 }

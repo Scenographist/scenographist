@@ -24,6 +24,7 @@ import type {
   TaskPriority,
 } from "@shared/schema";
 import type { SessionUser } from "../env";
+import { requiresReconciliation } from "../lib/job-reconciliation";
 
 /** Parse a JSON text column, falling back rather than throwing on bad data. */
 function parseJson<T>(value: string | null | undefined, fallback: T): T {
@@ -65,7 +66,29 @@ export function toSessionUser(row: UserRow): SessionUser {
     profileImageUrl: row.profile_image_url,
     subscriptionTier: (row.subscription_tier as SessionUser["subscriptionTier"]) ?? "concept",
     stripeCustomerId: row.stripe_customer_id,
+    subscriptionStatus: row.subscription_status ?? null,
+    createdAt: row.created_at,
   };
+}
+
+/**
+ * Select-list column, for a query whose users table is aliased `u`: 1 when the
+ * user has ever held an admin grant, active or revoked.
+ */
+export const PRIVILEGED_COLUMN =
+  "EXISTS (SELECT 1 FROM admin_grants g WHERE g.user_id = u.id) AS privileged";
+
+/**
+ * Account and MCP contexts never carry a privileged identity's address, name
+ * or avatar (ported from #165). Applies to anyone with grant history, so a
+ * revoked operator stays redacted, and to every credential of the account
+ * (password, X, Google, MCP token), not only an admin session. Code reading
+ * `c.get("user")` for such an account (billing included) sees no address.
+ */
+export function redactPrivileged(user: SessionUser, privileged: unknown): SessionUser {
+  return privileged
+    ? { ...user, email: null, firstName: null, lastName: null, profileImageUrl: null }
+    : user;
 }
 
 export interface ProjectRow {
@@ -274,6 +297,8 @@ export interface BreakdownRowRecord {
   quoted_credits: number | null;
   created_at: string;
   updated_at: string;
+  /** Null for every breakdown without an editable proposal (all rows before migration 0023). */
+  proposal?: string | null;
 }
 export function toBreakdown(
   row: BreakdownRowRecord,
@@ -297,5 +322,118 @@ export function toBreakdown(
     quotedCredits: row.quoted_credits,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    proposal: row.proposal ? JSON.parse(row.proposal) : null,
+  };
+}
+
+export interface JobRow {
+  id: string;
+  user_id: string;
+  project_id: string | null;
+  chat_id: string | null;
+  kind: string;
+  mode: string | null;
+  status: import("../../shared/dress").JobStatus;
+  prompt: string;
+  refined_prompt: string | null;
+  provider: string | null;
+  provider_job_id: string | null;
+  r2_key: string | null;
+  error: string | null;
+  scene_id: string | null;
+  object_id: string | null;
+  quality: import("../../shared/dress").Quality | null;
+  cost_credits: number | null;
+  superseded_by: string | null;
+  candidate_index: number | null;
+  batch_id: string | null;
+  progress: number;
+  thumbnail_key: string | null;
+  triangle_count: number | null;
+  bbox_width: number | null;
+  bbox_depth: number | null;
+  bbox_height: number | null;
+  started_at: string | null;
+  finished_at: string | null;
+  request_json: string | null;
+  output_keys: string;
+  created_at: string;
+  updated_at: string;
+  /** #159: why a blocked, interrupted or cancelled job stopped. */
+  status_reason?: string | null;
+}
+const assetUrl = (key: string | null) =>
+  key ? `/api/assets/${key.split("/").map(encodeURIComponent).join("/")}` : null;
+export function toJob(row: JobRow): import("../../shared/dress").GenerationJob {
+  return {
+    id: row.id,
+    kind: row.kind,
+    mode: row.mode,
+    status: row.status,
+    projectId: row.project_id,
+    sceneId: row.scene_id,
+    objectId: row.object_id,
+    quality: row.quality,
+    provider: row.provider,
+    costCredits: row.cost_credits,
+    supersededBy: row.superseded_by,
+    candidateIndex: row.candidate_index,
+    batchId: row.batch_id,
+    progress: row.progress,
+    prompt: row.refined_prompt ?? row.prompt,
+    thumbnailUrl: assetUrl(row.thumbnail_key),
+    url: assetUrl(row.r2_key),
+    assetKey: row.r2_key,
+    outputKeys: JSON.parse(row.output_keys || "[]"),
+    triangleCount: row.triangle_count,
+    bbox:
+      row.bbox_width === null || row.bbox_depth === null || row.bbox_height === null
+        ? null
+        : { width: row.bbox_width, depth: row.bbox_depth, height: row.bbox_height },
+    error: row.error,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    ...(STOPPED.has(row.status) ? { reason: row.status_reason ?? null } : {}),
+    ...(requiresReconciliation(row) ? { reconciliationRequired: true as const } : {}),
+  };
+}
+/** #159 statuses that carry a reason; other rows answer exactly as before. */
+const STOPPED = new Set<string>(["blocked", "interrupted", "cancelled"]);
+
+export interface TakeRow {
+  id: string;
+  scene_id: string;
+  user_id: string;
+  parent_take_id: string | null;
+  number: number;
+  name: string;
+  summary: string;
+  snapshot?: string;
+  scene_revision: number;
+  thumbnail_r2_key: string | null;
+  created_at: string;
+  author?: string | null;
+}
+export function toTake(
+  row: TakeRow,
+  pointers: { currentTakeId: string | null; approvedTakeId: string | null },
+): import("../../shared/takes").Take {
+  return {
+    id: row.id,
+    sceneId: row.scene_id,
+    parentTakeId: row.parent_take_id,
+    number: row.number,
+    name: row.name,
+    summary: row.summary,
+    sceneRevision: row.scene_revision,
+    thumbnailKey: row.thumbnail_r2_key,
+    thumbnailUrl: assetUrl(row.thumbnail_r2_key),
+    author: row.author ?? "",
+    createdAt: row.created_at,
+    current: pointers.currentTakeId === row.id,
+    approved: pointers.approvedTakeId === row.id,
+    ...(row.snapshot ? { snapshot: JSON.parse(row.snapshot) } : {}),
   };
 }
