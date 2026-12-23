@@ -722,7 +722,7 @@ On the local server the build is the commit you checked out. On `https://scenogr
 - If it shows JSON, record its build ID.
 - If it shows the app instead, the site is an old build. Stop: a result there says nothing about main.
 
-On 23 December production still served the frontend of `dcd087ef` (8 December). Its four script files are byte-identical to a local build of that commit. Every row below was therefore still unfixed there, whatever main does.
+On 23 December production still served the frontend of `dcd087ef` (8 December). Its four script files are byte-identical to a local build of that commit. A result there describes that build, not main.
 
 ### Rows
 
