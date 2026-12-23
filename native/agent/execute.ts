@@ -13,6 +13,7 @@ import { createWriteStream } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { AgentConfig } from './config';
+import { recipeCommand, RECIPE_ENV } from './isolation';
 import type { Logger } from './log';
 import { ProtocolError, type Assignment, type ControlPlane, type FinalResult, type NodeIdentity, type ProgressEvent } from './protocol';
 import { AGENT_ROOT, RECIPES, resolveRecipe, type RecipeEntry } from './recipes';
@@ -56,6 +57,7 @@ export function preflight(a: Assignment, config: Pick<AgentConfig, 'limits'>, re
   return recipe;
 }
 
+export const bindingOf = (a: Assignment) => (a.binding ? { binding: a.binding } : {});
 export const attemptDir = (scratchRoot: string, a: Pick<Assignment, 'jobId' | 'attemptId'>) => path.join(scratchRoot, a.jobId, a.attemptId);
 
 /** A contract output must be a regular file directly inside out/, not a link or a path elsewhere. */
@@ -107,7 +109,7 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
     // Refused before any download or scratch: report it now so the scheduler need not wait for the lease to expire.
     const reason = e instanceof ExecutionError ? `${e.kind}: ${e.message}` : `preflight: ${(e as Error).message}`;
     o.log('warn', 'assignment refused', { jobId: a.jobId, attemptId: a.attemptId, reason });
-    const refused: FinalResult = { jobId: a.jobId, attemptId: a.attemptId, status: 'failed', outputs: [], failure: 'refused', reason };
+    const refused: FinalResult = { jobId: a.jobId, attemptId: a.attemptId, status: 'failed', outputs: [], failure: 'refused', reason, ...bindingOf(a) };
     await o.onFinal?.(refused);
     return sendFinal(refused, o);
   }
@@ -145,8 +147,9 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
     await progress('running');
     await new Promise<void>((resolve, reject) => {
       // Fixed entry point from the registry; the assignment cannot change the program, interpreter or environment.
-      child = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), path.join(AGENT_ROOT, recipe.entry), dir], {
-        cwd: dir, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: '/usr/bin:/bin', HOME: dir, TMPDIR: dir },
+      const { file, args } = recipeCommand(o.config, dir, [process.execPath, '--import', import.meta.resolve('tsx'), path.join(AGENT_ROOT, recipe.entry), dir]);
+      child = spawn(file, args, {
+        cwd: dir, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: RECIPE_ENV(dir),
       });
       const timer = setTimeout(() => stop(new ExecutionError('timeout', `Recipe exceeded ${a.limits.wallClockMs} ms`)), a.limits.wallClockMs);
       const budget = setInterval(async () => {
@@ -180,11 +183,11 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
     }
     await progress('uploaded');
     if (stopReason) throw stopReason;
-    result = { jobId: a.jobId, attemptId: a.attemptId, status: 'succeeded', outputs };
+    result = { jobId: a.jobId, attemptId: a.attemptId, status: 'succeeded', outputs, ...bindingOf(a) };
   } catch (e) {
     const error = stopReason ?? (e instanceof ExecutionError ? e : new ExecutionError('recipe', (e as Error).message));
     if (error.kind === 'lease') publishable = false;
-    result = { jobId: a.jobId, attemptId: a.attemptId, status: error.kind === 'cancelled' ? 'cancelled' : 'failed', outputs: [], failure: error.kind, reason: `${error.kind}: ${error.message}` };
+    result = { jobId: a.jobId, attemptId: a.attemptId, status: error.kind === 'cancelled' ? 'cancelled' : 'failed', outputs: [], failure: error.kind, reason: `${error.kind}: ${error.message}`, ...bindingOf(a) };
     o.log('warn', 'attempt stopped', { jobId: a.jobId, attemptId: a.attemptId, reason: result.reason });
   } finally {
     clearInterval(renewer);
@@ -204,7 +207,12 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
  */
 export async function sendFinal(result: FinalResult, o: Pick<RunOptions, 'control' | 'identity' | 'log' | 'retryMs'>): Promise<FinalResult | null> {
   try { await retryTransient(() => o.control.complete(o.identity(), result), o, 'complete'); }
-  catch (e) { if (e instanceof ProtocolError && (e.code === 'not-current' || e.code === 'lease-lost')) return null; throw e; }
+  catch (e) {
+    if (e instanceof ProtocolError && (e.code === 'not-current' || e.code === 'lease-lost')) return null;
+    // Sending the same body again cannot help. Keeping it would stop every later start.
+    if (e instanceof ProtocolError && e.code === 'rejected') { o.log('error', 'result refused by the service', { jobId: result.jobId, attemptId: result.attemptId, error: e.message }); return null; }
+    throw e;
+  }
   return result;
 }
 

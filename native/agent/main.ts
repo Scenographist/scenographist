@@ -15,6 +15,7 @@ import { Agent } from './agent';
 import { probeCapabilities, defaultProbes } from './capabilities';
 import { AGENT_VERSION, validateConfig } from './config';
 import { HttpControlPlane } from './http-client';
+import { probeIsolation } from './isolation';
 import { createLogger } from './log';
 import { PROTOCOL_SOURCE } from './protocol';
 import { inspectCloudBoot } from './posture';
@@ -34,7 +35,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
   if (flag('--probe')) { out(JSON.stringify(await probeCapabilities(config, defaultProbes))); return 0; }
   if (flag('--run')) {
     if (config.host?.class === 'cloud-ephemeral') {
-      const posture = await inspectCloudBoot();
+      const posture = await inspectCloudBoot(config.recipeIsolation ? () => probeIsolation(config) : undefined);
       if (posture.state !== 'ready') {
         out(JSON.stringify({ error: 'Cloud node boot posture refused', posture }));
         return 1;

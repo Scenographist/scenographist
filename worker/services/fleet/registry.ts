@@ -31,13 +31,13 @@ export async function enrollFleetNode(env: Env, input: z.infer<typeof fleetEnrol
   const expires = now + CREDENTIAL_LIFETIME_MS;
   const result = await env.DB.prepare(
     `INSERT INTO fleet_nodes
-      (id, environment, pool_id, display_name, enrollment_digest, credential_digest, credential_expires_ms, agent_build)
-     SELECT ?, environment, pool_id, ?, digest, ?, ?, ?
+      (id, environment, pool_id, display_name, enrollment_digest, credential_digest, credential_expires_ms, agent_build, receipt_key)
+     SELECT ?, environment, pool_id, ?, digest, ?, ?, ?, ?
        FROM fleet_enrollment_grants
       WHERE digest = ? AND environment = ? AND pool_id = ? AND expires_ms > ?
         AND EXISTS (SELECT 1 FROM fleet_releases r WHERE r.environment = fleet_enrollment_grants.environment AND r.digest = ? AND r.state = 'approved')
      ON CONFLICT(enrollment_digest) DO NOTHING`,
-  ).bind(id, input.name, await hashToken(credential), expires, input.agentBuild, await hashToken(input.code),
+  ).bind(id, input.name, await hashToken(credential), expires, input.agentBuild, input.receiptKey ?? null, await hashToken(input.code),
     env.ENVIRONMENT, input.pool, now, input.runtimeSha256).run();
   // One answer for a bad code and an unapproved bundle; the code stays unused.
   if (result.meta.changes !== 1) throw unauthorized("Enrollment refused");

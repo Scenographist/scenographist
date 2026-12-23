@@ -38,6 +38,12 @@ export interface AgentConfig {
   limits: { wallClockMs: number; scratchBytes: number; inputBytes: number };
   backoff: { initialMs: number; maxMs: number };
   host?: CloudHostProfile;
+  /**
+   * 'required': recipes run without a network, privileges or sight of this
+   * agent's files, and the agent does not start unless a probe confirms it.
+   * Needs Linux user namespaces. Absent: recipes run as an ordinary child process.
+   */
+  recipeIsolation?: 'required';
 }
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -63,6 +69,7 @@ export function validateConfig(raw: unknown): { ok: true; config: AgentConfig } 
   if (!l || !POSITIVE(l.wallClockMs) || !POSITIVE(l.scratchBytes) || !POSITIVE(l.inputBytes)) errors.push('limits.wallClockMs, limits.scratchBytes and limits.inputBytes must be positive integers');
   const b = c.backoff;
   if (!b || !POSITIVE(b.initialMs) || !POSITIVE(b.maxMs) || b.maxMs < b.initialMs) errors.push('backoff.initialMs and backoff.maxMs must be positive with max ≥ initial');
+  if (c.recipeIsolation !== undefined && c.recipeIsolation !== 'required') errors.push('recipeIsolation must be "required" or absent');
   if (c.host !== undefined) errors.push(...hostProblems(c.host, c.mode));
   return errors.length ? { ok: false, errors } : { ok: true, config: { ...(c as AgentConfig), serviceUrl: url!.origin } };
 }

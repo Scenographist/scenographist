@@ -24,3 +24,7 @@ ALTER TABLE fleet_fixture_attempts ADD COLUMN failure TEXT;
 ALTER TABLE fleet_fixture_attempts ADD COLUMN progress_sequence INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE fleet_fixture_attempts ADD COLUMN progress_phase TEXT;
 CREATE INDEX fleet_fixture_attempts_by_node ON fleet_fixture_attempts(node_id, finished_ms);
+
+-- Ed25519 public key a node registered for its receipts, and each attempt's signature.
+ALTER TABLE fleet_nodes ADD COLUMN receipt_key TEXT;
+ALTER TABLE fleet_fixture_attempts ADD COLUMN receipt TEXT CHECK (receipt IS NULL OR json_valid(receipt));

@@ -47,7 +47,7 @@ export async function installedDigest(root = AGENT_ROOT): Promise<Probed<string>
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) await walk(full);
-      else if (entry.isFile() && /\.(ts|json)$/.test(entry.name) && !/\.test\.ts$/.test(entry.name)) files.push(full);
+      else if (entry.isFile() && /\.(ts|mjs|sh|json)$/.test(entry.name) && !/\.test\.ts$/.test(entry.name)) files.push(full);
     }
   };
   try { await walk(root); } catch (e) { return { state: 'unavailable', reason: `Install root unreadable: ${(e as Error).message}` }; }

@@ -7,6 +7,10 @@
  */
 
 import type { FleetDeviceClass, FleetFailure } from '../../shared/fleet';
+import type { ReceiptKey } from './receipt';
+
+/** What a result is about: the exact assignment and the bundle that ran it. Part of the signed receipt. */
+export interface ReceiptBinding { assignmentSha256: string; runtimeSha256: string }
 
 export const PROTOCOL_SOURCE = {
   f1: { issue: 376, status: 'fleet/v1: test environment only' },
@@ -28,6 +32,8 @@ export interface NodeIdentity {
   /** Opaque bearer secret. Never logged, never in progress events or restart state. */
   credential: string;
   credentialExpiresAt: string;
+  /** Signs this node's results. The private half never leaves the identity file. */
+  receiptKey?: ReceiptKey;
 }
 
 export type Probed<T> = { state: 'available'; value: T } | { state: 'unavailable'; reason: string };
@@ -66,6 +72,7 @@ export interface Assignment {
   limits: { wallClockMs: number; scratchBytes: number; inputBytes: number };
   /** Recipe parameters; validated by the recipe, never executed. */
   params: Record<string, unknown>;
+  binding?: ReceiptBinding;
 }
 export interface ProgressEvent {
   jobId: string;
@@ -83,6 +90,8 @@ export interface FinalResult {
   /** Kind of failure, safe to send. `reason` can quote recipe output and stays in the node's log. */
   failure?: FleetFailure;
   reason?: string;
+  /** Copied from the assignment, so a result resent after a restart is signed the same way. */
+  binding?: ReceiptBinding;
 }
 
 export class ProtocolError extends Error {
