@@ -13,7 +13,7 @@
 // Inputs should already exclude raw logs (#584).
 
 import { randomBytes } from 'node:crypto';
-import { closeSync, fsyncSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, fsyncSync, openSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { dirname, basename, join } from 'node:path';
 import { limits, parseJsonl } from './bounded-input.mjs';
 
@@ -190,7 +190,9 @@ export function writeRedactedJsonl(path, records, opts = {}) {
   const tmp = join(dirname(path), `.${basename(path)}.${randomBytes(6).toString('hex')}.tmp`);
   const fd = openSync(tmp, 'wx', 0o600);
   try {
-    writeFileSync(fd, text); // writeSync may stop short, on a full disk for one, without an error
+    // One writeSync may stop short, on a full disk for one, without an error; the next one then throws.
+    const bytes = Buffer.from(text);
+    for (let at = 0; at < bytes.length; ) at += writeSync(fd, bytes, at);
     fsyncSync(fd);
     closeSync(fd);
     renameSync(tmp, path);
