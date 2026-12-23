@@ -278,8 +278,10 @@ export function inAttempt(raw, run) {
 
 /**
  * The windows of the run's other attempts, as the API gives them. An attempt
- * whose window cannot be read exactly, or a run with too many attempts, gives
- * a window without times, which every artifact falls in.
+ * that is gone or cannot be read exactly, or a run with too many attempts,
+ * gives a window without times, which every artifact falls in. A refusal is
+ * stored for good, so an attempt still under way without times yet, or an
+ * error that may pass, is thrown as transient instead: a later try decides.
  */
 async function otherWindows(transport, req) {
   const path = `/repos/${req.repository}/actions/runs/${req.runId}`;
@@ -288,7 +290,15 @@ async function otherWindows(transport, req) {
   if (latest.run_attempt - 1 > LIMITS.attempts) return [{ startedAt: null, updatedAt: null }];
   const windows = [];
   for (let attempt = 1; attempt <= latest.run_attempt; attempt++) {
-    if (attempt !== req.attempt) windows.push(readRun(await transport.getJson(`${path}/attempts/${attempt}`), { ...req, attempt }));
+    if (attempt === req.attempt) continue;
+    let other = { startedAt: null, updatedAt: null };
+    try {
+      other = readRun(await transport.getJson(`${path}/attempts/${attempt}`), { ...req, attempt });
+    } catch (e) {
+      if (!(e instanceof CollectorError) || isTransient(e)) throw e;
+    }
+    if (other.status !== undefined && other.status !== 'completed' && (!other.startedAt || !other.updatedAt)) fail('metadata-unreadable', 'another attempt has no times yet', null);
+    windows.push(other);
   }
   return windows;
 }

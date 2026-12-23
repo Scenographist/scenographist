@@ -745,6 +745,22 @@ test('an artifact whose attempt cannot be told is refused under every attempt, u
   assert.deepEqual(await outcome(many.slice(0, 21), 1, '2026-12-19T00:00:30Z'), unbound);
 });
 
+test('one unreadable other attempt refuses only what it could own; one still starting is tried again', async () => {
+  const { bytes, manifest } = artifactZip({ members: MEMBERS });
+  const [T10, T1030, T11, T12] = ['10:00', '10:30', '11:00', '12:00'].map((t) => `2026-12-19T${t}:00Z`);
+  const first = runMeta({ run_started_at: T10, updated_at: T11 });
+  const second = (over) => runMeta({ run_attempt: 2, ...over });
+  const collect = (other, expect) => collectRun(transportFor(fakeApi({ attempts: [first, other], artifacts: [{ bytes, createdAt: T1030 }, { name: 'other', bytes, createdAt: T1030 }] })), request(expect));
+  // Its metadata does not bind: the artifact with a trusted manifest still counts, the other is refused.
+  const got = await collect(second({ head_sha: 'x' }), expectFor(manifest));
+  assert.deepEqual(Object.fromEntries(got.artifacts.map((a) => [a.artifact.name, [a.outcome, ...a.problems]])), { [NAME]: ['verified'], other: ['refused', 'ambiguous-attempt'] });
+  // Queued without times: nothing is decided, and the error is one that is tried again.
+  for (const status of ['queued', 'in_progress'])
+    await assert.rejects(collect(second({ status, run_started_at: undefined, updated_at: undefined })), (e) => e.code === 'metadata-unreadable' && isTransient(e));
+  // Under way, with times: its window decides as usual.
+  assert.equal((await collect(second({ status: 'in_progress', run_started_at: T12, updated_at: T12 }))).artifacts[0].outcome, 'unbound');
+});
+
 test('the other attempts are read strictly, and only when an artifact needs it', async () => {
   const { bytes, manifest } = artifactZip({ members: MEMBERS });
   const lookups = (api) => api.calls.filter((c) => c.host === 'api.github.com' && /\/runs\/\d+$/.test(new URL(c.url).pathname)).length;
