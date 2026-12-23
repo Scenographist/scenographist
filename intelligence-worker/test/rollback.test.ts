@@ -38,8 +38,7 @@ test('0002 cannot be rolled back under 0004: it fails before dropping anything, 
 });
 
 test('0002 cannot be rolled back under 0003: re-applying it would drop the rule that a dead letter needs an approval', () => {
-  const db = emulatedD1(migrationsSql());
-  db.sqlite.exec(down(M4));
+  const db = emulatedD1(migrationsSql(3)); // up to 0003, whatever has been added since
   const before = schemaOf(db);
   assert.ok(before.some((x) => x.name === 'batch_lifecycle_replay_approved' && x.tbl_name === 'batch_lifecycle'));
   for (let i = 0; i < 2; i++) {
