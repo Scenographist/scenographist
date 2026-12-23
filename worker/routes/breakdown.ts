@@ -31,6 +31,7 @@ import {
   BREAKDOWN_VISION_MODEL,
   type BreakdownModel,
 } from "../services/breakdown";
+import { CREDIT } from "../services/pricing";
 import { rateLimit } from "../middleware/rateLimit";
 import { validateBreakdownReferences } from "../services/breakdown-references";
 import { DETERMINISTIC_BREAKDOWN, deterministicBreakdown } from "../../shared/deterministic-breakdown";
@@ -69,12 +70,21 @@ function nextStamp(previous: string) {
   const now = Date.now(), last = Date.parse(previous);
   return new Date(Number.isFinite(last) && now <= last ? last + 1 : now).toISOString();
 }
+/** Opening a stored draft never depends on the price table: a model that is no longer sold has no current price (#453). */
+function storedPrice(b: Breakdown) {
+  if (b.modelId === MANUAL_BREAKDOWN_MODEL || b.modelId === DETERMINISTIC_BREAKDOWN)
+    return { state: "known" as const, credits: 0, usd: 0, unit: CREDIT.name, minutes: 0, model: b.modelId, readsImages: false, imagesNote: null };
+  try {
+    return breakdownPrice(b.referenceKeys.length);
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    return { state: "unavailable" as const, reason: "price_missing" as const, model: b.modelId };
+  }
+}
 const response = (b: Breakdown) => ({
   ...b,
   summary: breakdownSummary(b.rows, b.fixedDimensions),
-  price: b.modelId === MANUAL_BREAKDOWN_MODEL || b.modelId === DETERMINISTIC_BREAKDOWN
-    ? { ...breakdownPrice(0), credits: 0, usd: 0, minutes: 0, model: b.modelId, imagesNote: null }
-    : breakdownPrice(b.referenceKeys.length),
+  price: storedPrice(b),
   /** What blocks preview in the stored proposal; empty when there is none or it is valid. */
   proposalIssues: b.proposal ? proposalIssues(b.proposal, b.brief, b.rows.length) : [],
 });

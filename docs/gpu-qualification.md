@@ -31,7 +31,7 @@ Only [#443](https://github.com/Scenographist/scenographist/issues/443) appears t
 | #450 IDs and logs | Request, job, attempt and node IDs line up; failure kind and last step are stored | D20 for a log store. The agent count and threshold for a load test. |
 | #451 automatic nodes | Fake-provider provisioning | D27, D28. Off by default. |
 | #452 tenant isolation | Cross-tenant refusals, quotas, one tenant per node | D15, regions, quota values, and deletion evidence |
-| #453 remove old adapters | Nothing deleted | D16, D29, after #31 and #442 |
+| #453 remove old adapters | Nothing deleted. Stored drafts now open without a current model price. | D16, D29, after #31 and #442 |
 | #454 weights and data rights | Assignments cannot carry weights or data. CI refuses hub tokens and downloads. | D6, D17b, and the ingest store with its rights records |
 | #455 train and infer | Nothing on purpose | D25 before even the toy model |
 | #456 second provider | The adapter interface only | A first provider in use, then D2a and D2b again |
