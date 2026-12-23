@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
 import { buildRouteExecution, validateRouteExecution, type RawRun, type RouteEvent } from "./route-execution";
+import { recordRoutes } from "./route-execution.recorder";
 
 const SHA = "a".repeat(40), INVENTORY = "scripts/intelligence/route-execution.inventory.ts";
 const A = "worker/test/a.test.ts", B = "worker/test/b.test.ts";
@@ -88,4 +91,38 @@ test("an altered report is refused, even with the summary or digest left as it w
     change(doc);
     assert.match(validateRouteExecution(doc).join(), problem);
   }
+});
+
+test("the recorder credits the handler that ran, in a real app", async () => {
+  const seen: string[] = [], stop = recordRoutes((route, reached) => seen.push(`${reached} ${route}`));
+  try {
+    const inner = new Hono(), app = new Hono();
+    inner.get("/x/price", (c) => c.text("price"));
+    inner.get("/x/:id", (c) => (c.req.param("id") === "none" ? c.notFound() : c.text("one")));
+    app.use("*", async (c, next) => (c.req.query("out") ? c.text("no", 401) : next()));
+    app.route("/api", inner);
+    app.post("/api/x", async (c, next) => (c.req.query("limit") ? c.text("no", 429) : next()), (c) => c.text("made", 201));
+    app.get("/api/throws", () => { throw new HTTPException(409); });
+    app.get("/api/breaks", () => { throw new Error("broken"); });
+    app.on(["GET", "HEAD"], "/api/file", (c) => c.text("file"));
+    app.onError((error, c) => c.text("error", error instanceof HTTPException ? error.status : 500));
+    const cases: [string, string, string[]][] = [
+      // Both routes match this path. Only the first one answers.
+      ["GET", "/api/x/price", ["requested GET /api/x/price", "succeeded GET /api/x/price"]],
+      ["GET", "/api/x/7", ["requested GET /api/x/:id", "succeeded GET /api/x/:id"]],
+      ["GET", "/api/x/none", ["refused GET /api/x/:id", "requested GET /api/x/:id"]],
+      ["GET", "/api/x/price?out=1", ["requested GET /api/x/price"]],
+      ["POST", "/api/x?limit=1", ["requested POST /api/x"]],
+      ["POST", "/api/x", ["requested POST /api/x", "succeeded POST /api/x"]],
+      ["GET", "/api/throws", ["refused GET /api/throws", "requested GET /api/throws"]],
+      ["GET", "/api/breaks", ["failed GET /api/breaks", "requested GET /api/breaks"]],
+      ["HEAD", "/api/file", ["requested HEAD /api/file", "succeeded HEAD /api/file"]],
+      ["GET", "/api/absent", []],
+    ];
+    for (const [method, path, expected] of cases) {
+      seen.length = 0;
+      await app.request(path, { method });
+      assert.deepEqual([...new Set(seen)].sort(), expected, `${method} ${path}`);
+    }
+  } finally { stop(); }
 });
