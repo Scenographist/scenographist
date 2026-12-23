@@ -435,7 +435,7 @@ export function GuidedStudio({
               {([["Length", "width"], ["Depth", "depth"], ["Height", "height"]] as const).map(([name, axis]) => (
                 <label key={axis} className="space-y-1">
                   <span>{name}</span>
-                  <LengthInput aria-label={name} value={object.size[axis]} min={Number.MIN_VALUE}
+                  <LengthInput aria-label={name} value={object.size[axis]} positive
                     className={mobile ? "min-h-11" : undefined} readOnly={disabled || undefined}
                     onCommit={(value) => {
                       const was = object.size[axis];

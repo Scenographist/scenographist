@@ -6,10 +6,12 @@ import { CAD_KIND, savedCadParamsSchema } from "@shared/native-cad/saved";
 import { PartInspector } from "./part-view";
 import { WorldInspector } from "./world-inspector";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
-import { LengthInput } from "@/components/ui/length-input";
+import { DecimalInput, LengthInput } from "@/components/ui/length-input";
 import { Input } from "@/components/ui/input";
 import { serverReason } from "@/lib/request-reason";
 import { formatLength, useDisplayUnits } from "@/lib/units";
+import { settleLength } from "@shared/units";
+import { describeHistoryOps } from "./scene-history";
 import { GenerateControls } from "./generate-controls";
 import { blockoutKinds, blockoutSettings } from "@shared/scene";
 import { Switch } from "@/components/ui/switch";
@@ -198,17 +200,16 @@ export function Inspector({
             {Object.entries(object[transform]).map(([axis, value]) => (
               <label className="text-[11px]" key={axis}>
                 {axis}
-                {transform === "rotation" ? <Input
-                  key={`${object.id}-${transform}-${axis}-${value}`}
-                  aria-label={`${transform} ${axis}`} type="number" step="0.1" defaultValue={value}
-                  onBlur={e => { const v=e.target.valueAsNumber; if(Number.isFinite(v) && v!==value) onEdit([{type:'rotate',id:object.id,rotation:{...object.rotation,[axis]:v}}]); }}
+                {transform === "rotation" ? <DecimalInput key={`${object.id}-${transform}-${axis}`}
+                  aria-label={`${transform} ${axis}`} step="any" value={value}
+                  onCommit={v => onEdit([{type:'rotate',id:object.id,rotation:{...object.rotation,[axis]:v}}])}
                 /> : <LengthInput key={`${object.id}-${transform}-${axis}`} aria-label={`${transform} ${axis}`} value={value}
-                  min={transform === 'size' ? Number.MIN_VALUE : undefined}
+                  positive={transform === 'size'}
                   onCommit={v => onEdit([transform === 'position' ? {type:'move',id:object.id,position:{...object.position,[axis]:v}} : {type:'resize',id:object.id,size:{...object.size,[axis]:v}}])} />}
                 <span className="text-muted-foreground">
                   {transform === "rotation"
                     ? `${value.toFixed(1)}°`
-                    : formatLength(value)}
+                    : formatLength(transform === "size" ? value : settleLength(value))}
                 </span>
               </label>
             ))}
@@ -364,12 +365,7 @@ export function SceneSummary({ scene, children }: { scene: Scene; children?: Rea
                 </time>{" "}
                 · r{entry.revision} · {entry.source}
                 <p>
-                  {entry.ops
-                    .map((op) => {
-                      const target = op.type === "add" ? op.object.name : "id" in op ? name(op.id) : undefined;
-                      return target ? `${op.type} ${target}` : op.type;
-                    })
-                    .join(", ")}
+                  {describeHistoryOps(history.data!, entry, name)}
                 </p>
               </li>
             ))}
@@ -498,23 +494,20 @@ export function BlockoutFields({
     value: number,
     apply: (v: number) => SceneOp[],
     unit = "m",
+    size = ['Width', 'Depth', 'Height'].includes(label),
   ) => (
     <label className="text-[11px]" key={label}>
       {label}
-      {unit === 'm' ? <LengthInput aria-label={label} value={value} disabled={disabled || fixed} min={['Width','Depth','Height'].includes(label) ? Number.MIN_VALUE : undefined} onCommit={v => onEdit(apply(v))} /> : <Input
-        key={`${object.id}-${label}-${value}`}
+      {unit === 'm' ? <LengthInput aria-label={label} value={value} disabled={disabled || fixed} positive={size} onCommit={v => onEdit(apply(v))} /> : <DecimalInput
+        key={`${object.id}-${label}`}
         aria-label={label}
-        type="number"
-        step="0.1"
-        defaultValue={Number(value.toFixed(3))}
+        step="any"
+        value={value}
         disabled={disabled || fixed}
-        onBlur={(e) => {
-          const v = e.target.valueAsNumber;
-          if (Number.isFinite(v) && Math.abs(v - value) > 1e-9) onEdit(apply(v));
-        }}
+        onCommit={v => onEdit(apply(v))}
       />}
       <span className="text-muted-foreground">
-        {unit === "m" ? formatLength(value) : `${value.toFixed(1)}°`}
+        {unit === "m" ? formatLength(size ? value : settleLength(value)) : `${value.toFixed(1)}°`}
       </span>
     </label>
   );

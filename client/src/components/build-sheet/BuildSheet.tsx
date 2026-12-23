@@ -563,7 +563,7 @@ function Blocked({
   const field = (key: keyof typeof form, label: string, step = 0.001) => (
     <div className="space-y-1">
       <Label htmlFor={`bs-${key}`}>{key === 'steps' ? label : `${label} (${units === 'imperial' ? 'ft & in' : 'm'})`}</Label>
-      {key !== 'steps' ? <LengthInput id={`bs-${key}`} value={form[key]} min={Number.MIN_VALUE} onCommit={v => setForm(f => ({...f,[key]:v}))} /> : <Input
+      {key !== 'steps' ? <LengthInput id={`bs-${key}`} value={form[key]} positive onCommit={v => setForm(f => ({...f,[key]:v}))} /> : <Input
         id={`bs-${key}`}
         type="number"
         step={step}
