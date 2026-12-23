@@ -10,6 +10,8 @@ import { recordDigest, validate } from './schemas.mjs';
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
+/** A string only: a pattern alone also accepts null and ['name'], which then equals no principal. */
+const isId = (value) => typeof value === 'string' && ID.test(value);
 const denied = (code) => ({ ok: false, code });
 const subjectOf = (repair) => ({ kind: 'repair', digest: recordDigest(repair) });
 const approvedFor = (admission, purpose) => effectiveRights(admission)[purpose] === 'granted';
@@ -79,9 +81,9 @@ export class VerifiedMemory {
     const { digest: qualificationDigest, ...body } = qualification;
     if (qualificationDigest !== recordDigest(body)) return denied('invalid-qualification');
     const proof = this.#qualificationOf(qualificationDigest);
-    if (!proof || !ID.test(proof.verifier ?? '') || !Array.isArray(proof.sourceTasks) ||
+    if (!proof || !isId(proof.verifier) || !Array.isArray(proof.sourceTasks) ||
         proof.sourceTasks.length > LIMITS.sourceTasks || new Set(proof.sourceTasks).size !== proof.sourceTasks.length ||
-        !proof.sourceTasks.every((id) => ID.test(id))) return denied('untrusted-qualification');
+        !proof.sourceTasks.every(isId)) return denied('untrusted-qualification');
 
     const admission = this.#admission(admissionId);
     const subject = subjectOf(repair);
@@ -89,6 +91,10 @@ export class VerifiedMemory {
         admission.subject.digest !== subject.digest || admission.testedSha !== repair.testedSha ||
         admission.repository !== repair.repository) return denied('admission-or-rights');
     if (proof.verifier === admission.producer.principal || proof.verifier === admission.reviewer.principal) {
+      return denied('not-independent');
+    }
+    // Who wrote the patch, when the proof says (learning-loop.mjs): not the reviewer who approved it, nor its verifier.
+    if (proof.author !== undefined && (!isId(proof.author) || proof.author === admission.reviewer.principal || proof.author === proof.verifier)) {
       return denied('not-independent');
     }
 
@@ -103,7 +109,7 @@ export class VerifiedMemory {
     if (!this.#entries.has(entry.id) && this.#entries.size >= LIMITS.entries) return denied('capacity');
     const current = this.#entries.get(entry.id);
     if (current && current.admissionId !== admissionId) return denied('admission-conflict');
-    this.#entries.set(entry.id, { entry, admissionId, admissionDigest: recordDigest(admission) });
+    this.#entries.set(entry.id, { entry, admissionId, admissionDigest: recordDigest(admission), repair: structuredClone(repair) });
     return { ok: true, entry: structuredClone(entry) };
   }
 
@@ -165,6 +171,17 @@ export class VerifiedMemory {
   active() {
     if (!this.#refresh()) return null;
     return structuredClone(this.#store.generations[this.#store.active]);
+  }
+
+  /** The promoted knowledge in use, with the admission and repair record behind each entry. Null for the empty baseline. */
+  approved() {
+    if (!this.#refresh()) return null;
+    const { digest: id, baseSha, entries } = this.#store.generations[this.#store.active];
+    if (!entries.length || !entries.every((entry) => this.#eligible(entry, 'repair-guidance'))) return null;
+    return { digest: id, baseSha, entries: entries.map((entry) => {
+      const { admissionId, repair } = this.#entries.get(entry);
+      return { admissionId, evidence: structuredClone(repair) };
+    }) };
   }
 
   promote(generation, receiptDigest) {
