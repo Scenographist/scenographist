@@ -91,7 +91,7 @@ async function plan(env: Env, userId: string, sceneId: string, body: z.infer<typ
 const packageStatus = (pkg: { status: string; cancelled_at?: string | null }) =>
   pkg.cancelled_at ? "cancelled" : pkg.status;
 
-function requestedOptions(stored: string) {
+export function requestedOptions(stored: string) {
   const { engineWriterProfile: _engine, ifcWriterProfile: _ifc, ...rest } = JSON.parse(stored);
   return rest;
 }
