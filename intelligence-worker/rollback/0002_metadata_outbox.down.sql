@@ -17,6 +17,15 @@
 -- Then remove the migration's entry so a later apply runs 0002 again:
 --   DELETE FROM d1_migrations WHERE name = '0002_metadata_outbox.sql';
 -- Dropping a table drops its indexes and triggers with it.
+--
+-- Roll back 0004 first. 0004 replaced the admission_rights_current view with
+-- one that honours evidence_revocations. Re-applying 0002 under it would bring
+-- back the older view, which ignores them, while 0004 still counts as applied.
+-- While 0004 is applied its table exists, so the next statement fails with
+-- "table evidence_revocations already exists", and nothing has been changed.
+
+CREATE TABLE evidence_revocations (roll_back_0004_first);
+DROP TABLE evidence_revocations;
 
 DROP TRIGGER ingestion_batches_no_replace;
 DROP TRIGGER ingestion_batches_no_update;

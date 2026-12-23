@@ -63,6 +63,17 @@ export interface EvidenceCheck {
   fidelity?: "exact" | "measured" | "visual-only";
 }
 
+/**
+ * A loss a receiver reported, tied to the package it was observed in. Package
+ * targets require `packageDigest`: a note about another file says nothing
+ * about this one.
+ */
+export interface KnownLoss {
+  note: string;
+  /** SHA-256 of the package the loss describes, with or without a `sha256:` prefix. */
+  packageDigest?: string;
+}
+
 export interface EvidenceRecord {
   target: Q1Target;
   takeId: string;
@@ -91,7 +102,8 @@ export interface EvidenceRecord {
   frameRange?: { start: number; end: number };
   routeOrder?: string[];
   checks: EvidenceCheck[];
-  knownLosses?: string[];
+  /** A bare string names no package, so package targets refuse it. */
+  knownLosses?: (string | KnownLoss)[];
   evidenceLink?: string;
 }
 
@@ -176,6 +188,8 @@ export function evaluateTarget(expect: Q1Expectation, target: Q1Target, records:
     if (!r.source.name || !r.source.version) return row("fail", "receiver name and version are required (#148)");
     if (PACKAGE_TARGETS.includes(target) && !r.packageDigest) return row("fail", `${r.source.name}: package digest missing (#316)`);
     if (PACKAGE_TARGETS.includes(target) && !r.source.options) return row("fail", `${r.source.name} ${r.source.version}: tested import/export options not recorded (#148)`);
+    const badLoss = lossProblem(r, PACKAGE_TARGETS.includes(target));
+    if (badLoss) return row("fail", `${r.source.name}: ${badLoss}`);
     if (DEVICE_TARGETS.includes(target) && !r.device) return row("awaiting-device", `${r.source.name}: no #147 device recorded`);
     if (DEVICE_TARGETS.includes(target) && r.device) {
       const d = r.device;
@@ -199,10 +213,26 @@ export function evaluateTarget(expect: Q1Expectation, target: Q1Target, records:
   if (unpinned) return row("partial", `${unpinned.source.name}: evidence link ${unpinned.evidenceLink ?? "missing"} does not pin a commit SHA or SHA-256`, "Record the evidence at an immutable commit or digest.");
   const losses = receivers.flatMap((r) => r.knownLosses ?? []);
   if (losses.length) {
-    notes.push(...losses.map((l) => `known loss: ${l}`));
+    notes.push(...losses.map((l) => `known loss: ${lossNote(l)}`));
     return row("partial", null, "Decide whether the recorded losses are acceptable for release.");
   }
   return row("pass", null, null);
+}
+
+const lossNote = (l: string | KnownLoss) => (typeof l === "string" ? l : l.note);
+const bareDigest = (d: string) => d.toLowerCase().replace(/^sha256:/, "");
+
+/** Why a record's loss notes cannot be read as losses of the package it names, or null. */
+function lossProblem(r: EvidenceRecord, needsDigest: boolean): string | null {
+  for (const l of r.knownLosses ?? []) {
+    const note = JSON.stringify(lossNote(l));
+    const digest = typeof l === "string" ? undefined : l.packageDigest;
+    if (!digest) {
+      if (needsDigest) return `loss note ${note} does not name the package it describes`;
+    } else if (!r.packageDigest || bareDigest(digest) !== bareDigest(r.packageDigest))
+      return `loss note ${note} describes package ${digest}, not ${r.packageDigest ?? "a recorded package"}`;
+  }
+  return null;
 }
 
 function missingIdentities(expected: IdentitySet, observed: IdentitySet): string | null {

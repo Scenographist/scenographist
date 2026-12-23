@@ -2,6 +2,16 @@
 
 Save the version 1 `native-composition` scene setting through the existing scene operations endpoint. A new composition starts at revision zero. An edit sends the current scene revision and increments the composition revision by one. The same operation saves definitions, parent-relative instances, stable feature IDs, material overrides and semantic part labels or locks. The scene transaction refuses stale edits, invalid ancestry, dangling palette references and edits to locked geometry. Take snapshots keep the editable inputs.
 
+## Preview composition regeneration
+
+Send `POST /api/scenes/{id}/native-composition/preview` as the scene owner. The body contains the current scene `baseRevision` and the complete proposed `composition` with its revision incremented by one. The preview uses the saved palette and validates the proposal without advancing the scene revision.
+
+The `diff` identifies changed definitions and affected instances by ID. Modified instances include their before and after parent, definition and column-major world matrix, along with retained material overrides. Added and removed instances have separate ID lists. If a removed member carries a material override or part edit, the diff lists it and sets `applicable` to `false`. To apply that removal, first reassign or clear the affected edits in a saved revision, then preview the new proposal.
+
+A stale scene or composition returns HTTP 409. An invalid composition, such as a cyclic reparent or an edit under a locked destination, returns HTTP 422. Apply an accepted proposal with the existing `set scene setting` operation at the previewed `baseRevision`. The write checks the revision and composition again.
+
+## Seal and read a native take
+
 Create a regular take, then use these owner-scoped endpoints.
 
 | Method and suffix under `/api/takes/{id}/native-world/v1` | Result |
