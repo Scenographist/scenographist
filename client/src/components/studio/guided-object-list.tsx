@@ -12,6 +12,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
+import { MODEL_FAILED, useFailedModels } from "./model-failures";
 import { clearGap, cueCaptions, type CueCaption } from "./object-list-model";
 
 export interface ObjectListHandle {
@@ -58,6 +59,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
     measureSelect = useRef<HTMLSelectElement>(null),
     focusMeasure = useRef(false);
   const reducedMotion = useReducedMotion();
+  const modelFailed = useFailedModels();
   const needle = filter.trim().toLowerCase();
   const shown = needle ? objects.filter((o) => o.name.toLowerCase().includes(needle)) : objects;
   const single = selected.length === 1 ? objects.find((o) => o.id === selected[0]) : undefined;
@@ -220,6 +222,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
                 <span id={`${ids}-${object.id}`} className="shrink-0 text-right text-muted-foreground">
                   {/* Status in words too: the dot alone is colour. */}
                   <span className="mr-1">{object.status}</span>
+                  {modelFailed(object) && <span className="mr-1 text-amber-700 dark:text-amber-400">{MODEL_FAILED}</span>}
                   {changed && <span className="mr-1 text-foreground">edited</span>}
                   {on && <span className="mr-1 text-primary">selected</span>}
                   {formatLength(object.size.width)}

@@ -26,8 +26,10 @@ import { layoutFor, mountWorld } from "./world-renderer";
 import type { WorldLayout } from "@shared/world";
 import "./primitives";
 import { WorldGeneratingStatus } from "./world-status";
+import { modelLoaded, stillWanted, useModelFailureNotice, withFailure, withoutFailure, type ModelFailure } from "./model-failures";
 import { OutlinePlan } from "./outline-plan";
 import { StatusLabel } from "@/components/ui/status-label";
+import { Button } from "@/components/ui/button";
 import { canonicalRotation, rotationAngle } from "@/lib/rotation";
 import {
   useViewportBridge,
@@ -97,6 +99,8 @@ interface Props {
   selected?: string[];
   tool?: ViewportTool;
   onSelect?: (id: string, extend: boolean) => void;
+  /** Selects the object named by the "model not loaded" notice; onSelect when omitted. */
+  onShowObject?: (id: string) => void;
   onEdit?: (ops: SceneOp[]) => void;
   disabled?: boolean;
   /** "plan" is a top-down orthographic view with plan overlays (#7). */
@@ -146,6 +150,7 @@ export function Viewport({
   selected = [],
   tool = "select",
   onSelect,
+  onShowObject = onSelect && ((id) => onSelect(id, false)),
   onEdit,
   disabled,
   view = "perspective",
@@ -193,7 +198,7 @@ export function Viewport({
   const [error, setError] = useState(""),
     [stats, setStats] = useState(""),
     [measurement, setMeasurement] = useState<number | null>(null),
-    [assetErrors, setAssetErrors] = useState<string[]>([]),
+    [assetErrors, setAssetErrors] = useState<ModelFailure[]>([]),
     [worldNotes, setWorldNotes] = useState<string[]>([]),
     [drawing, setDrawing] = useState<{
       width: number;
@@ -214,6 +219,7 @@ export function Viewport({
     // scene or view starts from the default pose (#137).
     cameraKey = useRef("");
   const plan = view === "plan";
+  const showsFailures = useModelFailureNotice(assetErrors, isolatedPreview);
   // Keep the WebGL context and parsed models across selection, tool and
   // document updates. Only changing scene/view tears down this viewport.
   const sceneContent = JSON.stringify([scene.bounds, scene.settings, scene.objects]);
@@ -275,7 +281,6 @@ export function Viewport({
     let disposed = false,
       frame = 0;
     setError("");
-    setAssetErrors([]);
     setWorldNotes([]);
     const world = new THREE.Scene();
     world.background = new THREE.Color(0x111615);
@@ -397,6 +402,7 @@ export function Viewport({
     const native = isolatedId ? undefined : nativeCompositionMeshes(scene);
     if (native) world.add(native);
     const ownedPartMaterials = new Set<THREE.Material>();
+    const wantedAssets = new Map<string, string>();
     for (const object of scene.objects) {
       const part =
         object.kind === "part"
@@ -493,6 +499,7 @@ export function Viewport({
       if (object.visible) pickables.push(root);
       const renderedAsset = object.asset ?? partAsset;
       if (renderedAsset) {
+        wantedAssets.set(object.id, renderedAsset);
         models.load(latest.current.assetUrl(renderedAsset))
           .then((template) => {
             if (disposed) return;
@@ -541,17 +548,19 @@ export function Viewport({
               m.receiveShadow = true;
             });
             root.add(fit);
+            setAssetErrors((errors) => withoutFailure(errors, object.id));
+            modelLoaded(object.id);
             publishStats();
           })
           .catch((e) => {
             if (!disposed && e.name !== "AbortError")
-              setAssetErrors((errors) => [
-                ...errors,
-                `${object.name}: ${e.message}. Box retained.`,
-              ]);
+              setAssetErrors((errors) => withFailure(errors, { id: object.id, name: object.name, asset: renderedAsset, message: e.message }));
           });
       }
     }
+    // A selection change or an edit rebuilds the view and tries again: the
+    // notice stays put until the model loads or is replaced.
+    setAssetErrors((errors) => stillWanted(errors, wantedAssets));
     // Per-object mesh statistics for the games lens budget (#17), measured
     // here from what is loaded; nothing is stored.
     const publishStats = () => {
@@ -1351,13 +1360,23 @@ export function Viewport({
           ))}
         </div>
       )}
-      {assetErrors.length > 0 && (
+      {assetErrors.length > 0 && showsFailures && (
+        // Below the controls that Guided and Field keep along the top edge.
         <div
           role="alert"
-          className="absolute top-3 right-3 max-w-xs bg-background/90 text-xs p-2 border"
+          data-testid="model-failures"
+          className={`absolute ${minimalReadouts || (readOnly && onShowObject) ? "top-14" : "top-3"} right-3 z-10 max-h-[50%] max-w-xs overflow-y-auto bg-background/95 text-xs p-2 border space-y-1`}
         >
-          {assetErrors.map((e, i) => (
-            <p key={i}>{e}</p>
+          {assetErrors.map((e) => (
+            <div key={e.id}>
+              <p>{e.name}: {e.message}. Box retained.</p>
+              {onShowObject && (
+                <Button size="sm" variant="outline" type="button" className="mt-1 min-h-11 max-w-full md:min-h-8"
+                  aria-pressed={selected.length === 1 && selected[0] === e.id} onClick={() => onShowObject(e.id)}>
+                  <span className="truncate">Select {e.name}</span>
+                </Button>
+              )}
+            </div>
           ))}
         </div>
       )}

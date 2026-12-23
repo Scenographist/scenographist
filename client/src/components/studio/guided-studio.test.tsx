@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import { useShortcuts } from "@/lib/shortcuts";
@@ -256,4 +256,106 @@ it("registers every Guided control in the command palette", () => {
     "studio-guided-place": "p",
     "studio-guided-nudge-left": "",
   });
+});
+
+const panelOf = () => screen.getByRole("complementary", { name: "Bench 2 size and position" });
+const announced = () => screen.getByTestId("guided-announcer").textContent;
+const widened = (width: number, revision = 3): Scene => ({ ...scene([object("Bench 1"), object("Bench 2", { size: { width: 3, height: 0.5, depth: width } })]), revision });
+function resize(value: string) {
+  const depth = screen.getByLabelText("Depth");
+  fireEvent.change(depth, { target: { value } });
+  fireEvent.blur(depth);
+}
+
+it("renames in the panel with the scene's own rename rule, and Esc keeps the name", () => {
+  const { edits, rerender, props } = renderGuided({ selected: ["Bench 2"] });
+  fireEvent.click(screen.getByRole("button", { name: "Rename Bench 2" }));
+  const name = () => screen.getByLabelText("Name") as HTMLInputElement;
+  expect(document.activeElement).toBe(name());
+  fireEvent.change(name(), { target: { value: "Quay" } });
+  fireEvent.keyDown(name(), { key: "Escape" });
+  expect(screen.queryByLabelText("Name")).toBeNull();
+  expect(panelOf()).toBeTruthy();
+  expect(edits).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Rename Bench 2" }));
+  for (const [value, reason] of [["", "at least one character"], ["x".repeat(201), "200 characters or fewer"]] as const) {
+    fireEvent.change(name(), { target: { value } });
+    fireEvent.keyDown(name(), { key: "Enter" });
+    expect(screen.getByRole("alert").textContent).toContain(reason);
+    expect(name().value).toBe(value);
+  }
+  expect(edits).toEqual([]);
+  fireEvent.change(name(), { target: { value: "Quay bench" } });
+  fireEvent.keyDown(name(), { key: "Enter" });
+  expect(edits).toEqual([[{ type: "rename", id: "Bench 2", name: "Quay bench" }]]);
+  expect(announced()).toBe("");
+  const renamed = { ...props.scene, revision: 4, objects: props.scene.objects.map((o) => o.id === "Bench 2" ? { ...o, name: "Quay bench" } : o) };
+  rerender(<GuidedStudio {...props} scene={renamed} />);
+  expect(announced()).toBe("Renamed to Quay bench.");
+});
+
+it("offers rename as a command that opens the panel on the name, only with one object selected", () => {
+  let commands: ReturnType<typeof useShortcuts> = [];
+  function Probe() { commands = useShortcuts(); return null; }
+  render(<Probe />);
+  const { rerender, props } = renderGuided();
+  const command = () => commands.find((c) => c.id === "studio-guided-rename")!;
+  expect(command().enabled!()).toBe(false);
+  rerender(<GuidedStudio {...props} selected={["Bench 2"]} />);
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("complementary")).toBeNull();
+  expect(command().enabled!()).toBe(true);
+  act(() => command().run());
+  expect(document.activeElement).toBe(screen.getByLabelText("Name"));
+});
+
+it("never says applied for an edit that was refused, met a conflict or is still held", () => {
+  const { rerender, props } = renderGuided({ selected: ["Bench 2"] });
+  const show = (depth: number, revision: number, history: object = {}, refusedMessage?: string) =>
+    rerender(<GuidedStudio {...props} scene={widened(depth, revision)} refusedMessage={refusedMessage} history={{ ...props.history, ...history }} />);
+  // Saved: said once, then a refusal takes it back.
+  resize("0.9");
+  show(0.9, 3, { pending: true });
+  expect(announced()).toBe("");
+  show(0.9, 4);
+  expect(announced()).toBe("Depth 0.90 m applied.");
+  expect(screen.getByTestId("guided-applied").textContent).toContain("was 0.60 m at revision 3");
+  resize("1.2");
+  expect(announced()).toBe("");
+  show(1.2, 4, { pending: true });
+  show(0.9, 4, { refused: { message: "Outside" } }, "Outside");
+  expect(announced()).toBe("");
+  expect(screen.queryByTestId("guided-applied")).toBeNull();
+  // Held offline, then a conflict with a newer revision.
+  resize("1.3");
+  show(1.3, 4, { unsaved: "offline" });
+  expect(announced()).toBe("");
+  show(0.7, 5, { conflict: { batches: [] } });
+  show(0.7, 6);
+  expect(announced()).toBe("");
+  // Held, then saved after reconnecting.
+  resize("1.4");
+  show(1.4, 6, { unsaved: "offline" });
+  expect(announced()).toBe("");
+  show(1.4, 7);
+  expect(announced()).toBe("Depth 1.40 m applied.");
+});
+
+it("warns before a reload while a typed size or name is not applied, and Esc clears it", () => {
+  renderGuided({ selected: ["Bench 2"] });
+  const warns = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  const length = screen.getByLabelText("Length") as HTMLInputElement;
+  expect(warns()).toBe(false);
+  length.focus();
+  fireEvent.change(length, { target: { value: "3.4" } });
+  expect(warns()).toBe(true);
+  fireEvent.keyDown(length, { key: "Escape" });
+  expect(length.value).toBe("3");
+  expect(warns()).toBe(false);
+  if (!screen.queryByRole("complementary")) fireEvent.click(screen.getByRole("button", { name: "Adjust" }));
+  fireEvent.click(screen.getByRole("button", { name: "Rename Bench 2" }));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Quay" } });
+  expect(warns()).toBe(true);
+  fireEvent.keyDown(screen.getByLabelText("Name"), { key: "Escape" });
+  expect(warns()).toBe(false);
 });
