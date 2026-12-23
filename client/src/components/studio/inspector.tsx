@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { combinedBox, paletteOf, type Scene, type SceneObject, type SceneOp, type SceneLog } from "@shared/scene";
 import { CadRecipeEditor } from "./cad-recipe-editor";
-import { PlanCalibration } from "@/components/experience/plan-calibration";
 import { CAD_KIND, savedCadParamsSchema } from "@shared/native-cad/saved";
 import { PartInspector } from "./part-view";
 import { WorldInspector } from "./world-inspector";
@@ -18,6 +17,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import type { ReactNode } from "react";
 import { inspectorSection, type StudioMode } from "./mode-panels";
 import { dressSettings } from "@shared/dress";
+import { PlanCalibration } from "@/components/experience/plan-calibration";
 export function Inspector({
   scene,
   object,
