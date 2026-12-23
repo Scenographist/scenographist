@@ -668,6 +668,8 @@ async function main(argv, env) {
   }
   const transport = makeTransport({ fetch: globalThis.fetch, token: env.GITHUB_TOKEN });
   const collection = await collectRun(transport, { repository, runId, attempt: Number(attemptText), expect });
+  // A stored attempt is final, so one with a download that may still succeed is left for another run.
+  if (collection.artifacts.some((a) => a.downloadTransient)) fail('download-failed', 'nothing stored', null);
   const written = writeCollection(flags.out, collection);
   for (const a of collection.artifacts) console.log(`${a.outcome}\t${a.artifact.name}\t${a.problems.join(',')}`);
   console.error(`collector: ${written.length} artifact(s) written`);

@@ -681,6 +681,31 @@ test('outcomes and problem codes are closed', async () => {
   assert.ok(new CollectorError('x') instanceof Error);
 });
 
+test('the CLI stores nothing while a download may still succeed', () => {
+  const dir = tmp();
+  try {
+    const listed = { total_count: 1, artifacts: [{ id: 1, name: 'report', size_in_bytes: 10, digest: `sha256:${'a'.repeat(64)}`, expired: false, created_at: runMeta().run_started_at, workflow_run: { id: Number(RUN_ID), head_sha: SHA } }] };
+    const go = (status) => {
+      const code = `globalThis.fetch = async (u) => {
+        const path = new URL(u).pathname;
+        if (path.endsWith('/zip')) return new Response(null, { status: ${status} });
+        return new Response(JSON.stringify(path.endsWith('/artifacts') ? ${JSON.stringify(listed)} : ${JSON.stringify(runMeta())}));
+      };`;
+      return spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(code)}`, CLI, REPO, RUN_ID, '1', '--out', dir], { encoding: 'utf8', env: { PATH: process.env.PATH } });
+    };
+    for (const status of [401, 503]) {
+      const r = go(status);
+      assert.deepEqual([r.status, r.stderr], [2, 'collector: download-failed\n'], String(status));
+      assert.deepEqual(readdirSync(dir), []);
+    }
+    // One that is really gone is stored, as missing.
+    const gone = go(410);
+    assert.deepEqual([gone.status, gone.stdout], [1, 'missing\treport\texpired\n'], gone.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the CLI refuses bad arguments without any network call', () => {
   for (const args of [[], [REPO, RUN_ID, 'x', '--out', '/tmp/x'], [REPO, RUN_ID, '1'], [REPO, RUN_ID, '1', '--bogus', 'x']]) {
     const r = spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', env: { PATH: process.env.PATH } });

@@ -25,7 +25,7 @@ The fields:
 - `recovered`: attempts found already on disk with no checkpoint entry (after a crash), checked and then marked done. Nothing is downloaded for them.
 - `skipped`: attempts the checkpoint already had as done.
 - `failed`: each attempt that failed this time, with its code. It is tried again by the next invocation, whether or not its run is still in the pages read.
-- `gaveUp`: failed attempts left alone because they have failed 5 times. They stay in the checkpoint with their last code for the owner to look at.
+- `gaveUp`: failed attempts left alone because they have failed 5 times. They stay in the checkpoint with their last code for the owner to look at. The command exits 1 while there are any, as it does for `failed` and `stopped`.
 - `tooManyAttempts`: runs with more than 20 attempts. Only the first 20 are collected.
 - `pending`: runs seen but not yet completed (queued, waiting for an approval, in progress). They are checked again by ID on every invocation, and never hold the walk back.
 - `complete`: `true` once the walk has reached the oldest run. Until then, each invocation takes up to `--pages` pages, newest runs first, then older history.

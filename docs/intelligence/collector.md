@@ -85,7 +85,7 @@ its artifacts verify only with that commit as an extra `"testedSha"`.
 |---|---|
 | 0 | every artifact is `verified` |
 | 1 | at least one artifact is not `verified`; one line per artifact on stdout |
-| 2 | bad arguments, unreadable or mismatched run metadata, or a store that already holds the artifact |
+| 2 | bad arguments, unreadable or mismatched run metadata, a store that already holds the artifact, or a download that may still succeed (nothing is stored: run it again) |
 
 The token needs only `actions: read`.
 

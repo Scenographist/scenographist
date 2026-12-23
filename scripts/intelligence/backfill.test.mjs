@@ -1245,6 +1245,23 @@ test('options are checked before any call', async () => {
   assert.deepEqual(api.calls, []);
 });
 
+test('the CLI does not report success while attempts are given up', () =>
+  withStore(async (out) => {
+    const c = emptyCheckpoint(REPO);
+    const go = () => {
+      const code = 'globalThis.fetch = async () => new Response(JSON.stringify({ total_count: 1, workflow_runs: [{ id: 951, run_attempt: 1, status: "completed" }] }));';
+      return spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(code)}`, CLI, REPO, '--out', out], { encoding: 'utf8', env: { PATH: process.env.PATH } });
+    };
+    c.attempts['951/1'] = { state: 'failed', tries: 5, code: 'download-transient' };
+    writeCheckpoint(out, c);
+    const r = go();
+    assert.equal(JSON.parse(r.stdout).gaveUp, 1, r.stderr);
+    assert.equal(r.status, 1);
+    c.attempts['951/1'] = { state: 'collected', tries: 5, artifacts: 0 };
+    writeCheckpoint(out, c);
+    assert.equal(go().status, 0);
+  }));
+
 test('the CLI refuses bad arguments without any network call', () => {
   for (const args of [[], [REPO], [REPO, '--out'], [REPO, '--out', '/tmp/x', '--pages', 'many'], [REPO, '--bogus', 'x']]) {
     const r = spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', env: { PATH: process.env.PATH } });
