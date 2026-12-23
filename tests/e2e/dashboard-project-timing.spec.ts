@@ -136,7 +136,7 @@ test('a confirmed empty list names the new project before the action, and cancel
   await expect(line).toContainText('No projects yet · confirmed');
   await brief.fill('Hall with a long table, six chairs, two doors and one tall window');
   const name = region.getByRole('textbox', { name: 'New project name' });
-  await expect(name).toHaveValue('Hall with a long table, six chairs, two doors and one tall window');
+  await expect(name).toHaveValue('Hall with a long table, six chairs, two doors and ');
   await name.fill('Harbour light exhibition');
   const start = region.getByRole('button', { name: 'Create project and start', exact: true });
   await expect(start).toBeEnabled();
