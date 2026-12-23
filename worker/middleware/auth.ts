@@ -58,15 +58,18 @@ const PUBLIC_PATHS = new Set([
  *  - /api/mcp     : API bearer token (#21), sets `user` and `userId`.
  *  - /api/host-files/ : signed URL (#31); the route verifies the token in its
  *    path and sets nothing. Only the GPU host's file reads and uploads.
+ *  - /api/fleet/v1/attempts/ : node credential (#381); the route checks it and
+ *    the attempt's lease, and sets nothing.
  */
 export const AUTHENTICATORS: ReadonlyArray<{
   prefix: string;
-  name: "link-token" | "bearer" | "signed-url";
+  name: "link-token" | "bearer" | "signed-url" | "node-key";
   authenticate: MiddlewareHandler<AppEnv>;
 }> = [
   { prefix: "/api/review/", name: "link-token", authenticate: reviewLinkAuth },
   { prefix: "/api/mcp", name: "bearer", authenticate: bearerAuth },
   { prefix: "/api/host-files/", name: "signed-url", authenticate: (_c, next) => next() },
+  { prefix: "/api/fleet/v1/attempts/", name: "node-key", authenticate: (_c, next) => next() },
 ];
 
 export function authenticatorFor(pathname: string) {
