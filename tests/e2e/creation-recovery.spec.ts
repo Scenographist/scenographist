@@ -208,3 +208,132 @@ test('a certain refusal says why and keeps the form; signed out and too many req
   expect(new Set(ids.slice(1)).size).toBe(1); // … the one that could pass later was kept.
   expect((await saved(context)).scenes.map((s) => s.title)).toEqual(['Synthetic refused']);
 });
+
+const focused = (page: Page) => page.evaluate(() => {
+  const at = document.activeElement;
+  return !at || at === document.body ? 'nothing' : at.textContent!.trim().slice(0, 60);
+});
+
+test('the late reply of an earlier scene leaves the newer unconfirmed one alone, and Retry makes no second copy', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await fixtureOwner(context, 's543-order');
+  await page.goto('/dashboard');
+  let deliver!: () => void;
+  const held = new Promise<void>((resolve) => { deliver = resolve; });
+  await page.route(CREATE, async (route) => {
+    const { title } = route.request().postDataJSON() as { title: string };
+    const response = await route.fetch();
+    expect(response.status()).toBe(201);
+    if (title === 'Synthetic beta') return route.abort('failed');
+    await held;
+    await route.fulfill({ response });
+  });
+  await page.getByRole('button', { name: /^Start blank/ }).click();
+  await panel(page).getByLabel('Scene name', { exact: true }).fill('Synthetic alpha');
+  await panel(page).getByRole('button', { name: /^Create (project and )?scene/ }).click();
+  await expect.poll(async () => (await saved(context)).scenes.length).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect(notice(page)).toContainText('“Synthetic alpha” was saved');
+  await page.getByTestId('button-new-scene-header').click();
+  await createUnconfirmed(page, 'Synthetic beta');
+
+  const answered = page.waitForResponse((r) => r.url().endsWith('/api/scenes/create'));
+  deliver();
+  await (await answered).finished();
+  await page.waitForTimeout(500); // The page has handled the reply; nothing on it may have moved.
+  await expect(interrupted(page)).toContainText('Synthetic beta');
+  expect(await stored(page)).toBe(1);
+  await page.unroute(CREATE);
+  await interrupted(page).getByRole('button', { name: 'Retry once' }).click();
+  await expect(page).toHaveURL(/\/studio\//);
+  expect((await saved(context)).scenes.map((s) => s.title).sort()).toEqual(['Synthetic alpha', 'Synthetic beta']);
+});
+
+test('a refused request found by the brief entry puts its own choices back', async ({ page, context }) => {
+  test.setTimeout(90_000);
+  await fixtureOwner(context, 's543-brief');
+  await page.goto('/dashboard');
+  await page.route(CREATE, (route) => route.abort('internetdisconnected'));
+  await page.getByRole('button', { name: /^Try a sample/ }).click();
+  await panel(page).getByLabel('Project name', { exact: true }).fill('Synthetic kept project');
+  await createUnconfirmed(page, 'Synthetic kept');
+  await page.unroute(CREATE);
+  await page.route(CREATE, (route) => route.fulfill({ status: 403, json: { error: 'Forbidden' } }));
+  await page.reload();
+  await expect(notice(page)).toContainText('No saved scene was found');
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('scenographist:new-scene', { detail: { brief: 'Synthetic brief words' } })));
+  await interrupted(page).getByRole('button', { name: 'Retry once' }).click();
+  await expect(sheet(page).getByRole('alert')).toContainText('Your choices are kept');
+  await expect(panel(page).getByLabel('Scene name', { exact: true })).toHaveValue('Synthetic kept');
+  await expect(panel(page).getByLabel('Project name', { exact: true })).toHaveValue('Synthetic kept project');
+  await expect(panel(page).getByRole('radio', { name: /Try a sample/ })).toBeChecked();
+  await panel(page).getByText('More options').click();
+  await panel(page).getByRole('button', { name: 'Write a brief instead' }).click();
+  await expect(sheet(page).getByLabel('Design brief or script page')).toHaveValue('Synthetic brief words');
+});
+
+test('keyboard focus stays on the notice and beside a refusal', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await fixtureOwner(context, 's543-focus');
+  await page.goto('/projects');
+  let refuse = true;
+  await page.route(CREATE, async (route) => {
+    if (refuse) return route.fulfill({ status: 413, json: { error: 'Too large' } });
+    expect((await route.fetch()).status()).toBe(201);
+    await route.abort('failed');
+  });
+  await page.getByRole('button', { name: 'New scene · free' }).click();
+  await expect(panel(page)).toBeVisible();
+  const create = panel(page).getByRole('button', { name: /^Create project and scene/ });
+  await create.focus();
+  await page.keyboard.press('Enter');
+  await expect(panel(page).getByRole('alert')).toBeVisible();
+  await expect(create).toBeFocused();
+
+  refuse = false;
+  await page.route(LOOKUP, (route) => route.abort('internetdisconnected'));
+  await page.keyboard.press('Enter');
+  await expect(interrupted(page).getByRole('status')).toContainText('connection lost');
+  await expect(interrupted(page).getByRole('button', { name: 'Retry once' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  const proceed = notice(page).getByRole('button', { name: 'Continue scene' });
+  await expect(notice(page)).toContainText('could not be checked');
+  await proceed.focus();
+  await page.keyboard.press('Enter');
+  await expect(interrupted(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(sheet(page)).toHaveCount(0);
+  await expect(proceed).toBeFocused();
+
+  await page.unroute(LOOKUP);
+  await page.reload();
+  await expect(notice(page)).toContainText('was saved');
+  await notice(page).getByRole('button', { name: 'Dismiss' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(notice(page)).toHaveCount(0);
+  expect(await focused(page)).not.toBe('nothing');
+});
+
+test('another account signed in elsewhere, or an ended session, is not taken for an answer', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await fixtureOwner(context, 's543-switched');
+  await page.goto('/dashboard');
+  await loseReply(page);
+  await page.getByRole('button', { name: /^Start blank/ }).click();
+  await createUnconfirmed(page, 'Synthetic elsewhere');
+  const mine = await context.cookies();
+  // The page keeps showing the first account while its cookie becomes the second's.
+  await context.clearCookies();
+  await fixtureOwner(context, 's543-switched-to');
+  await page.keyboard.press('Escape');
+  await expect(notice(page)).toContainText('could not be checked');
+  await expect(notice(page)).not.toContainText('No saved scene was found');
+
+  await context.clearCookies();
+  await notice(page).getByRole('button', { name: 'Continue scene' }).click();
+  await expect(interrupted(page).getByRole('status')).toContainText('could not be checked');
+  await interrupted(page).getByRole('button', { name: 'Start a different scene' }).click();
+  await expect(sheet(page).getByTestId('creation-recovered')).toContainText('Whether “Synthetic elsewhere” was saved could not be checked');
+  await context.addCookies(mine);
+  expect((await saved(context)).scenes.map((s) => s.title)).toEqual(['Synthetic elsewhere']);
+});

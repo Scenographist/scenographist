@@ -4,7 +4,7 @@ import type { Scene } from '../../shared/scene';
 import { defaultTakeCamera } from '../../shared/takes';
 import { ownedProject } from '../routes/projects';
 import { projectId, sceneId, takeId, now } from '../lib/ids';
-import { ApiError, notFound } from '../lib/errors';
+import { ApiError } from '../lib/errors';
 import { toScene, type SceneRow } from '../db/rows';
 
 interface Receipt { request: string; project_id: string; scene_id: string; take_id: string; completed: number; created_at: string }
@@ -63,6 +63,6 @@ export async function creationOutcome(env: Env, userId: string, requestId: strin
     LEFT JOIN scenes s ON s.id=c.scene_id AND s.user_id=c.user_id
     WHERE c.user_id=? AND c.request_id=? AND c.completed=1`)
     .bind(userId, requestId).first<{ id: string | null; project_id: string; title: string }>();
-  if (!row) throw notFound('No saved scene is recorded for this request');
+  if (!row) throw new ApiError(404, 'No saved scene is recorded for this request', { account: userId });
   return row.id ? { state: 'saved', scene: { id: row.id, projectId: row.project_id, title: row.title } } : { state: 'deleted' };
 }

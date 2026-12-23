@@ -33,6 +33,23 @@ function useOnline() {
   return online;
 }
 
+/**
+ * The action is disabled while it is sent, or replaced with the view it was
+ * in, and either drops focus to the page or the sheet. After a refusal put it
+ * back on the action, or on the alert while the action is not available (#543).
+ */
+function useFocusAfterRefusal(busy: boolean, error: string) {
+  const action = useRef<HTMLButtonElement>(null), alert = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (busy || !error) return;
+    const at = document.activeElement;
+    if (at && at !== document.body && at.getAttribute("role") !== "dialog") return;
+    action.current?.focus();
+    if (document.activeElement !== action.current) alert.current?.focus();
+  }, [busy, error]);
+  return { action, alert };
+}
+
 const clock = (at: Date) => at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const row = "min-h-16 sm:min-h-14";
 
@@ -63,6 +80,7 @@ export function CreationPanel(props: {
 }) {
   const id = useId();
   const [changing, setChanging] = useState(false);
+  const focus = useFocusAfterRefusal(props.busy, props.error);
   const picker = useRef<HTMLSelectElement>(null);
   useEffect(() => { if (changing) picker.current?.focus(); }, [changing]);
   const { destination } = props;
@@ -192,7 +210,7 @@ export function CreationPanel(props: {
       </details>
 
       {props.error && (
-        <div role="alert" className="border border-destructive p-3 whitespace-pre-wrap break-words">
+        <div ref={focus.alert} tabIndex={-1} role="alert" className="border border-destructive p-3 whitespace-pre-wrap break-words">
           <span aria-hidden>▲ </span>{props.error}
         </div>
       )}
@@ -203,7 +221,7 @@ export function CreationPanel(props: {
           <Button type="button" variant="outline" className="h-11 sm:h-9" onClick={props.onCancel}>
             Cancel <kbd className="ml-2 text-xs" aria-hidden>Esc</kbd>
           </Button>
-          <Button type="submit" className="h-12 sm:h-9" disabled={!ready || props.busy}>
+          <Button ref={focus.action} type="submit" className="h-12 sm:h-9" disabled={!ready || props.busy}>
             {props.busy ? "Creating…" : action} <kbd className="ml-2 text-xs" aria-hidden>↵</kbd>
           </Button>
         </span>
@@ -232,6 +250,7 @@ export function InterruptedCreation(props: {
   onStartOver: () => void;
 }) {
   const online = useOnline();
+  const focus = useFocusAfterRefusal(props.busy, props.error);
   const { request } = props;
   const destination = request.project.kind === "new"
     ? `${request.project.title} · new`
@@ -265,7 +284,7 @@ export function InterruptedCreation(props: {
         <dd>{request.title}</dd>
       </dl>
       {props.error && (
-        <div role="alert" className="border border-destructive p-3 whitespace-pre-wrap break-words">
+        <div ref={focus.alert} tabIndex={-1} role="alert" className="border border-destructive p-3 whitespace-pre-wrap break-words">
           <span aria-hidden>▲ </span>{props.error}
         </div>
       )}
@@ -275,7 +294,7 @@ export function InterruptedCreation(props: {
         </p>
       )}
       <div className="flex flex-col sm:flex-row gap-2">
-        <Button className="h-12 sm:h-9" disabled={props.busy || (exhausted && !online)} onClick={props.onRetry}>
+        <Button ref={focus.action} className="h-12 sm:h-9" disabled={props.busy || (exhausted && !online)} onClick={props.onRetry}>
           {props.busy ? "Retrying…" : exhausted ? "Create scene" : "Retry once"}
         </Button>
         <Button variant="outline" className="h-11 sm:h-9" disabled={props.busy} onClick={props.onStartOver}>Start a different scene</Button>

@@ -31,18 +31,18 @@ const other: SceneCreation = { ...request, requestId: "9c5b94b1-35ad-49bb-b118-8
 const store = (id: string, value: SceneCreation) => sessionStorage.setItem(`free-scene-creation:${id}`, JSON.stringify(value));
 const kept = (id = auth.user!.id) => sessionStorage.getItem(`free-scene-creation:${id}`) !== null;
 const saved = () => Response.json({ state: "saved", scene: { id: "scene-9", projectId: "older", title: "Synthetic lost" } });
-const absent = () => Response.json({ error: "No saved scene is recorded for this request" }, { status: 404 });
+const absent = () => Response.json({ error: "No saved scene is recorded for this request", details: { account: auth.user!.id } }, { status: 404 });
 const offline = () => Promise.reject(new TypeError("Failed to fetch"));
 const refusal = (status: number, error = "Refused") => Response.json({ error }, { status });
-type Reply = () => Response | Promise<Response>;
+type Reply = (sent: SceneCreation) => Response | Promise<Response>;
 
 function setup({ account, lookup, create = offline, page = true }: { account: string; lookup: Reply; create?: Reply; page?: boolean }) {
   auth.user = { id: account };
   const calls: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     calls.push(`${init?.method ?? "GET"} ${url}`);
-    if (url.startsWith("/api/scene-creations/")) return lookup();
-    if (url === "/api/scenes/create") return create();
+    if (url.startsWith("/api/scene-creations/")) return lookup(request);
+    if (url === "/api/scenes/create") return create(JSON.parse(String(init?.body)));
     if (url === "/api/projects") return Response.json([{ id: "recent", title: "Mirror pavilion" }, { id: "older", title: "Harbour light exhibition" }]);
     if (url.includes("/price")) return Response.json({ state: "known", credits: 1, usd: 0.02, unit: "credits", minutes: 1, model: "unused", readsImages: false, imagesNote: null });
     return Response.json([]);
@@ -74,6 +74,8 @@ it.each([
   ["the server has no scene for it", absent, "No saved scene was found for it"],
   ["the server cannot be reached", offline, "could not be checked"],
   ["the server fails", () => refusal(500), "could not be checked"],
+  ["the browser is signed in to another account now", () => Response.json({ error: "None", details: { account: "someone-else" } }, { status: 404 }), "could not be checked"],
+  ["something other than Scenographist answers 404", () => new Response("<html>", { status: 404 }), "could not be checked"],
   ["the answer is not one the page knows", () => Response.json([{ title: "Synthetic lost" }]), "could not be checked"],
 ])("keeps a request not confirmed when %s", async (_name, lookup, text) => {
   store("open-a", request);
@@ -84,7 +86,7 @@ it.each([
   fireEvent.click(screen.getByRole("button", { name: "Continue scene" }));
   const interrupted = await screen.findByTestId("creation-interrupted");
   expect(within(interrupted).getByRole("status").textContent).toContain("Not confirmed");
-  expect(screen.queryByTestId("creation-notice")).toBeNull(); // The sheet speaks for it now.
+  expect(screen.getByTestId("creation-notice")).toHaveProperty("hidden", true); // The sheet speaks for it now.
   expect(writes()).toEqual([]);
 });
 
@@ -215,6 +217,114 @@ it("Start a different scene names the scene the request had saved, or leaves the
   const panel = await screen.findByTestId("creation-panel");
   await waitFor(() => expect(within(panel).getByTestId("creation-destination").textContent).toBe("Mirror pavilion"));
   expect(writes()).toEqual([]);
+});
+
+it("Start a different scene says what stays unknown when the server cannot be asked", async () => {
+  store("unknown-a", request);
+  const { writes } = setup({ account: "unknown-a", lookup: offline, page: false });
+  act(() => openNewScene());
+  await waitFor(() => expect(within(screen.getByTestId("creation-interrupted")).getByRole("status").textContent).toContain("could not be checked"));
+  fireEvent.click(screen.getByRole("button", { name: "Start a different scene" }));
+  const row = await screen.findByTestId("creation-recovered");
+  expect(row.textContent).toContain("Whether “Synthetic lost” was saved could not be checked");
+  expect(within(row).queryByRole("link", { name: "Open scene" })).toBeNull();
+  expect(await screen.findByTestId("creation-panel")).toBeTruthy();
+  expect(kept()).toBe(false);
+  expect(writes()).toEqual([]);
+});
+
+const reply = (r: SceneCreation) => Response.json({ id: `scene-${r.title}`, projectId: "recent", title: r.title }, { status: 201 });
+
+it.each([
+  ["saved", reply, "saved"],
+  ["refused", () => refusal(403), "none"],
+])("an earlier request %s late never drops the newer unconfirmed one", async (_name, answer, found) => {
+  let first: SceneCreation | undefined, deliver!: (r: Response) => void;
+  const ids: Record<string, string[]> = {};
+  setup({ account: `order-${found}`,
+    lookup: () => found === "saved" ? Response.json({ state: "saved", scene: { id: "scene-Kept name", projectId: "recent", title: "Kept name" } }) : absent(),
+    create: (sent) => {
+      (ids[sent.title] ??= []).push(sent.requestId);
+      if (!first) { first = sent; return new Promise<Response>((resolve) => { deliver = resolve; }); }
+      return ids[sent.title].length === 1 ? offline() : reply(sent);
+    } });
+  await fillAndCreate();
+  await waitFor(() => expect(first).toBeTruthy());
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  if (found === "saved") await waitFor(() => expect(screen.getByTestId("creation-notice").textContent).toContain("was saved"));
+  act(() => openNewScene());
+  if (found === "none") fireEvent.click(await screen.findByRole("button", { name: "Start a different scene" }));
+  const panel = await screen.findByTestId("creation-panel");
+  await waitFor(() => expect(within(panel).getByTestId("creation-destination").textContent).toBe("Mirror pavilion"));
+  fireEvent.change(within(panel).getByLabelText(/Scene name/), { target: { value: "Newer" } });
+  await waitFor(() => expect(within(panel).getByRole("button", { name: /^Create scene/ })).toHaveProperty("disabled", false));
+  fireEvent.click(within(panel).getByRole("button", { name: /^Create scene/ }));
+  await waitFor(() => expect(within(screen.getByTestId("creation-interrupted")).getByRole("status").textContent).toContain("connection lost"));
+  await act(async () => { deliver(answer(first!)); await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(screen.getByTestId("creation-interrupted").textContent).toContain("Newer");
+  expect(kept()).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Retry once" }));
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith("/studio/scene-Newer"));
+  expect(ids.Newer).toHaveLength(2);
+  expect(new Set(ids.Newer).size).toBe(1); // The same request, so it cannot make a second scene.
+});
+
+it("a failed retry is not called unconfirmed once the first attempt's reply has arrived", async () => {
+  const answers: { resolve: (r: Response) => void; reject: (e: Error) => void }[] = [];
+  setup({ account: "both-a", lookup: absent, create: () => new Promise<Response>((resolve, reject) => { answers.push({ resolve, reject }); }) });
+  await fillAndCreate();
+  await waitFor(() => expect(answers).toHaveLength(1));
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  fireEvent.click(await screen.findByRole("button", { name: "Continue scene" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry once" }));
+  await waitFor(() => expect(answers).toHaveLength(2));
+  await act(async () => answers[0].resolve(Response.json({ id: "scene-1", projectId: "recent", title: "Kept name" }, { status: 201 })));
+  expect(screen.getByTestId("creation-recovered").textContent).toContain("“Kept name” was saved");
+  await act(async () => answers[1].reject(new TypeError("Failed to fetch")));
+  expect(screen.getByTestId("creation-panel")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("a request refused in a sheet opened for a brief comes back whole, its new project's category too", async () => {
+  const sent: SceneCreation[] = [];
+  store("brief-a", { ...request, project: { kind: "new", title: "Kept project", category: "film-scenography" } });
+  setup({ account: "brief-a", lookup: absent, create: (r) => { sent.push(r); return refusal(403); }, page: false });
+  act(() => openNewScene({ brief: "A brief of its own" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry once" }));
+  const panel = await screen.findByTestId("creation-panel");
+  expect(within(panel).getByRole("alert").textContent).toContain("Your choices are kept");
+  expect(within(panel).getByLabelText(/Scene name/)).toHaveProperty("value", "Synthetic lost");
+  expect(within(panel).getByLabelText(/Project name/)).toHaveProperty("value", "Kept project");
+  const create = within(panel).getByRole("button", { name: /^Create scene/ });
+  await waitFor(() => expect(create).toHaveProperty("disabled", false));
+  fireEvent.click(create);
+  await waitFor(() => expect(sent).toHaveLength(2));
+  expect({ ...sent[1], requestId: "" }).toEqual({ ...sent[0], requestId: "" });
+  fireEvent.click(within(panel).getByRole("button", { name: "Write a brief instead" }));
+  expect(await screen.findByLabelText("Design brief or script page")).toHaveProperty("value", "A brief of its own");
+});
+
+it("a refused request's project does not open its saved brief run over the choices", async () => {
+  store("run-a", request);
+  sessionStorage.setItem("breakdown-draft:older", "run-1");
+  const { calls } = setup({ account: "run-a", lookup: absent, create: () => refusal(403), page: false });
+  act(() => openNewScene());
+  fireEvent.click(await screen.findByRole("button", { name: "Retry once" }));
+  await waitFor(() => expect(screen.getByTestId("creation-destination").textContent).toBe("Harbour light exhibition"));
+  expect(calls).not.toContain("GET /api/breakdowns/run-1");
+  expect(screen.getByRole("alert").textContent).toContain("Nothing was created");
+});
+
+it("when a refusal swaps the retry for the form, focus goes to the form's action", async () => {
+  store("focus-a", request);
+  setup({ account: "focus-a", lookup: absent, create: () => refusal(413), page: false });
+  act(() => openNewScene());
+  const retry = await screen.findByRole("button", { name: "Retry once" });
+  retry.focus();
+  fireEvent.click(retry);
+  await screen.findByTestId("creation-panel");
+  await waitFor(() => expect(document.activeElement?.textContent).toMatch(/^Create scene/));
 });
 
 it("choices the browser cannot store are not reported as a lost reply", async () => {

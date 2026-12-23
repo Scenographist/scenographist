@@ -94,6 +94,9 @@ it('gives another account and a signed-out caller nothing about a request', asyn
   expect(refused.status).toBe(404);
   const text = await refused.text();
   expect(text).not.toContain(scene.id); expect(text).not.toContain('My scene');
+  // It names only the caller's own account, for a page still showing another one.
+  expect(JSON.parse(text)).toMatchObject({ details: { account: other.id } });
+  expect(text).not.toContain(user.id);
   // The same answer as for a request that never existed.
   expect((JSON.parse(text) as { error: string }).error).toBe((await (await lookUp(crypto.randomUUID(), other)).json() as { error: string }).error);
   expect((await request(`/api/scene-creations/${body.requestId}`)).status).toBe(401);

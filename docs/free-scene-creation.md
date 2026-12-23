@@ -22,9 +22,14 @@ request. Acknowledgement clears it and invalidates project/scene queries.
 writes nothing: `saved` with the scene's id, project and current title,
 `deleted` when that scene has been removed since, or 404 when no creation with
 that id has committed (including another account's id and an interrupted batch).
+The 404 names the caller's own account; the page takes it for an answer only when
+that is the account it shows.
 After a reload, Scenes, Projects and the New scene sheet ask it about a stored
 request. A saved answer clears the request and offers the scene; 404 or no
 answer keeps it as not confirmed. A matching title is never used as evidence.
+Replies can arrive out of order: an answer clears only the request it is for.
+Leaving a request behind while the server cannot be asked says that its outcome
+is still unknown.
 
 The reply to a creation decides what happens to the stored request: 401 and 429
 are answered before the request is read and can pass later, so it is kept; any

@@ -212,7 +212,7 @@ function BreakdownFlow({
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const {pendingCreation,setPendingCreation,isCreationOwner,settleCreation}=useFreeSceneRecovery();
+  const {pendingCreation,setPendingCreation,isCreationPending,clearCreation,isCreationOwner,settleCreation}=useFreeSceneRecovery();
   useCreationSheetOpen();
   // #543: a request found unconfirmed when the sheet opens is looked up once;
   // after that, Retry in this sheet is what settles it.
@@ -221,6 +221,7 @@ function BreakdownFlow({
   // The request this sheet's own form made: its choices are still in the form.
   const formRequest = useRef<string | null>(null);
   const [newProjectTitle, setNewProjectTitle] = useState(initial.newProject?.title ?? "My first project");
+  const [newProjectCategory, setNewProjectCategory] = useState(initial.newProject?.category ?? "stage-design");
   const units = useDisplayUnits();
   const { user } = useAuth();
   const freeRequestKey = `free-breakdown-request:${user?.id ?? "unknown"}`;
@@ -254,6 +255,9 @@ function BreakdownFlow({
       initial.projectId ?? NEW_PROJECT,
     ),
     destinationTouched = useRef(!!initial.projectId || !!initial.newProject),
+    // The destination came back with a refused request, so its saved brief run
+    // must not take the place of the choices beside the refusal (#543).
+    destinationRestored = useRef(false),
     // Bumped on every explicit destination pick, so choosing the project that
     // is already the default still restores its saved brief run.
     [destinationPicks, setDestinationPicks] = useState(0),
@@ -296,7 +300,7 @@ function BreakdownFlow({
     if (projectId !== NEW_PROJECT) return projectId;
     creating.current ??= apiRequest("POST", "/api/projects", {
       title: newProjectTitle.trim(),
-      category: initial.newProject?.category ?? "stage-design",
+      category: newProjectCategory,
       chatType: "concept",
     })
       .then((r) => r.json())
@@ -310,7 +314,7 @@ function BreakdownFlow({
       creating.current = null;
       throw e;
     }
-  }, [projectId, initial.newProject, newProjectTitle]);
+  }, [projectId, newProjectCategory, newProjectTitle]);
   // #353: with several projects the most recent one is the selected
   // destination until the user changes it; a zero-project account gets a new
   // project proposed together with the scene.
@@ -515,7 +519,7 @@ function BreakdownFlow({
     if (initial.startBreakdown || !projectId || projectId === NEW_PROJECT) return;
     // The creation view's own default destination never pulls the user into a
     // brief run; an entry's project or the user's choice does.
-    if (modeRef.current === "create" && !destinationTouched.current) return;
+    if (modeRef.current === "create" && (!destinationTouched.current || destinationRestored.current)) return;
     const id = sessionStorage.getItem(storageKey);
     if (!id) return;
     let active = true;
@@ -601,7 +605,12 @@ function BreakdownFlow({
   };
   /** Put a refused request's choices back in the form when this form did not make it. */
   const restoreChoices = (request: SceneCreation, projectExists: boolean) => {
-    if (formRequest.current !== request.requestId && modeRef.current === "create") {
+    if (formRequest.current !== request.requestId) {
+      // Also when the sheet was opened for a brief: that form cannot show them.
+      // Its brief stays behind "Write a brief instead".
+      setMode("create");
+      setStep(breakdown ? step : 0);
+      destinationRestored.current = true;
       sceneNameTouched.current = true;
       setSceneName(request.title);
       setDiscipline(request.discipline);
@@ -610,7 +619,7 @@ function BreakdownFlow({
       setDimensions(request.bounds);
       destinationTouched.current = true;
       setProjectId(request.project.kind === "new" ? NEW_PROJECT : request.project.id);
-      if (request.project.kind === "new") setNewProjectTitle(request.project.title);
+      if (request.project.kind === "new") { setNewProjectTitle(request.project.title); setNewProjectCategory(request.project.category); }
     }
     // Its new project was saved with it: the list offers that one, not a second.
     if (projectExists && request.project.kind === "new") destinationTouched.current = false;
@@ -634,7 +643,7 @@ function BreakdownFlow({
     // An earlier attempt of this request had no certain answer: a refusal now
     // is only about this one.
     const unknownBefore = !!pendingCreation && failure?.lost !== false;
-    let sent = false;
+    let sent: string | null = null;
     try {
       const spatial = projects.find(project => project.id === destinationId)?.spatialConstraints;
       const venue = boundsSchema.safeParse({width:spatial?.width,depth:spatial?.depth,height:spatial?.height});
@@ -642,7 +651,7 @@ function BreakdownFlow({
       const request = pendingCreation ?? sceneCreationSchema.parse({
         requestId: crypto.randomUUID(),
         project: destinationId === NEW_PROJECT
-          ? { kind: "new", title: newProjectTitle.trim(), category: initial.newProject?.category ?? "stage-design" }
+          ? { kind: "new", title: newProjectTitle.trim(), category: newProjectCategory }
           : { kind: "existing", id: destinationId },
         title: title || "Untitled scene",
         discipline,
@@ -653,7 +662,7 @@ function BreakdownFlow({
       // must retry the same operation, including its original inputs.
       if (!pendingCreation) formRequest.current = request.requestId;
       setPendingCreation(request);
-      sent = true;
+      sent = request.requestId;
       let res: Response;
       try {
         res = await apiRequest("POST", "/api/scenes/create", request);
@@ -665,7 +674,7 @@ function BreakdownFlow({
         const status = errorStatus(e);
         if (refusedForGood(status)) {
           const outcome = unknownBefore || status === 409
-            ? await lookUpCreation(request.requestId).catch(() => null)
+            ? await lookUpCreation(request.requestId, user?.id).catch(() => null)
             : { state: "none" as const };
           if (outcome?.state === "saved") {
             settleCreation(outcome, request);
@@ -673,7 +682,7 @@ function BreakdownFlow({
             return;
           }
           if (outcome) {
-            setPendingCreation(null);
+            clearCreation(request.requestId);
             if (!isCreationOwner() || !mounted.current) return;
             restoreChoices(request, outcome.state === "deleted");
             if (status === 404 || status === 409) refreshProjects();
@@ -689,7 +698,7 @@ function BreakdownFlow({
         throw e;
       }
       const scene = (await res.json()) as Scene;
-      if (!isCreationOwner() || (mounted.current && isCurrent())) setPendingCreation(null);
+      if (!isCreationOwner() || (mounted.current && isCurrent())) clearCreation(request.requestId);
       // The sheet was closed before the reply: the page behind it says so.
       else settleCreation({ state: "saved", scene: { id: scene.id, projectId: scene.projectId, title: scene.title ?? request.title } }, request);
       if (!isCreationOwner()) return;
@@ -702,6 +711,14 @@ function BreakdownFlow({
       if (!mounted.current) return;
       if (!sent) {
         setError("These choices could not be sent. Check the names and the scene size, then create again. Nothing was created.");
+        return;
+      }
+      // An earlier attempt's reply arrived meanwhile: the scene is saved, and
+      // this answer changes nothing.
+      if (!isCreationPending(sent)) {
+        setFailures(0);
+        setFailure(null);
+        refreshProjects();
         return;
       }
       const reason = e instanceof Error ? serverReason(e.message) : "Could not create scene";
@@ -811,15 +828,16 @@ function BreakdownFlow({
       ),
     });
   };
-  /** Leave the unconfirmed request behind. If it did save a scene, name it. */
+  /** Leave the unconfirmed request behind. If it did save a scene, name it; if
+   * the server cannot say, name what is still unknown. */
   const startOver = async () => {
     if (!pendingCreation || sending.current) return;
     sending.current = true;
     setBusy(true);
-    const outcome = await lookUpCreation(pendingCreation.requestId).catch(() => null);
+    const outcome = await lookUpCreation(pendingCreation.requestId, user?.id).catch(() => null);
     sending.current = false;
-    if (outcome?.state === "saved") settleCreation(outcome, pendingCreation);
-    else setPendingCreation(null);
+    if (!outcome || outcome.state === "saved") settleCreation(outcome ?? { state: "unknown" }, pendingCreation);
+    else clearCreation(pendingCreation.requestId);
     if (!mounted.current) return;
     setBusy(false); setError(""); setFailures(0); setFailure(null);
     refreshProjects();
@@ -843,7 +861,7 @@ function BreakdownFlow({
       <CreationPanel
         destination={destination}
         projectId={destinationId}
-        onProjectChange={(id) => { destinationTouched.current = true; setProjectId(id); setDestinationPicks(n => n + 1); }}
+        onProjectChange={(id) => { destinationTouched.current = true; destinationRestored.current = false; setProjectId(id); setDestinationPicks(n => n + 1); }}
         projectName={newProjectTitle}
         onProjectNameChange={setNewProjectTitle}
         sceneName={sceneName}

@@ -31,13 +31,16 @@ export const sceneCreationSchema = z.object({
 export type SceneCreation = z.infer<typeof sceneCreationSchema>;
 
 /** What the server knows of a creation request whose reply was lost (#543):
- * GET /api/scene-creations/:requestId. No committed creation answers 404. */
+ * GET /api/scene-creations/:requestId. */
 export const creationOutcomeSchema = z.discriminatedUnion('state', [
   z.object({ state: z.literal('saved'), scene: z.object({ id: z.string(), projectId: z.string(), title: z.string() }) }),
   /** It was saved, and its scene has been deleted since. */
   z.object({ state: z.literal('deleted') }),
 ]);
 export type CreationOutcome = z.infer<typeof creationOutcomeSchema>;
+/** The 404 for no committed creation names the caller's own account: the page
+ * may still show another one than the browser is now signed in to. */
+export const absentCreationSchema = z.object({ details: z.object({ account: z.string() }) });
 
 /** The sample's objects laid out inside the requested bounds, or an error
  * naming why they do not fit. Deterministic, so a replay builds the same scene. */
