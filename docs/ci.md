@@ -403,6 +403,23 @@ workflows are not covered.
 synthetic marker, missing reports, unexpected files, and clean controls) and
 fails if an upload in `ci.yml` loses its check or its condition.
 
+## Slow Ubuntu mirror
+
+`receiving-blender` installs Blender (189 MB, 160 packages) with
+`scripts/ci/apt-install.sh`. The runner image lists Azure's Ubuntu mirror first
+and `archive.ubuntu.com` second, and `apt` changes mirror on an error but not on
+low speed. On 22 December 2026 the install step took 25 to 120 seconds in 27 of
+32 runs and 9 to 15 minutes in the other five, once past the job's 15 minutes.
+
+The script gives the first download 180 seconds. After that it removes the Azure
+line from the runner's mirror list and continues from the archive, keeping the
+packages already downloaded. `apt` still checks every package against Ubuntu's
+signed index. The run shows a warning when this happens. A download that fails
+twice fails the job.
+
+Browser jobs install their packages through `playwright install --with-deps` and
+do not use this script.
+
 ## Not yet shown on GitHub Actions
 
 None of this branch has run on GitHub. The first pull request run should

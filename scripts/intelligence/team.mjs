@@ -9,7 +9,7 @@ import { FORBIDDEN_ACTIONS, TASK_SCHEMA, checkReviews, digest, globMatcher, rout
 
 import { worktreeAt } from './controlled-exec.mjs';
 
-export const PLAN_SCHEMA = 'sceno.intelligence.team-plan/v1';
+export const PLAN_SCHEMA = 'sceno.intelligence.team-plan/v2';
 export const HANDOFF_SCHEMA = 'sceno.intelligence.handoff/v1';
 export const APPROVAL_SCHEMA = 'sceno.intelligence.human-approval/v1';
 export const BROKER_SCHEMA = 'sceno.intelligence.broker-decision/v1';
@@ -47,6 +47,7 @@ export function decompose(task, rolesDoc) {
   }
   const subtasks = Array.from(groups.entries()).map(([key, paths], i) => ({
     id: `${task.id}-${i + 1}`,
+    taskClass: task.taskClass,
     paths,
     actions: [...task.actions],
     dependsOn: [],
@@ -84,7 +85,7 @@ export function checkPlan(plan, rolesDoc, evaluations, policy) {
   const pathOwner = new Map();
   const branches = new Set();
   for (const s of plan.subtasks ?? []) {
-    for (const k of Object.keys(s)) if (!['id', 'paths', 'actions', 'dependsOn', 'branch'].includes(k)) out.push(problem('unknown-field', `${s.id}.${k}`));
+    for (const k of Object.keys(s)) if (!['id', 'taskClass', 'paths', 'actions', 'dependsOn', 'branch'].includes(k)) out.push(problem('unknown-field', `${s.id}.${k}`));
     if (!ID.test(s.id ?? '')) out.push(problem('id', String(s.id)));
     if (ids.has(s.id)) out.push(problem('duplicate-id', s.id));
     ids.add(s.id);
@@ -112,7 +113,7 @@ export function checkPlan(plan, rolesDoc, evaluations, policy) {
   if (out.length) return { ok: false, problems: out, routes: [], order: [] };
   const routes = plan.subtasks.map((s) => ({
     subtaskId: s.id,
-    decision: route({ schema: TASK_SCHEMA, id: s.id, baseSha: plan.baseSha, paths: s.paths, domains: [], actions: s.actions }, rolesDoc, evaluations, policy),
+    decision: route({ schema: TASK_SCHEMA, id: s.id, baseSha: plan.baseSha, taskClass: s.taskClass, paths: s.paths, domains: [], actions: s.actions }, rolesDoc, evaluations, policy),
   }));
   return { ok: true, problems: [], routes, order, planDigest: digest(plan) };
 }

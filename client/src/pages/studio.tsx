@@ -1,3 +1,4 @@
+import { hasNativeGeometry } from "@/components/studio/native-starters";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useAuth } from "@/hooks/use-auth";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -63,9 +64,12 @@ import {
   useSceneJobs,
 } from "@/components/studio/dress";
 import { apiRequest } from "@/lib/queryClient";
+import { serverReason } from "@/lib/request-reason";
 import {
   DressEmptyNote,
+  EditConflictBanner,
   RefusedEditBanner,
+  sceneGone,
   SceneLoadFailed,
 } from "@/components/studio/studio-states";
 import { rejectedPrimitive } from "@/components/studio/blockout";
@@ -538,11 +542,12 @@ export default function Studio() {
         Loading scene…
       </div>
     );
-  if (query.error || !scene)
+  if (!scene || sceneGone(query.error))
     return (
       <SceneLoadFailed
         error={query.error}
         retrying={query.isFetching}
+        unsaved={!!query.unsaved}
         onRetry={() => void query.refetch()}
         onNewScene={() => openNewScene({ projectId })}
       />
@@ -692,6 +697,8 @@ export default function Studio() {
           onSelect={choose}
           onEdit={edit}
           disabled={query.pending}
+          unsaved={!!query.unsaved}
+          unsavedReason={query.unsavedReason}
           assetUrl={resolveAsset}
           onDress={() => changeMode("Dress")}
           estimate={<DressEstimateLine scene={scene} />}
@@ -734,7 +741,7 @@ export default function Studio() {
           explode={explode}
           onDoubleSelect={setIsolated}
         />
-        {scene.objects.length === 0 && mode !== "Blockout" && (
+        {scene.objects.length === 0 && !hasNativeGeometry(scene) && mode !== "Blockout" && (
           <p className="absolute top-5 left-5 right-5 p-3 bg-background/90 text-xs pointer-events-none">
             Empty scene · switch to Blockout (1) to draw primitives, or use + New
             scene to break down a brief.
@@ -859,12 +866,12 @@ export default function Studio() {
           </Button>
         ))}
         <SceneHistoryControls history={query} />
-        {id && query.connection !== "live" && (
+        {id && (query.unsaved || query.connection !== "live") && (
           <span role="status" className="ml-auto text-xs text-muted-foreground">
-            {query.connection === "connecting" ? "Connecting…" : "Reconnecting · checking for saved changes…"}
+            {query.unsaved ? "Not saved yet" : query.connection === "connecting" ? "Connecting…" : "Reconnecting · checking for saved changes…"}
           </span>
         )}
-        {query.pending && (
+        {query.pending && !query.unsaved && (
           <span role="status" className="ml-auto text-xs">
             Saving…
           </span>
@@ -1004,7 +1011,7 @@ export default function Studio() {
           </Button>
         </div>
         {dockOpen && (
-          <div ref={dockContents} role="region" aria-label={`${dock} dock contents`} tabIndex={0} className="max-h-44 overflow-auto border-t focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+          <div ref={dockContents} role="region" aria-label={`${dock} dock contents`} tabIndex={0} className={`${dock === "Rehearsal" ? "max-h-[min(55dvh,36rem)]" : "max-h-44"} overflow-auto border-t focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring`}>
             {dock === "Console" ? (
               <StudioConsole rows={consoleRows} />
             ) : dock === "Viewpoints" ? (
@@ -1025,7 +1032,7 @@ export default function Studio() {
               <RehearsalDock scene={scene} />
             ) : dock === "Outputs" ? (
               jobs.error ? (
-                <p role="alert">{jobs.error.message}</p>
+                <p role="alert">{serverReason(jobs.error.message)}</p>
               ) : (
                 <StudioOutputs rows={jobs.data ?? []} />
               )
@@ -1038,6 +1045,8 @@ export default function Studio() {
         )}
       </div>
       </>}</>}
+      <EditConflictBanner scene={scene} conflict={query.conflict} busy={query.pending || !!query.unsaved}
+        onSave={() => void query.resolveConflict()} onKeep={query.dismissConflict} />
       <PendingWalk sceneId={scene.id} requested={walkRequested} onDone={walkDone} />
       <TakesPanel
         scene={scene}

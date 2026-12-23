@@ -69,6 +69,11 @@ interoperability with every professional CAD application.
 
 ## Architecture comparison (primary sources checked 2026-12-08)
 
+> **Historical notice (22 December 2026, #440).** Zoo appears below as a candidate route
+> and as an owner decision. Decision D1 in the register of #439 rules out hosted model,
+> CAD and generation services. The Zoo options and the request for its terms, price and
+> credentials are closed. The in-house kernel options stay open.
+
 | Option | Licensing / deployment | Accuracy, editability and STEP | Cost, Cloudflare and security |
 | --- | --- | --- | --- |
 | Current restricted construction | Repository licence; pure TypeScript | Analytic orthogonal solids, editable JSON, independently read-back STEP; deliberately narrow operations | No provider fee; bounded Worker CPU/memory, no subprocesses or executable input |

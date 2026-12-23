@@ -12,6 +12,7 @@ import { handleGenerationBatch, startJob, type GenerationMessage } from "../queu
 import type { GenerationJob } from "../../shared/dress";
 import type { JobDetail, JobTree } from "../../shared/schema";
 import { ApiError } from "../lib/errors";
+import { reconcileWorkspaceJob, reserveWorkspaceCredits, workspaceCreditBalance } from "../services/workspace-credits";
 
 let owner: TestUser, other: TestUser;
 const cancel = (user: TestUser, id: string, body?: unknown) =>
@@ -160,6 +161,18 @@ describe("queue consumer", () => {
     expect(await row(job.id)).toMatchObject({ status: "cancelled", cost_credits: null });
   });
   const quote = 25;
+  const reservation = { id: "cancel-quote", version: "fixture-v1", capMicrocredits: 25_000_000 };
+  const fundAndReserve = async (jobId: string) => {
+    await env.DB.prepare("INSERT INTO workspace_credit_wallets VALUES (?, ?)").bind(owner.id, reservation.capMicrocredits).run();
+    expect(await reserveWorkspaceCredits(env.DB, owner.id, jobId, reservation)).toBe("reserved");
+  };
+  const tryRelease = async (jobId: string, finishedAt?: string | null) => {
+    const finished = finishedAt ?? (await row(jobId))?.finished_at;
+    if (!finished) throw new Error("Cancellation timestamp missing");
+    return reconcileWorkspaceJob(env.DB, owner.id, jobId, `cancel-${jobId}`, reservation, {
+      kind: "cancelled-before-start", finishedAt: finished,
+    });
+  };
   it("keeps the quote and records the provider task when cancel lands while the paid submission is in flight", async () => {
     let release!: (task: TaskState) => void;
     let entered!: () => void;
@@ -175,16 +188,22 @@ describe("queue consumer", () => {
     restore();
     restore = registerAdapter({ kind: "prompt", provider: "tripo", secret: "TRIPO_API_KEY", start, cancel: providerCancel, poll: async () => ({ status: "running", progress: 0 }) });
     const job = await insertJob(env, { userId: owner.id, request: { kind: "prompt", provider: "tripo", userId: owner.id, prompt: "mock" } });
+    await fundAndReserve(job.id);
     const running = startJob(messages[0], env);
     await inStart;
-    expect((await cancel(owner, job.id)).status).toBe(200);
-    // The claim already made the row running: the quote is not released.
-    expect(await row(job.id)).toMatchObject({ status: "cancelled", cost_credits: quote });
-    release({ taskId: "remote-late", stage: "model", quality: null });
+    try {
+      expect((await cancel(owner, job.id)).status).toBe(200);
+      expect(await row(job.id)).toMatchObject({ status: "cancelled", cost_credits: quote });
+      expect(await tryRelease(job.id)).toBe("stale-evidence");
+    } finally {
+      release({ taskId: "remote-late", stage: "model", quality: null });
+    }
     expect(await running).toBe("skipped");
     const stored = await env.DB.prepare("SELECT status, provider_job_id, cost_credits FROM generation_jobs WHERE id = ?").bind(job.id).first();
     expect(stored).toEqual({ status: "cancelled", provider_job_id: "remote-late", cost_credits: quote });
     expect(providerCancel).toHaveBeenCalledOnce();
+    expect(await tryRelease(job.id)).toBe("stale-evidence");
+    expect(await workspaceCreditBalance(env.DB, owner.id)).toEqual({ available: 0, reserved: reservation.capMicrocredits, spent: 0 });
   });
   it("releases the quote when the provider explicitly refuses a submission cancelled in flight", async () => {
     let reject!: (e: unknown) => void;
@@ -198,12 +217,53 @@ describe("queue consumer", () => {
       return new Promise<TaskState>((_, r) => (reject = r));
     });
     const job = await insertJob(env, { userId: owner.id, request: { kind: "prompt", provider: "tripo", userId: owner.id, prompt: "mock" } });
+    await fundAndReserve(job.id);
     const running = startJob(messages[0], env);
+    const refused = expect(running).rejects.toMatchObject({ status: 400 });
     await inStart;
-    expect((await cancel(owner, job.id)).status).toBe(200);
-    reject(new ApiError(400, "Prompt refused"));
-    await expect(running).rejects.toMatchObject({ status: 400 });
+    try {
+      expect((await cancel(owner, job.id)).status).toBe(200);
+      expect(await tryRelease(job.id)).toBe("stale-evidence");
+    } finally {
+      reject(new ApiError(400, "Prompt refused"));
+    }
+    await refused;
     const stored = await env.DB.prepare("SELECT status, provider_job_id, cost_credits FROM generation_jobs WHERE id = ?").bind(job.id).first();
     expect(stored).toEqual({ status: "cancelled", provider_job_id: null, cost_credits: null });
+    expect(await tryRelease(job.id)).toBe("settled");
+    expect(await tryRelease(job.id)).toBe("unchanged");
+    expect(await workspaceCreditBalance(env.DB, owner.id)).toEqual({ available: reservation.capMicrocredits, reserved: 0, spent: 0 });
+  });
+
+  it("releases after the consumer confirms cancellation during local preparation", async () => {
+    const job = await insertJob(env, { userId: owner.id, request: { kind: "prompt", provider: "tripo", userId: owner.id, prompt: "mock" } });
+    await fundAndReserve(job.id);
+    const referenceKey = `users/${owner.id}/local-reference.png`;
+    await env.BUCKET.put(referenceKey, new Uint8Array([1, 2, 3]));
+    let entered!: () => void;
+    let resume!: () => void;
+    const reading = new Promise<void>(resolve => { entered = resolve; });
+    const wait = new Promise<void>(resolve => { resume = resolve; });
+    const get = env.BUCKET.get.bind(env.BUCKET);
+    vi.spyOn(env.BUCKET, "get").mockImplementation(async (...args) => {
+      if (args[0] === referenceKey) {
+        entered();
+        await wait;
+      }
+      return get(...args);
+    });
+    const message = { ...messages[0], referenceKey };
+    const running = startJob(message, env);
+    await reading;
+    try {
+      expect((await cancel(owner, job.id)).status).toBe(200);
+      expect(await tryRelease(job.id)).toBe("stale-evidence");
+    } finally {
+      resume();
+    }
+    expect(await running).toBe("skipped");
+    expect(start).not.toHaveBeenCalled();
+    expect(await tryRelease(job.id)).toBe("settled");
+    expect(await workspaceCreditBalance(env.DB, owner.id)).toEqual({ available: reservation.capMicrocredits, reserved: 0, spent: 0 });
   });
 });

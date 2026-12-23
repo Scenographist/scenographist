@@ -27,7 +27,17 @@ Keep Draw input, Experience Studio and Review walkthrough advisory. GitHub can l
 - force pushes blocked and deletions restricted;
 - no merge queue and no path-filtered checks.
 
-Creating it waits for the owner's yes, and the live protected-merge exercise comes after that.
+**Superseded the same day.** The GitHub API shows an active repository ruleset, `Protect main` (ID 30242559), created at 2026-12-22T17:45:15Z. Read at 21:02 UTC, its rules for `main` are:
+
+- the three checks above required, each from GitHub Actions (app 15368);
+- a pull request required, with 0 approvals;
+- force pushes blocked, deletions restricted and an empty bypass list;
+- "up to date" **on**, where the prepared settings had it off. After each merge, every other open pull request must take in `main` and pass the checks again;
+- `require_extra_approval_for_unattributed_changes` on, which was not in the prepared settings. Its effect on merges here has not been tested.
+
+**Changed on 2026-12-23.** The owner turned "up to date" off. The ruleset was last updated at 08:54 UTC and, read again later that day, no longer requires it. The other rules listed above were the same; the bypass list was not read again. Pull requests can now merge without first taking in `main`, so two that pass separately can still break `main` together. Check `main` after merging pull requests that touch the same code.
+
+The live protected-merge exercise is still open: a failing check, an interrupted check and a documentation-only pull request have not been tried against this ruleset.
 
 ## Specialist contribution · #465
 

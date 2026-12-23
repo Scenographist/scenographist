@@ -30,7 +30,7 @@ import {
   type ConsumerDeps,
   type ProcessOutcome,
 } from '../src/queue.ts';
-import { APPROVAL_SQL, bindingFindings as checkBindings, entryClosure, graphFindings, LOCKDOWN_SHA256, moduleSpecifiers, withoutComments } from './binding-check.ts';
+import { APPROVAL_SQL, bindingFindings as checkBindings, entryClosure, graphFindings, indexDigest, LOCKDOWN_SHA256, METRICS_WORKER_SHA256, moduleSpecifiers, withoutComments } from './binding-check.ts';
 /** The probes below run with the index.ts digest off, so each rule is shown to catch its mutant alone; the real files are checked with it on. */
 const bindingFindings = (name: string, text: string) => checkBindings(name, text, { pinIndex: false });
 
@@ -832,6 +832,22 @@ test('static: every module the Worker bundles from outside src/ is scanned (R12-
   assert.equal(index.split(first).length, 2);
   assert.notDeepEqual(bindingFindings('index.ts', index.replace(first, '')), []);
   assert.notDeepEqual(bindingFindings('index.ts', index.replace(first, '').replace("import { parseJsonl }", `${first}import { parseJsonl }`)), []);
+});
+
+test('static: the metrics-only Worker is one pinned file with one import and one method, and src/ never imports it', () => {
+  const dir = new URL('../dlq-metrics/', import.meta.url);
+  assert.deepEqual(readdirSync(dir).sort(), ['cloudflare-workers.d.ts', 'index.ts']);
+  const text = readFileSync(new URL('index.ts', dir), 'utf8');
+  assert.equal(indexDigest(text), METRICS_WORKER_SHA256, 'dlq-metrics/index.ts differs from the reviewed one (update METRICS_WORKER_SHA256 only with a review)');
+  assert.deepEqual(moduleSpecifiers('index.ts', text), ['cloudflare:workers']);
+  const code = withoutComments(text);
+  // What the digest pins: no send, no handler, no second binding.
+  assert.doesNotMatch(code, /send|fetch|scheduled|queue\s*\(|\bany\b/i);
+  assert.deepEqual([...new Set(code.match(/INTEL_\w+/g))], ['INTEL_DLQ']);
+  assert.deepEqual([...code.matchAll(/^ {4}(?:async )?(\w+)\(/gm)].map((m) => m[1]), ['metrics']);
+  for (const mutant of [text.replace('.metrics();', '.metrics() ?? {};'), `${text}\nexport const extra = 1;\n`]) assert.notEqual(indexDigest(mutant), METRICS_WORKER_SHA256);
+  // The producer binding's name and the metrics Worker appear nowhere in the main Worker's code.
+  for (const f of sources(new URL('../src/', import.meta.url))) assert.doesNotMatch(withoutComments(f.text), /INTEL_DLQ\b|dlq-metrics|cloudflare:workers/, f.name);
 });
 
 test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only in their listed places; the Worker never writes an approval', () => {

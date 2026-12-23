@@ -136,17 +136,17 @@
       "expect": [
         "example-config-drift"
       ],
-      "find": "[[queues.producers]]\nbinding = \"INTEL_DLQ_METRICS\"\nqueue = \"sceno-intel-processing-dlq\"\n",
+      "find": "[[services]]\nbinding = \"INTEL_DLQ_METRICS\"\nservice = \"sceno-intel-dlq-metrics\"\n",
       "with": ""
     },
     {
       "id": "E-16",
-      "description": "The metrics binding points at the processing queue, so it could send work.",
+      "description": "The metrics binding is a producer on the dead-letter queue again, so the ingestion Worker could send to it.",
       "expect": [
         "example-config-drift"
       ],
-      "find": "binding = \"INTEL_DLQ_METRICS\"\nqueue = \"sceno-intel-processing-dlq\"",
-      "with": "binding = \"INTEL_DLQ_METRICS\"\nqueue = \"sceno-intel-processing\""
+      "find": "[[services]]\nbinding = \"INTEL_DLQ_METRICS\"\nservice = \"sceno-intel-dlq-metrics\"",
+      "with": "[[queues.producers]]\nbinding = \"INTEL_DLQ_METRICS\"\nqueue = \"sceno-intel-processing-dlq\""
     },
     {
       "id": "E-17",

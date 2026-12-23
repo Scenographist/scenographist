@@ -78,23 +78,30 @@ The output order does not depend on the input order.
 - **`reject`** when either limit is breached against any reference:
   - more than `maxNewFailures` fresh tasks that passed now fail (default 0);
   - any capability's mean score drops by more than `maxCapabilityDrop` (default 0.05).
-- **`hold`** in three cases:
+- **`hold`** in these cases:
   - fewer than `minFreshTasks` fresh tasks (default 5);
   - a missing result;
-  - the candidate is not at least as good as every reference.
+  - the parent is not among the references (`no-parent`);
+  - no fresh task newly passes against the parent (`no-improvement`), so a tie is never promoted;
+  - the mean score falls against any reference (`no-gain`).
 - **`promote`** otherwise.
+
+Improvement is measured against the parent, the generation being replaced. The anchor only guards against regression, so a candidate may repair a parent that fell behind it. When the parent already passes every fresh task, nothing can be promoted until harder fresh tasks are added.
 
 Comparing with the anchor catches slow drift. In the fixture, routes drop 0.04 per step, so each step stays under the limit, but the drop is 0.08 against the anchor.
 
 ## Local store, revocation and rollback
 
-**`install(store, generation, decision)`** accepts a generation only if all of these hold:
+**`install(store, generation, decision, entries)`** accepts a generation only if all of these hold:
 - it is untampered;
 - the decision is for it and says `promote`;
 - it is a child of the active generation (anything else is `stale`);
-- it holds no revoked entry.
+- `entries` holds every entry it names, untampered (otherwise `unknown-entry`);
+- none of its entries makes a revoked claim.
 
-**`revoke(store, entryId, epoch, reason)`** needs an epoch strictly above every earlier one. A replayed or out-of-order revocation is refused as `stale-epoch`. Every generation holding the entry becomes invalid, and the store rolls back to the newest valid ancestor, or to nothing.
+**`revoke(store, entry, epoch, reason)`** revokes the entry's *claim*: its kind, failure fingerprint and patch digest (`claimOf`). New wording, evidence or reviewer does not bring a revoked claim back. The opposite claim (the patch does not work) and other patches are separate claims. A revocation is permanent in that store; there is no way to lift one.
+
+It needs an epoch strictly above every earlier one. A replayed or out-of-order revocation is refused as `stale-epoch`. Every generation holding the claim becomes invalid, and the store rolls back to the newest valid ancestor, or to nothing.
 
 **`rollback(store, target)`** moves the store back to a valid ancestor in the active lineage.
 
@@ -107,7 +114,7 @@ node --test scripts/intelligence/memory.test.mjs
 The suite contains:
 - 17 admission fixtures;
 - a `freshTasks` test (the shared fresh-task rule, also used by SCENO-INT-37);
-- 7 longitudinal scenarios;
+- 11 longitudinal scenarios;
 - tests for consolidation, generations, the store and the no-training rule.
 
 Mutation check: each of these was removed or weakened in turn, and the suite failed every time:
@@ -171,3 +178,8 @@ and evaluation receipts. Wiring the actual #605 qualification and #609
 evaluation producers, and durable generation exchange under #604, remains
 separate. Candidate processes should receive scoped calls and never the
 authority, store, trusted readers or operator rollback handle.
+
+Withdrawing an admission, for any reason, revokes the claim. The same patch for
+the same failure is then refused as `revoked-claim`, even when it is recorded,
+qualified and signed again. This includes withdrawals for `superseded` or
+`rights-withdrawn`, not only `incorrect`.

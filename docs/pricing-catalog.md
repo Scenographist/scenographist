@@ -59,8 +59,8 @@ cost and is never a retail line.
 
 **`settlement.ts`** (a contract for S06; it touches no balance):
 - `authorize` binds the accounting-event ID, logical job ID, rate version, models and cap. An estimate needs an explicit cap.
-- `settle` prices at the authorized version, refuses model substitution and malformed usage, and charges at most the cap. Failed attempts and anything above the cap are absorbed by the operator. A missing meter leaves the receipt unresolved, never priced at zero. Neurons reported alongside tokens are telemetry, not a second charge.
-- `SettlementBook` gives one receipt per accounting event and one refund per refund ID, and never refunds above the charge.
+  - `settle` prices at the authorized version, refuses model substitution and duplicate attempt or meter records, and charges at most the cap. Failed attempts and anything above the cap are absorbed by the operator. An omitted quoted meter on the accepted attempt or an empty report leaves the authorization held and the receipt unresolved. Explicitly metered zero and a recorded cancellation can release the cap. Neurons reported alongside tokens are telemetry, not a second charge.
+- `SettlementBook` keeps one receipt per logical job and accounting event. Metered evidence can finalize a pending receipt under the original rate, quote scope and cap. Replays of a final receipt return the original. Each refund ID applies once, up to the existing charge.
 
 **`reconcile.ts`:** reports list retail, discounts, refunds, net retail, absorbed retail, provider list cost, the free-allocation credit, and expected versus realized gross profit, each as a separate figure. The report does not depend on order.
 

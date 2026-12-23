@@ -1,5 +1,10 @@
 # Provider decisions — 9 December 2026
 
+> **Historical notice (22 December 2026, #440).** This page asks the owner for decisions
+> about RunPod Serverless, Tripo and Zoo. Decision D1 in the register of #439 rules out
+> hosted model, CAD and generation services. Those requests are superseded and need no
+> answer. Renting raw GPU machines is a separate approval (D2a, D2b).
+
 Refs #31, #32, #41. Audit baseline: main
 `dcd087ef4e380bd20017e3cbf2245442db17433e`, default branch of
 `https://github.com/Scenographist/scenographist.git`. The existing reconstruction,
