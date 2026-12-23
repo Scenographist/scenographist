@@ -41,7 +41,7 @@ decision. A separate account from production is preferred; none existed on
 
 **Worker.** No `workers.dev` URL, no preview URLs, no routes. Its only way in is
 the Access application. Its entry file `intelligence-worker/src/index.ts` is
-proposed by #599 and does not exist yet.
+from #599. It is tested locally and never deployed from the repository.
 
 **Queue.** At most 3 retries (the checker allows at most 10), batches of 10, 5
 second batch timeout. Failed messages go to `sceno-intel-processing-dlq`.
@@ -368,7 +368,7 @@ deploy:
 
 - `account_id`, both `database_id` values and the owner alert's
   `destination_address` are placeholders;
-- `main` names a file that does not exist yet;
+- nothing in the repository builds or deploys the Worker that `main` names;
 - no `workers.dev`, no preview URLs, no routes, no environment tables.
 
 It also declares the dead-letter metrics binding (`[[queues.producers]]`
@@ -383,6 +383,13 @@ this file; a test checks that. The deployment tests in `scripts/deployment/`
 read the root `wrangler.toml` only and do not enumerate other Wrangler files.
 `deployment/` already holds committed examples (`intent.example.json`); local
 intents and secrets files there are ignored by Git.
+
+The checker compares the plan with the example file. A separate test,
+`scripts/intelligence/resource-plan-worker.test.mjs`, compares both with the
+Worker's source: the entry file and migrations directory exist, the `Env`
+interface declares exactly the plan's bindings and address variables, and the
+crons the code handles are exactly the plan's. It reads the source as text and
+runs none of it. A binding or cron added on one side only fails the test.
 
 ## Failure handling
 
