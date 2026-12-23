@@ -18,8 +18,9 @@ the same canonical JSON as #583's `recordDigest()`. Symbols are `<file>#<functio
 provides graph symbol IDs to reconcile with. Assertion-level mapping waits on
 SCENO-INT-04 (#641). This module maps test **files** to symbols.
 
-**Scope:** `node --test` suites (`scripts/**`). The Vitest suites are out of
-scope: no Vitest coverage provider (`@vitest/coverage-*`) is installed, and
+**Scope:** `node --test` suites (`scripts/**`). For the client Vitest suite and
+Chromium, see [client source coverage](source-coverage.md). Worker tests are out
+of scope: no Vitest coverage provider (`@vitest/coverage-*`) is installed, and
 adding a dependency is an owner decision. Stryker is not used, for the same
 reason.
 
@@ -151,7 +152,7 @@ change any test or any CI threshold.
 - Equivalent mutants are not detected automatically.
 - A timeout counts as `timedOut`, not as killed. The default limit is 60 s per run.
 - The mapping is per test file, not per assertion. Per-assertion mapping needs #641's IDs and one run per assertion.
-- Vitest code (`client/`, `worker/`, `shared/`) is not covered until a coverage provider is approved.
+- Worker tests are not covered. The client suite is measured by [source-coverage.ts](source-coverage.md).
 
 ## Failure handling and rollback
 
