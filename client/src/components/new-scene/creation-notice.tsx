@@ -4,6 +4,8 @@ import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StatusLabel } from "@/components/ui/status-label";
 import { useShortcut } from "@/lib/shortcuts";
+import { cn } from "@/lib/utils";
+import type { SceneCreation } from "@shared/scene-creation";
 import { useCreationCheck, useFreeSceneRecovery, useIsCreationSheetOpen, type CreationCheck } from "@/lib/free-scene-recovery";
 import { openNewScene } from "./new-scene-sheet";
 
@@ -67,38 +69,46 @@ const pendingText: Record<CreationCheck, string> = {
 };
 
 /**
- * On Scenes and Projects: a creation that was sent and never confirmed, or
- * refused after its sheet was closed (#543).
- * After a reload nothing else on the page would mention it.
+ * On Scenes and Projects: a creation that was sent and never confirmed, and
+ * those that were refused, with their choices (#543).
+ * After a reload nothing else on the page would mention them.
  */
 export function CreationNotice() {
   const sheetOpen = useIsCreationSheetOpen();
-  const { pendingCreation, refusedCreation, dismissRefused } = useFreeSceneRecovery();
-  const request = pendingCreation ?? refusedCreation?.request;
+  const { pendingCreation, refusedCreations, recoveredCreation, dismissRefused } = useFreeSceneRecovery();
   const check = useCreationCheck(!sheetOpen);
-  const pending = !!request && !sheetOpen;
+  const waiting: { request: SceneCreation; reason?: string }[] = [...(pendingCreation ? [{ request: pendingCreation }] : []), ...refusedCreations];
+  const enabled = waiting.length > 0 && !sheetOpen;
   useShortcut({
     id: "creation-continue",
-    label: refusedCreation ? "New scene: continue the scene that was not created" : "New scene: continue the scene that is not confirmed",
+    label: pendingCreation ? "New scene: continue the scene that is not confirmed" : "New scene: continue the scene that was not created",
     key: "",
     run: useCallback(() => openNewScene(), []),
-    enabled: useCallback(() => pending, [pending]),
+    enabled: useCallback(() => enabled, [enabled]),
   });
-  if (!request) return sheetOpen ? null : <RecoveredCreationRow testId="creation-notice" />;
+  if (!waiting.length && (sheetOpen || !recoveredCreation)) return null;
   // Hidden, not removed, while the sheet speaks for the request: closing the
-  // sheet returns focus to Continue scene, so that button has to outlive it.
+  // sheet returns focus to Continue scene, so that button has to outlive it,
+  // also when the row is then for the request that replaced the refused one.
   return (
-    <div role="status" className={sheetOpen ? undefined : row} hidden={sheetOpen} data-testid="creation-notice">
-      <StatusLabel intent="warning"><span aria-hidden>▲</span> {refusedCreation ? "Not created" : "Not confirmed"}</StatusLabel>
-      <span className="min-w-0 flex-1 basis-56 break-words">
-        {refusedCreation
-          ? `“${request.title}” was refused. ${refusedCreation.reason}`
-          : `“${request.title}” is not confirmed. ${pendingText[check]}`}
-      </span>
-      <Button type="button" variant="outline" className={touch} onClick={() => openNewScene()}>Continue scene</Button>
-      {refusedCreation && (
-        <Button type="button" variant="outline" className={touch} onClick={(e) => { focusAround(e.currentTarget); dismissRefused(); }}>Dismiss</Button>
-      )}
+    <div className="space-y-2" hidden={sheetOpen} data-testid="creation-notice">
+      {waiting.map(({ request, reason }, n) => (
+        <div key={n} role="status" className={row}>
+          <StatusLabel intent="warning"><span aria-hidden>▲</span> {reason ? "Not created" : "Not confirmed"}</StatusLabel>
+          <span className="min-w-0 flex-1 basis-56 break-words">
+            {reason
+              ? `“${request.title}” was refused. ${reason}`
+              : `“${request.title}” is not confirmed. ${pendingText[check]}`}
+          </span>
+          {/* The sheet shows the unconfirmed request first, so only that one can be continued meanwhile. */}
+          <Button type="button" variant="outline" className={cn(touch, n > 0 && pendingCreation && "hidden")}
+            onClick={() => openNewScene(reason ? { refusedRequestId: request.requestId } : {})}>Continue scene</Button>
+          {reason && (
+            <Button type="button" variant="outline" className={touch} onClick={(e) => { focusAround(e.currentTarget); dismissRefused(request.requestId); }}>Dismiss</Button>
+          )}
+        </div>
+      ))}
+      {!sheetOpen && <RecoveredCreationRow testId="creation-saved" />}
     </div>
   );
 }

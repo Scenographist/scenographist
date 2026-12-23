@@ -119,6 +119,8 @@ export interface NewSceneInput {
   startBreakdown?: boolean;
   /** #362: the start the Scenes page chose (Try a sample or Start blank). */
   start?: CreationStart;
+  /** #543: the refused request to continue; without it, the last one. */
+  refusedRequestId?: string;
 }
 /** Select value for the project that newProject describes, before it exists. */
 export const NEW_PROJECT = "new";
@@ -213,14 +215,15 @@ function BreakdownFlow({
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const {pendingCreation,setPendingCreation,isCreationPending,clearCreation,isCreationOwner,settleCreation,recoveredCreation,refusedCreation,refuseCreation,openedCreation,beginAttempt,attemptsOf}=useFreeSceneRecovery();
+  const {pendingCreation,setPendingCreation,isCreationPending,clearCreation,isCreationOwner,settleCreation,recoveredCreation,refusedCreations,refuseCreation,openedCreation,beginAttempt,attemptsOf}=useFreeSceneRecovery();
   useCreationSheetOpen();
   // #543: a request found unconfirmed when the sheet opens is looked up once;
   // after that, Retry in this sheet is what settles it.
   const [checkStored, setCheckStored] = useState(!!pendingCreation);
   const creationCheck = useCreationCheck(checkStored);
-  // The request this sheet's own form made: its choices are still in the form.
-  const formRequest = useRef<string | null>(null);
+  // The request whose choices each of this sheet's forms still holds.
+  const held = useRef<{ create?: string; brief?: string }>({});
+  const holds = (requestId?: string) => !!requestId && Object.values(held.current).includes(requestId);
   const [newProjectTitle, setNewProjectTitle] = useState(initial.newProject?.title ?? "My first project");
   const [newProjectCategory, setNewProjectCategory] = useState(initial.newProject?.category ?? "stage-design");
   const units = useDisplayUnits();
@@ -263,7 +266,7 @@ function BreakdownFlow({
     // must not take the place of the choices beside the refusal (#543).
     // The stored request this sheet speaks for. A refusal found on opening is
     // one too, unless the sheet was opened for a brief.
-    shownRequest = useRef(initial.brief === undefined && !initial.startBreakdown ? refusedCreation?.request.requestId : undefined),
+    shownRequest = useRef(initial.brief === undefined && !initial.startBreakdown ? initial.refusedRequestId ?? refusedCreations[0]?.request.requestId : undefined),
     destinationRestored = useRef(!!shownRequest.current),
     // Bumped on every explicit destination pick, so choosing the project that
     // is already the default still restores its saved brief run.
@@ -610,9 +613,10 @@ function BreakdownFlow({
     setProjectsMoved(true);
     void queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
   };
-  /** Put a refused request's choices back in the form when this form did not make it. */
+  /** Put a refused request's choices back in the form when no form here has them. */
   const restoreChoices = (request: SceneCreation, projectExists: boolean) => {
-    if (formRequest.current !== request.requestId) {
+    if (!holds(request.requestId)) {
+      held.current.create = request.requestId;
       // Also when the sheet was opened for a brief: that form cannot show them.
       // Its brief stays behind "Write a brief instead".
       setMode("create");
@@ -636,12 +640,13 @@ function BreakdownFlow({
     if (pendingCreation) { shownRequest.current = pendingCreation.requestId; return; }
     const shown = shownRequest.current;
     if (!shown) return;
-    if (refusedCreation?.request.requestId === shown) {
-      restoreChoices(refusedCreation.request, false);
-      setError(refusedCreation.reason);
+    const refused = refusedCreations.find(({ request }) => request.requestId === shown);
+    if (refused) {
+      restoreChoices(refused.request, false);
+      setError(refused.reason);
     } else if (recoveredCreation?.requestId === shown) setProjectsMoved(true);
     shownRequest.current = undefined;
-  }, [pendingCreation, refusedCreation, recoveredCreation]);
+  }, [pendingCreation, refusedCreations, recoveredCreation]);
   /**
    * The one free creation operation (#353): Projects, Scenes, Studio and the
    * Brief footer all send POST /api/scenes/create. The request is stored
@@ -677,8 +682,8 @@ function BreakdownFlow({
       // Persist before dispatch. Closing the sheet or losing its acknowledgement
       // must retry the same operation, including its original inputs.
       if (!pendingCreation) {
-        formRequest.current = request.requestId;
-        setPendingCreation(request);
+        setPendingCreation(request, held.current[mode]);
+        held.current[mode] = request.requestId;
       }
       sent = request.requestId;
       ended = beginAttempt(sent, !!pendingCreation);
@@ -704,18 +709,17 @@ function BreakdownFlow({
           }
           // Not found while another attempt is on its way: that one may still save it.
           if (outcome && !(outcome.state === "none" && attemptsOf(sent).sending)) {
-            if (!isCreationOwner() || !mounted.current) {
-              // The sheet was closed before the reply: the page behind it says so.
-              if (outcome.state === "deleted") settleCreation(outcome, request);
-              else refuseCreation(request, refusal(status, (e as Error).message));
-              return;
-            }
-            if (!isCreationPending(sent)) throw e;
+            const here = isCreationOwner() && mounted.current;
+            if (here && !isCreationPending(sent)) throw e;
+            // Kept for the page as well: this sheet can be closed at any time.
+            if (outcome.state === "none") refuseCreation(request, refusal(status, (e as Error).message));
+            else if (!here) settleCreation(outcome, request);
+            if (!here) return;
             clearCreation(request.requestId);
             restoreChoices(request, outcome.state === "deleted");
             if (status === 404 || status === 409) refreshProjects();
             setError(outcome.state === "deleted"
-              ? "This scene was saved earlier and has been deleted since. Your choices are kept; create again to start a new scene."
+              ? "This scene was saved earlier and has been deleted since. Your choices are kept in this form; create again to start a new scene."
               : refusal(status, (e as Error).message));
             return;
           }
@@ -869,12 +873,15 @@ function BreakdownFlow({
       else clearCreation(pendingCreation.requestId);
     }
     if (!mounted.current) return;
+    // What the form makes next is another scene, not this one again.
+    if (held.current.create === pendingCreation.requestId) delete held.current.create;
+    if (held.current.brief === pendingCreation.requestId) delete held.current.brief;
     setBusy(false); setError("");
     refreshProjects();
   };
   // While the form's own first request is on its way the form stays, busy: it
   // is not unconfirmed until the reply is known to be missing.
-  const firstReplyDue = busy && !attempt && formRequest.current === pendingCreation?.requestId;
+  const firstReplyDue = busy && !attempt && holds(pendingCreation?.requestId);
   if (pendingCreation && !firstReplyDue) return (
     <InterruptedCreation request={pendingCreation} projects={projectsQuery.data} failure={attempt?.failure ?? null} failures={attempt?.failures ?? 0}
       check={creationCheck} busy={busy} error={busy ? "" : attempt?.error ?? ""} onRetry={() => void empty()} onStartOver={() => void startOver()} />

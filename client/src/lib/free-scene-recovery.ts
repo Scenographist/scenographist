@@ -6,7 +6,7 @@ import {absentCreationSchema,creationOutcomeSchema,sceneCreationSchema,type Crea
 /** What became of the last unconfirmed request, once the server has said so.
  * `unknown`: it was left behind while the server could not be asked. */
 export type RecoveredCreation=(CreationOutcome|{state:'unknown'})&{requestId:string;title:string};
-/** A request the server refused for certain after its sheet was closed: why, and its choices. */
+/** A request the server refused for certain: why, and its choices. */
 export type RefusedCreation={request:SceneCreation;reason:string};
 // One store per tab: the New scene sheet and the notice on the page behind it
 // must agree at once on what is still unconfirmed (#543).
@@ -21,33 +21,44 @@ let openSheets=0;
 const changed=()=>listeners.forEach(listener=>listener());
 const subscribe=(listener:()=>void)=>{listeners.add(listener);return()=>{listeners.delete(listener);};};
 const read=(key:string)=>{try{return sessionStorage.getItem(key);}catch{return null;}};
-// One slot per account: the unconfirmed request, or the refused one whose
-// choices are kept. A refused one is never pending, and a new request replaces it.
-const parse=(raw:string|null):{pending:SceneCreation|null;refused:RefusedCreation|null}=>{
+const parse=(raw:string|null):SceneCreation|null=>{try{return sceneCreationSchema.parse(JSON.parse(raw??'null'));}catch{return null;}};
+// Refused requests have a slot of their own, newest first: another scene that
+// is sent, saved or refused never takes the place of choices that are kept.
+const parseRefused=(raw:string|null):RefusedCreation[]=>{
  try{
-  const {refused:reason,...stored}=JSON.parse(raw??'null');
-  const request=sceneCreationSchema.parse(stored);
-  return typeof reason==='string'?{pending:null,refused:{request,reason}}:{pending:request,refused:null};
- }catch{return {pending:null,refused:null};}
+  return (JSON.parse(raw??'[]') as RefusedCreation[]).map(({request,reason})=>({request:sceneCreationSchema.parse(request),reason:String(reason)}));
+ }catch{return [];}
 };
 /** Kept separate from breakdown-draft recovery: their identities must never
  * overwrite each other when both free authoring entry points are installed. */
 export function useFreeSceneRecovery(){
  const {user}=useAuth();
  const creationKey=`free-scene-creation:${user?.id??'unknown'}`;
+ const refusedKey=`refused-scene-creations:${user?.id??'unknown'}`;
  // Read under the current account's key on every render: an effect would
  // expose the previous account's pending request for one render. Old async
  // callbacks keep their own key and cannot clear a new account's state.
  const raw=useSyncExternalStore(subscribe,()=>read(creationKey));
  const recoveredCreation=useSyncExternalStore(subscribe,()=>recovered.get(creationKey)??null);
- const {pending:pendingCreation,refused:refusedCreation}=useMemo(()=>parse(raw),[raw]);
+ const rawRefused=useSyncExternalStore(subscribe,()=>read(refusedKey));
+ const pendingCreation=useMemo(()=>parse(raw),[raw]);
+ const refusedCreations=useMemo(()=>parseRefused(rawRefused),[rawRefused]);
  const activeKey=useRef(creationKey);activeKey.current=creationKey;
- const setPendingCreation=useCallback((value:SceneCreation)=>{
-  sessionStorage.setItem(creationKey,JSON.stringify(value));recovered.delete(creationKey);
+ /** Drop a refused request and its choices: dismissed, or sent again as a new one. */
+ const dismissRefused=useCallback((requestId:string)=>{
+  const all=parseRefused(read(refusedKey)),left=all.filter(({request})=>request.requestId!==requestId);
+  if(left.length===all.length)return;
+  if(left.length)sessionStorage.setItem(refusedKey,JSON.stringify(left));else sessionStorage.removeItem(refusedKey);
   changed();
- },[creationKey]);
+ },[refusedKey]);
+ /** `replaces`: the refused request whose choices were sent again as this one. */
+ const setPendingCreation=useCallback((value:SceneCreation,replaces?:string)=>{
+  sessionStorage.setItem(creationKey,JSON.stringify(value));recovered.delete(creationKey);
+  if(replaces)dismissRefused(replaces);
+  changed();
+ },[creationKey,dismissRefused]);
  /** Whether this request is still the stored one, read now rather than at the last render. */
- const isCreationPending=useCallback((requestId:string)=>parse(read(creationKey)).pending?.requestId===requestId,[creationKey]);
+ const isCreationPending=useCallback((requestId:string)=>parse(read(creationKey))?.requestId===requestId,[creationKey]);
  /** Drop this request. Replies can arrive out of order, so an answer for one
   * request never drops another that is still unconfirmed. */
  const clearCreation=useCallback((requestId:string)=>{
@@ -71,17 +82,17 @@ export function useFreeSceneRecovery(){
   if(recovered.get(creationKey)?.requestId===requestId)recovered.delete(creationKey);
   clearCreation(requestId);changed();
  },[creationKey,clearCreation]);
- /** Refused for certain with no sheet to say so: keep why, and the choices, for the page. */
+ /** Refused for certain: it is no longer pending, and the page keeps why and
+  * its choices until they are sent again or dismissed, also after the sheet closes. */
  const refuseCreation=useCallback((request:SceneCreation,reason:string)=>{
-  const found=recovered.get(creationKey);
-  const leftUnknown=found?.state==='unknown'&&found.requestId===request.requestId&&!parse(read(creationKey)).pending;
-  if(!leftUnknown&&!isCreationPending(request.requestId))return;
-  try{sessionStorage.setItem(creationKey,JSON.stringify({...request,refused:reason}));}catch{return;}
-  if(leftUnknown)recovered.delete(creationKey);
-  changed();
+  if(told.has(`${creationKey}:${request.requestId}`))return;
+  const others=parseRefused(read(refusedKey)).filter(other=>other.request.requestId!==request.requestId);
+  // Not stored, it stays unconfirmed: a second try is safe, lost choices are not.
+  try{sessionStorage.setItem(refusedKey,JSON.stringify([{request,reason},...others]));}catch{return;}
+  if(recovered.get(creationKey)?.requestId===request.requestId)recovered.delete(creationKey);
+  clearCreation(request.requestId);changed();
   void queryClient.invalidateQueries({queryKey:['/api/projects']});
- },[creationKey,isCreationPending]);
- const dismissRefused=useCallback(()=>{if(parse(read(creationKey)).refused){sessionStorage.removeItem(creationKey);changed();}},[creationKey]);
+ },[creationKey,refusedKey,clearCreation]);
  /** Count one more attempt of this request; call the result once its reply is
   * read (`answered`) or known to be missing. `sentBefore`: it was already stored. */
  const beginAttempt=useCallback((requestId:string,sentBefore:boolean)=>{
@@ -102,7 +113,7 @@ export function useFreeSceneRecovery(){
  },[creationKey]);
  const dismissRecovered=useCallback(()=>{recovered.delete(creationKey);changed();},[creationKey]);
  const isCreationOwner=useCallback(()=>activeKey.current===creationKey,[creationKey]);
- return {creationKey,pendingCreation,refusedCreation,refuseCreation,dismissRefused,openedCreation,beginAttempt,attemptsOf,setPendingCreation,isCreationPending,clearCreation,isCreationOwner,recoveredCreation,settleCreation,dismissRecovered};
+ return {creationKey,pendingCreation,refusedCreations,refuseCreation,dismissRefused,openedCreation,beginAttempt,attemptsOf,setPendingCreation,isCreationPending,clearCreation,isCreationOwner,recoveredCreation,settleCreation,dismissRecovered};
 }
 /** Ask the server whether this request committed. `none`: this account has no
  * saved scene for it. Rejects when there is no answer, or when the browser is

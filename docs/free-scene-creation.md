@@ -33,9 +33,13 @@ is still unknown.
 
 The reply to a creation decides what happens to the stored request: 401 and 429
 are answered before the request is read and can pass later, so it is kept; any
-other 4xx except 408 and 425 cannot pass, so it is dropped and the form keeps
-the choices, after the lookup above when an earlier attempt is still unknown or
-the answer is 409; 5xx or no reply stays not confirmed.
+other 4xx except 408 and 425 cannot pass, so it is no longer pending, after the
+lookup above when an earlier attempt is still unknown or the answer is 409; 5xx
+or no reply stays not confirmed. A refused request moves to a list of its own in
+sessionStorage with the reason, whether its sheet is open or closed. The form
+keeps the choices, and after the sheet closes Scenes and Projects say why nothing
+was created and can fill the form again. It leaves the list only when its choices
+are sent again or it is dismissed; another scene never takes its place.
 
 Closing before the Create action does not send a write. Closing after dispatch
 cannot revoke an already committed creation; its outcome is recovered instead.

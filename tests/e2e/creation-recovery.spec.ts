@@ -286,6 +286,8 @@ test('keyboard focus comes back to the notice, and Dismiss does not drop it', as
   await proceed.focus();
   await page.keyboard.press('Enter');
   await expect(interrupted(page)).toBeVisible();
+  // The dialog starts to listen for Escape a few ms after it is drawn: let it slide in first.
+  await expect.poll(() => sheet(page).evaluate((el) => el.getAnimations().length)).toBe(0);
   await page.keyboard.press('Escape');
   await expect(sheet(page)).toHaveCount(0);
   await expect(proceed).toBeFocused();
@@ -390,6 +392,20 @@ test('a refusal after the sheet was closed: the page says why, and the choices a
   await expect(panel(page).getByLabel('Scene name', { exact: true })).toHaveValue('Synthetic refused late');
   await expect(panel(page).getByLabel('Project name', { exact: true })).toHaveValue('Synthetic kept project');
   await expect(panel(page).getByRole('radio', { name: /Try a sample/ })).toBeChecked();
+  // Refused again, this time with the sheet open: closing it loses nothing.
+  await panel(page).getByRole('button', { name: /^Create project and scene/ }).click();
+  await expect.poll(() => release.length).toBe(2);
+  release[1]('answer');
+  await expect(panel(page).getByRole('alert')).toContainText('Your choices are kept');
+  await page.keyboard.press('Escape');
+  await expect(sheet(page)).toHaveCount(0);
+  await expect(notice(page).getByRole('status')).toHaveCount(1);
+  await expect(notice(page)).toContainText('“Synthetic refused late” was refused');
+  await expect(page.getByTestId('scenes-status')).toContainText('one not created');
+  await expect(notice(page).getByRole('button', { name: 'Continue scene' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(panel(page).getByLabel('Scene name', { exact: true })).toHaveValue('Synthetic refused late');
+  await expect(panel(page).getByLabel('Project name', { exact: true })).toHaveValue('Synthetic kept project');
   await page.unroute(CREATE);
   await panel(page).getByRole('button', { name: /^Create project and scene/ }).click();
   await expect(page).toHaveURL(/\/studio\//);
@@ -397,6 +413,38 @@ test('a refusal after the sheet was closed: the page says why, and the choices a
   await page.goto('/dashboard');
   await expect(page.getByTestId('resume')).toBeVisible();
   await expect(notice(page)).toHaveCount(0);
+});
+
+test('an empty scene refused in a brief sheet does not take the place of choices refused earlier', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await fixtureOwner(context, 's543-two-refused');
+  await page.goto('/dashboard');
+  await page.route(CREATE, (route) => route.fulfill({ status: 403, json: { error: 'Forbidden' } }));
+  await page.getByRole('button', { name: /^Start blank/ }).click();
+  await panel(page).getByLabel('Scene name', { exact: true }).fill('Synthetic older');
+  await panel(page).getByRole('button', { name: /^Create project and scene/ }).click();
+  await expect(panel(page).getByRole('alert')).toContainText('Your choices are kept');
+  await page.keyboard.press('Escape');
+  await expect(notice(page)).toContainText('“Synthetic older” was refused');
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('scenographist:new-scene', { detail: { brief: 'Synthetic brief title' } })));
+  await sheet(page).getByRole('button', { name: /Create empty scene/ }).click();
+  await expect(sheet(page).getByRole('alert')).toContainText('Your choices are kept');
+  await page.keyboard.press('Escape');
+  await page.reload();
+  const rows = notice(page).getByRole('status');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText('“Synthetic brief title” was refused');
+  await expect(rows.nth(1)).toContainText('“Synthetic older” was refused');
+  await expect(page.getByTestId('scenes-status')).toContainText('2 not created');
+  await rows.nth(1).getByRole('button', { name: 'Continue scene' }).click();
+  await expect(panel(page).getByLabel('Scene name', { exact: true })).toHaveValue('Synthetic older');
+  await page.unroute(CREATE);
+  await panel(page).getByRole('button', { name: /^Create project and scene/ }).click();
+  await expect(page).toHaveURL(/\/studio\//);
+  await page.goto('/dashboard');
+  await expect(notice(page).getByRole('status')).toHaveCount(1); // Only the one that was made is gone.
+  await expect(notice(page)).toContainText('“Synthetic brief title” was refused');
+  expect((await saved(context)).scenes.map((s) => s.title)).toEqual(['Synthetic older']);
 });
 
 test('a retry that opens Studio leaves no notice that its scene was saved', async ({ page, context }) => {

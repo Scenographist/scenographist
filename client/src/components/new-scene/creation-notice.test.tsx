@@ -30,6 +30,12 @@ const request: SceneCreation = {
 const other: SceneCreation = { ...request, requestId: "9c5b94b1-35ad-49bb-b118-8e8fc24abf80", title: "Other account's scene" };
 const store = (id: string, value: SceneCreation) => sessionStorage.setItem(`free-scene-creation:${id}`, JSON.stringify(value));
 const kept = (id = auth.user!.id) => sessionStorage.getItem(`free-scene-creation:${id}`) !== null;
+const storeRefused = (id: string, value: SceneCreation) =>
+  sessionStorage.setItem(`refused-scene-creations:${id}`, JSON.stringify([{ request: value, reason: "Refused. Nothing was created." }]));
+async function closeSheet() {
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+}
 const saved = () => Response.json({ state: "saved", scene: { id: "scene-9", projectId: "older", title: "Synthetic lost" } });
 const absent = () => Response.json({ error: "No saved scene is recorded for this request", details: { account: auth.user!.id } }, { status: 404 });
 const offline = () => Promise.reject(new TypeError("Failed to fetch"));
@@ -394,12 +400,56 @@ it("the page says why a request was refused after its sheet closed, also after a
 });
 
 it("a sheet opened for a brief keeps the brief; the refused choices stay on the page", async () => {
-  sessionStorage.setItem("free-scene-creation:refused-brief", JSON.stringify({ ...request, refused: "Refused. Nothing was created." }));
+  storeRefused("refused-brief", request);
   setup({ account: "refused-brief", lookup: absent });
   act(() => openNewScene({ brief: "A brief of its own" }));
   expect(await screen.findByLabelText("Design brief or script page")).toHaveProperty("value", "A brief of its own");
   expect(within(screen.getByRole("dialog")).queryByRole("alert")).toBeNull();
-  expect(kept()).toBe(true);
+  await closeSheet();
+  expect(screen.getByTestId("creation-notice").textContent).toContain("“Synthetic lost” was refused");
+});
+
+it("choices refused in an open sheet are kept when it closes, each time they are refused", async () => {
+  setup({ account: "refused-again", lookup: absent, create: () => refusal(403) });
+  await fillAndCreate();
+  for (let n = 1; n <= 3; n++) {
+    const panel = screen.getByTestId("creation-panel");
+    expect((await within(panel).findByRole("alert")).textContent).toContain("Your choices are kept");
+    expect(within(panel).getByLabelText(/Scene name/)).toHaveProperty("value", "Kept name");
+    await closeSheet();
+    const notice = screen.getByTestId("creation-notice");
+    expect(notice.textContent).toContain("“Kept name” was refused");
+    expect(within(notice).getAllByRole("status")).toHaveLength(1);
+    const again = within(notice).getByRole("button", { name: "Continue scene" });
+    if (n > 1) expect(document.activeElement).toBe(again);
+    again.focus();
+    fireEvent.click(again);
+    const create = within(await screen.findByTestId("creation-panel")).getByRole("button", { name: /^Create scene/ });
+    await waitFor(() => expect(create).toHaveProperty("disabled", false));
+    fireEvent.click(create);
+    await waitFor(() => expect(create).toHaveProperty("disabled", false));
+  }
+});
+
+it.each([
+  ["refused", () => refusal(403), "“Untitled scene” was refused"],
+  ["unanswered", offline, "“Untitled scene” is not confirmed"],
+])("an empty scene from a brief sheet that is %s leaves the older refused choices", async (state, create, text) => {
+  storeRefused(`brief-${state}`, request);
+  setup({ account: `brief-${state}`, lookup: absent, create });
+  act(() => openNewScene({ brief: "" }));
+  const empty = await screen.findByRole("button", { name: /Create empty scene/ });
+  await waitFor(() => expect(empty).toHaveProperty("disabled", false));
+  fireEvent.click(empty);
+  await within(screen.getByRole("dialog")).findByRole("alert");
+  await closeSheet();
+  const rows = within(screen.getByTestId("creation-notice")).getAllByRole("status");
+  expect(rows).toHaveLength(2);
+  expect(rows[0].textContent).toContain(text);
+  expect(rows[1].textContent).toContain("“Synthetic lost” was refused");
+  if (state === "unanswered") return;
+  fireEvent.click(within(rows[1]).getByRole("button", { name: "Continue scene" }));
+  expect(within(await screen.findByTestId("creation-panel")).getByLabelText(/Scene name/)).toHaveProperty("value", "Synthetic lost");
 });
 
 it("a refusal that reaches a reopened sheet says why there, with the choices in the form", async () => {
