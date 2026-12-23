@@ -31,6 +31,8 @@ for (const [width, height] of [[390, 844], [1440, 900]]) {
     await accessible(form);
     await form.getByRole('button', { name: 'Forgot your password?' }).press('Enter');
     await expect(form.getByRole('heading', { name: 'Reset your password' })).toBeFocused();
+    // The field appears once the availability check answers.
+    await expect(form.getByLabel('Email')).toBeVisible();
     await form.keyboard.press('Tab');
     await expect(form.getByLabel('Email')).toBeFocused();
     await form.keyboard.type(email);
