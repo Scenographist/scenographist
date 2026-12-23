@@ -16,6 +16,7 @@ import { StatusLabel } from "@/components/ui/status-label";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { fileUnits } from "@shared/export/file-units";
 import { omittedObjects } from "@shared/export/omitted";
+import { SupportSummary } from "@/components/support-summary";
 import { apiRequest } from "@/lib/queryClient";
 import { LiveLinkTab } from "./live-link-tab";
 import { PackageReadinessPanel, isReadiness, sourceLabel } from "./package-readiness";
@@ -392,9 +393,12 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                       <>
                         <span aria-hidden>! </span>1 · {blocking}
                         {plan.isError && (
-                          <Button variant="outline" size="sm" className="ml-2 min-h-11 sm:min-h-8" disabled={plan.isFetching} onClick={() => void plan.refetch()}>
-                            Retry planning
-                          </Button>
+                          <div className="mt-2 space-y-2">
+                            <Button variant="outline" size="sm" className="min-h-11 sm:min-h-8" disabled={plan.isFetching} onClick={() => void plan.refetch()}>
+                              Retry planning
+                            </Button>
+                            <SupportSummary step="export-plan" error={plan.error} />
+                          </div>
                         )}
                       </>
                     ) : planFiles ? (
@@ -706,7 +710,7 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
               </div>
             )}
             {create.isError && (
-              <p className="text-sm text-destructive" role="alert">{(create.error as Error).message}</p>
+              <div className="space-y-2"><p className="text-sm text-destructive" role="alert">{(create.error as Error).message}</p><SupportSummary step="export-create" error={create.error} /></div>
             )}
           </TabsContent>
           <TabsContent value="live">
