@@ -9,7 +9,7 @@
  * default.
  */
 import { createMiddleware } from "hono/factory";
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import type { AppEnv } from "../env";
 import { bearerAuth } from "../auth/bearer";
 import { reviewLinkAuth } from "../review/auth";
@@ -80,16 +80,33 @@ export function authenticatorFor(pathname: string) {
   );
 }
 
+/** Public paths that create a session, so another site must not submit them either. */
+const SIGN_IN_PATHS = new Set(["/api/auth/login", "/api/auth/register"]);
+
+/**
+ * Refuse a change that says it comes from another site (#580). Browsers put
+ * `Origin` on every such request, so this holds even where SameSite=Lax does
+ * not, as on a sibling subdomain. No header means no browser sent it.
+ * /api/admin is stricter: there the header is required.
+ */
+function refuseOtherOrigins(c: Context<AppEnv>) {
+  if (["GET", "HEAD", "OPTIONS"].includes(c.req.method.toUpperCase())) return;
+  const origin = c.req.header("Origin");
+  if (origin && origin !== new URL(c.req.url).origin) throw forbidden("Cross-origin request refused");
+}
+
 export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
   // Classify the same canonical (percent-decoded) path Hono routes on, so an
   // encoded segment such as /api/%61dmin cannot select a different
   // authenticator from the handler it reaches (ported from #165).
   const pathname = c.req.path;
   if (PUBLIC_PATHS.has(pathname)) {
+    if (SIGN_IN_PATHS.has(pathname)) refuseOtherOrigins(c);
     return next();
   }
   const special = authenticatorFor(pathname);
   if (special) return special.authenticate(c, next);
+  refuseOtherOrigins(c);
 
   const session = await getSession(c);
   if (!session) {
