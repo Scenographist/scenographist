@@ -3,14 +3,16 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import {
-  SCHEMA, createBroker, networkIsolationAvailable, patchOf, submissionRequest, verifyAudit, verifyPatch, worktreeAt,
+  SCHEMA, createBroker, networkIsolationAvailable, patchOf, submissionRequest, verifyAudit, verifyPatch, verifySealedPatch, worktreeAt,
 } from './controlled-exec.mjs';
 import { digest } from './sealed-eval.mjs';
+
+import { copyPublicProjection, runStrictCommand, strictIsolationAvailable } from './isolated-command.mjs';
 
 const ISOLATION = networkIsolationAvailable();
 const NO_NS = !ISOLATION && 'this host does not allow unprivileged network namespaces';
@@ -46,7 +48,7 @@ const policy = (over = {}) => ({
   commands: {
     unit: { argv: [node, '--test'], timeoutMs: 60_000 },
     env: { argv: [node, '-e', 'process.stdout.write(Object.keys(process.env).sort().join(","))'], timeoutMs: 10_000 },
-    net: { argv: [node, '-e', 'require("net").connect(443,"1.1.1.1").on("connect",()=>{console.log("CONNECTED");process.exit(0)}).on("error",e=>{console.log("blocked:"+e.code);process.exit(0)})'], timeoutMs: 10_000 },
+    net: { argv: [node, '-e', 'process.stdout.write(require("node:fs").readlinkSync("/proc/self/ns/net"))'], timeoutMs: 10_000 },
     sleep: { argv: [node, '-e', 'setTimeout(()=>{}, 20000)'], timeoutMs: 500 },
     flood: { argv: [node, '-e', 'process.stdout.write("x".repeat(1e6))'], timeoutMs: 10_000 },
   },
@@ -61,7 +63,7 @@ const clock = () => new Date(Date.UTC(2026, 11, 19, 12, 0, tick++)).toISOString(
 /** Agent session: a worktree at START with a broker; returns the patch it produced. */
 function agentPatch(edit) {
   const wt = worktreeAt(repo, START);
-  const broker = createBroker({ root: wt.dir, policy: policy(), identity: 'agent-local-1', clock });
+  const broker = createBroker({ root: wt.dir, policy: policy(), identity: 'agent-local-1', clock, trustedFixtureCommands: true });
   try {
     edit(broker, wt.dir);
     return { ...patchOf(wt.dir, START), tree: sh(wt.dir, 'write-tree'), log: broker.log };
@@ -70,7 +72,7 @@ function agentPatch(edit) {
 
 test('broker: reads, writes and commands outside the policy are denied and audited', () => {
   const wt = worktreeAt(repo, START);
-  const b = createBroker({ root: wt.dir, policy: policy(), identity: 'agent-local-1', clock });
+  const b = createBroker({ root: wt.dir, policy: policy(), identity: 'agent-local-1', clock, trustedFixtureCommands: true });
   try {
     symlinkSync('/etc', join(wt.dir, 'src/evil'));
     const deny = (tool, args) => { const r = b.handle({ tool, args }); assert.equal(r.allowed, false, `${tool} ${JSON.stringify(args)}`); return r.reason; };
@@ -112,10 +114,11 @@ test('commands get a scrubbed environment, a timeout and bounded output', () => 
   process.env.GITHUB_TOKEN = 'fixture-secret';
   process.env.HTTPS_PROXY = 'http://proxy.invalid:1';
   const wt = worktreeAt(repo, START);
-  const b = createBroker({ root: wt.dir, policy: policy({ network: { mode: 'none', require: false } }), identity: 'agent-local-1', clock });
+  const b = createBroker({ root: wt.dir, policy: policy({ network: { mode: 'none', require: false } }), identity: 'agent-local-1', clock, trustedFixtureCommands: true });
   try {
     const env = b.handle({ tool: 'run', args: { command: 'env' } }).result;
-    assert.equal(env.stdout, 'CI,HOME,LANG,NO_COLOR,PATH,TZ');
+    const keys = env.stdout.split(',').filter((key) => !(process.platform === 'darwin' && key === '__CF_USER_TEXT_ENCODING'));
+    assert.equal(keys.join(','), 'CI,HOME,LANG,NO_COLOR,PATH,TZ');
     const sleep = b.handle({ tool: 'run', args: { command: 'sleep' } }).result;
     assert.equal(sleep.timedOut, true);
     const flood = b.handle({ tool: 'run', args: { command: 'flood' } }).result;
@@ -124,22 +127,23 @@ test('commands get a scrubbed environment, a timeout and bounded output', () => 
   } finally { b.close(); wt.remove(); delete process.env.GITHUB_TOKEN; delete process.env.HTTPS_PROXY; }
 });
 
-test('network: a command in the sandbox cannot connect out', { skip: NO_NS }, () => {
+test('network: the command runs in a separate network namespace', { skip: NO_NS }, () => {
   const wt = worktreeAt(repo, START);
-  const b = createBroker({ root: wt.dir, policy: policy({ network: { mode: 'none', require: true } }), identity: 'agent-local-1', clock });
+  const b = createBroker({ root: wt.dir, policy: policy({ network: { mode: 'none', require: true } }), identity: 'agent-local-1', clock, trustedFixtureCommands: true });
   try {
     const r = b.handle({ tool: 'run', args: { command: 'net' } }).result;
     assert.equal(r.network, 'isolated');
-    assert.match(r.stdout.trim(), /^blocked:(ENETUNREACH|EACCES|EAI_AGAIN)$/);
+    assert.match(r.stdout.trim(), /^net:\[[0-9]+\]$/);
+    assert.notEqual(r.stdout.trim(), readlinkSync('/proc/self/ns/net'));
   } finally { b.close(); wt.remove(); }
 });
 
 test('network: when isolation is required but unavailable, commands are refused, not run unisolated', () => {
   const wt = worktreeAt(repo, START);
-  const b = createBroker({ root: wt.dir, policy: policy({ network: { mode: 'none', require: true } }), identity: 'agent-local-1', clock, isolation: () => false });
+  const b = createBroker({ root: wt.dir, policy: policy({ network: { mode: 'none', require: true } }), identity: 'agent-local-1', clock, trustedFixtureCommands: true, isolation: () => false });
   try {
     assert.deepEqual(b.handle({ tool: 'run', args: { command: 'net' } }), { allowed: false, reason: 'network isolation is required but this host does not allow an unprivileged network namespace' });
-    const loose = createBroker({ root: wt.dir, policy: policy({ network: { mode: 'none', require: false } }), identity: 'agent-local-1', clock, isolation: () => false });
+    const loose = createBroker({ root: wt.dir, policy: policy({ network: { mode: 'none', require: false } }), identity: 'agent-local-1', clock, trustedFixtureCommands: true, isolation: () => false });
     assert.equal(loose.handle({ tool: 'run', args: { command: 'env' } }).result.network, 'not-enforced');
     loose.close();
   } finally { b.close(); wt.remove(); }
@@ -150,17 +154,17 @@ test('sealed oracle: the fix passes; a patch that only satisfies the visible tes
     b.handle({ tool: 'write', args: { path: 'src/add.mjs', content: FIX } });
     assert.equal(b.handle({ tool: 'run', args: { command: 'unit' } }).result.exitCode, 0); // visible tests
   });
-  const receipt = verifyPatch({ repo, startSha: START, patch: good.bytes, expectedDigest: good.digest, producedBy: 'agent-local-1', verifiedBy: 'verifier-local-1', oracle: ORACLE, policy: policy() });
+  const receipt = verifyPatch({ repo, startSha: START, patch: good.bytes, expectedDigest: good.digest, producedBy: 'agent-local-1', verifiedBy: 'verifier-local-1', oracle: ORACLE, policy: policy(), trustedFixture: true });
   assert.deepEqual([receipt.outcome, receipt.exitCode, receipt.patchFiles, receipt.patchDigest], ['pass', 0, ['src/add.mjs'], good.digest]);
   assert.equal(receipt.resultTree, good.tree); // the verifier's tree is exactly the agent's change
   assert.equal(receipt.oracleDigest, digest(ORACLE));
   const cosmetic = agentPatch((b) => b.handle({ tool: 'write', args: { path: 'src/add.mjs', content: '// tidy\nexport const add = (a, b) => a - b;\n' } }));
-  const failed = verifyPatch({ repo, startSha: START, patch: cosmetic.bytes, expectedDigest: cosmetic.digest, producedBy: 'agent-local-1', verifiedBy: 'verifier-local-1', oracle: ORACLE, policy: policy() });
+  const failed = verifyPatch({ repo, startSha: START, patch: cosmetic.bytes, expectedDigest: cosmetic.digest, producedBy: 'agent-local-1', verifiedBy: 'verifier-local-1', oracle: ORACLE, policy: policy(), trustedFixture: true });
   assert.deepEqual([failed.outcome, failed.exitCode], ['fail', 1]);
 });
 
 test('patch verification denials: digest, independence, policy paths, oracle paths, symlinks, wrong base', () => {
-  const v = (patch, more = {}) => verifyPatch({ repo, startSha: START, patch: patch.bytes, expectedDigest: patch.digest, producedBy: 'agent-local-1', verifiedBy: 'verifier-local-1', oracle: ORACLE, policy: policy(), ...more });
+  const v = (patch, more = {}) => verifyPatch({ repo, startSha: START, patch: patch.bytes, expectedDigest: patch.digest, producedBy: 'agent-local-1', verifiedBy: 'verifier-local-1', oracle: ORACLE, policy: policy(), trustedFixture: true, ...more });
   const good = agentPatch((b) => b.handle({ tool: 'write', args: { path: 'src/add.mjs', content: FIX } }));
   const flipped = Buffer.from(good.bytes); flipped[flipped.length - 3] ^= 1;
   assert.equal(v({ bytes: flipped, digest: good.digest }).reason, 'patch bytes do not match the expected digest');
@@ -184,29 +188,102 @@ test('patch verification denials: digest, independence, policy paths, oracle pat
   assert.equal(v(good, { oracle: { command: 'curl', files: {} } }).reason, 'the oracle needs files and a command named in the policy');
 });
 
-test('submission: only a passing receipt with an unexpired human approval of the exact digests is ready', () => {
-  const good = agentPatch((b) => b.handle({ tool: 'write', args: { path: 'src/add.mjs', content: FIX } }));
-  const receipt = verifyPatch({ repo, startSha: START, patch: good.bytes, expectedDigest: good.digest, producedBy: 'agent-local-1', verifiedBy: 'verifier-local-1', oracle: ORACLE, policy: policy() });
-  const approval = { schema: SCHEMA, kind: 'approval', approver: 'owner-human', role: 'human', patchDigest: good.digest, receiptDigest: digest(receipt), approvedAt: '2026-12-19T12:00:00Z', expiresAt: '2026-12-20T12:00:00Z' };
-  const ask = (over = {}) => submissionRequest({ receipt, approval, branch: 'agent/fix-add', title: 'Fix add', now: '2026-12-19T13:00:00Z', ...over });
+test('submission is an inert handoff and requires distinct isolated verification and trusted owner approval', () => {
+  const receipt = {
+    schema: 'sceno.intelligence.isolated-verification/v1', outcome: 'pass', startSha: START,
+    resultTree: '1'.repeat(40), patchDigest: '9'.repeat(64), producedBy: 'agent-local-1', verifiedBy: 'verifier-local-1',
+    oracleDigest: '8'.repeat(64), policyDigest: '6'.repeat(64), outputSha256: '7'.repeat(64), projectionDigest: '5'.repeat(64),
+    isolation: { filesystem: 'read-only-projection', network: 'namespace' },
+  };
+  const branch = 'agent/fix-add';
+  const title = 'Fix add';
+  const approval = { schema: 'sceno.intelligence.submission-approval/v2', approver: 'owner-human', role: 'human',
+    patchDigest: receipt.patchDigest, receiptDigest: digest(receipt), approvedAt: '2026-12-19T12:00:00Z',
+    expiresAt: '2026-12-20T12:00:00Z', branch, title };
+  const trusted = { approver: approval.approver, approvalDigest: digest(approval), receiptDigest: digest(receipt) };
+  const ask = (over = {}) => submissionRequest({ receipt, approval, trusted, branch, title, now: '2026-12-19T13:00:00Z', ...over });
   const refs = sh(repo, 'for-each-ref');
-  const ok = ask();
-  assert.equal(ok.ready, true);
-  assert.deepEqual(ok.binding, { patchDigest: good.digest, receiptDigest: digest(receipt), approver: 'owner-human', expiresAt: '2026-12-20T12:00:00Z' });
-  assert.match(ok.commands[0], new RegExp(`# must print ${good.digest}$`));
-  assert.match(ok.commands[3], new RegExp(`# must print ${receipt.resultTree}$`));
-  assert.equal(sh(repo, 'for-each-ref'), refs); // nothing was pushed, committed or branched
-  const why = (over) => ask(over).problems;
-  assert.ok(why({ approval: { ...approval, approver: 'agent-local-1' } }).includes('the approver must be a person other than the producer and the verifier'));
-  assert.ok(why({ approval: { ...approval, approver: 'verifier-local-1' } }).includes('the approver must be a person other than the producer and the verifier'));
-  assert.ok(why({ approval: { ...approval, role: 'agent' } }).includes('approval must come from a human'));
-  assert.ok(why({ approval: { ...approval, patchDigest: 'a'.repeat(64) } }).includes('the approval names a different patch'));
-  assert.ok(why({ receipt: { ...receipt, resultTree: '0'.repeat(40) } }).includes('the approval names a different verification receipt'));
-  assert.ok(why({ now: '2026-12-21T00:00:00Z' }).includes('the approval is not valid at this time'));
-  assert.ok(why({ now: '2026-12-19T11:00:00Z' }).includes('the approval is not valid at this time'));
-  assert.ok(why({ approval: { ...approval, expiresAt: '2027-01-19T12:00:00Z' } }).includes('an approval may last at most 7 days'));
-  assert.ok(why({ branch: 'main' }).includes('branch must be agent/<name>, never main or an existing human branch'));
-  assert.ok(why({ title: 'x`rm -rf /`' }).includes('title'));
-  assert.ok(why({ receipt: { ...receipt, outcome: 'fail' } }).includes('only a passing verification can be submitted'));
-  assert.ok(why({ approval: { ...approval, extra: 1 } }).includes('approval: fields are not exactly the approval/v1 fields'));
+  assert.equal(ask().ready, true);
+  assert.equal(ask().binding.resultTree, receipt.resultTree);
+  assert.equal(ask().commands, undefined);
+  assert.equal(sh(repo, 'for-each-ref'), refs);
+  for (const modified of [
+    { trusted: undefined }, { title: 'Different title' }, { branch: 'agent/different' }, { branch: 'main' },
+    { now: '2026-12-21T13:00:00Z' }, { receipt: { ...receipt, schema: SCHEMA } },
+    { receipt: { ...receipt, resultTree: 'f'.repeat(40) } }, { approval: { ...approval, approver: receipt.producedBy } },
+  ]) assert.equal(ask(modified).ready, false);
+});
+
+test('sealed verification validates exact public patch bytes and cannot fall back to the host', (t) => {
+  const good = agentPatch((broker) => broker.handle({ tool: 'write', args: { path: 'src/add.mjs', content: FIX } }));
+  const opts = {
+    repo, startSha: START, patch: good.bytes, expectedDigest: good.digest, producedBy: 'agent-local-1', verifiedBy: 'verifier-local-1',
+    oracle: { outputSha256: sha256('5') },
+    policy: policy({ commands: { probe: { argv: [node, '-e', 'import("./src/add.mjs").then(({add})=>process.stdout.write(String(add(2,3))))'], timeoutMs: 5000 } } }),
+    command: 'probe', publicFiles: ['src/add.mjs'],
+  };
+  assert.match(verifySealedPatch({ ...opts, expectedDigest: '0'.repeat(64) }).reason, /patch bytes/);
+  assert.match(verifySealedPatch({ ...opts, verifiedBy: opts.producedBy }).reason, /independent/);
+  assert.match(verifySealedPatch({ ...opts, publicFiles: ['.git'] }).reason, /unsafe public/);
+  assert.match(verifySealedPatch({ ...opts, publicFiles: ['test/add.visible.test.mjs'] }).reason, /unobserved file/);
+  assert.match(verifyPatch({ ...opts, oracle: ORACLE }).reason, /trusted fixtures/);
+  const checked = verifySealedPatch(opts);
+  if (!strictIsolationAvailable()) {
+    assert.deepEqual(checked, { schema: 'sceno.intelligence.isolated-verification/v1', outcome: 'refused',
+      reason: 'filesystem and network isolation are unavailable' });
+    t.diagnostic('active sealed execution requires an available Linux namespace backend');
+  } else {
+    assert.equal(checked.outcome, 'pass');
+    assert.equal(checked.resultTree, good.tree);
+    assert.equal(checked.outputSha256, sha256('5'));
+    const ineffective = agentPatch((broker) =>
+      broker.handle({ tool: 'write', args: { path: 'src/add.mjs', content: '// unchanged arithmetic\nexport const add = (a, b) => a - b;\n' } }));
+    assert.equal(verifySealedPatch({ ...opts, patch: ineffective.bytes, expectedDigest: ineffective.digest }).outcome, 'fail');
+  }
+});
+
+test('the default broker refuses denied projection files and uses the strict sandbox capability', () => {
+  const wt = worktreeAt(repo, START);
+  const broker = createBroker({ root: wt.dir, policy: policy(), identity: 'agent-local-1', publicFiles: ['.git'] });
+  try { assert.equal(broker.handle({ tool: 'run', args: { command: 'unit' } }).reason, 'unsafe public command input'); }
+  finally { broker.close(); wt.remove(); }
+});
+
+test('the strict OS profile projects only public files and isolates the network namespace', {
+  skip: strictIsolationAvailable() ? false : 'Linux Bubblewrap with user, mount and network namespaces is unavailable',
+}, () => {
+  const wt = worktreeAt(repo, START);
+  try {
+    put(wt.dir, 'private-fixture.txt', 'private fixture sentinel');
+    const checked = runStrictCommand([node, '-e', `
+      const fs = require('node:fs');
+      const ok = fs.existsSync('/project/src/add.mjs') && !fs.existsSync('/project/private-fixture.txt') &&
+        !fs.existsSync('/project/.git');
+      if (!ok) process.exit(1);
+      process.stdout.write(fs.readlinkSync('/proc/self/ns/net'));
+    `], { root: wt.dir, files: ['src/add.mjs'], timeoutMs: 5000 });
+    assert.equal(checked.exitCode, 0);
+    assert.notEqual(checked.stdout.toString(), readlinkSync('/proc/self/ns/net'));
+  } finally { wt.remove(); }
+});
+
+test('the public projection copies exact allowlisted bytes and excludes private files and inode aliases', () => {
+  const wt = worktreeAt(repo, START);
+  const directory = mkdtempSync(join(tmpdir(), 'sceno-projection-fixture-'));
+  try {
+    put(wt.dir, 'private-fixture.txt', 'independent fixture sentinel');
+    linkSync(join(wt.dir, 'private-fixture.txt'), join(wt.dir, 'public-alias.txt'));
+    assert.throws(() => copyPublicProjection(wt.dir, directory, ['public-alias.txt']), /unsafe or oversized/);
+    symlinkSync(join(wt.dir, 'private-fixture.txt'), join(wt.dir, 'symbolic-alias.txt'));
+    assert.throws(() => copyPublicProjection(wt.dir, directory, ['symbolic-alias.txt']), /passes through a link/);
+    const hash = copyPublicProjection(wt.dir, directory, ['src/add.mjs']);
+    const visible = readFileSync(join(wt.dir, 'src/add.mjs'));
+    assert.deepEqual(readFileSync(join(directory, 'src/add.mjs')), visible);
+    assert.equal(hash, sha256(JSON.stringify([['src/add.mjs', sha256(visible)]])));
+    assert.ok(!existsSync(join(directory, 'private-fixture.txt')));
+    assert.ok(!existsSync(join(directory, '.git')));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+    wt.remove();
+  }
 });

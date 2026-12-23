@@ -176,6 +176,21 @@ export function ledWallCoverage(
     seen,
   };
 }
+/** Count matching horizontal centre-line sensor columns. This measures the wall intersection only. */
+export function ledWallCentreColumns(
+  camera: Pose, cp: CameraParams,
+  wall: Pick<SceneObject, "position" | "size" | "rotation">, wp: LedWallParams, count = 1920,
+) {
+  if (!Number.isInteger(count) || count < 1 || count > 8192) throw new RangeError("Invalid sensor column count");
+  const yaw = { x: 0, y: wall.rotation.y, z: 0 };
+  const origin = unrotate(sub(camera.position, ledWallCentre(wall, wp)), yaw);
+  let missed = 0;
+  for (let i = 0; i < count; i++) {
+    const u = ((i + 0.5) / count) * 2 - 1;
+    if (!hitsWall(origin, unrotate(cameraRay(camera, cp, u, 0), yaw), wp)) missed++;
+  }
+  return { count, missed, kind: "centre_line_preview" as const };
+}
 function hitsWall(o: Vec3, d: Vec3, p: LedWallParams) {
   // Solve |o + t d|² = R² in XZ for t > 0, nearest valid hit first.
   const a = d.x * d.x + d.z * d.z,

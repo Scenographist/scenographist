@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { Env } from "../env";
 import { ApiError, badRequest, notFound, serviceUnavailable } from "../lib/errors";
 import { id, now, objectId as newObjectId } from "../lib/ids";
+import { assistanceModelDecision } from "./assistanceModels";
 import { gatewayOptions } from "./generation";
 import { readScene, createTake } from "./takes";
 import { writeScene, sceneRequest } from "./scene";
@@ -337,6 +338,9 @@ If a phrase could mean more than one object, return no call for it and set
 "ambiguity" to {"phrase":the words,"candidates":[the matching ids]}.`;
 
 export const defaultCommandModel: CommandModel = async (env, request) => {
+  if (!assistanceModelDecision(COMMAND_MODEL, "structured-text").ok || !env.AI)
+    throw serviceUnavailable("Command inference is unavailable. Use the Studio inspector to edit directly.");
+
   const result = await env.AI.run(
     COMMAND_MODEL,
     {
@@ -402,7 +406,7 @@ export async function proposeCommand(
       tools: modelTools(),
     });
   } catch (error) {
-    console.error("Command model failed:", error);
+    if (error instanceof ApiError) throw error;
     throw serviceUnavailable("The command model is unavailable; try again");
   }
   const output = modelOutputSchema.safeParse(raw);

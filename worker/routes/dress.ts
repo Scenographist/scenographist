@@ -198,16 +198,30 @@ dress.get("/api/scenes/:id/objects/:objectId/candidates", async (c) => {
   return c.json(jobs.filter((j) => j.kind === "object").slice(0, MAX_CANDIDATES));
 });
 
+/**
+ * `baseRevision` is the scene the designer was looking at (#547). Optional so
+ * a tab opened before this release can still choose.
+ */
+const chooseSchema = z.object({ baseRevision: z.number().int().nonnegative().optional() }).strict();
+
 /** Set the object's asset and status from a finished candidate. */
 dress.post("/api/jobs/:id/choose", async (c) => {
   const userId = c.get("userId");
+  const { baseRevision } = await parseBody(await c.req.json().catch(() => ({})), chooseSchema);
   const job = await getJob(c.env, userId, c.req.param("id"));
   if (job.kind !== "object" || !job.sceneId || !job.objectId)
     throw badRequest("Job is not an object candidate");
   if (job.status !== "succeeded" || !job.assetKey) throw new ApiError(409, "Job has no result yet");
+  if (job.supersededBy) throw new ApiError(409, "A newer attempt replaced this result");
   const scene = await loadScene(c.env, job.sceneId, userId);
-  if (!scene.objects.some((o) => o.id === job.objectId))
-    throw new ApiError(409, "Object no longer exists in the scene");
+  const object = scene.objects.find((o) => o.id === job.objectId);
+  if (!object) throw new ApiError(409, "Object no longer exists in the scene");
+  // A retry after a lost response: this result is already on the object.
+  if (object.asset === job.assetKey && object.status === (job.quality ?? "draft")) return c.json(scene);
+  if (baseRevision !== undefined && baseRevision !== scene.revision)
+    throw new ApiError(409, "The scene changed since you compared these results. Check the object, then choose again.", {
+      revision: scene.revision,
+    });
   const response = await writeScene(
     c.env,
     userId,

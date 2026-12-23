@@ -117,7 +117,7 @@ def pdf(path, expected_pages=None):
     return reader, texts
 
 
-def scale_pdf(path, units):
+def scale_pdf(path, units, evidence=None):
     reader, texts = pdf(path, 1)
     page = reader.pages[0]
     near([float(page.mediabox.width), float(page.mediabox.height)], [297*72/25.4, 210*72/25.4])
@@ -137,6 +137,18 @@ def scale_pdf(path, units):
     require(sum(abs(v-40) < 1e-5 for v in segments) == 2 and sum(abs(v-20) < 1e-5 for v in segments) == 2, "2m x 1m physical geometry is not 40mm x 20mm at 1:50")
     bar = 100 if units == "metric" else 30.48
     require(any(abs(v-bar) < 1e-5 for v in segments), f"incorrect {units} scale bar")
+    if evidence is not None:
+        major, minor = map(int, reader.pdf_header.removeprefix("%PDF-").split("."))
+        evidence.update({
+            "format.major": [1, major], "format.minor": [7, minor],
+            "paper.width": [297, float(page.mediabox.width)*25.4/72],
+            "paper.height": [210, float(page.mediabox.height)*25.4/72],
+            "drawing.long-edge-count": [2, sum(abs(v-40) < 1e-5 for v in segments)],
+            "drawing.short-edge-count": [2, sum(abs(v-20) < 1e-5 for v in segments)],
+            "drawing.long-edge": [40, min(segments, key=lambda v: abs(v-40))],
+            "drawing.short-edge": [20, min(segments, key=lambda v: abs(v-20))],
+            "drawing.scale-bar": [bar, min(segments, key=lambda v: abs(v-bar))],
+        })
     return {"pageMm": [297,210], "rectangleMm": [40,20], "barMm": bar}
 
 

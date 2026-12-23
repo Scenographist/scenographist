@@ -1,3 +1,4 @@
+import { isOwnerSceneMedia } from "../lib/scene-media-access";
 import { z } from "zod";
 import type { Env } from "../env";
 import { toScene, type SceneRow } from "../db/rows";
@@ -21,6 +22,13 @@ import {
   type SceneOrigin,
 } from "../../shared/scene";
 import { ApiError } from "../lib/errors";
+import {
+  workspacePreviewInput, workspaceApproval, workspacePlan, WORKSPACE_ADAPTER, WORKSPACE_VALIDATOR,
+  type WorkspaceAction,
+} from "../../shared/workspace-edit";
+import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
+import { CAD_KIND, cadApplySchema, type CadApplyReceipt } from "../../shared/native-cad/saved";
+import { prepareCadApply } from "../services/cad-design";
 import { deriveStage, handoffSucceeded } from "../services/stage";
 
 interface Identity {
@@ -55,6 +63,21 @@ const presenceSchema = z
       .optional(),
   })
   .strict();
+interface WorkspaceReceipt {
+  id: string;
+  digest: string;
+  snapshot: string;
+  revision: number;
+  expires: number;
+  action: WorkspaceAction;
+  inverse: Extract<ReturnType<typeof workspacePlan>, { state: "ready" }>["inverse"];
+  patch: WorkspaceReceipt["inverse"];
+}
+
+const WORKSPACE_PREVIEWS = "workspace-edit-previews/v1";
+const APPROVAL_TTL = 5 * 60_000;
+const PREVIEW_RETENTION = 24 * 60 * 60_000;
+
 export class SceneGraph implements DurableObject {
   constructor(
     private state: DurableObjectState,
@@ -183,6 +206,9 @@ export class SceneGraph implements DurableObject {
       return new Response(null, { status: 204 });
     }
     if (url.pathname === "/snapshot") return Response.json(scene);
+    if (identity.role === "owner" && request.method === "POST" && url.pathname.startsWith("/workspace-edit/"))
+      return this.workspaceEdit(identity, scene, url.pathname.split("/").at(-1), await request.json());
+
     if (url.pathname === "/notify" && request.method === "POST") {
       // Job progress for open editors (#9); no revision, nothing stored.
       const event = JSON.stringify(await request.json());
@@ -227,6 +253,15 @@ export class SceneGraph implements DurableObject {
       const source = request.headers.get("X-Scene-Source");
       return this.commit(identity,scene,{baseRevision,ops},"drawn",!source || source === "client" ? "replace" : source,metadata);
     }
+    if (request.method === "POST" && url.pathname === "/cad-apply") {
+      if (identity.role !== "owner") throw new ApiError(403, "CAD Apply requires the scene owner");
+      const input = cadApplySchema.parse(await request.json());
+      const prepared = await prepareCadApply(this.env, scene, identity.userId, input);
+      if ("replay" in prepared) return Response.json(prepared.replay);
+      await this.commit(identity, scene, { baseRevision: input.baseRevision, ops: prepared.ops },
+        "drawn", "cad-apply", undefined, undefined, prepared);
+      return Response.json(prepared.receipt);
+    }
     if (request.method === "POST" && url.pathname === "/ops") {
       if (
         Number(request.headers.get("Content-Length") ?? 0) >
@@ -246,6 +281,71 @@ export class SceneGraph implements DurableObject {
     }
     return new Response(null, { status: 404 });
   }
+  private async workspaceEdit(identity: Identity, scene: Scene, path: string | undefined, raw: unknown) {
+    const records = (await this.state.storage.get<WorkspaceReceipt[]>(WORKSPACE_PREVIEWS) ?? [])
+      .filter(record => record.expires + PREVIEW_RETENTION > Date.now());
+    if (path === "preview") {
+      const { action, baseRevision } = workspacePreviewInput.parse(raw);
+      if (baseRevision !== scene.revision) throw new ApiError(409, "Scene changed. Recheck the draft against the current revision.");
+      const plan = workspacePlan(scene, action);
+      if (plan.state !== "ready") return Response.json({ ...plan, revision: scene.revision, quotedCredits: 0 });
+      const id = crypto.randomUUID();
+      const expires = Date.now() + APPROVAL_TTL;
+      const snapshot = await sha256Hex(canonicalJson(scene));
+      const digest = await sha256Hex(canonicalJson({
+        id, sceneId: scene.id, projectId: scene.projectId, revision: scene.revision, snapshot,
+        action, op: plan.op, expires, quotedCredits: 0, adapter: WORKSPACE_ADAPTER, validator: WORKSPACE_VALIDATOR,
+      }));
+      const receipt = { id, digest, snapshot, revision: scene.revision, expires, action, inverse: plan.inverse, patch: plan.op };
+      await this.state.storage.put(WORKSPACE_PREVIEWS, [...records.slice(-31), receipt]);
+      const { inverse: _inverse, ...preview } = plan;
+      return Response.json({ ...preview, id, digest, revision: scene.revision, expires, quotedCredits: 0,
+        adapter: WORKSPACE_ADAPTER, validator: WORKSPACE_VALIDATOR, evidence: action.quantity });
+    }
+    const approval = workspaceApproval.parse(raw);
+    const record = records.find(record => record.id === approval.id && record.digest === approval.digest);
+    if (!record) throw new ApiError(404, "Edit preview not found");
+    const appliedRevision = record.revision + 1;
+    const appliedSource = `workspace-edit:${record.id}`;
+    const undoSource = `workspace-undo:${record.id}`;
+    const sourceAt = async (revision: number) => {
+      const row = await this.env.DB.prepare("SELECT entry FROM scene_operations WHERE scene_id=? AND revision=?")
+        .bind(scene.id, revision).first<{ entry: string }>();
+      return row ? (JSON.parse(row.entry) as SceneLog).source : null;
+    };
+    const applied = scene.revision >= appliedRevision && await sourceAt(appliedRevision) === appliedSource;
+    if (path === "cancel") {
+      if (applied) throw new ApiError(409, "This edit already applied. Use Undo.");
+      await this.state.storage.put(WORKSPACE_PREVIEWS, records.filter(item => item.id !== record.id));
+      return new Response(null, { status: 204 });
+    }
+    if (path === "undo") {
+      if (!applied) throw new ApiError(409, "The original edit is not in the retained scene history");
+      if (scene.revision >= appliedRevision + 1 && await sourceAt(appliedRevision + 1) === undoSource)
+        return Response.json({ scene, revision: appliedRevision + 1, replayed: true });
+      if (scene.revision !== appliedRevision) throw new ApiError(409, "A later edit is present. Keep it and use the inspector to compensate.");
+      return this.commitWorkspace(identity, scene, record.inverse, undoSource, record, "undo");
+    }
+    if (path !== "apply") return new Response(null, { status: 404 });
+    if (applied) return Response.json({ scene, revision: appliedRevision, replayed: true });
+    if (record.expires <= Date.now()) throw new ApiError(409, "Approval expired. Preview the edit again.");
+    if (scene.revision !== record.revision || await sha256Hex(canonicalJson(scene)) !== record.snapshot)
+      throw new ApiError(409, "Scene changed. Recheck the draft against the current revision.");
+    const plan = workspacePlan(scene, record.action);
+    if (plan.state !== "ready") throw new ApiError(422, "The edit no longer passes validation", plan);
+    if (canonicalJson(plan.op) !== canonicalJson(record.patch))
+      throw new ApiError(409, "Preview changed. Recheck before applying.");
+    return this.commitWorkspace(identity, scene, plan.op, appliedSource, record, "apply");
+  }
+  private async commitWorkspace(
+    identity: Identity, scene: Scene, op: WorkspaceReceipt["inverse"], source: string,
+    record: WorkspaceReceipt, phase: "apply" | "undo",
+  ) {
+    const evidence = { approvalId: record.id, digest: record.digest, action: record.action,
+      adapter: WORKSPACE_ADAPTER, validator: WORKSPACE_VALIDATOR, phase };
+    const response = await this.commit(identity, scene, { baseRevision: scene.revision, ops: [op] }, "drawn", source, undefined, evidence);
+    return Response.json({ scene: await response.json(), revision: scene.revision + 1, replayed: false });
+  }
   private async commit(
     identity: Identity,
     scene: Scene,
@@ -253,6 +353,8 @@ export class SceneGraph implements DurableObject {
     origin: SceneOrigin,
     source: string,
     metadata?: Partial<Pick<Scene,"title"|"discipline"|"bounds"|"settings">>,
+    workspaceEvidence?: SceneLog["workspaceEvidence"],
+    cad?: { receipt: CadApplyReceipt; requestDigest: string },
   ): Promise<Response> {
     // A bounded snapshot can change every mutable field of all 500 objects.
     // Keep ordinary client batches capped separately; replacements are also
@@ -263,6 +365,15 @@ export class SceneGraph implements DurableObject {
       throw new ApiError(409, "Scene revision changed; reload and retry", {
         revision: scene.revision,
       });
+    if (!cad && !(source === "takes" && metadata)) {
+      const cadIds = new Set(scene.objects.filter(object => object.kind === CAD_KIND).map(object => object.id));
+      for (const op of batch.ops) {
+        if ((op.type === "add" && op.object.kind === CAD_KIND) ||
+          ("id" in op && cadIds.has(op.id) && (op.type === "resize" || op.type === "set params" || op.type === "set asset"))) {
+          throw new ApiError(409, "Use CAD Apply to edit an authored CAD recipe or its geometry");
+        }
+      }
+    }
     let next: Scene;
     try {
       // Snapshot replacements restore their palette and references together.
@@ -285,10 +396,7 @@ export class SceneGraph implements DurableObject {
         target.provenance = origin === "drawn" ? "exact" : "visual only";
       if (origin !== "drawn" && ["add","move","resize","rotate","set params","set asset"].includes(op.type)) target.provenance = "visual only";
       if (target.asset) {
-        if (
-          !target.asset.startsWith(`users/${identity.userId}/`) ||
-          target.asset.includes("..")
-        )
+        if (!isOwnerSceneMedia(identity.userId, target.asset))
           throw new ApiError(400, "Asset must belong to the scene owner");
         // An uploaded/external mesh has no verified dimensional provenance.
         // A measured envelope does not certify the mesh placed inside it.
@@ -300,7 +408,7 @@ export class SceneGraph implements DurableObject {
         const params = target.params as Record<string, unknown>;
         for (const field of ["splatKey", "colliderKey", "meshKey"]) {
           const key = params[field];
-          if (typeof key === "string" && (!key.startsWith(`users/${identity.userId}/`) || key.includes("..")))
+          if (typeof key === "string" && !isOwnerSceneMedia(identity.userId, key))
             throw new ApiError(400, "World files must belong to the scene owner");
         }
         // The provider's ground offset is the generation pipeline's to write
@@ -352,7 +460,7 @@ export class SceneGraph implements DurableObject {
     if (metadata) Object.assign(next,metadata);
     // Lens settings may hold R2 keys (shot thumbnails, LOD files).
     for (const key of sceneAssetKeys(next))
-      if (!key.startsWith(`users/${identity.userId}/`) || key.includes(".."))
+      if (!isOwnerSceneMedia(identity.userId, key))
         throw new ApiError(400, "Asset must belong to the scene owner");
     next.revision = scene.revision + 1;
     const violations = validateScene(next);
@@ -370,6 +478,7 @@ export class SceneGraph implements DurableObject {
         ops: batch.ops,
         time,
         ...(metadata ? {snapshotRequired:true} : {}),
+        ...(workspaceEvidence ? { workspaceEvidence } : {}),
         provenance,
       };
     // Work out retention before committing. Trimming after the transaction
@@ -407,6 +516,11 @@ export class SceneGraph implements DurableObject {
         identity.userId,
         scene.revision,
       ),
+      ...(cad ? [this.env.DB.prepare(
+        `INSERT INTO cad_operations (scene_id, operation_id, object_id, scene_revision, request_digest, receipt)
+         SELECT ?, ?, ?, ?, ?, ? WHERE changes() = 1`,
+      ).bind(scene.id, cad.receipt.operationId, cad.receipt.objectId, next.revision,
+        cad.requestDigest, JSON.stringify(cad.receipt))] : []),
       this.env.DB.prepare(
         "INSERT INTO scene_operations(scene_id,revision,entry) VALUES (?,?,?)",
       ).bind(scene.id, next.revision, encodedEntry),

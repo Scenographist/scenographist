@@ -295,9 +295,10 @@ Retries stay at zero and no rate limit changed.
 
 ## Owner decisions
 
-1. **Require `ci-gate`.** First let it report on a pull request. Then the owner
-   can add a branch rule or ruleset on `main` requiring the `ci-gate` check. As
-   of `dbc3604`, `main` is unprotected, with no required checks or rulesets.
+1. **Require the three merge checks.** The owner can require `ci-gate`,
+   `design-coverage` and `experience-geometry` from GitHub Actions after
+   rehearsing the rule. The [21 December qualification](ci-qualification-2026-12-21.md#main-branch-rules--457)
+   records the exact setup, preview checks and rollback.
 2. **Main push supersession.** The concurrency group `ci-${{ github.ref }}`
    with `cancel-in-progress: true` cancelled 10 of the latest 12 main pushes
    (2026-12-10). Every merge still reached a tested tip.
@@ -402,6 +403,23 @@ workflows are not covered.
 synthetic marker, missing reports, unexpected files, and clean controls) and
 fails if an upload in `ci.yml` loses its check or its condition.
 
+## Slow Ubuntu mirror
+
+`receiving-blender` installs Blender (189 MB, 160 packages) with
+`scripts/ci/apt-install.sh`. The runner image lists Azure's Ubuntu mirror first
+and `archive.ubuntu.com` second, and `apt` changes mirror on an error but not on
+low speed. On 22 December 2026 the install step took 25 to 120 seconds in 27 of
+32 runs and 9 to 15 minutes in the other five, once past the job's 15 minutes.
+
+The script gives the first download 180 seconds. After that it removes the Azure
+line from the runner's mirror list and continues from the archive, keeping the
+packages already downloaded. `apt` still checks every package against Ubuntu's
+signed index. The run shows a warning when this happens. A download that fails
+twice fails the job.
+
+Browser jobs install their packages through `playwright install --with-deps` and
+do not use this script.
+
 ## Not yet shown on GitHub Actions
 
 None of this branch has run on GitHub. The first pull request run should
@@ -440,6 +458,33 @@ with 109 other tests in the shard passing. `ci-gate` reported it as a failure.
 The prose route is shown on a draft pull request stacked on this branch, whose
 only change is a docs Markdown file.
 
+
+## Local browser compatibility and visual checks (#476, #477)
+
+`npx playwright install chromium firefox webkit` installs the three engines
+matched to the lockfile. Run `npx playwright test -c playwright.portable.config.ts`
+to exercise four shared cases per engine against the disposable local Worker.
+The portable project allowlist covers Brief draft recovery, the first saved
+Experience zone, live review expiry, and keyboard comment reopen. Playwright's
+WebKit is a desktop test engine. Physical Safari and device input are tracked
+in #147. Scheduled and PR smoke runs remain dependent on the runner budget
+under #468.
+
+`npx playwright test -c playwright.advisory.config.ts` runs the four macOS
+arm64 Chromium snapshots and samples the 500-object scene. To exercise the
+snapshot negative controls, set `SCENOGRAPHIST_VISUAL_SHIFT=1` and select
+`--project=visual-macos-arm64`. A one-CSS-pixel shift must fail each snapshot.
+
+Set `SCENOGRAPHIST_ADVISORY_BUDGET=1` and select `--project=scene-measurement`
+to enforce the fixture budget on the reference workstation used to size it
+(Mac15,7 with 18 GiB RAM, macOS 26.5.2 arm64, headless Chromium 159.0.8154.6).
+The limits are 1.4 MB cold and 35 kB warm network transfer, 67 ms frame p95
+and 150 MB sampled renderer JavaScript heap in either phase. The same run
+injects a delay that must exceed the fixed frame limit. The receipt includes
+the observed values, budget, browser version and fixture ID digest. The
+transfer comes from Resource Timing and excludes WebSocket frames. The CDP
+heap observation covers JavaScript, and the limits are advisory for this
+fixture and reference workstation.
 
 ## Device packet software lane (#478)
 

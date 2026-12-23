@@ -3,7 +3,7 @@
 //
 // Input: test-events/v1 documents (SCENO-INT-04, #641): one at the commit
 // where a failure was seen, one at the commit that claims to repair it.
-// Output: repair/v1 records. A record binds
+// Output: repair-assessment/v1 records (advisory). A record binds
 //
 //   - a normalized failure fingerprint (suite, test file, assertion ID,
 //     failure class: no message, stack, duration, commit or run in it, so the
@@ -29,22 +29,23 @@
 // Deleting, renaming or skipping the failing test is never a repair: the
 // assertion must be present and passed at the after commit.
 //
-// The schema is provisional: SCENO-INT-03 (#583) owns the closed schemas;
-// validateRepair() is the closed check until that lands. The test-events
-// input is checked only for the fields read here; its full validation is
-// validateTestEvents() in #641.
+// This is not the shared repair/v1 record of #583 (schemas.mjs), which only
+// repair-qualification.mjs writes, from trusted CI artifacts. An assessment
+// reads loose files, so it has its own schema name and validateRepair() is its
+// closed check. The test-events input is checked only for the fields read
+// here; its full validation is validateTestEvents() in test-events.mjs.
 //
 // Usage:
 //   node scripts/intelligence/repair.mjs fingerprints <events.json> [out.json]
 //   node scripts/intelligence/repair.mjs verify <before-events.json> <after-events.json> <fingerprint> [out.json] [--root <repo>]
 // Exit: 0 written (verify: verified); 1 written, not verified; 2 nothing written.
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { exactCommit, gitEvidence } from './evidence-git.mjs';
 
-export const SCHEMA = 'sceno.intelligence.repair/v1';
+export const SCHEMA = 'sceno.intelligence.repair-assessment/v1';
 export const EVENTS_SCHEMA = 'sceno.intelligence.test-events/v1';
 export const FAILURE_CLASSES = ['assertion-failure', 'setup-failure'];
 export const STATUSES = ['verified', 'rejected', 'unverified'];
@@ -134,9 +135,10 @@ export function fingerprints(doc) {
 /** SHA-256 of the binary diff between two commits; throws when either is not a commit. */
 export function patchDigest(root, before, after) {
   if (!SHA1.test(before) || !SHA1.test(after)) throw new Error('commits must be 40 lowercase hex characters');
-  const git = (args) => execFileSync('git', ['-C', root, ...args], { maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
-  for (const c of [before, after]) git(['cat-file', '-e', `${c}^{commit}`]);
-  const diff = git(['-c', 'core.quotePath=true', '-c', 'diff.noprefix=false', 'diff', '--binary', '--full-index', '--no-color', '--no-ext-diff', '--no-renames', before, after]);
+  for (const rev of [before, after]) exactCommit(root, rev);
+  const diff = gitEvidence(root, ['-c', 'core.quotePath=true', 'diff', '--binary', '--full-index', '--no-color',
+    '--no-ext-diff', '--no-textconv', '--no-renames', '--no-relative', '--src-prefix=a/', '--dst-prefix=b/',
+    '--diff-algorithm=myers', '--unified=3', '--indent-heuristic', before, after, '--']);
   return { digest: sha256(diff), empty: diff.length === 0 };
 }
 
@@ -283,9 +285,12 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     } else if (command === 'verify' && a && b && c) {
       const before = readEvents(read(a));
       const after = readEvents(read(b));
-      const record = judgeRepair(c, before, after, patchDigest(root, before.testedSha, after.testedSha));
+      const candidate = judgeRepair(c, before, after, patchDigest(root, before.testedSha, after.testedSha));
+      const record = candidate.status === 'verified'
+        ? seal({ ...candidate, status: 'unverified', reason: 'regression-not-independent' })
+        : candidate;
       write(d, record);
-      process.exitCode = record.status === 'verified' ? 0 : 1;
+      process.exitCode = 1;
     } else {
       console.error('Usage: repair.mjs fingerprints <events.json> [out] | verify <before.json> <after.json> <fingerprint> [out] [--root <repo>]');
       process.exitCode = 2;

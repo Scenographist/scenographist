@@ -30,7 +30,7 @@ import {
   type ConsumerDeps,
   type ProcessOutcome,
 } from '../src/queue.ts';
-import { APPROVAL_SQL, bindingFindings as checkBindings, entryClosure, graphFindings, LOCKDOWN_SHA256, moduleSpecifiers, withoutComments } from './binding-check.ts';
+import { APPROVAL_SQL, bindingFindings as checkBindings, entryClosure, graphFindings, indexDigest, LOCKDOWN_SHA256, METRICS_WORKER_SHA256, moduleSpecifiers, withoutComments } from './binding-check.ts';
 /** The probes below run with the index.ts digest off, so each rule is shown to catch its mutant alone; the real files are checked with it on. */
 const bindingFindings = (name: string, text: string) => checkBindings(name, text, { pinIndex: false });
 
@@ -721,7 +721,6 @@ test('static: every module the Worker bundles from outside src/ is scanned (R12-
     'docs/intelligence/authority-matrix.json',
     'scripts/intelligence/bounded-input.mjs',
     'scripts/intelligence/json-schema.mjs',
-    'scripts/intelligence/manifest.mjs',
     'scripts/intelligence/redact.mjs',
     'scripts/intelligence/schemas.mjs',
   ]);
@@ -833,6 +832,22 @@ test('static: every module the Worker bundles from outside src/ is scanned (R12-
   assert.equal(index.split(first).length, 2);
   assert.notDeepEqual(bindingFindings('index.ts', index.replace(first, '')), []);
   assert.notDeepEqual(bindingFindings('index.ts', index.replace(first, '').replace("import { parseJsonl }", `${first}import { parseJsonl }`)), []);
+});
+
+test('static: the metrics-only Worker is one pinned file with one import and one method, and src/ never imports it', () => {
+  const dir = new URL('../dlq-metrics/', import.meta.url);
+  assert.deepEqual(readdirSync(dir).sort(), ['cloudflare-workers.d.ts', 'index.ts']);
+  const text = readFileSync(new URL('index.ts', dir), 'utf8');
+  assert.equal(indexDigest(text), METRICS_WORKER_SHA256, 'dlq-metrics/index.ts differs from the reviewed one (update METRICS_WORKER_SHA256 only with a review)');
+  assert.deepEqual(moduleSpecifiers('index.ts', text), ['cloudflare:workers']);
+  const code = withoutComments(text);
+  // What the digest pins: no send, no handler, no second binding.
+  assert.doesNotMatch(code, /send|fetch|scheduled|queue\s*\(|\bany\b/i);
+  assert.deepEqual([...new Set(code.match(/INTEL_\w+/g))], ['INTEL_DLQ']);
+  assert.deepEqual([...code.matchAll(/^ {4}(?:async )?(\w+)\(/gm)].map((m) => m[1]), ['metrics']);
+  for (const mutant of [text.replace('.metrics();', '.metrics() ?? {};'), `${text}\nexport const extra = 1;\n`]) assert.notEqual(indexDigest(mutant), METRICS_WORKER_SHA256);
+  // The producer binding's name and the metrics Worker appear nowhere in the main Worker's code.
+  for (const f of sources(new URL('../src/', import.meta.url))) assert.doesNotMatch(withoutComments(f.text), /INTEL_DLQ\b|dlq-metrics|cloudflare:workers/, f.name);
 });
 
 test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only in their listed places; the Worker never writes an approval', () => {
@@ -976,8 +991,8 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
     // A statement that acts only at the real cron hour, before the kill-switch read or in the exempt check,
     // passes every fixed-time behaviour test: the bodies are pinned by digest (third review of #679, B1-BODY-PRE-KILLSWITCH).
     [
-      '  if (controller.cron !== DAILY_CRON) return;\n  const now = Math.floor(controller.scheduledTime / 1000);\n',
-      '  if (controller.cron !== DAILY_CRON) return;\n  const now = Math.floor(controller.scheduledTime / 1000);\n  if (Math.floor(now / 3600) % 24 === 3) await sweepStuckQueued(env.INTEL_DB, { now, limit: STUCK_SWEEP_LIMIT });\n',
+      '  if (controller.cron !== DAILY_CRON) return;\n  if ((await readKillSwitch(env.INTEL_DB)).engaged) {\n',
+      '  if (controller.cron !== DAILY_CRON) return;\n  if (Math.floor(now / 3600) % 24 === 3) await sweepStuckQueued(env.INTEL_DB, { now, limit: STUCK_SWEEP_LIMIT });\n  if ((await readKillSwitch(env.INTEL_DB)).engaged) {\n',
     ],
     [
       '  const now = Math.floor(controller.scheduledTime / 1000);\n  try {',
@@ -1290,7 +1305,7 @@ test('static: INTEL_DLQ_METRICS is metrics-only; send and sendBatch appear only 
 
 test('rollback: the 0003 down script returns INTEL_DB to the 0002 schema exactly, keeps 0001-0002 rows, and 0003 applies again', async () => {
   const at2 = emulatedD1(migrationsSql(2));
-  const r = rig();
+  const r = rig({ migrationCount: 3 });
   const id = await accept(r);
   await dispatch(r);
   await consume(r, [delivered(r.env.INTEL_QUEUE.sent[0])], { process: async () => ({ ok: false, permanent: true, reason: 'object-missing' }) });
@@ -1301,7 +1316,7 @@ test('rollback: the 0003 down script returns INTEL_DB to the 0002 schema exactly
   assert.deepEqual(schemaOf(db), schemaOf(at2));
   assert.equal(count(db, 'batch_events'), 3, 'the 0002 rows stay');
   db.sqlite.exec(read('intelligence-worker/migrations/0003_queue_dlq.sql'));
-  assert.deepEqual(schemaOf(db), schemaOf(emulatedD1(migrationsSql())));
+  assert.deepEqual(schemaOf(db), schemaOf(emulatedD1(migrationsSql(3))));
   assert.equal(count(db, 'batch_dead_letters'), 0, 'the reasons are gone; the dead-lettered state stays in batch_lifecycle');
   assert.match(read('intelligence-worker/rollback/0003_queue_dlq.down.sql'), /DELETE FROM d1_migrations WHERE name = '0003_queue_dlq\.sql'/);
 });

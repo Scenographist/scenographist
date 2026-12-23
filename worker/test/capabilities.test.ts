@@ -285,7 +285,7 @@ describe("admin overview: environment readiness section", () => {
 
     const production = await capSection("production");
     const byIdP = byId(production.data!.capabilities);
-    expect(byIdP["billing.checkout"]).toMatchObject({ state: "unconfigured", reason: "setting_missing", missing: ["STRIPE_SECRET_KEY"] });
+    expect(byIdP["billing.checkout"]).toMatchObject({ state: "unconfigured", reason: "setting_missing", missing: ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"] });
     expect(byIdP["billing.webhook"]).toMatchObject({ state: "unconfigured", missing: ["STRIPE_WEBHOOK_SECRET"] });
     expect(production.status).toBe("degraded");
     expect(production.reason).toMatch(/not configured in this environment/);

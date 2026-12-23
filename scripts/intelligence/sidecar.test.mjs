@@ -1,9 +1,9 @@
-// Tests for the CI sidecar (SCENO-INT-07, #588). Offline: the fixtures are the
+// Tests for the CI sidecar (SCENO-INT-08, #588). Offline: the fixtures are the
 // ones the #584/#585 adapters already use; the run identity is fake.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,7 +48,7 @@ test('vitest: a failing suite is content, not a sidecar failure (exit 0); a miss
   assert.deepEqual(readdirSync(out).sort(), ['manifest.json', 'test-events-client.json']);
 });
 
-test('vitest: no report at all writes nothing and exits 2 (the upload then finds no files)', () => {
+test('vitest: no report at all writes nothing and exits 2 (so the upload is skipped)', () => {
   const out = join(tmp(), 'i');
   const r = vitest(out, [`worker=${join(tmp(), 'a.json')}`, `client=${join(tmp(), 'b.json')}`]);
   assert.equal(r.status, 2);
@@ -111,7 +111,7 @@ test('the summary and the records carry no report text: messages and stacks stay
   for (const f of readdirSync(out)) assert.ok(!readFileSync(join(out, f), 'utf8').includes('CANARY'), f);
   const text = summary('intelligence-tests', r);
   assert.ok(!text.includes('CANARY'));
-  assert.match(text, /does not affect this job or any required check/);
+  assert.match(text, /Generation and upload do not affect this job or any required check/);
   assert.match(text, new RegExp(`Manifest digest: \`${r.digest}\``));
 });
 
@@ -128,8 +128,29 @@ test('CLI: prints the digest, appends the job summary and exits with the sidecar
   assert.equal((text.match(/### Intelligence sidecar: intelligence-tests/g) ?? []).length, 2);
 });
 
-// The workflow wiring. These hold the isolation promise: every sidecar step is
-// advisory and the gate jobs are untouched.
+test('the CLI signals publish readiness only after a manifest is built, including advisory failures', (t) => {
+  const dir = tmp();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const run = (name, env) => {
+    const out = join(dir, name);
+    const outputs = join(dir, name + '.outputs');
+    writeFileSync(outputs, '');
+    const result = spawnSync(process.execPath, [
+      SCRIPT, 'vitest', '--out', out, '--name', 'intelligence-tests', '--sha', SHA, '--root', '/repo',
+      '--report', `client=${fx('test-events/mixed.vitest.json')}`, '--report', `worker=${join(dir, 'missing.json')}`,
+    ], { env: { ...env, GITHUB_OUTPUT: outputs }, encoding: 'utf8' });
+    return { status: result.status, files: readdirSync(out).sort(), outputs: readFileSync(outputs, 'utf8') };
+  };
+
+  assert.deepEqual(run('partial', ENV('validate')), {
+    status: 1, files: ['manifest.json', 'test-events-client.json'], outputs: 'manifest-ready=true\n',
+  });
+  assert.deepEqual(run('unbound', { ...ENV('validate'), GITHUB_RUN_ID: '' }), {
+    status: 2, files: ['test-events-client.json'], outputs: '',
+  });
+});
+
+// Advisory generation and upload are isolated. The separate security guard remains required.
 const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
 const job = (name) => {
   const start = ci.indexOf(`\n  ${name}:\n`);
@@ -174,6 +195,23 @@ test('ci.yml: the sidecar uploads are separate artifacts; the existing ones keep
     assert.match(ci, new RegExp(`name: ${escapeRe(name)}\n(?: +#.*\n)* +path: ${escapeRe(path)}\n`), name);
   assert.ok(ci.includes('name: intelligence-tests\n          path: test-results/intelligence/\n'));
   assert.ok(ci.includes('name: intelligence-e2e-${{ matrix.shard }}\n          path: test-results/intelligence/\n'));
+});
+
+test('ci.yml: both uploads need a built manifest and a clean mandatory guard, and transport failures are advisory', () => {
+  for (const name of ['validate', 'studio-e2e-shard']) {
+    const all = steps(job(name));
+    const source = all.find((s) => s.includes('scripts/intelligence/sidecar.mjs'));
+    assert.match(source, /^ {6}- id: intelligence-evidence$/m);
+    const guard = all.find((s) => s.includes('artifact-check.mjs intelligence-'));
+    assert.match(guard, /^ {6}- id: artifact-intelligence$/m);
+    assert.match(guard, /^ {8}if: always\(\)$/m);
+    assert.doesNotMatch(guard, /continue-on-error/);
+    const upload = all.find((s) => s.includes('uses: actions/upload-artifact') && s.includes('path: test-results/intelligence/'));
+    assert.match(upload, /if: always\(\) && steps\.intelligence-evidence\.outputs\.manifest-ready == 'true' && steps\.artifact-intelligence\.outputs\.safe == 'true'/);
+    assert.match(upload, /^ {8}continue-on-error: true$/m);
+    assert.match(upload, /^ {8}timeout-minutes: [1-5]$/m);
+    assert.ok(all.indexOf(source) < all.indexOf(guard) && all.indexOf(guard) < all.indexOf(upload));
+  }
 });
 
 test('deterministic: the same report gives the same record bytes and the same digest', () => {

@@ -4,14 +4,16 @@
  *   steps, stepMs   — checkpoints with a pause between them (wall clock, interruption)
  *   bloatBytes      — write this much junk into scratch (scratch budget)
  *   extra           — also write out/extra, which no contract names
+ *   recordPid       — record the exact child process for cancellation tests
  *   escape          — make out/copy a symlink to a file outside the attempt
  */
 import { readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const dir = process.argv[2];
-const job = JSON.parse(await readFile(path.join(dir, 'job.json'), 'utf8')) as { params: { steps?: number; stepMs?: number; bloatBytes?: number; extra?: boolean; escape?: string } };
+const job = JSON.parse(await readFile(path.join(dir, 'job.json'), 'utf8')) as { params: { steps?: number; stepMs?: number; bloatBytes?: number; extra?: boolean; escape?: string; recordPid?: boolean } };
 const p = job.params;
+if (p.recordPid) await writeFile(path.join(dir, "recipe.pid"), String(process.pid));
 const source = await readFile(path.join(dir, 'in', 'source'));
 for (let i = 1; i <= (p.steps ?? 1); i++) {
   process.stdout.write(`checkpoint ${i}/${p.steps ?? 1}\n`);

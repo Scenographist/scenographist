@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Scene } from "@shared/scene";
 import { reviewStops, type ReviewStopCarry } from "@shared/review-stops";
 import { ComparisonControls, useReviewComparison, type ReviewData } from "@/components/review/comparison";
+import { HeadsetReadiness } from "@/components/review/headset-readiness";
 import { JourneyWalkthrough, journeyOverview, journeyOverlay } from "@/components/review/journey";
 import { StopComment, StopLabel } from "@/components/review/stop-comment";
 import { Button } from "@/components/ui/button";
@@ -185,6 +186,7 @@ function ReviewView({
   onRefused: (failure: Failure) => void;
 }) {
   const mobile = useIsMobile();
+  const reviewRoot = useRef<HTMLElement>(null);
   const viewportHost = useRef<HTMLDivElement>(null);
   const [viewportAspect, setViewportAspect] = useState(1);
   useEffect(() => {
@@ -240,6 +242,7 @@ function ReviewView({
   const [failedWrite, setFailedWrite] = useState<{ threadId: string; kind: "reply" | "resolve" | "reopen" | "pin"; message: string } | null>(null);
   const [showResolved, setShowResolved] = useState(false);
   const socket = useRef<WebSocket>();
+  const cameraPose = useRef<CameraPose | null>(null);
   const objects = useMemo(() => new Map(data.scene.objects.map((o) => [o.id, o])), [data.scene]);
   const pinButton = useRef<HTMLButtonElement>(null);
   const commentsButton = useRef<HTMLButtonElement>(null), commentPane = useRef<HTMLDivElement>(null);
@@ -297,6 +300,9 @@ function ReviewView({
       ws.onopen = () => {
         const typed = (localStorage.getItem("reviewer-name") ?? "").trim();
         if (typed && typed !== params.get("name")) ws.send(JSON.stringify({ type: "presence", name: typed }));
+        // The viewport reports a pose only while the camera moves. A pose from
+        // before this socket opened, or from before a reconnect, is sent now.
+        if (cameraPose.current) ws.send(JSON.stringify({ type: "presence", camera: cameraPose.current }));
       };
       ws.onmessage = (e) => {
         const event = JSON.parse(e.data);
@@ -326,11 +332,17 @@ function ReviewView({
   }, [token, grant, onRefused]);
 
   const onCamera = useCallback((camera: CameraPose) => {
+    cameraPose.current = camera;
     if (socket.current?.readyState === WebSocket.OPEN)
       socket.current.send(JSON.stringify({ type: "presence", camera }));
   }, []);
 
   const stops = displayed.viewpoints;
+  const headsetPosition = selectedJourney ? `Stop ${selectedJourney.number} · ${selectedJourney.zoneName}` : stops[stop]?.name ?? null;
+  const continueOnScreen = () => {
+    const selected = reviewRoot.current?.querySelector<HTMLElement>("[data-review-stop][aria-current='step'], [data-review-viewpoint][aria-current='step']");
+    (selected ?? viewportHost.current?.querySelector<HTMLElement>('[role="group"][aria-label="Scene viewport"]'))?.focus();
+  };
   const go = useCallback(
     (delta: number) => {
       if (displayedStops.length) { const i = displayedStops.findIndex(s => s.id === journeyId);selectJourney(displayedStops[i < 0 ? 0 : (i + delta + displayedStops.length) % displayedStops.length].id); }
@@ -458,6 +470,7 @@ function ReviewView({
           size="sm"
           variant={i === stop ? "default" : "outline"}
           aria-current={i === stop ? "step" : undefined}
+          data-review-viewpoint={s.id}
           className={mobile ? "snap-start shrink-0" : ""}
           onClick={() => setStop(i)}
         >
@@ -471,6 +484,8 @@ function ReviewView({
       )}
     </nav>
   );
+
+  const headset = displayed.link.takeId && <HeadsetReadiness takeName={displayed.link.takeName} position={headsetPosition} onContinue={continueOnScreen} />;
 
   const filterToggle = threads.some((t) => t.resolvedAt) && (
     <Button size="sm" variant="ghost" className="h-7 text-xs" aria-pressed={showResolved} onClick={() => setShowResolved((v) => !v)}>
@@ -635,7 +650,7 @@ function ReviewView({
 
   if (mobile)
     return (
-      <main className="fixed inset-0 flex flex-col bg-background" data-testid="review-phone">
+      <main ref={reviewRoot} className="fixed inset-0 flex flex-col bg-background" data-testid="review-phone">
         {header}
         <div ref={viewportHost} className="relative flex-1 min-h-0">
           {viewport}
@@ -654,6 +669,7 @@ function ReviewView({
         </div>
         {journeyRow}
         {stopsRow}
+        {headset}
         {decisionBar}
         <Drawer open={sheet} onOpenChange={setSheet}>
           <DrawerContent className="max-h-[75vh]" onOpenAutoFocus={event => {event.preventDefault();commentPane.current?.focus();}} onCloseAutoFocus={event => {event.preventDefault();commentsButton.current?.focus();}}>
@@ -669,7 +685,7 @@ function ReviewView({
       </main>
     );
   return (
-    <main className="fixed inset-0 flex flex-col bg-background" data-testid="review-desktop">
+    <main ref={reviewRoot} className="fixed inset-0 flex flex-col bg-background" data-testid="review-desktop">
       {header}
       <div className="flex flex-1 min-h-0">
         <div ref={viewportHost} className="relative flex-1 min-w-0">{viewport}</div>
@@ -679,6 +695,7 @@ function ReviewView({
       </div>
       {journeyRow}
       {stopsRow}
+      {headset}
       {decisionBar}
     </main>
   );

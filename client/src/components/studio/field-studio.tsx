@@ -19,7 +19,7 @@ import { SceneHistoryControls } from "./scene-history-controls";
 import { attachToNote, type FieldNotes } from "./field-notes";
 
 export type FieldView = "perspective" | "plan";
-type History = { pending: boolean; canUndo: boolean; canRedo: boolean; undo: () => Promise<void>; redo: () => Promise<void> };
+type History = { pending: boolean; canUndo: boolean; canRedo: boolean; undo: () => Promise<void>; redo: () => Promise<void>; unsaved?: string | null };
 
 export type FieldPanel = "select" | "measure" | "note" | "more" | "inspect" | null;
 type Point = { x: number; y: number; z: number };
@@ -130,11 +130,14 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
         <header className="flex h-11 shrink-0 items-center gap-2 border-b pr-2 text-xs">
           <Button ref={exit} variant="ghost" className="h-11 shrink-0 px-3 text-xs" aria-keyshortcuts="Shift+B" onClick={onExit}><span aria-hidden>‹ </span>Back<span className="sr-only"> to Studio</span></Button>
           <h1 className="min-w-0 flex-1 truncate" title={`${scene.title} · Field`}>{scene.title} · Field</h1>
-          <GuidedSaveState compact pending={disabled} connection={connection} refused={refused} />
+          <span className="min-w-0 truncate"><GuidedSaveState compact pending={disabled} connection={connection} refused={refused} unsaved={history.unsaved} /></span>
+          {/* Undo and its shortcuts work with every sheet closed; the header row
+              is as tall as its touch targets, so the canvas keeps its height. */}
+          <SceneHistoryControls icons history={history} />
         </header>
         <div className="relative min-h-0 flex-1" data-testid="field-viewport">
           <Viewport scene={scene} assetUrl={assetUrl} readOnly selected={selected} view={view} tool={tool === "measure" ? "measure" : "select"}
-            onPick={hit => onSelect(hit.objectId, false)} onDistanceMeasured={setMeasurement} worldLayout="phone"
+            onPick={hit => onSelect(hit.objectId, false)} onDistanceMeasured={setMeasurement} worldLayout="phone" maxPixelRatio={1.5}
             // The 3D camera carries across layouts; Plan always opens north-up on the scene.
             goTo={view === "perspective" ? goTo : undefined} onCamera={view === "perspective" ? onCamera : undefined} contextLostHint="Choose objects by name in Select, and edit sizes in Dimensions. Your selection, measurement and drafts are kept." />
           {measurement !== null && <p role="status" className="absolute left-2 right-[7.5rem] top-2 pointer-events-none bg-background/95 border px-2 py-1 text-xs" data-testid="field-measurement">Scene distance {formatLength(measurement)}</p>}
@@ -214,7 +217,7 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
           <SheetHeader className="shrink-0 pr-8"><SheetTitle>More tools</SheetTitle><SheetDescription>Existing Studio tools use this scene and selection.</SheetDescription></SheetHeader>
           <div className={sheetBody}>
           <p className="text-xs text-muted-foreground">Scene revision {scene.revision}{draftCount ? ` · ${draftCount} draft ${draftCount === 1 ? "note" : "notes"} on this device` : ""}</p>
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs [&_button]:min-h-11"><SceneHistoryControls history={history} /></div>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs [&_button]:min-h-11"><SceneHistoryControls shortcuts={false} history={history} /></div>
           <div className="mt-3 grid grid-cols-2 gap-2">
             <Button className="min-h-11 flex-col gap-0 whitespace-normal px-2 text-xs" variant="outline" onClick={() => open("select")}>Find object <kbd>Q</kbd></Button>
             <Button className="min-h-11 flex-col gap-0 whitespace-normal px-2 text-xs" variant="outline" disabled={!primary?.visible} onClick={() => handoff(comment)}>Comment on a saved take <kbd>⇧J</kbd></Button>

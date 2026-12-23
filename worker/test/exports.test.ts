@@ -302,11 +302,11 @@ describe("export jobs", () => {
 
   it("still starts a generation job for a message without kind", async () => {
     await env.DB.prepare(
-      "INSERT INTO generation_jobs (id, user_id, mode, prompt, status) VALUES ('job-g', ?, '3D', 'a chair', 'queued')",
+      "INSERT INTO generation_jobs (id, user_id, mode, prompt, status, provider) VALUES ('job-g', ?, '3D', 'a chair', 'queued', 'meshy')",
     ).bind(user.id).run();
-    // No MESHY_API_KEY in tests: the generation path is taken and, on the final
-    // attempt, records its own failure on the job row.
-    const b = batch([{ jobId: "job-g", userId: user.id, prompt: "a chair" }], 3);
+    // No MESHY_API_KEY in tests: the generation path is taken and records its
+    // own failure on the job row. Kind stays omitted; the stored provider is meshy.
+    const b = batch([{ jobId: "job-g", userId: user.id, prompt: "a chair", provider: "meshy" }], 3);
     await handleQueueBatch(b, env);
     const job = await env.DB.prepare("SELECT status, error FROM generation_jobs WHERE id = 'job-g'").first();
     expect(job).toEqual({ status: "failed", error: "meshy generation is not configured" });
@@ -730,6 +730,23 @@ describe("per-pack options", () => {
         expect(a[path]).toEqual(typeof out === "string" ? new TextEncoder().encode(out) : out);
       }
     }
+  });
+
+  it("pins an explicit engine profile while preserving queued legacy writers and public request options", async () => {
+    const profiled = await createPackage("engine", { target: "godot4", collision: false });
+    const legacy = await createPackage("engine", { target: "godot4" });
+    // An already-queued request from the previous release has no internal profile.
+    await env.DB.prepare("UPDATE export_packages SET options = ? WHERE id = ?")
+      .bind(JSON.stringify({ target: "godot4" }), legacy).run();
+    const row = await env.DB.prepare("SELECT options FROM export_packages WHERE id = ?").bind(profiled).first<string>("options");
+    expect(JSON.parse(row!)).toMatchObject({ engineWriterProfile: 1 });
+    await handleQueueBatch(batch(sent.map((m) => m.body)), env);
+    const manifest = async (id: string) => (await requestAs(user, `/api/exports/${id}/files/engine/manifest.json`)).json();
+    expect(await manifest(profiled)).toMatchObject({ profile: { version: 1, collision: "absent" } });
+    expect(await manifest(legacy)).not.toHaveProperty("profile");
+    const body = await (await status(profiled)).json();
+    expect(body).toMatchObject({ options: { target: "godot4", collision: false } });
+    expect(body).not.toHaveProperty("options.engineWriterProfile");
   });
 
   it("refuses unknown option values", async () => {

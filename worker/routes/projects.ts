@@ -1,5 +1,6 @@
 import { briefDraftKey, deleteProjectFiles } from "../services/projectFiles";
 import { deleteProjectEstimates } from "../services/project-estimate-files";
+import { deleteProjectCadMeshes } from "../services/cad-design";
 import { sceneRequest } from "../services/scene";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -214,6 +215,7 @@ projects.delete("/api/projects/:id", async (c) => {
     if (!res.ok) throw new ApiError(503,"Could not clear scene state; retry deletion");
   }
   await deleteProjectFiles(c.env, c.get("userId"), c.req.param("id"));
+  await deleteProjectCadMeshes(c.env, c.get("userId"), c.req.param("id"));
   // #134: the project's brief draft lives beside its files.
   await c.env.BUCKET.delete(briefDraftKey(c.get("userId"), c.req.param("id")));
   const result = await c.env.DB.prepare("DELETE FROM projects WHERE id = ? AND user_id = ?")

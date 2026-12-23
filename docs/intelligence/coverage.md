@@ -12,8 +12,9 @@ correctness, and both closed validators refuse one. A fully covered file can
 still have tests that notice nothing. The `npm-audit.mjs` result below has 100%
 line and function coverage and 10 surviving mutants.
 
-The schemas are provisional. SCENO-INT-03 (#583, Session 01) owns the closed
-schemas. Symbols are `<file>#<function>:<line>` until SCENO-INT-23 (#640)
+The shared schemas of #583 have no coverage or mutation kind, so
+`validateCoverage()` and `validateMutation()` are the closed checks. Digests use
+the same canonical JSON as #583's `recordDigest()`. Symbols are `<file>#<function>:<line>` until SCENO-INT-23 (#640)
 provides graph symbol IDs to reconcile with. Assertion-level mapping waits on
 SCENO-INT-04 (#641). This module maps test **files** to symbols.
 
@@ -57,6 +58,8 @@ anonymous functions in the order V8 finds them, which varies. They are
 recorded as `anonymous` at their line, and anonymous functions sharing a line
 are one symbol.
 
+For the commit-pinned collector and symbol graph, see [engineering evidence graph](engineering-graph.md).
+
 ## Mutation
 
 `mutation.mjs` applies one operator at a time at every site a small lexer
@@ -85,7 +88,11 @@ tested    = killed + survived + timedOut
 
 Exclusions have a reason. `invalid-syntax` means the mutant does not parse
 (`node --check`). `budget` means the mutant is beyond `--max`, chosen by source
-position so the selection is deterministic. Each mutant records `{id, line,
+position so the selection is deterministic. In `sceno.intelligence.mutation/v2`,
+`not-loaded` means the test run did not receive the replacement and
+`runner-error` means the runner did not report a usable named-test outcome.
+Both count as excluded. The v1 documents remain valid as historical reports.
+Each mutant records `{id, line,
 column, original, replacement, outcome, exclusion}`. No score is stored; a
 reader computes one from the denominators.
 

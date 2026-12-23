@@ -1,3 +1,5 @@
+import type { WorkspaceAction } from "./workspace-edit";
+import { AUTHORING_REQUIREMENTS, authoringRules, authoringViolations } from "./authoring-constraints";
 import { objectParts as meshPartsOf } from "./part-tree";
 export { objectParts as meshPartsOf } from "./part-tree";
 import { z } from "zod";
@@ -118,10 +120,12 @@ for (const kind of blockoutKinds)
 // World layer (#12): a splat environment; it surrounds the set by design.
 registerKind("world", { params: worldParamsSchema, overlap: false, bounds: false });
 export const settingRegistry = new Map<string, z.ZodTypeAny>();
-export function registerSceneSetting(key: string, schema: z.ZodTypeAny) {
+const settingTransitions = new Map<string, (previous: unknown, next: unknown) => void>();
+export function registerSceneSetting(key: string, schema: z.ZodTypeAny, validateChange?: (previous: unknown, next: unknown) => void) {
   if (settingRegistry.has(key))
     throw new Error(`Setting already registered: ${key}`);
   settingRegistry.set(key, schema);
+  if (validateChange) settingTransitions.set(key, validateChange);
 }
 export const blockoutSettingsSchema = z
   .object({
@@ -253,6 +257,7 @@ export const sceneObjectSchema = z
   .superRefine(checkKind);
 export type SceneObject = z.infer<typeof sceneObjectSchema>;
 export type SceneObjectInput = z.infer<typeof objectInputSchema>;
+registerSceneSetting(AUTHORING_REQUIREMENTS, authoringRules);
 export const settingsSchema = z
   .record(z.string(), z.unknown())
   .superRefine((settings, ctx) => {
@@ -359,6 +364,14 @@ export type SceneBatch = z.infer<typeof batchSchema>;
 export type SceneOrigin = "drawn" | "model-proposed" | "generated asset";
 export interface SceneLog {
   snapshotRequired?: boolean;
+  workspaceEvidence?: {
+    approvalId: string;
+    digest: string;
+    action: WorkspaceAction;
+    adapter: string;
+    validator: string;
+    phase: "apply" | "undo";
+  };
   revision: number;
   userId: string;
   source: string;
@@ -494,6 +507,9 @@ export function applyOps(scene: Scene, ops: SceneOp[]): Scene {
             }),
           );
       }
+      settingTransitions.forEach((transition, key) => {
+        if (key === op.key) transition(next.settings[key], op.value);
+      });
       next.settings[op.key] = op.value;
       continue;
     }
@@ -891,6 +907,7 @@ export function validateScene(scene: Scene): SceneViolation[] {
       )
         add("overlap", "Sibling objects in the same group overlap", a.id, b.id);
     }
+  errors.push(...authoringViolations(scene));
   for (const rule of Array.from(sceneRules.values()))
     errors.push(...rule(scene));
   return errors;

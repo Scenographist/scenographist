@@ -34,7 +34,8 @@ const quality = (request: GenerationRequest): Quality | null =>
 /** Validate provider and secret, then the price; nothing is written on failure. */
 export function quoteJob(env: Env, request: GenerationRequest) {
   const kind = request.kind ?? "prompt",
-    provider = request.provider ?? "meshy";
+    provider = request.provider;
+  if (!provider) throw new ApiError(400, "Generation requires an explicit provider");
   if (!isProviderId(provider))
     throw new ApiError(400, `Unknown provider ${provider}`);
   assertProvider(provider, undefined, kind);
@@ -186,13 +187,10 @@ export const DEFAULT_CANCEL_REASON = "Cancelled by the owner";
  * #159: owner-only cancel of a queued or running job. Idempotent: a cancelled
  * job answers with its current state. A finished job answers 409. The queue
  * consumer and the job's Durable Object only act on queued or running rows,
- * so a cancelled row is skipped from then on. A queued job never started:
- * its recorded quote is released (cost_credits = NULL), so usage never counts
- * work that did not run. A running job keeps its quote even before
- * provider_job_id is written, because the consumer may already have a paid
- * submission in flight; the consumer releases it only once it knows no
- * provider call was made or the provider explicitly refused it, and records a
- * late provider_job_id on the cancelled row (see startJob in queue.ts).
+ * so a cancelled row is skipped from then on. The cancel operation records
+ * pre-dispatch evidence for a queued job without a recorded start. A running
+ * job keeps its quote even without a provider job ID until the consumer can
+ * attest to a pre-dispatch stop or an explicit provider refusal.
  */
 export async function cancelJob(
   env: Env,
@@ -207,7 +205,10 @@ export async function cancelJob(
   const time = now();
   const result = await env.DB.prepare(
     `UPDATE generation_jobs SET status = 'cancelled', status_reason = ?, finished_at = ?, updated_at = ?,
-       cost_credits = CASE WHEN status = 'queued' THEN NULL ELSE cost_credits END
+       cancellation_disposition = CASE WHEN status = 'queued' AND started_at IS NULL AND provider_job_id IS NULL
+         THEN 'before-dispatch' ELSE 'unverified' END,
+       cost_credits = CASE WHEN status = 'queued' AND started_at IS NULL AND provider_job_id IS NULL
+         THEN NULL ELSE cost_credits END
      WHERE id = ? AND user_id = ? AND status IN ('queued','running')`,
   )
     .bind(reason, time, time, jobId, userId)

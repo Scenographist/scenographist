@@ -204,3 +204,44 @@ it("does not submit when cancellation wins during reference buffering", async ()
   expect(await startJob(message, env)).toBe("skipped");
   expect(start).not.toHaveBeenCalled();
 });
+
+it("refuses implicit and mismatched destinations with legacy credentials present", async () => {
+  const savedKey = env.MESHY_API_KEY;
+  env.MESHY_API_KEY = "synthetic-legacy-key";
+  const meshyStart = vi.fn(async () => ({ taskId: "unexpected", stage: "model", quality: null }));
+  const restoreMeshy = registerAdapter({
+    kind: "prompt",
+    provider: "meshy",
+    secret: "MESHY_API_KEY",
+    start: meshyStart,
+    poll: async () => ({ status: "running", progress: 0 }),
+  });
+  try {
+    await expect(insertJob(env, { userId, request: { ...request(), provider: undefined } }))
+      .rejects.toThrow("Generation requires an explicit provider");
+    expect(messages).toHaveLength(0);
+    const job = await insertJob(env, { userId, request: request() });
+    const [message] = messages;
+    expect(await startJob({ ...request(), provider: undefined, jobId: job.id }, env)).toBe("skipped");
+    expect(await startJob({ ...request(), provider: "meshy", jobId: job.id }, env)).toBe("skipped");
+    expect(meshyStart).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    expect(await startJob(message, env)).toBe("started");
+    expect(start).toHaveBeenCalledOnce();
+  } finally {
+    env.MESHY_API_KEY = savedKey;
+    restoreMeshy();
+  }
+});
+
+it("does not reconstruct a missing stored provider during durable enqueue recovery", async () => {
+  const job = await insertJob(env, { userId, request: request() });
+  await env.DB.prepare("UPDATE generation_jobs SET request_json = ? WHERE id = ?")
+    .bind(JSON.stringify({ ...request(), provider: undefined }), job.id).run();
+  messages = [];
+  expect(await runDurableObjectAlarm(stub(job.id))).toBe(true);
+  expect(messages).toHaveLength(0);
+  expect(start).not.toHaveBeenCalled();
+  expect(await env.DB.prepare("SELECT status, error FROM generation_jobs WHERE id = ?")
+    .bind(job.id).first()).toMatchObject({ status: "failed", error: "Stored generation request is invalid" });
+});

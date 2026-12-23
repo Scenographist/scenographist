@@ -4,7 +4,7 @@ const metre=z.number().finite().min(-100).max(100);
 const dimension=z.number().finite().min(.001).max(100);
 const vector=z.object({x:metre,y:metre,z:metre}).strict();
 const size=z.object({width:dimension,depth:dimension,height:dimension}).strict();
-const box=z.object({center:vector,size}).strict();
+const box=z.object({center:vector,size,id:z.string().regex(/^[a-zA-Z0-9_-]{1,60}$/).optional()}).strict();
 export const cadPartSchema=z.object({
   version:z.literal(1),units:z.literal('m'),
   name:z.string().trim().min(1).max(120),

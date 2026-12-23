@@ -1,5 +1,7 @@
 """Reproducible independent checks, including negative controls. No provider or network access."""
 import copy
+from hashlib import sha256
+from importlib.metadata import version
 from io import BytesIO
 import json
 from pathlib import Path
@@ -14,26 +16,43 @@ from pypdf.generic import DecodedStreamObject
 from pxr import Sdf, Usd, UsdGeom
 from core import Suite, load, require
 from documents import snapshot, manifests, csv_checks, all_pdfs, scale_pdf
-from geometry import glb, dxf, usd, usd_errors, usdz
+from geometry import USD_INPUTS, glb, dxf, usd, usd_errors, usdz
 from experience import experience_csv_checks
 
 root = Path(sys.argv[1]) / "contracts"
 suite = Suite()
 scene = load(root / "scene-snapshot.json")
+readbacks = []
+
+
+def capture(asset, parser, check, dependencies=()):
+    path = root / asset
+    asset_digest = sha256(path.read_bytes()).hexdigest()
+    dependency_digests = {"contracts/" + path: sha256((root / path).read_bytes()).hexdigest() for path in dependencies}
+    measurements = {}
+    summary = check(path, measurements)
+    require(sha256(path.read_bytes()).hexdigest() == asset_digest, "export asset changed during readback")
+    for path, digest in dependency_digests.items():
+        require(sha256((root.parent / path).read_bytes()).hexdigest() == digest, "export dependency changed during readback")
+    readbacks.append({"asset": "contracts/" + asset, "sha256": asset_digest, "parser": parser,
+                      "version": version(parser), "measurements": measurements, "dependencies": dependency_digests})
+    return summary
 suite.run("Scene JSON schema, hierarchy, materials, shots and canonical metres", lambda: snapshot(scene))
 suite.run("Actual contributor manifest sizes, references and material metadata", lambda: manifests(root,scene))
 suite.run("CSV independent parsing, quoting, grouping, Unicode and professional units", lambda: csv_checks(root))
 suite.run("PDF all production writers, pages, fonts, provenance, table and shot pagination", lambda: all_pdfs(root))
 suite.run("CSV installer schedules (#140/#47): stored scene values, Bottom (m), evidence, stop order, notes",lambda: experience_csv_checks(root))
 for units in ["metric","imperial"]:
-    suite.run(f"PDF physical geometry and {units} scale bar", lambda u=units: scale_pdf(root/f"scale-{u}.pdf",u))
+    suite.run(f"PDF physical geometry and {units} scale bar", lambda u=units: capture(f"scale-{u}.pdf", "pypdf", lambda path, measured: scale_pdf(path, u, measured)))
 suite.run("GLB decoded triangles, volume, normals, world poses, materials and bounds", lambda: glb(root/"engine/scene.glb",scene))
 suite.run("Collision GLB boxes and wedge decoded volume, world poses and bounds", lambda: glb(root/"engine/collision.glb",scene,True))
-suite.run("DXF audit and compound world-pose bounds in metre Z-up coordinates", lambda:dxf(root/"stage/layout.dxf",scene))
-suite.run("OpenUSD native validation, world poses, bounds, cameras and lights", lambda: usd(root,scene))
+suite.run("DXF audit and compound world-pose bounds in metre Z-up coordinates", lambda: capture("stage/layout.dxf", "ezdxf", lambda path, measured: dxf(path, scene, measured)))
+suite.run("OpenUSD native validation, world poses, bounds, cameras and lights",
+          lambda: capture("previs/scene.usda", "usd-core", lambda _path, measured: usd(root, scene, measured), USD_INPUTS))
 for name in ["chair","chair-copy"]:
     suite.run(f"USDZ original fixture copied through production contributor: {name}",
-              lambda n=name: usdz(root/f"models/{n}.usdz",load(root/"copy-contract.json")["sourceSha256"]))
+              lambda n=name: capture(f"models/{n}.usdz", "usd-core",
+                lambda path, measured: usdz(path, load(root/"copy-contract.json")["sourceSha256"], measured), ("copy-contract.json",)))
 
 for label, mutate in [
     ("negative dimensions",lambda s:s["objects"][0]["size"].update(width=-8)),
@@ -140,11 +159,23 @@ with tempfile.TemporaryDirectory() as tmp:
     path=bad_root/"previs/layout.usda"
     stage=Usd.Stage.Open(str(path));stage.GetPrimAtPath("/Scene/Layout/flat").GetAttribute("xformOp:rotateXYZ").Set((0,0,0));stage.GetRootLayer().Save()
     suite.run("Reject USD lost compound orientation",lambda:usd(bad_root,scene),rejects=True)
+    extra_root=directory/"extra-usd";shutil.copytree(root,extra_root)
+    (extra_root/"previs/extra.usda").write_text("#usda 1.0\n", encoding="ascii")
+    extra_stage=Usd.Stage.Open(str(extra_root/"previs/scene.usda"))
+    extra_stage.GetRootLayer().subLayerPaths.append("extra.usda")
+    extra_stage.GetRootLayer().Save()
+    suite.run("Reject USD receipt with an undeclared but resolvable sublayer",
+              lambda:usd(extra_root,scene,{}),rejects=True)
     import ezdxf
     document=ezdxf.readfile(root/"stage/layout.dxf");document.units=4
     path=directory/"millimetres.dxf";document.saveas(path)
     suite.run("Reject DXF unit conversion drift",lambda:dxf(path,scene),rejects=True)
 
 ok=suite.report(root.parent/"independent-report.json")
+(root.parent/"parser-readbacks.json").write_text(json.dumps({
+    "schema": "scenographist.export-parser-readbacks/v1", "results": readbacks,
+    "sourceSha256": sha256((root/"scene-snapshot.json").read_bytes()).hexdigest(),
+}, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+
 print(f"{len(suite.results)} independent cases; {sum(not x['pass'] for x in suite.results)} failures")
 sys.exit(0 if ok else 1)

@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import type { Scene } from "@shared/scene";
 import { reviewStops } from "@shared/review-stops";
 import { experienceOf } from "@shared/lens/experience/saved";
-import { Playback } from "@shared/playback/engine";
+import { Playback, type PlaybackEvent } from "@shared/playback/engine";
 import { readScore, type Score, type Trigger } from "@shared/playback/score";
 import { insideZone, resolveTargets, snapshotTargets } from "@shared/playback/targets";
 import { addStopFade, cueAtPlayhead, cueSheet, cueTick, EditHistory, formatTimecode, orderedCues, parseTimecode, reopenPin, retime, setChange, setLoop, setTrigger, snapTick, type EditResult, type PlaybackPin } from "@shared/playback/authoring";
@@ -17,10 +17,12 @@ import { framesToTicks, msToTicks, ticksToFrames } from "@shared/playback/ticks"
 
 export interface Clock { now(): number; request(cb: () => void): number; cancel(id: number): void }
 const browserClock: Clock = { now: () => performance.now(), request: (cb) => requestAnimationFrame(cb), cancel: (id) => cancelAnimationFrame(id) };
+const MAX_DISPLAY_GAP_MS = 1000;
 /** The review boundary: create a comment pinned to a take, cue and tick. */
 export interface ReviewBoundary { pin(pin: PlaybackPin): Promise<void> }
 
 const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+type FiredCue = Extract<PlaybackEvent, { type: "cue" }>;
 
 export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreChange, review, openAt, clock = browserClock, initialStopId, onStopChange }: {
   scene: Scene; score: Score; takeId?: string | null; onScoreChange?: (score: Score, label: string) => void;
@@ -32,6 +34,11 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
   const [score, setScore] = useState(initial);
   const [, bump] = useState(0);
   const stops = useMemo(() => reviewStops(scene), [scene]);
+  const stopLabels = useMemo(() => new Map(stops.map((stop) => {
+    const visits = stops.filter((other) => other.routeId === stop.routeId && other.zoneId === stop.zoneId);
+    const repeat = visits.length > 1 ? ` · visit ${visits.indexOf(stop) + 1} of ${visits.length}` : "";
+    return [stop.id, `${stop.routeName} · stop ${stop.number} · ${stop.zoneName}${repeat}`];
+  })), [stops]);
   const lights = useMemo(() => scene.objects.filter((o) => o.kind === "lighting_position"), [scene]);
   const [stopId, setStopId] = useState((initialStopId && stops.some((s) => s.id === initialStopId) ? initialStopId : stops[0]?.id) ?? "");
   const [advanced, setAdvanced] = useState(false);
@@ -42,6 +49,9 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
   const [tick, setTick] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [held, setHeld] = useState<string | null>(null);
+  const [captions, setCaptions] = useState<FiredCue[]>([]);
+  const [interrupted, setInterrupted] = useState(false);
+  const interruption = useRef(false);
   const addRef = useRef<HTMLButtonElement>(null);
 
   const validation = useMemo(() => {
@@ -55,12 +65,18 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
   }, [score, scene, takeId]);
 
   const sync = () => { const pb = playback.current; setTick(pb.tick); setPlaying(pb.playing); setHeld(pb.held); };
+  const captureCues = (from: number) => {
+    const fired = playback.current.events.slice(from).filter((event): event is FiredCue => event.type === "cue");
+    if (fired.length) setCaptions(fired);
+    return fired.length > 0;
+  };
   // One clock drives one transport; edits rebuild the transport at the same tick.
   const rebuild = (next: Score) => {
     const at = Math.min(playback.current.tick, next.durationTicks);
     const pb = new Playback(next);
     if (at) pb.apply({ kind: "seek", to: at });
     playback.current = pb;
+    setCaptions([]);
     sync();
   };
   const commit = (result: EditResult, label: string, focusOnRefusal?: HTMLElement | null) => {
@@ -79,10 +95,45 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
 
   useEffect(() => {
     if (!playing) return;
-    let last = clock.now(), id = 0;
-    const frame = () => { const now = clock.now(); playback.current.advance(msToTicks(Math.max(0, now - last))); last = now; sync(); id = clock.request(frame); };
+    const start = clock.now();
+    let last = start, consumed = 0, id = 0;
+    const suspend = () => {
+      if (!playback.current.playing) return;
+      playback.current.apply({ kind: "pause" });
+      interruption.current = true;
+      setInterrupted(true);
+      setCaptions([]);
+      clock.cancel(id);
+      sync();
+    };
+    const visibility = () => { if (document.visibilityState === "hidden") suspend(); };
+    const frame = () => {
+      if (!playback.current.playing) return;
+      const now = clock.now();
+      if (!Number.isFinite(now) || !Number.isFinite(last) || now < last || now - last > MAX_DISPLAY_GAP_MS || document.visibilityState === "hidden") {
+        suspend();
+        return;
+      }
+      // Convert the absolute elapsed position once. Subtracting two rounded
+      // positions preserves sub-tick residue across irregular display frames.
+      const elapsed = msToTicks(now - start);
+      const previousEvents = playback.current.events.length;
+      playback.current.advance(elapsed - consumed);
+      captureCues(previousEvents);
+      consumed = elapsed;
+      last = now;
+      sync();
+      if (playback.current.playing) id = clock.request(frame);
+    };
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("pagehide", suspend);
     id = clock.request(frame);
-    return () => clock.cancel(id);
+    visibility();
+    return () => {
+      clock.cancel(id);
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("pagehide", suspend);
+    };
   }, [playing, clock]);
 
   useEffect(() => {
@@ -108,11 +159,22 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
     const at = snapTick(playback.current.tick, score.frameRate, snapping);
     commit(addStopFade(score, { stopId: stop.id, stopLabel: `stop ${stop.number} (${stop.zoneName})`, lightId: light.id, at, level: 1, frames: 48 }), "add light fade", addRef.current);
   };
-  const toggle = () => { playback.current.apply({ kind: playback.current.playing ? "pause" : "play" }); sync(); };
-  const go = () => { playback.current.apply({ kind: "go" }); sync(); const last = playback.current.events.at(-1);
-    setMessage(last?.type === "cue" ? { text: `Fired ${last.cueId}`, kind: "status" } : { text: "No cue is waiting for Go", kind: "status" }); };
+  const toggle = () => {
+    if (document.visibilityState === "hidden") return;
+    interruption.current = false;
+    setInterrupted(false);
+    playback.current.apply({ kind: playback.current.playing ? "pause" : "play" });
+    sync();
+  };
+  const go = () => {
+    if (interruption.current || document.visibilityState === "hidden") return;
+    const previousEvents = playback.current.events.length;
+    playback.current.apply({ kind: "go" });
+    sync();
+    setMessage(captureCues(previousEvents) ? null : { text: "No cue is waiting for Go", kind: "status" });
+  };
   const onKeyDown = (e: KeyboardEvent) => {
-    if (typing(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!advanced || e.repeat || typing(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === "g" || e.key === "G") { e.preventDefault(); go(); }
   };
 
@@ -123,32 +185,43 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
 
   return (
     <section aria-label="Rehearsal" className="space-y-3 p-3 text-sm" onKeyDown={onKeyDown} data-testid="rehearsal-panel">
-      <h2 className="font-semibold">Rehearse</h2>
+      <h2 className="font-serif text-xl leading-tight">Rehearse</h2>
+      <p className="text-xs text-muted-foreground">Simulation only</p>
       {stops.length === 0 ? (
         <p data-testid="rehearsal-no-stops">This scene has no journey stops yet. Add a visitor route with stops in the Experience plan; each cue is placed at a stop.</p>
       ) : (
-        <label className="flex items-center gap-2">Stop
-          <select className="h-11 rounded border bg-background px-2" value={stopId} onChange={(e) => { setStopId(e.target.value); onStopChange?.(e.target.value); }}>
-            {stops.map((s) => <option key={s.id} value={s.id}>{`${s.routeName} · stop ${s.number} · ${s.zoneName}`}</option>)}
+        <label className="flex flex-col gap-1">Stop
+          <select className="h-11 w-full min-w-0 rounded border bg-background px-2" value={stopId} onChange={(e) => { setStopId(e.target.value); onStopChange?.(e.target.value); }}>
+            {stops.map((s) => <option key={s.id} value={s.id}>{stopLabels.get(s.id)}</option>)}
           </select>
         </label>
       )}
       <div className="flex flex-wrap gap-2">
         <button ref={addRef} type="button" className="min-h-11 rounded border px-3" disabled={!stop} aria-describedby={message?.kind === "alert" ? "rehearsal-message" : undefined} onClick={addFade}>Add light fade</button>
-        <button type="button" className="min-h-11 rounded border px-3" aria-disabled={!validation.ok || undefined} aria-describedby={validation.ok ? undefined : "rehearsal-play-reason"}
-          onClick={() => { if (validation.ok) toggle(); }}>{playing ? "Pause" : "Play"}</button>
-        {(heldCue || advanced) && <button type="button" className="min-h-11 rounded border px-3" aria-keyshortcuts="G" onClick={go}>Go</button>}
+        <button type="button" className="min-h-11 rounded border border-primary bg-primary px-3 text-primary-foreground aria-disabled:opacity-50" aria-disabled={!validation.ok || undefined} aria-describedby={validation.ok ? undefined : "rehearsal-play-reason"}
+          onClick={() => { if (validation.ok) toggle(); }}>{playing ? "Pause" : interrupted ? "Resume rehearsal" : "Play"}</button>
       </div>
       {!validation.ok && <p id="rehearsal-play-reason" className="text-muted-foreground">{validation.reason}</p>}
-      <p role="status" data-testid="rehearsal-status">{heldCue ? `Holding for Go at ${heldCue.label ?? heldCue.id}` : playing ? "Playing" : tick ? `Paused at ${formatTimecode(tick, rate)}` : ""}</p>
+      <p role="status" data-testid="rehearsal-status">{interrupted ? `Interrupted at ${formatTimecode(tick, rate)}. Resume to continue.` :
+        heldCue ? `Holding for Go at ${heldCue.label ?? heldCue.id}${advanced ? "" : ". Open Timing and cue details to release it."}` : playing ? "Playing" : tick ? `Paused at ${formatTimecode(tick, rate)}` : ""}</p>
+      <div role="status" aria-label="Cue captions" data-testid="rehearsal-captions">
+        {captions.map((event) => {
+          const source = score.cues.find((candidate) => candidate.id === event.cueId);
+          const visit = source?.stopId && stopLabels.get(source.stopId);
+          return <p key={`${event.pass}:${event.tick}:${event.cueId}`} className="break-words">
+            Last fired · {source?.label ?? event.cueId}{visit && ` · ${visit}`}
+          </p>;
+        })}
+      </div>
       {message && <p id="rehearsal-message" role={message.kind} data-testid="rehearsal-message">{message.text}</p>}
       <button type="button" className="min-h-11 underline" aria-expanded={advanced} aria-controls="rehearsal-advanced" onClick={() => setAdvanced((v) => !v)}>Timing and cue details</button>
       {advanced && (
         <div id="rehearsal-advanced" className="space-y-3">
+          <button type="button" className="min-h-11 rounded border px-3" aria-keyshortcuts="G" disabled={interrupted} onClick={go}>Go</button>
           <p data-testid="rehearsal-playhead">Playhead {formatTimecode(tick, rate)}</p>
           <label className="flex items-center gap-2">Scrub
             <input type="range" aria-label="Scrub playhead" min={0} max={ticksToFrames(score.durationTicks, rate)} value={ticksToFrames(tick, rate)}
-              onChange={(e) => { playback.current.apply({ kind: "seek", to: framesToTicks(Number(e.target.value), rate) }); sync(); }} />
+              onChange={(e) => { playback.current.apply({ kind: "seek", to: framesToTicks(Number(e.target.value), rate) }); setCaptions([]); sync(); }} />
           </label>
           <label className="flex items-center gap-2"><input type="checkbox" checked={snapping} onChange={(e) => setSnapping(e.target.checked)} />Snap to frames</label>
           <p data-testid="rehearsal-snap">{snapping ? `Snapping to ${rate.num}/${rate.den} fps frames` : "Snapping off: cues keep exact ticks"}</p>

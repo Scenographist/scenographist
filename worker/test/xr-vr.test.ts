@@ -125,6 +125,11 @@ describe('#384 VR session recovery and evidence (mocked XR, no device)', () => {
     expect(vr.teleport({ x: 3, z: -2 })).toEqual({ ok: true });
     xr.last.hide();
     expect(vr.state).toBe('suspended');
+    xr.last.frame(44, pose(0, 1.7, 0));
+    expect(vr.state).toBe('suspended');
+    xr.last.visibilityState = 'visible';
+    xr.last.frame(55, pose(0, 1.7, 0));
+    expect(vr.state).toBe('immersive');
   });
 
   it('keeps the take and origin through exit and re-entry, with no duplicate handlers', async () => {

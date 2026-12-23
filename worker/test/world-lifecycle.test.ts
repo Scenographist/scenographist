@@ -157,9 +157,9 @@ describe("World job lifecycle (#12)", () => {
     const node = worldOf(await getScene(user, scene.id));
     expect(node.provenance).toBe("visual only");
     expect(node.params).toMatchObject({ state: "failed", error: "Could not store the generated files", splatKey: null, colliderKey: null, meshKey: null });
-    // The cut-off collider was never kept; the splat copied before it stays
-    // in R2 under the failed job's folder but is named by no row or node.
-    expect(await stored(prefix)).toEqual([`${prefix}splat.spz`]);
+    // The cut-off collider was never kept, and the splat copied before it is
+    // removed because no row or node names it (#547).
+    expect(await stored(prefix)).toEqual([]);
     // A later alarm cannot revive it.
     await complete(job.id);
     expect((await rowOf(job.id)).status).toBe("failed");

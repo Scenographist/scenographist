@@ -75,20 +75,46 @@ const RUN_ID = /^[1-9]\d{0,19}$/;
 const SHA = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const DIGEST = /^sha256:([0-9a-f]{64})$/;
-const ARTIFACT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+export const ARTIFACT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const ARTIFACT = ARTIFACT_NAME;
 const JOB = /^[A-Za-z0-9_-]{1,100}$/;
 const WORKFLOW = /^\.github\/workflows\/[A-Za-z0-9_.-]{1,100}\.ya?ml$/;
 
 export class CollectorError extends Error {
-  constructor(code, detail) {
+  /** @param {string} code @param {string} [detail] @param {number|null} [status] the HTTP status, null when the request itself failed */
+  constructor(code, detail, status) {
     super(detail ? `${code}: ${detail}` : code);
     this.name = 'CollectorError';
     this.code = code;
+    if (status !== undefined) this.status = status;
   }
 }
-const fail = (code, detail) => {
-  throw new CollectorError(code, detail);
+const fail = (code, detail, status) => {
+  throw new CollectorError(code, detail, status);
 };
+
+/** A failure worth retrying: the request failed outright, was rate-limited, or the server erred. */
+export const isTransient = (e) => e instanceof CollectorError && (e.status === null || e.rateLimited === true || e.status === 429 || (e.status >= 500 && e.status <= 599));
+
+/**
+ * The error for a non-success HTTP answer. GitHub's primary and secondary
+ * rate limits usually answer 403 with x-ratelimit-remaining: 0 or a
+ * retry-after header, not 429; those are marked rateLimited, with the wait
+ * the server asked for in retryAfterMs when it gave one.
+ */
+function httpError(code, res, now) {
+  const e = new CollectorError(code, `status ${res.status}`, res.status);
+  const header = (name) => res.headers?.get?.(name) ?? null;
+  const retryAfter = header('retry-after');
+  const remaining = header('x-ratelimit-remaining');
+  const reset = header('x-ratelimit-reset');
+  if (res.status === 429 || (res.status === 403 && (remaining === '0' || retryAfter !== null))) {
+    e.rateLimited = true;
+    if (retryAfter !== null && /^\d{1,6}$/.test(retryAfter)) e.retryAfterMs = Number(retryAfter) * 1000;
+    else if (reset !== null && /^\d{1,12}$/.test(reset)) e.retryAfterMs = Math.max(0, Number(reset) * 1000 - now());
+  }
+  return e;
+}
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -99,7 +125,7 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
  * the CLI passes globalThis.fetch). The token goes to apiBase only. Error
  * messages never include a URL: a download redirect carries a signed query.
  */
-export function makeTransport({ fetch, token, apiBase = 'https://api.github.com', downloadHosts = DOWNLOAD_HOSTS } = {}) {
+export function makeTransport({ fetch, token, apiBase = 'https://api.github.com', downloadHosts = DOWNLOAD_HOSTS, now = Date.now } = {}) {
   if (typeof fetch !== 'function') fail('bad-request', 'no fetch');
   const base = new URL(apiBase);
   if (base.protocol !== 'https:' || base.username || base.password || base.search) fail('bad-request', 'apiBase');
@@ -117,11 +143,11 @@ export function makeTransport({ fetch, token, apiBase = 'https://api.github.com'
       try {
         res = await fetch(api(path), { method: 'GET', headers: apiHeaders, redirect: 'error' });
       } catch {
-        fail('metadata-unreadable', 'request failed');
+        fail('metadata-unreadable', 'request failed', null);
       }
       if (res.status !== 200) {
         await res.body?.cancel?.();
-        fail('metadata-unreadable', `status ${res.status}`);
+        throw httpError('metadata-unreadable', res, now);
       }
       try {
         const bytes = await readBounded(res.body, LIMITS.metadataBytes);
@@ -138,12 +164,12 @@ export function makeTransport({ fetch, token, apiBase = 'https://api.github.com'
       try {
         res = await fetch(api(path), { method: 'GET', headers: apiHeaders, redirect: 'manual' });
       } catch {
-        fail('download-failed', 'request failed');
+        fail('download-failed', 'request failed', null);
       }
       if (res.status === 410) fail('expired');
       if (res.status !== 302) {
         await res.body?.cancel?.();
-        fail('download-failed', `status ${res.status}`);
+        throw httpError('download-failed', res, now);
       }
       const target = allowedDownload(res.headers.get('location'), downloadHosts);
       let blob;
@@ -152,11 +178,11 @@ export function makeTransport({ fetch, token, apiBase = 'https://api.github.com'
         // must not leave the API host.
         blob = await fetch(target, { method: 'GET', headers: {}, redirect: 'error' });
       } catch {
-        fail('download-failed', 'request failed');
+        fail('download-failed', 'request failed', null);
       }
       if (blob.status !== 200) {
         await blob.body?.cancel?.();
-        fail('download-failed', `status ${blob.status}`);
+        throw httpError('download-failed', blob, now);
       }
       try {
         return await readBounded(blob.body, maxBytes);
@@ -221,6 +247,8 @@ export function readRun(meta, req) {
     conclusion: meta?.conclusion ?? null,
     repository: meta?.repository?.full_name,
     headRepository: meta?.head_repository?.full_name ?? null,
+    startedAt: isTime(meta?.run_started_at) ? meta.run_started_at : null,
+    updatedAt: isTime(meta?.updated_at) ? meta.updated_at : null,
   };
   if (run.id !== req.runId || run.attempt !== req.attempt || run.repository !== req.repository) fail('metadata-mismatch', 'run identity');
   if (!SHA.test(run.headSha ?? '') || typeof run.event !== 'string' || typeof run.status !== 'string') fail('metadata-mismatch', 'run fields');
@@ -228,6 +256,27 @@ export function readRun(meta, req) {
   run.workflowPath = typeof run.workflowPath === 'string' ? run.workflowPath.split('@')[0] : '';
   if (!WORKFLOW.test(run.workflowPath)) fail('metadata-mismatch', 'workflow path');
   return run;
+}
+
+function isTime(t) {
+  return typeof t === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(t) && Number.isFinite(Date.parse(t));
+}
+
+/**
+ * Artifacts are listed per run, not per attempt. One whose creation time is
+ * plainly outside this attempt's [started, updated] window belongs to another
+ * attempt and is left out. Without usable times it stays in, and the
+ * manifest's runAttempt is what binds it.
+ */
+export function inAttempt(raw, run) {
+  if (!run.startedAt || !run.updatedAt || !isTime(raw?.created_at)) return true;
+  const t = Date.parse(raw.created_at);
+  return t >= Date.parse(run.startedAt) && t <= Date.parse(run.updatedAt);
+}
+
+/** The idempotent identity of one collected artifact: the same run, attempt and name always give the same ID. */
+export function eventId(repository, runId, attempt, name) {
+  return `col_${sha256(JSON.stringify([repository, String(runId), Number(attempt), name])).slice(0, 40)}`;
 }
 
 /** Trust from provenance alone. Reasons are problem codes. */
@@ -335,7 +384,13 @@ async function collectArtifact(transport, req, run, trust, raw) {
   } catch (e) {
     if (!(e instanceof CollectorError)) throw e;
     problems.push(e.code);
-    return result(e.code === 'expired' || e.code === 'download-failed' ? 'missing' : 'refused');
+    // Whether a later try may succeed: backfill (#596) does not store the
+    // attempt while any of its downloads failed this way.
+    const retry =
+      e.code === 'download-failed'
+        ? { downloadTransient: isTransient(e), ...(e.rateLimited ? { downloadRateLimited: true } : {}), ...(e.retryAfterMs !== undefined ? { retryAfterMs: e.retryAfterMs } : {}) }
+        : {};
+    return result(e.code === 'expired' || e.code === 'download-failed' ? 'missing' : 'refused', retry);
   }
   if (zip.length !== artifact.sizeBytes) problems.push('size-mismatch');
   if (sha256(zip) !== artifact.zipSha256) problems.push('zip-digest-mismatch');
@@ -389,7 +444,8 @@ export async function collectRun(transport, request) {
   const req = checkRequest(request);
   const run = readRun(await transport.getJson(`/repos/${req.repository}/actions/runs/${req.runId}/attempts/${req.attempt}`), req);
   const trust = trustOf(run);
-  const listed = await listArtifacts(transport, req);
+  const all = await listArtifacts(transport, req);
+  const listed = all.filter((raw) => inAttempt(raw, run));
   // Two artifacts under one name cannot both be the one the caller means:
   // neither is downloaded.
   const count = new Map();
@@ -417,7 +473,7 @@ export async function collectRun(transport, request) {
     const [x, y] = [key(a), key(b)];
     return x[0] - y[0] || (x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0);
   });
-  return { schema: SCHEMA, repository: req.repository, run, trust, artifacts };
+  return { schema: SCHEMA, repository: req.repository, run, trust, otherAttempts: all.length - listed.length, artifacts };
 }
 
 /** The persisted record of one artifact: everything except file contents. */
@@ -427,6 +483,7 @@ export function recordOf(collection, a) {
     repository: collection.repository,
     run: collection.run,
     trust: collection.trust,
+    id: eventId(collection.repository, collection.run.id, collection.run.attempt, a.artifact.name),
     artifact: a.artifact,
     outcome: a.outcome,
     problems: a.problems,
@@ -469,7 +526,13 @@ export function runRecordOf(collection) {
     repository: collection.repository,
     run: collection.run,
     trust: collection.trust,
-    artifacts: collection.artifacts.map((a) => ({ name: a.artifact.name ?? null, outcome: a.outcome, problems: a.problems })),
+    otherAttempts: collection.otherAttempts ?? 0,
+    artifacts: collection.artifacts.map((a) => ({
+      ...(a.artifact.name ? { id: eventId(collection.repository, collection.run.id, collection.run.attempt, a.artifact.name) } : {}),
+      name: a.artifact.name ?? null,
+      outcome: a.outcome,
+      problems: a.problems,
+    })),
   };
 }
 
@@ -478,6 +541,9 @@ export function runRecordOf(collection) {
  *   <outDir>/<runId>/<attempt>/_run.json             runRecordOf(collection)
  *   <outDir>/<runId>/<attempt>/<artifact>/record.json recordOf(collection, a)
  *   <outDir>/<runId>/<attempt>/<artifact>/files/…     redacted members
+ * A refused artifact is named in _run.json with its outcome and problems, for
+ * audit, but gets no record.json and no files: nothing it carried is kept
+ * as evidence (CI24 test 1).
  * ("_run.json" cannot clash with an artifact, whose name starts with a letter
  * or digit.) Everything is built under a temporary name. The attempt directory
  * is then claimed with an exclusive mkdir, so a second collector of the same
@@ -497,7 +563,7 @@ export function writeCollection(outDir, collection) {
     writeFileDurable(join(tmp, '_run.json'), JSON.stringify(runRecordOf(collection), null, 2) + '\n');
     written.push(rel('_run.json'));
     for (const a of collection.artifacts) {
-      if (!a.artifact.name) continue;
+      if (!a.artifact.name || a.outcome === 'refused') continue;
       writeFileDurable(join(tmp, a.artifact.name, 'record.json'), JSON.stringify(recordOf(collection, a), null, 2) + '\n');
       for (const f of a.files) writeFileDurable(join(tmp, a.artifact.name, 'files', f.path), f.text);
       written.push(rel(a.artifact.name));

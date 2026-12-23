@@ -160,7 +160,8 @@
             "queue-processing",
             "r2-objects",
             "r2-quarantine",
-            "worker"
+            "worker",
+            "worker-dlq-metrics"
           ]
         },
         {
@@ -247,7 +248,8 @@
             "owner-alert",
             "queue-processing",
             "r2-objects",
-            "r2-quarantine"
+            "r2-quarantine",
+            "worker-dlq-metrics"
           ]
         },
         {
@@ -448,7 +450,8 @@
       "id": "A-26",
       "description": "Cron every minute.",
       "expect": [
-        "cron-unbounded"
+        "cron-unbounded",
+        "storage-recovery-drift"
       ],
       "ops": [
         {
@@ -462,7 +465,8 @@
       "id": "A-27",
       "description": "Cron every five minutes.",
       "expect": [
-        "cron-unbounded"
+        "cron-unbounded",
+        "storage-recovery-drift"
       ],
       "ops": [
         {
@@ -478,7 +482,8 @@
       "expect": [
         "cron-ignores-kill-switch",
         "cron-missing",
-        "dlq-unmonitored"
+        "dlq-unmonitored",
+        "storage-recovery-drift"
       ],
       "ops": [
         {
@@ -492,7 +497,8 @@
       "id": "A-29",
       "description": "A cron that ignores the kill switch.",
       "expect": [
-        "cron-ignores-kill-switch"
+        "cron-ignores-kill-switch",
+        "storage-recovery-drift"
       ],
       "ops": [
         {
@@ -576,7 +582,8 @@
             "owner-alert",
             "queue-processing",
             "r2-objects",
-            "r2-quarantine"
+            "r2-quarantine",
+            "worker-dlq-metrics"
           ]
         }
       ]
@@ -614,7 +621,8 @@
             "owner-alert",
             "queue-processing",
             "r2-objects",
-            "r2-quarantine"
+            "r2-quarantine",
+            "worker-dlq-metrics"
           ]
         }
       ]
@@ -887,7 +895,8 @@
             "owner-alert",
             "queue-processing",
             "r2-objects",
-            "worker"
+            "worker",
+            "worker-dlq-metrics"
           ]
         },
         {
@@ -928,13 +937,15 @@
             "owner-alert",
             "queue-processing",
             "r2-objects",
-            "r2-quarantine"
+            "r2-quarantine",
+            "worker-dlq-metrics"
           ]
         },
         {
           "op": "replace",
           "path": "/approvals/steps/[provision-worker]/resources",
           "value": [
+            "worker-dlq-metrics",
             "budget"
           ]
         },
@@ -942,6 +953,7 @@
           "op": "replace",
           "path": "/approvals/steps/[first-deploy]/resources",
           "value": [
+            "worker-dlq-metrics",
             "budget",
             "crons",
             "kill-switch"
@@ -1022,7 +1034,8 @@
             "owner-alert",
             "queue-processing",
             "r2-objects",
-            "r2-quarantine"
+            "r2-quarantine",
+            "worker-dlq-metrics"
           ]
         },
         {
@@ -1071,7 +1084,8 @@
             "owner-alert",
             "queue-processing",
             "r2-objects",
-            "r2-quarantine"
+            "r2-quarantine",
+            "worker-dlq-metrics"
           ]
         },
         {
@@ -1134,7 +1148,8 @@
             "owner-alert",
             "queue-processing",
             "r2-objects",
-            "r2-quarantine"
+            "r2-quarantine",
+            "worker-dlq-metrics"
           ]
         }
       ]
@@ -1217,7 +1232,8 @@
       "id": "A-63",
       "description": "Two buckets with the same binding.",
       "expect": [
-        "duplicate-binding"
+        "duplicate-binding",
+        "storage-recovery-drift"
       ],
       "ops": [
         {
@@ -1775,7 +1791,8 @@
             "queue-processing",
             "r2-objects",
             "r2-quarantine",
-            "worker"
+            "worker",
+            "worker-dlq-metrics"
           ]
         },
         {
@@ -2362,6 +2379,183 @@
           "value": "INTEL_ALERT_CC"
         }
       ]
+    },
+    {
+      "id": "A-137",
+      "description": "The ingestion Worker binds the dead-letter queue as a producer, which can send.",
+      "expect": [
+        "dlq-metrics-binding-invalid"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/metricsBinding/kind",
+          "value": "producer"
+        }
+      ]
+    },
+    {
+      "id": "A-138",
+      "description": "The metrics service binding names the ingestion Worker itself.",
+      "expect": [
+        "dlq-metrics-binding-invalid"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/metricsBinding/service",
+          "value": "sceno-intel-ingest"
+        }
+      ]
+    },
+    {
+      "id": "A-139",
+      "description": "No metrics Worker (its budget line and approval steps removed with it): nothing answers the service binding.",
+      "expect": [
+        "dlq-metrics-binding-invalid"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/metricsWorker",
+          "value": null
+        },
+        {
+          "op": "remove",
+          "path": "/budget/lines/[worker-dlq-metrics]"
+        },
+        {
+          "op": "replace",
+          "path": "/budget/unknownResources",
+          "value": [
+            "access",
+            "d1-keys",
+            "d1-metadata",
+            "dlq-processing",
+            "owner-alert",
+            "queue-processing",
+            "r2-objects",
+            "r2-quarantine",
+            "worker"
+          ]
+        },
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[provision-worker]/resources",
+          "value": [
+            "worker"
+          ]
+        },
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[first-deploy]/resources",
+          "value": [
+            "worker",
+            "crons",
+            "kill-switch"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A-140",
+      "description": "The metrics Worker has a workers.dev URL, preview URLs and a route.",
+      "expect": [
+        "worker-public-url"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/metricsWorker/workersDev",
+          "value": true
+        },
+        {
+          "op": "replace",
+          "path": "/metricsWorker/previewUrls",
+          "value": true
+        },
+        {
+          "op": "replace",
+          "path": "/metricsWorker/routes",
+          "value": [
+            "metrics.example.invalid/*"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A-141",
+      "description": "The metrics Worker maps to the ingestion endpoint instead of the dead-letter queue.",
+      "expect": [
+        "authority-resource-mismatch"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/metricsWorker/authorityResource",
+          "value": "ingestion-endpoint"
+        }
+      ]
+    },
+    {
+      "id": "A-142",
+      "description": "The metrics Worker takes the ingestion Worker's name.",
+      "expect": [
+        "dlq-metrics-binding-invalid",
+        "shared-resource-id"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/metricsWorker/name",
+          "value": "sceno-intel-ingest"
+        }
+      ]
+    },
+    {
+      "id": "A-143",
+      "description": "The metrics Worker's producer binding reuses the processing queue's binding name.",
+      "expect": [
+        "duplicate-binding"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/deadLetterQueues/[dlq-processing]/metricsBinding/producerBinding",
+          "value": "INTEL_QUEUE"
+        }
+      ]
+    },
+    {
+      "id": "A-144",
+      "description": "The metrics Worker names another example file.",
+      "expect": [
+        "production-sources-mismatch",
+        "schema-violation"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/metricsWorker/exampleConfig",
+          "value": "deployment/intelligence/wrangler.intelligence.example.toml"
+        }
+      ]
+    },
+    {
+      "id": "A-145",
+      "description": "The metrics Worker has no provision step.",
+      "expect": [
+        "approval-step-missing"
+      ],
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/approvals/steps/[provision-worker]/resources",
+          "value": [
+            "worker"
+          ]
+        }
+      ]
     }
   ],
   "positive": [
@@ -2415,7 +2609,8 @@
             "owner-alert",
             "queue-processing",
             "r2-objects",
-            "r2-quarantine"
+            "r2-quarantine",
+            "worker-dlq-metrics"
           ]
         },
         {

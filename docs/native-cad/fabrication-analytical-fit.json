@@ -1,0 +1,34 @@
+{
+  "units": "mm",
+  "componentId": "fixture-panel",
+  "stockId": "fixture-sheet",
+  "sequence": 2,
+  "nominalRotations": [],
+  "boundedRotations": [],
+  "connection": {
+    "nominal": 0.6,
+    "minimum": 0.2,
+    "bounds": [
+      0,
+      1.2
+    ],
+    "guaranteed": false
+  },
+  "access": {
+    "turnDiameter": 1300,
+    "turnClear": false,
+    "toolClear": false
+  },
+  "holds": [
+    "nominal-stock",
+    "connection-gap",
+    "turn-envelope",
+    "tool-access"
+  ],
+  "missing": [
+    "density"
+  ],
+  "mass": null,
+  "state": "hold",
+  "physicalVerification": "pending"
+}

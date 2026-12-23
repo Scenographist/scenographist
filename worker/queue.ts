@@ -243,16 +243,17 @@ async function referenceImage(env: Env, userId: string, key: string) {
   return `data:${type};base64,${btoa(binary)}`;
 }
 
-/**
- * #159: a job cancelled while the consumer held its claim keeps its quote
- * until the consumer knows no provider call was made (or the provider
- * refused it); then the quote is released, as for a queued cancel.
- */
-async function releaseCancelledQuote(env: Env, jobId: string) {
+/** A claim can outlive cancellation. Record affirmative no-charge evidence
+ * only on paths that either skipped dispatch or observed a provider refusal. */
+async function recordUnbilledCancellation(
+  env: Env, job: GenerationMessage, disposition: "before-dispatch" | "provider-refused",
+) {
   await env.DB.prepare(
-    "UPDATE generation_jobs SET cost_credits = NULL WHERE id = ? AND status = 'cancelled' AND provider_job_id IS NULL",
+    `UPDATE generation_jobs SET cost_credits = NULL, cancellation_disposition = ?
+     WHERE id = ? AND user_id = ? AND status = 'cancelled' AND cancellation_disposition = 'unverified'
+       AND provider_job_id IS NULL AND started_at IS NULL`,
   )
-    .bind(jobId)
+    .bind(disposition, job.jobId, job.userId)
     .run();
 }
 
@@ -261,12 +262,19 @@ export async function startJob(
   env: Env,
 ): Promise<"started" | "capped" | "skipped"> {
   const row = await env.DB.prepare(
-    "SELECT status,cost_credits FROM generation_jobs WHERE id = ? AND user_id = ?",
+    "SELECT status,cost_credits,kind,provider FROM generation_jobs WHERE id = ? AND user_id = ?",
   )
     .bind(job.jobId, job.userId)
-    .first<{ status: string; cost_credits: number | null }>();
+    .first<{ status: string; cost_credits: number | null; kind: string; provider: string | null }>();
   // A duplicate delivery, or a job removed with its owner: nothing to start.
   if (!row || row.status !== "queued") return "skipped";
+
+  if (!row.provider) throw new ApiError(400, "Stored generation request has no provider");
+  // The durable recovery record can redeliver the stored request. A stale or
+  // incomplete message must not choose a destination for that record.
+  const kind = job.kind ?? "prompt";
+  const provider = job.provider;
+  if (!provider || provider !== row.provider || kind !== row.kind) return "skipped";
 
   const running = await env.DB.prepare(
     "SELECT COUNT(*) AS n FROM generation_jobs WHERE user_id = ? AND status = 'running'",
@@ -275,8 +283,6 @@ export async function startJob(
     .first<{ n: number }>();
   if ((running?.n ?? 0) >= RUNNING_CAP) return "capped";
 
-  const kind = job.kind ?? "prompt",
-    provider: ProviderId = job.provider ?? "meshy";
   const adapter = findAdapter(kind, provider);
   if (!adapter) throw new ApiError(503, `No ${kind} adapter for ${provider}`);
   if (adapterProblem(env, adapter))
@@ -374,7 +380,7 @@ export async function startJob(
     )
       .bind(job.jobId, job.userId)
       .run();
-    await releaseCancelledQuote(env, job.jobId);
+    await recordUnbilledCancellation(env, job, "before-dispatch");
     throw error;
   }
   const stillActive = await env.DB.prepare(
@@ -384,7 +390,7 @@ export async function startJob(
     .first<{ status: string }>();
   if (stillActive?.status !== "running") {
     // Cancelled after the claim but before any provider call: nothing started.
-    await releaseCancelledQuote(env, job.jobId);
+    await recordUnbilledCancellation(env, job, "before-dispatch");
     return "skipped";
   }
   let task: Awaited<ReturnType<typeof adapter.start>>;
@@ -431,7 +437,7 @@ export async function startJob(
       .run();
     // The provider explicitly refused the submission: a job cancelled
     // meanwhile never started.
-    await releaseCancelledQuote(env, job.jobId);
+    await recordUnbilledCancellation(env, job, "provider-refused");
     throw error;
   }
 
