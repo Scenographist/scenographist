@@ -1,0 +1,48 @@
+name: Portable browsers
+# Advisory (#476): the portable save, review and recovery journeys in Firefox
+# and WebKit. Not a required check and not part of ci-gate; the required
+# Chromium shards already run the same journeys. It runs nightly, when few
+# pull requests wait for a runner (#468), and on pull requests that change the
+# lane itself. scripts/ci/portable-browsers.test.mjs keeps the paths, the
+# config and this file in step.
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  pull_request:
+    paths:
+      - '.github/workflows/portable-browsers.yml'
+      - 'playwright.portable.config.ts'
+      - 'tests/e2e/brief-draft-recovery.spec.ts'
+      - 'tests/e2e/experience-first-success.spec.ts'
+      - 'tests/e2e/review-expiry.spec.ts'
+      - 'tests/e2e/review-reopen.spec.ts'
+permissions:
+  contents: read
+concurrency:
+  group: portable-browsers-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  portable-browsers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: bash scripts/ci/drop-microsoft-apt.sh && npx playwright install --with-deps firefox webkit
+      # No retries and no early stop, so every failing journey is listed.
+      - run: npx playwright test -c playwright.portable.config.ts --project=firefox --project=webkit
+      - run: node scripts/e2e-diagnostics.mjs test-results/results.json test-results/public-summary.json
+        if: always()
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: portable-browsers-diagnostics
+          # Raw JSON can embed base64 images; publish scalar diagnostics only.
+          path: test-results/public-summary.json
+          retention-days: 7

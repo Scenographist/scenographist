@@ -404,6 +404,7 @@ export interface JobChild {
   status: "queued" | "running" | "succeeded" | "failed" | "blocked" | "interrupted" | "cancelled";
   /** Why a blocked, interrupted or cancelled job stopped (#159); absent for other statuses. */
   reason?: string | null;
+  reconciliationRequired?: true;
   progress: number | null;
   durationMs: number | null;
   cost: number | null;
@@ -435,6 +436,7 @@ export interface JobTree {
 }
 export interface JobDetail {
   id: string;
+  reconciliationRequired?: true;
   request: unknown;
   timeline: { label: string; at: string | null; detail?: string | null }[];
   outputs: { key: string; url: string; provenance: "exact" | "visual only"; }[];

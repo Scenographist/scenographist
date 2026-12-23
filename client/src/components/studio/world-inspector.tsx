@@ -26,6 +26,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { CostLine } from "@/components/ui/cost-line";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
+import { uploadFailure } from "@/lib/upload-failure";
 import { apiRequest } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
 import { registerShortcut } from "@/lib/shortcuts";
@@ -156,7 +157,7 @@ export function WorldInspector({
         method: "POST", credentials: "include",
         headers: { "Content-Type": file.type }, body: file,
       });
-      if (!res.ok) throw new Error(`Upload failed (${res.status})`);
+      if (!res.ok) throw await uploadFailure(res);
       const body = await res.json() as { key?: unknown };
       if (typeof body.key !== "string" || !body.key) throw new Error("Upload returned no asset key; retry the image");
       setReferenceKey(body.key);

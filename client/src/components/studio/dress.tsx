@@ -11,11 +11,13 @@ import {
   fitRatio,
   objectsToDress,
   type Estimate,
+  RECONCILIATION_REQUIRED,
   type GenerationJob,
   type Quality,
 } from "@shared/dress";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import { objectBox } from "@shared/scene";
+import { uploadFailure } from "@/lib/upload-failure";
 import { apiRequest } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
 import { formatLength } from "@/lib/units";
@@ -304,7 +306,7 @@ export function DressControls({
         headers: { "Content-Type": file.type },
         body: file,
       });
-      if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
+      if (!res.ok) throw await uploadFailure(res);
       setReference((await res.json()).key);
     } catch (e) {
       setError(e instanceof Error ? serverReason(e.message) : "Upload failed");
@@ -336,13 +338,13 @@ export function DressControls({
       </legend>
       {failed && (
         <div role="alert" className="space-y-1 border border-destructive/60 p-2 text-xs font-mono rounded-[4px]">
-          <p className="text-destructive">Generation failed</p>
-          <p className="whitespace-pre-wrap break-words">{failed.error ?? "No reason was returned."}</p>
+          <p className="text-destructive">{failed.reconciliationRequired ? "Reconciliation required" : "Generation failed"}</p>
+          <p className="whitespace-pre-wrap break-words">{failed.reconciliationRequired ? RECONCILIATION_REQUIRED : failed.error ?? "No reason was returned."}</p>
           <p className="text-muted-foreground">
             The grey primitive is unchanged and still exact. No model was placed.
           </p>
           <div className="flex gap-2">
-            <Button
+            {!failed.reconciliationRequired && <Button
               size="sm"
               variant="outline"
               disabled={action.isPending || !!failed.supersededBy || !quoteFor(failed)}
@@ -354,7 +356,7 @@ export function DressControls({
               }
             >
               {action.isPending ? "Retrying…" : priceLabel("Retry", failed)}
-            </Button>
+            </Button>}
             <Button size="sm" variant="ghost" onClick={() => promptField.current?.focus()}>
               Edit prompt
             </Button>
@@ -504,21 +506,21 @@ export function DressControls({
               {job.status === "failed" && (
                 <>
                   <p className="text-destructive" title={job.error ?? ""}>
-                    {job.error}
+                    {job.reconciliationRequired ? RECONCILIATION_REQUIRED : job.error}
                   </p>
-                  <button
+                  {!job.reconciliationRequired && <button
                     className="underline disabled:no-underline disabled:opacity-60"
                     disabled={action.isPending || !quoteFor(job)}
                     onClick={() => action.mutate({ path: `/api/jobs/${job.id}/retry` })}
                   >
                     {priceLabel("Retry", job)}
-                  </button>
+                  </button>}
                 </>
               )}
             </figure>
           ))}
         </div>
-        {jobs.length > 0 && jobs.length < 4 && (
+        {jobs.length > 0 && jobs.length < 4 && !jobs[0].reconciliationRequired && (
           <Button
             size="sm"
             variant="outline"
@@ -687,8 +689,8 @@ export function DressAllSheet({
                     <td className="text-right">
                       {job.status === "failed" ? (
                         <span>
-                          <span className="text-destructive">{job.error}</span>{" "}
-                          {!job.supersededBy && (
+                          <span className="text-destructive">{job.reconciliationRequired ? RECONCILIATION_REQUIRED : job.error}</span>{" "}
+                          {!job.supersededBy && !job.reconciliationRequired && (
                             <Button
                               size="sm"
                               variant="outline"
