@@ -31,7 +31,7 @@ GODOT=/path/to/pinned/godot bash scripts/receiving/run_godot.sh /tmp/godot-hando
 node scripts/receiving/check_engine_glb.mjs /tmp/godot-handoff/packages/walk
 ```
 
-Supported inputs are GLB or glTF with resolvable package-relative buffers and supported texture resources, text USDA layers inside the approved tree and explicitly declared editorial resources. Opaque USD, USDZ dependency traversal, non-package URLs, unsupported extensions and missing resources are held. The verifier checks declared 2D image dimensions before a receiver decodes them. It retains authored package bytes and never runs a script or an embedded resource. It does not generate server-side manifests, resolve rights grants or rewrite references in received files.
+Supported inputs are GLB or glTF with resolvable package-relative buffers and supported texture resources, text USDA layers inside the approved tree and explicitly declared editorial resources. A USDZ package is read in place: its text layers, textures and sounds must resolve to its own members, every member must be used, and members must be stored, aligned and match their checksums. A USDZ holding a binary USD layer, which generation providers may return, is held because its references cannot be read here. Opaque USD, non-package URLs, unsupported extensions and missing resources are held. The verifier checks declared 2D image dimensions before a receiver decodes them. It retains authored package bytes and never runs a script or an embedded resource. It does not generate server-side manifests, resolve rights grants or rewrite references in received files.
 
 ## Evidence
 
