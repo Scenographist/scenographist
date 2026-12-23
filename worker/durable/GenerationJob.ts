@@ -304,9 +304,9 @@ export class GenerationJob implements DurableObject {
         ? (this.env[adapter.secret] as string)
         : undefined;
     if (!adapter || !key) {
-      await this.fail(job, executionRefused(this.env, job.provider)
-        ? HOSTED_OFF_RUNNING
-        : "Generation is not configured for this provider");
+      // The provider had accepted this job and may still finish or bill it, so it waits for reconciliation.
+      if (executionRefused(this.env, job.provider)) await this.fail(job, HOSTED_OFF_RUNNING, { reconciliation: true });
+      else await this.fail(job, "Generation is not configured for this provider");
       return;
     }
 

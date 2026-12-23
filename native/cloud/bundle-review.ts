@@ -6,7 +6,10 @@
  * No release key exists. `TRUSTED_KEYS` is empty until the owner decides who
  * holds one (D12), so every review ends in quarantine for now. This code never
  * creates or reads a release key.
+ *
+ *   node --import tsx native/cloud/bundle-review.ts <bundle.tar> [signature.json]
  */
+import { readFile } from 'node:fs/promises';
 import { createPublicKey, verify } from 'node:crypto';
 import { buildBundle, bundleProblems, registryFindings, type BundleManifest } from './bundle';
 import { canonicalJson, sha256 } from './canonical';
@@ -85,4 +88,11 @@ export async function reviewBundle(tar: Uint8Array, signature: BundleSignature |
   const unsigned = signatureProblem(statementFor(tar, manifest.revision), signature, keys);
   if (unsigned) findings.push(unsigned);
   return done();
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const [, , tar, signature] = process.argv;
+  const review = await reviewBundle(await readFile(tar), signature ? JSON.parse(await readFile(signature, 'utf8')) as BundleSignature : null);
+  console.log(JSON.stringify(review, null, 2));
+  process.exitCode = review.state === 'approvable' ? 0 : 1;
 }

@@ -32,7 +32,13 @@ export async function main(argv: string[], env: Record<string, string | undefine
   if (!checked.ok) { out(JSON.stringify(checked)); return 2; }
   const config = checked.config;
   if (flag('--check')) { out(JSON.stringify({ ok: true, mode: config.mode, slots: config.slots, environment: config.environment, pool: config.pool })); return 0; }
-  if (flag('--probe')) { out(JSON.stringify(await probeCapabilities(config, defaultProbes))); return 0; }
+  if (flag('--probe')) { 
+    const capabilities = await probeCapabilities(config, defaultProbes);
+    if (!config.recipeIsolation) { out(JSON.stringify(capabilities)); return 0; }
+    const { isolated, failures } = await probeIsolation(config);
+    out(JSON.stringify({ ...capabilities, isolation: { isolated, failures } }));
+    return isolated ? 0 : 1;
+  }
   if (flag('--run')) {
     if (config.host?.class === 'cloud-ephemeral') {
       const posture = await inspectCloudBoot(config.recipeIsolation ? () => probeIsolation(config) : undefined);
