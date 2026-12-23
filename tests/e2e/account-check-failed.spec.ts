@@ -15,8 +15,11 @@ test('a failed account check offers a retry in place, not a sign-in form or a gu
   await expect(page.locator('body')).not.toContainText(/guest/i);
   await expect(page.locator('input[type=password]')).toHaveCount(0);
   expect((await new AxeBuilder({ page }).analyze()).violations.map(v => v.id)).toEqual([]);
+  // A retry that fails too keeps the focus where it was.
+  const answered = page.waitForResponse('**/api/auth/user');
   await alert.getByRole('button', { name: 'Try again' }).press('Enter');
-  await expect(alert).toBeVisible();
+  await answered;
+  await expect(alert.getByRole('button', { name: 'Try again' })).toBeFocused();
   down = false;
   await alert.getByRole('button', { name: 'Try again' }).press('Enter');
   await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();

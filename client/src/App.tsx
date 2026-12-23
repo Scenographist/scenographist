@@ -298,14 +298,6 @@ function AppContent() {
     );
   }
 
-  if (isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="animate-pulse text-muted-foreground">Loading...</div>
-      </div>
-    );
-  }
-
   // A failed check says nothing about who is signed in, so a deep link offers
   // a retry in place instead of a sign-in form (#355). The public pages stay.
   if (failed && location !== "/" && location !== "/login") {
@@ -315,11 +307,19 @@ function AppContent() {
           <h1 className="font-serif text-2xl">Your account could not be checked</h1>
           <p className="text-sm text-muted-foreground">You may still be signed in. Saved work is not affected.</p>
           <div className="flex flex-wrap gap-2">
-            <Button className="h-11" disabled={checking} onClick={recheck}>{checking ? "Checking…" : "Try again"}</Button>
+            <Button className="h-11" aria-disabled={checking} onClick={() => { if (!checking) recheck(); }}>{checking ? "Checking…" : "Try again"}</Button>
             <Button className="h-11" variant="outline" asChild><a href="/login">Sign in</a></Button>
           </div>
         </div>
       </main>
+    );
+  }
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="animate-pulse text-muted-foreground">Loading...</div>
+      </div>
     );
   }
 
