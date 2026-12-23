@@ -122,9 +122,15 @@ for item in json.load(sys.stdin):
         code = compile(item["text"], item["path"], "exec", dont_inherit=True)
     except SyntaxError:
         out.append({"path": item["path"], "error": True}); continue
-    # What module code stores. The symbol table alone will not do: from 3.12 it also lists the variables of module-level comprehensions.
-    stored = {i.argval for i in dis.get_instructions(code) if i.opname in ("STORE_NAME", "STORE_GLOBAL")}
-    names = [s.get_name() for s in table.get_symbols() if s.get_name() in stored and s.get_name() != "__doc__" and not s.is_imported()]
+    # What module code stores. The symbol table will not do: from 3.12 it also lists the variables of module-level comprehensions.
+    # A store straight after an import instruction is the import itself (import a.b as c has two more in between).
+    ops = [i for i in dis.get_instructions(code) if i.opname not in ("CACHE", "NOP", "EXTENDED_ARG")]
+    names = []
+    for n, i in enumerate(ops):
+        if i.opname not in ("STORE_NAME", "STORE_GLOBAL") or i.argval == "__doc__" or i.argval in names: continue
+        before = [o.opname for o in ops[max(0, n - 3):n]]
+        if before[-1:] in (["IMPORT_NAME"], ["IMPORT_FROM"]) or (before[:1] == ["IMPORT_FROM"] and before[-1:] == ["POP_TOP"]): continue
+        names.append(i.argval)
     members = nested = 0
     stack = [(c, False) for c in table.get_children()]
     while stack:

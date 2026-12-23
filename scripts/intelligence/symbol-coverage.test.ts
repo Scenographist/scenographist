@@ -34,7 +34,7 @@ const FILES = {
   "worker/index.ts": 'const app = 1;\nexport default { fetch() { return app; } };\n',
   "worker/named.ts": "const app = 1;\nexport default app;\n",
   "scripts/tool.mjs": "export const run = () => 1;\nexport default function () {}\n",
-  "gpu/run.py": 'import json\ntry:\n    import fast\nexcept ImportError as problem:\n    fast = None\nA, (B, *C) = 1, (2, 3)\nlimit: int = 4\nif A:\n    def later():\n        hidden = 1\n        return hidden\nfor item in [n for n in range(3)]:\n    pass\nwith open(__file__) as handle:\n    text = handle.read()\n',
+  "gpu/run.py": 'import json, os.path as where\nfrom sys import argv, path as search\ntry:\n    import fast\nexcept ImportError as problem:\n    fast = None\nA, (B, *C) = 1, (2, 3)\nlimit: int = 4\nif A:\n    def later():\n        def hidden(): return 1\n        return hidden\nfor item in [n for n in range(3)]:\n    pass\nwith open(__file__) as handle:\n    text = handle.read()\n',
   "migrations/0001_init.sql": "/* create table in_a_comment (x) */\nCREATE TABLE jobs (id TEXT, state TEXT);\nCREATE INDEX jobs_state ON jobs(state);\nCREATE TRIGGER jobs_keep BEFORE DELETE ON jobs BEGIN SELECT RAISE(ABORT, 'kept'); END;\nCREATE VIEW open_jobs AS SELECT id FROM jobs;\n",
   "migrations/0002_rebuild.sql": "ALTER TABLE jobs ADD COLUMN note TEXT;\nDROP VIEW open_jobs;\nCREATE TABLE jobs_next (id TEXT, state TEXT, note TEXT, extra TEXT);\nDROP TABLE jobs;\nALTER TABLE jobs_next RENAME TO jobs;\n",
   "migrations/0003_note.sql": "ALTER TABLE jobs ADD COLUMN owner TEXT;\n",
