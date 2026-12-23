@@ -18,13 +18,27 @@ import type { Content } from "@radix-ui/react-dialog";
 
 /** Every dialog that has not finished closing, oldest first, with what to return to. */
 const openers = new Map<Element, HTMLElement[]>();
+/** Work held until no dialog is open or closing; see onceFocusReturned. */
+const waiting = new Set<() => void>();
 /** The <main> holding focus only because there was nothing better. */
 let resting: HTMLElement | null = null;
 
-/** No control holds focus: the page body does, or <main> stands in for it. */
+/** No control holds focus: the page body does, or <main> stands in for it. Page
+ * code asks this, never `=== document.body`, before it uses or takes focus. */
 export function nothingFocused() {
   const active = document.activeElement;
   return !active || active === document.body || active === resting;
+}
+
+/**
+ * Runs once every open dialog has closed and returned focus, or at once when
+ * there is none. While a dialog fades out the body can hold focus for a moment;
+ * a page that takes focus then would keep it from the opener. Returns a cancel.
+ */
+export function onceFocusReturned(run: () => void) {
+  if (openers.size) waiting.add(run);
+  else run();
+  return () => void waiting.delete(run);
 }
 
 function rememberOpener(dialog: Element) {
@@ -89,6 +103,13 @@ export function returnFocusHandlers({ onOpenAutoFocus, onCloseAutoFocus }: Focus
       const dialog = event.currentTarget as Element;
       onCloseAutoFocus?.(event);
       returnFocus(event, dialog);
+      // After Radix's trigger and the resting place have had their turn.
+      queueMicrotask(() => {
+        if (openers.size) return;
+        const runs = Array.from(waiting);
+        waiting.clear();
+        runs.forEach((run) => run());
+      });
     },
   };
 }

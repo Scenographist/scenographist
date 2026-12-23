@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Eye, EyeOff, Lock, Unlock } from "lucide-react";
+import { nothingFocused } from "@/lib/return-focus";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import type { GenerationJob } from "@shared/dress";
@@ -79,7 +80,7 @@ export function Outliner({
       const at = order.indexOf(id);
       setTimeout(() => {
         if (row.isConnected || !nav.isConnected) return;
-        if (document.activeElement && document.activeElement !== document.body) return;
+        if (!nothingFocused()) return;
         const find = (rowId: string) => nav.querySelector<HTMLElement>(`[data-object-row="${CSS.escape(rowId)}"]`);
         const next = [id, ...order.slice(at + 1), ...order.slice(0, Math.max(at, 0)).reverse()]
           .map(find).find((b): b is HTMLElement => !!b);

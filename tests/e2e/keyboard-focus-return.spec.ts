@@ -32,6 +32,10 @@ async function run(page: Page, command: string) {
   await expect(palette(page).getByRole('option').first()).toHaveText(new RegExp(command));
   await page.keyboard.press('Enter');
   await expect(palette(page)).toHaveCount(0);
+  // Radix counts open layers when it renders: until the dialog the command
+  // opened has rendered once more without the palette, it is not the top layer
+  // and ignores Escape. That is milliseconds, but a script can press within it.
+  await page.evaluate(() => new Promise<void>(resolve => requestIdleCallback(() => resolve())));
 }
 async function leave(page: Page, dialog: Locator) {
   await holdsFocus(dialog);
@@ -93,22 +97,29 @@ for (const { width, height, motion } of [{ width: 1440, height: 900, motion: 'no
       expect(await chooser.evaluate(el => el.contains(document.activeElement))).toBe(true);
     });
 
-    test('New scene by G then F returns to a control that stays, or to the page content', async ({ page, context }) => {
+    test('New scene by G then F returns to a control that stays, or to the primary start', async ({ page, context }) => {
       const scene = await studio(page, context, `focus-gf-${width}`);
       const sheet = page.getByRole('dialog', { name: 'New scene' });
       const more = page.getByTestId('button-more');
+      let arrive!: () => void;
+      const listed = new Promise<void>(resolve => { arrive = resolve; });
+      await page.route('**/api/dashboard/scenes', async route => { await listed; await route.continue(); });
       await tabTo(page, more);
       await page.keyboard.press('g');
       await page.keyboard.press('f');
-      await leave(page, sheet);
+      await holdsFocus(sheet);
+      await page.keyboard.press('Escape');
+      arrive(); // Scenes loads as the sheet fades, and does not take the focus due to the opener
+      await expect(sheet).toHaveCount(0);
+      await expect(page.getByTestId('button-resume')).toBeVisible();
       await expect(more).toBeFocused();
-      // Share leaves with the Studio page, so focus goes to the page content.
+      // Share leaves with the Studio page, so focus goes to where Scenes starts.
       await page.goto(`/studio/${scene.id}`);
       await tabTo(page, page.getByRole('button', { name: 'Share', exact: true }));
       await page.keyboard.press('g');
       await page.keyboard.press('f');
       await leave(page, sheet);
-      await expect(page.locator('main')).toBeFocused();
+      await expect(page.getByTestId('button-resume')).toBeFocused();
     });
 
     test('with nothing focused before, focus rests on the page content and Studio keeps its keys', async ({ page, context }) => {
@@ -121,6 +132,40 @@ for (const { width, height, motion } of [{ width: 1440, height: 900, motion: 'no
       await expect(page.getByRole('dialog')).toHaveCount(0);
       await page.keyboard.press('Tab');
       expect(await page.locator('main').evaluate(el => el !== document.activeElement && el.contains(document.activeElement) && !el.hasAttribute('tabindex'))).toBe(true);
+    });
+
+    test('reading the shortcut list or the palette leaves the Jobs queue its keys', async ({ page, context }) => {
+      await fixtureOwner(context, `focus-queue-${width}`);
+      const job = { id: 'job-focus-1', kind: 'object', objectId: 'o', objectName: 'Plinth', provider: 'meshy', quality: 'draft', status: 'running', progress: 0.5, durationMs: null, cost: 2, retryCost: 2, superseded: false, supersededBy: null, error: null, createdAt: '2026-12-04T12:00:00Z', triangleCount: null };
+      const summary = { objectsDone: 0, objectsTotal: 1, credits: 2, elapsedMs: 1000, progress: 0.5 };
+      await page.route('**/api/jobs/tree*', route => route.fulfill({ json: { available: true, active: true, nextCursor: null, scenes: [{ sceneId: 's1', title: 'Focus return hall', summary, jobs: [job] }] } }));
+      await page.goto('/queue');
+      const group = page.getByRole('button', { name: 'Toggle Focus return hall' });
+      await expect(group).toBeVisible();
+      for (const [open, close] of [['?', 'Escape'], ['ControlOrMeta+k', 'Escape'], ['ControlOrMeta+k', 'ControlOrMeta+k']]) {
+        await page.keyboard.press(open);
+        await holdsFocus(page.getByRole('dialog'));
+        await page.keyboard.press(close);
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await expect(page.locator('main')).toBeFocused();
+        await page.keyboard.press('ArrowDown');
+        await expect(group).toBeFocused();
+        await group.evaluate(el => (el as HTMLElement).blur());
+      }
+    });
+
+    test('Scenes opened from the palette still starts on Resume when its list arrives late', async ({ page, context }) => {
+      await studio(page, context, `focus-scenes-${width}`);
+      let arrive!: () => void;
+      const listed = new Promise<void>(resolve => { arrive = resolve; });
+      await page.route('**/api/dashboard/scenes', async route => { await listed; await route.continue(); });
+      await page.goto('/files');
+      await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
+      await run(page, 'Go to Scenes');
+      await expect(page).toHaveURL(/\/dashboard$/);
+      await expect(page.locator('main')).toBeFocused();
+      arrive();
+      await expect(page.getByTestId('button-resume')).toBeFocused();
     });
 
     test('Dismiss on the Back from Field notice returns to Field mode, or to the Guided switch', async ({ page, context }) => {

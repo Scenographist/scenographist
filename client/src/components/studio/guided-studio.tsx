@@ -45,9 +45,6 @@ const directions = [
 ] as const;
 type Direction = (typeof directions)[number]["id"];
 
-/** Focus fell to the page (its control closed): return it, but never take it
- * from a control the person has moved to in the meantime. */
-
 export function GuidedSaveState({ pending, connection, refused, unsaved, compact = false, inline = false }: { pending: boolean; connection: string; refused?: string; unsaved?: string | null; compact?: boolean; inline?: boolean }) {
   // Status is text plus a mark, never colour alone. Compact (Field's slim
   // header, #156) shows a short word; the full wording stays its title.
