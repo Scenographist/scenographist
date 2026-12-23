@@ -138,6 +138,10 @@
       "sha256": "5a3e4079b75c19514c151ea34599962c72d3428ec867c9474aebb7825b8750d6"
     },
     {
+      "name": "0035_review_comment_playback.sql",
+      "sha256": "fc8430f1d3a6fac05adcecd49093a06473e300a871fa36ead2aa2ba4a94cd9fa"
+      },
+      {
       "name": "0036_project_media_versions.sql",
       "sha256": "c831dfcdf932b5a4f0ae4f65edd240a778fd0ff84fe086871bd280e9158d5baf"
     }

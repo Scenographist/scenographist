@@ -4,6 +4,7 @@ import type { Scene, SceneObject, SceneObjectInput, SceneOp } from "@shared/scen
 import type { Vec2 } from "@shared/lens/geometry";
 import { footprint } from "@shared/lens/geometry";
 import { LengthInput } from '@/components/ui/length-input';
+import { uploadFailure } from "@/lib/upload-failure";
 import { useDisplayUnits } from '@/lib/units';
 
 /** The current selection in lens drawings: the primary token, as in the outliner (docs/design-system.md). */
@@ -49,7 +50,7 @@ export async function uploadBlob(blob: Blob, type: string, signal?:AbortSignal):
     body: blob,
     signal,
   });
-  if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
+  if (!res.ok) throw await uploadFailure(res);
   return (await res.json()).key as string;
 }
 export function dataUrlToBlob(url: string) {

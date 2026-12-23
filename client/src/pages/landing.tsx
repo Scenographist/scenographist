@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import logoUrl from "@assets/logo-light@2x_1768752514901.webp";
-import { formatStripeUnitAmount } from '@/lib/stripe-amount';
 import {
   DOCS_URL,
   FOOTER_LINKS,
@@ -15,19 +13,14 @@ import {
   type ShowcaseItem,
 } from "./landing-content";
 
-import {
-  BILLING_UNAVAILABLE_MESSAGE,
-  isBillingUnavailable,
-  priceForTier,
-  productForTier,
-  type StripeProduct,
-} from "@/lib/plan-checkout";
+import { PlanPricesNotice, usePlanPrices } from "@/components/billing/plan-prices";
+import { planPriceText, productForTier, type StripeProduct } from "@/lib/plan-checkout";
 
 export interface PlanCard {
   tier: PlanTier;
   name: string;
   highlighted: boolean;
-  /** Formatted monthly price, or null when Stripe has no usable monthly price. */
+  /** Formatted monthly price or "Free", or null when Stripe has no usable monthly price. */
   price: string | null;
   description: string | null;
 }
@@ -41,8 +34,7 @@ export function plansFromProducts(products: StripeProduct[]): PlanCard[] {
   return PLAN_TIERS.map(({ tier, name, highlighted }) => {
     const product = productForTier(products, tier);
     // Only a price checkout can sell: flat monthly, with the tier as lookup key.
-    const monthly = priceForTier(products, tier);
-    const price = monthly ? formatStripeUnitAmount(monthly.unit_amount, monthly.currency) : null;
+    const price = planPriceText(products, tier);
     return { tier, name, highlighted, price, description: product?.description ?? null };
   });
 }
@@ -146,12 +138,9 @@ function WorkGrid({ items }: { items: ShowcaseItem[] }) {
 }
 
 function Plans() {
-  const { data, isLoading, isError, error } = useQuery<{ data: StripeProduct[] }>({
-    queryKey: ["/api/stripe/products"],
-    retry: false,
-    staleTime: 5 * 60 * 1000,
-  });
-  const cards = useMemo(() => plansFromProducts(data?.data ?? []), [data]);
+  const prices = usePlanPrices();
+  const { products, isLoading } = prices;
+  const cards = useMemo(() => plansFromProducts(products), [products]);
 
   return (
     <section
@@ -163,13 +152,7 @@ function Plans() {
       <h2 id="plans-h" className="m-0 text-[clamp(22px,2.4vw,32px)] font-semibold tracking-tight">
         Choose your creative tier
       </h2>
-      {isError && (
-        <p className="m-0 text-[12.5px] text-muted-foreground" role="status">
-          {isBillingUnavailable(error)
-            ? BILLING_UNAVAILABLE_MESSAGE
-            : "Prices could not be loaded. Plans are shown without a price."}
-        </p>
-      )}
+      <PlanPricesNotice prices={prices} />
       <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(260px,1fr))]">
         {cards.map((plan) =>
           isLoading ? (
@@ -196,22 +179,26 @@ function Plans() {
               {plan.price ? (
                 <div className="text-[34px] font-semibold leading-none tracking-tight">
                   {plan.price}
-                  <span className="text-xs font-normal text-muted-foreground"> / month</span>
+                  {plan.price !== "Free" && <span className="text-xs font-normal text-muted-foreground"> / month</span>}
                 </div>
               ) : (
                 <div className="text-[13px] text-muted-foreground">Price unavailable</div>
               )}
               {plan.description && <p className="m-0 text-[13px] leading-relaxed text-muted-foreground">{plan.description}</p>}
-              <a
-                href={`/login?next=checkout&tier=${plan.tier}`}
-                className={`mt-auto self-start rounded px-3.5 py-2 text-[12.5px] font-medium ${
-                  plan.highlighted
-                    ? "border border-primary bg-primary text-primary-foreground hover:shadow-[0_0_0_4px_hsl(var(--primary)/.2)]"
-                    : "border border-white/[.16] text-foreground hover:border-primary hover:text-primary"
-                }`}
-              >
-                {plan.highlighted ? `Start ${plan.name} →` : `Choose ${plan.name}`}
-              </a>
+              {plan.price || plan.tier === "concept" ? (
+                <a
+                  href={plan.tier === "concept" ? "/login" : `/login?next=checkout&tier=${plan.tier}`}
+                  className={`mt-auto self-start rounded px-3.5 py-2 text-[12.5px] font-medium ${
+                    plan.highlighted
+                      ? "border border-primary bg-primary text-primary-foreground hover:shadow-[0_0_0_4px_hsl(var(--primary)/.2)]"
+                      : "border border-white/[.16] text-foreground hover:border-primary hover:text-primary"
+                  }`}
+                >
+                  {plan.highlighted ? `Start ${plan.name} →` : `Choose ${plan.name}`}
+                </a>
+              ) : (
+                <p className="m-0 mt-auto text-[12.5px] text-muted-foreground">Cannot be bought right now</p>
+              )}
             </div>
           ),
         )}
@@ -249,7 +236,7 @@ export default function LandingPage({ signedIn = false }: { signedIn?: boolean }
           <a href="#plans" className={`text-muted-foreground hover:text-primary ${focusRing}`}>
             Plans
           </a>
-          <a href={DOCS_URL} target="_blank" rel="noopener noreferrer" className={`text-muted-foreground hover:text-primary ${focusRing}`}>
+          <a href={DOCS_URL} className={`text-muted-foreground hover:text-primary ${focusRing}`}>
             Docs
           </a>
         </nav>
@@ -322,7 +309,7 @@ export default function LandingPage({ signedIn = false }: { signedIn?: boolean }
             <span className="font-semibold">scenographist</span>
           </div>
           <nav aria-label="Footer" className="flex flex-wrap gap-x-[22px] gap-y-2">
-            <a href="/guides" className={`text-muted-foreground hover:text-primary ${focusRing}`}>Guides</a>
+            <a href={DOCS_URL} className={`text-muted-foreground hover:text-primary ${focusRing}`}>Docs</a>
             {FOOTER_LINKS.map((l) => (
               <a key={l.label} href={l.href} target="_blank" rel="noopener noreferrer" className={`text-muted-foreground hover:text-primary ${focusRing}`}>
                 {l.label}
