@@ -79,9 +79,12 @@ export function FromImage({ scene }: { scene: Scene }) {
       body: file,
       credentials: "include",
     }).catch(() => null);
-    if (!res) return setState({ step: "failed", message: "The upload did not finish. Check the connection and try again." });
+    const unfinished: State = { step: "failed", message: "The upload did not finish. Check the connection and try again." };
+    if (!res) return setState(unfinished);
     if (!res.ok) return setState({ step: "failed", message: await errorText(res) });
-    const { key } = (await res.json()) as { key: string };
+    // A reply cut short, or not ours, must not leave the panel on "Uploading".
+    const key = ((await res.json().catch(() => null)) as { key?: string } | null)?.key;
+    if (!key) return setState(unfinished);
     const preview = URL.createObjectURL(file);
     setState({ step: "confirm", key, preview });
     const est = await fetch(`/api/scenes/${scene.id}/image-layouts/estimate`, { credentials: "include" }).catch(() => null);

@@ -71,6 +71,14 @@ it("shows an upload in progress, which cannot be folded away, and a connection t
   screen.getByRole("button", { name: "Start over" });
 });
 
+it("offers Start over when the upload's reply cannot be read", async () => {
+  mount();
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>", { status: 200 })));
+  choose();
+  expect((await screen.findByRole("alert")).textContent).toContain("The upload did not finish");
+  screen.getByRole("button", { name: "Start over" });
+});
+
 it("never folds the confirm, working or result step, even if the row was folded", async () => {
   let done = false;
   mount(() => done
