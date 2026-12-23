@@ -21,6 +21,7 @@ import {
   type SceneLog,
   type SceneOrigin,
 } from "../../shared/scene";
+import { assertMountsCarried } from "../../shared/lens/stage/mounting";
 import { ApiError } from "../lib/errors";
 import {
   workspacePreviewInput, workspaceApproval, workspacePlan, WORKSPACE_ADAPTER, WORKSPACE_VALIDATOR,
@@ -380,6 +381,8 @@ export class SceneGraph implements DurableObject {
       // Validating new references against the live palette rejects legitimate
       // take restores; no intermediate state is persisted or broadcast.
       next = applyOps(metadata?.settings ? { ...scene, settings: metadata.settings } : scene, batch.ops);
+      // A take or a replacement brings back a whole document as it was saved.
+      if (!metadata) assertMountsCarried(scene, next, batch.ops);
     } catch (e) {
       if (e instanceof SceneValidationError) throw e;
       throw new ApiError(
