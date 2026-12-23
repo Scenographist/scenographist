@@ -326,3 +326,140 @@ it("choices the browser cannot store are not reported as a lost reply", async ()
     expect(alert.textContent).not.toContain("acknowledged");
   } finally { setItem.mockRestore(); }
 });
+
+/** Every POST waits for the test to answer it, in any order. */
+function heldReplies() {
+  const answers: { resolve: (r: Response) => void; reject: (e: Error) => void }[] = [];
+  const settle = (run: () => void) => act(async () => { run(); await new Promise((resolve) => setTimeout(resolve, 20)); });
+  return {
+    answers,
+    create: () => new Promise<Response>((resolve, reject) => { answers.push({ resolve, reject }); }),
+    drop: (n: number) => settle(() => answers[n].reject(new TypeError("Failed to fetch"))),
+    answer: (n: number, r: Response) => settle(() => answers[n].resolve(r)),
+  };
+}
+const savedReply = () => Response.json({ id: "scene-1", projectId: "recent", title: "Kept name" }, { status: 201 });
+async function createAndClose(replies: ReturnType<typeof heldReplies>) {
+  await fillAndCreate();
+  await waitFor(() => expect(replies.answers).toHaveLength(1));
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+}
+async function reopenAndRetry(replies: ReturnType<typeof heldReplies>) {
+  fireEvent.click(screen.getByRole("button", { name: "Continue scene" }));
+  const retry = await screen.findByRole("button", { name: "Retry once" });
+  retry.focus();
+  fireEvent.click(retry);
+  await waitFor(() => expect(replies.answers).toHaveLength(2));
+}
+
+it("a first reply after a failed retry leaves only the saved scene, with focus on the way to it", async () => {
+  const replies = heldReplies();
+  setup({ account: "after-a", lookup: offline, create: replies.create });
+  await createAndClose(replies);
+  await reopenAndRetry(replies);
+  await replies.drop(1);
+  expect(screen.getByRole("alert").textContent).toContain("not acknowledged");
+  await replies.answer(0, savedReply());
+  expect(screen.getByTestId("creation-recovered").textContent).toContain("“Kept name” was saved");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(document.activeElement).toBe(within(screen.getByTestId("creation-recovered")).getByRole("link", { name: "Open scene" }));
+  expect(kept()).toBe(false);
+});
+
+it("the page says why a request was refused after its sheet closed, also after a reload, and reopening fills the form", async () => {
+  const replies = heldReplies();
+  setup({ account: "refused-late", lookup: absent, create: replies.create });
+  await createAndClose(replies);
+  await replies.answer(0, refusal(403));
+  const said = () => screen.getByTestId("creation-notice").textContent;
+  expect(said()).toContain("Not created");
+  expect(said()).toContain("“Kept name” was refused. Scenographist does not allow this account");
+  expect(said()).not.toMatch(/not confirmed/i);
+  cleanup();
+  const { writes } = setup({ account: "refused-late", lookup: absent });
+  expect(said()).toContain("“Kept name” was refused");
+  fireEvent.click(screen.getByRole("button", { name: "Continue scene" }));
+  const panel = await screen.findByTestId("creation-panel");
+  expect(within(panel).getByLabelText(/Scene name/)).toHaveProperty("value", "Kept name");
+  expect(within(panel).getByRole("alert").textContent).toContain("Nothing was created");
+  expect(screen.queryByTestId("creation-interrupted")).toBeNull();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(said()).toContain("was refused"); // Nothing was sent, so the choices are still there.
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByTestId("creation-notice")).toBeNull();
+  expect(kept()).toBe(false);
+  expect(writes()).toEqual([]);
+});
+
+it("a sheet opened for a brief keeps the brief; the refused choices stay on the page", async () => {
+  sessionStorage.setItem("free-scene-creation:refused-brief", JSON.stringify({ ...request, refused: "Refused. Nothing was created." }));
+  setup({ account: "refused-brief", lookup: absent });
+  act(() => openNewScene({ brief: "A brief of its own" }));
+  expect(await screen.findByLabelText("Design brief or script page")).toHaveProperty("value", "A brief of its own");
+  expect(within(screen.getByRole("dialog")).queryByRole("alert")).toBeNull();
+  expect(kept()).toBe(true);
+});
+
+it("a refusal that reaches a reopened sheet says why there, with the choices in the form", async () => {
+  const replies = heldReplies();
+  setup({ account: "refused-open", lookup: absent, create: replies.create });
+  await createAndClose(replies);
+  fireEvent.click(screen.getByRole("button", { name: "Continue scene" }));
+  expect((await screen.findByTestId("creation-interrupted")).textContent).toContain("still being created");
+  await replies.answer(0, refusal(403));
+  const panel = screen.getByTestId("creation-panel");
+  expect(within(panel).getByRole("alert").textContent).toContain("Nothing was created");
+  expect(within(panel).getByLabelText(/Scene name/)).toHaveProperty("value", "Kept name");
+});
+
+it("one refused attempt says nothing certain while another is still on its way", async () => {
+  const replies = heldReplies();
+  setup({ account: "refused-other", lookup: absent, create: replies.create });
+  await createAndClose(replies);
+  await reopenAndRetry(replies);
+  await replies.answer(1, refusal(403));
+  expect(screen.getByRole("alert").textContent).toContain("still not known");
+  expect(screen.getByRole("dialog").textContent).not.toContain("Nothing was created");
+  expect(kept()).toBe(true);
+  await replies.answer(0, savedReply());
+  expect(screen.getByTestId("creation-recovered").textContent).toContain("was saved");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it.each([["before", [0, 1]], ["after", [1, 0]]])("a retry that opens the scene leaves no notice for it when the first reply arrives %s", async (when, order) => {
+  const replies = heldReplies();
+  setup({ account: `opened-${when}`, lookup: absent, create: replies.create });
+  await createAndClose(replies);
+  await reopenAndRetry(replies);
+  for (const n of order) await replies.answer(n, savedReply());
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith("/studio/scene-1"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.queryByTestId("creation-notice")).toBeNull();
+});
+
+it("a request still on its way is not said to have no saved scene; the server is asked again once its reply is lost", async () => {
+  const replies = heldReplies();
+  const { calls } = setup({ account: "sending-a", lookup: absent, create: replies.create });
+  await createAndClose(replies);
+  const lookups = () => calls.filter((call) => call.includes("/api/scene-creations/")).length;
+  await waitFor(() => expect(lookups()).toBe(1));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(screen.getByTestId("creation-notice").textContent).toContain("still being created");
+  expect(screen.getByTestId("creation-notice").textContent).not.toContain("No saved scene");
+  await replies.drop(0);
+  await waitFor(() => expect(screen.getByTestId("creation-notice").textContent).toContain("No saved scene was found for it"));
+  expect(lookups()).toBe(2);
+});
+
+it("Start a different scene does not drop a request that is still on its way without a word", async () => {
+  const replies = heldReplies();
+  setup({ account: "sending-different", lookup: absent, create: replies.create });
+  await createAndClose(replies);
+  fireEvent.click(screen.getByRole("button", { name: "Continue scene" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Start a different scene" }));
+  expect((await screen.findByTestId("creation-recovered")).textContent).toContain("Whether “Kept name” was saved could not be checked");
+  await replies.answer(0, savedReply());
+  expect(screen.getByTestId("creation-recovered").textContent).toContain("“Kept name” was saved");
+});

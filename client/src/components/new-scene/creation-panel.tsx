@@ -247,6 +247,7 @@ export function InterruptedCreation(props: {
           : `Not confirmed · ${props.failure
             ? props.failure.status ? `last attempt refused ${clock(props.failure.at)}` : `connection lost ${clock(props.failure.at)}`
             : props.busy ? "asking Scenographist…"
+              : props.check === "sending" ? "still being created, no reply yet"
               : props.check === "checking" ? "checking whether it was saved…"
               : props.check === "none" ? "no saved scene was found" : "whether it was saved could not be checked"}`}
       </p>

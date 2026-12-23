@@ -807,7 +807,7 @@ export default function Dashboard() {
   const sorted = useMemo(() => bySavedTime(scenes.data ?? []), [scenes.data]);
   const latest = sorted[0];
   const accountId = useAuth().user?.id ?? null;
-  const unconfirmed = !!useFreeSceneRecovery().pendingCreation;
+  const { pendingCreation, refusedCreation } = useFreeSceneRecovery();
   useEffect(() => {
     if (latest) rememberLastScene(accountId, latest);
   }, [latest, accountId]);
@@ -916,7 +916,7 @@ export default function Dashboard() {
     : scenes.error
       ? "List not loaded"
       : firstRun
-        ? unconfirmed ? "No scenes yet · one not confirmed" : "No scenes yet · nothing unsaved"
+        ? pendingCreation ? "No scenes yet · one not confirmed" : refusedCreation ? "No scenes yet · one not created" : "No scenes yet · nothing unsaved"
         : `${scenes.data?.length ?? 0} ${scenes.data?.length === 1 ? "scene" : "scenes"}${latest ? ` · last ${savedLabel(latest.updatedAt).toLowerCase()}` : ""}`;
   return (
     <div className="flex-1 overflow-auto">

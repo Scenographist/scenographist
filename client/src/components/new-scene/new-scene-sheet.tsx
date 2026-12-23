@@ -213,7 +213,7 @@ function BreakdownFlow({
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const {pendingCreation,setPendingCreation,isCreationPending,clearCreation,isCreationOwner,settleCreation}=useFreeSceneRecovery();
+  const {pendingCreation,setPendingCreation,isCreationPending,clearCreation,isCreationOwner,settleCreation,recoveredCreation,refusedCreation,refuseCreation,openedCreation,beginAttempt,attemptsOf}=useFreeSceneRecovery();
   useCreationSheetOpen();
   // #543: a request found unconfirmed when the sheet opens is looked up once;
   // after that, Retry in this sheet is what settles it.
@@ -247,8 +247,11 @@ function BreakdownFlow({
   const [creationStart, setCreationStart] = useState<CreationStart>(initial.start ?? "blank");
   const [sceneName, setSceneName] = useState(initial.start && initial.start !== "blank" ? FREE_SAMPLES[initial.start].label : "Scene 1");
   const sceneNameTouched = useRef(false);
-  const [failures, setFailures] = useState(0);
-  const [failure, setFailure] = useState<CreationFailure | null>(null);
+  // What this sheet's own attempts of one request came to. It is read only
+  // while that request is the stored one, so whatever settles the request,
+  // here or behind the sheet, also ends what was said about it (#543).
+  const [attempted, setAttempted] = useState<{ requestId: string; failures: number; failure: CreationFailure; error: string } | null>(null);
+  const attempt = attempted && attempted.requestId === pendingCreation?.requestId ? attempted : null;
   // Set once a creation may have added or lost a project: the destination then
   // waits for the fresh list, so a second project is never proposed by mistake.
   const [projectsMoved, setProjectsMoved] = useState(false);
@@ -258,7 +261,10 @@ function BreakdownFlow({
     destinationTouched = useRef(!!initial.projectId || !!initial.newProject),
     // The destination came back with a refused request, so its saved brief run
     // must not take the place of the choices beside the refusal (#543).
-    destinationRestored = useRef(false),
+    // The stored request this sheet speaks for. A refusal found on opening is
+    // one too, unless the sheet was opened for a brief.
+    shownRequest = useRef(initial.brief === undefined && !initial.startBreakdown ? refusedCreation?.request.requestId : undefined),
+    destinationRestored = useRef(!!shownRequest.current),
     // Bumped on every explicit destination pick, so choosing the project that
     // is already the default still restores its saved brief run.
     [destinationPicks, setDestinationPicks] = useState(0),
@@ -625,6 +631,17 @@ function BreakdownFlow({
     // Its new project was saved with it: the list offers that one, not a second.
     if (projectExists && request.project.kind === "new") destinationTouched.current = false;
   };
+  // The request this sheet shows can also be settled from outside it.
+  useEffect(() => {
+    if (pendingCreation) { shownRequest.current = pendingCreation.requestId; return; }
+    const shown = shownRequest.current;
+    if (!shown) return;
+    if (refusedCreation?.request.requestId === shown) {
+      restoreChoices(refusedCreation.request, false);
+      setError(refusedCreation.reason);
+    } else if (recoveredCreation?.requestId === shown) setProjectsMoved(true);
+    shownRequest.current = undefined;
+  }, [pendingCreation, refusedCreation, recoveredCreation]);
   /**
    * The one free creation operation (#353): Projects, Scenes, Studio and the
    * Brief footer all send POST /api/scenes/create. The request is stored
@@ -641,10 +658,8 @@ function BreakdownFlow({
     setBusy(true);
     setError("");
     setCheckStored(false);
-    // An earlier attempt of this request had no certain answer: a refusal now
-    // is only about this one.
-    const unknownBefore = !!pendingCreation && failure?.lost !== false;
     let sent: string | null = null;
+    let ended: ReturnType<typeof beginAttempt> | undefined;
     try {
       const spatial = projects.find(project => project.id === destinationId)?.spatialConstraints;
       const venue = boundsSchema.safeParse({width:spatial?.width,depth:spatial?.depth,height:spatial?.height});
@@ -661,9 +676,12 @@ function BreakdownFlow({
       });
       // Persist before dispatch. Closing the sheet or losing its acknowledgement
       // must retry the same operation, including its original inputs.
-      if (!pendingCreation) formRequest.current = request.requestId;
-      setPendingCreation(request);
+      if (!pendingCreation) {
+        formRequest.current = request.requestId;
+        setPendingCreation(request);
+      }
       sent = request.requestId;
+      ended = beginAttempt(sent, !!pendingCreation);
       let res: Response;
       try {
         res = await apiRequest("POST", "/api/scenes/create", request);
@@ -673,23 +691,29 @@ function BreakdownFlow({
         // a retry that cannot pass. An earlier attempt may still have
         // committed, and a 409 means this request is on record: ask first.
         const status = errorStatus(e);
+        ended(refusedForGood(status) || waits(status));
         if (refusedForGood(status)) {
-          const outcome = unknownBefore || status === 409
+          const others = attemptsOf(sent);
+          const outcome = others.sending || others.lost || status === 409
             ? await lookUpCreation(request.requestId, user?.id).catch(() => null)
             : { state: "none" as const };
           if (outcome?.state === "saved") {
             settleCreation(outcome, request);
-            if (isCreationOwner() && mounted.current) { setFailures(0); setFailure(null); refreshProjects(); }
+            if (isCreationOwner() && mounted.current) refreshProjects();
             return;
           }
-          if (outcome) {
+          // Not found while another attempt is on its way: that one may still save it.
+          if (outcome && !(outcome.state === "none" && attemptsOf(sent).sending)) {
+            if (!isCreationOwner() || !mounted.current) {
+              // The sheet was closed before the reply: the page behind it says so.
+              if (outcome.state === "deleted") settleCreation(outcome, request);
+              else refuseCreation(request, refusal(status, (e as Error).message));
+              return;
+            }
+            if (!isCreationPending(sent)) throw e;
             clearCreation(request.requestId);
-            if (!isCreationOwner() || !mounted.current) return;
             restoreChoices(request, outcome.state === "deleted");
             if (status === 404 || status === 409) refreshProjects();
-            // The form is back, so the next attempt starts a fresh sequence.
-            setFailures(0);
-            setFailure(null);
             setError(outcome.state === "deleted"
               ? "This scene was saved earlier and has been deleted since. Your choices are kept; create again to start a new scene."
               : refusal(status, (e as Error).message));
@@ -699,7 +723,9 @@ function BreakdownFlow({
         throw e;
       }
       const scene = (await res.json()) as Scene;
-      if (!isCreationOwner() || (mounted.current && isCurrent())) clearCreation(request.requestId);
+      ended(true);
+      if (!isCreationOwner()) clearCreation(request.requestId);
+      else if (mounted.current && isCurrent()) openedCreation(request.requestId);
       // The sheet was closed before the reply: the page behind it says so.
       else settleCreation({ state: "saved", scene: { id: scene.id, projectId: scene.projectId, title: scene.title ?? request.title } }, request);
       if (!isCreationOwner()) return;
@@ -709,6 +735,7 @@ function BreakdownFlow({
       navigate(`/studio/${scene.id}`);
       onClose();
     } catch (e) {
+      ended?.(false);
       if (!mounted.current) return;
       if (!sent) {
         setError("These choices could not be sent. Check the names and the scene size, then create again. Nothing was created.");
@@ -717,27 +744,24 @@ function BreakdownFlow({
       // An earlier attempt's reply arrived meanwhile: the scene is saved, and
       // this answer changes nothing.
       if (!isCreationPending(sent)) {
-        setFailures(0);
-        setFailure(null);
         refreshProjects();
         return;
       }
+      const failures = attempt?.failures ?? 0;
       const reason = e instanceof Error ? serverReason(e.message) : "Could not create scene";
       const status = errorStatus(e);
       if (waits(status)) {
         // Turned away before the request was read. It can pass later as it is,
         // so this does not use up Retry once.
-        setFailure({ at: new Date(), lost: unknownBefore, status });
-        setError(refusal(status, reason));
+        const others = attemptsOf(sent);
+        setAttempted({ requestId: sent, failures, failure: { at: new Date(), lost: others.sending || others.lost, status }, error: refusal(status, reason) });
         return;
       }
       // No reply, or a 5xx (a gateway can answer after the Worker committed):
       // the scene may exist.
-      setFailures(n => n + 1);
-      setFailure({ at: new Date(), lost: true });
-      setError(refusedForGood(status)
+      setAttempted({ requestId: sent, failures: failures + 1, failure: { at: new Date(), lost: true }, error: refusedForGood(status)
         ? `This request was refused: ${reason} Whether an earlier attempt was saved is still not known.`
-        : `Creation was not acknowledged. Retry the same request to recover its scene. ${reason}`);
+        : `Creation was not acknowledged. Retry the same request to recover its scene. ${reason}` });
     } finally {
       sending.current = false;
       if (mounted.current) setBusy(false);
@@ -837,18 +861,23 @@ function BreakdownFlow({
     setBusy(true);
     const outcome = await lookUpCreation(pendingCreation.requestId, user?.id).catch(() => null);
     sending.current = false;
-    if (!outcome || outcome.state === "saved") settleCreation(outcome ?? { state: "unknown" }, pendingCreation);
-    else clearCreation(pendingCreation.requestId);
+    // Its own reply can have settled it meanwhile.
+    if (isCreationPending(pendingCreation.requestId)) {
+      if (outcome?.state === "saved") settleCreation(outcome, pendingCreation);
+      // An attempt still on its way may yet save it.
+      else if (!outcome || attemptsOf(pendingCreation.requestId).sending) settleCreation({ state: "unknown" }, pendingCreation);
+      else clearCreation(pendingCreation.requestId);
+    }
     if (!mounted.current) return;
-    setBusy(false); setError(""); setFailures(0); setFailure(null);
+    setBusy(false); setError("");
     refreshProjects();
   };
   // While the form's own first request is on its way the form stays, busy: it
   // is not unconfirmed until the reply is known to be missing.
-  const firstReplyDue = busy && !failure && formRequest.current === pendingCreation?.requestId;
+  const firstReplyDue = busy && !attempt && formRequest.current === pendingCreation?.requestId;
   if (pendingCreation && !firstReplyDue) return (
-    <InterruptedCreation request={pendingCreation} projects={projectsQuery.data} failure={failure} failures={failures}
-      check={creationCheck} busy={busy} error={error} onRetry={() => void empty()} onStartOver={() => void startOver()} />
+    <InterruptedCreation request={pendingCreation} projects={projectsQuery.data} failure={attempt?.failure ?? null} failures={attempt?.failures ?? 0}
+      check={creationCheck} busy={busy} error={busy ? "" : attempt?.error ?? ""} onRetry={() => void empty()} onStartOver={() => void startOver()} />
   );
   if (mode === "create") {
     const destination: DestinationState = projectsMoved && projectsQuery.fetchStatus !== "idle"

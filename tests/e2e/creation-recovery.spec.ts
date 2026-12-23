@@ -322,3 +322,115 @@ test('another account signed in elsewhere, or an ended session, is not taken for
   await context.addCookies(mine);
   expect((await saved(context)).scenes.map((s) => s.title)).toEqual(['Synthetic elsewhere']);
 });
+
+/** Hold each create reply until the test lets it go, in any order. */
+async function holdReplies(page: Page, commits: boolean) {
+  const release: ((how: 'answer' | 'drop') => void)[] = [];
+  await page.route(CREATE, async (route) => {
+    const how = new Promise<'answer' | 'drop'>((resolve) => { release.push(resolve); });
+    const response = commits ? await route.fetch() : null;
+    if (await how === 'drop') await route.abort('failed');
+    else if (response) await route.fulfill({ response });
+    else await route.fulfill({ status: 403, json: { error: 'Forbidden' } });
+  });
+  return release;
+}
+async function createThenClose(page: Page, name: string, release: unknown[]) {
+  await panel(page).getByLabel('Scene name', { exact: true }).fill(name);
+  await panel(page).getByRole('button', { name: /^Create (project and )?scene/ }).click();
+  await expect.poll(() => release.length).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect(sheet(page)).toHaveCount(0);
+}
+
+test('a first reply after a failed retry: the sheet says only that the scene was saved, and focus is on Open scene', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await fixtureOwner(context, 's543-after-retry');
+  await page.goto('/dashboard');
+  const release = await holdReplies(page, true);
+  await page.route(LOOKUP, (route) => route.abort('internetdisconnected'));
+  await page.getByRole('button', { name: /^Start blank/ }).click();
+  await createThenClose(page, 'Synthetic gamma', release);
+  await notice(page).getByRole('button', { name: 'Continue scene' }).click();
+  await interrupted(page).getByRole('button', { name: 'Retry once' }).press('Enter');
+  await expect.poll(() => release.length).toBe(2);
+  release[1]('drop');
+  await expect(sheet(page).getByRole('alert')).toContainText('not acknowledged');
+  release[0]('answer');
+  const row = sheet(page).getByTestId('creation-recovered');
+  await expect(row).toContainText('“Synthetic gamma” was saved');
+  await expect(sheet(page).getByRole('alert')).toHaveCount(0);
+  await expect(sheet(page)).not.toContainText('not acknowledged');
+  await expect(row.getByRole('link', { name: 'Open scene' })).toBeFocused();
+  await page.keyboard.press('Enter'); // The next step opens it; it never makes a second one.
+  await expect(page).toHaveURL(/\/studio\//);
+  expect((await saved(context)).scenes.map((s) => s.title)).toEqual(['Synthetic gamma']);
+});
+
+test('a refusal after the sheet was closed: the page says why, and the choices are back in the form', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fixtureOwner(context, 's543-late-refusal');
+  await page.goto('/dashboard');
+  const release = await holdReplies(page, false);
+  await page.getByRole('button', { name: /^Try a sample/ }).click();
+  await panel(page).getByLabel('Project name', { exact: true }).fill('Synthetic kept project');
+  await createThenClose(page, 'Synthetic refused late', release);
+  release[0]('answer');
+  await expect(notice(page)).toContainText('Not created');
+  await expect(notice(page)).toContainText('does not allow this account to create the scene. Nothing was created');
+  await expect(page.getByTestId('scenes-status')).toContainText('one not created');
+  await page.reload();
+  await expect(notice(page)).toContainText('“Synthetic refused late” was refused');
+  for (const name of ['Continue scene', 'Dismiss'])
+    expect((await notice(page).getByRole('button', { name }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await notice(page).getByRole('button', { name: 'Continue scene' }).click();
+  await expect(panel(page).getByRole('alert')).toContainText('Nothing was created');
+  await expect(panel(page).getByLabel('Scene name', { exact: true })).toHaveValue('Synthetic refused late');
+  await expect(panel(page).getByLabel('Project name', { exact: true })).toHaveValue('Synthetic kept project');
+  await expect(panel(page).getByRole('radio', { name: /Try a sample/ })).toBeChecked();
+  await page.unroute(CREATE);
+  await panel(page).getByRole('button', { name: /^Create project and scene/ }).click();
+  await expect(page).toHaveURL(/\/studio\//);
+  expect((await saved(context)).scenes.map((s) => s.title)).toEqual(['Synthetic refused late']);
+  await page.goto('/dashboard');
+  await expect(page.getByTestId('resume')).toBeVisible();
+  await expect(notice(page)).toHaveCount(0);
+});
+
+test('a retry that opens Studio leaves no notice that its scene was saved', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await fixtureOwner(context, 's543-retry-opened');
+  await page.goto('/dashboard');
+  const release = await holdReplies(page, true);
+  await page.route(LOOKUP, (route) => route.abort('internetdisconnected'));
+  await page.getByRole('button', { name: /^Start blank/ }).click();
+  await createThenClose(page, 'Synthetic opened', release);
+  await notice(page).getByRole('button', { name: 'Continue scene' }).click();
+  await interrupted(page).getByRole('button', { name: 'Retry once' }).click();
+  await expect.poll(() => release.length).toBe(2);
+  release[0]('answer');
+  await expect(sheet(page).getByTestId('creation-recovered')).toContainText('was saved');
+  release[1]('answer');
+  await expect(page).toHaveURL(/\/studio\//);
+  await page.goBack(); // Within the app: the page keeps what it knew.
+  await expect(page.getByTestId('resume')).toBeVisible();
+  await expect(notice(page)).toHaveCount(0);
+  expect((await saved(context)).scenes).toHaveLength(1);
+});
+
+test('while the request is on its way the page says it is still being created, and checks again once its reply is lost', async ({ page, context }) => {
+  test.setTimeout(90_000);
+  await fixtureOwner(context, 's543-sending');
+  await page.goto('/dashboard');
+  const release = await holdReplies(page, false);
+  await page.getByRole('button', { name: /^Start blank/ }).click();
+  const looked = page.waitForResponse(LOOKUP);
+  await createThenClose(page, 'Synthetic on its way', release);
+  await (await looked).finished();
+  await expect(notice(page)).toContainText('still being created');
+  await expect(notice(page)).not.toContainText('No saved scene was found');
+  release[0]('drop');
+  await expect(notice(page)).toContainText('No saved scene was found for it');
+});
