@@ -32,5 +32,35 @@ export const fleetHeartbeatSchema = z.object({
 });
 export type FleetSlot = z.infer<typeof fleetSlotSchema>;
 
+export const FLEET_ROSTER_LIMIT = 100;
+export const fleetRegistrySlotsSchema = z.array(fleetSlotSchema.strip()).max(16);
+const fleetDesiredState = z.enum(["active", "draining", "revoked"]);
+const fleetRegistryPoolSchema = z.object({
+  id: fleetId,
+  site_class: z.enum(["studio", "dedicated", "cloud-ephemeral"]),
+  dispatch_enabled: z.union([z.literal(0), z.literal(1)]),
+}).strict();
+const fleetRegistryNodeSchema = z.object({
+  id: fleetId,
+  pool: fleetId,
+  agentBuild: build,
+  lastSeen: z.string().datetime().nullable(),
+  status: z.enum(["online", "offline", "draining", "revoked"]),
+  desiredState: fleetDesiredState,
+  heartbeatStatus: z.enum(["unreported", "fresh", "stale"]),
+  credentialStatus: z.enum(["valid", "expired", "revoked"]),
+  slots: fleetRegistrySlotsSchema,
+}).strict();
+/** Registry fields from the admin response, which also carries a queue summary. */
+export const fleetRegistrySnapshotSchema = z.object({
+  version: z.literal(1),
+  environment: fleetId,
+  asOf: z.string().datetime(),
+  pools: z.array(fleetRegistryPoolSchema).max(FLEET_ROSTER_LIMIT),
+  nodes: z.array(fleetRegistryNodeSchema).max(FLEET_ROSTER_LIMIT),
+  partial: z.boolean(),
+});
+export type FleetRegistrySnapshot = z.infer<typeof fleetRegistrySnapshotSchema>;
+
 export const fleetLeaseKey = z.object({ jobId: fleetId, attemptId: fleetId }).strict();
 export const fleetFixtureCompletion = fleetLeaseKey.extend({ resultSha256: fleetDigest }).strict();
