@@ -23,7 +23,8 @@ type Places = Pick<AgentConfig, 'scratchRoot' | 'stateFile' | 'identityFile' | '
 export function recipeCommand(config: Places, dir: string, command: [string, ...string[]]): { file: string; args: string[] } {
   if (config.recipeIsolation !== 'required') return { file: command[0], args: command.slice(1) };
   const hidden = [...new Set([path.dirname(config.stateFile), path.dirname(config.identityFile)])];
-  return { file: 'unshare', args: [...NAMESPACES, path.join(here, 'isolate.sh'), dir, config.scratchRoot, ...hidden, '--', ...command] };
+  // If the agent is killed outright, the kernel ends the recipe and everything it started.
+  return { file: 'setpriv', args: ['--pdeathsig', 'KILL', '--', 'unshare', ...NAMESPACES, path.join(here, 'isolate.sh'), dir, config.scratchRoot, ...hidden, '--', ...command] };
 }
 export const RECIPE_ENV = (dir: string) => ({ PATH: '/usr/bin:/bin', HOME: dir, TMPDIR: dir });
 

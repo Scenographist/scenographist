@@ -93,7 +93,9 @@ export class HttpControlPlane implements ControlPlane {
   private async beat(identity: NodeIdentity) {
     // Clock based, so the sequence still advances after a restart.
     this.lastBeat = Math.max(this.lastBeat + 1, Date.now());
-    await this.request(`${API}/heartbeat`, this.json({ sequence: this.lastBeat, ...this.heartbeat }), identity.credential);
+    try { await this.request(`${API}/heartbeat`, this.json({ sequence: this.lastBeat, ...this.heartbeat }), identity.credential); }
+    // The service already has this heartbeat: the same message arrived twice. A revoked node gets a 401 instead.
+    catch (e) { if (!(e instanceof ProtocolError && e.code === 'not-current')) throw e; }
   }
   /** Attempts this process already holds: the service repeats a live lease on every claim. */
   private readonly held = new Set<string>();

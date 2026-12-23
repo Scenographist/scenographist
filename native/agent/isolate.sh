@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs one recipe with no network, no privileges, no view of the agent's own
-# files and nothing writable but its attempt folder (#448). launch.ts starts it
+# files and nothing writable but its attempt folder (#448). isolation.ts starts it
 # as root of a fresh user, mount, network, IPC and process namespace: that
 # "root" has no rights outside it. Any step that fails stops the recipe.
 #
