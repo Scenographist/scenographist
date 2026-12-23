@@ -146,6 +146,20 @@ describe("owner-scoped workspace draft", () => {
     expect(await blocked.json()).toMatchObject({ state: "blocked", checks: { rules: [{ ruleId: "clear-pair", actual: 2, unit: "m", status: "violated" }] } });
   });
 
+  it("offers a checked alternative that applies through the same approval and is recorded as computed", async () => {
+    const res = await send("preview", { action: position("a", "2 m"), baseRevision: scene.revision });
+    const blocked = await res.json<{ state: string; help: { alternatives: { action: WorkspaceAction; after: number }[] } }>();
+    expect(blocked).toMatchObject({ state: "blocked", help: { state: "alternatives", requested: 2, alternatives: [{ after: 1 }, { after: 7 }] } });
+    expect((await getScene(owner, scene.id)).revision).toBe(scene.revision);
+    const proposal = await preview(blocked.help.alternatives[0].action);
+    expect((await send("apply", proposal)).status).toBe(200);
+    expect((await getScene(owner, scene.id)).objects.find(o => o.id === "a")?.position.x).toBe(1);
+    const log = await (await requestAs(owner, `/api/scenes/${scene.id}/ops?since=${scene.revision}`)).json<SceneLog[]>();
+    expect(log[0].workspaceEvidence?.action.quantity).toEqual({ text: "1 m", locale: "en", evidence: "checked-alternative" });
+    expect((await send("undo", proposal)).status).toBe(200);
+    expect((await getScene(owner, scene.id)).objects).toEqual(scene.objects);
+  });
+
   it("applies once after duplicate delivery, undoes by compensating revision and preserves frozen bytes", async () => {
     const saved = await requestAs(owner, `/api/scenes/${scene.id}/takes`, json("POST", { name: "Frozen before edits" }));
     expect(saved.status).toBe(201);

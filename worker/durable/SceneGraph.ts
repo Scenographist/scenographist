@@ -26,6 +26,7 @@ import {
   workspacePreviewInput, workspaceApproval, workspacePlan, WORKSPACE_ADAPTER, WORKSPACE_VALIDATOR,
   type WorkspaceAction,
 } from "../../shared/workspace-edit";
+import { workspaceHelp } from "../../shared/workspace-repairs";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { CAD_KIND, cadApplySchema, type CadApplyReceipt } from "../../shared/native-cad/saved";
 import { prepareCadApply } from "../services/cad-design";
@@ -288,7 +289,7 @@ export class SceneGraph implements DurableObject {
       const { action, baseRevision } = workspacePreviewInput.parse(raw);
       if (baseRevision !== scene.revision) throw new ApiError(409, "Scene changed. Recheck the draft against the current revision.");
       const plan = workspacePlan(scene, action);
-      if (plan.state !== "ready") return Response.json({ ...plan, revision: scene.revision, quotedCredits: 0 });
+      if (plan.state !== "ready") return Response.json({ ...plan, revision: scene.revision, quotedCredits: 0, help: workspaceHelp(scene, action) });
       const id = crypto.randomUUID();
       const expires = Date.now() + APPROVAL_TTL;
       const snapshot = await sha256Hex(canonicalJson(scene));

@@ -9,12 +9,26 @@ import { formatLength } from "@/lib/units";
 import type { Scene } from "@shared/scene";
 import type { SpatialQuantity } from "@shared/spatial-intent";
 import type { WorkspaceAction } from "@shared/workspace-edit";
+import type { WorkspaceHelp } from "@shared/workspace-repairs";
 
 type Approval = { id: string; digest: string; quotedCredits: 0 };
 type Preview =
   | ({ state: "ready"; before: number; after: number; revision: number; evidence: SpatialQuantity } & Approval)
   | { state: "clarify"; reason: string }
-  | { state: "blocked"; violations: { message: string }[] };
+  | { state: "blocked"; violations: { message: string }[]; help?: WorkspaceHelp | null };
+
+/** Why nothing is offered, in the designer's terms. */
+function noAlternative(help: Exclude<WorkspaceHelp, { state: "alternatives" }>): string {
+  switch (help.state) {
+    case "conflict": return `Inside the scene boundary, no value here can meet: ${help.requirements.join("; ")}.`;
+    case "no-room": return "This object does not fit inside the scene boundary at any value here.";
+    case "keep-current": return `The current ${formatLength(help.current, undefined, 3)} is the closest value that passes.`;
+    case "other-checks": return `The closest values that meet your requirements fail another check: ${help.messages.join("; ")}.`;
+    case "locked": return "It is locked. Unlock it before changing it.";
+    case "unknown": return `Some requirements can't be measured${help.requirements.length ? `: ${help.requirements.join("; ")}` : ""}. Fix them first.`;
+    case "inconclusive": return "No checked alternative was found. One may still exist.";
+  }
+}
 
 export function WorkspaceEditDialog({ scene }: { scene: Scene }) {
   const client = useQueryClient();
@@ -38,9 +52,10 @@ export function WorkspaceEditDialog({ scene }: { scene: Scene }) {
   const openFromPalette = useCallback(() => trigger.current?.click(), []);
   useShortcut({ id: "studio-workspace-edit", label: "Preview a spatial edit", key: "", run: openFromPalette });
   const resetPreview = () => { setPreview(null); setError(""); setStatus(""); };
-  async function prepare() {
+  async function prepare(alternative?: WorkspaceAction) {
+    if (alternative) setText(alternative.quantity.text);
     const quantity: SpatialQuantity = { text, locale, evidence: "designer-supplied" };
-    const action: WorkspaceAction = operation === "width"
+    const action: WorkspaceAction = alternative ? alternative : operation === "width"
       ? { kind: "resize", axis: "width", mode: "delta", target, quantity }
       : operation === "x" ? { kind: "position", axis: "x", target, quantity }
         : { kind: "relative", target, reference, observer, direction: operation, quantity };
@@ -125,7 +140,7 @@ export function WorkspaceEditDialog({ scene }: { scene: Scene }) {
         {preview?.state === "ready" && (
           <section aria-label="Previewed edit" className="space-y-2 border p-3">
             <p><bdi>{preview.evidence.text}</bdi> · {formatLength(preview.before, undefined, 3)} → {formatLength(preview.after, undefined, 3)}</p>
-            <p className="text-muted-foreground">Designer-supplied · revision {preview.revision} · 0 credits</p>
+            <p className="text-muted-foreground">{preview.evidence.evidence === "checked-alternative" ? "Checked alternative you chose" : "Designer-supplied"} · revision {preview.revision} · 0 credits</p>
             {preview.revision !== scene.revision && <p role="status">The scene changed. Preview again.</p>}
             <div className="flex flex-wrap gap-2">
               <Button disabled={pending || preview.revision !== scene.revision} onClick={() => void decide("apply", preview)}>Apply once</Button>
@@ -134,9 +149,23 @@ export function WorkspaceEditDialog({ scene }: { scene: Scene }) {
           </section>
         )}
         {preview?.state === "clarify" && <p role="status">{preview.reason}</p>}
-        {preview?.state === "blocked" && <ul aria-label="Conflicting requirements" className="list-inside list-disc text-destructive">
-          {preview.violations.map((item, index) => <li key={index}>{item.message}</li>)}
-        </ul>}
+        {preview?.state === "blocked" && <>
+          <ul aria-label="Conflicting requirements" className="list-inside list-disc text-destructive">
+            {preview.violations.map((item, index) => <li key={index}>{item.message}</li>)}
+          </ul>
+          {preview.help?.state === "alternatives" ? (
+            <section aria-label="Checked alternatives" className="space-y-2 border p-3">
+              <p>You asked for {formatLength(preview.help.requested, undefined, 3)}. The closest values that pass every check:</p>
+              <div className="flex flex-wrap gap-2">
+                {preview.help.alternatives.map(item => (
+                  <Button key={item.after} variant="outline" disabled={pending} onClick={() => void prepare(item.action)}>
+                    Preview {formatLength(item.after, undefined, 3)}
+                  </Button>
+                ))}
+              </div>
+            </section>
+          ) : preview.help && <p role="status">{noAlternative(preview.help)}</p>}
+        </>}
         {error && <p role="alert">{error}</p>}
         {status && <p role="status">{status}</p>}
         {receipt && <Button variant="outline" disabled={pending} onClick={() => void decide("undo", receipt)}>Undo last applied edit</Button>}

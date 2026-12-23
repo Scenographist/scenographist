@@ -32,8 +32,28 @@ and metre readouts. Both ordinary edits and typed proposals respect them.
 Every proposed change is checked against all rules, including rules unrelated
 to the targeted dimension. A missing dependent object is unknown and cannot
 be used to pass a protected rule. These are analytic scene checks, not
-regulatory or fabrication clearance. The lightweight evaluator does not search
-for repairs; independently supplied alternatives each get a fresh preview.
+regulatory or fabrication clearance.
+
+## When an edit is blocked
+
+A blocked preview also says what would work (`shared/workspace-repairs.ts`).
+Only the value the designer asked to change may move. No other object moves and
+no requirement is relaxed.
+
+| Answer | Meaning |
+| --- | --- |
+| Alternatives | The closest passing value on each side of the request, rounded outward to a whole millimetre where that passes |
+| Conflict | Proved to the micrometre: no value inside the scene boundary meets the named requirements |
+| No room | The object fits nowhere inside the boundary along this dimension |
+| Keep current | The current value is the closest one that passes |
+| Other checks | The requirements can be met, but the closest values fail another check, such as an overlap. Values further away are not searched |
+| Locked, unknown, not decided | Kept separate, and never shown as "impossible" |
+
+`constraint-diagnosis.ts` finds each value. The planner and full scene guard then
+check it again, and refuse it if they disagree. Choosing one makes an ordinary
+preview with its own approval, and the scene log records its evidence as
+`checked-alternative` instead of `designer-supplied`. An older build can read
+that log entry.
 
 The default legacy command model now checks the same assistance policy as the
 breakdown adapter before touching the binding. No hosted model, real first-party

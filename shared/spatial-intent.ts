@@ -5,7 +5,8 @@ export const spatialLocale = z.enum(["en", "fr", "tr", "ar"]);
 export const spatialQuantity = z.object({
   text: z.string().trim().min(1).max(140),
   locale: spatialLocale,
-  evidence: z.enum(["designer-supplied", "reference-estimate"]),
+  /** `checked-alternative`: computed from a blocked request, then chosen by the designer. */
+  evidence: z.enum(["designer-supplied", "reference-estimate", "checked-alternative"]),
 }).strict();
 
 export type SpatialQuantity = z.infer<typeof spatialQuantity>;
