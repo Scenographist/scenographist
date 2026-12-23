@@ -71,8 +71,8 @@ passed before it had rendered.
 - The independent check covers two test files and one page, not all 126 files.
 - An unknown route shows the app's own "not found" page and counts as passed.
 - The browser collector has no automated test; it was run by hand.
-- Worker tests are not measured, and mutation testing still covers Node test
-  files only.
+- Worker tests are not measured, but `vitest-mutation.ts` can test their
+  [mutation sensitivity](coverage.md#vitest-suites).
 - The digest shows that a report agrees with itself, not that the runs happened.
 
 ## Rollback

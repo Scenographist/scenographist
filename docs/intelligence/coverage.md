@@ -102,6 +102,34 @@ or an **equivalent mutant**, one that cannot change behaviour. The fixture has
 two equivalent mutants (`clamp`: `x < lo` and `x <= lo` return the same
 value). Survivors are leads for a person to read, not bugs.
 
+### Vitest suites
+
+`vitest-mutation.ts` applies the same replacements to a TypeScript module and
+runs the client (jsdom) or Worker (workerd) tests:
+
+```bash
+node --import tsx scripts/intelligence/vitest-mutation.ts client --commit "$(git rev-parse HEAD)" --target client/src/lib/lod-core.ts --out mutation.json client/src/lib/lod-core.test.ts
+```
+
+- Sites come from the TypeScript syntax tree, so types and generics are skipped.
+- A Vite plugin serves the mutant. No file in the checkout is written, and an
+  edited checkout is refused.
+- A mutant is `killed` only when a named test fails. If the test file does not
+  load, no test ran, and the mutant is excluded as `runner-error`.
+- The document is `sceno.intelligence.vitest-mutation/v1`, with the same claim
+  and denominators as above.
+
+| Target and tests, main at `6a23bf2d` | Tested | Killed | Survived |
+|---|---|---|---|
+| `client/src/lib/lod-core.ts`, its own test file (client) | 38 of 38 | 13 | 25 |
+| `shared/lens/games/collision.ts`, `lens-games.test.ts` (Worker) | 18 of 18 | 7 | 11 |
+
+For `lod-core.ts` the same tests execute 56 of 61 statement lines, by the
+source coverage count, and still miss 25 of 38 changes. Execution is not checking.
+Some survivors may be equivalent; they were not sorted by hand. One killed and
+one surviving mutant were repeated by editing the file, with the same results.
+Each mutant takes two to eight seconds, so this is not a CI step.
+
 ## Use
 
 ```bash
