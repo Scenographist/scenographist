@@ -33,7 +33,7 @@
 
 ## Limits
 
-- The memory, and the link between its generations and installed packages, last only as long as the process. After a restart the signed package is still on disk, but `LearningLoop.read` refuses it until the memory has been rebuilt.
+- The memory lasts only as long as the process, unless it is kept in a file ([memory-store.md](memory-store.md)). The link between its generations and installed packages always ends with the process. After a restart, `LearningLoop.read` works again as soon as the memory has been reopened, but `follow` and `rollback` disable the package, and the reviewer must sign it again.
 - The owner states `sourceTasks`. A wrong list could let a task a repair was learned from count as fresh.
 - The tests use a synthetic repository, fixed test keys and synthetic model outputs. They show that the parts fit and refuse. They are not evidence for any intelligence level.
 - Where the host has no Bubblewrap sandbox, the tests write the isolated receipt by hand. Hosts with it run the real check.
