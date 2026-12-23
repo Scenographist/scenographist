@@ -402,6 +402,7 @@ export default function DrawPage() {
         localStorage.setItem(key, JSON.stringify(outputs));
         sessionStorage.setItem(`project_${source.projectId}_initial_prompt`,
           `Generate a professional scenography ${type === "vector" ? "CAD file" : "rendered image"} based on my attached markup (${file.name}).`);
+        sessionStorage.setItem(`project_${source.projectId}_initial_output`, type === "vector" ? "cad" : "image");
       } catch {
         // The markup is saved; only the hand-off to the project's chat failed.
         toast({ title: "Markup saved", description: "Open the project to generate from it.", variant: "destructive" });
@@ -453,6 +454,7 @@ export default function DrawPage() {
       // Store initial prompt to auto-send
       const prompt = `Generate a professional scenography ${type === "vector" ? "CAD file" : "rendered image"} based on my attached sketch.`;
       sessionStorage.setItem(`project_${project.id}_initial_prompt`, prompt);
+      sessionStorage.setItem(`project_${project.id}_initial_output`, type === "vector" ? "cad" : "image");
       
       toast({
         title: "Project Created",

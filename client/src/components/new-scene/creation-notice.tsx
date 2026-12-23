@@ -79,11 +79,12 @@ export function CreationNotice() {
   const check = useCreationCheck(!sheetOpen);
   const waiting: { request: SceneCreation; reason?: string }[] = [...(pendingCreation ? [{ request: pendingCreation }] : []), ...refusedCreations];
   const enabled = waiting.length > 0 && !sheetOpen;
+  const refusedRequestId = pendingCreation ? undefined : refusedCreations[0]?.request.requestId;
   useShortcut({
     id: "creation-continue",
     label: pendingCreation ? "New scene: continue the scene that is not confirmed" : "New scene: continue the scene that was not created",
     key: "",
-    run: useCallback(() => openNewScene(), []),
+    run: useCallback(() => openNewScene({ refusedRequestId }), [refusedRequestId]),
     enabled: useCallback(() => enabled, [enabled]),
   });
   if (!waiting.length && (sheetOpen || !recoveredCreation)) return null;

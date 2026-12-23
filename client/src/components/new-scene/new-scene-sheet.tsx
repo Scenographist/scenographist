@@ -119,7 +119,7 @@ export interface NewSceneInput {
   startBreakdown?: boolean;
   /** #362: the start the Scenes page chose (Try a sample or Start blank). */
   start?: CreationStart;
-  /** #543: the refused request to continue; without it, the last one. */
+  /** #543: the refused request to continue. */
   refusedRequestId?: string;
 }
 /** Select value for the project that newProject describes, before it exists. */
@@ -264,9 +264,10 @@ function BreakdownFlow({
     destinationTouched = useRef(!!initial.projectId || !!initial.newProject),
     // The destination came back with a refused request, so its saved brief run
     // must not take the place of the choices beside the refusal (#543).
-    // The stored request this sheet speaks for. A refusal found on opening is
-    // one too, unless the sheet was opened for a brief.
-    shownRequest = useRef(initial.brief === undefined && !initial.startBreakdown ? initial.refusedRequestId ?? refusedCreations[0]?.request.requestId : undefined),
+    // The stored request this sheet speaks for. An earlier refusal is one only
+    // when the person continues it: any other opening keeps the project and
+    // start it was opened with, and the refused choices stay on the page.
+    shownRequest = useRef(initial.refusedRequestId),
     destinationRestored = useRef(!!shownRequest.current),
     // Bumped on every explicit destination pick, so choosing the project that
     // is already the default still restores its saved brief run.
@@ -764,7 +765,7 @@ function BreakdownFlow({
       // No reply, or a 5xx (a gateway can answer after the Worker committed):
       // the scene may exist.
       setAttempted({ requestId: sent, failures: failures + 1, failure: { at: new Date(), lost: true }, error: refusedForGood(status)
-        ? `This request was refused: ${reason} Whether an earlier attempt was saved is still not known.`
+        ? `This request was refused: ${reason.replace(/[.\s]+$/, "")}. Whether an earlier attempt was saved is still not known.`
         : `Creation was not acknowledged. Retry the same request to recover its scene. ${reason}` });
     } finally {
       sending.current = false;

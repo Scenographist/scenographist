@@ -38,7 +38,8 @@ lookup above when an earlier attempt is still unknown or the answer is 409; 5xx
 or no reply stays not confirmed. A refused request moves to a list of its own in
 sessionStorage with the reason, whether its sheet is open or closed. The form
 keeps the choices, and after the sheet closes Scenes and Projects say why nothing
-was created and can fill the form again. It leaves the list only when its choices
+was created and can fill the form again. Only Continue scene does that: a sheet
+opened any other way keeps the project and start it was opened with. It leaves the list only when its choices
 are sent again or it is dismissed; another scene never takes its place.
 
 Closing before the Create action does not send a write. Closing after dispatch

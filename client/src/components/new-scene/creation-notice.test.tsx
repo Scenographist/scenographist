@@ -9,6 +9,7 @@ vi.mock("wouter", async (original) => ({ ...(await original<typeof import("woute
 import { CreationNotice } from "./creation-notice";
 import { NewSceneSheet, openNewScene } from "./new-scene-sheet";
 import { getQueryFn } from "@/lib/queryClient";
+import { useShortcuts } from "@/lib/shortcuts";
 
 // #543 F6, F16, F19: only the server's record settles an unconfirmed creation.
 
@@ -407,6 +408,29 @@ it("a sheet opened for a brief keeps the brief; the refused choices stay on the 
   expect(within(screen.getByRole("dialog")).queryByRole("alert")).toBeNull();
   await closeSheet();
   expect(screen.getByTestId("creation-notice").textContent).toContain("“Synthetic lost” was refused");
+});
+
+it("New scene for another project is not filled from an older refusal", async () => {
+  storeRefused("refused-elsewhere", request);
+  setup({ account: "refused-elsewhere", lookup: absent });
+  act(() => openNewScene({ projectId: "recent" }));
+  const panel = await screen.findByTestId("creation-panel");
+  await waitFor(() => expect(panel.textContent).toMatch(/Mirror pavilion/));
+  expect(panel.textContent).not.toContain("Harbour light exhibition");
+  expect(within(panel).getByLabelText(/Scene name/)).not.toHaveProperty("value", "Synthetic lost");
+  expect(within(panel).queryByRole("alert")).toBeNull();
+  await closeSheet();
+  expect(screen.getByTestId("creation-notice").textContent).toContain("“Synthetic lost” was refused");
+});
+
+it("the palette command continues the refused scene with its choices", async () => {
+  storeRefused("refused-command", request);
+  setup({ account: "refused-command", lookup: absent });
+  let commands: ReturnType<typeof useShortcuts> = [];
+  function Probe() { commands = useShortcuts(); return null; }
+  render(<Probe />);
+  act(() => commands.find((c) => c.id === "creation-continue")!.run());
+  expect(within(await screen.findByTestId("creation-panel")).getByLabelText(/Scene name/)).toHaveProperty("value", "Synthetic lost");
 });
 
 it("choices refused in an open sheet are kept when it closes, each time they are refused", async () => {

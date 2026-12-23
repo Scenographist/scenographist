@@ -46,12 +46,21 @@ const statusColors: Record<ProjectStatus, string> = {
   completed: "bg-muted text-foreground",
 };
 
+const openNewProject = () => openNewScene({ newProject: { title: "New project", category: "stage-design" } });
+
 export default function Projects() {
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
 
+  useShortcut({
+    id: "projects-new-project",
+    label: "Projects: new project with its first scene (free)",
+    key: "",
+    run: openNewProject,
+    enabled: useCallback(() => !document.querySelector('[role="dialog"]'), []),
+  });
   useShortcut({
     id: "projects-new-scene",
     label: "Projects: new scene (free)",
@@ -129,11 +138,18 @@ export default function Projects() {
           </div>
           {/* #353: the same free creation sheet as Scenes and Studio, opened
               over Projects (N). A first scene starts its project. */}
-          <Button className="gap-2 h-11 sm:h-9" data-testid="button-new-project" onClick={() => openNewScene()}>
-            <Plus className="h-4 w-4" />
-            New scene
-            <kbd className="ml-1 text-xs opacity-70" aria-hidden>N</kbd>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {/* With projects already there, the sheet selects the latest one.
+                This entry names a new project instead (#353). */}
+            {projects.length > 0 && (
+              <Button variant="outline" className="h-11 sm:h-9" onClick={openNewProject}>New project · free</Button>
+            )}
+            <Button className="gap-2 h-11 sm:h-9" data-testid="button-new-project" onClick={() => openNewScene()}>
+              <Plus className="h-4 w-4" />
+              New scene
+              <kbd className="ml-1 text-xs opacity-70" aria-hidden>N</kbd>
+            </Button>
+          </div>
         </div>
         <CreationNotice />
 
@@ -175,10 +191,12 @@ export default function Projects() {
                 <SelectItem value="completed">Completed</SelectItem>
               </SelectContent>
             </Select>
-            <div className="flex border rounded-md">
+            <div role="group" aria-label="Project layout" className="flex border rounded-md">
               <Button
                 variant={viewMode === "grid" ? "secondary" : "ghost"}
                 size="icon"
+                aria-label="Grid view"
+                aria-pressed={viewMode === "grid"}
                 onClick={() => setViewMode("grid")}
                 data-testid="button-view-grid"
               >
@@ -187,6 +205,8 @@ export default function Projects() {
               <Button
                 variant={viewMode === "list" ? "secondary" : "ghost"}
                 size="icon"
+                aria-label="List view"
+                aria-pressed={viewMode === "list"}
                 onClick={() => setViewMode("list")}
                 data-testid="button-view-list"
               >
