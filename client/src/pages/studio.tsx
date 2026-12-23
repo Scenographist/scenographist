@@ -52,8 +52,7 @@ import { useShortcut } from "@/lib/shortcuts";
 import { blockoutSettings, type Scene, type SceneOp } from "@shared/scene";
 import { CAD_KIND } from "@shared/native-cad/saved";
 import { BlockoutWorkspace } from "@/components/studio/blockout";
-import { experienceOf } from "@shared/lens/experience/saved";
-import { usePlanFirstDock } from "@/components/experience/plan-first-dock";
+import { useStudioDock } from "@/components/studio/dock-preference";
 import {
   BudgetBar,
   chosenJob,
@@ -104,7 +103,7 @@ export default function Studio() {
     [mode, setMode] = useState<StudioMode>("Blockout"),
     [tool, setTool] = useState<ViewportTool>("select"),
     [dock, setDock] = useState("Scene"),
-    [dockOpen, setDockOpen] = usePlanFirstDock(mode === "Blockout" && !!query.data && !!experienceOf(query.data)),
+    [dockOpen, setDockOpen, showDock] = useStudioDock(id),
     [projectId, setProjectId] = useState(""),
     [isolated, setIsolated] = useState<string | null>(null),
     [hovered, setHovered] = useState<string | null>(null),
@@ -165,9 +164,9 @@ export default function Studio() {
   const [rehearsalRequested, setRehearsalRequested] = useState(false);
   const openRehearsal = useCallback(() => {
     setDock("Rehearsal");
-    setDockOpen(true);
+    showDock();
     setRehearsalRequested(true);
-  }, [setDockOpen]);
+  }, [showDock]);
   useEffect(() => {
     if (rehearsalRequested && dock === "Rehearsal" && dockOpen) {
       dockContents.current?.focus();
@@ -572,7 +571,7 @@ export default function Studio() {
     mode === "Blockout" && !isolated && !!rejectedPrimitive(query.refused);
   const openConsole = () => {
     setDock("Console");
-    setDockOpen(true);
+    showDock();
   };
   const toDressMode = () => {
     if (isolated) setSelected([isolated]);
@@ -581,7 +580,7 @@ export default function Studio() {
   };
   const openMaterials = () => {
     setDock("Materials");
-    setDockOpen(true);
+    showDock();
   };
   const selection = scene.objects.filter((o) => selected.includes(o.id));
   const edit = (ops: SceneOp[]) => {

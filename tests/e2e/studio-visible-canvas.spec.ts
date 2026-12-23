@@ -9,17 +9,19 @@ import type { Scene } from '../../shared/scene';
 const SIZES = [[320, 568], [390, 844], [430, 932], [844, 390], [768, 1024], [834, 1112], [1024, 768], [1280, 720], [1280, 800], [1366, 768], [1440, 900]] as const;
 const FLOOR = 200;
 
-async function open(page: Page) {
+async function open(page: Page, { blocks = true, discipline = 'stage' } = {}) {
   await fixtureOwner(page.context(), 'visible-canvas');
   const api = page.context().request;
   const project = await (await api.post('/api/projects', { data: { title: 'Visible canvas', category: 'stage-design', chatType: 'concept' } })).json();
-  const scene = await (await api.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Four blocks', bounds: { width: 24, depth: 18, height: 12 } } })).json() as Scene;
-  const added = await api.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops: [0, 1, 2, 3].map(i => ({ type: 'add', object: {
-    id: `block-${i}`, parentId: null, name: `Block ${i}`, group: 'set', role: 'platform', kind: 'box', params: {},
-    position: { x: -6 + i * 4, y: 0.5, z: 0 }, size: { width: 2, height: 1, depth: 2 }, rotation: { x: 0, y: 0, z: 0 },
-    status: 'blockout', asset: null, material: null, notes: null, visible: true, locked: false,
-  } })) } });
-  expect(added.status()).toBe(200);
+  const scene = await (await api.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Four blocks', discipline, bounds: { width: 24, depth: 18, height: 12 } } })).json() as Scene;
+  if (blocks) {
+    const added = await api.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops: [0, 1, 2, 3].map(i => ({ type: 'add', object: {
+      id: `block-${i}`, parentId: null, name: `Block ${i}`, group: 'set', role: 'platform', kind: 'box', params: {},
+      position: { x: -6 + i * 4, y: 0.5, z: 0 }, size: { width: 2, height: 1, depth: 2 }, rotation: { x: 0, y: 0, z: 0 },
+      status: 'blockout', asset: null, material: null, notes: null, visible: true, locked: false,
+    } })) } });
+    expect(added.status()).toBe(200);
+  }
   await page.goto(`/studio/${scene.id}`);
   await expect(page.getByLabel('Scene viewport').first()).toBeVisible({ timeout: 30_000 });
   return { api, scene };
@@ -54,8 +56,8 @@ test('the full Studio keeps a usable scene at every size, dock open or collapsed
   const seen: Record<string, unknown> = {};
   for (const [width, height] of SIZES) {
     await page.setViewportSize({ width, height });
-    for (const dock of ['open', 'collapsed']) {
-      if (dock === 'collapsed') await page.keyboard.press('`');
+    for (const dock of ['collapsed', 'open']) {
+      if (dock === 'open') await page.keyboard.press('`');
       await expect(page.getByRole('button', { name: dock === 'open' ? /^Collapse dock/ : /^Expand dock/ })).toBeAttached();
       const at = `${width}×${height}, dock ${dock}`;
       await expect(async () => {
@@ -77,6 +79,83 @@ test('the full Studio keeps a usable scene at every size, dock open or collapsed
     await page.keyboard.press('`');
   }
   await info.attach('visible-canvas.json', { body: JSON.stringify(seen, null, 1), contentType: 'application/json' });
+});
+
+test('the dock starts collapsed, remembers the person, and not what the app opened', async ({ page }) => {
+  const { scene } = await open(page);
+  const contents = page.getByRole('region', { name: /dock contents$/ });
+  const expand = page.getByRole('button', { name: /^Expand dock/ }), collapse = page.getByRole('button', { name: /^Collapse dock/ });
+  await expect(expand).toBeVisible();
+  await expect(contents).toHaveCount(0);
+
+  // The app opens it for a Rehearsal request; a reload is back at the default.
+  await page.getByRole('button', { name: 'Guided', exact: true }).click();
+  await page.getByRole('button', { name: 'Scene tools', exact: true }).click();
+  await page.getByRole('region', { name: 'Scene tools' }).getByRole('button', { name: 'Rehearse', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Rehearsal dock contents' })).toBeFocused();
+  await page.reload();
+  await expect(expand).toBeVisible({ timeout: 30_000 });
+  await expect(contents).toHaveCount(0);
+
+  // The person opens it from a tab: kept across a reload.
+  await page.getByRole('button', { name: 'Console', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Console dock contents' })).toBeVisible();
+  await page.reload();
+  await expect(collapse).toBeVisible({ timeout: 30_000 });
+  await expect(contents).toBeVisible();
+
+  // And collapsed with the key: kept too, on another visit to the scene.
+  await page.keyboard.press('`');
+  await expect(contents).toHaveCount(0);
+  await page.goto('/dashboard');
+  await page.goto(`/studio/${scene.id}`);
+  await expect(expand).toBeVisible({ timeout: 30_000 });
+  await expect(contents).toHaveCount(0);
+});
+
+for (const discipline of ['stage', 'architecture'])
+test(`an empty ${discipline} scene keeps its plan and readouts clear of the first-step card`, async ({ page }) => {
+  await open(page, { blocks: false, discipline });
+  const card = page.getByTestId('blockout-empty'), plan = page.getByLabel('Scene viewport').first();
+  const readouts = [plan.getByText(/fps · plan/), plan.getByText(/1 m grid/), plan.getByRole('group', { name: 'Scale bar' }),
+    ...(discipline === 'architecture' ? [plan.getByRole('img', { name: /^North arrow/ })] : [])];
+  for (const [width, height] of [[1440, 900], [1280, 800], [1024, 768], [390, 844], [320, 568]] as const) {
+    await page.setViewportSize({ width, height });
+    for (const dock of ['collapsed', 'open']) {
+      if (dock === 'open') await page.keyboard.press('`');
+      const at = `${width}×${height}, dock ${dock}`;
+      await expect(async () => {
+        // A phone's first screen shows only the top of the plan, so the share is a desktop measure.
+        if (width >= 1024) expect((await canvases(page))[0].reached, `${at}: share of the plan in the clear`).toBeGreaterThan(0.5);
+        const box = (await card.boundingBox())!;
+        for (const readout of readouts) {
+          const r = (await readout.boundingBox())!;
+          expect(r.x >= box.x + box.width || r.x + r.width <= box.x || r.y >= box.y + box.height || r.y + r.height <= box.y, `${at}: ${readout}`).toBe(true);
+        }
+      }).toPass({ timeout: 10_000 });
+      for (const name of [/^platform/i, /^wall/i, /^volume/i, 'New scene…']) await expect(card.getByRole('button', { name })).toBeEnabled();
+    }
+    await page.keyboard.press('`');
+  }
+});
+
+test('From image is one row that the keyboard opens', async ({ page }) => {
+  await open(page);
+  const row = page.getByRole('heading', { level: 2, name: 'From image' }).getByRole('button', { name: 'From image' });
+  const notice = page.getByText('Drop one reference image, or choose a file');
+  await expect(row).toHaveAttribute('aria-expanded', 'false');
+  await expect(notice).toBeHidden();
+  await page.getByRole('button', { name: 'Build sheet', exact: true }).focus();
+  await page.keyboard.press('Tab');
+  await expect(row).toBeFocused();
+  expect(await row.evaluate(e => getComputedStyle(e).outlineStyle)).not.toBe('none');
+  await page.keyboard.press('Enter');
+  await expect(row).toHaveAttribute('aria-expanded', 'true');
+  await expect(notice).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(page.getByLabel('Reference image')).toBeFocused();
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations.map(v => `${v.id}: ${v.nodes.map(n => n.target).join(' ')}`)).toEqual([]);
 });
 
 test('Dress keeps the scene and its readouts clear of the command field', async ({ page }) => {

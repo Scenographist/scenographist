@@ -3,15 +3,18 @@
  * WebP, show the cost line and wait for confirmation, start the layout job,
  * then review the proposed grey primitives beside the source image. Apply
  * sends only the checked ids; the server rebuilds geometry and tags it
- * "visual only". Discard writes nothing.
+ * "visual only". Discard writes nothing. Before an image is chosen the panel is
+ * one folded row, so the scene keeps the height; every later step shows open.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Scene, SceneViolation } from "@shared/scene";
 import { IMAGE_LAYOUT_NOTICE } from "@shared/image-layout";
 import { CostLine } from "@/components/ui/cost-line";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Button } from "@/components/ui/button";
+import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 import { registerModePanel } from "./mode-panels";
 
@@ -55,6 +58,15 @@ export function FromImage({ scene }: { scene: Scene }) {
   const [state, setState] = useState<State>({ step: "empty" });
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [applyError, setApplyError] = useState<SceneViolation[] | string | null>(null);
+  const [unfolded, setUnfolded] = useState(false);
+  const disclosure = useRef<HTMLButtonElement>(null);
+  const contentId = useId();
+  const foldable = state.step === "empty", open = !foldable || unfolded;
+  useEffect(() => registerShortcut({
+    id: "blockout-from-image", label: "Blockout: open From image", key: "", enabled: () => !!disclosure.current,
+    // After the palette closes and has put focus back.
+    run: () => { setUnfolded(true); requestAnimationFrame(() => disclosure.current?.focus()); },
+  }), []);
 
   async function upload(file: File) {
     if (!ACCEPT.includes(file.type))
@@ -135,31 +147,49 @@ export function FromImage({ scene }: { scene: Scene }) {
 
   return (
     <section aria-label="From image" className="space-y-2 text-xs font-mono">
-      <h2 className="uppercase tracking-wider">From image</h2>
-      <p className="text-muted-foreground">{IMAGE_LAYOUT_NOTICE}</p>
-      {state.step === "empty" && (
-        <label
-          className="block border border-dashed p-4 text-center cursor-pointer"
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            e.preventDefault();
-            const file = e.dataTransfer.files[0];
-            if (file) void upload(file);
-          }}
-        >
-          Drop one reference image, or choose a file
-          <input
-            type="file"
-            aria-label="Reference image"
-            accept={ACCEPT.join(",")}
-            className="sr-only"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
+      <h2 className="uppercase tracking-wider">
+        {foldable ? (
+          <button
+            ref={disclosure}
+            type="button"
+            aria-expanded={open}
+            aria-controls={contentId}
+            className="flex min-h-8 w-full items-center gap-2 uppercase tracking-wider focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 [@media(pointer:coarse)]:min-h-11"
+            onClick={() => setUnfolded(!unfolded)}
+          >
+            <ChevronRight aria-hidden className={`size-3 ${open ? "rotate-90" : ""}`} />
+            From image
+          </button>
+        ) : (
+          "From image"
+        )}
+      </h2>
+      <div id={contentId} hidden={!open} className="space-y-2">
+        <p className="text-muted-foreground">{IMAGE_LAYOUT_NOTICE}</p>
+        {foldable && (
+          <label
+            className="block border border-dashed p-4 text-center cursor-pointer focus-within:outline focus-within:outline-2"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              const file = e.dataTransfer.files[0];
               if (file) void upload(file);
             }}
-          />
-        </label>
-      )}
+          >
+            Drop one reference image, or choose a file
+            <input
+              type="file"
+              aria-label="Reference image"
+              accept={ACCEPT.join(",")}
+              className="sr-only"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void upload(file);
+              }}
+            />
+          </label>
+        )}
+      </div>
       {state.step === "confirm" && (
         <div className="space-y-2">
           <img src={state.preview} alt="Reference" className="max-h-32" />

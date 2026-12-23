@@ -118,6 +118,7 @@ export function rejectedOutline(object: {
 }
 
 const quickTools: BlockoutKind[] = ["platform", "wall", "volume"];
+const emptyAction = "min-h-7 gap-1 px-1 text-[11px] [@media(pointer:coarse)]:min-h-11";
 
 export function BlockoutWorkspace({
   scene,
@@ -327,6 +328,9 @@ export function BlockoutWorkspace({
       ))}
     </div>
   );
+  // The plan's north arrow takes a corner; the empty card is narrower beside it
+  // and leaves the keys to the tool strip next to it.
+  const northArrow = scene.discipline === "architecture";
   const empty = elementCount(scene.objects) === 0 && !hasNativeGeometry(scene);
   return (
     // Always scrolls: content taller than this box (a wrapped footer at narrow
@@ -377,41 +381,37 @@ export function BlockoutWorkspace({
                 onEdit([drawToOp(scene, draw)]);
               }}
             />
-            {empty && !drawKind && !experience.active && (
+            {/* Over the top of the plan only: the grid, the scale bar and the
+                other readouts stay in view. A refused draw has this corner first. */}
+            {empty && !drawKind && !experience.active && !(rejected && refused) && (
               <div
                 data-testid="blockout-empty"
-                className="absolute inset-0 grid place-items-center pointer-events-none"
+                className={`absolute left-1 top-1 space-y-1 border bg-background/90 p-1.5 font-mono text-[11px] rounded-[4px] ${northArrow ? "right-12" : "right-1"} w-fit`}
               >
-                <div className="pointer-events-auto max-w-sm space-y-2 border bg-background/95 p-4 text-xs font-mono rounded-[4px]">
-                  <h3 className="font-serif text-xl">Nothing drawn yet</h3>
-                  <p className="text-muted-foreground">
-                    Scene bounds {formatLength(scene.bounds.width)} ×{" "}
-                    {formatLength(scene.bounds.depth)} ×{" "}
-                    {formatLength(scene.bounds.height)}. Blockout is grey, at
-                    true scale and makes no model calls.
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {quickTools.map((kind) => (
-                      <Button
-                        key={kind}
-                        size="sm"
-                        variant="outline"
-                        className="capitalize"
-                        disabled={disabled}
-                        onClick={() => setDrawKind(kind)}
-                      >
-                        {kind}
-                        <kbd className="ml-2 text-[10px]">
-                          ⇧{toolKeys[kind].slice(-1).toUpperCase()}
-                        </kbd>
-                      </Button>
-                    ))}
-                    {onNewScene && (
-                      <Button size="sm" variant="ghost" onClick={onNewScene}>
-                        New scene…
-                      </Button>
-                    )}
-                  </div>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-serif text-base leading-tight">Nothing drawn yet</h3>
+                  {onNewScene && (
+                    <Button size="sm" variant="ghost" className={emptyAction} onClick={onNewScene}>
+                      New scene…
+                    </Button>
+                  )}
+                </div>
+                <p className="text-muted-foreground">Grey, true scale, no credits.</p>
+                <div className="flex flex-wrap gap-1">
+                  {quickTools.map((kind) => (
+                    <Button
+                      key={kind}
+                      size="sm"
+                      variant="outline"
+                      className={`capitalize ${emptyAction}`}
+                      aria-keyshortcuts={`Shift+${toolKeys[kind].slice(-1).toUpperCase()}`}
+                      disabled={disabled}
+                      onClick={() => setDrawKind(kind)}
+                    >
+                      {kind}
+                      {!northArrow && <kbd className="text-[10px]">⇧{toolKeys[kind].slice(-1).toUpperCase()}</kbd>}
+                    </Button>
+                  ))}
                 </div>
               </div>
             )}

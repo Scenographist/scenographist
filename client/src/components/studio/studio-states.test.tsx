@@ -128,8 +128,7 @@ it("guides an empty blockout to the Platform, Wall and Volume tools", () => {
   const onNewScene = vi.fn();
   render(workspace({ onNewScene }));
   expect(screen.getByText("Nothing drawn yet")).toBeTruthy();
-  expect(screen.getByText(/24\.0 m × 18\.0 m × 12\.0 m/)).toBeTruthy();
-  expect(screen.getByText(/makes no model calls/)).toBeTruthy();
+  expect(screen.getByText("Grey, true scale, no credits.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "New scene…" }));
   expect(onNewScene).toHaveBeenCalled();
   const empty = screen.getByTestId("blockout-empty");
@@ -146,6 +145,15 @@ it("guides an empty blockout to the Platform, Wall and Volume tools", () => {
 it("hides the empty guidance once the scene has a primitive", () => {
   render(workspace({ scene: scene([object("Platform 1", { kind: "platform" })]) }));
   expect(screen.queryByText("Nothing drawn yet")).toBeNull();
+});
+
+it("gives a refused draw the corner of an empty plan, then brings the empty guidance back", () => {
+  const refused = { ops: [{ type: "add" as const, object: object("object-new", { kind: "platform" }) }], message: "Object lies outside the footprint", time: "t1" };
+  const view = render(workspace({ refused }));
+  expect(screen.getByRole("alert").textContent).toContain("Not added");
+  expect(screen.queryByTestId("blockout-empty")).toBeNull();
+  view.rerender(workspace({ refused: null }));
+  expect(screen.getByTestId("blockout-empty")).toBeTruthy();
 });
 
 it("shows a refused draw as 'Not added' with a rejected outline until Dismiss or the next draw", () => {
