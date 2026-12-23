@@ -42,11 +42,13 @@ hourly job fails for more than two days, and is cleared when it finds recording 
 1. Deploy with `WITHDRAWAL_RECORD = "off"`. This adds the Durable Object class, and
    Cloudflare does not allow rolling back to a version from before it.
 2. In a later release set `WITHDRAWAL_RECORD = "on"` for that environment.
-3. After the next hourly job (minute 17), check that `coverage` has a `since`.
+3. After the next hourly job (minute 17), check that `coverage` has a `since` in its `state` table.
 
-To read an object without a route, use Cloudflare's
+To look inside an object, use Cloudflare's
 [database export](https://developers.cloudflare.com/durable-objects/observability/export-database/)
 with class `WithdrawalLog` and the user id, or `coverage`, as the name. No route serves it.
+**An export can miss the latest writes, so it is for inspection only.** A restore must ask
+the live object.
 
 **Rollback:** set it to `"off"`. Deleting and revoking work as before, and what was
 recorded stays. Do not remove the class: that deletes the record.

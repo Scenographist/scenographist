@@ -77,6 +77,12 @@ export interface Env {
    */
   SUPER_ADMIN_BOOTSTRAP_SHA256?: string;
 
+  /**
+   * First-party execution policy (#372): "first-party-only" refuses every
+   * hosted provider. Unset keeps today's behaviour. See services/executionPolicy.ts.
+   */
+  EXECUTION_POLICY?: string;
+
   /** Kill switch (#127): "off" stops request telemetry writes without a deploy. */
   TELEMETRY?: string;
 

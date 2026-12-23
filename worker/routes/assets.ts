@@ -11,22 +11,9 @@ import { ownedProject } from "./projects";
 import { projectFilePrefix, putProjectFile, toProjectFile, cleanFileName } from "../services/projectFiles";
 import type { ProjectFile } from "../../shared/files";
 import { readProjectFileBody } from "../lib/projectFileBody";
+import { UPLOAD_TYPES, requireUploadType } from "../lib/uploadContent";
 
 const assets = new Hono<AppEnv>();
-
-/** Uploads are capped well under the Workers request body limit. */
-const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
-
-const ALLOWED_UPLOAD_TYPES = new Map<string, string>([
-  ["image/png", "png"],
-  ["image/jpeg", "jpg"],
-  ["image/webp", "webp"],
-  ["image/gif", "gif"],
-  ["application/pdf", "pdf"],
-  ["model/stl", "stl"],
-  ["model/gltf-binary", "glb"],
-  ["application/octet-stream", "bin"],
-]);
 
 /**
  * Direct-to-R2 upload.
@@ -37,22 +24,13 @@ const ALLOWED_UPLOAD_TYPES = new Map<string, string>([
  */
 assets.post("/api/assets", async (c) => {
   const contentType = c.req.header("content-type")?.split(";")[0]?.trim() ?? "";
-  const extension = ALLOWED_UPLOAD_TYPES.get(contentType);
+  const extension = UPLOAD_TYPES.get(contentType);
   if (!extension) {
     throw badRequest(`Unsupported content type: ${contentType || "none"}`);
   }
 
-  const declaredLength = Number(c.req.header("content-length") ?? "0");
-  if (declaredLength > MAX_UPLOAD_BYTES) {
-    throw badRequest(`File exceeds the ${MAX_UPLOAD_BYTES / 1024 / 1024}MB limit`);
-  }
-
-  const body = await c.req.arrayBuffer();
-  if (body.byteLength === 0) throw badRequest("Empty upload");
-  if (body.byteLength > MAX_UPLOAD_BYTES) {
-    throw badRequest(`File exceeds the ${MAX_UPLOAD_BYTES / 1024 / 1024}MB limit`);
-  }
-
+  const body = await readProjectFileBody(c.req.raw);
+  requireUploadType(body, contentType);
   const asset = await storeAsset(c, body, contentType, extension);
   return c.json({ key: asset.key, url: asset.url, size: body.byteLength }, 201);
 });
@@ -220,7 +198,7 @@ assets.post("/api/projects/:id/files", async (c) => {
   const userId = c.get("userId"), projectId = c.req.param("id");
   await ownedProject(c.env.DB, projectId, userId);
   const contentType = c.req.header("content-type")?.split(";")[0]?.trim() ?? "";
-  if (!ALLOWED_UPLOAD_TYPES.has(contentType)) throw badRequest(`Unsupported content type: ${contentType || "none"}`);
+  if (!UPLOAD_TYPES.has(contentType)) throw badRequest(`Unsupported content type: ${contentType || "none"}`);
   const body = await readProjectFileBody(c.req.raw);
   const { file, created } = await putProjectFile(c.env, { userId, projectId, bytes: body, contentType, name: fileName(c.req.header("x-filename")) });
   return c.json(file, created ? 201 : 200);

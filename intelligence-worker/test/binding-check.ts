@@ -65,10 +65,12 @@ export const indexDigest = (text: string) => createHash('sha256').update(without
  * that can send to the dead-letter queue, so any change to its code needs a review and a new digest.
  */
 export const METRICS_WORKER_SHA256 = '286552582739b2cace173da561f11657c0a0cbd035f6e88e96521427c9f8b09c';
+/** The owner's replay approval key and the check that uses it (approvals.ts), pinned the same way: a new key is a reviewed change. */
+export const APPROVALS_SHA256 = 'cfb12a32f9d55c86475e7b493ae542887cffefddeb6190e91f588ea76d86d134';
 export const LOCKDOWN_SHA256 = '56baba0b4a708fecaaaa1cf81bb9d597b31b2354e8534fcc46a08e72c1b0e472';
 const LOCKDOWN_IMPORT = "import './lockdown.ts';";
 
-export const HOMES: Record<string, string> = { readDlqMetrics: 'queue.ts', dispatchOutbox: 'queue.ts', readOnlyD1: 'stores.ts', promoteVerified: 'objects.ts', reportRetention: 'objects.ts' };
+export const HOMES: Record<string, string> = { readDlqMetrics: 'queue.ts', dispatchOutbox: 'queue.ts', checkApproval: 'approvals.ts', readOnlyD1: 'stores.ts', promoteVerified: 'objects.ts', reportRetention: 'objects.ts' };
 
 /**
  * Syntax the name scan cannot see through: an identifier spelled with a
@@ -354,6 +356,7 @@ export function bindingFindings(name: string, text: string, opts: { pinIndex?: b
     if (!first || first.getText() !== LOCKDOWN_IMPORT) findings.push(`${name}: the first statement must be ${LOCKDOWN_IMPORT}`);
     if (opts.pinIndex !== false && indexDigest(text) !== INDEX_SHA256) findings.push(`${name}: differs from the reviewed entry module (update INDEX_SHA256 only with a review)`);
   }
+  if (name === 'approvals.ts' && opts.pinIndex !== false && indexDigest(text) !== APPROVALS_SHA256) findings.push(`${name}: differs from the reviewed approval check (update APPROVALS_SHA256 only with a review)`);
   // tsc is the second layer: no directive may silence it (R8-REASSIGN-1). tsc honours @ts-nocheck in any
   // letter case (R9-TSDIR-1), so any `@ts-` in any case is refused, in comments, strings or code alike.
   if (/@ts-/i.test(text)) findings.push(`${name}: a @ts- directive silences the type check`);
@@ -641,12 +644,14 @@ function queueFindings(name: string, src: string): string[] {
   // Owner approvals are written by the owner in the D1 console, never by the Worker. In src/ the
   // approvals table is named only inside the three reviewed statements below (in queue.ts); the name
   // anywhere else (quoted, bracketed, schema-qualified, escaped, or in a changed statement) fails.
-  // Best effort only: a name assembled at run time ('dlq_re' + 'plays') is not seen. The structural
-  // fix keeps approvals out of the Worker's reach and is an owner decision (third review of #674).
+  // Best effort only: a name assembled at run time ('dlq_re' + 'plays') is not seen. The approval
+  // itself is therefore signed by the owner, and a forged row is refused (approvals.ts).
   const reviewed = name === 'queue.ts' ? Object.values(APPROVAL_SQL) : [];
   if (decodedStrings(src).some((t) => /replays/i.test(t) && !reviewed.includes(t)) || namesAndPatterns(src).some((t) => /dlq_?replays/i.test(t))) {
     out.push(`${name}: names the approvals table (dlq_replays) outside its reviewed statements`);
   }
+  // The key dispatchOutbox verifies with is the pinned one; the option that replaces it is for tests only.
+  if (name !== 'queue.ts' && /approvalKey/.test(src)) out.push(`${name}: names approvalKey; only tests replace the owner's approval key`);
   out.push(...entryFindings(name, src));
   return out;
 }
@@ -654,10 +659,10 @@ function queueFindings(name: string, src: string): string[] {
 /** The only statements that name the approvals table: read, mark sent once, and the stuck sweep's guard. */
 export const APPROVAL_SQL: Record<string, string> = {
   APPROVALS_SQL:
-    "SELECT r.batch_id, r.kind, r.seq, l.state, l.seq AS lseq, o.payload FROM dlq_replays r JOIN batch_lifecycle l ON l.batch_id = r.batch_id AND l.kind = r.kind JOIN outbox o ON o.batch_id = r.batch_id AND o.kind = r.kind WHERE r.sent_at IS NULL AND ((l.state = 'dead-lettered' AND l.seq = r.seq) OR (l.state = 'queued' AND l.seq = r.seq + 1)) ORDER BY r.approved_at, r.batch_id, r.kind LIMIT ?1",
+    "SELECT r.batch_id, r.kind, r.seq, r.approved_at, r.reason, r.signature, l.state, l.seq AS lseq, o.payload FROM dlq_replays r JOIN batch_lifecycle l ON l.batch_id = r.batch_id AND l.kind = r.kind JOIN outbox o ON o.batch_id = r.batch_id AND o.kind = r.kind WHERE r.sent_at IS NULL AND ((l.state = 'dead-lettered' AND l.seq = r.seq) OR (l.state = 'queued' AND l.seq = r.seq + 1)) ORDER BY r.approved_at, r.batch_id, r.kind LIMIT ?1 OFFSET ?2",
   APPROVAL_SENT_SQL: 'UPDATE dlq_replays SET sent_at = ?4 WHERE batch_id = ?1 AND kind = ?2 AND seq = ?3 AND sent_at IS NULL',
   STUCK_SQL:
-    "SELECT l.batch_id, l.kind, l.seq FROM batch_lifecycle l WHERE l.state = 'queued' AND l.updated_at < ?1 AND NOT EXISTS (SELECT 1 FROM dlq_replays r WHERE r.batch_id = l.batch_id AND r.kind = l.kind AND r.seq = l.seq - 1 AND (r.sent_at IS NULL OR r.sent_at >= ?1)) ORDER BY l.updated_at LIMIT ?2",
+    "SELECT l.batch_id, l.kind, l.seq FROM batch_lifecycle l WHERE l.state = 'queued' AND l.updated_at < ?1 AND NOT EXISTS (SELECT 1 FROM dlq_replays r WHERE r.batch_id = l.batch_id AND r.kind = l.kind AND r.seq = l.seq - 1 AND (r.sent_at >= ?1 OR (r.sent_at IS NULL AND r.approved_at >= ?3 AND r.approved_at <= ?4))) ORDER BY l.updated_at LIMIT ?2",
 };
 
 /** Identifiers and regular expression literals: a name can reach a string through `.name`, `Object.keys` or `.source` (R4-SCAN-1). */

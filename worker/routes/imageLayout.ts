@@ -34,6 +34,7 @@ import {
 } from "../services/imageLayout";
 import { insertJob } from "../services/jobs";
 import { adapterProblem, adaptersForKind } from "../services/adapters";
+import { executionRefused, HOSTED_OFF } from "../services/executionPolicy";
 import { priceTable } from "../services/pricing";
 import { MAX_LAYOUT_IMAGE_BYTES } from "../services/sam3d";
 import type { JobRow } from "../db/rows";
@@ -182,6 +183,9 @@ export function createImageLayoutRoutes() {
       if (!head || !/^image\/(png|jpeg|webp)$/.test(head.httpMetadata?.contentType ?? ""))
         throw new ApiError(400, "Asset key must identify an uploaded PNG, JPEG or WebP image");
       const adapter = layoutHost(c.env);
+      const hosts = adaptersForKind(IMAGE_LAYOUT_KIND);
+      if (!adapter && hosts.length && hosts.every((h) => executionRefused(c.env, h.provider)))
+        throw capabilityRefused(HOSTED_OFF, null, "runtime_not_permitted");
       if (!adapter)
         throw capabilityRefused(
           "Image layout is not configured: no image-to-layout host is set up for this workspace",

@@ -186,7 +186,7 @@ it("drops old entries from the front only, never past an unconfirmed one", async
 it("coverage starts when recording does, survives a short outage, and ends when recording stops", async () => {
   const start = Date.parse("2027-01-01T00:17:00Z"), iso = (ms: number) => new Date(ms).toISOString();
   const cover = (ms: number) => sweepRevocations(env, ms).then(() =>
-    runInDurableObject(log(COVERAGE_OBJECT), (_: WithdrawalLog, state) => state.storage.kv.get<{ since: string }>("coverage")?.since ?? null));
+    runInDurableObject(log(COVERAGE_OBJECT), (_: WithdrawalLog, state) => state.storage.sql.exec<{ value: string }>("SELECT value FROM state WHERE key = 'since'").toArray()[0]?.value ?? null));
   env.WITHDRAWAL_RECORD = "off";
   expect(await cover(start - HOUR)).toBeNull();
   env.WITHDRAWAL_RECORD = "on";

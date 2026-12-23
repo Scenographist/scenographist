@@ -51,6 +51,8 @@ export class WithdrawalLog extends DurableObject<Env> {
       seq INTEGER PRIMARY KEY, kind TEXT NOT NULL, id TEXT NOT NULL, project_id TEXT NOT NULL,
       change TEXT NOT NULL, asked_at TEXT NOT NULL, settled_at TEXT)`);
     this.ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS entries_target ON entries (kind, id, project_id)");
+    // A table, not key-value storage, so that a database export is readable.
+    this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
     return this.ctx.storage.sql;
   }
   private latest(t: WithdrawalTarget): Row | undefined {
@@ -58,11 +60,17 @@ export class WithdrawalLog extends DurableObject<Env> {
       "SELECT * FROM entries WHERE kind = ? AND id = ? AND project_id = ? ORDER BY seq DESC LIMIT 1", t.kind, t.id, t.projectId ?? "",
     ).toArray()[0];
   }
-  private number(key: string) { return this.ctx.storage.kv.get<number>(key) ?? 0; }
+  private read(key: string): string | null {
+    return this.sql.exec<{ value: string }>("SELECT value FROM state WHERE key = ?", key).toArray()[0]?.value ?? null;
+  }
+  private write(key: string, value: string | number) {
+    this.sql.exec("INSERT INTO state VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, String(value));
+  }
+  private number(key: string) { return Number(this.read(key) ?? 0); }
   private append(t: WithdrawalTarget, change: Row["change"], at: string, settledAt: string | null): number {
     const seq = this.number("through") + 1;
     this.sql.exec("INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?)", seq, t.kind, t.id, t.projectId ?? "", change, at, settledAt);
-    this.ctx.storage.kv.put("through", seq);
+    this.write("through", seq);
     this.prune();
     return seq;
   }
@@ -74,7 +82,7 @@ export class WithdrawalLog extends DurableObject<Env> {
     const through = keep === null ? this.number("through") : keep - 1;
     if (through <= this.number("prunedThrough")) return;
     this.sql.exec("DELETE FROM entries WHERE seq <= ?", through);
-    this.ctx.storage.kv.put("prunedThrough", through);
+    this.write("prunedThrough", through);
   }
 
   /** Before a deletion. A retry of an unconfirmed one gets the same entry. */
@@ -114,14 +122,15 @@ export class WithdrawalLog extends DurableObject<Env> {
 
   /** Hourly, on the coverage object only: recording is on and revocations are caught up, or it is off. */
   cover(recording: boolean, at: string): Coverage | null {
-    const kv = this.ctx.storage.kv, old = kv.get<Coverage>("coverage");
+    const since = this.read("since"), last = this.read("last");
     if (!recording) {
-      if (old) kv.delete("coverage");
+      if (since) this.sql.exec("DELETE FROM state WHERE key IN ('since', 'last')");
       return null;
     }
-    const unbroken = old && Date.parse(at) - Date.parse(old.last) <= COVERAGE_GAP_DAYS * DAY;
-    const next = { since: unbroken ? old.since : at, last: at };
-    kv.put("coverage", next);
+    const unbroken = since && last && Date.parse(at) - Date.parse(last) <= COVERAGE_GAP_DAYS * DAY;
+    const next = { since: unbroken ? since : at, last: at };
+    this.write("since", next.since);
+    this.write("last", next.last);
     return next;
   }
 }

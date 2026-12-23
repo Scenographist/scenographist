@@ -7,7 +7,7 @@ compares two of them.
 | Source | Input | Read through |
 |---|---|---|
 | `npm-audit` | `npm audit --json` | `classify()` in `scripts/ci/npm-audit.mjs`, the gate's own outage-versus-finding decision |
-| `dependency-review` | the `vulnerable-changes` output of `actions/dependency-review-action` | this module. Only `added` npm changes are findings in this comparison report. |
+| `dependency-review` | the `vulnerable-changes` output of `actions/dependency-review-action` | this module. Only `added` npm changes are findings in this comparison report. A vulnerable addition from another ecosystem makes the document `not-evaluated`. |
 
 Nothing here changes the `npm-audit` job, its `--audit-level=low` threshold,
 `dependency-review.yml` or `ci-gate`. #467 stays the authority for the gate.
@@ -34,6 +34,7 @@ A document is either:
 | `report-incomplete` | npm counted vulnerable packages that could not all be normalized, or failed with nothing counted |
 | `review-unavailable` | the review did not run (the caller says so) |
 | `review-output-invalid` | the review output is not a JSON array of changes |
+| `unsupported-ecosystem` | the review adds a vulnerable package outside npm, such as a Python package or a GitHub Action, which this module cannot normalize |
 
 ## Findings
 
@@ -48,8 +49,9 @@ npm lists an advisory once per affected version range. Those entries become one
 finding: its ranges are joined with ` || ` and it takes the highest severity.
 
 Advisory titles, summaries, messages and dependency paths are not stored. A
-finding keeps a package name, a version or range, a severity, a GHSA ID and an
-`https` advisory URL.
+finding keeps a package name, a version or range, a severity, a GHSA ID and the
+advisory URL made from that ID. The run's job name must match
+`[A-Za-z0-9_-]{1,100}`. The validator refuses anything else.
 
 ## Commit-pinned package changes
 
@@ -149,7 +151,7 @@ the same 48 findings as above, and its SARIF has 48 results.
 ## Limitations
 
 - Findings depend on the advisory database at the time of the lookup. The same lockfile audited on another day can give a different document, which is why each document carries its commit and its own digest.
-- Dependency review covers only what a pull request adds, and only `npm` changes. Python requirements are not normalized here.
+- Dependency review covers only what a pull request adds, and only `npm` changes. A review that adds a vulnerable Python package or GitHub Action is `not-evaluated`, not clean; read the review itself.
 - `fixAvailable` comes from npm and is `null` for dependency review.
 - No real `dependency-review` output was available: it exists only inside a pull request run. The review path is covered by fixtures that follow the action's documented output shape.
 

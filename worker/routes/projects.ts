@@ -1,5 +1,6 @@
 import { withdraw } from "../services/withdrawals";
 import { briefDraftKey, deleteProjectFiles } from "../services/projectFiles";
+import { deleteProjectEstimates } from "../services/project-estimate-files";
 import { deleteProjectCadMeshes } from "../services/cad-design";
 import { sceneRequest } from "../services/scene";
 import { Hono } from "hono";
@@ -225,6 +226,7 @@ projects.delete("/api/projects/:id", async (c) => {
       .bind(projectId, userId)
       .run();
     if (!result.meta.changes) throw notFound("Project not found");
+    await deleteProjectEstimates(c.env, userId, projectId);
   });
   return c.body(null, 204);
 });

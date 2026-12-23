@@ -63,7 +63,7 @@ values or account ids are recorded.
 | `collector` | limited | Read-only GitHub token; Ed25519 ingestion key for evidence kinds. | Trusted local machine, own OS account (#595). Also runs local sync (#604). |
 | `reviewer` | decision | Ed25519 ingestion key for admission, generation and the engage-only kill-switch request, separate from the collector's; read access to quarantine. No GitHub write. | Trusted local machine, OS account separate from the collector (#615). |
 | `local-agent` | untrusted | None. No GitHub token, no ingestion key, no cloud credential. | Developer workstation, inside the sandbox of #616. |
-| `owner` | root | The owner's own interactive sign-in. Never a machine key. | A person. |
+| `owner` | root | The owner's own interactive sign-in. Never a machine key. Each dead-letter replay approval is also signed with the owner's offline, passphrase-protected key (#601). | A person. |
 
 The ingestion service (#599 to #602) is a component, not an identity. It
 writes D1, R2 and the queues only as the effect of a post the matrix allows.
