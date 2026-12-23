@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 
@@ -312,3 +312,94 @@ test('Guided on a 390 × 844 phone: the model keeps most of the height, thumb ac
   const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
   expect(axe.violations.map(v => ({ id: v.id, nodes: v.nodes.map(n => n.target) }))).toEqual([]);
 });
+
+/** Every visible button and input in the element is at least 44 px each way,
+ * inside the window, and nothing else sits over its centre. */
+async function reachable(page: Page, scope: Locator) {
+  const problems: string[] = [];
+  const { width, height } = page.viewportSize()!;
+  for (const control of await scope.locator('button, input').all()) {
+    const name = await control.evaluate(e => e.getAttribute('aria-label') ?? e.textContent!.trim());
+    const rect = (await control.boundingBox())!;
+    if (rect.width < 43.9 || rect.height < 43.9) problems.push(`${name}: ${rect.width} x ${rect.height}`);
+    if (rect.x < 0 || rect.y < 0 || rect.x + rect.width > width || rect.y + rect.height > height) problems.push(`${name}: outside the window`);
+    if (await control.evaluate(e => {
+      const r = e.getBoundingClientRect();
+      // A disabled button lets the hit through to its parent.
+      const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return !hit || !(e.contains(hit) || hit.contains(e));
+    })) problems.push(`${name}: covered`);
+    if (await control.evaluate(e => e.scrollWidth > e.clientWidth + 1)) problems.push(`${name}: label wider than the button`);
+  }
+  return problems;
+}
+
+// #5, owner decision: the phone target is 55% of the window (width x height) as
+// scene with every painted overlay subtracted, not the canvas's own height.
+test('Guided on a 390 × 844 phone: at least 55% of the screen is scene with nothing over it, with objects and in an empty scene', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const scene = await orbitalOpera(context, 'guided-phone-clear');
+  await page.goto(`/studio/${scene.id}`);
+  const selection = page.getByTestId('guided-selection-bar');
+  await expect(selection).toContainText('Nothing selected');
+  await expect(page.getByTestId('guided-save-state')).toHaveText(/All changes saved/);
+  const clear = await unobstructedScene(page);
+  await test.info().attach('guided-390', { body: await page.screenshot(), contentType: 'image/png' });
+  expect(clear, 'unobstructed scene, nothing selected').toBeGreaterThanOrEqual(0.55);
+
+  // F14: the first add selects the object and leaves the scene in view; Adjust opens the sheet.
+  const empty = await (await context.request.post(`/api/projects/${scene.projectId}/scenes`, { data: { title: 'Orbital Opera, empty stage', discipline: 'stage' } })).json() as Scene;
+  await page.goto(`/studio/${empty.id}`);
+  await expect(selection).toContainText('Empty scene');
+  await expect(page.getByTestId('guided-save-state')).toHaveText(/All changes saved/);
+  const emptyClear = await unobstructedScene(page);
+  expect(emptyClear, 'unobstructed scene, empty').toBeGreaterThanOrEqual(0.55);
+  const actions = page.getByRole('navigation', { name: 'Guided actions' });
+  const adjust = actions.getByRole('button', { name: 'Adjust' });
+  await expect(adjust).toBeDisabled();
+  await actions.getByRole('button', { name: /^Place/ }).click();
+  await expect.poll(async () => (await read(context, empty.id)).objects.length).toBe(1);
+  await expect(page.getByTestId('guided-save-state')).toHaveText(/All changes saved/);
+  const [added] = (await read(context, empty.id)).objects;
+  await expect(selection).toContainText(`Selected ${added.name}`);
+  await expect(page.getByRole('listbox', { name: 'Scene objects' }).getByRole('option', { name: added.name, exact: true })).toHaveAttribute('aria-selected', 'true');
+  const sheet = page.getByRole('complementary', { name: `${added.name} size and position` });
+  await expect(sheet).toHaveCount(0);
+  const addedClear = await unobstructedScene(page);
+  await test.info().attach('guided-390-added', { body: await page.screenshot(), contentType: 'image/png' });
+  await test.info().attach('guided-390-unobstructed', { body: JSON.stringify({ unselected: clear, empty: emptyClear, afterFirstAdd: addedClear, target: 0.55 }), contentType: 'application/json' });
+  expect(addedClear, 'unobstructed scene right after the first add').toBeGreaterThanOrEqual(0.55);
+  await adjust.click();
+  await expect(sheet.getByLabel('Length', { exact: true })).toBeFocused();
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(adjust).toBeFocused();
+});
+
+for (const size of [{ width: 390, height: 844 }, { width: 320, height: 568 }])
+  test(`Guided on a ${size.width} × ${size.height} phone: every control is 44 px, on screen and uncovered`, async ({ page, context }) => {
+    await page.setViewportSize(size);
+    const scene = await orbitalOpera(context, `guided-targets-${size.width}`);
+    await page.goto(`/studio/${scene.id}`);
+    const guided = page.getByRole('region', { name: 'Guided Studio' });
+    await expect(page.getByTestId('guided-save-state')).toHaveText(/All changes saved/);
+    const views = page.getByRole('group', { name: 'View' });
+    const workspaces = page.getByRole('group', { name: 'Studio workspace' });
+    const actions = page.getByRole('navigation', { name: 'Guided actions' });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width);
+    for (const scope of [views, workspaces, actions]) expect(await reachable(page, scope)).toEqual([]);
+    // The status line fits: state and selection are both readable.
+    const selection = page.getByTestId('guided-selection-bar');
+    await expect(selection).toBeVisible();
+    expect(await selection.evaluate(e => [e, ...e.querySelectorAll('*')].some(n => n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).display !== 'inline')), 'selection text is not cut').toBe(false);
+    // Each of them works here.
+    await views.getByRole('button', { name: 'Plan' }).click();
+    await expect(views.getByRole('button', { name: 'Plan' })).toHaveAttribute('aria-pressed', 'true');
+    await views.getByRole('button', { name: '3D' }).click();
+    await actions.getByRole('button', { name: 'Scene tools' }).click();
+    await expect(page.getByRole('region', { name: 'Scene tools' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await test.info().attach(`guided-${size.width}`, { body: await page.screenshot(), contentType: 'image/png' });
+    await workspaces.getByRole('button', { name: 'Advanced' }).click();
+    await expect(guided).toHaveCount(0);
+  });
