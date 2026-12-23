@@ -4,10 +4,10 @@
 
 It is offline only. It never runs an agent, pushes, opens a pull request, comments, merges or deploys. Time is passed in, never read.
 
-It builds on SCENO-INT-30 (#610, `specialists.mjs`) for routing and review, and is stacked on that branch. **Draft** until #610 is reviewed, #609 provides real evaluations and #583 publishes the shared schemas.
+It builds on SCENO-INT-30 (#610, `specialists.mjs`) for routing and review. The demonstrated integration is a single-supervisor local control plane.
 
-## Decomposition and plans (`sceno.intelligence.team-plan/v1`)
-- **`decompose(task, roles)`** groups a task's paths by their set of owning roles. It produces one subtask per group, each with its own branch: `agent/<task>/<n>-<roles>`. Paths no role owns form a subtask that routing abstains on, so it goes to a person.
+## Decomposition and plans (`sceno.intelligence.team-plan/v2`)
+- **`decompose(task, roles)`** groups a task's paths by their set of owning roles. It produces one subtask per group, each with the task's `taskClass` (#610's class bars apply per subtask) and its own branch: `agent/<task>/<n>-<roles>`. Paths no role owns form a subtask that routing abstains on, so it goes to a person.
 - **`checkPlan(plan, roles, evaluations)`** refuses:
   - unknown fields;
   - unsafe paths;
@@ -23,7 +23,7 @@ It builds on SCENO-INT-30 (#610, `specialists.mjs`) for routing and review, and 
 `LeaseBook` gives one holder per subtask:
 - **Claims:** granted only to an agent of the subtask's routed role, never for an abstained subtask, with a TTL of at most one hour.
 - **Renewals:** by the holder only, before expiry.
-- **Takeover:** another agent may take over only after expiry, and each takeover raises the lease epoch.
+- **Takeover:** another agent may take over only after expiry, and every new lease raises the epoch, including a reclaim after release. Renewals and releases carry the current fence, and backward clock readings are refused.
 - **Log:** every operation is logged with a sequence number.
 
 ## Dependency handoffs (`sceno.intelligence.handoff/v1`)
@@ -41,10 +41,10 @@ It builds on SCENO-INT-30 (#610, `specialists.mjs`) for routing and review, and 
 - **Push, draft PR and comment** need all of these:
   - the requester holds the subtask's lease;
   - for push and PR, the target is the subtask's own branch;
-  - an approval (`sceno.intelligence.human-approval/v1`) for the exact request digest (action, subtask, target, agent);
+  - an approval (`sceno.intelligence.human-approval/v1`) for the exact request digest (action, repository, issue, run, plan, subtask, lease epoch, target, payload digest, draft mode, agent);
   - the approver is a listed human and not the requester;
   - the approval is unexpired and unused;
-  - for a PR, it is approved as a draft.
+  - for a PR, the approved request specifies draft mode; for a comment, the target is the claimed issue.
 - Each approval is single use. Every decision is logged with its approval digest.
 
 The broker decides; it does not perform the action. Whoever performs it (a person, or a future tool) must check the broker's record first.
@@ -73,7 +73,7 @@ The command runs 8 tests. A fixture plan splits one task across geometry, audio 
 
 ## Limitations
 - Evaluations are fixtures until #609, so routes prove the rules, not any agent's skill.
-- Identities and human approvals are labels. Authenticating them, and storing leases and broker logs durably, is out of scope (#582, #599, #600).
+- The process owner configures the roster, trusted review source and authenticated approval-digest source. The adapter hashes the exact outgoing bytes and enforces the broker decision.
 - Decomposition groups by path ownership only. It does not infer semantic dependencies; the planner adds `dependsOn`.
 - Path disjointness is checked on exact paths. Generated files or shared lockfiles that several subtasks would touch need a single owner subtask.
 - No agent runtime exists. SCENO-INT-34 and SCENO-INT-36 (#614, #616) cover local execution.
@@ -82,3 +82,23 @@ The command runs 8 tests. A fixture plan splits one task across geometry, audio 
 - Every refusal returns a code and detail; nothing is granted by default.
 - An expired lease stops handoffs and broker grants for its old holder.
 - Rollback: revert the PR. It adds files under `scripts/intelligence/` and `docs/intelligence/` only.
+
+
+## Supervisor integration
+
+Register one plan per repository issue and allocate its checked branch names
+in separate worktrees. Plans on the same repository cannot reserve overlapping
+paths or Git refs. The owner registers, invalidates and retires plans. Bind agent
+calls to a trusted identity before handing off to the coordinator.
+
+A trusted review snapshot binds the author, branch, base, head, patch, lease
+epoch and changed paths. Invalidation fences outstanding dependent leases and
+removes downstream handoffs. Their branches need new independent snapshots.
+
+The supervisor may call allocateWorktree with a current lease fence and a
+trusted local repository root. It creates a fresh branch in a separate Git
+worktree at the plan base, refuses an existing branch, and returns the worktree
+and its cleanup handle to the supervisor. External actions belong to the
+caller. Lease state and
+approval consumption live in one process. A supervisor restart requires a
+fresh run ID. Distributed locks and durable claim storage remain separate.

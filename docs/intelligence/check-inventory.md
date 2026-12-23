@@ -76,6 +76,29 @@ list stays `unknown`. Use a role for `exportedBy`, not an account name.
 The committed baseline inventory was generated without `--settings`. All three
 enforcement statuses in it are `unknown`.
 
+**Owner export of 2026-12-22.**
+[check-inventory.settings.2026-12-22.json](check-inventory.settings.2026-12-22.json)
+records what the owner's signed-in browser session read: no rulesets and no
+classic branch protection on `main`. No check was required then, so with this file
+the inventory reports all three candidates as `not-required`.
+
+- The original export had an empty `requiredChecks` list. That list leaves every
+  candidate `unknown`, because the tool does not read an absent check as not
+  required. The committed file therefore names the three candidates, each with
+  `"required": false` and `"mechanism": "none"`.
+- **Superseded the same day.** The export describes 2026-12-22T15:21:03Z. At
+  17:45:15Z an active ruleset, `Protect main`, was created. GitHub's API shows
+  that it requires a pull request with 0 approvals, and all three candidates
+  from GitHub Actions on an up-to-date branch. Use this file only as the record
+  from before the ruleset. For the current state, the owner adds a new dated
+  export; this one stays.
+- The baseline inventory is unchanged: it describes an earlier revision.
+
+```
+node scripts/intelligence/check-inventory.mjs . --revision <40-hex sha> --git-objects \
+  --settings docs/intelligence/check-inventory.settings.2026-12-22.json
+```
+
 ## Running it
 
 ```

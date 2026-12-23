@@ -838,6 +838,19 @@ describe("storage faults (#471)", () => {
     await expectOutcome(body.id!, 1, "failed", [path(0)]);
   });
 
+  it("reconciles an existing object after every bounded PUT acknowledgement is lost", async () => {
+    const { body } = await create(1);
+    const put = env.BUCKET.put.bind(env.BUCKET);
+    const writesWithLostReply = vi.spyOn(env.BUCKET, "put").mockImplementation((async (...args: Parameters<R2Bucket["put"]>) => {
+      await put(...args);
+      throw new Error("synthetic lost storage response");
+    }) as R2Bucket["put"]);
+    expect(await drain()).toEqual([]);
+    expect(writesWithLostReply).toHaveBeenCalledTimes(STORAGE_RETRY.attempts);
+    expect(await fileRow(body.id!)).toMatchObject({ status: "succeeded", size_bytes: content(path(0)).length });
+    await expectOutcome(body.id!, 1, "succeeded");
+  });
+
   it("keeps the first successful object when the answer to a write is lost", async () => {
     const { body } = await create(1);
     const put = env.BUCKET.put.bind(env.BUCKET);
@@ -887,6 +900,32 @@ describe("cleanup of a cancelled upload (#489)", () => {
   }
   const apiStatus = async (packageId: string) =>
     ((await (await requestAs(owner, `/api/exports/${packageId}`)).json()) as { status: string }).status;
+
+  it("keeps a durable cleanup when cancellation and an unconfirmed PUT overlap", async () => {
+    const { body } = await create(1);
+    const [file] = await fileRows(body.id!);
+    const put = env.BUCKET.put.bind(env.BUCKET);
+    let storedOnce = false;
+    const writesWithLostReply = vi.spyOn(env.BUCKET, "put").mockImplementation((async (...args: Parameters<R2Bucket["put"]>) => {
+      if (!storedOnce) {
+        await put(...args);
+        storedOnce = true;
+        expect((await requestAs(owner, `/api/exports/${body.id}/cancel`, json("POST", {}))).status).toBe(200);
+      }
+      throw new Error("synthetic lost storage response");
+    }) as R2Bucket["put"]);
+    const head = vi.spyOn(env.BUCKET, "head").mockRejectedValue(new Error("synthetic unavailable metadata"));
+    const remove = vi.spyOn(env.BUCKET, "delete").mockRejectedValue(new Error("synthetic unavailable delete"));
+    await handleQueueBatch(deliver([messageFor(file.id)]), env);
+    expect(writesWithLostReply).toHaveBeenCalledTimes(1);
+    expect(await cleanups(body.id!)).toMatchObject([{ target: `cleanup:${file.id}`, resolved_at: null }]);
+    head.mockRestore();
+    remove.mockRestore();
+    expect(await env.BUCKET.head(file.r2_key)).not.toBeNull();
+    await alarm(body.id!); // No redelivery, only the durable repair record.
+    expect(await env.BUCKET.head(file.r2_key)).toBeNull();
+    expect(await apiStatus(body.id!)).toBe("cancelled");
+  });
 
   it("a failed delete is recorded, and the redelivery leaves no object for the cancelled file", async () => {
     const { body } = await create(1);

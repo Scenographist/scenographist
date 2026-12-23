@@ -44,7 +44,7 @@ export const ENV_PARAMS: Record<string, number> = { registryFor: 0, depsFor: 0, 
  */
 /** The reviewed Env interface of index.ts, whitespace collapsed. A new member is a new binding to review. */
 const ENV_INTERFACE =
-  'export interface Env { INTEL_DB: D1Batchable; INTEL_KEYS: KeysBinding; INTEL_QUARANTINE: R2Readable; INTEL_QUEUE: QueueProducer; INTEL_DLQ_METRICS: DlqMetricsBinding; INTEL_OWNER_ALERT?: { send(message: unknown): Promise<void> }; INTEL_ALERT_FROM?: string; INTEL_ALERT_TO?: string; }';
+  'export interface Env { INTEL_DB: D1Batchable; INTEL_KEYS: KeysBinding; INTEL_QUARANTINE: R2Readable; INTEL_OBJECTS: VerifiedObjectBucket; INTEL_QUEUE: QueueProducer; INTEL_DLQ_METRICS: DlqMetricsBinding; INTEL_OWNER_ALERT?: { send(message: unknown): Promise<void> }; INTEL_ALERT_FROM?: string; INTEL_ALERT_TO?: string; }';
 
 /**
  * The reviewed src/lockdown.ts, by SHA-256 of its text, and the first statement of index.ts, which runs it
@@ -58,12 +58,17 @@ const ENV_INTERFACE =
  * now needs a new digest, which a reviewer sees. The rules below still run; the test runs its probes
  * with this pin off so each rule is shown to stand on its own.
  */
-export const INDEX_SHA256 = '9ca1b7b8ad6e649afb2872756f1a25bc4f81863794a917ef50eb8a040634721a';
+export const INDEX_SHA256 = '64a327330598990d5005839fc1d5a0ea39c686a304d1717212bb5aeb4db868dc';
 export const indexDigest = (text: string) => createHash('sha256').update(withoutComments(text).replace(/\s+/g, ' ').trim()).digest('hex');
+/**
+ * The whole metrics-only Worker (dlq-metrics/index.ts), pinned the same way. It alone holds a binding
+ * that can send to the dead-letter queue, so any change to its code needs a review and a new digest.
+ */
+export const METRICS_WORKER_SHA256 = '286552582739b2cace173da561f11657c0a0cbd035f6e88e96521427c9f8b09c';
 export const LOCKDOWN_SHA256 = '56baba0b4a708fecaaaa1cf81bb9d597b31b2354e8534fcc46a08e72c1b0e472';
 const LOCKDOWN_IMPORT = "import './lockdown.ts';";
 
-export const HOMES: Record<string, string> = { readDlqMetrics: 'queue.ts', dispatchOutbox: 'queue.ts', readOnlyD1: 'stores.ts' };
+export const HOMES: Record<string, string> = { readDlqMetrics: 'queue.ts', dispatchOutbox: 'queue.ts', readOnlyD1: 'stores.ts', promoteVerified: 'objects.ts', reportRetention: 'objects.ts' };
 
 /**
  * Syntax the name scan cannot see through: an identifier spelled with a
@@ -101,9 +106,9 @@ const BUILTINS = new Set([
   'ReadableStream', 'WritableStream', 'TransformStream', 'CompressionStream', 'DecompressionStream', 'WebSocket', 'HTMLRewriter',
 ]);
 /**
- * Members that reach an object's prototype. The two queue bindings are instances of one runtime
- * class, so code holding INTEL_QUEUE could hook a method the dead-letter binding shares (fifth review
- * of #674, R5-PROTO-1). A backstop only: the structural fix is an owner decision.
+ * Members that reach an object's prototype: code holding one binding could hook a method another
+ * shares (fifth review of #674, R5-PROTO-1). For the dead-letter queue the fix is structural since the
+ * metrics-only Worker: this Worker holds no producer on it. The bans stay for the other bindings.
  */
 const PROTOTYPE_MEMBERS = new Set(['constructor', 'prototype', '__proto__']);
 /** verify.ts's plain-object test, the one reviewed use of a prototype in src/. */
@@ -363,6 +368,15 @@ export function bindingFindings(name: string, text: string, opts: { pinIndex?: b
     rest = rest.replace(ok, '');
   }
   if (/INTEL_KEYS|KEYS['"`]|['"`]INTEL_/.test(rest)) findings.push(`${name}: names INTEL_KEYS (or part of it) outside readOnlyD1`);
+  const objectBinding = name === 'index.ts' ? [
+    'INTEL_OBJECTS: VerifiedObjectBucket;',
+    'promoteVerified(env.INTEL_DB, env.INTEL_QUARANTINE, env.INTEL_OBJECTS, message)',
+    'reportRetention(env.INTEL_QUARANTINE, env.INTEL_OBJECTS, now, null)',
+  ] : [];
+  for (const form of objectBinding) {
+    if (rest.split(form).length !== 2) findings.push(`${name}: expected exactly one ${form}`);
+    rest = rest.replace(form, '');
+  }
   if (rest.includes('INTEL_OBJECTS')) findings.push(`${name}: uses INTEL_OBJECTS`);
   findings.push(...queueFindings(name, src), ...callerFindings(name, src), ...exportFindings(name, src));
   return findings;
@@ -580,7 +594,9 @@ function exportFindings(name: string, src: string): string[] {
  * metrics() and nothing else). And send or sendBatch, under any spelling a
  * name scan sees, appears only in its listed places: the producer call in
  * dispatchOutbox, the owner alert, and their two type declarations. A send
- * on the dead-letter binding would need one more.
+ * on the dead-letter binding would need one more. Since the metrics-only
+ * Worker these rules are a second layer: the binding is a service binding
+ * with no send method (test/workerd.test.ts).
  */
 const QUEUE_NAMES: Record<string, Record<string, number>> = {
   'index.ts': {
@@ -610,8 +626,7 @@ function queueFindings(name: string, src: string): string[] {
   }
   // Any other send or sendBatch, or a string naming one. A name built at run time ('se' + 'nd') is not seen
   // here; it cannot reach the dead-letter binding by name, which only readDlqMetrics receives (below).
-  // Code holding INTEL_QUEUE could still reach a method the two bindings share through their
-  // prototype; the prototype bans in syntaxFindings are a backstop for that, not a proof (R5-PROTO-1).
+  // That binding is a service binding to the metrics-only Worker and shares no prototype with INTEL_QUEUE.
   if (/send/i.test(sends)) out.push(`${name}: send or sendBatch outside its listed places`);
   // The dead-letter binding's type (a brand with no methods) is named only where listed, so nothing
   // else accepts it, and readDlqMetrics, the one function that does, only calls metrics() through
@@ -709,9 +724,9 @@ export const ENTRY_PARAMS: Record<string, string> = {
  * these three functions fails here until the digest is updated, which a reviewer then sees.
  */
 export const ENTRY_BODY_SHA256: Record<string, string> = {
-  runDaily: 'be6284a84b1e1db80a2081fb49465933cb1b4c8518e1d67e835e05664b467f60',
+  runDaily: '89ec8ab80fa42021dc3f4da6e46fc62b783df03ce13bd0071517cfbb040bb9e3',
   runDlqMonitor: '2da84e1dbf4272d0958d4e57bb95954c000ec6c61a750dab789e1f9b4d5483a9',
-  runQueue: 'f35cdc1328111dff3eb1d73e3d25240f923a9763c9d626629db64307f8444f94',
+  runQueue: '1dc463e2bfdfc7e8a3f553e6e0131ba4d7888bf895ea253a2621781df9d793ab',
 };
 
 /**
@@ -813,12 +828,14 @@ export const ENTRY_CLOSURE: Omit<EntryClosure, 'problems'> = {
     matrix: 'default ../../docs/intelligence/authority-matrix.json',
     pruneNonces: './stores.ts',
     readDlqMetrics: './queue.ts',
+    promoteVerified: './objects.ts',
     readKillSwitch: './stores.ts',
     reconcile: './metadata.ts',
     recordDlqStatus: './queue.ts',
     releaseDlqAlert: './queue.ts',
+    reportRetention: './objects.ts',
+    RETENTION_CRON: './objects.ts',
     sweepStuckQueued: './queue.ts',
-    verifyQuarantined: './queue.ts',
   },
   declarations: {
     DAILY_CRON: 'd2307a36700a551ff9b90990ae314f024177abc29bd98f4b5a2b9447dbe4bc06',

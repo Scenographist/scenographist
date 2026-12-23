@@ -23,7 +23,7 @@ import { GuidedObjectList, type ObjectListHandle } from "./guided-object-list";
 
 export type GuidedView = "perspective" | "plan";
 
-interface History { pending: boolean; canUndo: boolean; canRedo: boolean; undo: () => Promise<void>; redo: () => Promise<void> }
+interface History { pending: boolean; canUndo: boolean; canRedo: boolean; undo: () => Promise<void>; redo: () => Promise<void>; unsaved?: string | null }
 
 export interface GuidedTools {
   onRehearse: () => void;
@@ -48,10 +48,12 @@ type Direction = (typeof directions)[number]["id"];
  * from a control the person has moved to in the meantime. */
 const focusIsFree = () => !document.activeElement || document.activeElement === document.body;
 
-export function GuidedSaveState({ pending, connection, refused, compact = false }: { pending: boolean; connection: string; refused?: string; compact?: boolean }) {
+export function GuidedSaveState({ pending, connection, refused, unsaved, compact = false }: { pending: boolean; connection: string; refused?: string; unsaved?: string | null; compact?: boolean }) {
   // Status is text plus a mark, never colour alone. Compact (Field's slim
   // header, #156) shows a short word; the full wording stays its title.
   const label = (full: string, short: string) => compact ? <span title={full}>{short}</span> : full;
+  // The status bar says why, and what to do about it.
+  if (unsaved) return <StatusLabel role="status" intent="warning" data-testid="guided-save-state"><span aria-hidden>!</span><span title="Your last changes are kept on this page and are not saved yet">Not saved yet</span></StatusLabel>;
   if (pending) return <StatusLabel role="status" intent="working" data-testid="guided-save-state"><span aria-hidden>◌</span>Saving…</StatusLabel>;
   if (refused) return <StatusLabel role="status" intent="error" data-testid="guided-save-state"><span aria-hidden>✕</span>{label("Last edit not saved · rolled back", "Not saved · rolled back")}</StatusLabel>;
   if (connection !== "live")
@@ -272,7 +274,7 @@ export function GuidedStudio({
       <header className={cn("flex min-w-0 items-center gap-x-3 gap-y-1 border-b px-3 py-1.5", mobile ? "flex-nowrap" : "flex-wrap")}>
         <h1 className={cn("min-w-0 truncate font-serif text-xl leading-tight", mobile && "flex-1")} title={mobile ? scene.title : undefined}>{scene.title}</h1>
         <span className={mobile ? "sr-only" : "text-[11px] text-muted-foreground"}>{scene.discipline} · {objects.length} {objects.length === 1 ? "object" : "objects"} · revision {scene.revision}{edited.size ? ` · ${edited.size} edited this visit` : ""}</span>
-        <span className={mobile ? "shrink-0" : "ml-auto"}><GuidedSaveState pending={history.pending} connection={connection} refused={refusedMessage} /></span>
+        <span className={mobile ? "shrink-0" : "ml-auto"}><GuidedSaveState pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} /></span>
       </header>
       <p className="sr-only" role="status" aria-live="polite" data-testid="guided-announcer" key={announcement.key}>{announcement.text}</p>
       <div className="flex min-h-0 flex-1 flex-col">

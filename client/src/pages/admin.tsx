@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { AccessDenied } from "@/components/admin/parts";
 import { AuditView } from "@/components/admin/audit";
+import { FleetView } from "@/components/admin/fleet";
 import { GrantsView } from "@/components/admin/grants";
 import { IncidentView, incidentReturn } from "@/components/admin/incident";
 import { OverviewView } from "@/components/admin/overview";
@@ -12,6 +13,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 const VIEWS = [
   { href: "/admin", label: "Overview" },
+  { href: "/admin/fleet", label: "Fleet" },
   { href: "/admin/audit", label: "Audit history" },
   { href: "/admin/grants", label: "Grants" },
 ] as const;
@@ -79,6 +81,8 @@ export default function AdminPage() {
               <IncidentView correlationId={decode(rawIncident?.[1] ?? incident[1])} onDenied={onDenied} />
             ) : path === "/admin" ? (
               <OverviewView onDenied={onDenied} />
+            ) : path === "/admin/fleet" ? (
+              <FleetView onDenied={onDenied} />
             ) : path === "/admin/audit" ? (
               <AuditView onDenied={onDenied} />
             ) : path === "/admin/grants" ? (

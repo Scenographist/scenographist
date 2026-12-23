@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
   DndContext,
@@ -29,7 +29,6 @@ import {
   Timer,
   Eye,
   MoreHorizontal,
-  GripVertical,
   Target,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -222,9 +221,28 @@ function KanbanColumn({ status, tasks, onStatusChange }: { status: TaskStatus; t
   );
 }
 
-function SprintView({ tasks, sprints }: { tasks: Task[]; sprints: Sprint[] }) {
-  const activeSprint = sprints.find((s) => s.status === "active");
-  const sprintTasks = activeSprint ? tasks.filter((t) => t.sprintId === activeSprint.id) : [];
+function SprintView({ tasks, activeSprint, searching }: { tasks: Task[]; activeSprint: Sprint; searching: boolean }) {
+  const sprintTasks = tasks.filter((task) => task.sprintId === activeSprint.id);
+  const backlog = tasks.filter((task) => !task.sprintId);
+  const sprintBacklog = useRef<HTMLHeadingElement>(null);
+  const { toast } = useToast();
+  const addTask = useMutation({
+    mutationFn: async ({ id }: { id: string; trigger: HTMLButtonElement }) => {
+      const response = await apiRequest("PUT", `/api/tasks/${encodeURIComponent(id)}/active-sprint`, { sprintId: activeSprint.id });
+      return response.json() as Promise<Task>;
+    },
+    onSuccess: (saved, { trigger }) => {
+      // Move focus before the successful assignment removes the original button.
+      if (document.activeElement === trigger) sprintBacklog.current?.focus();
+      queryClient.setQueryData<Task[]>(["/api/tasks"], (previous) => previous?.map((task) => task.id === saved.id ? saved : task));
+      toast({ title: "Task added to sprint", description: saved.title });
+    },
+    onError: () => {
+      toast({ title: "Couldn't add task to sprint", description: "The board is being refreshed. Review the task and sprint before trying again.", variant: "destructive" });
+      void queryClient.invalidateQueries({ queryKey: ["/api/sprints"] });
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["/api/tasks"] }),
+  });
   
   const completedTasks = sprintTasks.filter((t) => t.status === "done");
   const totalPoints = sprintTasks.reduce((sum, t) => sum + (t.storyPoints || 0), 0);
@@ -236,25 +254,10 @@ function SprintView({ tasks, sprints }: { tasks: Task[]; sprints: Sprint[] }) {
   };
 
   const getDaysRemaining = () => {
-    if (!activeSprint) return 0;
     const end = new Date(activeSprint.endDate);
     const now = new Date();
     return Math.max(0, Math.ceil((end.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
   };
-
-  if (!activeSprint) {
-    return (
-      <div className="flex flex-col items-center justify-center py-16 text-center">
-        <div className="w-16 h-16 rounded-full bg-muted flex items-center justify-center mb-4">
-          <Target className="h-8 w-8 text-muted-foreground" />
-        </div>
-        <h3 className="text-lg font-medium mb-2">No active sprint</h3>
-        <p className="text-muted-foreground max-w-sm">
-          Create a new sprint to start tracking your work
-        </p>
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6 p-4">
@@ -304,7 +307,7 @@ function SprintView({ tasks, sprints }: { tasks: Task[]; sprints: Sprint[] }) {
       </Card>
 
       <div className="space-y-3">
-        <h3 className="font-semibold flex items-center gap-2">
+        <h3 ref={sprintBacklog} tabIndex={-1} className="font-semibold flex items-center gap-2 focus-visible:outline focus-visible:outline-2">
           <List className="h-4 w-4" />
           Sprint Backlog
         </h3>
@@ -355,18 +358,17 @@ function SprintView({ tasks, sprints }: { tasks: Task[]; sprints: Sprint[] }) {
           <Circle className="h-4 w-4 text-muted-foreground" />
           Product Backlog
         </h3>
-        {tasks.filter((t) => !t.sprintId).length === 0 ? (
+        {backlog.length === 0 ? (
           <Card className="border-dashed">
             <CardContent className="py-8 text-center text-muted-foreground">
-              All tasks are assigned to sprints
+              {searching ? "No unassigned tasks match your search." : "No unassigned tasks. Use New Task to add work to the backlog."}
             </CardContent>
           </Card>
         ) : (
           <div className="space-y-2">
-            {tasks.filter((t) => !t.sprintId).map((task) => (
-              <Card key={task.id} className="hover-elevate cursor-pointer opacity-75" data-testid={`card-backlog-task-${task.id}`}>
-                <CardContent className="p-4 flex items-center gap-4">
-                  <GripVertical className="h-4 w-4 text-muted-foreground shrink-0" />
+            {backlog.map((task) => (
+              <Card key={task.id} data-testid={`card-backlog-task-${task.id}`}>
+                <CardContent className="flex flex-wrap items-center gap-3 p-4">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="font-medium truncate">{task.title}</span>
@@ -378,6 +380,13 @@ function SprintView({ tasks, sprints }: { tasks: Task[]; sprints: Sprint[] }) {
                       {task.storyPoints} SP
                     </Badge>
                   )}
+                  <Button variant="outline" className="min-h-11 shrink-0"
+                    aria-label={`Add to sprint (${task.title})`} aria-disabled={addTask.isPending || undefined}
+                    onClick={(event) => {
+                      if (!addTask.isPending) addTask.mutate({ id: task.id, trigger: event.currentTarget });
+                    }}>
+                    {addTask.isPending && addTask.variables.id === task.id ? "Adding…" : "Add to sprint"}
+                  </Button>
                 </CardContent>
               </Card>
             ))}
@@ -563,7 +572,6 @@ export default function TasksPage() {
   const sprintsQuery = useQuery<Sprint[]>({
     queryKey: ["/api/sprints"],
   });
-  const sprints = sprintsQuery.data ?? [];
   const sprintState = sprintBoardState(sprintsQuery);
   const showKanban = () => {
     setView("kanban");
@@ -710,7 +718,7 @@ export default function TasksPage() {
       ) : (
         <ScrollArea className="flex-1">
           {sprintState.kind === "active" ? (
-            <SprintView tasks={filteredTasks} sprints={sprints} />
+            <SprintView tasks={filteredTasks} activeSprint={sprintState.sprint} searching={!!searchQuery.trim()} />
           ) : (
             <SprintBoardStatus
               state={sprintState.kind}

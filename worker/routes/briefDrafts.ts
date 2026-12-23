@@ -11,6 +11,12 @@
  * model or creates a breakdown.
  */
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import {
+  briefReferenceEdit, referenceConflicts, supersedeReference, withHistory,
+  type BriefReferenceAssertion, type BriefReferenceLocator,
+} from "../../shared/brief-reference-evidence";
+import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import type { AppEnv, Env } from "../env";
 import { ApiError, badRequest, notFound } from "../lib/errors";
 import { now } from "../lib/ids";
@@ -39,6 +45,8 @@ interface StoredDraft extends Omit<PutBriefDraft, "baseVersion"> {
    * draft. Reads treat it as no draft. Deleting the project removes it.
    */
   discarded?: true;
+  assertions?: BriefReferenceAssertion[];
+  evidenceMutation?: string;
 }
 
 /** POST /api/assets keys: users/{uid}/{YYYY-MM-DD}/asset-{id}.{ext}. */
@@ -85,6 +93,7 @@ async function toDraft(env: Env, userId: string, projectId: string, s: StoredDra
     ...(s.fixedDimensions ? { fixedDimensions: s.fixedDimensions } : {}),
     fields: s.fields,
     updatedAt: s.updatedAt,
+    ...(s.assertions ? { assertions: s.assertions, assertionConflicts: referenceConflicts(s.assertions) } : {}),
   };
 }
 
@@ -113,7 +122,7 @@ drafts.put("/api/projects/:id/brief-draft", async (c) => {
 
   // A retry of a write whose response was lost: same mutation, already applied.
   const replay = (s: StoredDraft | null) =>
-    !!s && s.mutationId === body.mutationId && (s.base ?? s.version - 1) === body.baseVersion;
+    !!s && !s.evidenceMutation && s.mutationId === body.mutationId && (s.base ?? s.version - 1) === body.baseVersion;
   if (replay(stored)) {
     return c.json({ draft: await toDraft(c.env, userId, projectId, stored!), replayed: true });
   }
@@ -136,11 +145,19 @@ drafts.put("/api/projects/:id/brief-draft", async (c) => {
   await validateBreakdownReferences(c.env, userId, keys.filter((_, i) => present[i]));
 
   const { baseVersion, ...content } = body;
+  const revision = (current?.stored.version ?? 0) + 1;
   const next: StoredDraft = {
     ...content,
+    ...(stored?.assertions ? { assertions: await Promise.all(stored.assertions.map(async assertion => {
+      if (assertion.locator.kind !== "brief-text" || stored.brief === body.brief) return assertion;
+      const quote = textRegion(body.brief, assertion.locator);
+      const digest = quote === null ? null : await sha256Hex(quote);
+      return digest === assertion.digest ? assertion
+        : supersedeReference(assertion, assertion.locator, digest ?? assertion.digest, revision);
+    })) } : {}),
     fields: normalizeFields(body.fields),
     // After a discard the count continues from the marker, not from 1.
-    version: (current?.stored.version ?? 0) + 1,
+    version: revision,
     base: baseVersion,
     updatedAt: now(),
   };
@@ -156,6 +173,125 @@ drafts.put("/api/projects/:id/brief-draft", async (c) => {
     throw conflict(raced ? await toDraft(c.env, userId, projectId, raced) : null);
   }
   return c.json({ draft: await toDraft(c.env, userId, projectId, next), replayed: false }, stored ? 200 : 201);
+});
+
+function textRegion(brief: string, locator: Extract<BriefReferenceLocator, { kind: "brief-text" }>) {
+  const { start, end } = locator;
+  const splits = (offset: number) => /[\uDC00-\uDFFF]/.test(brief.charAt(offset));
+  return start < end && end <= brief.length && !splits(start) && !splits(end)
+    ? brief.slice(start, end) : null;
+}
+
+async function evidenceSource(
+  env: Env, userId: string, projectId: string, brief: string, locator: BriefReferenceLocator,
+) {
+  if (locator.kind === "brief-text") {
+    const quote = textRegion(brief, locator);
+    if (quote === null || !quote.trim()) throw badRequest("The text range does not match the current brief");
+    return sha256Hex(quote);
+  }
+  const file = await env.BUCKET.head(projectFilePrefix(userId, projectId) + locator.fileId);
+  if (!file) throw notFound("Reference file not found in this project");
+  const type = file.httpMetadata?.contentType;
+  if ((locator.kind === "pdf" && type !== "application/pdf")
+    || (locator.kind === "glb" && type !== "model/gltf-binary")
+    || (locator.kind === "image" && !["image/png", "image/jpeg", "image/webp"].includes(type ?? "")))
+    throw badRequest("The reference locator does not match the uploaded file type");
+  return locator.fileId;
+}
+
+/** A source can be confirmed only while current, able to set its value, and not at odds with a confirmed one. */
+async function assertConfirmable(
+  env: Env, userId: string, projectId: string, brief: string,
+  assertion: BriefReferenceAssertion, others: BriefReferenceAssertion[],
+) {
+  const digest = await evidenceSource(env, userId, projectId, brief, assertion.locator);
+  if (digest !== assertion.digest) throw new ApiError(409, "Reference has changed. Bind the current source before confirming.");
+  if (assertion.intent.role === "dimension"
+    && (assertion.intent.metresPerUnit === null || assertion.locator.kind === "image"))
+    throw badRequest("A photo or an unknown scale cannot establish a dimension");
+  const conflicts = referenceConflicts([{ ...assertion, status: "confirmed" }, ...others.filter(a => a.status === "confirmed")]);
+  if (conflicts.length) throw new ApiError(409, "This conflicts with a confirmed dimension", conflicts);
+}
+
+const evidencePath = "/api/projects/:id/brief-draft/assertions";
+drafts.use(evidencePath, bodyLimit({ maxSize: 8192 }));
+drafts.post(evidencePath, async c => {
+  const userId = c.get("userId"), projectId = c.req.param("id");
+  await ownedProject(c.env.DB, projectId, userId);
+  const body = await parseBody(await c.req.json().catch(() => null), briefReferenceEdit);
+  const key = briefDraftKey(userId, projectId), read = await readDraft(c.env, key);
+  const stored = live(read);
+  if (!read || !stored) throw notFound("Save a draft before binding a reference");
+  const response = (draft: StoredDraft, replayed: boolean) =>
+    toDraft(c.env, userId, projectId, draft).then(draft => c.json({ draft, replayed }));
+  c.header("Cache-Control", "private, no-store");
+  const mutation = await sha256Hex(canonicalJson(body));
+  const isReplay = (value: StoredDraft) => value.mutationId === body.mutationId
+    && value.evidenceMutation === mutation && value.base === body.baseVersion;
+  if (isReplay(stored)) return response(stored, true);
+  if (stored.version !== body.baseVersion || stored.mutationId === body.mutationId)
+    throw conflict(await toDraft(c.env, userId, projectId, stored));
+
+  const revision = stored.version + 1, change = body.change;
+  let assertions = [...(stored.assertions ?? [])];
+  if (change.kind === "bind" || change.kind === "rebind") {
+    const decision = change.decision;
+    const index = assertions.findIndex(a => a.id === decision.id);
+    if (change.kind === "bind" && (assertions.length >= 24 || index >= 0))
+      throw badRequest("Use a new assertion id within the draft's reference limit");
+    if (change.kind === "rebind" && (index < 0 || assertions[index].status !== "needs-review"))
+      throw new ApiError(409, "Only an assertion awaiting review can be rebound");
+    const digest = await evidenceSource(c.env, userId, projectId, stored.brief, decision.locator);
+    const bound = { ...decision, confidence: "unverified" as const, digest, draftRevision: revision, status: "suggested" as const };
+    if (index < 0) assertions.push(bound);
+    else assertions[index] = { ...bound, previous: assertions[index].previous };
+  } else if (change.kind === "replace-file") {
+    if (change.oldFileId === change.newFileId) throw badRequest("Choose a different replacement file");
+    const affected = assertions.filter(a => a.locator.kind !== "brief-text"
+      && a.locator.fileId === change.oldFileId && a.status !== "dismissed");
+    if (!affected.length) throw notFound("No current assertions depend on this reference");
+    const replacements = await Promise.all(affected.map(async assertion => {
+      if (assertion.locator.kind === "brief-text") throw badRequest("A file locator is required");
+      const locator = { ...assertion.locator, fileId: change.newFileId };
+      const digest = await evidenceSource(c.env, userId, projectId, stored.brief, locator);
+      return supersedeReference(assertion, locator, digest, revision);
+    }));
+    const byId = new Map(replacements.map(a => [a.id, a]));
+    assertions = assertions.map(a => byId.get(a.id) ?? a);
+  } else if (change.kind === "review") {
+    const index = assertions.findIndex(a => a.id === change.id);
+    if (index < 0) throw notFound("Reference assertion not found");
+    const assertion = assertions[index];
+    if (change.decision === "confirm")
+      await assertConfirmable(c.env, userId, projectId, stored.brief, assertion, assertions.filter(a => a.id !== change.id));
+    assertions[index] = { ...assertion, rationale: change.rationale,
+      confidence: change.decision === "confirm" ? "designer-attested" : assertion.confidence,
+      status: change.decision === "confirm" ? "confirmed" : "dismissed" };
+  } else if (change.kind === "resolve") {
+    const conflicting = referenceConflicts(assertions).some(({ assertions: pair }) =>
+      pair.includes(change.keep) && pair.includes(change.drop) && change.keep !== change.drop);
+    if (!conflicting) throw new ApiError(409, "These two sources no longer conflict. Review the current draft.");
+    const keep = assertions.find(a => a.id === change.keep)!;
+    await assertConfirmable(c.env, userId, projectId, stored.brief, keep,
+      assertions.filter(a => a.id !== change.keep && a.id !== change.drop));
+    // Both sides keep their earlier status and rationale in their history.
+    assertions = assertions.map(a => a.id === change.keep
+      ? { ...a, previous: withHistory(a), status: "confirmed", confidence: "designer-attested", rationale: change.rationale }
+      : a.id === change.drop
+        ? { ...a, previous: withHistory(a), status: "dismissed", rationale: change.rationale } : a);
+  }
+  const next: StoredDraft = { ...stored, version: revision, base: body.baseVersion,
+    mutationId: body.mutationId, evidenceMutation: mutation, updatedAt: now(), assertions };
+  const written = await c.env.BUCKET.put(key, JSON.stringify(next), {
+    httpMetadata: { contentType: "application/json" }, onlyIf: { etagMatches: read.etag },
+  });
+  if (!written) {
+    const raced = live(await readDraft(c.env, key));
+    if (raced && isReplay(raced)) return response(raced, true);
+    throw conflict(raced ? await toDraft(c.env, userId, projectId, raced) : null);
+  }
+  return response(next, false);
 });
 
 drafts.delete("/api/projects/:id/brief-draft", async (c) => {

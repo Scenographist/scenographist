@@ -25,8 +25,8 @@
 // registry (titles, messages) is not stored: findings keep a package name,
 // version or range, severity, GHSA ID and advisory URL.
 //
-// The schema is provisional: SCENO-INT-03 (#583) owns the closed schemas;
-// validateFindings() and validateDelta() are the closed checks until it lands.
+// #583 has no dependency kind, so validateFindings() and validateDelta() are
+// the closed checks of these documents.
 //
 // Usage:
 //   node scripts/intelligence/dependency-findings.mjs audit <out.json> --sha <40-hex> [--repository o/n] [-- <extra npm audit args>]
@@ -38,13 +38,14 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { classify, run as runAudit } from '../ci/npm-audit.mjs';
+import { recordDigest, validate } from './schemas.mjs';
 
 export const SCHEMA = 'sceno.intelligence.dependency-findings/v1';
 export const DELTA_SCHEMA = 'sceno.intelligence.dependency-delta/v1';
 export const SOURCES = ['npm-audit', 'dependency-review'];
 export const SEVERITIES = ['critical', 'high', 'moderate', 'low', 'info'];
 export const NOT_EVALUATED = ['registry-unavailable', 'no-report', 'report-incomplete', 'review-unavailable', 'review-output-invalid'];
-export const NOT_COMPARABLE = ['source-mismatch', 'repository-mismatch', 'base-not-evaluated', 'head-not-evaluated'];
+export const NOT_COMPARABLE = ['source-mismatch', 'repository-mismatch', 'base-not-evaluated', 'head-not-evaluated', 'change-report-only', 'same-revision'];
 
 const SHA1 = /^[0-9a-f]{40}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -89,6 +90,9 @@ export function ghsaOf(value) {
 export function findingId(pkg, advisory) {
   return `d_${sha256(`${pkg}\0${advisory}`).slice(0, 32)}`;
 }
+const REGISTRY_ERRORS = new Set(['EAI_AGAIN', 'ECONNABORTED', 'ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH',
+  'ENOTFOUND', 'EPIPE', 'ETIMEDOUT', 'ERR_SOCKET_TIMEOUT', 'E401', 'E403', 'E404', 'E429', 'E500', 'E502', 'E503', 'E504']);
+const advisoryUrl = (ghsa) => `https://github.com/advisories/${ghsa}`;
 const severityOf = (s) => (SEVERITIES.includes(s) ? s : null);
 const countsOf = (findings) => Object.fromEntries(SEVERITIES.map((s) => [s, findings.filter((f) => f.severity === s).length]));
 
@@ -98,7 +102,17 @@ function document({ source, repository, sha, run, evaluation, reason, findings }
   if (!SHA1.test(sha ?? '')) throw new Error('sha must be 40 lowercase hex characters');
   if (!(run === null || (keysAre(run, ['id', 'attempt', 'job']) && /^\d{1,20}$/.test(run.id) && Number.isSafeInteger(run.attempt) && run.attempt >= 1 && /^[A-Za-z0-9_-]{1,100}$/.test(run.job))))
     throw new Error('run must be null or { id, attempt, job }');
-  const unique = [...new Map(findings.map((f) => [f.id, f])).values()].sort((a, b) => (a.id < b.id ? -1 : 1));
+  const byId = new Map();
+  for (const finding of findings) {
+    const prior = byId.get(finding.id);
+    if (prior && canonical(prior) !== canonical(finding)) {
+      evaluation = 'not-evaluated';
+      reason = source === 'npm-audit' ? 'report-incomplete' : 'review-output-invalid';
+      break;
+    }
+    byId.set(finding.id, finding);
+  }
+  const unique = [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
   if (unique.length > MAX_FINDINGS) throw new Error('too many findings');
   return seal({
     schema: SCHEMA,
@@ -113,6 +127,12 @@ function document({ source, repository, sha, run, evaluation, reason, findings }
   });
 }
 
+/** The ranges of one advisory, sorted and joined as npm writes alternatives; the package's own range if one is unusable or the list is too long. */
+function rangesOf(entries, fallback) {
+  const joined = [...new Set(entries.map((a) => a.range))].sort().join(' || ');
+  return entries.every((a) => VERSION.test(a.range ?? '')) && VERSION.test(joined) ? joined : fallback;
+}
+
 /**
  * From classify()'s result (scripts/ci/npm-audit.mjs). An "unavailable" result
  * is not evaluated; a "findings" result with packages but no advisories keeps
@@ -121,25 +141,33 @@ function document({ source, repository, sha, run, evaluation, reason, findings }
 export function fromNpmAudit(result, { repository, sha, run = null }) {
   if (!plain(result) || !['clean', 'findings', 'unavailable'].includes(result.kind)) throw new Error('not an npm-audit classification');
   if (result.kind === 'unavailable')
-    return document({ source: 'npm-audit', repository, sha, run, evaluation: 'not-evaluated', reason: /^E[A-Z_]{3,}$|^[45]\d\d$/.test(result.reason ?? '') ? 'registry-unavailable' : 'no-report', findings: [] });
+    return document({ source: 'npm-audit', repository, sha, run, evaluation: 'not-evaluated', reason: (REGISTRY_ERRORS.has(result.reason) || /^[45]\d\d$/.test(result.reason ?? '')) ? 'registry-unavailable' : 'no-report', findings: [] });
+  const incomplete = () => document({ source: 'npm-audit', repository, sha, run, evaluation: 'not-evaluated', reason: 'report-incomplete', findings: [] });
   const findings = [];
-  for (const p of result.packages ?? []) {
-    if (!PACKAGE.test(p.name ?? '')) continue;
+  const reported = result.packages;
+  if (!Array.isArray(reported) || !SEVERITIES.every((s) => Number.isSafeInteger(result.counts?.[s]) && result.counts[s] >= 0) ||
+    new Set(reported.map((p) => p?.name)).size !== reported.length ||
+    !SEVERITIES.every((s) => reported.filter((p) => p?.severity === s).length === result.counts[s])) return incomplete();
+  for (const p of reported) {
+    if (!PACKAGE.test(p?.name ?? '') || !Array.isArray(p.advisories) || !Array.isArray(p.via) ||
+      p.advisories.length >= 20 || p.via.length >= 20 || p.advisories.some((a) => !ghsaOf(a?.url)) || p.via.some((v) => !PACKAGE.test(v))) return incomplete();
     const range = VERSION.test(p.range ?? '') ? p.range : null;
-    const advisories = (p.advisories ?? []).filter((a) => ghsaOf(a.url));
-    for (const a of advisories)
+    // npm lists an advisory once per affected range, so one advisory can appear
+    // several times on a package. That is one finding with all of its ranges.
+    const byAdvisory = Map.groupBy(p.advisories, (a) => ghsaOf(a.url));
+    for (const [ghsa, entries] of byAdvisory)
       findings.push({
-        id: findingId(p.name, ghsaOf(a.url)),
+        id: findingId(p.name, ghsa),
         package: p.name,
-        version: VERSION.test(a.range ?? '') ? a.range : range,
-        severity: severityOf(a.severity) ?? severityOf(p.severity),
-        ghsa: ghsaOf(a.url),
-        url: URL_RE.test(a.url ?? '') ? a.url : null,
+        version: rangesOf(entries, range),
+        severity: SEVERITIES.find((s) => entries.some((a) => a.severity === s)) ?? severityOf(p.severity),
+        ghsa,
+        url: advisoryUrl(ghsa),
         direct: p.direct === true,
         fixAvailable: p.fix === 'none' ? false : p.fix === 'unknown' ? null : true,
       });
-    // Reported only through another package: the advisory sits on that package.
-    for (const via of advisories.length ? [] : (p.via ?? []).filter((v) => PACKAGE.test(v)))
+    // Transitive paths remain distinct from advisories on this package.
+    for (const via of p.via)
       findings.push({
         id: findingId(p.name, `via:${via}`),
         package: p.name,
@@ -156,8 +184,8 @@ export function fromNpmAudit(result, { repository, sha, run = null }) {
   // enough to call clean.
   const total = SEVERITIES.reduce((n, s) => n + (Number.isSafeInteger(result.counts?.[s]) ? result.counts[s] : 0), 0);
   const kept = new Set(findings.map((f) => f.package)).size;
-  if (kept !== total || (result.kind === 'findings' && total === 0))
-    return document({ source: 'npm-audit', repository, sha, run, evaluation: 'not-evaluated', reason: 'report-incomplete', findings: [] });
+  if ((result.counts.total !== undefined && result.counts.total !== total) || kept !== total || (result.kind === 'findings' && total === 0))
+    return incomplete();
   return document({ source: 'npm-audit', repository, sha, run, evaluation: 'evaluated', reason: null, findings });
 }
 
@@ -173,21 +201,25 @@ export function fromDependencyReview(changes, { repository, sha, run = null, una
     if (!NOT_EVALUATED.includes(unavailable)) throw new Error('unknown not-evaluated reason');
     return document({ ...base, evaluation: 'not-evaluated', reason: unavailable, findings: [] });
   }
-  if (!Array.isArray(changes) || !changes.every(plain))
-    return document({ ...base, evaluation: 'not-evaluated', reason: 'review-output-invalid', findings: [] });
+  const invalid = () => document({ ...base, evaluation: 'not-evaluated', reason: 'review-output-invalid', findings: [] });
+  if (!Array.isArray(changes) || !changes.every((c) => plain(c) && ['added', 'removed'].includes(c.change_type) &&
+    typeof c.ecosystem === 'string' && c.ecosystem.length > 0)) return invalid();
   const findings = [];
   for (const c of changes) {
-    if (c.change_type !== 'added' || c.ecosystem !== 'npm' || !PACKAGE.test(c.name ?? '')) continue;
-    for (const v of Array.isArray(c.vulnerabilities) ? c.vulnerabilities : []) {
-      const ghsa = GHSA.test(v?.advisory_ghsa_id ?? '') ? v.advisory_ghsa_id : ghsaOf(v?.advisory_url);
-      if (!ghsa) continue;
+    if (c.change_type !== 'added' || c.ecosystem !== 'npm') continue;
+    if (!PACKAGE.test(c.name ?? '') || !Array.isArray(c.vulnerabilities) || c.vulnerabilities.length === 0) return invalid();
+    for (const v of c.vulnerabilities) {
+      const fromUrl = ghsaOf(v?.advisory_url);
+      const fromId = GHSA.test(v?.advisory_ghsa_id ?? '') ? v.advisory_ghsa_id : null;
+      if ((fromId && fromUrl && fromId !== fromUrl) || (!fromId && !fromUrl) || !severityOf(v?.severity)) return invalid();
+      const ghsa = fromId ?? fromUrl;
       findings.push({
         id: findingId(c.name, ghsa),
         package: c.name,
         version: VERSION.test(c.version ?? '') ? c.version : null,
         severity: severityOf(v.severity),
         ghsa,
-        url: URL_RE.test(v.advisory_url ?? '') ? v.advisory_url : null,
+        url: advisoryUrl(ghsa),
         direct: null,
         fixAvailable: null,
       });
@@ -253,6 +285,8 @@ export function delta(base, head) {
   else if (base.repository !== head.repository) reason = 'repository-mismatch';
   else if (base.evaluation !== 'evaluated') reason = 'base-not-evaluated';
   else if (head.evaluation !== 'evaluated') reason = 'head-not-evaluated';
+  else if (base.source === 'dependency-review') reason = 'change-report-only';
+  else if (base.sha === head.sha) reason = 'same-revision';
   const baseIds = new Set(base.findings.map((f) => f.id));
   const headIds = new Set(head.findings.map((f) => f.id));
   const sorted = (s) => [...s].sort();
@@ -273,17 +307,21 @@ export function delta(base, head) {
 
 /**
  * Binds resolved findings to the revision that resolved them. `repairs` maps
- * a finding ID to the digest of a SCENO-INT-25 repair record, when one exists.
+ * a finding ID to a verified repair supplied by the trusted qualification caller.
  */
 export function withRemediations(d, repairs = {}) {
   if (validateDelta(d).length) throw new Error('invalid delta');
   if (!d.comparable) throw new Error('a delta that is not comparable resolves nothing');
-  for (const [id, digest] of Object.entries(repairs))
-    if (!d.resolved.includes(id) || !SHA256.test(digest)) throw new Error('a repair can only be bound to a resolved finding');
+  for (const [id, repair] of Object.entries(repairs)) {
+    if (!d.resolved.includes(id)) throw new Error('a repair can only be bound to a resolved finding');
+    if (validate('repair', repair).length || repair.status !== 'verified' || repair.repository !== d.repository ||
+      repair.testedSha !== d.head.sha || repair.failure.beforeSha !== d.base.sha)
+      throw new Error('repair must be verified for the same repository and revision pair');
+  }
   const { digest: _d, ...rest } = d;
   return seal({
     ...rest,
-    remediations: d.resolved.map((findingId) => ({ findingId, resolvedAt: d.head.sha, repair: repairs[findingId] ?? null })),
+    remediations: d.resolved.map((findingId) => ({ findingId, resolvedAt: d.head.sha, repair: Object.hasOwn(repairs, findingId) ? recordDigest(repairs[findingId]) : null })),
   });
 }
 
@@ -304,6 +342,7 @@ export function validateDelta(d) {
     if (new Set(all).size !== all.length) p.push('overlap');
   }
   if (d.comparable === true) {
+    if (d.source === 'dependency-review' || d.base?.sha === d.head?.sha) p.push('not-comparable-source');
     if (d.reason !== null) p.push('reason');
   } else if (d.comparable === false) {
     if (!NOT_COMPARABLE.includes(d.reason)) p.push('reason');
@@ -320,6 +359,10 @@ export function validateDelta(d) {
         !(r.repair === null || SHA256.test(r.repair))
       )
         p.push('remediation');
+  if (Array.isArray(d.remediations)) {
+    const ids = d.remediations.map((r) => r?.findingId);
+    if (canonical(ids) !== canonical([...new Set(ids)].sort())) p.push('remediation-order');
+  }
   if (!SHA256.test(d.digest ?? '')) p.push('digest');
   else if (digestOf(d) !== d.digest) p.push('digest-mismatch');
   return [...new Set(p)];

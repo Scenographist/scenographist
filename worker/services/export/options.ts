@@ -7,6 +7,7 @@
  * fewer, and a generated mesh is never marked exact (see planPackage).
  */
 import { z } from "zod";
+import { ifcSiteSchema } from "./ifc-site";
 import type { Scene } from "../../../shared/scene";
 import { gamesSettings } from "../../../shared/lens/games/schema";
 import { layout, type Shape } from "../../../shared/export/drawing";
@@ -20,6 +21,8 @@ export const TEXTURE_SIZES = [512, 1024, 2048, 4096] as const;
 
 /** Option fields of exportRequestSchema besides target and takeId. */
 export const packOptionFields = {
+  /** BIM projected datum and rectangular opening profile. */
+  ifcSite: ifcSiteSchema.optional(),
   /** Blockout objects: grey boxes (default) or left out of every file. */
   blockout: z.enum(["boxes", "omit"]).optional(),
   /** Visual-only (generated) objects: measured proxies (default) or left out. */
@@ -36,6 +39,8 @@ export const packOptionFields = {
   paper: z.enum(PAPER_SIZES).optional(),
   /** Rig MVR structure: nested groups (default) or flat, for receivers that do not compose nested group transforms. */
   mvrHierarchy: z.enum(MVR_HIERARCHIES).optional(),
+  /** Opt-in USD preview surface and logical hierarchy writer. */
+  usdProfile: z.literal("look-v1").optional(),
 };
 
 const packOptionsSchema = z.object(packOptionFields);

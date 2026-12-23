@@ -33,16 +33,18 @@ import DrawPage from "@/pages/draw";
 import LoginPage from "@/pages/login";
 import LandingPage from "@/pages/landing";
 import { PlanCheckoutRunner } from "@/components/billing/plan-checkout-runner";
-import { ErrorBoundary } from "@/components/error-boundary";
+import { ErrorBoundary, lazyRoute } from "@/components/error-boundary";
 import { useAuth } from "@/hooks/use-auth";
 import { isSuperAdmin } from "@/components/admin/api";
 
-const Studio = lazy(() => import("@/pages/studio"));
+const Studio = lazyRoute(() => import("@/pages/studio"));
 // Development-only component gallery (#4); tree-shaken from production builds.
 const GalleryPage = import.meta.env.DEV ? lazy(() => import("@/pages/gallery")) : null;
 // Development-only #156 field-mode prototype; not shipped until #158 is signed off.
 const FieldModePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/field-mode-prototype")) : null;
-const ReviewPage = lazy(() => import("@/pages/review"));
+const GuidesPage = lazy(() => import("@/pages/guides"));
+const QueuePausePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/queue-pause-prototype")) : null;
+const ReviewPage = lazyRoute(() => import("@/pages/review"));
 // Operations console (#129): loaded only when /admin is opened.
 const AdminPage = lazy(() => import("@/pages/admin"));
 
@@ -246,8 +248,10 @@ function AppContent() {
   const [headerActions, setHeaderActions] = useState<HeaderActions>({});
   const [location] = useLocation();
 
-  // Review links (#19) open without an account and outside the app shell, so
-  // this route is matched before the session check and the sidebar.
+  // Public guides and review links are matched before the session and sidebar.
+  const guide = /^\/guides(?:\/([a-z0-9-]+))?\/?$/.exec(location);
+  if (guide) return <ErrorBoundary><Suspense fallback={<p role="status">Opening guide…</p>}><GuidesPage chapter={guide[1]} /></Suspense></ErrorBoundary>;
+
   const review = /^\/review\/([^/]+)\/?$/.exec(location);
   if (review) {
     return (
@@ -271,6 +275,14 @@ function AppContent() {
     return (
       <Suspense fallback={null}>
         <FieldModePrototype />
+      </Suspense>
+    );
+  }
+
+  if (QueuePausePrototype && /^\/dev\/queue-pause\/?$/.test(location)) {
+    return (
+      <Suspense fallback={null}>
+        <QueuePausePrototype />
       </Suspense>
     );
   }

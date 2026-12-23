@@ -93,6 +93,7 @@ test('a new user opens Orbital Opera in Guided with most of the screen for the s
   await expect(guided.getByRole('button', { name: 'Export handoff' })).toBeVisible();
   const empty = await unobstructedScene(page);
   expect(empty, 'unselected, no sheet open').toBeGreaterThanOrEqual(0.6);
+  await test.info().attach('guided-1440', { body: await page.screenshot(), contentType: 'image/png' });
 
   // Scene objects by name in the object list (#137): one Tab stop, arrow keys select, Enter opens.
   const objects = page.getByRole('listbox', { name: 'Scene objects' });

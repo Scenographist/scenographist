@@ -35,18 +35,35 @@ const now = () => new Date().toISOString();
  */
 export async function recordCleanup(env: Env, packageId: string, fileId: string) {
   const time = now();
-  const written = await env.DB.prepare(
+  const written = await cleanupIntent(env, packageId, fileId, time).run();
+  if (written.meta.changes) await armCleanup(env, packageId);
+}
+
+function cleanupIntent(env: Env, packageId: string, fileId: string, time: string) {
+  return env.DB.prepare(
     `INSERT INTO export_repairs (id, package_id, target, reason, created_at, updated_at)
-     SELECT ?, id, ?, ?, ?, ? FROM export_packages WHERE id = ?
+     SELECT ?, package_id, ?, ?, ?, ? FROM export_files
+     WHERE package_id = ? AND id = ? AND status = 'failed'
      ON CONFLICT (package_id, target) DO UPDATE SET updated_at = excluded.updated_at, resolved_at = NULL`,
-  )
-    .bind(id("exprep"), cleanupTarget(fileId), CLEANUP_REASON, time, time, packageId)
-    .run();
-  if (written.meta.changes)
-    await registerExportRecovery(env, packageId).catch(() => {
-      // The hourly cron also sweeps open cleanup records.
-      console.error(`Export cleanup alarm deferred for ${packageId}`);
-    });
+  ).bind(id("exprep"), cleanupTarget(fileId), CLEANUP_REASON, time, time, packageId, fileId);
+}
+
+async function armCleanup(env: Env, packageId: string) {
+  await registerExportRecovery(env, packageId).catch(() => {
+    // The hourly cron also sweeps open cleanup records.
+    console.error(`Export cleanup alarm deferred for ${packageId}`);
+  });
+}
+
+/** A lost PUT acknowledgement and unavailable HEAD leave an unknown object.
+ * Make the terminal transition and the cleanup intent one D1 transaction. */
+export async function failUnconfirmedStorage(env: Env, packageId: string, fileId: string, cause: string) {
+  const [, intent] = await env.DB.batch([
+    env.DB.prepare("UPDATE export_files SET status = 'failed', error = ? WHERE package_id = ? AND id = ? AND status = 'running'")
+      .bind(cause, packageId, fileId),
+    cleanupIntent(env, packageId, fileId, now()),
+  ]);
+  if (intent.meta.changes) await armCleanup(env, packageId);
 }
 
 /** Delete one object. Returns the fault when it may still be stored; a missing object is not one. */

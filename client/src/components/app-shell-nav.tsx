@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
+import { accountDisplayName, accountInitials } from "@/lib/account-identity";
 import { Button } from "@/components/ui/button";
 import { AppClock } from "@/components/app-chrome";
 import { useAuth } from "@/hooks/use-auth";
@@ -270,15 +271,8 @@ export function AppBreadcrumb({ scene }: { scene?: ReactNode }) {
   );
 }
 
-function initialsFor(user: { firstName?: string | null; lastName?: string | null; email?: string | null }): string {
-  const initials = `${user.firstName?.[0] ?? ""}${user.lastName?.[0] ?? ""}`.trim();
-  if (initials) return initials.toUpperCase();
-  return user.email?.[0]?.toUpperCase() ?? "?";
-}
-
 export function displayNameFor(user: { firstName?: string | null; lastName?: string | null; email?: string | null }): string {
-  const name = [user.firstName, user.lastName].filter(Boolean).join(" ").trim();
-  return name || user.email || "Your account";
+  return accountDisplayName(user);
 }
 
 /** Destinations that left the rail for More (#149), in the order More lists them. */
@@ -365,7 +359,7 @@ export function MoreMenu() {
         <section aria-label="Account" data-testid="more-account" className="mt-1.5 border-t border-border pt-1.5">
           <div className="flex items-center gap-2.5 px-2.5 py-1.5">
             <span aria-hidden className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted text-[11px]">
-              {user ? initialsFor(user) : "?"}
+              {user ? accountInitials(user) : "?"}
             </span>
             <span className="flex min-w-0 flex-col">
               <span className="truncate text-xs" data-testid="more-account-name">{user ? displayNameFor(user) : "Loading…"}</span>

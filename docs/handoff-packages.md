@@ -224,8 +224,12 @@ back needs no schema change; the previous Worker ignores both tables.
   `updated_at` as they were.
 - **Storage.** A failed R2 write is retried in the same delivery, 3 attempts
   with 250 ms and 500 ms pauses (`STORAGE_RETRY`). Writes stay conditional, so
-  a retry after a lost answer keeps the first stored object. A fault that
-  outlasts the bound fails the file with "Could not store {path}: storage was
+  a retry after a lost answer keeps the first stored object. If all PUT replies
+  fail, one final HEAD reconciles an already-stored object. Cancellation stops
+  further PUT retries. If storage cannot confirm whether bytes were committed,
+  the terminal file state and cleanup intent commit together in D1. The alarm
+  or sweep resolves that intent after storage recovers, even with no redelivery.
+  A terminal store failure still reports "Could not store {path}: storage was
   unavailable after 3 attempts (…)". A writer error is still recorded at once
   as "Could not write {path}: …" and storage is not touched. A storage fault
   inside a writer (reading a source mesh) is a writer error and is not retried.

@@ -43,7 +43,10 @@ validity alone.
      from the scene document). For the reference scene the counts are pinned
      at nine and five. Ids are counted before any lookup is built, so a
      repeated id fails (`duplicate visible id`), as does a collider that is
-     absent (`missing collider`), unexpected or unnamed.
+     absent (`missing collider`), unexpected or unnamed. Visible meshes must
+     carry the `id` custom property, colliders the `objectId` property.
+     Conflicting identities fail. The imported glTF boxes must have 12 faces
+     and the wedges 8, even when their corner coordinates all match.
    - **Ramps.** A ramp's collider must be the writer's wedge
      (`worker/services/export/collision.ts`): six corners, no height at local
      −Z and full height at local +Z, turned and moved into world space like
@@ -83,6 +86,12 @@ import, a duplicated import, a missing collider, a duplicated visible id, a
 reversed ramp, a 10 mm shift, and a ramp turned about all three axes. CI runs
 them in `receiving-blender` before the receiver run, after checking that the
 committed fixtures still match the writers (`--check`).
+
+To import the compound-rotated test ramp into Blender, export its source scene
+and GLB with `npx tsx scripts/receiving/blender-synthetic-readbacks.ts --rotated-ramp-input <out dir>`.
+Run `blender_readback.py` on that GLB, then compare the returned row against
+that scene with `check_blender.check(scene, readback)`. This additional fixture
+has one slab and one ramp rotated 10°, 40°, and −5° about X, Y, and Z.
 
 `bash scripts/receiving/run.sh <export-fixtures> <out>` runs all of this. The
 CI job `receiving-blender` runs it on `ubuntu-24.04` and uploads the readbacks
@@ -380,6 +389,12 @@ Materials stay embedded (`materials/extract=0`).
 The checker now also rejects a walk through the jamb it overlaps, a drop that sinks through the floor, and a hidden render node. That makes twelve broken inputs.
 
 `run_godot.sh` now prints "not run … This is not a pass" and exits 2 in two cases: when `GODOT` names no binary (it used to exit 127 with no message) and when the binary is another version. An output path containing spaces gives the same record.
+
+`run_gdtf_modes.sh` and `run_blenderdmx.sh` follow the same rule (#475): exit 2 and
+"not run … This is not a pass" when Python cannot import `bpy` or BlenderDMX cannot
+be fetched. A BlenderDMX checkout at the wrong commit is a failure (exit 1). The first
+hosted run of the weekly schedule passed both jobs on 22 December 2026
+([run 51051830675](https://github.com/Scenographist/scenographist/actions/runs/51051830675)).
 
 ### 2026-12-11: Godot 4.7.2, engine pack collision (#377) ([`receiving/2026-12-11-godot.json`](receiving/2026-12-11-godot.json))
 

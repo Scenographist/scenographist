@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Candidate } from "@shared/xr/ar-flow";
 import { vec, type Vec3 } from "@shared/xr/space";
 import { ArCalibrationPanel, type ArSensors } from "./ar-calibration-panel";
-import { MockXr } from "../../../../tests/fixtures/xr/mock-xr";
+import { MockSession, MockXr } from "../../../../tests/fixtures/xr/mock-xr";
 
 afterEach(cleanup);
 const prov = { method: "total-station" as const, by: "fixture surveyor", at: "2026-12-11T09:00:00Z" };
@@ -21,6 +21,34 @@ const button = (name: string) => screen.getByRole("button", { name });
 const text = (id: string) => screen.getByTestId(id).textContent;
 
 describe("#385 AR calibration panel (mocked XR and tracking; no camera)", () => {
+  it("returns to the plan and removes both listeners when the runtime ends AR", async () => {
+    const xr = new MockXr();
+    render(<ArCalibrationPanel takeId="take-a" candidates={CANDS} sensors={sensors()} xr={xr} />);
+    await act(async () => { fireEvent.click(button("Open AR")); });
+    expect(xr.last.listenerCount).toBe(2);
+    await act(async () => { await xr.last.end(); });
+    expect(button("Open AR")).toBeTruthy();
+    expect(text("ar-plan")).toMatch(/2D plan is available/);
+    expect(xr.last.listenerCount).toBe(0);
+  });
+
+  it("ends a session granted after the frozen take was replaced", async () => {
+    const session = new MockSession(["local-floor"]);
+    let grant!: (session: MockSession) => void;
+    const pending = new Promise<MockSession>(resolve => { grant = resolve; });
+    const xr = { isSessionSupported: async () => true, requestSession: () => pending };
+    const device = sensors();
+    const view = render(<ArCalibrationPanel takeId="take-a" candidates={CANDS} sensors={device} xr={xr} />);
+    fireEvent.click(button("Open AR"));
+    await settle();
+    view.rerender(<ArCalibrationPanel takeId="take-b" candidates={CANDS} sensors={device} xr={xr} />);
+    await act(async () => { grant(session); await pending; });
+    expect(session.ended).toBe(true);
+    expect(session.listenerCount).toBe(0);
+    expect(screen.getByRole("region", { name: "AR calibration · take take-b" })).toBeTruthy();
+    expect(button("Open AR")).toBeTruthy();
+  });
+
   it("asks for nothing on mount, falls back to the 2D plan when AR is denied, and keeps Calibrate unavailable", async () => {
     const xr = new MockXr({ refuse: true });
     render(<ArCalibrationPanel takeId="take-a" candidates={CANDS} sensors={sensors()} xr={xr} />);

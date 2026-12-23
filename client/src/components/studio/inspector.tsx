@@ -1,10 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { combinedBox, paletteOf, type Scene, type SceneObject, type SceneOp, type SceneLog } from "@shared/scene";
+import { CadRecipeEditor } from "./cad-recipe-editor";
+import { FabricationFitCheck } from "./fabrication-fit-check";
+import { CAD_KIND, savedCadParamsSchema } from "@shared/native-cad/saved";
 import { PartInspector } from "./part-view";
 import { WorldInspector } from "./world-inspector";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { LengthInput } from "@/components/ui/length-input";
 import { Input } from "@/components/ui/input";
+import { serverReason } from "@/lib/request-reason";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { GenerateControls } from "./generate-controls";
 import { blockoutKinds, blockoutSettings } from "@shared/scene";
@@ -24,6 +28,7 @@ export function Inspector({
   onIsolate,
   disabled,
   generate,
+  active = true,
 }: {
   scene: Scene;
   object?: SceneObject;
@@ -38,6 +43,8 @@ export function Inspector({
   disabled: boolean;
   /** Mode-specific section, e.g. Dress mode's Generate controls (#9). */
   generate?: ReactNode;
+  /** The phone keeps a CAD draft mounted while viewing its canvas. */
+  active?: boolean;
 }) {
   const units = useDisplayUnits();
   const history = useQuery<SceneLog[]>({
@@ -69,7 +76,10 @@ export function Inspector({
         </p>
       </aside>
     ) : (
-      <SceneSummary scene={scene} />
+      <SceneSummary scene={scene}>
+        <CadRecipeEditor key={scene.id} sceneId={scene.id} revision={scene.revision}
+          disabled={disabled || blockoutSettings(scene).structureLocked} onSelect={onSelect} />
+      </SceneSummary>
     );
   if (object.kind === "part")
     return (
@@ -89,6 +99,7 @@ export function Inspector({
         <WorldInspector key={object.id} scene={scene} object={object} onEdit={onEdit} disabled={disabled} />
       </aside>
     );
+  const savedCad = object.kind === CAD_KIND ? savedCadParamsSchema.safeParse(object.params).data : undefined;
   const palette = paletteOf(scene);
   const field = (
     name: string,
@@ -114,6 +125,9 @@ export function Inspector({
         <span className="text-xs uppercase tracking-wider">Inspector</span>
         <ProvenanceTag value={object.provenance} />
       </div>
+      {savedCad && <CadRecipeEditor key={object.id} sceneId={scene.id} revision={scene.revision} objectId={object.id} object={object} saved={savedCad}
+        active={active} disabled={disabled || object.locked || blockoutSettings(scene).structureLocked} />}
+      {savedCad && <FabricationFitCheck key={`fit-${object.id}`} sceneId={scene.id} objectId={object.id} name={object.name} revision={scene.revision} saved={savedCad} />}
       {onIsolate && (
         <Button size="sm" variant="outline" onClick={() => onIsolate(object.id)}>
           Isolate parts <kbd className="ml-2 text-[10px]">⏎</kbd>
@@ -173,7 +187,7 @@ export function Inspector({
       {(["position", "rotation", "size"] as const).map((transform) => (
         <fieldset
           key={transform}
-          disabled={disabled || object.locked || blockoutSettings(scene).structureLocked}
+          disabled={disabled || object.locked || blockoutSettings(scene).structureLocked || (transform === "size" && !!savedCad)}
         >
           <legend className="text-xs capitalize mb-2">
             {transform} · {transform === "rotation" ? "degrees" : units === "imperial" ? "ft & in" : "metres"}
@@ -247,7 +261,7 @@ export function Inspector({
       <section className="border-t pt-3 text-xs">
         <h3 className="mb-2">History</h3>
         {history.isLoading && <p>Loading history…</p>}
-        {history.error && <p role="alert">{history.error.message}</p>}
+        {history.error && <p role="alert">{serverReason(history.error.message)}</p>}
         {history.data?.length === 0 && (
           <p className="text-muted-foreground">No accepted operations.</p>
         )}
@@ -301,7 +315,7 @@ function StatusCounts({ objects }: { objects: SceneObject[] }) {
 }
 
 /** Nothing selected: what the scene is, and its history newest first. */
-export function SceneSummary({ scene }: { scene: Scene }) {
+export function SceneSummary({ scene, children }: { scene: Scene; children?: ReactNode }) {
   useDisplayUnits();
   const history = useQuery<SceneLog[]>({
     queryKey: [`/api/scenes/${scene.id}/ops?since=0`],
@@ -327,11 +341,12 @@ export function SceneSummary({ scene }: { scene: Scene }) {
         <dd>{scene.objects.length}</dd>
       </dl>
       <StatusCounts objects={scene.objects} />
+      {children}
       <p className="text-muted-foreground">Select an object to inspect its transform and history.</p>
       <section className="border-t pt-3" aria-label="Scene history">
         <h3 className="mb-2">Scene history</h3>
         {history.isLoading && <p role="status">Loading history…</p>}
-        {history.error && <p role="alert">History unavailable · {history.error.message}</p>}
+        {history.error && <p role="alert">History unavailable · {serverReason(history.error.message)}</p>}
         {history.data?.length === 0 && (
           <p className="text-muted-foreground">No accepted operations yet.</p>
         )}

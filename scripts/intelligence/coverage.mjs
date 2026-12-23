@@ -20,8 +20,8 @@
 // No npm dependency is used. The Vitest suites are out of scope: no Vitest
 // coverage provider is installed, and adding one is an owner decision.
 // Symbols are `<file>#<function>:<line>` from LCOV FN records; SCENO-INT-23
-// (#640) will provide graph symbol IDs to reconcile with. SCENO-INT-03 (#583)
-// owns the closed schemas; validateCoverage() is provisional.
+// (#640) provides the graph symbol IDs. #583 has no coverage kind, so
+// validateCoverage() is this document's closed check.
 //
 // Usage:
 //   node scripts/intelligence/coverage.mjs <out.json> --sha <40-hex> <test-file>... [--root <dir>]
@@ -97,7 +97,7 @@ export function parseLcov(text, root) {
         if (where.file) exclusions.set(where.file, where.reason);
         else exclusions.set(`#outside-${exclusions.size}`, where.reason);
         current = { skip: true };
-      } else current = { file: where.file, da: new Map(), fn: new Map(), fnda: new Map(), br: [], summary: {} };
+      } else current = { file: where.file, da: new Map(), fn: new Map(), fnda: new Map(), ambiguous: new Set(), br: [], summary: {} };
       continue;
     }
     if (!current) {
@@ -116,8 +116,12 @@ export function parseLcov(text, root) {
     const [tag, rest = ''] = [line.slice(0, line.indexOf(':')), line.slice(line.indexOf(':') + 1)];
     const parts = rest.split(',');
     if (tag === 'DA') current.da.set(Number(parts[0]), Number(parts[1]));
-    else if (tag === 'FN') current.fn.set(parts.slice(1).join(','), Number(parts[0]));
-    else if (tag === 'FNDA') current.fnda.set(parts.slice(1).join(','), Number(parts[0]));
+    else if (tag === 'FN' || tag === 'FNDA') {
+      const name = parts.slice(1).join(',');
+      const map = tag === 'FN' ? current.fn : current.fnda;
+      if (map.has(name)) current.ambiguous.add(name);
+      map.set(name, Number(parts[0]));
+    }
     else if (tag === 'BRDA') current.br.push(parts[3] === '-' ? 0 : Number(parts[3]));
     else if (['LF', 'LH', 'FNF', 'FNH', 'BRF', 'BRH'].includes(tag)) current.summary[tag] = Number(rest);
     else problems.push('unknown-record');
@@ -135,10 +139,12 @@ function finish(r, problems) {
   const valid = (n) => Number.isSafeInteger(n) && n >= 0;
   if (![...r.da.keys()].every((k) => Number.isSafeInteger(k) && k > 0) || ![...r.da.values()].every(valid)) problems.push('invalid-line');
   const lines = { found: r.da.size, hit: [...r.da.values()].filter((h) => h > 0).length };
+  if (r.ambiguous.size) problems.push('ambiguous-function');
   const raw = [...r.fn.entries()]
+    .filter(([name]) => !r.ambiguous.has(name))
     .filter(([name, line]) => NAME.test(name) && Number.isSafeInteger(line) && line > 0)
     .map(([name, line]) => ({ name, line, hits: valid(r.fnda.get(name)) ? r.fnda.get(name) : 0 }));
-  if (raw.length !== r.fn.size) problems.push('invalid-function');
+  if (raw.length !== r.fn.size - [...r.ambiguous].filter((name) => r.fn.has(name)).length) problems.push('invalid-function');
   const branches = { found: r.br.length, hit: r.br.filter((h) => h > 0).length };
   const s = r.summary;
   if ((s.LF !== undefined && s.LF !== lines.found) || (s.LH !== undefined && s.LH !== lines.hit)) problems.push('line-summary-mismatch');
@@ -161,7 +167,7 @@ function finish(r, problems) {
 const symbolOf = (file, f) => `${file}#${f.name}:${f.line}`;
 
 /** Runs one test file alone under coverage. */
-export function runCovered(testFile, root, { timeoutMs = 300_000 } = {}) {
+export function runCovered(testFile, root, { timeoutMs = 300_000, environment = process.env } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'coverage-'));
   try {
     const out = join(dir, 'lcov.info');
@@ -172,7 +178,7 @@ export function runCovered(testFile, root, { timeoutMs = 300_000 } = {}) {
       maxBuffer: 64 * 1024 * 1024,
       // An inherited NODE_V8_COVERAGE (even empty) makes the child fail, and an inherited
       // NODE_TEST_CONTEXT (set when this runs under node --test) changes its reporter; both are removed.
-      env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'NODE_V8_COVERAGE' && k !== 'NODE_TEST_CONTEXT')),
+      env: Object.fromEntries(Object.entries(environment).filter(([k]) => k !== 'NODE_V8_COVERAGE' && k !== 'NODE_TEST_CONTEXT')),
     });
     let lcov = null;
     try {
@@ -224,9 +230,17 @@ export function coverageDocument(runs, { repository, sha, root }) {
       const prev = merged.get(f.file);
       if (!prev) merged.set(f.file, structuredClone(f));
       else {
-        if (prev.lines.found !== f.lines.found || prev.functions.length !== f.functions.length) problems.add('denominator-changed');
+        const functions = new Map(prev.functions.map((fn) => [symbolOf(f.file, fn), fn]));
+        if (prev.lines.found !== f.lines.found || prev.functions.length !== f.functions.length || f.functions.some((fn) => !functions.has(symbolOf(f.file, fn))))
+          problems.add('denominator-changed');
+        prev.lines.found = Math.max(prev.lines.found, f.lines.found);
         prev.lines.hit = Math.max(prev.lines.hit, f.lines.hit);
-        for (const fn of prev.functions) fn.hits = Math.max(fn.hits, f.functions.find((g) => g.name === fn.name && g.line === fn.line)?.hits ?? 0);
+        for (const fn of f.functions) {
+          const key = symbolOf(f.file, fn);
+          const prior = functions.get(key);
+          functions.set(key, { ...fn, hits: Math.max(prior?.hits ?? 0, fn.hits) });
+        }
+        prev.functions = [...functions.values()];
       }
     }
     if (exitCode !== 0) problems.add('test-file-failed');
@@ -264,7 +278,7 @@ export function testsForSymbol(doc, symbol) {
   return doc.tests.filter((t) => t.symbols.includes(symbol)).map((t) => t.testFile);
 }
 
-const PROBLEMS = ['coverage-missing', 'test-file-failed', 'denominator-changed', 'outside-repository', 'record-outside-file', 'duplicate-file', 'unterminated-record', 'unknown-record', 'invalid-line', 'invalid-function', 'line-summary-mismatch', 'function-summary-mismatch', 'branch-summary-mismatch'];
+const PROBLEMS = ['coverage-missing', 'test-file-failed', 'denominator-changed', 'outside-repository', 'record-outside-file', 'duplicate-file', 'unterminated-record', 'unknown-record', 'invalid-line', 'invalid-function', 'ambiguous-function', 'line-summary-mismatch', 'function-summary-mismatch', 'branch-summary-mismatch'];
 const ratio = (v) => keysAre(v, ['found', 'hit']) && count(v.found) && count(v.hit) && v.hit <= v.found;
 
 /** Problem codes for a coverage document; empty when valid. */

@@ -64,8 +64,13 @@ def run(readbacks, scene=SCENE, raw=None):
     return done.returncode, done.stdout + done.stderr, record
 
 
+def fixture_mesh_id(rb: dict, mesh: dict):
+    key = "objectId" if rb["source"] == "collision.glb" else "id"
+    return mesh["properties"].get(key)
+
+
 def mesh(rb: dict, object_id: str) -> dict:
-    return next(o for o in rb["objects"] if o["type"] == "MESH" and checker.mesh_id(o) == object_id)
+    return next(o for o in rb["objects"] if o["type"] == "MESH" and fixture_mesh_id(rb, o) == object_id)
 
 
 def failures(output: str) -> list[str]:
@@ -108,7 +113,7 @@ def duplicate_import():
 def missing_collider():
     rbs = reference()
     rb = rbs["blender5-collision-glb"]
-    rb["objects"] = [o for o in rb["objects"] if checker.mesh_id(o) != "deck"]
+    rb["objects"] = [o for o in rb["objects"] if fixture_mesh_id(rb, o) != "deck"]
     return rbs
 
 
@@ -269,9 +274,8 @@ class Inventory(unittest.TestCase):
         def no_name(rb): del rb["objects"][0]["name"]
         def no_build(rb): del rb["build"]
         def no_vertices(rb): del mesh(rb, "deck")["vertices"]
-        def list_id(rb): mesh(rb, "deck")["properties"]["id"] = ["deck"]
         for alter, error in ((no_name, "KeyError: 'name'"), (no_build, "KeyError: 'build'"),
-                             (no_vertices, "KeyError: 'vertices'"), (list_id, "TypeError: unhashable type: 'list'")):
+                             (no_vertices, "KeyError: 'vertices'")):
             with self.subTest(alter.__name__):
                 rbs = reference()
                 alter(rbs["blender5-scene-glb"])
@@ -285,6 +289,20 @@ class Inventory(unittest.TestCase):
                 self.assertEqual(sorted(r["geometry"] for r in record["rows"]), ["mismatch"] + ["ok"] * 5)
                 bad = next(r for r in record["rows"] if r["geometry"] == "mismatch")
                 self.assertEqual((bad["version"], bad["file"], bad["geometryChecks"]), ("5.3.1", "scene.glb", []))
+
+    def test_readback_with_invalid_mesh_id_preserves_file_diagnostics(self):
+        rbs = reference()
+        mesh(rbs["blender5-scene-glb"], "deck")["properties"]["id"] = ["deck"]
+        code, output, record = run(rbs)
+        self.assertEqual(code, 1, output)
+        self.assertEqual(failures(output), [
+            "no id: 1 of the visible meshes in scene.glb lack a valid id property",
+            "missing visible mesh: deck has no mesh in scene.glb",
+        ])
+        self.assertEqual(record["imports"]["problems"], [])
+        row = next(r for r in record["rows"] if r["geometry"] == "mismatch")
+        self.assertEqual(len(row["geometryChecks"]), 9)
+        self.assertIn({"object": "deck", "maxError_m": None, "ok": False}, row["geometryChecks"])
 
     def test_readback_with_a_non_text_key_is_unreadable_and_the_record_kept(self):
         rbs = reference()
@@ -307,7 +325,7 @@ class Inventory(unittest.TestCase):
         rbs = reference()
         for name, rb in rbs.items():
             if name.endswith("-glb"):
-                rb["objects"] = [o for o in rb["objects"] if checker.mesh_id(o) != "deck"]
+                rb["objects"] = [o for o in rb["objects"] if fixture_mesh_id(rb, o) != "deck"]
         code, output, record = run(rbs, scene=scene)
         self.assertEqual(code, 1, output)
         self.assertIn("unpinned scene: another-scene has no pinned mesh counts; this run checks validation-reference", failures(output))
@@ -343,7 +361,7 @@ class Meshes(unittest.TestCase):
         for object_id in ("deck", "flat", "chair", "chair-copy", "wedge"):
             with self.subTest(object_id):
                 rb = load("reference", "blender4-collision-glb")
-                rb["objects"] = [o for o in rb["objects"] if checker.mesh_id(o) != object_id]
+                rb["objects"] = [o for o in rb["objects"] if fixture_mesh_id(rb, o) != object_id]
                 self.assertEqual(self.problems(rb), [
                     "mesh count: collision.glb has 4 collision meshes, expected 5",
                     f"missing collider: {object_id} has no mesh in collision.glb",
@@ -351,11 +369,38 @@ class Meshes(unittest.TestCase):
 
     def test_missing_visible_mesh_is_named(self):
         rb = load("reference", "blender5-scene-glb")
-        rb["objects"] = [o for o in rb["objects"] if checker.mesh_id(o) != "cam"]
+        rb["objects"] = [o for o in rb["objects"] if fixture_mesh_id(rb, o) != "cam"]
         self.assertEqual(self.problems(rb), [
             "mesh count: scene.glb has 8 visible meshes, expected 9",
             "missing visible mesh: cam has no mesh in scene.glb",
         ])
+
+    def test_id_from_the_other_glb_does_not_replace_the_expected_property(self):
+        for name, required, other in (
+            ("blender5-scene-glb", "id", "objectId"),
+            ("blender5-collision-glb", "objectId", "id"),
+        ):
+            with self.subTest(name):
+                rb = load("reference", name)
+                properties = mesh(rb, "deck")["properties"]
+                properties[other] = properties.pop(required)
+                self.assertTrue(any("no id:" in problem for problem in self.problems(rb)))
+
+    def test_conflicting_ids_are_named(self):
+        rb = load("reference", "blender5-scene-glb")
+        mesh(rb, "deck")["properties"]["objectId"] = "flat"
+        self.assertTrue(any("conflicting ids:" in problem for problem in self.problems(rb)))
+
+    def test_face_loss_is_detected_when_all_vertices_survive(self):
+        for name, target, faces in (
+            ("blender5-scene-glb", "deck", 12),
+            ("blender5-collision-glb", "deck", 12),
+            ("blender5-collision-glb", "wedge", 8),
+        ):
+            with self.subTest(import_name=name, mesh_id=target):
+                rb = load("reference", name)
+                mesh(rb, target)["faces"] = faces - 1
+                self.assertTrue(any("face count:" in problem for problem in self.problems(rb)))
 
     def test_repeated_id_with_all_nine_ids_present_fails(self):
         # Ten meshes: every expected id is there, one of them twice.
@@ -386,7 +431,7 @@ class Meshes(unittest.TestCase):
         rb = load("reference", "blender5-scene-glb")
         del mesh(rb, "flat")["properties"]["id"]
         self.assertEqual(self.problems(rb), [
-            "no id: 1 of the visible meshes in scene.glb carry neither id nor objectId",
+            "no id: 1 of the visible meshes in scene.glb lack a valid id property",
             "missing visible mesh: flat has no mesh in scene.glb",
         ])
 
@@ -395,7 +440,7 @@ class Meshes(unittest.TestCase):
         scene = copy.deepcopy(SCENE)
         next(o for o in scene["objects"] if o["id"] == "deck")["kind"] = "figure"
         rb = load("reference", "blender5-collision-glb")
-        rb["objects"] = [o for o in rb["objects"] if checker.mesh_id(o) != "deck"]
+        rb["objects"] = [o for o in rb["objects"] if fixture_mesh_id(rb, o) != "deck"]
         self.assertEqual(self.problems(rb, scene), [
             "expectation drift: the reference scene gives 4 collision meshes for collision.glb, pinned at 5",
         ])

@@ -82,13 +82,13 @@ function ThrowSummary({ label, scene, setup, units, active, onEdit }: {
   </section>;
 }
 
-export function AvInspector({ scene, selected, onSelect, onEdit, disabled, refused, journey, onJourneyZone, requestOpen }: { scene: Scene; selected: string[]; onSelect: (id: string) => void; onEdit: (ops: SceneOp[]) => void; disabled: boolean; refused?: RefusedEdit | null; journey?: JourneySelection; onJourneyZone?: (zoneId: string | null, routeId?: string | null) => void; requestOpen?: { key: number; returnFocus: HTMLElement | null } }) {
+export function AvInspector({ scene, selected, onSelect, onEdit, disabled, unsaved, unsavedReason, refused, journey, onJourneyZone, requestOpen }: { scene: Scene; selected: string[]; onSelect: (id: string) => void; onEdit: (ops: SceneOp[]) => void; disabled: boolean; unsaved?: boolean; unsavedReason?: string | null; refused?: RefusedEdit | null; journey?: JourneySelection; onJourneyZone?: (zoneId: string | null, routeId?: string | null) => void; requestOpen?: { key: number; returnFocus: HTMLElement | null } }) {
   const plan = experienceOf(scene);
   const units = useDisplayUnits(), [open, setOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [editComparison, setEditComparison] = useState(false);
-  const primary = useAvSetup(scene, AV_KEY, disabled, refused);
-  const comparison = useAvSetup(scene, AV_COMPARISON_KEY, disabled, refused);
+  const primary = useAvSetup(scene, AV_KEY, disabled, refused, unsaved, unsavedReason);
+  const comparison = useAvSetup(scene, AV_COMPARISON_KEY, disabled, refused, unsaved, unsavedReason);
   const comparisonActive = compareOpen && editComparison;
   const active = comparisonActive ? comparison : primary;
   const blocked = disabled || primary.saving || comparison.saving;
@@ -175,7 +175,7 @@ export function AvInspector({ scene, selected, onSelect, onEdit, disabled, refus
       {(error || !parsed.success) && <p role="alert">{error || 'Enter finite positive dimensions and a valid ratio range with evidence references before saving or computing.'}</p>}
       {parsed.success && <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" aria-label="Linked AV views"><AvDiagram scene={scene} setup={parsed.data} selected={selected} onSelect={onSelect} elevation={false} /><AvDiagram scene={scene} setup={parsed.data} selected={selected} onSelect={onSelect} elevation /></div>}
       {report && <>
-        <p>Evidence source: {saving ? 'pending write' : report.source} · scene revision {report.revision}</p>
+        <p>Evidence source: {saving || unsaved ? 'pending write' : report.source} · scene revision {report.revision}</p>
         <dl className="space-y-2" aria-label="AV results">{report.results.map(result => <div key={result.id} data-testid={`av-${result.id}`} className="border-b pb-1"><dt>{result.label} · {result.evidence}</dt><dd>{result.evidence === 'blocked' ? `Blocked: missing ${result.missing.map(id => AV_INPUT_LABELS[id].label).join(', ')}` : result.unit === 'm' && typeof result.value === 'number' ? formatLength(result.value, units, 3) : `${valueText(result.value)} ${result.unit}`}{result.notice && <p className="text-muted-foreground">{result.notice}</p>}</dd></div>)}</dl>
         <ul aria-label="Unresolved AV questions">{report.unresolved.map(question => <li key={question.input}>{question.question}</li>)}</ul>
         <p className="text-muted-foreground">{report.notice} Plan/elevation are orthographic projections, not visibility, brightness, lens compatibility or safety checks. Handoff retains source IDs, scene revision, metres/degrees and evidence references.</p>

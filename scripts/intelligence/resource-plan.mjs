@@ -6,7 +6,8 @@
 //
 // The plan is docs/intelligence/resource-plan.json, schema
 // schemas/intelligence/resource-plan.schema.json. The non-deployable example
-// configuration is deployment/intelligence/wrangler.intelligence.example.toml.
+// configuration is deployment/intelligence/wrangler.intelligence.example.toml,
+// and wrangler.intelligence-dlq-metrics.example.toml for the metrics Worker.
 // The prose and the cost review are docs/intelligence/resource-plan.md.
 //
 // Nothing here provisions, deploys or calls a network. Production names are
@@ -41,6 +42,8 @@ export const MATRIX_PATH = 'docs/intelligence/authority-matrix.json';
 export const PRODUCTION_SOURCES = Object.freeze(['wrangler.toml', 'cloudflare-pages/wrangler.toml', 'worker/env.ts', '.dev.vars.example']);
 /** The non-deployable example configuration, also fixed here. */
 export const EXAMPLE_PATH = 'deployment/intelligence/wrangler.intelligence.example.toml';
+/** The same for the metrics-only Worker of the dead-letter queue (#601). */
+export const METRICS_EXAMPLE_PATH = 'deployment/intelligence/wrangler.intelligence-dlq-metrics.example.toml';
 /** An estimate must cite a committed price record in this directory. */
 export const PRICE_SOURCE_DIR = 'docs/intelligence/prices/';
 
@@ -90,7 +93,7 @@ export const FINDING_CODES = [
   'kill-switch-missing', 'kill-switch-incomplete', 'kill-switch-initially-released', 'kill-switch-engage-not-authorized', 'kill-switch-release-not-owner',
   'approval-without-record', 'approval-inconsistent', 'approval-step-missing', 'approval-step-invalid',
   'placeholder-real-looking',
-  'example-config-drift',
+  'storage-recovery-drift', 'example-config-drift',
 ];
 
 /** Errors that stop a check: the inputs could not be read completely. */
@@ -486,6 +489,7 @@ export function planResources(plan) {
   const out = [];
   const add = (entry, kind, path) => isObject(entry) && out.push({ id: str(entry.id), kind, name: str(entry.name), path });
   add(plan.worker, 'worker', '/worker');
+  add(plan.metricsWorker, 'metrics-worker', '/metricsWorker');
   list(plan.databases).forEach((d, i) => add(d, 'd1', `/databases/${i}`));
   list(plan.buckets).forEach((b, i) => add(b, 'r2', `/buckets/${i}`));
   list(plan.queues).forEach((q, i) => add(q, 'queue', `/queues/${i}`));
@@ -495,20 +499,20 @@ export function planResources(plan) {
   return out;
 }
 
-const EXPECTED_AUTHORITY = { worker: ['ingestion-endpoint'], d1: ['metadata-store', KEY_REGISTRY_RESOURCE], r2: ['object-store', 'quarantine'], queue: ['queue'], dlq: ['dlq'] };
+const EXPECTED_AUTHORITY = { worker: ['ingestion-endpoint'], 'metrics-worker': ['dlq'], d1: ['metadata-store', KEY_REGISTRY_RESOURCE], r2: ['object-store', 'quarantine'], queue: ['queue'], dlq: ['dlq'] };
 const PLAN_STEP_EXTRAS = ['budget', 'secrets', 'crons', 'kill-switch'];
 
 /**
  * Checks a resource plan. Never throws on a bad plan.
  * @param {any} plan the parsed plan
- * @param {{ production: { names: string[], ids: string[] }, matrix: any, exampleSource?: string | null, exists?: (path: string) => boolean, priceSourceDir?: string }} context
+ * @param {{ production: { names: string[], ids: string[] }, matrix: any, exampleSource?: string | null, metricsExampleSource?: string | null, exists?: (path: string) => boolean, priceSourceDir?: string }} context
  *   production names and ids read from the tree; the authority matrix; the text
- *   of the example wrangler file, if it is to be compared; whether a repository
+ *   of each example wrangler file, if it is to be compared; whether a repository
  *   path exists; the directory an estimate's price source must be in (tests point
  *   it at their synthetic fixtures; checkPlanInTree always uses PRICE_SOURCE_DIR).
  * @returns {{ ok: boolean, findings: { code: string, path: string, message: string }[], costs: any }}
  */
-export function checkPlan(plan, { production, matrix, exampleSource = null, exists = () => true, priceSourceDir = PRICE_SOURCE_DIR }) {
+export function checkPlan(plan, { production, matrix, exampleSource = null, metricsExampleSource = null, exists = () => true, priceSourceDir = PRICE_SOURCE_DIR }) {
   const findings = [];
   const f = (code, path, message) => findings.push({ code, path, message });
   if (!isObject(plan)) {
@@ -522,6 +526,7 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
   if (canonicalJson(plan.productionSources) !== canonicalJson([...PRODUCTION_SOURCES]))
     f('production-sources-mismatch', '/productionSources', `the production sources are fixed: ${JSON.stringify(PRODUCTION_SOURCES)}`);
   if (plan.exampleConfig !== EXAMPLE_PATH) f('production-sources-mismatch', '/exampleConfig', `the example file is fixed: ${JSON.stringify(EXAMPLE_PATH)}`);
+  if (isObject(plan.metricsWorker) && plan.metricsWorker.exampleConfig !== METRICS_EXAMPLE_PATH) f('production-sources-mismatch', '/metricsWorker/exampleConfig', `the metrics Worker's example file is fixed: ${JSON.stringify(METRICS_EXAMPLE_PATH)}`);
 
   const identities = new Map(list(matrix?.identities).map((i) => [i.id, i]));
   const ruleHolders = (action, resource) => new Set(list(matrix?.rules).filter((r) => list(r.actions).includes(action) && list(r.resources).includes(resource)).map((r) => r.identity));
@@ -532,6 +537,18 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
     f('unknown-identity', path, `${JSON.stringify(id)} is not an identity of the authority matrix`);
     return false;
   };
+
+  // #602 only reports retention. Runtime bindings and the one gated weekly
+  // trigger are deliberately fixed by the repository implementation.
+  const verifiedStore = list(plan.buckets).filter((bucket) => bucket?.authorityResource === 'object-store');
+  const quarantineStore = list(plan.buckets).filter((bucket) => bucket?.authorityResource === 'quarantine');
+  if (verifiedStore.length !== 1 || verifiedStore[0].binding !== 'INTEL_OBJECTS' || verifiedStore[0].owningIssue !== 602 ||
+      quarantineStore.length !== 1 || quarantineStore[0].binding !== 'INTEL_QUARANTINE')
+    f('storage-recovery-drift', '/buckets', 'verified evidence and quarantine must match their separate runtime bindings');
+  const retention = list(plan.crons).filter((cron) => cron?.expression === '41 4 * * 0');
+  if (retention.length !== 1 || retention[0].stopsWhenKillSwitchEngaged !== true ||
+      list(plan.killSwitch?.exemptCrons).includes('41 4 * * 0'))
+    f('storage-recovery-drift', '/crons', 'the weekly retention report must stop while the kill switch is engaged');
 
   // --- Isolation: names, prefixes and ids.
   const prodNames = new Map(list(production?.names).map((n) => [String(n).toLowerCase(), n]));
@@ -547,10 +564,11 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
   const named = [];
   const addNamed = (value, path, kind) => typeof value === 'string' && value !== '' && named.push({ value, path, kind });
   addNamed(plan.worker?.name, '/worker/name', 'resource');
+  addNamed(plan.metricsWorker?.name, '/metricsWorker/name', 'resource');
   list(plan.databases).forEach((d, i) => { addNamed(d?.name, `/databases/${i}/name`, 'resource'); addNamed(d?.binding, `/databases/${i}/binding`, 'binding'); });
   list(plan.buckets).forEach((b, i) => { addNamed(b?.name, `/buckets/${i}/name`, 'resource'); addNamed(b?.binding, `/buckets/${i}/binding`, 'binding'); });
   list(plan.queues).forEach((q, i) => { addNamed(q?.name, `/queues/${i}/name`, 'resource'); addNamed(q?.binding, `/queues/${i}/binding`, 'binding'); });
-  list(plan.deadLetterQueues).forEach((q, i) => { addNamed(q?.name, `/deadLetterQueues/${i}/name`, 'resource'); addNamed(q?.metricsBinding?.binding, `/deadLetterQueues/${i}/metricsBinding/binding`, 'binding'); });
+  list(plan.deadLetterQueues).forEach((q, i) => { addNamed(q?.name, `/deadLetterQueues/${i}/name`, 'resource'); addNamed(q?.metricsBinding?.binding, `/deadLetterQueues/${i}/metricsBinding/binding`, 'binding'); addNamed(q?.metricsBinding?.producerBinding, `/deadLetterQueues/${i}/metricsBinding/producerBinding`, 'binding'); });
   if (isObject(plan.ownerAlert)) addNamed(plan.ownerAlert.binding, '/ownerAlert/binding', 'binding');
   if (isObject(plan.access)) {
     addNamed(plan.access.application?.name, '/access/application/name', 'resource');
@@ -603,7 +621,7 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
   // --- Authority resources.
   for (const r of resources) {
     if (r.kind === 'access' || r.kind === 'email') continue;
-    const entry = r.kind === 'worker' ? plan.worker : getPath(plan, r.path);
+    const entry = getPath(plan, r.path);
     const declared = entry?.authorityResource;
     if (!EXPECTED_AUTHORITY[r.kind].includes(declared) || !matrixResources.has(declared))
       f('authority-resource-mismatch', `${r.path}/authorityResource`, `a ${r.kind} must map to ${EXPECTED_AUTHORITY[r.kind].join(' or ')} of the authority matrix, found ${JSON.stringify(declared)}`);
@@ -617,9 +635,11 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
   });
 
   // --- Exposure.
-  if (plan.worker?.workersDev === true) f('worker-public-url', '/worker/workersDev', 'a workers.dev URL is reachable without Access');
-  if (plan.worker?.previewUrls === true) f('worker-public-url', '/worker/previewUrls', 'preview URLs are reachable without Access');
-  if (list(plan.worker?.routes).length > 0) f('worker-public-url', '/worker/routes', 'routes are chosen by the owner at approval; the plan declares none');
+  for (const [at, worker] of [['/worker', plan.worker], ['/metricsWorker', plan.metricsWorker]]) {
+    if (worker?.workersDev === true) f('worker-public-url', `${at}/workersDev`, 'a workers.dev URL is reachable without Access');
+    if (worker?.previewUrls === true) f('worker-public-url', `${at}/previewUrls`, 'preview URLs are reachable without Access');
+    if (list(worker?.routes).length > 0) f('worker-public-url', `${at}/routes`, 'routes are chosen by the owner at approval; the plan declares none');
+  }
   list(plan.buckets).forEach((b, i) => b?.public !== false && f('bucket-public', `/buckets/${i}/public`, 'every bucket is private'));
 
   // --- Queues and dead-letter queues.
@@ -645,8 +665,11 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
     const retentionOk = Number.isInteger(days) && days >= 1 && days <= MAX_DLQ_RETENTION_DAYS;
     if (!retentionOk) f('dlq-retention-invalid', `${path}/messageRetentionDays`, `retention is a whole number of days from 1 to ${MAX_DLQ_RETENTION_DAYS} (the Queues maximum), found ${JSON.stringify(days)}`);
     const mb = q?.metricsBinding;
-    if (!isObject(mb)) f('dlq-metrics-binding-invalid', `${path}/metricsBinding`, 'a dead-letter queue with no consumer needs a metrics-only producer binding, or its depth cannot be read');
+    if (!isObject(mb)) f('dlq-metrics-binding-invalid', `${path}/metricsBinding`, 'a dead-letter queue with no consumer needs a metrics binding, or its depth cannot be read');
     else {
+      // Every queue binding can send, so the ingestion Worker holds none on this queue: it binds the metrics Worker instead.
+      if (mb.kind !== 'service') f('dlq-metrics-binding-invalid', `${path}/metricsBinding/kind`, `a producer binding can send to the dead-letter queue; the ingestion Worker reads its metrics through a service binding, found ${JSON.stringify(mb.kind)}`);
+      if (!isObject(plan.metricsWorker) || mb.service !== plan.metricsWorker.name) f('dlq-metrics-binding-invalid', `${path}/metricsBinding/service`, `${JSON.stringify(mb.service)} is not the plan's metricsWorker, the one Worker that holds the queue's producer binding`);
       if (mb.use !== 'metrics-only') f('dlq-metrics-binding-invalid', `${path}/metricsBinding/use`, `the dead-letter binding is used for metrics() only, found ${JSON.stringify(mb.use)}`);
       if (mb.sendCalls !== 'forbidden') f('dlq-metrics-binding-invalid', `${path}/metricsBinding/sendCalls`, 'no code sends to the dead-letter queue; send and sendBatch are forbidden on its binding');
       if (queueBindings.has(mb.binding)) f('dlq-metrics-binding-invalid', `${path}/metricsBinding/binding`, `${JSON.stringify(mb.binding)} is a queue producer binding a writer sends with; the metrics binding is separate`);
@@ -903,7 +926,8 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, exis
   }
 
   // --- The example configuration.
-  if (exampleSource !== null) checkExample(plan, exampleSource, f);
+  if (exampleSource !== null) checkExample(exampleSource, f, EXAMPLE_PATH, '/exampleConfig', expectedExamplePairs(plan));
+  if (metricsExampleSource !== null) checkExample(metricsExampleSource, f, METRICS_EXAMPLE_PATH, '/metricsWorker/exampleConfig', expectedMetricsExamplePairs(plan));
 
   const costs = {
     currency: typeof currency === 'string' ? currency : null,
@@ -927,7 +951,7 @@ function finish(findings, costs) {
 }
 
 /** Keys of the example file compared with the plan, and keys it may carry besides. */
-const COMPARED_KEYS = new Set(['name', 'main', 'account_id', 'workers_dev', 'preview_urls', 'binding', 'database_name', 'database_id', 'bucket_name', 'queue', 'max_batch_size', 'max_batch_timeout', 'max_retries', 'dead_letter_queue', 'crons', 'destination_address']);
+const COMPARED_KEYS = new Set(['name', 'main', 'account_id', 'workers_dev', 'preview_urls', 'binding', 'database_name', 'database_id', 'bucket_name', 'queue', 'max_batch_size', 'max_batch_timeout', 'max_retries', 'dead_letter_queue', 'crons', 'destination_address', 'service']);
 const EXTRA_KEYS = new Set(['compatibility_date', 'compatibility_flags', 'migrations_dir', 'routes']);
 /** Where wrangler reads each extra key, and the shape its value must have. */
 const EXTRA_KEY_RULES = {
@@ -947,7 +971,7 @@ function entryText(table, pairs) {
  * The table entries the example file must hold for this plan, as sorted text:
  * the top level, [triggers], and one [[d1_databases]], [[r2_buckets]],
  * [[queues.producers]] and [[queues.consumers]] entry per plan resource, a
- * [[queues.producers]] entry per dead-letter metrics binding and a
+ * [[services]] entry per dead-letter metrics binding and a
  * [[send_email]] entry for the owner alert.
  */
 export function expectedExamplePairs(plan) {
@@ -964,26 +988,39 @@ export function expectedExamplePairs(plan) {
     entry('queues.producers', [['binding', q?.binding], ['queue', q?.name]]);
     entry('queues.consumers', [['queue', q?.name], ['max_batch_size', q?.maxBatchSize], ['max_batch_timeout', q?.maxBatchTimeoutSeconds], ['max_retries', q?.maxRetries], ['dead_letter_queue', q?.deadLetterQueue]]);
   }
-  for (const q of list(plan.deadLetterQueues)) if (isObject(q?.metricsBinding)) entry('queues.producers', [['binding', q.metricsBinding.binding], ['queue', q?.name]]);
+  for (const q of list(plan.deadLetterQueues)) if (isObject(q?.metricsBinding)) entry('services', [['binding', q.metricsBinding.binding], ['service', q.metricsBinding.service]]);
   if (isObject(plan.ownerAlert)) entry('send_email', [['name', plan.ownerAlert.binding], ['destination_address', plan.ownerAlert.destinationAddress]]);
   return out.sort();
 }
 
-function checkExample(plan, source, f) {
-  const label = EXAMPLE_PATH;
+/**
+ * The same for the metrics Worker's example file: its top level and one
+ * [[queues.producers]] entry per dead-letter queue. Nothing else: no trigger,
+ * database, bucket, consumer or service.
+ */
+export function expectedMetricsExamplePairs(plan) {
+  const w = plan.metricsWorker;
+  const kept = (pairs) => pairs.filter(([, v]) => v !== undefined && v !== null);
+  return [
+    entryText('', kept([['name', w?.name], ['main', w?.main], ['account_id', plan.account?.id], ['workers_dev', w?.workersDev], ['preview_urls', w?.previewUrls]])),
+    ...list(plan.deadLetterQueues).filter((q) => isObject(q?.metricsBinding)).map((q) => entryText('queues.producers', kept([['binding', q.metricsBinding.producerBinding], ['queue', q?.name]]))),
+  ].sort();
+}
+
+function checkExample(source, f, label, pointer, expected) {
   let entries;
   try {
     entries = readWranglerEntries(source, label, 'EXAMPLE_UNREADABLE');
   } catch (error) {
     if (!(error instanceof ResourcePlanError)) throw error;
-    return f('example-config-drift', '/exampleConfig', error.message);
+    return f('example-config-drift', pointer, error.message);
   }
   const actual = [];
   for (const { table, line, pairs } of entries) {
-    if (table.startsWith('env.')) f('example-config-drift', `/exampleConfig#L${line}`, `the example declares an environment table [${table}]; it has none`);
+    if (table.startsWith('env.')) f('example-config-drift', `${pointer}#L${line}`, `the example declares an environment table [${table}]; it has none`);
     const compared = [];
     for (const { key, value, line: at } of pairs) {
-      const where = `/exampleConfig#L${at}`;
+      const where = `${pointer}#L${at}`;
       if (COMPARED_KEYS.has(key)) {
         compared.push([key, key === 'crons' && Array.isArray(value) ? [...value].sort() : value]);
         if ((key === 'account_id' || key === 'database_id') && typeof value === 'string' && !isSafePlaceholder(value)) f('placeholder-real-looking', where, `${key} ${JSON.stringify(value)} ${placeholderProblem(value)}`);
@@ -995,14 +1032,13 @@ function checkExample(plan, source, f) {
       } else f('example-config-drift', where, `the example sets ${key}, which the plan does not describe`);
     }
     if (table === 'send_email') {
-      if (!pairs.some((p) => p.key === 'destination_address')) f('owner-alert-invalid', `/exampleConfig#L${line}`, 'a send_email binding without destination_address can send to any verified address');
-      for (const p of pairs) if (ADDRESS_LIST_KEYS.has(p.key)) f('owner-alert-invalid', `/exampleConfig#L${p.line}`, `${p.key} widens the owner alert beyond its one destination address`);
+      if (!pairs.some((p) => p.key === 'destination_address')) f('owner-alert-invalid', `${pointer}#L${line}`, 'a send_email binding without destination_address can send to any verified address');
+      for (const p of pairs) if (ADDRESS_LIST_KEYS.has(p.key)) f('owner-alert-invalid', `${pointer}#L${p.line}`, `${p.key} widens the owner alert beyond its one destination address`);
     }
     if (compared.length) actual.push(entryText(table, compared));
-    else if (table !== '' && !pairs.some((p) => EXTRA_KEYS.has(p.key))) f('example-config-drift', `/exampleConfig#L${line}`, `the table [${table}] holds nothing the plan describes`);
+    else if (table !== '' && !pairs.some((p) => EXTRA_KEYS.has(p.key))) f('example-config-drift', `${pointer}#L${line}`, `the table [${table}] holds nothing the plan describes`);
   }
   actual.sort();
-  const expected = expectedExamplePairs(plan);
   const minus = (a, b) => {
     const rest = [...b];
     return a.filter((x) => {
@@ -1014,8 +1050,8 @@ function checkExample(plan, source, f) {
   };
   const missing = minus(expected, actual);
   const extra = minus(actual, expected);
-  if (missing.length) f('example-config-drift', '/exampleConfig', `the example lacks ${missing.join('; ')}`);
-  if (extra.length) f('example-config-drift', '/exampleConfig', `the example has ${extra.join('; ')}, which the plan does not`);
+  if (missing.length) f('example-config-drift', pointer, `the example lacks ${missing.join('; ')}`);
+  if (extra.length) f('example-config-drift', pointer, `the example has ${extra.join('; ')}, which the plan does not`);
 }
 
 // ---------------------------------------------------------------------------
@@ -1034,17 +1070,20 @@ export function checkPlanInTree(plan, root = repoRoot, { listConfigs = findWrang
   const matrix = JSON.parse(readText(MATRIX_PATH));
   const lint = lintMatrix(matrix);
   if (!lint.ok) throw new ResourcePlanError('MATRIX_INVALID', `${MATRIX_PATH} fails its lint: ${lint.violations.map((v) => v.invariant).join(', ')}`);
-  const unlisted = listConfigs(root).filter((path) => !PRODUCTION_SOURCES.includes(path) && path !== EXAMPLE_PATH);
+  const unlisted = listConfigs(root).filter((path) => !PRODUCTION_SOURCES.includes(path) && path !== EXAMPLE_PATH && path !== METRICS_EXAMPLE_PATH);
   if (unlisted.length) throw new ResourcePlanError('PRODUCTION_SOURCE_UNLISTED', `${unlisted.join(', ')}: a Wrangler config that is not in PRODUCTION_SOURCES; add it there (with a test) before checking`);
   const production = readProductionSources(readText, PRODUCTION_SOURCES);
-  let exampleSource;
-  try {
-    exampleSource = readText(EXAMPLE_PATH);
-  } catch (error) {
-    throw new ResourcePlanError('EXAMPLE_UNREADABLE', `${EXAMPLE_PATH}: ${error.code ?? error.message}`);
-  }
+  const readExample = (path) => {
+    try {
+      return readText(path);
+    } catch (error) {
+      throw new ResourcePlanError('EXAMPLE_UNREADABLE', `${path}: ${error.code ?? error.message}`);
+    }
+  };
+  const exampleSource = readExample(EXAMPLE_PATH);
+  const metricsExampleSource = readExample(METRICS_EXAMPLE_PATH);
   const exists = (path) => isRepositoryPath(path) && existsSync(join(root, path));
-  return { plan, production, ...checkPlan(plan, { production, matrix, exampleSource, exists }) };
+  return { plan, production, ...checkPlan(plan, { production, matrix, exampleSource, metricsExampleSource, exists }) };
 }
 
 /**

@@ -1,0 +1,173 @@
+import assert from 'node:assert/strict';
+import { createPrivateKey, createPublicKey } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { AdmissionAuthority, MemoryStore, requestReview } from './admission.mjs';
+import { encodePublicKey } from './authority.mjs';
+import { buildGeneration } from './memory.mjs';
+import { recordDigest, repairId } from './schemas.mjs';
+import { VerifiedMemory } from './verified-memory.mjs';
+
+const repository = 'Scenographist/scenographist';
+const before = 'b'.repeat(40);
+const after = 'a'.repeat(40);
+const fingerprint = 'f_' + 'e'.repeat(32);
+const reviewer = { role: 'reviewer', principal: 'reviewer-local' };
+const producer = { role: 'producer', principal: 'producer-local' };
+const key = (seed) => createPrivateKey({
+  key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.alloc(32, seed)]),
+  format: 'der', type: 'pkcs8',
+});
+const reviewerKey = key(7);
+const publicKeys = [[reviewer, reviewerKey], [producer, key(8)]].map(([actor, privateKey]) => ({
+  keyId: actor.principal, identity: actor.role, algorithm: 'Ed25519', status: 'active',
+  publicKey: encodePublicKey(createPublicKey(privateKey)),
+}));
+const rights = { 'repair-guidance': 'granted', evaluation: 'granted', retrieval: 'denied', training: 'denied' };
+const curriculum = JSON.parse(readFileSync(new URL('./fixtures/curriculum/curriculum.json', import.meta.url), 'utf8'));
+const tasks = Array.from({ length: 6 }, (_, i) => ({
+  id: 'task-' + i, capability: 'openings', level: 1, introducedRound: 10,
+}));
+
+function fixture() {
+  const authority = new AdmissionAuthority({ store: new MemoryStore(), publicKeys });
+  const qualified = new Map();
+  const evaluations = new Map();
+  const memory = new VerifiedMemory({
+    authority, qualificationOf: (digest) => qualified.get(digest), evaluationOf: (digest) => evaluations.get(digest),
+    repository, baselineSha: before, tasks, curriculum,
+  });
+  function qualification({ status = 'verified', payload = 'c', verifier = 'regression-local', sourceTasks = [], grant = rights } = {}) {
+    const patchSha256 = payload.repeat(64);
+    const assertion = 'a_' + '1'.repeat(32);
+    const repair = {
+      schema: 'sceno.intelligence.repair/v1', repository, testedSha: after, run: null, status,
+      id: repairId({ fingerprint, beforeSha: before, testedSha: after, patchSha256 }),
+      failure: { fingerprint, beforeSha: before, assertions: [assertion], evidence: ['2'.repeat(64)] },
+      fix: { commits: [after], patchSha256 },
+      verification: { passed: status === 'verified' ? [assertion] : [], failed: status === 'rejected' ? [assertion] : [], evidence: ['3'.repeat(64)] },
+      recordedAt: '2026-12-20T09:00:00Z',
+    };
+    const body = {
+      schema: 'sceno.intelligence.repair-qualification/v1', status, reason: 'synthetic fixture', record: repair,
+      fingerprint, beforeSha: before, afterSha: after, patchSha256,
+      reproduction: { workflow: { runId: 1001 } }, regression: { workflow: { runId: 1002 } },
+    };
+    const digest = recordDigest(body);
+    qualified.set(digest, { verifier, sourceTasks });
+    const pending = requestReview({
+      repository, testedSha: after, subject: { kind: 'repair', digest: recordDigest(repair) }, producer, at: '2026-12-20T10:00:00Z',
+    });
+    authority.submit(pending);
+    const admission = authority.decide(pending.id, recordDigest(pending), {
+      decision: 'approved', reviewer, rights: grant, killSwitchEngaged: false, at: '2026-12-20T11:00:00Z',
+      keyId: reviewer.principal, privateKey: reviewerKey,
+    });
+    return { receipt: { ...body, digest }, admission };
+  }
+  const candidate = (parent, entries) => buildGeneration({ parent: parent.digest, round: parent.round + 1, baseSha: after, entries }).generation;
+  function evidence(purpose, generations, adjust = (rows) => rows) {
+    const subjects = [...new Set(generations.map((g) => g.digest))].sort();
+    const results = adjust(subjects.flatMap((generation) => tasks.map(({ id }) => ({ generation, task: id, passed: true, score: 1 }))));
+    const receipt = { repository, admissionEpoch: authority.epoch(), purpose, generations: subjects, results, tasksDigest: recordDigest(tasks) };
+    const digest = recordDigest(receipt);
+    evaluations.set(digest, receipt);
+    return digest;
+  }
+  return { memory, authority, qualified, qualification, candidate, evidence };
+}
+
+test('memory admission binds a qualified patch to signed independent purpose rights', () => {
+  const { memory, qualification, qualified } = fixture();
+  const good = qualification();
+  const tampered = { ...good.receipt, reason: 'changed' };
+  assert.equal(memory.admit(tampered, good.admission.id).code, 'invalid-qualification');
+  assert.equal(memory.admit(good.receipt, 'unknown').code, 'admission-or-rights');
+  const proof = qualified.get(good.receipt.digest);
+  qualified.delete(good.receipt.digest);
+  assert.equal(memory.admit(good.receipt, good.admission.id).code, 'untrusted-qualification');
+  qualified.set(good.receipt.digest, proof);
+  assert.equal(memory.admit(good.receipt, good.admission.id).entry.kind, 'repair');
+  const failed = qualification({ payload: 'd', status: 'rejected' });
+  assert.equal(memory.admit(failed.receipt, failed.admission.id).entry.kind, 'negative');
+  const same = qualification({ payload: '1', verifier: reviewer.principal });
+  assert.equal(memory.admit(same.receipt, same.admission.id).code, 'not-independent');
+  const forbidden = qualification({ payload: '2', grant: { ...rights, 'repair-guidance': 'denied' } });
+  assert.equal(memory.admit(forbidden.receipt, forbidden.admission.id).code, 'admission-or-rights');
+});
+
+test('promotion rejects forged generations, out-of-range and duplicate scores and reference contamination', () => {
+  const { memory, qualification, candidate, evidence } = fixture();
+  const good = qualification({ sourceTasks: ['task-0', 'task-1'] });
+  const repaired = memory.admit(good.receipt, good.admission.id).entry;
+  const root = memory.active();
+  const invented = candidate(root, [{ id: 'f'.repeat(64) }]);
+  assert.equal(memory.promote(invented, null).code, 'unadmitted-or-rights');
+  const trained = candidate(root, [repaired]);
+  assert.equal(memory.promote(trained, root.digest).code, 'untrusted-evaluation');
+  const duplicate = evidence('promotion', [trained, root], (rows) => [...rows.slice(1), rows[1]]);
+  assert.equal(memory.promote(trained, duplicate).code, 'untrusted-evaluation');
+  const invalidScore = evidence('promotion', [trained, root], ([first, ...rest]) => [{ ...first, score: 1.5 }, ...rest]);
+  assert.equal(memory.promote(trained, invalidScore).code, 'untrusted-evaluation');
+  const result = memory.promote(trained, evidence('promotion', [trained, root]));
+  assert.equal(result.code, 'not-promoted');
+  assert.deepEqual(result.decision.excluded.map(({ task }) => task), ['task-0', 'task-1']);
+
+  const fixture2 = fixture();
+  const other = fixture2.qualification({ sourceTasks: ['task-0'] });
+  const entry = fixture2.memory.admit(other.receipt, other.admission.id).entry;
+  const anchor = fixture2.memory.active();
+  const first = fixture2.candidate(anchor, [entry]);
+  assert.equal(fixture2.memory.promote(first, fixture2.evidence('promotion', [first, anchor])).ok, true);
+  const second = fixture2.candidate(first, []);
+  const next = fixture2.memory.promote(second, fixture2.evidence('promotion', [second, first, anchor]));
+  assert.deepEqual(next.decision.excluded, [{ task: 'task-0', reason: 'contaminated' }]);
+  assert.equal(next.ok, true);
+});
+
+test('curriculum, comparison and revocation share the installed generation and authority epoch', () => {
+  const { memory, authority, qualification, candidate, evidence } = fixture();
+  const good = qualification();
+  const entry = memory.admit(good.receipt, good.admission.id).entry;
+  const root = memory.active();
+  const child = candidate(root, [entry]);
+  const promotion = evidence('promotion', [root, child]);
+  assert.equal(memory.promote(child, promotion).ok, true);
+  const score = evidence('curriculum', [child]);
+  const staleRootScore = evidence('curriculum', [root]);
+  const report = memory.assess(score);
+  assert.equal(report.ok, true);
+  assert.equal(report.progression.state.openings, 1);
+  assert.equal(memory.assess(score).code, 'evaluation-used');
+  const failing = evidence('curriculum', [child], (rows) => rows.map((r) => ({ ...r, passed: false, score: 0 })));
+  const gaps = memory.assess(failing);
+  assert.equal(gaps.progression.state.openings, 0);
+  assert.deepEqual(gaps.requests.find((r) => r.kind === 'research').allowedSources, [...curriculum.approvedSources].sort());
+  const comparison = evidence('comparison', [root, child]);
+  assert.equal(memory.compare(root.digest, comparison).report.tasks, tasks.length);
+  assert.equal(memory.rollback(root.digest).ok, true);
+  assert.equal(memory.assess(score).code, 'untrusted-evaluation');
+  assert.equal(memory.promote(child, promotion).code, 'evaluation-used');
+  const requalified = evidence('promotion', [root, child], (rows) => rows.map((row) => ({ ...row, score: 0.9 })));
+  assert.equal(memory.promote(child, requalified).ok, true);
+  authority.revoke(good.admission.id, recordDigest(good.admission), {
+    by: reviewer, reason: 'rights-withdrawn', at: '2026-12-20T12:00:00Z', keyId: reviewer.principal, privateKey: reviewerKey,
+  });
+  assert.equal(memory.active().digest, root.digest);
+  assert.equal(memory.assess(staleRootScore).code, 'untrusted-evaluation');
+  assert.equal(memory.promote(child, promotion).code, 'unadmitted-or-rights');
+  assert.equal(memory.compare(child.digest, comparison).code, 'not-approved');
+});
+
+
+test('a later positive claim cannot hide a recorded unsuccessful version of the same patch', () => {
+  const { memory, qualification, candidate, evidence } = fixture();
+  const bad = qualification({ status: 'rejected' });
+  const good = qualification();
+  assert.equal(memory.admit(bad.receipt, bad.admission.id).entry.kind, 'negative');
+  const entry = memory.admit(good.receipt, good.admission.id).entry;
+  const root = memory.active();
+  const child = candidate(root, [entry]);
+  assert.equal(memory.promote(child, evidence('promotion', [root, child])).code, 'conflicting-knowledge');
+  assert.equal(memory.active().digest, root.digest);
+});

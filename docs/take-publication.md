@@ -241,7 +241,13 @@ come back unchanged on redeploy, and no migration needs reverting.
     `publication.json` and `receipt.json`. A document that its ZIP holds twice
     is reported as the duplicate entry and not read.
 
-  It then joins the ids (#491), reporting `identity_mismatch: <field>`:
+  It then joins the ids (#491), reporting `identity_mismatch: <field>`.
+  Each published payload must also match the stored file in the named export,
+  byte for byte, with a matching manifest size and digest. The checker writes
+  the receiver drop after all these checks pass. Reverting the checker affects
+  offline verification only.
+
+  The identity checks cover:
   - each take's package, every download link, snapshot and
     `engine/manifest.json` against that take's row; a take without
     `engine/manifest.json` fails;

@@ -19,6 +19,13 @@ import { unauthorized, forbidden } from "../lib/errors";
 /** Paths reachable without a session. Everything else under /api requires one. */
 const PUBLIC_PATHS = new Set([
   "/api/health",
+  // Fleet fixture routes perform their own one-use enrollment or node authentication.
+  "/api/fleet/v1/enroll",
+  "/api/fleet/v1/rotate",
+  "/api/fleet/v1/heartbeat",
+  "/api/fleet/v1/claim",
+  "/api/fleet/v1/renew",
+  "/api/fleet/v1/complete",
   "/api/release",
   "/api/capabilities",
   "/api/auth/login",

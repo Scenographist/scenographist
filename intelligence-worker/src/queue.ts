@@ -17,7 +17,7 @@ import { sha256Hex } from './verify.ts';
 
 /** Resource plan queues[0].maxRetries: a message is delivered at most 1 + MAX_RETRIES times. */
 export const MAX_RETRIES = 3;
-/** The longest retry delay Cloudflare Queues accepts (12 hours). */
+/** The longest retry delay used here: 12 hours, our choice. Cloudflare Queues accepts up to 24 hours (86,400 s). */
 export const MAX_DELAY_SECONDS = 43_200;
 /** At most this many messages per sendBatch (the Queues limit is 100). */
 export const DISPATCH_LIMIT = 100;
@@ -51,11 +51,13 @@ export interface DlqMetrics {
 
 declare const dlqMetricsBinding: unique symbol;
 /**
- * INTEL_DLQ_METRICS as the Worker's Env declares it: a producer binding on
- * the dead-letter queue (resource plan: metrics-only, sendCalls forbidden).
- * At run time it has send and sendBatch, so the type is all that stands in
- * the way: like KeysBinding it has no methods, so tsc refuses metrics(),
- * send and sendBatch on it alike, and only readDlqMetrics accepts it. The
+ * INTEL_DLQ_METRICS as the Worker's Env declares it: a service binding to
+ * the metrics-only Worker (../dlq-metrics/index.ts), which alone holds a
+ * producer on the dead-letter queue (resource plan metricsWorker). At run
+ * time metrics() is the one RPC method it answers; send and sendBatch do not
+ * exist on it. The type keeps the use as narrow as the plan declares it:
+ * like KeysBinding it has no methods, so tsc refuses metrics(), send and
+ * sendBatch on it alike, and only readDlqMetrics accepts it. The
  * static check in test/binding-check.ts limits where it and send are named,
  * refuses the any type, `arguments` and Reflect in src/, and pins
  * readDlqMetrics's body.
@@ -137,26 +139,26 @@ export async function deadLetter(db: D1Batchable, p: { batchId: string; kind: st
 
 export type ProcessOutcome = { ok: true } | { ok: false; permanent: true; reason: 'object-missing' | 'digest-mismatch' } | { ok: false; permanent: false; code: string };
 
-/**
- * The processing step of #601: the batch's bytes are still in quarantine and
- * still hash to its batch id. Read-only, so idempotent. #602 adds the move to
- * INTEL_OBJECTS after it, under the same rule.
- */
+/** Verify the quarantine bytes once and pass the same buffer to promotion. */
+export async function readVerifiedQuarantine(
+  quarantine: R2Readable, message: OutboxMessage, maxBytes = 1_048_576,
+): Promise<{ ok: true; bytes: Uint8Array } | Exclude<ProcessOutcome, { ok: true }>> {
+  try {
+    const object = await quarantine.get(message.quarantineKey);
+    if (!object) return { ok: false, permanent: true, reason: 'object-missing' };
+    if (object.size !== undefined && object.size > maxBytes) return { ok: false, permanent: true, reason: 'digest-mismatch' };
+    const bytes = new Uint8Array(await object.arrayBuffer());
+    if (bytes.byteLength > maxBytes || (await sha256Hex(bytes)) !== message.batchId)
+      return { ok: false, permanent: true, reason: 'digest-mismatch' };
+    return { ok: true, bytes };
+  } catch {
+    return { ok: false, permanent: false, code: 'quarantine-unavailable' };
+  }
+}
+
 export async function verifyQuarantined(quarantine: R2Readable, message: OutboxMessage): Promise<ProcessOutcome> {
-  let object: { arrayBuffer(): Promise<ArrayBuffer> } | null;
-  try {
-    object = await quarantine.get(message.quarantineKey);
-  } catch {
-    return { ok: false, permanent: false, code: 'quarantine-unavailable' };
-  }
-  if (!object) return { ok: false, permanent: true, reason: 'object-missing' };
-  let bytes: Uint8Array;
-  try {
-    bytes = new Uint8Array(await object.arrayBuffer());
-  } catch {
-    return { ok: false, permanent: false, code: 'quarantine-unavailable' };
-  }
-  return (await sha256Hex(bytes)) === message.batchId ? { ok: true } : { ok: false, permanent: true, reason: 'digest-mismatch' };
+  const outcome = await readVerifiedQuarantine(quarantine, message);
+  return outcome.ok ? { ok: true } : outcome;
 }
 
 /** Exponential backoff for a transient failure: 30 s, 60 s, 120 s ..., at most MAX_DELAY_SECONDS. */

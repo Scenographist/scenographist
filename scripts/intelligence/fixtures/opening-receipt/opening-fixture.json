@@ -1,0 +1,119 @@
+{
+  "schema": "scenographist.opening-boundary-fixture/v1",
+  "revision": 7,
+  "wall": {
+    "position": [
+      0,
+      1.5,
+      0
+    ],
+    "size": [
+      6,
+      3,
+      0.2
+    ]
+  },
+  "openingSize": [
+    1,
+    1,
+    0.2
+  ],
+  "openings": [
+    {
+      "id": "centre-above",
+      "position": [
+        0.0,
+        1.5,
+        0.101000001
+      ]
+    },
+    {
+      "id": "centre-below",
+      "position": [
+        0.0,
+        1.5,
+        0.100999999
+      ]
+    },
+    {
+      "id": "centre-exact",
+      "position": [
+        0.0,
+        1.5,
+        0.101
+      ]
+    },
+    {
+      "id": "end-above",
+      "position": [
+        2.501000001,
+        1.5,
+        0.0
+      ]
+    },
+    {
+      "id": "end-below",
+      "position": [
+        2.500999999,
+        1.5,
+        0.0
+      ]
+    },
+    {
+      "id": "end-exact",
+      "position": [
+        2.501,
+        1.5,
+        0.0
+      ]
+    },
+    {
+      "id": "head-above",
+      "position": [
+        0.0,
+        2.501000001,
+        0.0
+      ]
+    },
+    {
+      "id": "head-below",
+      "position": [
+        0.0,
+        2.500999999,
+        0.0
+      ]
+    },
+    {
+      "id": "head-exact",
+      "position": [
+        0.0,
+        2.501,
+        0.0
+      ]
+    },
+    {
+      "id": "sill-above",
+      "position": [
+        0.0,
+        0.498999999,
+        0.0
+      ]
+    },
+    {
+      "id": "sill-below",
+      "position": [
+        0.0,
+        0.499000001,
+        0.0
+      ]
+    },
+    {
+      "id": "sill-exact",
+      "position": [
+        0.0,
+        0.499,
+        0.0
+      ]
+    }
+  ]
+}

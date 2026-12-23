@@ -5,11 +5,42 @@ repaired it, and keeps attempts that did not work. It reads `test-events/v1`
 documents (SCENO-INT-04, #641) and Git objects. It has no npm dependencies and
 does not run tests, change a job or read a token.
 
-The schema is provisional. SCENO-INT-03 (#583, Session 01) owns the closed
-schemas. Until it lands, `validateRepair()` is the closed check. The
-test-events input is checked only for the fields read here; its full check is
-`validateTestEvents()` in #641. Collecting events from past runs is
-SCENO-INT-16 (#596), and this module does not do it.
+There are two record types. `repair.mjs` writes an advisory
+`repair-assessment/v1` from loose files. `repair-qualification.mjs` writes the
+shared #583 `repair/v1` from trusted CI artifacts, with full test-event
+validation. Only the second can be admitted.
+
+Assessments were first named `repair/v1` too, which #583 then defined with
+different fields. A file written under the old name is now refused by both
+validators; run `repair.mjs verify` again to get a new one.
+Historical artifact collection remains part of #596.
+
+## Trusted qualification
+
+`repair-qualification.mjs` is the entry point for admission-ready records. Call
+`qualifyRepair({ root, fingerprint, reproduction, regression, trusted, recordedAt, history })`
+with two artifact members as `{ manifest, bytes }`. Provide `trusted.reproduction`
+and `trusted.regression` separately from the artifacts. The verifier checks the
+manifest digest, repository, exact revision, workflow, run, attempt, job and
+artifact name, then hashes and parses the selected member. The selected path
+comes from trusted metadata. The qualified result cites both manifest and member
+digests. Collectors can replay verification by supplying the same evidence and
+trusted metadata.
+
+Qualification checks the full test-event documents against #583 and the runner
+totals. The Git repair must be an ordered first-parent descendant (up to 64
+fix commits). An independent regression comes from a different trusted CI run
+on the same workflow and job. A verified result requires the original test
+source at both commits, preservation of the earlier suite scope, and a passing
+regression suite. The result holds a closed #583 `repair/v1` record for a
+verified repair or a reproduced unsuccessful repair with failing assertions.
+It keeps an explicit unverified qualification for missing, skipped, setup-only
+or same-run evidence. Previously rejected patches in the trusted history stay
+unverified on later passes.
+
+The assessment record below is advisory: its CLI reads loose files, and
+self-reported run IDs do not establish independent evidence. Keep assessments
+separate from the trusted qualification ledger.
 
 ## Fingerprint
 
@@ -26,11 +57,11 @@ failing test has the same fingerprint at every commit and on every machine.
 Renaming the test, its `describe` block or its file gives it a new assertion ID
 and so a new fingerprint (see #641).
 
-## Repair record
+## Assessment record
 
 | Field | Content |
 |---|---|
-| `schema` | `sceno.intelligence.repair/v1` |
+| `schema` | `sceno.intelligence.repair-assessment/v1` |
 | `fingerprint` | `{id, failureClass, file, assertionId}`. The validator recomputes `id` from the other fields. |
 | `repository`, `suite` | from the events. Before and after must match. |
 | `beforeSha`, `afterSha` | the `testedSha` of each events document |
@@ -81,8 +112,8 @@ node scripts/intelligence/repair.mjs verify before.events.json after.events.json
 
 | Exit | Meaning |
 |---|---|
-| 0 | written; `verify`: `verified` |
-| 1 | written; not verified |
+| 0 | fingerprints written |
+| 1 | advisory attempt written |
 | 2 | nothing written: unreadable or incomplete events, a bad fingerprint, or a commit this repository does not have |
 
 ## Evidence (actual runs, 19 December 2026)

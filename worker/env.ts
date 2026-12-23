@@ -96,10 +96,8 @@ export interface Variables {
     id: string;
     clientKind: string;
     sceneId: string | null;
-    /** #142: "read" tokens list and read scenes only. */
-    access?: "read" | "write";
-    /** #142: issued through OAuth (expiring, resource-bound). */
-    oauth?: boolean;
+    /** #142: client ID for a delegated OAuth grant, null for app tokens. */
+    oauthClientId: string | null;
   };
   /**
    * Set only by the session-cookie branch of requireAuth: how this session

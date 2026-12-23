@@ -7,6 +7,7 @@
  *   ROUTE_MEASUREMENTS=1 npx playwright test tests/e2e/route-measurements.spec.ts --trace off
  *
  * Optional: ROUTE_SAMPLES (default 3), ROUTE_PROFILE (constrained-4g | unthrottled).
+ * ROUTE_FIELD=1 measures the venue in a 390 × 844 touch layout instead.
  */
 import { expect, test, type Browser, type BrowserContext, type CDPSession, type Page } from '@playwright/test';
 import { expertWorkspace } from './expert-workspace';
@@ -21,6 +22,8 @@ import { rendererInfo } from './renderer-info';
 import { largeGridGlb, NETWORK_PROFILES, sha256, venueObjects, VENUE_BOUNDS, type NetworkProfile } from './measurement-fixtures';
 
 const GROUP = 'route-measurements';
+const FIELD = process.env.ROUTE_FIELD === '1';
+const viewport = FIELD ? { width: 390, height: 844 } : { width: 1440, height: 900 };
 const SAMPLES = Math.max(1, Number(process.env.ROUTE_SAMPLES ?? 3));
 const PROFILE = (process.env.ROUTE_PROFILE ?? 'constrained-4g') as NetworkProfile;
 
@@ -172,7 +175,8 @@ async function newOwnerContext(browser: Browser) {
 async function newSampleContext(browser: Browser, baseURL: string) {
   const dir = await mkdtemp(join(tmpdir(), 'route-measure-'));
   const context = await browser.browserType().launchPersistentContext(dir, {
-    baseURL, viewport: { width: 1440, height: 900 },
+    baseURL, viewport,
+    ...(FIELD ? { hasTouch: true, isMobile: true, deviceScaleFactor: 3 } : {}),
     executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined,
     args: ['--enable-unsafe-swiftshader'],
   });
@@ -189,7 +193,17 @@ async function loadOnce(page: Page, spec: RouteSpec, net: Awaited<ReturnType<typ
   const stopHeap = await heapSampler(net.cdp);
   await page.goto(spec.route, { waitUntil: 'load' });
   let firstEditableMs: number | null = null;
-  if (spec.editableName) {
+  if (spec.editableName && FIELD) {
+    // Prove the Field route can actually select the named object and reach its
+    // edit control. A canvas or enabled sheet opener alone does not pin this.
+    await expect(page.getByTestId('field-viewport').locator('canvas')).toBeVisible();
+    await page.getByRole('button', { name: /^Select Q$/ }).tap();
+    await page.getByRole('button', { name: spec.editableName, exact: true }).tap();
+    await expect(page.getByRole('button', { name: 'Dimensions' })).toBeEnabled();
+    firstEditableMs = await page.evaluate(() => new Promise<number>(resolve => {
+      requestAnimationFrame(() => resolve(performance.now()));
+    }));
+  } else if (spec.editableName) {
     await page.waitForFunction(() => (window as unknown as { __firstEditable?: number }).__firstEditable !== undefined, undefined, { timeout: 120_000 });
     firstEditableMs = await page.evaluate(() => (window as unknown as { __firstEditable: number }).__firstEditable);
   }
@@ -239,7 +253,8 @@ async function orbit(page: Page) {
   const box = (await page.getByLabel('Scene viewport').locator('canvas').first().boundingBox())!;
   const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
   await page.mouse.move(cx, cy); await page.mouse.down();
-  for (let i = 0; i < 120; i++) { await page.mouse.move(cx + 300 * Math.sin(i / 19), cy + 60 * Math.sin(i / 31)); await page.waitForTimeout(25); }
+  const horizontal = Math.min(300, box.width * 0.4);
+  for (let i = 0; i < 120; i++) { await page.mouse.move(cx + horizontal * Math.sin(i / 19), cy + 60 * Math.sin(i / 31)); await page.waitForTimeout(25); }
   await page.mouse.up();
   const frames = (await page.evaluate(() => (window as unknown as { __frames: number[] }).__frames)).slice(1).sort((a, b) => a - b);
   const q = (p: number) => frames[Math.min(frames.length - 1, Math.floor(p * frames.length))];
@@ -260,7 +275,9 @@ async function backgroundResume(page: Page, cdp: CDPSession, context: BrowserCon
   const nextFrameMs = Date.now() - resumed;
   let editVisibleMs: number | null = null;
   try {
+    if (FIELD) await page.getByRole('button', { name: /^Select Q$/ }).tap();
     await expect(page.getByRole('button', { name: renamed, exact: true })).toBeVisible({ timeout: 30_000 });
+    if (FIELD) await page.keyboard.press('Escape');
     editVisibleMs = Date.now() - resumed;
   } catch { /* reported as not recovered */ }
   // Put the name back so later samples find the same object.
@@ -303,7 +320,9 @@ test('records cold/warm route transfer, first editable frame, orbit, heap and re
     if (await button.isVisible()) await button.click();
     await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible({ timeout: 60_000 });
   };
-  const routes: RouteSpec[] = [
+  const routes: RouteSpec[] = FIELD
+    ? [{ route: `/studio/${venue.id}?field=1`, label: 'Field · venue (208 objects)', editableName: 'Stage' }]
+    : [
     { route: '/', label: 'Landing' },
     { route: '/projects', label: 'Projects' },
     { route: `/studio/${venue.id}`, label: 'Studio · venue (208 objects)', editableName: 'Stage', settle: dress },
@@ -326,14 +345,16 @@ test('records cold/warm route transfer, first editable frame, orbit, heap and re
       page.on('pageerror', (e) => errors.push(`${spec.label}: ${e.message}`));
       await page.addInitScript(() => performance.setResourceTimingBufferSize(10000));
       await page.addInitScript(longTaskProbe);
-      if (spec.editableName) await page.addInitScript(editableProbe, spec.editableName);
+      if (spec.editableName && !FIELD) await page.addInitScript(editableProbe, spec.editableName);
       const net = await recordNetwork(page, PROFILE);
       cold.push(await loadOnce(page, spec, net, wire));
       warm.push(await loadOnce(page, spec, net, wire)); // same context: HTTP cache warm
       if (spec.editableName && s === 0) {
         renderer ??= await rendererInfo(page);
         orbitResult = await orbit(page);
-        resume = await backgroundResume(page, net.cdp, context, spec.route.split('/').pop()!, spec.editableName === 'Stage' ? 'stage' : 'grid');
+        const id = new URL(spec.route, wire.url).pathname.split('/').pop()!;
+        resume = await backgroundResume(page, net.cdp, context, id, spec.editableName === 'Stage' ? 'stage' : 'grid');
+        if (FIELD) await info.attach('field-390', { body: await page.screenshot(), contentType: 'image/png' });
       }
       await close();
     }
@@ -346,9 +367,9 @@ test('records cold/warm route transfer, first editable frame, orbit, heap and re
   const report = {
     issue: 157,
     recordedAt: new Date().toISOString(),
-    label: 'Desktop Chromium (headless) with CDP network emulation. Not a phone or tablet measurement.',
+    label: FIELD ? 'Desktop Chromium with an emulated touch display (DPR 3). Not physical-phone evidence.' : 'Desktop Chromium (headless) with CDP network emulation. Not a phone or tablet measurement.',
     app: { version: pkg.version, commit: process.env.GITHUB_SHA ?? (await git('rev-parse', 'HEAD')), dirty: (await git('status', '--porcelain', '--untracked-files=no')).length > 0 },
-    browser: { name: browserName, version: browser.version(), viewport: '1440×900', renderer },
+    browser: { name: browserName, version: browser.version(), viewport: `${viewport.width}×${viewport.height}`, renderer },
     network: { profile: PROFILE, ...NETWORK_PROFILES[PROFILE] },
     fixtures: {
       venue: { objects: objects.length, sha256: sha256(JSON.stringify(objects)) },
@@ -361,7 +382,9 @@ test('records cold/warm route transfer, first editable frame, orbit, heap and re
       wire: 'wireBytesSettled / wireBytesAtFirstEditable: every byte the server sent through a loopback TCP proxy during the load (HTTP and WebSocket, headers included); AtFirstEditable is read just after the first editable frame is detected. This is the authoritative transfer figure.',
       transfer: 'Per-category split from Resource Timing transferSize per entry (headers plus encoded body; 0 from cache, ~300 B for a 304), grouped by resource; a non-cache entry reporting transferSize 0 counts its encodedBodySize and is flagged estimated. bytesAtFirstEditable counts entries whose responseEnd precedes the first editable frame; bytesSettled adds the route settle step and 3 s. WebSocket frames are not counted.',
       contentVisibleMs: 'Large-asset route only: performance.now() once the viewport stats report the GLB triangles (polled by Playwright, so an upper bound).',
-      firstEditableMs: 'performance.now() at the first animation frame after the viewport canvas exists and the named object is an enabled outliner button. Studio routes only.',
+      firstEditableMs: FIELD
+        ? 'First observed animation frame after Select, the named object selection and enabled Dimensions. Includes Playwright interaction latency.'
+        : 'performance.now() at the first animation frame after the viewport canvas exists and the named object is an enabled outliner button. Studio routes only.',
       orbit: 'One sample: requestAnimationFrame deltas while dragging across the viewport for 120 moves 25 ms apart, after the settle step.',
       served: 'Per category from CDP Network.responseReceived: network200 (full body), revalidated304 (conditional request, empty body), fromCache (disk or memory cache, no request), and the Cache-Control values the server sent.',
       assetFetch: 'Large-asset route only, from Resource Timing on the /api/assets/ entry that finished last: startTime (when the app issued the fetch), its offset from the first editable frame, and responseStart / responseEnd relative to it (first and last byte, from the network or the disk cache).',

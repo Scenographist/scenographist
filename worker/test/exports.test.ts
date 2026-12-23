@@ -732,6 +732,23 @@ describe("per-pack options", () => {
     }
   });
 
+  it("pins an explicit engine profile while preserving queued legacy writers and public request options", async () => {
+    const profiled = await createPackage("engine", { target: "godot4", collision: false });
+    const legacy = await createPackage("engine", { target: "godot4" });
+    // An already-queued request from the previous release has no internal profile.
+    await env.DB.prepare("UPDATE export_packages SET options = ? WHERE id = ?")
+      .bind(JSON.stringify({ target: "godot4" }), legacy).run();
+    const row = await env.DB.prepare("SELECT options FROM export_packages WHERE id = ?").bind(profiled).first<string>("options");
+    expect(JSON.parse(row!)).toMatchObject({ engineWriterProfile: 1 });
+    await handleQueueBatch(batch(sent.map((m) => m.body)), env);
+    const manifest = async (id: string) => (await requestAs(user, `/api/exports/${id}/files/engine/manifest.json`)).json();
+    expect(await manifest(profiled)).toMatchObject({ profile: { version: 1, collision: "absent" } });
+    expect(await manifest(legacy)).not.toHaveProperty("profile");
+    const body = await (await status(profiled)).json();
+    expect(body).toMatchObject({ options: { target: "godot4", collision: false } });
+    expect(body).not.toHaveProperty("options.engineWriterProfile");
+  });
+
   it("refuses unknown option values", async () => {
     for (const options of [{ textureSize: 999 }, { lods: "lod5" }, { planScale: 33 }, { paper: "Letter" }, { blockout: "hide" }]) {
       const res = await requestAs(user, `/api/scenes/${scene.id}/exports/plan`, json("POST", { kind: "stage", options }));

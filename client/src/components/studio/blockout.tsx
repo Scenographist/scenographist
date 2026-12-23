@@ -36,6 +36,7 @@ import {useExperienceTools} from '@/components/experience/experience-tools';
 import { AvInspector } from '@/components/experience/av-inspector';
 import { experienceOf, reorderExperienceStops } from '@shared/lens/experience/saved';
 import { avOf } from '@shared/lens/experience/av-scene';
+import type { JourneyBeat } from '@shared/lens/experience/journey-views';
 import { JourneyRail } from '@/components/experience/journey-rail';
 import { ExperienceHelp } from '@/components/experience/experience-help';
 import { journeyLabels, journeyZoneAt, noJourneySelection, reconcileJourneySelection, selectJourneyStop, selectJourneyZone, type JourneySelection } from '@/components/experience/journey-selection';
@@ -123,6 +124,8 @@ export function BlockoutWorkspace({
   onSelect,
   onEdit,
   disabled,
+  unsaved,
+  unsavedReason,
   assetUrl,
   onDress,
   estimate,
@@ -139,6 +142,9 @@ export function BlockoutWorkspace({
   onSelect: (id: string, extend: boolean) => void;
   onEdit: (ops: SceneOp[]) => void;
   disabled: boolean;
+  /** A held edit is still on screen and is not a storage acknowledgement. */
+  unsaved?: boolean;
+  unsavedReason?: string | null;
   assetUrl: (key: string) => string;
   onDress: () => void;
   estimate?: ReactNode;
@@ -176,6 +182,14 @@ export function BlockoutWorkspace({
     [order[i], order[to]] = [order[to], order[i]];
     setJourney(selectJourneyStop(plan, stopId));
     void experience.save(reorderExperienceStops(plan, route.id, order));
+  };
+  const saveBeat = async (beat: JourneyBeat) => {
+    if (!plan || experience.blocked) return;
+    const next = structuredClone(plan);
+    const route = next.routes.find(candidate => candidate.stopIds.includes(beat.stopId));
+    if (!route) return;
+    route.beats = [...(route.beats ?? []).filter(existing => existing.stopId !== beat.stopId), beat];
+    await experience.save(next);
   };
   useEffect(() => { if (drawKind && objectToolsDetails.current) objectToolsDetails.current.open = true; }, [drawKind, !!plan]);
   const cancelPlanning=useRef(experience.cancelDrawing);cancelPlanning.current=experience.cancelDrawing;
@@ -285,7 +299,7 @@ export function BlockoutWorkspace({
         {experience.panel}
         <ExperienceHelp plan={plan} zoneId={selectedJourney.zoneId} stopId={selectedJourney.stopId} avSaved={!!avOf(scene)} canEdit />
       </div>
-      <AvInspector scene={scene} selected={selected} onSelect={id => selectObject(id, false)} onEdit={onEdit} disabled={disabled} refused={refused} journey={plan ? selectedJourney : undefined} onJourneyZone={chooseZone} requestOpen={avRequest} />
+      <AvInspector scene={scene} selected={selected} onSelect={id => selectObject(id, false)} onEdit={onEdit} disabled={disabled} unsaved={unsaved} unsavedReason={unsavedReason} refused={refused} journey={plan ? selectedJourney : undefined} onJourneyZone={chooseZone} requestOpen={avRequest} />
       <div className={`flex ${experience.active ? 'flex-none min-h-[360px] lg:flex-1' : 'flex-1 min-h-0'}`}>
         {!plan && objectTools}
         {plan ? <div className="flex min-w-0 flex-1 flex-col lg:flex-row" data-testid="experience-workspace" role="region" aria-label="Experience plan workspace">
@@ -301,7 +315,7 @@ export function BlockoutWorkspace({
                 onDraw={draw => { onDismissRefused?.(); onEdit([drawToOp(scene, draw)]); }} />
             </div>
           </div>
-          <JourneyRail plan={plan} selection={selectedJourney} onStop={id => setJourney(selectJourneyStop(plan, id))} onZone={chooseZone}
+          <JourneyRail plan={plan} scene={scene} onBeat={saveBeat} selection={selectedJourney} onStop={id => setJourney(selectJourneyStop(plan, id))} onZone={chooseZone}
             onRoute={id => setJourney({ ...noJourneySelection, routeId: id })}
             onSegment={(routeId, segmentId) => setJourney({ ...noJourneySelection, routeId, segmentId })}
             onMove={moveStop} onInspect={returnFocus => setAvRequest(r => ({ key: (r?.key ?? 0) + 1, returnFocus }))}

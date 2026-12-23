@@ -7,6 +7,8 @@
 //    consumer processes the batch on its first delivery (D1 counts trigger writes, R13-D1-CHANGES-1).
 //  - the owner alert passes workerd's own send_email binding, which refuses one without Message-ID
 //    (R14-ALERT-MSGID-1).
+//  - the main Worker reads the dead-letter queue's metrics through the real metrics-only Worker
+//    (dlq-metrics/index.ts, #601), and nothing it holds can send to that queue.
 //
 // Harness only, not the deploy: schemas.mjs reads its schemas with node:fs and json-schema.mjs resolves
 // import.meta.url at load, and workerd has neither the repository's files nor a module URL for a bundle.
@@ -101,6 +103,12 @@ async function bundle(opts: BundleOpts): Promise<string> {
   return res.outputFiles[0].text;
 }
 
+/** The metrics-only Worker, bundled as written. `queueProducers` is its one binding on the real local dead-letter queue. */
+async function metricsWorker(binding: object = { queueProducers: { INTEL_DLQ: 'intel-dlq' } }) {
+  const res = await build({ entryPoints: [`${repo}intelligence-worker/dlq-metrics/index.ts`], bundle: true, format: 'esm', platform: 'neutral', write: false, external: ['cloudflare:*'] });
+  return { name: 'dlq-metrics', modules: true, script: res.outputFiles[0].text, compatibilityDate: '2026-08-01', ...binding };
+}
+
 /** SQL statements of a migration, a trigger body kept whole. */
 function statements(sql: string): string[] {
   const out: string[] = [];
@@ -139,15 +147,16 @@ async function run(opts: BundleOpts): Promise<Run> {
     return (write as (...a: unknown[]) => boolean)(chunk, ...rest);
   }) as typeof process.stdout.write;
   const mf = new Miniflare(
-    convertV4MiniflareOptions({
+    convertV4MiniflareOptions({ workers: [{
       name: 'intel',
       modules: true,
       script: await bundle(opts),
       compatibilityDate: '2026-08-01',
       compatibilityFlags: ['nodejs_compat'],
       d1Databases: ['INTEL_DB', 'INTEL_KEYS'],
-      r2Buckets: ['INTEL_QUARANTINE'],
-      queueProducers: { INTEL_QUEUE: 'intel-q', INTEL_DLQ_METRICS: 'intel-dlq' },
+      r2Buckets: ['INTEL_QUARANTINE', 'INTEL_OBJECTS'],
+      queueProducers: { INTEL_QUEUE: 'intel-q' },
+      serviceBindings: { INTEL_DLQ_METRICS: 'dlq-metrics' },
       queueConsumers: { 'intel-q': { maxBatchTimeout: 1, maxRetries: 1 } },
       ...(opts.alert
         ? {
@@ -155,7 +164,7 @@ async function run(opts: BundleOpts): Promise<Run> {
             bindings: { INTEL_ALERT_FROM: 'alerts@example.invalid', INTEL_ALERT_TO: 'owner@example.invalid' },
           }
         : {}),
-    } as never),
+    }, await metricsWorker()] } as never),
   );
   try {
     const db = await mf.getD1Database('INTEL_DB');
@@ -278,6 +287,54 @@ test('workerd: under the lockdown every built-in hook is refused, no key is writ
   // The control run would have changed them: the snapshot sees such work.
   assert.deepEqual(r.dlqCheck?.control.cron, { outcome: 'ok', noRetry: false });
   for (const t of ['ingestion_nonces', 'reconciliation_findings', 'batch_lifecycle']) assert.ok(r.dlqCheck?.control.changed.includes(t), `${t} in ${r.dlqCheck?.control.changed}`);
+});
+
+/** Calls everything a caller could try on the metrics binding, and the same on a direct producer (the control). */
+const BINDING_PROBE = `export default { async fetch(_request, env) {
+  const out = {};
+  const attempt = async (name, run) => { try { out[name] = { ok: await run() }; } catch (e) { out[name] = { error: String(e) }; } };
+  const b = env.INTEL_DLQ_METRICS;
+  await attempt('metrics', async () => { const m = await b.metrics(); return { ...m, date: m.oldestMessageTimestamp instanceof Date }; });
+  await attempt('send', () => b.send({ forged: true }));
+  await attempt('sendBatch', () => b.sendBatch([{ body: { forged: true } }]));
+  await attempt('env', () => b.env);
+  await attempt('env.INTEL_DLQ.send', () => b.env.INTEL_DLQ.send({ forged: true }));
+  await attempt('ctx', () => b.ctx);
+  await attempt('fetch', async () => (await b.fetch('https://dlq.invalid/')).status);
+  await attempt('direct producer', async () => { await env.DIRECT.send({ forged: true }); return 'sent'; });
+  return Response.json(out);
+} };`;
+
+test('workerd: through the metrics-only Worker only metrics() answers; send does not exist, while a direct producer sends (the control)', { timeout: 120_000 }, async () => {
+  const probe = async (metrics: object, extra: object[] = []) => {
+    const mf = new Miniflare(convertV4MiniflareOptions({ workers: [
+      { name: 'probe', modules: true, script: BINDING_PROBE, compatibilityDate: '2026-08-01', serviceBindings: { INTEL_DLQ_METRICS: 'dlq-metrics' }, queueProducers: { DIRECT: 'intel-dlq' } },
+      metrics,
+      ...extra,
+    ] } as never));
+    try {
+      return (await (await mf.dispatchFetch('https://probe.invalid/')).json()) as Record<string, { ok?: unknown; error?: string }>;
+    } finally {
+      await mf.dispose();
+    }
+  };
+  const r = await probe(await metricsWorker());
+  assert.deepEqual(r.metrics, { ok: { backlogCount: 0, backlogBytes: 0, oldestMessageTimestamp: null, date: false } });
+  for (const name of ['send', 'sendBatch', 'env', 'env.INTEL_DLQ.send', 'ctx']) assert.match(r[name].error ?? 'no error', /does not implement the method/, name);
+  assert.match(r.fetch.error ?? 'no error', /does not export a fetch/);
+  assert.deepEqual(r['direct producer'], { ok: 'sent' });
+
+  // The local queue always reports 0, so a stand-in queue gives other figures: they pass through, a Date stays a Date, and extra fields are dropped.
+  const queue = (metrics: string) => ({
+    name: 'queue', modules: true, compatibilityDate: '2026-08-01',
+    script: `import { WorkerEntrypoint } from 'cloudflare:workers';\nexport default class extends WorkerEntrypoint { async metrics() { ${metrics} } }`,
+  });
+  const standIn = await metricsWorker({ serviceBindings: { INTEL_DLQ: 'queue' } });
+  const busy = await probe(standIn, [queue("return { backlogCount: 3, backlogBytes: 120, oldestMessageTimestamp: new Date('2026-12-01T00:00:00Z'), payload: 'x' };")]);
+  assert.deepEqual(busy.metrics, { ok: { backlogCount: 3, backlogBytes: 120, oldestMessageTimestamp: '2026-12-01T00:00:00.000Z', date: true } });
+  // A failing queue reaches the caller as a failure, never as an empty queue.
+  const broken = await probe(standIn, [queue("throw new Error('queue unavailable');")]);
+  assert.match(broken.metrics.error ?? 'no error', /queue unavailable/);
 });
 
 test('workerd control: send_email refuses the owner alert without a Message-ID, so it stays pending', { timeout: 120_000 }, async () => {

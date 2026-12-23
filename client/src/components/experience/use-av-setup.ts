@@ -5,7 +5,7 @@ import {
 } from '@shared/lens/experience/av-scene';
 import type { RefusedEdit } from '@/hooks/use-scene';
 
-export function useAvSetup(scene: Scene, key: AvSetupKey, disabled: boolean, refused?: RefusedEdit | null) {
+export function useAvSetup(scene: Scene, key: AvSetupKey, disabled: boolean, refused?: RefusedEdit | null, unsaved?: boolean, unsavedReason?: string | null) {
   const stored = avOf(scene, key), signature = JSON.stringify(stored);
   const [draft, setDraft] = useState<SavedAv>(() => stored ?? emptyAv());
   const [error, setError] = useState('');
@@ -23,20 +23,29 @@ export function useAvSetup(scene: Scene, key: AvSetupKey, disabled: boolean, ref
       return;
     }
     const attempt = submission.current;
-    // The pending Studio snapshot is optimistic. Keep each draft until its own save is acknowledged.
+    // useScene publishes an optimistic snapshot while disabled/pending, and
+    // again while a 5xx hold keeps that snapshot on screen. Neither is a
+    // storage acknowledgement and must not replace a staged draft.
     if (disabled) {
       if (attempt) attempt.waited = true;
       return;
     }
     if (attempt) {
-      const acknowledged = signature === JSON.stringify(savedAvSchema.parse(attempt.value));
+      const acknowledged = !unsaved && signature === JSON.stringify(savedAvSchema.parse(attempt.value));
       const rejection = refused && Date.parse(refused.time) >= attempt.startedAt
         && refused.ops.some(op => op.type === 'set scene setting' && op.key === key);
+      // The form is open while a write is held: typing since then is a newer draft.
+      const keep = JSON.stringify(draft) !== JSON.stringify(attempt.value);
       if (acknowledged) {
-        setDraft(stored ?? emptyAv());
+        if (!keep) setDraft(stored ?? emptyAv());
         setError('');
+      } else if (unsaved) {
+        setError(unsavedReason || 'AV setup was not saved. Review the scene and retry.');
+        setSaving(false);
+        attempt.waited = true;
+        return;
       } else if (attempt.waited || rejection) {
-        setDraft(attempt.value);
+        if (!keep) setDraft(attempt.value);
         setError(rejection ? refused!.message : 'AV setup was not saved. Review the scene and retry.');
       } else return;
       submission.current = null;
@@ -49,7 +58,7 @@ export function useAvSetup(scene: Scene, key: AvSetupKey, disabled: boolean, ref
       setError('');
       loaded.current = { sceneId: scene.id, signature };
     }
-  }, [scene.id, key, signature, disabled, refused?.time]);
+  }, [scene.id, key, signature, disabled, unsaved, unsavedReason, refused?.time, draft]);
 
   const { parsed, resolved, report } = useMemo(() => {
     const parsed = savedAvSchema.safeParse(draft);
@@ -58,7 +67,7 @@ export function useAvSetup(scene: Scene, key: AvSetupKey, disabled: boolean, ref
   }, [scene, draft, key]);
   // A successful identical write need not change the setting signature.
   const canonical = parsed.success && resolved ? { ...parsed.data, input: resolved } : null;
-  const dirty = JSON.stringify(canonical ?? draft) !== signature;
+  const dirty = !!unsaved || JSON.stringify(canonical ?? draft) !== signature;
 
   return {
     draft, setDraft, error, setError, saving, dirty, parsed, report, resolved,

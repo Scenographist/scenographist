@@ -1,4 +1,6 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { strFromU8, unzipSync } from 'fflate';
 import { fixtureOwner } from './fixture-auth';
 import { cubeGlb } from './fixture-glb';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
@@ -29,8 +31,73 @@ async function openSheet(page: Page) {
   await page.getByRole('button', { name: 'Export', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Export', exact: true });
   await expect(dialog).toBeVisible();
+  // The dialog opens with a 200 ms zoom. A bounding box taken during that
+  // zoom is scaled below the settled 44 px phone target.
+  await dialog.evaluate(async (root) => {
+    await Promise.all(root.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined)));
+  });
   return dialog;
 }
+
+test.describe('Engine collision disclosure', () => {
+  test.use({ hasTouch: true });
+
+  test('warns before exporting and downloading the visual-only Godot package', async ({ page, context }, info) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const scene = await create(context, 'godot-collision-disclosure');
+    await page.goto(`/studio/${scene.id}`);
+    const dialog = await openSheet(page);
+    const stage = dialog.getByRole('radio', { name: 'Stage, recommended', exact: true });
+    await stage.press('ArrowRight');
+    await expect(dialog.getByRole('radio', { name: 'Engine', exact: true })).toBeFocused();
+
+    const notice = dialog.getByTestId('export-collision-plan');
+    const options = dialog.getByTestId('export-options-disclosure').locator(':scope > summary');
+    const checkFiles = dialog.getByTestId('export-check-files').locator(':scope > summary');
+    const collisions = dialog.getByRole('checkbox', { name: 'Collision meshes' });
+    await expect(notice).toContainText('Collision meshes planned');
+    await expect(collisions).toBeHidden();
+    await checkFiles.press('Enter');
+    await expect(dialog.getByText(/Keep Nodes › Use Name Suffixes enabled/)).toBeVisible();
+    await checkFiles.press('Enter');
+    await options.press('Enter');
+    await collisions.press('Space');
+    await expect(collisions).not.toBeChecked();
+    await options.press('Enter');
+    await expect(notice).toContainText('No collision meshes');
+    await notice.scrollIntoViewIfNeeded();
+    const mask = [page.getByText(/@example\.test/i)];
+    await page.screenshot({ path: info.outputPath('godot-visual-desktop.png'), mask, maskColor: '#10141a' });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await options.tap();
+    await collisions.tap();
+    await expect(notice).toContainText('Collision meshes planned');
+    await collisions.tap();
+    await expect(notice).toContainText('No collision meshes');
+    await options.tap();
+    await notice.scrollIntoViewIfNeeded();
+    expect(await dialog.evaluate(root => root.scrollWidth <= root.clientWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath('godot-visual-phone.png'), mask, maskColor: '#10141a' });
+
+    const created = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith(`/api/scenes/${scene.id}/exports`));
+    await dialog.getByRole('button', { name: 'Export', exact: true }).tap();
+    expect((await created).postDataJSON()).toEqual({ kind: 'engine', options: { target: 'godot4', collision: false } });
+    await expect(dialog.getByTestId('export-collision-delivery')).toContainText('No collision meshes', { timeout: 35_000 });
+    await expect(dialog.getByTestId('delivery-opened')).toContainText('Not opened in a named receiver');
+    const download = page.waitForEvent('download', { timeout: 35_000 });
+    await dialog.getByRole('button', { name: 'Download ZIP' }).tap();
+    const path = info.outputPath('godot-visual.zip');
+    await (await download).saveAs(path);
+    const files = unzipSync(await readFile(path));
+    expect(files['engine/scene.glb']).toBeDefined();
+    expect(files['engine/collision.glb']).toBeUndefined();
+    const manifest = JSON.parse(strFromU8(files['engine/manifest.json']));
+    expect(manifest).toMatchObject({ engine: 'godot4', collision: null, profile: { collision: 'absent' } });
+    expect(manifest.note).toContain('no collision resource');
+  });
+});
 
 for (const viewport of [{ name: 'desktop', width: 1440, height: 900 }, { name: 'phone', width: 390, height: 844 }]) {
   test(`destination first, one blocking reason, exclusion named before Export, and three delivery states at ${viewport.name} (#140)`, async ({ page, context }, testInfo) => {
