@@ -136,6 +136,10 @@
     {
       "name": "0034_generation_cancellation_evidence.sql",
       "sha256": "5a3e4079b75c19514c151ea34599962c72d3428ec867c9474aebb7825b8750d6"
+    },
+    {
+      "name": "0037_password_resets.sql",
+      "sha256": "52e953e0ea86d00541afc4bd849b7df49126c78bc0c18085d30db326a77ff4fc"
     }
   ],
   "durableObjects": [

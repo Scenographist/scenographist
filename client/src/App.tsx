@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from "react";
 import { useLocation } from "wouter";
 import { registerShortcut } from "@/lib/shortcuts";
+import { hideResetToken, readResetToken } from "@/lib/reset-token";
 import { sceneIdOf, workspaceHref } from "@/lib/workspaces";
 import { WorkspaceStatus } from "@/components/app-chrome";
 import { AppBreadcrumb, BackToScenes, MoreMenu, ShellCommands } from "@/components/app-shell-nav";
@@ -249,6 +250,19 @@ function AuthenticatedApp() {
 function AppContent() {
   const { user, isLoading, isAuthenticated } = useAuth();
   const [headerActions, setHeaderActions] = useState<HeaderActions>({});
+  // #844: an emailed recovery link, which may be opened in a signed-in browser
+  // or pasted into a tab that already shows /login.
+  const [resetToken, setResetToken] = useState(readResetToken);
+  useEffect(() => {
+    const read = () => {
+      const token = readResetToken();
+      if (token) setResetToken(token);
+      hideResetToken();
+    };
+    read();
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
+  }, []);
   const [location] = useLocation();
 
   // Public guides and review links are matched before the session and sidebar.
@@ -306,12 +320,12 @@ function AppContent() {
     );
   }
 
-  if (!isAuthenticated) {
+  if (resetToken || !isAuthenticated) {
     // Signed-out visitors see the public landing at "/" (Landing v3). "/login"
     // and every other path keep the existing sign-in form, so deep links still
     // land on login as before.
-    if (location === "/") return <LandingPage />;
-    return <LoginPage />;
+    if (location === "/" && !resetToken) return <LandingPage />;
+    return <LoginPage resetToken={resetToken} onResetEnd={() => setResetToken(null)} />;
   }
 
   return (

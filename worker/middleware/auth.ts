@@ -30,6 +30,8 @@ const PUBLIC_PATHS = new Set([
   "/api/capabilities",
   "/api/auth/login",
   "/api/auth/register",
+  "/api/auth/password/forgot",
+  "/api/auth/password/reset",
   "/api/auth/user",
   "/api/auth/google",
   "/api/auth/google/callback",

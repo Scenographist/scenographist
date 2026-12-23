@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import { hashPassword, verifyPassword } from "../lib/password";
-import { createSession, destroySession, getSession } from "../auth/session";
+import { createSession, destroySession, getSession, SESSION_COOKIE } from "../auth/session";
 import { randomToken, codeChallenge, storeOAuthState, takeOAuthState } from "../auth/oauth";
 import { PRIVILEGED_COLUMN, redactPrivileged, toSessionUser, type UserRow } from "../db/rows";
 import { rateLimit } from "../middleware/rateLimit";
@@ -10,8 +10,10 @@ import { badRequest, unauthorized, capabilityRefused, ApiError } from "../lib/er
 import { secureId, now } from "../lib/ids";
 import { recordAuthEvent } from "../middleware/telemetry";
 import { bootstrapSuperAdmin, isSuperAdminSession } from "../services/admin/grants";
-import { getCookie } from "hono/cookie";
+import { deleteCookie, getCookie } from "hono/cookie";
 import { OAUTH_RESUME_COOKIE } from "../services/oauth";
+import { recoveryOrigin, resetPassword, sendRecoveryLink } from "../services/password-recovery";
+import { isAppPage } from "../../shared/sign-in-return";
 
 const auth = new Hono<AppEnv>();
 
@@ -34,9 +36,30 @@ const loginSchema = z
   })
   .strict();
 
+const forgotSchema = z
+  .object({
+    email: z.string().email("Invalid email address").max(320),
+    returnTo: z
+      .discriminatedUnion("next", [
+        z.object({ next: z.literal("oauth") }).strict(),
+        z.object({ next: z.literal("checkout"), tier: z.enum(["studio", "production"]) }).strict(),
+        z.object({ next: z.literal("page"), path: z.string().refine(isAppPage, "Unknown page") }).strict(),
+      ])
+      .optional(),
+  })
+  .strict();
+
+const resetSchema = z
+  .object({
+    token: z.string().min(1).max(200),
+    password: registerSchema.shape.password,
+  })
+  .strict();
+
 /** Both auth entry points are throttled — the Express build throttled neither. */
 auth.use("/api/auth/login", rateLimit("RL_AUTH"));
 auth.use("/api/auth/register", rateLimit("RL_AUTH"));
+auth.use("/api/auth/password/*", rateLimit("RL_AUTH"));
 
 auth.post("/api/auth/register", async (c) => {
   const parsed = registerSchema.safeParse(await c.req.json().catch(() => null));
@@ -120,6 +143,37 @@ auth.post("/api/auth/login", async (c) => {
   await createSession(c, row.id, "password");
   recordAuthEvent(c, "signin.success.password");
   return c.json(redactPrivileged(toSessionUser(row), row.privileged));
+});
+
+/** Ask for a recovery link. The answer is the same whether or not one is sent. */
+auth.post("/api/auth/password/forgot", async (c) => {
+  const parsed = forgotSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
+  }
+  const origin = recoveryOrigin(c.env);
+  if (!origin) {
+    throw capabilityRefused("Password recovery by email is not set up here yet", "sign-in.recovery", c.env.AUTH_EMAIL ? "setting_missing" : "binding_missing");
+  }
+  c.executionCtx.waitUntil(
+    sendRecoveryLink(c.env, origin, parsed.data.email, parsed.data.returnTo).catch(() => {
+      console.error("Password recovery request failed");
+    }),
+  );
+  return c.json({ message: "If this address has an account with a password, a link is on its way." }, 202);
+});
+
+/** Set a new password with a link. Signs nobody in: the person signs in with it next. */
+auth.post("/api/auth/password/reset", async (c) => {
+  const parsed = resetSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
+  }
+  if (!(await resetPassword(c.env, parsed.data.token, parsed.data.password))) {
+    throw new ApiError(410, "This link has expired or was already used. Ask for a new one.");
+  }
+  deleteCookie(c, SESSION_COOKIE, { path: "/" });
+  return c.json({ message: "Password changed" });
 });
 
 /**

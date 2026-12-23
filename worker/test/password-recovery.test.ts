@@ -1,0 +1,215 @@
+/** #844: password recovery with synthetic accounts and a mail stub. Nothing is sent. */
+import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import app from "../index";
+import { hashToken } from "../auth/session";
+import type { Env } from "../env";
+import { RESET_LIMIT_PER_HOUR, RESET_TTL_SECONDS } from "../services/password-recovery";
+import { signInReturn } from "../../shared/sign-in-return";
+import { TEST_ORIGIN, json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+
+/** What registerUser signs up with; each use below is first shown to work. */
+const OLD = "test-password-123";
+const NEW = "a-different-passphrase";
+const ORIGIN = "https://app.example.test";
+
+type Mail = { to: string; from: string; subject: string; text: string };
+let outbox: Mail[];
+let mailer: ReturnType<typeof vi.fn>;
+let configured: Env;
+
+beforeEach(async () => {
+  await resetDatabase();
+  outbox = [];
+  mailer = vi.fn(async (mail: Mail) => void outbox.push(mail));
+  configured = withSettings({ AUTH_EMAIL: { send: mailer }, AUTH_EMAIL_FROM: "help@example.test", PUBLIC_ORIGIN: ORIGIN });
+});
+
+const withSettings = (extra: Partial<Record<keyof Env, unknown>>): Env =>
+  Object.create(env, Object.fromEntries(Object.entries(extra).map(([k, value]) => [k, { value, enumerable: true }])));
+
+async function call(path: string, body: unknown, { on = configured, ip = crypto.randomUUID(), headers = {} as Record<string, string> } = {}) {
+  const ctx = createExecutionContext();
+  const init = json("POST", body);
+  const res = await app.fetch(
+    new Request(`${TEST_ORIGIN}${path}`, { ...init, headers: { ...(init.headers as Record<string, string>), "cf-connecting-ip": ip, ...headers } }),
+    on,
+    ctx,
+  );
+  await waitOnExecutionContext(ctx);
+  return res;
+}
+const forgot = (email: string, more: object = {}, opts = {}) => call("/api/auth/password/forgot", { email, ...more }, opts);
+const reset = (token: string, password = NEW, opts = {}) => call("/api/auth/password/reset", { token, password }, opts);
+const login = (email: string, password: string) => call("/api/auth/login", { email, password });
+const link = (mail: Mail) => new URL(/https:\/\/\S+/.exec(mail.text)![0]);
+const tokenOf = (mail: Mail) => link(mail).hash.replace("#reset=", "");
+const signedIn = async (user: TestUser) => (await requestAs(user, "/api/auth/user")).status === 200;
+const count = async (sql: string) => (await env.DB.prepare(sql).first<{ n: number }>())!.n;
+
+describe("asking for a link", () => {
+  it("answers the same for a password account, an unknown address and a Google-only account, and mails only the first", async () => {
+    await registerUser("alice@example.com");
+    await env.DB.prepare("INSERT INTO users (id, email, google_id, auth_provider) VALUES ('g', 'google@example.com', 'sub-1', 'google')").run();
+    const answers = [];
+    for (const email of ["Alice@Example.com", "nobody@example.com", "google@example.com"]) {
+      const res = await forgot(email);
+      answers.push([res.status, await res.text()]);
+    }
+    expect(answers[0][0]).toBe(202);
+    expect(answers[1]).toEqual(answers[0]);
+    expect(answers[2]).toEqual(answers[0]);
+    expect(outbox.map((m) => m.to)).toEqual(["alice@example.com"]);
+    expect(await count("SELECT COUNT(*) AS n FROM password_resets")).toBe(1);
+  });
+
+  it("answers before the account is looked up or the mail is sent", async () => {
+    await registerUser("alice@example.com");
+    let release!: () => void;
+    mailer.mockImplementation(() => new Promise<void>((done) => (release = done)));
+    const ctx = createExecutionContext();
+    const init = json("POST", { email: "alice@example.com" });
+    const res = await app.fetch(new Request(`${TEST_ORIGIN}/api/auth/password/forgot`, init), configured, ctx);
+    expect(res.status).toBe(202);
+    await vi.waitFor(() => expect(mailer).toHaveBeenCalled());
+    release();
+    await waitOnExecutionContext(ctx);
+  });
+
+  it("keeps the token out of the server's reach: stored hashed, sent in the fragment of the configured origin", async () => {
+    await registerUser("alice@example.com");
+    await forgot("alice@example.com", {}, { headers: { Host: "attacker.test", "X-Forwarded-Host": "attacker.test" } });
+    const url = link(outbox[0]);
+    expect(url.origin).toBe(ORIGIN);
+    expect(url.pathname + url.search).toBe("/login");
+    const token = tokenOf(outbox[0]);
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const row = await env.DB.prepare("SELECT * FROM password_resets").first<Record<string, unknown>>();
+    expect(row!.id).toBe(await hashToken(token));
+    expect(JSON.stringify(row)).not.toContain(token);
+  });
+
+  it("sends an account at most three links an hour, and still answers the same", async () => {
+    await registerUser("alice@example.com");
+    await registerUser("bob@example.com");
+    for (let i = 0; i < RESET_LIMIT_PER_HOUR + 2; i++) expect((await forgot("alice@example.com")).status).toBe(202);
+    expect(outbox).toHaveLength(RESET_LIMIT_PER_HOUR);
+    await forgot("bob@example.com");
+    expect(outbox.at(-1)!.to).toBe("bob@example.com");
+    await env.DB.prepare("UPDATE password_resets SET created_at = created_at - 3601").run();
+    await forgot("alice@example.com");
+    expect(outbox.at(-1)!.to).toBe("alice@example.com");
+    // Aged-out rows are gone, so the table does not grow.
+    expect(await count("SELECT COUNT(*) AS n FROM password_resets")).toBe(1);
+  });
+
+  it("limits one address the way sign-in does", async () => {
+    const statuses = [];
+    for (let i = 0; i < 12; i++) statuses.push((await forgot("nobody@example.com", {}, { ip: "198.51.100.7" })).status);
+    expect(statuses.slice(0, 10)).toEqual(Array(10).fill(202));
+    expect(statuses.at(-1)).toBe(429);
+  });
+
+  it("forgets a link that could not be sent, and logs neither the address nor the token", async () => {
+    await registerUser("alice@example.com");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    mailer.mockImplementation(async (mail: Mail) => { throw new Error(`rejected ${mail.to} ${mail.text}`); });
+    expect((await forgot("alice@example.com")).status).toBe(202);
+    expect(await count("SELECT COUNT(*) AS n FROM password_resets")).toBe(0);
+    expect(logged.mock.calls).toEqual([["Password recovery email was not sent"]]);
+    logged.mockRestore();
+  });
+
+  it.each([
+    ["no mail binding", { AUTH_EMAIL: undefined }],
+    ["no sender address", { AUTH_EMAIL_FROM: undefined }],
+    ["no public origin", { PUBLIC_ORIGIN: undefined }],
+    ["an origin that is not https", { PUBLIC_ORIGIN: "http://app.example.test" }],
+  ])("says recovery is not set up with %s, whoever asks", async (_name, missing) => {
+    await registerUser("alice@example.com");
+    const on = withSettings({ AUTH_EMAIL: { send: mailer }, AUTH_EMAIL_FROM: "help@example.test", PUBLIC_ORIGIN: ORIGIN, ...missing });
+    for (const email of ["alice@example.com", "nobody@example.com"]) expect((await forgot(email, {}, { on })).status).toBe(503);
+    expect(mailer).not.toHaveBeenCalled();
+    expect(await count("SELECT COUNT(*) AS n FROM password_resets")).toBe(0);
+  });
+});
+
+describe("where the link returns to", () => {
+  it.each([
+    [{ next: "oauth" }],
+    [{ next: "checkout", tier: "studio" }],
+    [{ next: "page", path: "/studio/scene-0f3c" }],
+  ])("keeps %j", async (returnTo) => {
+    await registerUser("alice@example.com");
+    expect((await forgot("alice@example.com", { returnTo })).status).toBe(202);
+    expect(signInReturn(link(outbox[0]).search)).toEqual(returnTo);
+  });
+
+  it.each([
+    ["https://attacker.test/"], ["//attacker.test"], ["/\\attacker.test"], ["/studio/../api/logout"], ["/api/logout"],
+    ["/login"], ["/studio/a?next=//x"], ["/studio/a\nhttps://attacker.test"], ["javascript:alert(1)"],
+  ])("refuses %j and sends nothing", async (path) => {
+    await registerUser("alice@example.com");
+    expect((await forgot("alice@example.com", { returnTo: { next: "page", path } })).status).toBe(400);
+    expect(mailer).not.toHaveBeenCalled();
+    expect(signInReturn(`?${new URLSearchParams({ next: "page", path })}`)).toBeNull();
+  });
+});
+
+describe("using a link", () => {
+  it("changes the password once, ends every session and every other link, and signs nobody in", async () => {
+    const alice = await registerUser("alice@example.com"), bob = await registerUser("bob@example.com");
+    await forgot("alice@example.com");
+    await forgot("alice@example.com");
+    await forgot("bob@example.com");
+    const [first, second, bobs] = outbox.map(tokenOf);
+    expect((await login("alice@example.com", OLD)).status).toBe(200);
+    const res = await reset(first);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("set-cookie")).toMatch(/scenographist_session=;/);
+    expect(await signedIn(alice)).toBe(false);
+    expect(await signedIn(bob)).toBe(true);
+    expect((await login("alice@example.com", OLD)).status).toBe(401);
+    expect((await login("alice@example.com", NEW)).status).toBe(200);
+    for (const token of [first, second]) expect((await reset(token, "third-password-here")).status).toBe(410);
+    expect((await login("alice@example.com", NEW)).status).toBe(200);
+    expect((await reset(bobs)).status).toBe(200);
+  });
+
+  it("lets exactly one of two simultaneous uses win", async () => {
+    await registerUser("alice@example.com");
+    await forgot("alice@example.com");
+    const token = tokenOf(outbox[0]);
+    const statuses = await Promise.all([reset(token, "password-from-one"), reset(token, "password-from-two")]).then((all) => all.map((r) => r.status));
+    expect([...statuses].sort()).toEqual([200, 410]);
+    const [won, lost] = statuses[0] === 200 ? ["password-from-one", "password-from-two"] : ["password-from-two", "password-from-one"];
+    expect((await login("alice@example.com", won)).status).toBe(200);
+    expect((await login("alice@example.com", lost)).status).toBe(401);
+  });
+
+  it("refuses an expired, unknown or stored-hash token without touching the account", async () => {
+    const alice = await registerUser("alice@example.com");
+    await forgot("alice@example.com");
+    const token = tokenOf(outbox[0]);
+    await env.DB.prepare("UPDATE password_resets SET expires_at = expires_at - ?").bind(RESET_TTL_SECONDS).run();
+    for (const bad of [token, "unknown", await hashToken(token)]) expect((await reset(bad)).status).toBe(410);
+    // The login page shows this sentence.
+    expect(await (await reset(token)).json()).toMatchObject({ error: "This link has expired or was already used. Ask for a new one." });
+    expect(await signedIn(alice)).toBe(true);
+    expect((await login("alice@example.com", OLD)).status).toBe(200);
+  });
+
+  it("keeps the link usable after a password that is too short", async () => {
+    await registerUser("alice@example.com");
+    await forgot("alice@example.com");
+    expect((await reset(tokenOf(outbox[0]), "short")).status).toBe(400);
+    expect((await reset(tokenOf(outbox[0]))).status).toBe(200);
+  });
+
+  it("limits guesses from one address", async () => {
+    const statuses = [];
+    for (let i = 0; i < 12; i++) statuses.push((await reset(`guess-${i}`, NEW, { ip: "198.51.100.8" })).status);
+    expect(statuses[0]).toBe(410);
+    expect(statuses.at(-1)).toBe(429);
+  });
+});

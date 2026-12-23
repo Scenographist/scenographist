@@ -1,0 +1,97 @@
+/**
+ * Password recovery by email (#844).
+ *
+ * A link carries a random token in its fragment, so it never reaches a server
+ * log or a Referer header; the database keeps the token's hash. A link works
+ * once, for 30 minutes, and using one ends every session and every other link of
+ * the account. Only accounts that already have a password get a link: an account
+ * made with Google or X is never given a second way in.
+ */
+import type { Env } from "../env";
+import { generateToken, hashToken } from "../auth/session";
+import { hashPassword } from "../lib/password";
+import { now } from "../lib/ids";
+import { loginPath, type SignInReturn } from "../../shared/sign-in-return";
+import { evaluateCapabilities } from "./capabilities";
+import { serverOrigin } from "./oauth";
+
+export const RESET_TTL_SECONDS = 30 * 60;
+export const RESET_LIMIT_PER_HOUR = 3;
+const HOUR = 60 * 60;
+const NO_ORIGIN = "https://unset.invalid";
+
+const seconds = () => Math.floor(Date.now() / 1000);
+
+/**
+ * The origin links are built from, or null when recovery is not set up. It is
+ * only ever the configured one: a link built from the request's own host could
+ * be pointed at someone else's server.
+ */
+export function recoveryOrigin(env: Env): string | null {
+  const row = evaluateCapabilities(env).capabilities.find((c) => c.id === "sign-in.recovery");
+  if (row?.state !== "available") return null;
+  const origin = serverOrigin(env, NO_ORIGIN);
+  return origin === NO_ORIGIN ? null : origin;
+}
+
+/**
+ * Send a link if the address has a password account that is under its limit.
+ * The caller answers before this runs, so neither the answer nor its timing
+ * says whether the account exists.
+ */
+export async function sendRecoveryLink(env: Env, origin: string, email: string, to?: SignInReturn): Promise<void> {
+  const at = seconds();
+  const token = generateToken();
+  const id = await hashToken(token);
+  const [, created] = await env.DB.batch<{ id: string }>([
+    env.DB.prepare("DELETE FROM password_resets WHERE created_at <= ?").bind(at - HOUR),
+    env.DB.prepare(
+      `INSERT INTO password_resets (id, user_id, created_at, expires_at)
+       SELECT ?1, u.id, ?2, ?3 FROM users u
+        WHERE u.email = ?4 AND u.password_hash IS NOT NULL
+          AND (SELECT COUNT(*) FROM password_resets r WHERE r.user_id = u.id) < ?5
+       RETURNING id`,
+    ).bind(id, at, at + RESET_TTL_SECONDS, email.toLowerCase(), RESET_LIMIT_PER_HOUR),
+  ]);
+  if (!created.results.length) return;
+  try {
+    await env.AUTH_EMAIL!.send({
+      to: email.toLowerCase(),
+      from: env.AUTH_EMAIL_FROM!,
+      subject: "Reset your Scenographist password",
+      text: [
+        "Someone asked to reset the password of the Scenographist account with this email address.",
+        "",
+        "To choose a new password, open this link within 30 minutes. It works once.",
+        `${origin}${loginPath(to)}#reset=${token}`,
+        "",
+        "If this was not you, ignore this email. Your password has not changed.",
+      ].join("\n"),
+    });
+  } catch {
+    // Nothing was delivered, so it does not count against the limit. The error is
+    // not logged: a mail service may repeat the address or the message in it.
+    await env.DB.prepare("DELETE FROM password_resets WHERE id = ?").bind(id).run();
+    console.error("Password recovery email was not sent");
+  }
+}
+
+/** Set a new password with a link's token. False when the link is unknown, used or expired. */
+export async function resetPassword(env: Env, token: string, password: string): Promise<boolean> {
+  const id = await hashToken(token);
+  const usable = "SELECT user_id FROM password_resets WHERE id = ? AND used_at IS NULL AND expires_at > ?";
+  // Checked first only to spare the hashing; the batch below decides.
+  if (!(await env.DB.prepare(usable).bind(id, seconds()).first())) return false;
+  const passwordHash = await hashPassword(password);
+  const at = seconds();
+  // One transaction, with the link marked used last, so of two requests with the
+  // same link the second finds it used in every statement and changes nothing.
+  const [updated] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE users SET password_hash = ?, updated_at = ? WHERE password_hash IS NOT NULL AND id = (${usable})`,
+    ).bind(passwordHash, now(), id, at),
+    env.DB.prepare(`DELETE FROM sessions WHERE user_id = (${usable})`).bind(id, at),
+    env.DB.prepare(`UPDATE password_resets SET used_at = ? WHERE used_at IS NULL AND user_id = (${usable})`).bind(at, id, at),
+  ]);
+  return updated.meta.changes === 1;
+}

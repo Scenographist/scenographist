@@ -46,6 +46,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/capabilities": "public",
   "POST /api/auth/login": "public",
   "POST /api/auth/register": "public",
+  "POST /api/auth/password/forgot": "public",
   "GET /api/auth/user": "public",
   "GET /api/auth/google": "public",
   "GET /api/auth/google/callback": "public",
@@ -58,6 +59,8 @@ const ACCESS: Record<string, Access> = {
   "OPTIONS /api/oauth/revoke": "public",
   "OPTIONS /api/oauth/register": "public",
 
+  // The emailed link's one-use token.
+  "POST /api/auth/password/reset": "own-credential",
   "POST /api/stripe/webhook": "own-credential",
   "GET /api/oauth/authorize": "own-credential",
   "POST /api/oauth/authorize": "own-credential",
