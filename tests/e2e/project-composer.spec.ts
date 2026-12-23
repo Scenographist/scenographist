@@ -56,7 +56,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     // Without an approved price neither the button nor Enter sends anything.
     await outputs.getByRole('radio', { name: 'Image' }).click();
     await message.fill('A temporary 8 × 6 m stage with a ring truss and two stairs');
-    await expect(page.getByTestId('composer-output-status')).toContainText('no approved price');
+    await expect(page.getByTestId('composer-output-status')).toContainText('Image generation from a message is not offered yet.');
     await expect(send).toBeDisabled();
     await message.press('Enter');
     await expect(message).toHaveValue(/ring truss/);
@@ -111,6 +111,8 @@ test('a priced image is confirmed once, can be declined, and a changed price ask
   await expect.poll(() => sent.length).toBe(1);
   await page.waitForTimeout(500);
   expect(sent).toHaveLength(1);
+  // The server refuses a message without the agreed price and an operation id.
+  expect(JSON.parse(sent[0])).toMatchObject({ content: 'A ring truss over an empty stage', confirm: { credits: 5, operationId: expect.stringMatching(/^[A-Za-z0-9_-]{16,100}$/) } });
 
   // Withdrawn while the dialog is open: closed, with the reason, and not sent.
   await message.fill('Second picture');
@@ -170,4 +172,36 @@ test('text handed over from Draw or Voice waits in the composer and survives a r
   await page.reload();
   await expect(message).toHaveValue('');
   expect(sent).toEqual([]);
+});
+
+test('sending again after a lost answer repeats the operation; a new message starts another', async ({ page }) => {
+  const { project } = await open(page);
+  await declareImage(page, () => 3);
+  const ids: string[] = [];
+  let answer: 'lost' | 'timeout' | 'refused' | 'saved' = 'lost';
+  await page.route('**/api/chats/*/messages', route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    ids.push(route.request().postDataJSON().confirm.operationId);
+    if (answer === 'lost') return route.abort('connectionreset');
+    if (answer === 'timeout') return route.fulfill({ status: 524, body: 'timeout' });
+    return answer === 'refused' ? route.fulfill({ status: 409, json: { error: 'This request was already submitted. It was not run again.' } })
+      : route.fulfill({ status: 201, json: { userMessage: {}, assistantMessage: {} } });
+  });
+  await page.goto(`/projects/${project.id}`);
+  const message = page.getByRole('textbox', { name: 'Message' }), use = page.getByRole('button', { name: 'Use 3 credits' });
+  const send = async (n: number) => { await message.press('Enter'); await use.click(); await expect.poll(() => ids.length).toBe(n); await expect(use).toHaveCount(0); };
+  await message.fill('A ring truss over an empty stage');
+  await send(1);
+  await expect(page.getByText('Generation failed', { exact: true }).first()).toBeVisible();
+  await expect(message).toHaveValue('A ring truss over an empty stage');
+  answer = 'timeout';
+  await send(2);
+  answer = 'refused';
+  await send(3);
+  expect(new Set(ids).size).toBe(1);
+  // The server has now answered, so asking once more is a new, separately confirmed action.
+  await expect(page.getByText(/was not run again/).first()).toBeVisible();
+  answer = 'saved';
+  await send(4);
+  expect(ids[3]).not.toBe(ids[0]);
 });
