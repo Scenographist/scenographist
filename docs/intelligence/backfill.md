@@ -98,14 +98,16 @@ another process writes the attempt while this one downloads it,
 - **Transient failures are retried:** the request failed outright, `429`,
   `5xx`, or a `403` that is a rate limit (`x-ratelimit-remaining: 0` or a
   `retry-after` header). That applies to the run list, the run metadata and a
-  storage download. There are up to 3 extra tries.
+  storage download. A download is also tried again after a `401`, `403` or
+  `408`: a token or a signed URL ran out, which says nothing about the artifact.
+  There are up to 3 extra tries.
 - **The wait** is what the server asked for: `retry-after` seconds, or until
   `x-ratelimit-reset`. Without either it is a backoff of 1, 2 and 4 s (capped
   at 30 s, no jitter). A wait over a minute is not slept: the invocation stops
   with `stopped: "rate-limited"`, and so does a rate limit that outlasts its
   tries, whether the API or storage answered it. The attempt in hand is not marked failed, because nothing was wrong
   with it, and the anchors do not move past it.
-- **Everything else is not retried:** `401`, a plain `403`, `404`, `410`, a
+- **Everything else is not retried in the same run:** for metadata, `401`, a plain `403`, `404`, `410`, a
   metadata mismatch, a store error. The attempt is recorded as `failed`, with
   its code and a running count of `tries`.
 - **A download that keeps failing transiently**, other than a rate limit, leaves the attempt `failed`

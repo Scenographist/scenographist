@@ -128,7 +128,11 @@ test('known shapes are caught beside an underscore, without an END line, and und
   const pem = (n) => ['-----BEGIN ', 'PRIVATE KEY-----\n', SECRETS.PEM_BODY, '\n', 'log line '.repeat(n)].join('');
   for (const [text, secret, kind] of [
     [`PREFIX_${SECRETS.GITHUB}_suffix`, SECRETS.GITHUB, 'github-token'],
-    [`key_${SECRETS.AWS}`, SECRETS.AWS, 'aws-access-key'],
+    [`key_${SECRETS.AWS}_1`, SECRETS.AWS, 'aws-access-key'],
+    [['xo', 'xb-', '1234567890-', SECRETS.OPAQUE, '_x'].join(''), SECRETS.OPAQUE, 'slack-token'],
+    [['x_', 'sk', '_live_', SECRETS.OPAQUE].join(''), SECRETS.OPAQUE, 'stripe-key'],
+    [['x_', 'np', 'm_', SECRETS.BEARER.slice(0, 36)].join(''), SECRETS.BEARER.slice(0, 36), 'npm-token'],
+    [['x_', 'AI', 'za', SECRETS.BEARER.slice(0, 35)].join(''), SECRETS.BEARER.slice(0, 35), 'google-api-key'],
     [`x_${SECRETS.ANTHROPIC}`, SECRETS.ANTHROPIC, 'api-key'],
     // A token that wraps a JWT behind an underscore.
     [['gh', 's_123456_', SECRETS.JWT].join(''), SECRETS.JWT, 'jwt'],
