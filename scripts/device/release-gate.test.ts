@@ -23,7 +23,15 @@ test('a complete record passes the preflight without authorizing anything, and e
   // Synthetic: this shows the preflight can accept, not that any device was tested.
   const claim=(change:(r:any)=>void=()=>{},over={})=>{const record=physical();record.build.commit=commit;record.recordedAt='2026-12-16T00:00:00Z';for(const row of record.collected)row.recordedAt=row.recordedAt.replace('2026-12-10','2026-12-16');change(record);return {...device(record),...over};};
   assert.deepEqual(checkReleaseClaim(claim()),{eligibleForOwnerReview:true,component:'phone',reasonCodes:[],releaseAuthorized:false,listeningPassInferred:false});
+  // Real roles and systems that only resemble a refused word.
+  assert.deepEqual(checkReleaseClaim(claim(r=>{r.operatorRole='Lighting fixture technician';})).reasonCodes,[]);
+  assert.equal(checkReleaseClaim(claim(r=>{r.device.class='tablet';r.device.os='Windows 11 (BIOS 14.1)';for(const row of r.collected)row.environment.renderer='Intel(R) Iris(R) Xe Graphics';},{deviceClass:'tablet'})).reasonCodes.includes('emulated-or-software-device'),false);
   const refused:[any,string][]=[
+    ...['automated desktop validation (S11)','automated desktop harness','CI bot'].map(role=>[claim(r=>{r.operatorRole=role;}),'synthetic-or-automated-record'] as [any,string]),
+    ...['Android SDK built for x86','google_sdk','generic_x86_64','Genymotion Phone','BlueStacks 5','Pixel 8 AVD'].map(model=>[claim(r=>{r.device.model=model;}),'emulated-or-software-device'] as [any,string]),
+    [claim(r=>{r.device.osVersion='16 (emulator)';}),'emulated-or-software-device'],
+    [claim(r=>{r.network={kind:'emulated'};}),'emulated-or-software-device'],
+    ...['unknown','n/a','WebKit WebGL'].map(gpu=>[claim(r=>{r.collected[3].environment.renderer=gpu;}),'unidentified-graphics-hardware'] as [any,string]),
     [claim(r=>{r.device.physical=false;}),'not-physical-device-evidence'],
     [claim(()=>{},{deviceClass:'tablet'}),'wrong-device-class'],
     [claim(()=>{},{commit:'b'.repeat(40)}),'wrong-build-commit'],
