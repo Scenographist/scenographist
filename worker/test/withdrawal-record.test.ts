@@ -6,7 +6,8 @@ import { createScene } from "./scene-fixtures";
 import { revokeGrant } from "../services/oauth";
 import { revokeAdmin } from "../services/admin/grants";
 import { sweepRevocations } from "../services/withdrawals";
-import { COVERAGE_OBJECT, WITHDRAWAL_RETENTION_DAYS, type WithdrawalLog } from "../durable/WithdrawalLog";
+import { COVERAGE_OBJECT, type WithdrawalLog } from "../durable/WithdrawalLog";
+import { WITHDRAWAL_RETENTION_DAYS } from "../../shared/withdrawal-history";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 let user: TestUser;

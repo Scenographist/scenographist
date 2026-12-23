@@ -5,7 +5,8 @@ backup. This record says what they were. It lives in a Durable Object per accoun
 (`WithdrawalLog`, named by user id), which a D1 restore does not touch.
 
 **Status: built, off by default, not deployed.** The
-[restore plan](project-restore-rehearsal.md) does not read it yet.
+[restore plan](project-restore-rehearsal.md) reads it in the local rehearsal; no tool
+runs that plan against a real environment yet.
 
 ## What it holds
 

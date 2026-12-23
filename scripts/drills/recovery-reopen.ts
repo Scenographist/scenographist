@@ -18,6 +18,8 @@ type VerifiedRestore = Extract<ReturnType<typeof prepareIsolatedRestore>, { stat
 /** Read from the restored copy. */
 export interface RestoredState {
   scenes: { id: string; revision: number }[];
+  chats: string[];
+  tasks: string[];
   /** Every object of the project but the brief draft, by R2 key, with the SHA-256 of its bytes. */
   media: Record<string, string>;
   /** Grants that still work, as `review-link:<id>` or `api-token:<id>`. */
@@ -51,6 +53,8 @@ export interface ReopenPlan {
   deleteMedia: string[];
   /** Restored scene id to the revision it reopens at. */
   sceneRevisions: Record<string, number>;
+  chats: string[];
+  tasks: string[];
   /** What the draft object must become; a discarded one keeps no text. Null when there never was a draft. */
   briefDraft: RestoredState["briefDraft"];
   media: Record<string, string>;
@@ -88,6 +92,14 @@ export function planReopen(
     run("UPDATE scenes SET revision = ?, graph = json_set(graph, '$.revision', ?), updated_at = ? WHERE id = ? AND revision = ?",
       next, next, at, scene.id, scene.revision);
   }
+
+  const keep = (table: string, ids: string[], gone: string[]) => ids.filter(id => {
+    if (!gone.includes(id)) return true;
+    run(`DELETE FROM ${table} WHERE id = ?`, id);
+    return false;
+  });
+  const chats = keep("project_chats", restored.chats, restore.deletedChats);
+  const tasks = keep("tasks", restored.tasks, restore.deletedTasks);
 
   // What the backup listed is what was reviewed: anything else in the copy goes too.
   const media: Record<string, string> = {};
@@ -136,7 +148,7 @@ export function planReopen(
     else briefDraft = { version, discarded: !restored.briefDraft || restored.briefDraft.discarded || current.briefDraftDiscarded };
   }
   if (missing.length) return { state: "held", missing };
-  return { state: "ready", statements, deleteMedia, sceneRevisions, briefDraft, media, grants, unresolvedJobs };
+  return { state: "ready", statements, deleteMedia, sceneRevisions, chats, tasks, briefDraft, media, grants, unresolvedJobs };
 }
 
 /** Compare the environment, read back after the plan ran, with the plan. Empty means it may open. */
@@ -147,6 +159,9 @@ export function reopenProblems(plan: ReopenPlan, observed: RestoredState): strin
     if (seen[id] !== plan.sceneRevisions[id]) problems.push(`scene ${id} is at ${seen[id]}, expected ${plan.sceneRevisions[id]}`);
   for (const key of new Set([...Object.keys(plan.media), ...Object.keys(observed.media)]))
     if (observed.media[key] !== plan.media[key]) problems.push(`object ${key} is not as planned`);
+  for (const kind of ["chats", "tasks"] as const)
+    for (const id of new Set([...plan[kind], ...observed[kind]]))
+      if (!plan[kind].includes(id) || !observed[kind].includes(id)) problems.push(`${kind.slice(0, -1)} ${id} is not as planned`);
   for (const grant of observed.grants) if (!plan.grants.includes(grant)) problems.push(`${grant} still works`);
   for (const id of observed.unfinishedJobs) problems.push(`job ${id} can still run`);
   for (const id of observed.unfinishedExports) problems.push(`export ${id} can still run`);

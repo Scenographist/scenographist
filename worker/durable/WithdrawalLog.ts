@@ -1,39 +1,15 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env";
+import {
+  WITHDRAWAL_RETENTION_DAYS, type Coverage, type WithdrawalEntry, type WithdrawalHistory, type WithdrawalTarget,
+} from "../../shared/withdrawal-history";
 
 /**
  * What an account has deleted or revoked (#548), kept outside D1 so that a
  * database restore cannot undo it. One object per account, named by user id.
  * Holds ids and times only. See docs/withdrawal-record.md.
  */
-export const WITHDRAWAL_KINDS = [
-  "project", "scene", "file", "chat", "task", "review-link", "api-token", "admin-grant",
-] as const;
-
-export interface WithdrawalTarget {
-  kind: (typeof WITHDRAWAL_KINDS)[number];
-  id: string;
-  /** Required for a file: its id is a hash of its bytes, so two projects can share one. */
-  projectId?: string;
-}
-export interface WithdrawalEntry extends WithdrawalTarget {
-  sequence: number;
-  /** The last entry for a target decides: a deleted file can be uploaded again. */
-  change: "withdrawn" | "returned";
-  askedAt: string;
-  /** Null while the change was asked for but never confirmed: a person decides. */
-  settledAt: string | null;
-}
-export interface WithdrawalHistory {
-  entries: WithdrawalEntry[];
-  /** Last sequence issued. Every sequence after prunedThrough up to here is in entries. */
-  through: number;
-  prunedThrough: number;
-}
-export interface Coverage { since: string; last: string }
-
 const DAY = 86_400_000;
-export const WITHDRAWAL_RETENTION_DAYS = 90;
 /** Longer than this without an hourly sweep and revocations may have been missed. */
 export const COVERAGE_GAP_DAYS = 2;
 /** The one object that says since when every account has been recorded. */
@@ -45,7 +21,7 @@ type Row = {
 };
 
 export class WithdrawalLog extends DurableObject<Env> {
-  /** Created on first use, so an object that is only asked a question stores nothing. */
+  /** Created on first use. */
   private get sql() {
     this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS entries (
       seq INTEGER PRIMARY KEY, kind TEXT NOT NULL, id TEXT NOT NULL, project_id TEXT NOT NULL,
@@ -120,6 +96,11 @@ export class WithdrawalLog extends DurableObject<Env> {
     return { entries, through: this.number("through"), prunedThrough: this.number("prunedThrough") };
   }
 
+  /** On the coverage object only. */
+  covered(): Coverage | null {
+    const since = this.read("since"), last = this.read("last");
+    return since && last ? { since, last } : null;
+  }
   /** Hourly, on the coverage object only: recording is on and revocations are caught up, or it is off. */
   cover(recording: boolean, at: string): Coverage | null {
     const since = this.read("since"), last = this.read("last");
