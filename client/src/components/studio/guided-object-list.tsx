@@ -207,9 +207,9 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
             const changed = edited.has(object.id);
             return (
               <li key={object.id} ref={(element) => { if (element) rows.current.set(object.id, element); else rows.current.delete(object.id); }}
-                role="option" aria-selected={on} aria-label={object.name} aria-describedby={`${ids}-${object.id}`}
+                role="option" aria-selected={on} aria-label={object.name} aria-describedby={`${ids}-${object.id}${modelFailed(object) ? ` ${ids}-${object.id}-model` : ""}`}
                 data-object-list-row={object.id} tabIndex={index === activeIndex ? 0 : -1}
-                className={cn("flex cursor-pointer items-center gap-2 border-l-2 px-2 outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                className={cn("flex cursor-pointer flex-wrap content-center items-center gap-x-2 border-l-2 px-2 outline-none focus-visible:ring-1 focus-visible:ring-ring",
                   mobile ? "min-h-12" : "min-h-7", on ? "border-primary bg-primary/10" : "border-transparent hover:bg-accent")}
                 onClick={(event) => {
                   const extend = event.shiftKey || event.metaKey || event.ctrlKey;
@@ -222,11 +222,12 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
                 <span id={`${ids}-${object.id}`} className="shrink-0 text-right text-muted-foreground">
                   {/* Status in words too: the dot alone is colour. */}
                   <span className="mr-1">{object.status}</span>
-                  {modelFailed(object) && <span className="mr-1 text-amber-700 dark:text-amber-400">{MODEL_FAILED}</span>}
                   {changed && <span className="mr-1 text-foreground">edited</span>}
                   {on && <span className="mr-1 text-primary">selected</span>}
                   {formatLength(object.size.width)}
                 </span>
+                {/* Its own line: beside the status it leaves the name no room. */}
+                {modelFailed(object) && <span id={`${ids}-${object.id}-model`} className="basis-full pl-4 text-[10px] leading-tight text-amber-700 dark:text-amber-400">{MODEL_FAILED}</span>}
               </li>
             );
           })}

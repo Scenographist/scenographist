@@ -99,8 +99,12 @@ interface Props {
   selected?: string[];
   tool?: ViewportTool;
   onSelect?: (id: string, extend: boolean) => void;
-  /** Selects the object named by the "model not loaded" notice; onSelect when omitted. */
+  /** Selects the object named by the "model not loaded" notice; onSelect when
+   * omitted. A view with neither (a take, a review) is apart from the open
+   * scene and always shows its own notice. */
   onShowObject?: (id: string) => void;
+  /** One side of a wipe: its notice stays on that side. */
+  noticeSide?: "left" | "right";
   onEdit?: (ops: SceneOp[]) => void;
   disabled?: boolean;
   /** "plan" is a top-down orthographic view with plan overlays (#7). */
@@ -151,6 +155,7 @@ export function Viewport({
   tool = "select",
   onSelect,
   onShowObject = onSelect && ((id) => onSelect(id, false)),
+  noticeSide,
   onEdit,
   disabled,
   view = "perspective",
@@ -219,7 +224,7 @@ export function Viewport({
     // scene or view starts from the default pose (#137).
     cameraKey = useRef("");
   const plan = view === "plan";
-  const showsFailures = useModelFailureNotice(assetErrors, isolatedPreview);
+  const showsFailures = useModelFailureNotice(assetErrors, isolatedPreview || !onShowObject);
   // Keep the WebGL context and parsed models across selection, tool and
   // document updates. Only changing scene/view tears down this viewport.
   const sceneContent = JSON.stringify([scene.bounds, scene.settings, scene.objects]);
@@ -549,7 +554,7 @@ export function Viewport({
             });
             root.add(fit);
             setAssetErrors((errors) => withoutFailure(errors, object.id));
-            modelLoaded(object.id);
+            modelLoaded(object.id, renderedAsset);
             publishStats();
           })
           .catch((e) => {
@@ -1365,15 +1370,15 @@ export function Viewport({
         <div
           role="alert"
           data-testid="model-failures"
-          className={`absolute ${minimalReadouts || (readOnly && onShowObject) ? "top-14" : "top-3"} right-3 z-10 max-h-[50%] max-w-xs overflow-y-auto bg-background/95 text-xs p-2 border space-y-1`}
+          className={`absolute ${minimalReadouts || (readOnly && onShowObject) ? "top-14" : "top-3"} ${noticeSide === "left" ? "left-3" : "right-3"} ${noticeSide ? "max-w-[45%]" : "max-w-xs"} z-10 max-h-32 md:max-h-[50%] overflow-y-auto bg-background/95 text-xs p-2 border space-y-1`}
         >
           {assetErrors.map((e) => (
-            <div key={e.id}>
-              <p>{e.name}: {e.message}. Box retained.</p>
+            <div key={e.id} className="flex items-center gap-2 md:block">
+              <p className="min-w-0 flex-1">{e.name}: {e.message}. Box retained.</p>
               {onShowObject && (
-                <Button size="sm" variant="outline" type="button" className="mt-1 min-h-11 max-w-full md:min-h-8"
+                <Button size="sm" variant="outline" type="button" className="min-h-11 shrink-0 md:mt-1 md:min-h-8 md:max-w-full" aria-label={`Select ${e.name}`}
                   aria-pressed={selected.length === 1 && selected[0] === e.id} onClick={() => onShowObject(e.id)}>
-                  <span className="truncate">Select {e.name}</span>
+                  <span className="truncate">Select<span className="hidden md:inline"> {e.name}</span></span>
                 </Button>
               )}
             </div>

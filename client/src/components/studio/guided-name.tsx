@@ -3,7 +3,7 @@
  * same row (#543), so the panel is no taller. The scene's own rename operation
  * says which names are accepted, as in the Advanced Inspector.
  */
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Pencil } from "lucide-react";
 import { operationSchema, type SceneObject, type SceneOp } from "@shared/scene";
 import { Button } from "@/components/ui/button";
@@ -24,9 +24,12 @@ export function GuidedName({ object, mobile, disabled, editing, field, onEditing
   const id = useId();
   const [draft, setDraft] = useState(object.name), [error, setError] = useState("");
   const button = useRef<HTMLButtonElement>(null), closing = useRef(false);
+  /** The name the draft started from: only a draft that differs from it is a rename. */
+  const base = useRef(object.name), reselect = useRef(false);
   useEffect(() => {
     if (!editing) return;
     closing.current = false;
+    base.current = object.name;
     setDraft(object.name);
     setError("");
     // From the command palette: wait until its dialog has closed and handed
@@ -42,6 +45,19 @@ export function GuidedName({ object, mobile, disabled, editing, field, onEditing
     ready();
     return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
   }, [editing]);
+  // Somebody else renamed the object: an untouched field shows their name, or
+  // leaving it would put the old one back.
+  useLayoutEffect(() => {
+    if (!editing || draft !== base.current || object.name === base.current) return;
+    const input = field.current;
+    reselect.current = !!input && document.activeElement === input && input.selectionStart === 0 && input.selectionEnd === input.value.length;
+    base.current = object.name;
+    setDraft(object.name);
+  }, [object.name]);
+  useLayoutEffect(() => {
+    if (reselect.current) field.current?.select();
+    reselect.current = false;
+  }, [draft]);
   const close = (refocus: boolean) => {
     closing.current = true;
     onEditing(false);
@@ -51,7 +67,7 @@ export function GuidedName({ object, mobile, disabled, editing, field, onEditing
   };
   const commit = (refocus: boolean) => {
     if (closing.current) return;
-    if (draft === object.name) return close(refocus);
+    if (draft === base.current || draft === object.name) return close(refocus);
     const op = { type: "rename" as const, id: object.id, name: draft };
     if (!operationSchema.safeParse(op).success) {
       setError(draft ? "Not renamed: use 200 characters or fewer." : "Not renamed: type at least one character.");

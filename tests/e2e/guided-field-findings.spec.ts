@@ -28,6 +28,13 @@ const panel = (page: Page, name: string) => page.getByRole('complementary', { na
 const announcer = (page: Page) => page.getByTestId('guided-announcer');
 const saved = (page: Page) => expect(page.getByTestId('guided-save-state')).toContainText(/Saved|saved/);
 const warns = (page: Page) => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+/** The key of a stored model that the page then cannot read. */
+async function missing(page: Page, context: BrowserContext) {
+  const upload = await context.request.post('/api/assets', { data: await readFile(new URL('../fixtures/gltf/meshopt.glb', import.meta.url)), headers: { 'Content-Type': 'model/gltf-binary' } });
+  expect(upload.status()).toBe(201);
+  await page.route('**/api/assets/**', (route) => route.request().method() === 'GET' ? route.fulfill({ status: 404, json: { error: 'Not found' } }) : route.continue());
+  return (await upload.json()).key as string;
+}
 /** Visible buttons painted in solid mint: the primary actions on screen. */
 const mint = (page: Page) => page.evaluate(() => {
   const probe = document.body.appendChild(document.createElement('i'));
@@ -88,6 +95,19 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       await page.keyboard.press('Enter');
       await expect.poll(async () => (await read(context, scene)).objects.find(o => o.id === 'bench-2')!.name).toBe('Pier bench');
 
+      // Somebody else renames it while the field is open and untouched: leaving
+      // the field keeps their name.
+      await saved(page);
+      await panel(page, 'Pier bench').getByRole('button', { name: 'Rename Pier bench' }).click();
+      expect((await post(context, await read(context, scene), [{ type: 'rename', id: 'bench-2', name: 'Peer name' }])).status()).toBe(200);
+      await expect(name).toHaveValue('Peer name');
+      expect(await warns(page)).toBe(false);
+      const peer = (await read(context, scene)).revision;
+      await page.getByRole('heading', { level: 1 }).click();
+      await expect(name).toHaveCount(0);
+      await page.waitForTimeout(500);
+      expect(await read(context, scene)).toMatchObject({ revision: peer });
+
       // I ("Studio panel: Inspector") opens Advanced from Guided and takes focus
       // to the Inspector, from Advanced too; Tab reaches Name from there and the
       // single-key shortcuts still work.
@@ -96,7 +116,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       await expect(page.getByRole('region', { name: 'Guided Studio' })).toHaveCount(0);
       const inspector = page.getByRole('complementary').filter({ has: name });
       await expect(inspector).toBeFocused();
-      await expect(name).toHaveValue('Pier bench');
+      await expect(name).toHaveValue('Peer name');
       if (phone) await page.keyboard.press('v');
       else await inspector.blur();
       await page.keyboard.press('i');
@@ -196,7 +216,11 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       await expect(page.getByTestId('guided-applied')).toHaveCount(0);
       await expect(announcer(page)).toHaveText('');
       expect(said.filter(text => text.includes('applied'))).toEqual([]);
-      await page.getByTestId('edit-conflict').getByRole('button', { name: 'Keep the newer version' }).click();
+      await page.getByTestId('edit-conflict').getByRole('button', { name: 'Save my change' }).click();
+      await expect(announcer(page)).toHaveText('Depth 0.80 m applied.');
+      await expect(page.getByTestId('guided-applied')).toContainText('Depth 0.80 m applied');
+      expect((await read(context, scene)).objects.find(o => o.id === 'bench-2')!.size.depth).toBe(0.8);
+      said.length = 0;
 
       // Held until the retry goes through: applied is said then, once.
       let release = () => {};
@@ -209,7 +233,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       await expect(announcer(page)).toHaveText('');
       release();
       await expect(announcer(page)).toHaveText('Depth 0.70 m applied.');
-      await expect(page.getByTestId('guided-applied')).toContainText('Depth 0.70 m applied · was 0.60 m');
+      await expect(page.getByTestId('guided-applied')).toContainText('Depth 0.70 m applied · was 0.80 m');
       expect(said.filter(text => text.includes('applied'))).toEqual(['Depth 0.70 m applied.']);
     });
 
@@ -217,7 +241,8 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       const scene = await create(context, `findings-missing-${size.width}`);
       const upload = await context.request.post('/api/assets', { data: await readFile(new URL('../fixtures/gltf/meshopt.glb', import.meta.url)), headers: { 'Content-Type': 'model/gltf-binary' } });
       expect(upload.status()).toBe(201);
-      expect((await post(context, scene, [{ type: 'set asset', id: 'bench-2', asset: (await upload.json()).key }])).status()).toBe(200);
+      const asset = (await upload.json()).key as string;
+      expect((await post(context, scene, [{ type: 'set asset', id: 'bench-2', asset }])).status()).toBe(200);
       await page.route('**/api/assets/**', (route) => route.fulfill({ status: 404, json: { error: 'Not found' } }));
       await page.goto(`/studio/${scene.id}`);
       const notice = page.getByTestId('model-failures');
@@ -225,6 +250,10 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       await expect(notice.locator('p')).toHaveText('Bench 2: model file is missing. Box retained.');
       await expect(row(page, 'Bench 2')).toContainText('model not loaded');
       await expect(row(page, 'Bench 1')).not.toContainText('model not loaded');
+      await expect(row(page, 'Bench 2')).toHaveAccessibleDescription(/model not loaded/);
+      // The marker leaves the whole name in sight.
+      for (const name of ['Bench 1', 'Bench 2'])
+        expect(await row(page, name).getByText(name, { exact: true }).evaluate(e => e.scrollWidth - e.clientWidth), `${name} is cut`).toBeLessThanOrEqual(0);
       const choose = notice.getByRole('button', { name: 'Select Bench 2' });
       if (phone) expect((await choose.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await choose.click();
@@ -269,6 +298,54 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       await expect(page.getByTestId('field-selection')).toContainText('Bench 2 · selected');
       await page.getByRole('navigation', { name: 'Field actions' }).getByRole('button', { name: /^Select/ }).click();
       await expect(page.getByRole('dialog').getByRole('button', { name: 'Bench 2', exact: true })).toHaveAccessibleDescription('model not loaded');
+    });
+
+    test('F19: with two missing models the notice leaves the scene in sight', async ({ page, context }, info) => {
+      const scene = await create(context, `findings-two-missing-${size.width}`);
+      const key = await missing(page, context);
+      expect((await post(context, scene, ['bench-1', 'bench-2'].map(id => ({ type: 'set asset', id, asset: key })))).status()).toBe(200);
+      await page.goto(`/studio/${scene.id}`);
+      const notice = page.getByTestId('model-failures');
+      await expect(notice.locator('p')).toHaveCount(2);
+      for (const name of ['Bench 1', 'Bench 2']) {
+        await expect(notice.getByRole('button', { name: `Select ${name}` })).toBeInViewport({ ratio: 1 });
+        expect(await row(page, name).getByText(name, { exact: true }).evaluate(e => e.scrollWidth - e.clientWidth), `${name} is cut`).toBeLessThanOrEqual(0);
+      }
+      await notice.getByRole('button', { name: 'Select Bench 2' }).click();
+      const sheet = (await panel(page, 'Bench 2').boundingBox())!, box = (await notice.boundingBox())!;
+      await info.attach(`two-missing-${size.width}`, { body: await page.screenshot(), contentType: 'image/png' });
+      if (phone) {
+        expect(box.height).toBeLessThanOrEqual(128);
+        expect(sheet.y - (box.y + box.height), 'scene between the notice and the sheet').toBeGreaterThanOrEqual(24);
+        for (const button of await notice.getByRole('button').all()) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      }
+    });
+
+    test('F19: comparing takes shows the missing models of each take, whatever the scene behind is missing', async ({ page, context }, info) => {
+      let scene = await create(context, `findings-compare-${size.width}`);
+      const key = await missing(page, context);
+      const step = async (ops: SceneOp[], take?: string) => {
+        const done = await post(context, await read(context, scene), ops);
+        expect(done.status()).toBe(200);
+        scene = await done.json() as Scene;
+        if (take) expect((await context.request.post(`/api/scenes/${scene.id}/takes`, { data: { name: take } })).status()).toBe(201);
+      };
+      await step([{ type: 'set asset', id: 'bench-1', asset: key }], 'A');
+      await step([{ type: 'remove', id: 'bench-1' }, { type: 'set asset', id: 'bench-2', asset: key }], 'B');
+      await page.goto(`/studio/${scene.id}`);
+      await expect(page.getByTestId('model-failures')).toHaveText(/^Bench 2: model file is missing/);
+      await page.locator('body').press('t');
+      await page.getByRole('button', { name: 'Contact sheet' }).click();
+      const tiles = page.locator('[aria-label="Contact sheet"] button');
+      await tiles.filter({ hasText: '· A' }).click();
+      await tiles.filter({ hasText: '· B' }).click();
+      await page.getByRole('button', { name: 'Compare selected' }).click();
+      const compare = page.getByRole('region', { name: 'Compare takes' }), notices = compare.getByRole('alert');
+      await expect(notices).toHaveText(['Bench 1: model file is missing. Box retained.', 'Bench 2: model file is missing. Box retained.']);
+      await info.attach(`compare-${size.width}`, { body: await compare.screenshot(), contentType: 'image/png' });
+      // Each on its own side of the wipe.
+      const [left, right] = [(await notices.nth(0).boundingBox())!, (await notices.nth(1).boundingBox())!];
+      expect(left.x + left.width).toBeLessThanOrEqual(right.x);
     });
   });
 }

@@ -324,10 +324,10 @@ export function Compare({
         {mode === "wipe" ? (
           <>
             <div className="absolute inset-0">
-              <Viewport scene={left.data.snapshot} assetUrl={assetUrl} readOnly cameraPose={camera} />
+              <Viewport scene={left.data.snapshot} assetUrl={assetUrl} readOnly cameraPose={camera} noticeSide="left" />
             </div>
             <div className="absolute inset-0" style={{ clipPath: `inset(0 0 0 ${split}%)` }}>
-              <Viewport scene={right.data.snapshot} assetUrl={assetUrl} readOnly cameraPose={camera} />
+              <Viewport scene={right.data.snapshot} assetUrl={assetUrl} readOnly cameraPose={camera} noticeSide="right" />
             </div>
             <div
               role="slider"

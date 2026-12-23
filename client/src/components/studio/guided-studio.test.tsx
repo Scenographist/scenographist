@@ -294,6 +294,29 @@ it("renames in the panel with the scene's own rename rule, and Esc keeps the nam
   expect(announced()).toBe("Renamed to Quay bench.");
 });
 
+it("shows a peer's rename in an untouched name field and never puts the old name back", () => {
+  const { edits, rerender, props } = renderGuided({ selected: ["Bench 2"] });
+  const named = (name: string, revision: number) => rerender(<GuidedStudio {...props} scene={{ ...props.scene, revision, objects: props.scene.objects.map((o) => o.id === "Bench 2" ? { ...o, name } : o) }} />);
+  const name = () => screen.getByLabelText("Name") as HTMLInputElement;
+  const warns = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Rename Bench 2" }));
+  named("Peer name", 4);
+  expect(name().value).toBe("Peer name");
+  expect([name().selectionStart, name().selectionEnd]).toEqual([0, 9]);
+  expect(warns()).toBe(false);
+  fireEvent.blur(name());
+  expect(edits).toEqual([]);
+  expect(announced()).toBe("");
+  // A typed name stays, and is what is sent.
+  fireEvent.click(screen.getByRole("button", { name: "Rename Peer name" }));
+  fireEvent.change(name(), { target: { value: "Mine" } });
+  named("Peer again", 5);
+  expect(name().value).toBe("Mine");
+  expect(warns()).toBe(true);
+  fireEvent.blur(name());
+  expect(edits).toEqual([[{ type: "rename", id: "Bench 2", name: "Mine" }]]);
+});
+
 it("offers rename as a command that opens the panel on the name, only with one object selected", () => {
   let commands: ReturnType<typeof useShortcuts> = [];
   function Probe() { commands = useShortcuts(); return null; }
@@ -339,6 +362,15 @@ it("never says applied for an edit that was refused, met a conflict or is still 
   expect(announced()).toBe("");
   show(1.4, 7);
   expect(announced()).toBe("Depth 1.40 m applied.");
+  // A conflict, then "Save my change": said once that is saved, not before.
+  resize("1.5");
+  const conflict = { batches: [] };
+  show(0.7, 8, { conflict });
+  expect(announced()).toBe("");
+  show(1.5, 8, { pending: true });
+  expect(announced()).toBe("");
+  show(1.5, 9);
+  expect(announced()).toBe("Depth 1.50 m applied.");
 });
 
 it("warns before a reload while a typed size or name is not applied, and Esc clears it", () => {

@@ -158,9 +158,9 @@ export function GuidedStudio({
   }, [object?.id]);
   // An edit is "applied" once it is saved, not when it is sent: the server can
   // still refuse it or meet somebody else's revision (#543).
-  const awaiting = useRef<{ id: string; revision: number; refused: unknown; saved: (object: SceneObject) => boolean; say: () => void } | null>(null);
+  const awaiting = useRef<{ id: string; revision: number; refused: unknown; conflict: unknown; met?: boolean; saved: (object: SceneObject) => boolean; say: () => void } | null>(null);
   const sayWhenSaved = (id: string, saved: (object: SceneObject) => boolean, say: () => void) => {
-    awaiting.current = { id, revision: scene.revision, refused: history.refused, saved, say };
+    awaiting.current = { id, revision: scene.revision, refused: history.refused, conflict: history.conflict, saved, say };
     setApplied(null);
     hush();
   };
@@ -173,7 +173,14 @@ export function GuidedStudio({
   useEffect(() => {
     const edit = awaiting.current;
     if (!edit) return;
-    if (history.conflict || (history.refused && history.refused !== edit.refused)) { awaiting.current = null; return; }
+    if (history.refused && history.refused !== edit.refused) { awaiting.current = null; return; }
+    if (history.conflict && history.conflict !== edit.conflict) { edit.met = true; return; }
+    if (edit.met) {
+      // "Save my change" sends it again, on the newer revision; keeping the newer version drops it.
+      if (history.pending || history.unsaved) Object.assign(edit, { met: false, revision: scene.revision });
+      else awaiting.current = null;
+      return;
+    }
     if (history.pending || history.unsaved || scene.revision <= edit.revision) return;
     awaiting.current = null;
     const now = scene.objects.find((o) => o.id === edit.id);

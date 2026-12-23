@@ -45,14 +45,17 @@ function publish() {
   version++;
   for (const listener of Array.from(listeners)) listener();
 }
-export function modelLoaded(id: string) {
-  if (marks.delete(id)) publish();
+/** This file loaded for the object. A take can draw an older one, which says nothing about the current file. */
+export function modelLoaded(id: string, asset: string) {
+  if (marks.get(id) !== asset) return;
+  marks.delete(id);
+  publish();
 }
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => void listeners.delete(listener); };
 const getVersion = () => version;
 
 /** Report a view's failures; true for the one view that shows the notice. A
- * preview apart from the open scene always shows its own. */
+ * view apart from the open scene, such as a take, always shows its own. */
 export function useModelFailureNotice(failures: ModelFailure[], apart: boolean): boolean {
   const view = useRef({}).current;
   useSyncExternalStore(subscribe, getVersion);

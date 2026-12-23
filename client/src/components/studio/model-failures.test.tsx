@@ -43,6 +43,9 @@ it("one of two views of a scene shows the notice, and the lists mark each object
   list.rerender(<Marks asset="replacement.glb" />);
   expect(screen.getByRole("status").textContent).toBe("");
   list.rerender(<Marks />);
-  act(() => modelLoaded("Bench"));
+  // An older take's file loading says nothing about the current one.
+  act(() => modelLoaded("Bench", "older.glb"));
+  expect(screen.getByRole("status").textContent).toBe("Bench");
+  act(() => modelLoaded("Bench", "Bench.glb"));
   expect(screen.getByRole("status").textContent).toBe("");
 });
