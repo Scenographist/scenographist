@@ -108,6 +108,9 @@ it("shows the landing to anonymous visitors at /", async () => {
   expect(screen.getByRole("link", { name: "Skip to content" }).getAttribute("href")).toBe("#main");
   expect(screen.getByRole("main")).toBeTruthy();
   const footer = screen.getByRole("navigation", { name: "Footer" });
+  // Docs opens the guide index in this app (#550), from the header and the footer.
+  const docs = screen.getAllByRole("link", { name: "Docs" });
+  expect(docs.map((link) => link.getAttribute("href"))).toEqual(["/guides", "/guides"]);
   expect(within(footer).getByRole("link", { name: "Terms" }).getAttribute("href")).toBe("https://scenographist.com/tos");
   expect(within(footer).getByRole("link", { name: "Privacy" }).getAttribute("href")).toBe("https://scenographist.com/privacy-policy");
 });
