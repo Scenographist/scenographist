@@ -93,6 +93,13 @@ describe("path report", () => {
     expect(gone).toMatchObject({ position_m: null, inFrame: null, newlyLost: false });
     expect(before).toEqual(copy);
   });
+  it("does not call a mark newly lost when the saved shot already lost it", () => {
+    expect(pathReport(scene({ dolly: turn(180) }), "shot", turn(170))!.marks[1]).toMatchObject({ objectId: "lamp", newlyLost: false });
+  });
+  it("reports a jump when only the position differs at the seam", () => {
+    const end = { position: { x: 1, y: 1.6, z: 4 }, rotation: { ...start.rotation } };
+    expect(pathReport(scene(), "shot", { start, end, path: [start.position, end.position] })!.seam).toEqual({ gap_m: 1, aim_deg: 0, meets: false });
+  });
   it("places timed and manual cues by frame, keeps their IDs and lists what has no place", () => {
     const at = (seconds: number) => seconds * TICKS_PER_SECOND;
     const report = pathReport(scene({ cues: [
