@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { combinedBox, paletteOf, type Scene, type SceneObject, type SceneOp, type SceneLog } from "@shared/scene";
 import { CadRecipeEditor } from "./cad-recipe-editor";
+import { PlanCalibration } from "@/components/experience/plan-calibration";
 import { CAD_KIND, savedCadParamsSchema } from "@shared/native-cad/saved";
 import { PartInspector } from "./part-view";
 import { WorldInspector } from "./world-inspector";
@@ -77,6 +78,7 @@ export function Inspector({
       <SceneSummary scene={scene}>
         <CadRecipeEditor key={scene.id} sceneId={scene.id} revision={scene.revision}
           disabled={disabled || blockoutSettings(scene).structureLocked} onSelect={onSelect} />
+        <PlanCalibration scene={scene} onEdit={onEdit} disabled={disabled} />
       </SceneSummary>
     );
   if (object.kind === "part")
