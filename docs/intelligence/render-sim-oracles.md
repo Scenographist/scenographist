@@ -42,15 +42,19 @@ made it: signing belongs to #584 and #586.
 | Antialiasing | `rasterize` linear | edge on a stratum boundary covers exactly 3/4 of 16 samples for any seed; inside a stratum, within 1/n for one seed, and the mean over 256 seeds matches the area, so a biased or ignored jitter fails | 1e-6; 0.25; 0.015 |
 | Furnace | `rasterize` linear | unlit white is exactly 1; ambient-only is albedo x ambient | 0; 1e-6 |
 | Lambert and energy | `rasterize` linear | floor under a point light, per pixel; inverse square (h vs 2h is 4x); pi x radiance / irradiance = albedo | 1e-5 |
+| Display colour | `native/render/color.ts` `displayByte`, with `rasterize` | IEC 61966-2-1 curve computed separately: both sides of all 255 rounding thresholds, clamping without a tone curve, and light averaged before encoding (half covered is 188, not 128) | exact |
+| Palette colour | `shared/materials.ts` `linearColor` | every 8-bit value decoded by the same separate curve | 1e-12 |
+| MVR colour | `shared/export/mvr.ts` `hexToCie` | xyY derived from the published Rec.709 primaries and D65, not from a rounded matrix; eight colours including black | 3.1e-4 in x and y; 0.015 in Y (0 to 100) |
 | Integrators | none in product | observed order of explicit Euler, semi-implicit Euler, RK4 on x'' = -w^2 x, from position and velocity together, at three end times and two step counts; explicit Euler energy grows by exactly (1 + w^2 dt^2)^n; semi-implicit keeps its modified energy | 0.1; 1e-9 |
 | Walk collision | `shared/lens/games/collision.ts` | swept time of impact (slab method) against the expanded box; along the whole move, for walls down to 1 mm and moves up to 10 m; step-up and ramp height; the same stair and ramp walked in 1, 7 and 60 steps end at the closed-form height; grazing a side or stopping on a face is not a hit | exact labels; 1e-12 m |
 
 `reference.mjs` imports nothing, and a test enforces that. The product
-functions are injected, and nineteen deliberately wrong products are each
+functions are injected, and twenty-seven deliberately wrong products are each
 caught (aspect ignored, no culling, a dropped triangle, a reversed tie rule,
 ignored samples, wrong exposure or ambient, intensity off by pi, distance not
 squared, a throwing rasterizer, collision ignored, radius ignored, step height
-ignored, ramp reversed, jitter seed ignored, touching counted as a hit, only the destination checked,
+ignored, ramp reversed, a 2.2 gamma, truncated or missing display encoding, a tone curve,
+undecoded palette colours, MVR colour with swapped channels, scale or order, jitter seed ignored, touching counted as a hit, only the destination checked,
 a ramp's full height counted at its low edge, fixed sub-steps). Twenty-three tampered receipts are refused.
 
 The time-of-impact reference treats the box as open: contact means entering its
@@ -77,7 +81,8 @@ energy are refused rather than given a number.
   height, so at normal speed a ramp taller than the step height could not be
   climbed from its low edge. The nearest point of the ramp is used now.
 
-Limits: collision boxes are axis-aligned around rotated objects, `slopeLimit`
+Limits: the texture decoder inside `native/render/scene.ts` repeats the sRGB curve and is not called
+directly here, and the colour cases are arithmetic, not a measured display or lamp. Collision boxes are axis-aligned around rotated objects, `slopeLimit`
 is not enforced while walking, and this is a preview walk, not a physics engine.
 
 ## Not run

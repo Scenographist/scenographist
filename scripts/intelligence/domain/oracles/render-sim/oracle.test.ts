@@ -7,7 +7,7 @@ import { resolve } from 'node:path';
 import { PRODUCT, ROOT, buildOracleReceipt, verifyReceipt, type Product, type OracleReceipt } from './oracle';
 import { validateOracleReceipt, verdictOf } from './validate.mjs';
 import { REQUIRED_NOT_RUN, TOLERANCES } from './tolerances.mjs';
-import { energyDrift, refFloorRadiance, refPlanTimeOfImpact, refProject, refStratifiedFraction, oscillator, INTEGRATORS, observedOrder } from './reference.mjs';
+import { energyDrift, refFloorRadiance, refPlanTimeOfImpact, refProject, refSrgbDecode, refStratifiedFraction, refXyY, oscillator, INTEGRATORS, observedOrder } from './reference.mjs';
 
 const base = buildOracleReceipt();
 const clone = (): OracleReceipt => JSON.parse(JSON.stringify(base));
@@ -91,6 +91,14 @@ mutant('fixed sub-steps of 0.5 m still cross a thin wall', {
 }, /^collision\.sweep\.thin-1mm-narrow$/);
 mutant('step height ignored', { stepCapsule: (p, mv, l, m) => PRODUCT.stepCapsule(p, mv, l, { ...m, stepHeight: 1 }) }, /^collision\.too-tall$/);
 mutant('ramp rises the wrong way', { surfaceHeight: (c, x, z) => PRODUCT.surfaceHeight(c, x, -z) }, /^collision\.ramp/);
+mutant('display encoded with a plain 2.2 gamma', { displayByte: (l) => Math.round(Math.min(1, Math.max(0, l)) ** (1 / 2.2) * 255) }, /^colour\.display-thresholds$/);
+mutant('display truncates instead of rounding', { displayByte: (l) => { const c = Math.min(1, Math.max(0, l)); return Math.floor((c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055) * 255); } }, /^colour\.display-thresholds$/);
+mutant('highlights compressed by a tone curve', { displayByte: (l) => PRODUCT.displayByte(l / (1 + Math.max(0, l))) }, /^colour\.display-clamp\.1$/);
+mutant('no display encoding', { displayByte: (l) => Math.round(Math.min(1, Math.max(0, l)) * 255) }, /^colour\.average-then-encode$/);
+mutant('palette colours used without decoding', { linearColor: (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255) }, /^colour\.decode-all-codes$/);
+mutant('MVR colour swaps red and blue', { hexToCie: (h) => PRODUCT.hexToCie(`#${h.slice(5, 7)}${h.slice(3, 5)}${h.slice(1, 3)}`) }, /^colour\.mvr\.ff0000\.x$/);
+mutant('MVR luminance on a 0 to 1 scale', { hexToCie: (h) => { const [x, y, Y] = PRODUCT.hexToCie(h).split(','); return `${x},${y},${Number(Y) / 100}`; } }, /^colour\.mvr\.ffffff\.Y$/);
+mutant('MVR colour written as x, Y, y', { hexToCie: (h) => { const [x, y, Y] = PRODUCT.hexToCie(h).split(','); return `${x},${Y},${y}`; } }, /^colour\.mvr\.ffffff\.y$/);
 
 // --- Tampered receipts ---------------------------------------------------------------------
 
@@ -163,6 +171,15 @@ test('time of impact treats the box as open: graze, corner, face stop and touchi
   assert.equal(refPlanTimeOfImpact({ x: -1, z: 0 }, { x: -1, z: 0 }, box), null, 'touching, moving away');
   assert.equal(refPlanTimeOfImpact({ x: -1, z: 0 }, { x: 1, z: 0 }, box), 0, 'touching, moving in');
   assert.equal(refPlanTimeOfImpact({ x: 0, z: 0 }, { x: 0, z: 0 }, box), 0, 'inside, not moving');
+});
+
+test('the colour reference reproduces published values', () => {
+  const near = (a: number, b: number, tol: number) => assert.ok(Math.abs(a - b) <= tol, `${a} vs ${b}`);
+  near(refSrgbDecode(0.5), 0.21404114, 1e-8);
+  // Luminance of the Rec.709 primaries, and D65 white.
+  near(refXyY([255, 0, 0])[2], 21.26, 0.005); near(refXyY([0, 255, 0])[2], 71.52, 0.005); near(refXyY([0, 0, 255])[2], 7.22, 0.005);
+  [0.3127, 0.329, 100].forEach((v, i) => near(refXyY([255, 255, 255])[i], v, 1e-12));
+  [0.64, 0.33].forEach((v, i) => near(refXyY([255, 0, 0])[i], v, 1e-12));
 });
 
 test('a wrong integrator is caught by its order, and an unmeasurable error is refused', () => {

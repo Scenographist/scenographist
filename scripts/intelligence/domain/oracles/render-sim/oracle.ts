@@ -18,10 +18,13 @@ import { relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as raster from '../../../../../native/render/raster';
 import type { ResolvedScene, Triangle } from '../../../../../native/render/scene';
+import { displayByte } from '../../../../../native/render/color';
+import { hexToCie } from '../../../../../shared/export/mvr';
+import { linearColor } from '../../../../../shared/materials';
 import * as collision from '../../../../../shared/lens/games/collision';
 import {
   EXPECTED_ORDER, INTEGRATORS, oscillator, observedOrder,
-  refFloorPoint, refFloorRadiance, refPlanTimeOfImpact, refProject, refRectPixels, refStratifiedFraction,
+  refFloorPoint, refFloorRadiance, refPlanTimeOfImpact, refProject, refRectPixels, refSrgbDecode, refStratifiedFraction, refXyY,
 } from './reference.mjs';
 import { REQUIRED_NOT_RUN, TOLERANCES, TOLERANCE_TABLE_VERSION } from './tolerances.mjs';
 import { validateOracleReceipt, verdictOf } from './validate.mjs';
@@ -31,7 +34,7 @@ export const SCHEMA = 'scenographist.render-sim-oracle/1';
 export const ROOT = resolve(import.meta.dirname, '../../../../..');
 const DIR = 'scripts/intelligence/domain/oracles/render-sim';
 
-export const SUBJECT_FILES = ['native/render/raster.ts', 'native/render/math.ts', 'shared/lens/games/collision.ts', 'shared/lens/geometry.ts', 'shared/scene.ts'];
+export const SUBJECT_FILES = ['native/render/raster.ts', 'native/render/math.ts', 'native/render/color.ts', 'shared/export/mvr.ts', 'shared/materials.ts', 'shared/lens/games/collision.ts', 'shared/lens/geometry.ts', 'shared/scene.ts'];
 export const CHECKER_FILES = [`${DIR}/oracle.ts`, `${DIR}/reference.mjs`, `${DIR}/tolerances.mjs`, `${DIR}/validate.mjs`, 'scripts/intelligence/domain/replay.mjs'];
 
 export interface Product {
@@ -39,8 +42,11 @@ export interface Product {
   projectPoint: typeof raster.projectPoint;
   stepCapsule: typeof collision.stepCapsule;
   surfaceHeight: typeof collision.surfaceHeight;
+  displayByte: typeof displayByte;
+  linearColor: typeof linearColor;
+  hexToCie: typeof hexToCie;
 }
-export const PRODUCT: Product = { rasterize: raster.rasterize, projectPoint: raster.projectPoint, stepCapsule: collision.stepCapsule, surfaceHeight: collision.surfaceHeight };
+export const PRODUCT: Product = { rasterize: raster.rasterize, projectPoint: raster.projectPoint, stepCapsule: collision.stepCapsule, surfaceHeight: collision.surfaceHeight, displayByte, linearColor, hexToCie };
 
 type Vec3 = [number, number, number];
 type Value = number | string;
@@ -272,6 +278,42 @@ function caseList(p: Product) {
   for (const z of [-1.5, 0, 1]) {
     // Ramp 4 m deep rising 1 m along local +Z, centred at the origin: height = (z + 2) / 4.
     add(`collision.ramp.z${z}`, 'collision.ground-height', { z }, (z + 2) / 4, () => p.surfaceHeight(box('ramp', 'wedge', 0, 0.5, 0, 2, 1, 4), 0, z) ?? Number.NaN);
+  }
+
+  // Colour: every 8-bit sRGB value decoded, every display code at both sides of its rounding threshold.
+  const hex = (...rgb: number[]) => `#${rgb.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+  add('colour.decode-all-codes', 'colour.decode-max-error', { codes: 256 }, 0, () => {
+    let worst = 0;
+    for (let v = 0; v < 256; v++) p.linearColor(hex(v, 255 - v, (v * 7) % 256)).forEach((c, i) => {
+      worst = Math.max(worst, Math.abs(c - refSrgbDecode([v, 255 - v, (v * 7) % 256][i] / 255)));
+    });
+    return worst;
+  });
+  add('colour.display-thresholds', 'colour.wrong-codes', { thresholds: 255, offset: 1e-9 }, 0, () => {
+    let wrong = 0;
+    for (let n = 0; n < 255; n++) {
+      const edge = refSrgbDecode((n + 0.5) / 255);
+      if (p.displayByte(edge - 1e-9) !== n) wrong++;
+      if (p.displayByte(edge + 1e-9) !== n + 1) wrong++;
+    }
+    return wrong;
+  });
+  // The view clamps; it has no tone curve.
+  for (const [linear, code] of [[-0.5, 0], [0, 0], [1, 255], [4, 255]]) add(`colour.display-clamp.${linear}`, 'colour.display-code', { linear }, code, () => p.displayByte(linear));
+  // A pixel half covered by white in front of black is 0.5 in light, code 188. Averaging encoded samples would give 128.
+  add('colour.average-then-encode', 'colour.display-code', { coverage: 0.5, samples: 16 }, 188, () => {
+    const pair = [...wall(0.53125, 9, -9, 9, 2, 0, 0), ...wall(-9, 9, -9, 9, 3, 1, 1)]; // edge at x = 40.5 px
+    const r = p.rasterize(scene(pair, [WHITE, { base: [0, 0, 0], unlit: true }]), FRONT, { width: S, height: S, samples: 16, seed: 1 });
+    return p.displayByte(r.linear[(32 * S + 40) * 3]);
+  });
+  // MVR fixture colour: white, black, primaries, a lamp colour, a dark colour and one with three different channels.
+  for (const rgb of [[255, 255, 255], [0, 0, 0], [255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 204, 136], [3, 2, 9], [18, 171, 86]]) {
+    const e = refXyY(rgb), id = hex(...rgb).slice(1);
+    const actual = (i: number) => () => Number(p.hexToCie(hex(...rgb)).split(',')[i]);
+    const inputs = { r: rgb[0], g: rgb[1], b: rgb[2] };
+    add(`colour.mvr.${id}.x`, 'colour.chromaticity', inputs, e[0], actual(0));
+    add(`colour.mvr.${id}.y`, 'colour.chromaticity', inputs, e[1], actual(1));
+    add(`colour.mvr.${id}.Y`, 'colour.luminance', inputs, e[2], actual(2));
   }
   return out;
 }
