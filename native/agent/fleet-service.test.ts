@@ -48,13 +48,13 @@ before(async () => {
   directory = await mkdtemp(path.join(tmpdir(), 'scn-fleet-service-'));
   const config = path.join(directory, 'wrangler.toml');
   await writeFile(config, stringify({
-    name: 'scenographist-fleet-fixture', main: path.join(import.meta.dirname, 'testing/fleet-worker.ts'), send_metrics: false,
+    name: 'scenographist-fleet-fixture', main: path.join(import.meta.dirname, '../../worker/test/fixtures/fleet-worker.ts'), send_metrics: false,
     compatibility_date: '2026-08-01', compatibility_flags: ['nodejs_compat'], vars: { ENVIRONMENT: 'test', SESSION_SECRET: 'fixture-only' },
     alias: { '@shared': path.join(root, 'shared') },
     d1_databases: [{ binding: 'DB', database_name: 'fleet', database_id: '00000000-0000-0000-0000-000000000000' }],
     r2_buckets: [{ binding: 'BUCKET', bucket_name: 'fleet' }],
   }));
-  worker = await unstable_dev(path.join(import.meta.dirname, 'testing/fleet-worker.ts'), {
+  worker = await unstable_dev(path.join(import.meta.dirname, '../../worker/test/fixtures/fleet-worker.ts'), {
     config, ip: '127.0.0.1', port: 0, inspectorPort: 0, local: true, persistTo: path.join(directory, 'state'), logLevel: 'error',
     experimental: { forceLocal: true, disableDevRegistry: true, disableExperimentalWarning: true },
   });

@@ -3,12 +3,12 @@
  * fixture steps that have no HTTP route. Runs only in local emulation, on a
  * throwaway database and bucket.
  */
-import app from '../../../worker/index';
-import type { Env } from '../../../worker/env';
-import { hashToken } from '../../../worker/auth/session';
-import { admitRenderJob, openRenderOutput } from '../../../worker/services/fleet/transfer';
+import app from '../../index';
+import type { Env } from '../../env';
+import { hashToken } from '../../auth/session';
+import { admitRenderJob, openRenderOutput } from '../../services/fleet/transfer';
 
-export { SceneGraph, GenerationJob } from '../../../worker/index';
+export { SceneGraph, GenerationJob } from '../../index';
 
 export default {
   async fetch(request: Request, env: Env & { MIGRATIONS: string[] }, context: ExecutionContext): Promise<Response> {
