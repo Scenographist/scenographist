@@ -1,4 +1,4 @@
-/** Minimal 8-bit RGB PNG writer and structural reader (#391). Decoding for acceptance is done by an independent decoder in tests. */
+/** Bounded non-interlaced 8-bit truecolor PNG for the render contract (#391, #446). */
 import { deflateSync, inflateSync } from 'node:zlib';
 
 const CRC_TABLE = (() => {
@@ -34,32 +34,71 @@ export function encodePng(rgb: Uint8Array, width: number, height: number, text: 
 }
 
 export interface PngInfo { width: number; height: number; bitDepth: number; colorType: number; text: Record<string, string>; complete: boolean }
-/** Structural check: signature, chunk CRCs, IHDR, an IDAT that inflates to exactly the declared size, and IEND. Throws on a truncated or corrupt file. */
+const MAX_PIXELS = 4096 * 2304;
+const MAX_FILE_BYTES = 32 * 1024 * 1024;
+
+function paeth(left: number, up: number, upperLeft: number) {
+  const estimate = left + up - upperLeft;
+  const a = Math.abs(estimate - left), b = Math.abs(estimate - up), c = Math.abs(estimate - upperLeft);
+  return a <= b && a <= c ? left : b <= c ? up : upperLeft;
+}
+
+/** Validates chunk CRC/order and limits inflated size before decoding scanline filters. */
 export function inspectPng(bytes: Uint8Array): PngInfo & { rgb: Uint8Array } {
-  const b = Buffer.from(bytes);
+  if (bytes.byteLength > MAX_FILE_BYTES) throw new Error('PNG exceeds the render byte budget');
+  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (b.length < 8 || !b.subarray(0, 8).equals(Buffer.from(SIGNATURE))) throw new Error('Not a PNG');
-  let off = 8, info: Partial<PngInfo> = { text: {} }, idat: Buffer[] = [], ended = false;
-  while (off < b.length) {
+  const text: Record<string, string> = Object.create(null);
+  const idat: Buffer[] = [];
+  let width = 0, height = 0, dataEnded = false, ended = false;
+  for (let off = 8; off < b.length;) {
     if (off + 12 > b.length) throw new Error('Truncated PNG chunk header');
     const len = b.readUInt32BE(off), type = b.toString('latin1', off + 4, off + 8);
-    if (off + 12 + len > b.length) throw new Error(`Truncated PNG chunk ${type}`);
-    const data = b.subarray(off + 8, off + 8 + len);
-    if (crc32(b.subarray(off + 4, off + 8 + len)) !== b.readUInt32BE(off + 8 + len)) throw new Error(`Bad CRC in ${type}`);
-    if (type === 'IHDR') Object.assign(info, { width: data.readUInt32BE(0), height: data.readUInt32BE(4), bitDepth: data[8], colorType: data[9] });
-    else if (type === 'tEXt') { const z = data.indexOf(0); info.text![data.toString('latin1', 0, z)] = data.toString('latin1', z + 1); }
-    else if (type === 'IDAT') idat.push(data);
-    else if (type === 'IEND') { ended = true; off += 12 + len; break; }
-    off += 12 + len;
+    const end = off + 8 + len;
+    if (end + 4 > b.length) throw new Error(`Truncated PNG chunk ${type}`);
+    if (!/^[A-Za-z]{4}$/.test(type)) throw new Error('Invalid PNG chunk type');
+    if (crc32(b.subarray(off + 4, end)) !== b.readUInt32BE(end)) throw new Error(`Bad CRC in ${type}`);
+    const data = b.subarray(off + 8, end);
+    if (off === 8 && type !== 'IHDR') throw new Error('IHDR must be the first PNG chunk');
+    if (idat.length && type !== 'IDAT') dataEnded = true;
+    if (type === 'IHDR') {
+      if (off !== 8 || len !== 13) throw new Error('Invalid PNG IHDR');
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      if (!width || !height || width > MAX_PIXELS || height > Math.floor(MAX_PIXELS / width)) throw new Error('PNG dimensions exceed the render budget');
+      if (data[8] !== 8 || data[9] !== 2 || data[10] || data[11] || data[12]) throw new Error('Only non-interlaced 8-bit RGB PNG is supported');
+    } else if (type === 'IDAT') {
+      if (dataEnded) throw new Error('Non-contiguous PNG IDAT');
+      idat.push(data);
+    } else if (type === 'IEND') {
+      if (len !== 0 || end + 4 !== b.length || !idat.length) throw new Error('Invalid PNG IEND');
+      ended = true;
+      break;
+    } else if (type === 'tEXt') {
+      const split = data.indexOf(0);
+      if (split > 0 && split <= 79) text[data.toString('latin1', 0, split)] = data.toString('latin1', split + 1);
+    } else if (['tRNS', 'iCCP', 'gAMA', 'cHRM', 'cICP', 'acTL', 'fcTL', 'fdAT'].includes(type) || (type[0] === type[0].toUpperCase() && type !== 'PLTE')) {
+      throw new Error(`Unsupported PNG chunk ${type}`);
+    }
+    off = end + 4;
   }
   if (!ended) throw new Error('PNG has no IEND: truncated');
-  if (!info.width || !info.height) throw new Error('PNG has no IHDR');
-  if (info.bitDepth !== 8 || info.colorType !== 2) throw new Error('Only 8-bit RGB is produced here');
-  const raw = inflateSync(Buffer.concat(idat)), stride = info.width * 3 + 1;
-  if (raw.length !== stride * info.height) throw new Error('Image data is shorter or longer than its dimensions');
-  const rgb = new Uint8Array(info.width * info.height * 3);
-  for (let y = 0; y < info.height; y++) {
-    if (raw[y * stride] !== 0) throw new Error('Unexpected PNG filter');
-    rgb.set(raw.subarray(y * stride + 1, (y + 1) * stride), y * info.width * 3);
+  const rowBytes = width * 3, stride = rowBytes + 1, rawSize = stride * height;
+  const raw = inflateSync(Buffer.concat(idat), { maxOutputLength: rawSize });
+  if (raw.length !== rawSize) throw new Error('Image data length does not match its dimensions');
+  const rgb = new Uint8Array(rowBytes * height);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * stride];
+    if (filter > 4) throw new Error('Unsupported PNG filter');
+    for (let x = 0; x < rowBytes; x++) {
+      const at = y * rowBytes + x;
+      const left = x >= 3 ? rgb[at - 3] : 0;
+      const up = y ? rgb[at - rowBytes] : 0;
+      const upperLeft = y && x >= 3 ? rgb[at - rowBytes - 3] : 0;
+      const predictor = filter === 0 ? 0 : filter === 1 ? left : filter === 2 ? up
+        : filter === 3 ? (left + up) >>> 1 : paeth(left, up, upperLeft);
+      rgb[at] = (raw[y * stride + 1 + x] + predictor) & 255;
+    }
   }
-  return { ...(info as PngInfo), complete: true, rgb };
+  return { width, height, bitDepth: 8, colorType: 2, text, complete: true, rgb };
 }

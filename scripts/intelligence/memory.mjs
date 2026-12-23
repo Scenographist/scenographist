@@ -303,8 +303,11 @@ const round6 = (x) => Math.round(x * 1e6) / 1e6;
  * under the per-step limit is still caught against the anchor.
  *
  * Outcome: reject on any limit breach; hold when there are too few fresh tasks
- * or a result is missing; promote when the candidate is at least as good as
- * every reference on the mean score; otherwise hold.
+ * or a result is missing; promote when at least one fresh task newly passes
+ * against the parent it would replace and the mean score falls against no
+ * reference; otherwise hold. A tie is never promoted. The parent must be one
+ * of the references. The other references only guard against regression, so a
+ * candidate may still repair a parent that fell behind the anchor.
  */
 export function evaluateLongitudinal({ candidate, entries, references, tasks, results, limits }) {
   const lim = { minFreshTasks: 5, maxNewFailures: 0, maxCapabilityDrop: 0.05, ...limits };
@@ -321,11 +324,13 @@ export function evaluateLongitudinal({ candidate, entries, references, tasks, re
   const comparisons = references.map(({ label, digest: ref }) => {
     const byCap = new Map();
     let newFailures = 0;
+    let newPasses = 0;
     for (const t of fresh) {
       const a = scoreOf(ref, t.id);
       const b = scoreOf(candidate.digest, t.id);
       if (!a || !b) continue;
       if (a.passed && !b.passed) newFailures++;
+      if (!a.passed && b.passed) newPasses++;
       const c = byCap.get(t.capability) ?? { reference: [], candidate: [] };
       c.reference.push(a.score);
       c.candidate.push(b.score);
@@ -339,7 +344,7 @@ export function evaluateLongitudinal({ candidate, entries, references, tasks, re
     });
     if (newFailures > lim.maxNewFailures) breaches.push(problem('new-failures', `${newFailures} fresh tasks newly fail against ${label}`));
     const all = (k) => capabilities.flatMap((c) => byCap.get(c.capability)[k]);
-    return { label, reference: ref, newFailures, capabilities, meanDelta: round6(mean(all('candidate')) - mean(all('reference'))) };
+    return { label, reference: ref, newFailures, newPasses, capabilities, meanDelta: round6(mean(all('candidate')) - mean(all('reference'))) };
   });
   let outcome;
   const reasons = [...breaches];
@@ -348,31 +353,54 @@ export function evaluateLongitudinal({ candidate, entries, references, tasks, re
     outcome = 'hold';
     if (fresh.length < lim.minFreshTasks) reasons.push(problem('too-few-fresh', `${fresh.length} fresh tasks, ${lim.minFreshTasks} needed`));
     if (missing.length) reasons.push(problem('missing-results', `no result for ${[...new Set(missing)].join(', ')}`));
-  } else if (comparisons.every((c) => c.meanDelta >= 0)) outcome = 'promote';
-  else {
-    outcome = 'hold';
-    reasons.push(problem('no-gain', 'the candidate is not at least as good as every reference'));
+  } else {
+    const parent = comparisons.find((c) => c.reference === candidate.parent);
+    if (!parent) reasons.push(problem('no-parent', 'the parent generation is not among the references'));
+    else if (parent.newPasses === 0) reasons.push(problem('no-improvement', `no fresh task newly passes against ${parent.label}`));
+    if (comparisons.some((c) => c.meanDelta < 0)) reasons.push(problem('no-gain', 'the mean score falls against a reference'));
+    outcome = reasons.length ? 'hold' : 'promote';
   }
   return { schema: SCHEMAS.decision, candidate: candidate.digest, outcome, reasons, fresh: fresh.map((t) => t.id), excluded, comparisons, limits: lim };
 }
 
 // ---- Local store: install, revoke, rollback --------------------------------
 
-/** An empty store. `generations` maps digest to generation; `active` is a digest or null. */
-export const emptyStore = () => ({ epoch: 0, active: null, approvedRoot: null, generations: {}, revoked: {} });
+/**
+ * What an entry asserts, whatever its wording or evidence: that this patch
+ * works (`repair`) or does not work (`negative`) for this failure. Revocation
+ * applies to the claim, so a reworded or re-evidenced copy stays revoked.
+ */
+export const claimOf = (entry) => `${entry.kind}:${entry.fingerprint}:${entry.patchDigest}`;
 
-const validIn = (store, g) => g && !g.entries.some((id) => id in store.revoked);
+/**
+ * An empty store. `generations` maps digest to generation, `claims` maps each
+ * installed entry id to its claim and `revoked` maps a claim to its
+ * revocation; `active` is a digest or null.
+ */
+export const emptyStore = () => ({ epoch: 0, active: null, approvedRoot: null, generations: {}, claims: {}, revoked: {} });
 
-/** Install a promoted child of the active generation. Returns { store, problems }. */
-export function install(store, generation, decision) {
+export const isRevoked = (store, entry) => Object.hasOwn(store.revoked, claimOf(entry));
+
+const validIn = (store, g) => g && !g.entries.some((id) => Object.hasOwn(store.revoked, store.claims[id]));
+
+/**
+ * Install a promoted child of the active generation. `entries` must hold every
+ * entry the generation names, so that its claims can be checked against the
+ * revocations. Returns { store, problems }.
+ */
+export function install(store, generation, decision, entries = []) {
   const problems = validateGeneration(generation);
   if (problems.length) return { store, problems };
   if (decision?.schema !== SCHEMAS.decision || decision.candidate !== generation.digest)
     problems.push(problem('decision-subject', 'the decision is not for this generation'));
   else if (decision.outcome !== 'promote') problems.push(problem('not-promoted', `the decision is ${decision.outcome}`));
   if (generation.parent !== store.active) problems.push(problem('stale', 'the generation is not a child of the active generation'));
-  const revoked = generation.entries.filter((id) => id in store.revoked);
-  if (revoked.length) problems.push(problem('revoked-entry', `holds revoked entries ${revoked.map((id) => id.slice(0, 12)).join(', ')}`));
+  const known = new Map(entries.filter((e) => validateEntry(e).length === 0).map((e) => [e.id, e]));
+  const unknown = generation.entries.filter((id) => !known.has(id));
+  if (unknown.length) problems.push(problem('unknown-entry', `no valid entry given for ${unknown.map((id) => id.slice(0, 12)).join(', ')}`));
+  const held = generation.entries.filter((id) => known.has(id)).map((id) => known.get(id));
+  const revoked = held.filter((e) => isRevoked(store, e));
+  if (revoked.length) problems.push(problem('revoked-entry', `holds revoked claims in entries ${revoked.map((e) => e.id.slice(0, 12)).join(', ')}`));
   if (problems.length) return { store, problems };
   return {
     problems,
@@ -381,6 +409,7 @@ export function install(store, generation, decision) {
       active: generation.digest,
       approvedRoot: store.approvedRoot ?? generation.digest,
       generations: { ...store.generations, [generation.digest]: generation },
+      claims: { ...store.claims, ...Object.fromEntries(held.map((e) => [e.id, claimOf(e)])) },
     },
   };
 }
@@ -397,16 +426,17 @@ export function lineage(store, from = store.active) {
 }
 
 /**
- * Revoke an entry at a new epoch. The epoch must be higher than any before it,
- * so a replayed or out-of-order revocation is refused. If the active
- * generation holds the entry, the store rolls back to the newest ancestor
- * that does not.
+ * Revoke an entry's claim at a new epoch. The epoch must be higher than any
+ * before it, so a replayed or out-of-order revocation is refused. If the active
+ * generation holds the claim in any entry, the store rolls back to the newest
+ * ancestor that does not. A revocation is permanent for that store.
  */
-export function revoke(store, entryId, epoch, reason) {
-  if (!HEX64.test(entryId ?? '')) return { store, problems: [problem('id', 'entry id is not a SHA-256')] };
+export function revoke(store, entry, epoch, reason) {
+  const invalid = validateEntry(entry);
+  if (invalid.length) return { store, problems: invalid };
   if (!Number.isSafeInteger(epoch) || epoch <= store.epoch) return { store, problems: [problem('stale-epoch', `epoch ${epoch} is not above ${store.epoch}`)] };
   if (!text(reason, LIMITS.summary)) return { store, problems: [problem('reason', 'a revocation needs a reason')] };
-  const next = { ...store, epoch, revoked: { ...store.revoked, [entryId]: { epoch, reason } } };
+  const next = { ...store, epoch, revoked: { ...store.revoked, [claimOf(entry)]: { epoch, reason } } };
   const target = lineage(next).find((d) => validIn(next, next.generations[d])) ?? null;
   return { problems: [], store: { ...next, active: target }, rolledBackFrom: target === store.active ? null : store.active };
 }

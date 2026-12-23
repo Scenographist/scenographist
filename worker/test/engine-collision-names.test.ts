@@ -7,6 +7,7 @@ import type { Scene } from '../../shared/scene';
 import { readGlbJson } from '../services/export/glb';
 import { colliderNames, exportColliders, GODOT_COLLISION_HINT, writeCollisionGlb } from '../services/export/collision';
 import { contributor, type ExportContext } from '../services/export/registry';
+import { loadExtras, planPackage } from '../services/export/manifest';
 import '../services/export/contributors';
 import { obj } from './lens-helpers';
 
@@ -38,6 +39,23 @@ async function engine(target: string) {
 }
 
 describe('engine collision names per target (#377)', () => {
+  it('plans a Godot visual-only package with no collision resource and explicit receiver notes', async () => {
+    const options = { target: 'godot4', engineWriterProfile: 1, collision: false };
+    const ctx = { userId: 'u', sceneId: scene.id, scene, options, env: {} } as unknown as ExportContext;
+    const extras = await loadExtras(ctx, 'engine');
+    const plan = planPackage(scene, 'engine', extras, options);
+    const paths = plan.files.map(file => file.path);
+    expect(paths).toContain('engine/scene.glb');
+    expect(paths).toContain('engine/manifest.json');
+    expect(paths).not.toContain('engine/collision.glb');
+    expect(plan.warnings).toContain('No collision resource is included. Visual import cannot qualify this package as playable.');
+    const bytes = await contributor('engine-manifest')!.write('engine/manifest.json', scene, extras['engine-manifest'], ctx);
+    const manifest = JSON.parse(String(bytes));
+    expect(manifest).toMatchObject({ engine: 'godot4', collision: null, profile: { collision: 'absent' } });
+    expect(manifest.note).toContain('no collision resource');
+    expect(manifest.objects.every((object: { collision: unknown }) => object.collision === null)).toBe(true);
+  });
+
   it('names Godot colliders with the convex collision-only hint, one unique node per object', async () => {
     const { glb, manifest } = await engine('godot4');
     const names = glb.nodes.map((n: { name: string }) => n.name);

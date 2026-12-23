@@ -60,6 +60,11 @@ const ENV_INTERFACE =
  */
 export const INDEX_SHA256 = '64a327330598990d5005839fc1d5a0ea39c686a304d1717212bb5aeb4db868dc';
 export const indexDigest = (text: string) => createHash('sha256').update(withoutComments(text).replace(/\s+/g, ' ').trim()).digest('hex');
+/**
+ * The whole metrics-only Worker (dlq-metrics/index.ts), pinned the same way. It alone holds a binding
+ * that can send to the dead-letter queue, so any change to its code needs a review and a new digest.
+ */
+export const METRICS_WORKER_SHA256 = '286552582739b2cace173da561f11657c0a0cbd035f6e88e96521427c9f8b09c';
 export const LOCKDOWN_SHA256 = '56baba0b4a708fecaaaa1cf81bb9d597b31b2354e8534fcc46a08e72c1b0e472';
 const LOCKDOWN_IMPORT = "import './lockdown.ts';";
 
@@ -101,9 +106,9 @@ const BUILTINS = new Set([
   'ReadableStream', 'WritableStream', 'TransformStream', 'CompressionStream', 'DecompressionStream', 'WebSocket', 'HTMLRewriter',
 ]);
 /**
- * Members that reach an object's prototype. The two queue bindings are instances of one runtime
- * class, so code holding INTEL_QUEUE could hook a method the dead-letter binding shares (fifth review
- * of #674, R5-PROTO-1). A backstop only: the structural fix is an owner decision.
+ * Members that reach an object's prototype: code holding one binding could hook a method another
+ * shares (fifth review of #674, R5-PROTO-1). For the dead-letter queue the fix is structural since the
+ * metrics-only Worker: this Worker holds no producer on it. The bans stay for the other bindings.
  */
 const PROTOTYPE_MEMBERS = new Set(['constructor', 'prototype', '__proto__']);
 /** verify.ts's plain-object test, the one reviewed use of a prototype in src/. */
@@ -589,7 +594,9 @@ function exportFindings(name: string, src: string): string[] {
  * metrics() and nothing else). And send or sendBatch, under any spelling a
  * name scan sees, appears only in its listed places: the producer call in
  * dispatchOutbox, the owner alert, and their two type declarations. A send
- * on the dead-letter binding would need one more.
+ * on the dead-letter binding would need one more. Since the metrics-only
+ * Worker these rules are a second layer: the binding is a service binding
+ * with no send method (test/workerd.test.ts).
  */
 const QUEUE_NAMES: Record<string, Record<string, number>> = {
   'index.ts': {
@@ -619,8 +626,7 @@ function queueFindings(name: string, src: string): string[] {
   }
   // Any other send or sendBatch, or a string naming one. A name built at run time ('se' + 'nd') is not seen
   // here; it cannot reach the dead-letter binding by name, which only readDlqMetrics receives (below).
-  // Code holding INTEL_QUEUE could still reach a method the two bindings share through their
-  // prototype; the prototype bans in syntaxFindings are a backstop for that, not a proof (R5-PROTO-1).
+  // That binding is a service binding to the metrics-only Worker and shares no prototype with INTEL_QUEUE.
   if (/send/i.test(sends)) out.push(`${name}: send or sendBatch outside its listed places`);
   // The dead-letter binding's type (a brand with no methods) is named only where listed, so nothing
   // else accepts it, and readDlqMetrics, the one function that does, only calls metrics() through

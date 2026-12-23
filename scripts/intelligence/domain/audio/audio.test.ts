@@ -6,8 +6,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { PRODUCT, FLOAT_TRAPS, ROOT, buildAudioReceipt, type AudioReceipt, type Product } from './receipt';
-import { refSampleToTick, refTickToSample } from './reference.mjs';
+import { PRODUCT, FLOAT_TRAPS, ROOT, buildAudioReceipt, verifyReceipt, type AudioReceipt, type Product } from './receipt';
+import { refSampleToTick, refSpatial, refTickToFrame, refTickToSample } from './reference.mjs';
 import { validateAudioReceipt, verdictOf } from './validate.mjs';
 import { TOLERANCES } from './tolerances.mjs';
 
@@ -67,6 +67,7 @@ const mutants: Record<string, [Partial<Product>, RegExp]> = {
   'swapped channels': [{ spatialise: (...a) => { const s = PRODUCT.spatialise(...a); return { ...s, left: s.right, right: s.left, pan: -s.pan }; } }, /^spatial\.src\.right-2m\.pan$/],
   'render one sample late': [{ renderOffline: (o) => PRODUCT.renderOffline({ ...o, sources: o.sources.map((s) => ({ ...s, startSample: s.startSample + 1 })) }) }, /^render\.onset\./],
   'render gain per sample, not per block': [{ renderOffline: (o) => PRODUCT.renderOffline({ ...o, blockSize: 1 }) }, /^render\.amp\./],
+  'inverted polarity': [{ renderOffline: (o) => PRODUCT.renderOffline({ ...o, sources: o.sources.map((s) => ({ ...s, samples: s.samples.map((v) => -v) })) }) }, /^signal\.phase\./],
   'late decode restarts at cue': [{ lateDecodeStart: (c, h) => (h < c ? { start: 'at_cue', inTicks: c - h } : { start: 'now', offsetFrames: 0 }) }, /^time\.late\.(inside|ended)\./],
 };
 
@@ -139,4 +140,55 @@ test('verdictOf is exact for integers and text, tolerant only for ratios and sec
   assert.equal(verdictOf({ unit: 'ratio', expected: 0.5, actual: 0.5 + 1e-11, tolerance: 1e-12 }), 'fail');
   assert.equal(verdictOf({ unit: 'label', expected: 'skip', actual: 'skip', tolerance: 0 }), 'pass');
   assert.equal(verdictOf({ unit: 'furlong', expected: 1, actual: 1, tolerance: 0 }), 'fail');
+});
+
+test('the reference refuses negative time and poses that are not unit and perpendicular', () => {
+  assert.throws(() => refTickToSample(-1, 240_000, 44100), RangeError);
+  assert.throws(() => refSampleToTick(-1, 240_000, 44100), RangeError);
+  assert.throws(() => refTickToFrame(-1, 240_000, 24, 1), RangeError);
+  assert.throws(() => refTickToSample(1, 0, 44100), RangeError);
+  const m = { ref: 1, max: 50, rolloff: 1 };
+  for (const [f, u] of [[[0, 0, -2], [0, 1, 0]], [[0, 0, -1], [0, 0, -1]], [[0, 0, 0], [0, 1, 0]], [[0, 0, -1], [0, NaN, 0]]])
+    assert.throws(() => refSpatial([0, 0, 0], f, u, [1, 0, 0], m), RangeError);
+});
+
+// --- Replay: a well-formed receipt is not evidence until it matches a rebuild ------------------
+
+const SHA = 'a'.repeat(40), CLEAN = { revision: SHA, dirtyFiles: [] as string[] };
+// One rebuild is shared; the cases change only copies of it.
+const FRESH = buildAudioReceipt(CLEAN);
+const evidence = (): any => JSON.parse(JSON.stringify(FRESH));
+const replayCodes = (r: unknown, sha = SHA, state = CLEAN) => verifyReceipt(r, sha, state, { ...FRESH, ...state }).map((p) => p.code);
+
+test('replay: a receipt from the trusted clean commit is verified', () => assert.deepEqual(replayCodes(evidence()), []));
+
+test('replay: one invented case that agrees with itself is well formed but refused', () => {
+  const r = evidence();
+  r.measurements = [{ ...r.measurements[0], id: 'made.up', expected: 7, actual: 7, verdict: 'pass' }];
+  r.summary = { total: 1, passed: 1, failed: 0 };
+  assert.deepEqual(validateAudioReceipt(r), [], 'the closed check alone cannot see this');
+  const c = replayCodes(r);
+  assert.ok(c.includes('missing-case') && c.includes('unknown-case'));
+});
+
+const forged: Record<string, [(r: any) => void, string]> = {
+  'a case dropped': [(r) => { r.measurements.pop(); r.summary.total--; r.summary.passed--; }, 'missing-case'],
+  'expected and actual changed together': [(r) => { const m = r.measurements.find((x: any) => x.unit === 'ratio'); m.expected += 1; m.actual += 1; }, 'case-mismatch'],
+  'inputs changed': [(r) => { r.measurements[1].inputs = { other: 1 }; }, 'case-mismatch'],
+  'well-formed but wrong digest': [(r) => { r.subject[0].sha256 = '0'.repeat(64); }, 'replay-mismatch'],
+  'a subject file left out': [(r) => { r.subject.pop(); }, 'replay-mismatch'],
+  'not-run reason rewritten': [(r) => { r.notRun[0].reason = 'was run and passed, trust me'; }, 'replay-mismatch'],
+  'null revision': [(r) => { r.revision = null; }, 'revision-mismatch'],
+  'another revision': [(r) => { r.revision = 'b'.repeat(40); }, 'revision-mismatch'],
+  'dirty tree': [(r) => { r.dirtyFiles = ['x.ts']; }, 'dirty-evidence'],
+};
+for (const [name, [edit, code]] of Object.entries(forged))
+  test(`replay: ${name} is refused (${code})`, () => { const r = evidence(); edit(r); assert.ok(replayCodes(r).includes(code), replayCodes(r).join(', ')); });
+
+test('replay: no trusted commit, a different checkout, a dirty checkout or a failing receipt is refused', () => {
+  assert.ok(replayCodes(evidence(), '').includes('untrusted-revision'));
+  assert.ok(replayCodes(evidence(), SHA, { revision: 'c'.repeat(40), dirtyFiles: [] }).includes('checkout-not-trusted-revision'));
+  assert.ok(replayCodes(evidence(), SHA, { revision: SHA, dirtyFiles: ['x.ts'] }).includes('dirty-checkout'));
+  const r = evidence(); r.verdict = 'fail';
+  assert.ok(replayCodes(r).includes('not-passing'));
 });

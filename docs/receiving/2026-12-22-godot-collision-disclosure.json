@@ -1,0 +1,49 @@
+{
+  "godot": "4.7.2-stable (official)",
+  "godotBinarySha256": "8d106cbe6144c2dc7e881d61d2429c1a8a76e6b22ef48bd5e48dcf934953f71e",
+  "visualReview": {
+    "target": "godot4",
+    "collision": "absent",
+    "zipSha256": "bf1d46e050f8163c3aa336df7a9b42607d0e84a9c91b11e37dd6b293e1be2bde",
+    "fileSha256": {
+      "scene.glb": "1c4fc48faca594a16c82bc4b8da6e2c9308c878926cbb2a72a7d1dfaa9813b0b",
+      "manifest.json": "58b706365fc54447c38bb0c79f3ebb386884f211a2937ce34311c207e2c294ce"
+    },
+    "readback": {
+      "meshes": 3,
+      "bodies": 0,
+      "shapes": 0
+    }
+  },
+  "walkCollision": {
+    "fileSha256": "736f0b803902a55bb3ce34f28f27ff0407f813f3a46a7982b18e5dd6314101d9",
+    "defaultImport": {
+      "meshes": 0,
+      "bodies": 12,
+      "shapes": 12
+    },
+    "eachSettingDisabledSeparately": {
+      "use_name_suffixes": {
+        "meshes": 12,
+        "bodies": 0,
+        "shapes": 0
+      },
+      "use_node_type_suffixes": {
+        "meshes": 12,
+        "bodies": 0,
+        "shapes": 0
+      }
+    },
+    "walk": {
+      "ramp": "climbed onto the 0.6 m landing",
+      "solid-wall": "stopped at the wall face less the capsule radius",
+      "gap": "passed the 1 m gap",
+      "hosted-door": "blocked at the wall",
+      "hosted-door-back": "blocked at the wall",
+      "jamb": "stopped at the jamb it overlaps by 0.1 m",
+      "jamb-clear": "passed 0.05 m clear of the jamb",
+      "drop": "settled on the floor from 1 m"
+    },
+    "negativeControlsRejected": 15
+  }
+}

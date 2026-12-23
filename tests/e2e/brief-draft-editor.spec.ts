@@ -70,7 +70,23 @@ test("save, reopen and complete an interrupted experiential draft using the real
       expect(bound.status()).toBe(200);
     }
     await again.getByRole("button", { name: "Resume saved draft" }).press("Enter");
-    await expect(again.getByRole("region", { name: "Saved reference evidence" })).toContainText("Conflicting width: 2.00 m / 2.20 m");
+    const evidence = again.getByRole("region", { name: "Saved reference evidence" });
+    await expect(evidence).toContainText("Conflicting width: 2.00 m / 2.20 m");
+    // #551: settle it by keyboard. Focus stays on the outcome and the draft can still be saved.
+    await evidence.getByRole("textbox", { name: "Reason (optional)" }).fill("Measured on site");
+    await expect(evidence.getByRole("button", { name: "Keep current · 2.00 m" })).toBeEnabled();
+    await evidence.getByRole("button", { name: "Propose change · 2.20 m" }).press("Enter");
+    const outcome = evidence.getByText("2.20 m from Brief excerpt confirmed.");
+    await expect(outcome).toBeFocused();
+    await expect(evidence.getByRole("group")).toHaveCount(0);
+    await again.getByRole("button", { name: "Save draft", exact: true }).press("Enter");
+    await expect(again.getByText("Draft saved.", { exact: true })).toBeVisible();
+    const settled = await (await reopened.request.get(`/api/projects/${id}/brief-draft`)).json() as BriefDraft;
+    expect(settled.assertionConflicts).toEqual([]);
+    expect(settled.assertions).toMatchObject([
+      { id: "opening-0", status: "dismissed", rationale: "Measured on site" },
+      { id: "opening-1", status: "confirmed", rationale: "Measured on site" },
+    ]);
   } finally {
     await reopened.close();
   }

@@ -95,6 +95,17 @@ function requestedOptions(stored: string) {
   return rest;
 }
 
+/**
+ * Packages one project may have queued or running at once (#577): one of each
+ * kind. A burst is refused before any file is queued; finished packages, and
+ * reading or cancelling any package, are never affected.
+ */
+export const MAX_OPEN_EXPORTS_PER_PROJECT = 4;
+const OPEN_EXPORTS = `SELECT COUNT(*) FROM export_packages p JOIN scenes s ON s.id = p.scene_id
+  WHERE p.user_id = ? AND s.project_id = (SELECT project_id FROM scenes WHERE id = ?) AND p.status IN ('queued','running')`;
+const tooManyExports = () =>
+  new ApiError(429, `This project already has ${MAX_OPEN_EXPORTS_PER_PROJECT} exports in progress. Wait for one to finish or cancel one, then export again.`);
+
 const exportsApp = new Hono<AppEnv>();
 
 exportsApp.post("/api/scenes/:id/exports/plan", async (c) => {
@@ -122,6 +133,9 @@ exportsApp.post("/api/scenes/:id/exports", rateLimit("RL_GENERATION"), async (c)
   };
   const earlier = await replay();
   if (earlier) return earlier;
+  const full = async () =>
+    ((await c.env.DB.prepare(OPEN_EXPORTS).bind(userId, sceneId).first<number>("COUNT(*)")) ?? 0) >= MAX_OPEN_EXPORTS_PER_PROJECT;
+  if (result.files.length && (await full())) throw tooManyExports();
   const packageId = id("exp");
   const prefix = `users/${userId}/exports/${packageId}/`;
   const time = now();
@@ -133,7 +147,10 @@ exportsApp.post("/api/scenes/:id/exports", rateLimit("RL_GENERATION"), async (c)
     // One transaction: the package, its file rows and the dispatch intent.
     await c.env.DB.batch([
       c.env.DB.prepare(
-        "INSERT INTO export_packages (id, user_id, scene_id, kind, options, snapshot, take_source, status, r2_prefix, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO export_packages (id, user_id, scene_id, kind, options, snapshot, take_source, status, r2_prefix, created_at, updated_at) " +
+          // Checked again here: two requests can both pass the check above. With
+          // no package row, the file rows fail their foreign key and nothing is written.
+          `SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ? = 0 OR (${OPEN_EXPORTS}) < ?`,
       ).bind(
         packageId,
         userId,
@@ -147,6 +164,10 @@ exportsApp.post("/api/scenes/:id/exports", rateLimit("RL_GENERATION"), async (c)
         prefix,
         time,
         time,
+        files.length,
+        userId,
+        sceneId,
+        MAX_OPEN_EXPORTS_PER_PROJECT,
       ),
       ...files.map((f) =>
         c.env.DB.prepare(
@@ -159,6 +180,7 @@ exportsApp.post("/api/scenes/:id/exports", rateLimit("RL_GENERATION"), async (c)
     // A concurrent request with the same key won the insert.
     const winner = await replay();
     if (winner) return winner;
+    if (files.length && (await full())) throw tooManyExports();
     throw error;
   }
   // From here the package exists and the caller always receives its id. A

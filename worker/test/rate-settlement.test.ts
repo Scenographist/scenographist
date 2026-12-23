@@ -109,6 +109,29 @@ describe("settlement (#361)", () => {
     expect(r.receipt.releasedRetailUsd).toBe("0"); // nothing released until it is resolved
   });
 
+  it("holds an authorization when a quoted meter or the whole report is omitted", () => {
+    const partial = done("a1", 1000, 500);
+    partial.usage.pop();
+    const r = settle(catalog, auth(), [partial]);
+    expect(r).toMatchObject({ ok: true, receipt: { status: "unresolved", chargedRetailUsd: "0", releasedRetailUsd: "0" } });
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.receipt.lines[1]).toMatchObject({ unit: "output-token", usageSource: "missing", billedQuantity: null, retailUsd: null });
+    expect(settle(catalog, auth(), [])).toMatchObject({ ok: true, receipt: { status: "unresolved", releasedRetailUsd: "0" } });
+    expect(settle(catalog, auth(), [{ ...partial, usage: [{ unit: "neuron", quantity: 57, source: "metered" }] }]))
+      .toMatchObject({ ok: true, receipt: { status: "unresolved", chargedRetailUsd: "0", neuronTelemetry: 57 } });
+    const { scope: _scope, ...legacy } = auth();
+    expect(settle(catalog, legacy, [{ ...partial, usage: [] }])).toMatchObject({ ok: true, receipt: { status: "unresolved" } });
+  });
+
+  it("refuses duplicate provider attempts and duplicate observations of a meter", () => {
+    const original = failed("same-attempt", 1000, 300);
+    expect(settle(catalog, auth(), [original, { ...original }, done("accepted", 1000, 500)]))
+      .toMatchObject({ ok: false, reason: "invalid-usage" });
+    const duplicate = done("accepted", 1000, 500);
+    duplicate.usage.push(duplicate.usage[0]);
+    expect(settle(catalog, auth(), [duplicate])).toMatchObject({ ok: false, reason: "invalid-usage" });
+  });
+
   it("bills tokens once when Cloudflare also reports the equivalent neurons", () => {
     const r = settle(catalog, auth(8), [{ ...done("a1", 1000, 500), usage: [...done("a1", 1000, 500).usage, { unit: "neuron", quantity: 57, source: "metered" }] }]);
     if (!r.ok) throw new Error(r.reason);
@@ -139,6 +162,29 @@ describe("idempotent completion and refunds (#361)", () => {
     expect(book.refund("evt-synthetic-10", "refund-1", "0.0001")).toEqual({ ok: false, reason: "refund-id-reused" });
     expect(book.refund("evt-synthetic-10", "refund-2", "0.0004")).toEqual({ ok: false, reason: "exceeds-charge" });
     expect(book.refund("evt-unknown", "refund-3", "0.0001")).toEqual({ ok: false, reason: "unknown-event" });
+  });
+
+  it("finalizes a pending receipt only under the same quote, event and logical job", () => {
+    const book = new SettlementBook();
+    const authorization = auth(11);
+    const pending = settle(catalog, authorization, []);
+    const accepted = done("accepted", 1000, 500);
+    const narrower = settle(catalog, { ...authorization, scope: [`${MISTRAL} input-token`] }, [
+      { ...accepted, usage: [accepted.usage[0]] },
+    ]);
+    const anotherEvent = settle(catalog, { ...authorization, accountingEventId: "replacement-event" }, [accepted]);
+    const final = settle(catalog, authorization, [accepted]);
+    if (!pending.ok || !narrower.ok || !anotherEvent.ok || !final.ok) throw new Error("settle");
+    const restored = JSON.parse(JSON.stringify(pending.receipt)) as typeof pending.receipt;
+    restored.quoteBasis = { estimate: authorization.estimate, quotedRetailUsd: authorization.quotedRetailUsd,
+      scope: authorization.scope, models: authorization.models };
+    expect(book.complete(restored)).toEqual({ receipt: restored, duplicate: false });
+    expect(book.complete(narrower.receipt)).toEqual({ receipt: restored, duplicate: true });
+    expect(book.complete(anotherEvent.receipt)).toEqual({ receipt: restored, duplicate: true });
+    expect(book.complete(final.receipt)).toEqual({ receipt: final.receipt, duplicate: false });
+    expect(book.complete(restored)).toEqual({ receipt: final.receipt, duplicate: true });
+    expect(book.complete(anotherEvent.receipt)).toEqual({ receipt: final.receipt, duplicate: true });
+    expect(book.all()).toEqual([final.receipt]);
   });
 
   it("a legacy receipt with no rate version is described, not re-priced", () => {

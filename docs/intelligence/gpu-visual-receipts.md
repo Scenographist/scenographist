@@ -8,7 +8,7 @@ A receipt for one render output. It records the hardware, backend, driver and wo
 node --import tsx --test scripts/intelligence/domain/gpu/*.test.ts
 ```
 
-The real-render test needs `ffmpeg` and `ffprobe`, because `compareStills` decodes with them. Without them that one test is skipped and says why. Every other test runs.
+No external tool is needed. `compareStills` decodes with the project's own PNG reader (`native/render/png.ts`), which is not independent of the encoder in the same project. The receipt names the decoder it used.
 
 ## Files
 
@@ -16,8 +16,9 @@ The real-render test needs `ffmpeg` and `ffprobe`, because `compareStills` decod
 |---|---|
 | `scripts/intelligence/domain/gpu/classify.mjs` | Classifies the device from its reported names: `cpu-reference`, `software`, `virtual`, `physical` or `unknown`. |
 | `scripts/intelligence/domain/gpu/tolerances.mjs` | Pinned comparison thresholds, equal to `DEFAULT_TOLERANCES` (a test checks this), and the required not-run areas. |
-| `scripts/intelligence/domain/gpu/receipt.ts` | Builds `scenographist.gpu-visual/1` from a `BackendSelection`, the render output and a `ComparisonRecord`. |
+| `scripts/intelligence/domain/gpu/receipt.ts` | Builds `scenographist.gpu-visual/2` from a `BackendSelection`, the render output and a `ComparisonRecord`. |
 | `scripts/intelligence/domain/gpu/validate.mjs` | Closed check. It recomputes the device class, each metric's pass, the comparison status and every claim. |
+| `scripts/intelligence/domain/gpu/verify.ts` | Checks a receipt against the images: decodes both PNGs again, recomputes every metric, and compares the commit, checker digests and kernels with what the caller trusts. Use this before treating a receipt as evidence; the closed check sees only numbers. |
 | `scripts/intelligence/domain/gpu/gpu.test.ts` | Positive real and synthetic fixtures, the classifier table, and tampered receipts. |
 
 ## Claims
@@ -26,10 +27,13 @@ A receipt can make only these claims, and the validator derives each one again:
 
 | Claim | True only when |
 |---|---|
-| `gpuExecution` | The output came from a GPU renderer that was selected, not from a fallback. |
-| `visualParity` | The comparison was accepted under the pinned thresholds (IoU ≥ 0.98, disagreement outside a 1 px band ≤ 0.1 %, interior mean ≤ 2 levels). |
+| `gpuExecution` | An observed run whose output came from a selected GPU renderer, not from a fallback. |
+| `visualParity` | An observed run whose comparison was accepted under the pinned thresholds (IoU ≥ 0.98, disagreement outside a 1 px band ≤ 0.1 %, interior mean ≤ 2 levels). |
 | `softwareDeviceEvidence` | GPU execution on a `software` device, with parity. |
-| `physicalDeviceEvidence` | GPU execution on a `physical` device, `observation: observed` with complete provenance (runner, run ID, a real zoned timestamp, collector and approval reference), and parity. |
+| `physicalDeviceReported` | GPU execution on a device whose name classifies as `physical`, with complete provenance and parity. This is a self-report. |
+| `physicalDeviceEvidence` | Never, in this version. It needs attestation of the device and the run, which does not exist yet (#584, #586). |
+
+A fixture claims nothing. Its `comparison.status` still shows the result of the rehearsal.
 
 `releaseAuthorized` is always `false`. A receipt is evidence for the owner, not a release decision.
 
@@ -44,26 +48,31 @@ Coordination note for #478: `scripts/device/evidence.mjs` uses `/SwiftShader|llv
 ## Adversarial fixtures
 
 - **Classifier table:** 20 names, including CPU-reference labels on a "GPU" run, llvmpipe, lavapipe, SwiftShader in ANGLE, WARP, softpipe, virgl, empty and placeholder names, a vendor with no driver, an unknown vendor, NVIDIA, ANGLE over NVIDIA and AMD.
-- **Observed runs on software names:** observed runs on CPU-reference, llvmpipe, SwiftShader and virgl names never claim physical evidence. Editing the claim or the class afterwards is refused.
+- **Observed runs on software names:** observed runs on CPU-reference, llvmpipe, SwiftShader and virgl names are never even reported as physical. Editing the claim or the class afterwards is refused.
 - **Builder refusals:** the builder refuses an output whose backend disagrees with the selection, and a selection that cannot produce output.
-- **Tampered receipts (25, each with its own code):**
-  - comparison and metrics: a loosened threshold in the record or on a metric, a flipped metric, accepted over a failing metric, a missing metric, a non-finite metric
+- **Tampered receipts (31, each with its own code):**
+  - comparison and metrics: a loosened threshold in the record or on a metric, a flipped metric, accepted over a failing metric, a missing metric, a non-finite metric, a metric outside its possible range
   - subject and take: a candidate that is not the workload output, a comparison from another take, blocked with metrics, parity claimed over a rejection
   - kernels: a dropped or invented kernel
   - provenance and claims: a fixture with provenance, observed without provenance, physical claimed from a fixture, release authorised
   - device and execution: device not marked self-reported, a device renamed after classification, a CPU run labelled GPU, a GPU run without a renderer
   - shape: a dropped not-run area, an unknown field, a bad digest, zero frames, a short revision
 
+`verify.ts` uses the comparator that wrote the record, so it catches altered numbers and swapped images, not a mistake in the comparator. The mask metric divides by the reference foreground and can exceed 1, so its upper limit is the pixel count.
+
 ## Not run, and why
 
-Every receipt that does not prove physical evidence lists these areas, and the check refuses one that omits any:
+Every receipt lists these areas, whatever it claims, and the check refuses one that omits any:
 - **physical-gpu-execution:** `GPU_RENDERERS` is empty on this revision.
 - **shader-validation:** there is no shader or kernel source to validate.
 - **driver-compatibility:** no driver is exercised, and driver strings are self-reports.
 - **vram-and-timing:** needs authorised hardware, under #479 and #415.
+- **localised-error:** the colour metric is a mean, so a small patch with a large error can pass. A tile or maximum limit needs calibrated baselines (#477).
+- **device-attestation:** names and provenance are text; nothing signs them.
+- **envelope-binding:** not yet written as a `domain-receipt.v1` record.
 - **visual-comparison:** listed when no comparison was supplied.
 
-The only physical-GPU positive in the tests is synthetic. It exercises the validator's observed path. It is not evidence that anything ran on a GPU.
+The observed runs in the tests are synthetic. They exercise the validator's observed path. They are not evidence that anything ran on a GPU.
 
 ## Coordination
 
@@ -71,7 +80,7 @@ The only physical-GPU positive in the tests is synthetic. It exercises the valid
 - **#478 (device runs):** see the note above.
 - **#479 (GPU runner):** needs authorised hardware and spend approval; nothing here runs on a GPU.
 
-The shared envelope is #583 (Session 01). This is the per-domain payload only. Session 07's needs are posted on #583.
+The shared envelope is #583 (Session 01); its schema is on main. This is the per-domain payload only. Session 07's needs are posted on #583.
 
 ## Failure handling and rollback
 

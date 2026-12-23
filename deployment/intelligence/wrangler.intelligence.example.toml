@@ -53,12 +53,13 @@ binding = "INTEL_QUEUE"
 queue = "sceno-intel-processing"
 
 # Metrics only: the daily cron reads INTEL_DLQ_METRICS.metrics() (depth and
-# oldest message age). No code calls send or sendBatch on it (#601 tests this);
-# messages reach the dead-letter queue only through dead_letter_queue below.
-# Its 14-day message retention is set when the queue is created, not here.
-[[queues.producers]]
+# oldest message age). It is a service binding to the metrics Worker
+# (wrangler.intelligence-dlq-metrics.example.toml), which alone holds a producer
+# binding on the dead-letter queue: every queue binding can send, so this Worker
+# has none. Messages reach that queue only through dead_letter_queue below.
+[[services]]
 binding = "INTEL_DLQ_METRICS"
-queue = "sceno-intel-processing-dlq"
+service = "sceno-intel-dlq-metrics"
 
 [[queues.consumers]]
 queue = "sceno-intel-processing"

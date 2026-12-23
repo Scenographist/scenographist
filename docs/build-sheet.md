@@ -103,6 +103,10 @@ opening the files in a commercial CAD package (Fusion, SolidWorks, Rhino).
 
 ## Outstanding
 
+> **Historical notice (22 December 2026, #440).** Zoo is no longer the waiting route for
+> pieces without a template. Decision D1 in the register of #439 rules out hosted model,
+> CAD and generation services. See the native parametric parts in #41.
+
 - Text-to-CAD for pieces with no template (Zoo) stays blocked. As of
   2026-12-07 Zoo's API spec has no REST endpoint that creates a text-to-CAD
   job: generation runs over the `GET /ws/ml/copilot` websocket and returns KCL

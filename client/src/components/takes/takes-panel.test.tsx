@@ -1,15 +1,22 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Scene } from "@shared/scene";
 import type { Take } from "@shared/takes";
 import { getQueryFn } from "@/lib/queryClient";
 import { handleShortcut, useShortcuts } from "@/lib/shortcuts";
 import { TakesPanel, differenceColours, serverReason, takeTree } from "./takes-panel";
+import type { Viewport as StudioViewport } from "@/components/studio/viewport";
 
 // The panel's viewports need WebGL; the panel's behaviour does not.
 vi.mock("@/components/studio/viewport", () => ({
-  Viewport: () => <div data-testid="viewport" />,
+  Viewport: ({ scene, cameraPose, onReady }: React.ComponentProps<typeof StudioViewport>) => {
+    useEffect(() => {
+      onReady?.({ toBlob: (done: BlobCallback) => done(new Blob(["png"])) } as HTMLCanvasElement);
+    }, []);
+    return <div data-testid="viewport" data-revision={scene.revision} data-pose={JSON.stringify(cameraPose)} />;
+  },
 }));
 
 const scene: Scene = {
@@ -49,12 +56,15 @@ let replies: Record<string, Reply>;
 let calls: { method: string; url: string; body: unknown }[];
 beforeEach(() => {
   calls = [];
-  replies = { "GET /api/scenes/scene/takes": { body: { takes } } };
+  replies = {
+    "GET /api/scenes/scene/takes": { body: { takes } },
+    "GET /api/takes/t4": { body: { ...takes[3], snapshot: scene } },
+  };
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
-      calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      calls.push({ method, url, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined });
       const reply = replies[`${method} ${url}`] ?? { body: {} };
       if (reply instanceof Promise) return reply;
       return new Response(JSON.stringify(reply.body ?? {}), { status: reply.status ?? 200 });
@@ -77,13 +87,13 @@ function Labels() {
     </ul>
   );
 }
-function setup(initialTakeId: string | null = null, onOpenChange: (open: boolean) => void = () => {}) {
+function setup(initialTakeId: string | null = null, onOpenChange: (open: boolean) => void = () => {}, working = scene) {
   const client = new QueryClient({
     defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false, staleTime: Infinity } },
   });
   render(
     <QueryClientProvider client={client}>
-      <TakesPanel scene={scene} open onOpenChange={onOpenChange} initialTakeId={initialTakeId} />
+      <TakesPanel scene={working} open onOpenChange={onOpenChange} initialTakeId={initialTakeId} />
       <Labels />
     </QueryClientProvider>,
   );
@@ -91,6 +101,30 @@ function setup(initialTakeId: string | null = null, onOpenChange: (open: boolean
 }
 const row = (n: number) => screen.getByRole("button", { name: new RegExp(`^Take ${n} · `) }).closest("li")!;
 const actionsOf = (n: number) => within(row(n)).getAllByRole("button").filter((b) => !b.hasAttribute("data-take-row"));
+
+it("shows a manual render preview from the selected frozen camera without submitting a job", async () => {
+  const camera: Scene["objects"][number] = {
+    id: "frozen-camera", name: "Frozen Camera A", kind: "camera", group: "cameras", role: "camera", parentId: null,
+    params: { sensorFormat: "Full frame", sensorWidth: 36, sensorHeight: 24, focalLength: 35, focusDistance: 4, aperture: 2.8, aspect: "16:9" },
+    position: { x: 2, y: 3, z: 8 }, size: { width: .2, depth: .3, height: .2 }, rotation: { x: 0, y: 0, z: 0 },
+    asset: null, material: null, notes: null, visible: true, locked: false, status: "draft", provenance: "exact",
+  };
+  replies["GET /api/takes/t1"] = { body: { ...takes[0], snapshot: { ...scene, revision: 1, objects: [camera] } } };
+  await setup("t1");
+  fireEvent.click(screen.getByText("Render still"));
+  const select = await screen.findByLabelText("Frozen camera");
+  expect(screen.getByText("Take 1 · Take 1 · Revision 1")).toBeTruthy();
+  expect(screen.getByText("1280 × 720 px")).toBeTruthy();
+  expect((screen.getByRole("button", { name: /^Render$/ }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(select, { target: { value: camera.id } });
+  fireEvent.click(screen.getByRole("button", { name: "Show manual preview" }));
+  const viewport = screen.getByTestId("viewport");
+  expect(viewport.getAttribute("data-revision")).toBe("1");
+  expect(JSON.parse(viewport.getAttribute("data-pose")!)).toMatchObject({ position: [2, 3, 8], target: [2, 3, 7] });
+  fireEvent.click(within(row(2)).getByRole("button", { name: /^Take 2 ·/ }));
+  expect(screen.queryByTestId("viewport")).toBeNull();
+  expect(calls.every(call => call.method === "GET")).toBe(true);
+});
 
 it("builds branch columns and names the take a branch starts from", () => {
   const tree = takeTree(takes);
@@ -133,7 +167,8 @@ it("tree: restore on the current take and approve on the approved take are off w
   const restore = within(row(4)).getByRole("button", { name: "Restore" }) as HTMLButtonElement;
   expect(restore.disabled).toBe(true);
   const reason = document.getElementById(restore.getAttribute("aria-describedby")!)!;
-  expect(reason.textContent).toContain("Already the current take");
+  await waitFor(() => expect(reason.textContent).toContain("Already the current take, and the working scene matches it"));
+  expect(screen.queryByText("Working scene changed")).toBeNull();
   const approve = within(row(2)).getByRole("button", { name: /Approve/ }) as HTMLButtonElement;
   expect(approve.disabled).toBe(true);
   expect(document.getElementById(approve.getAttribute("aria-describedby")!)!.textContent).toContain("Already approved");
@@ -380,4 +415,135 @@ it("Publish… opens the publish sheet under its own take and toggles it closed"
   expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
   fireEvent.click(open);
   expect(within(row(3)).queryByRole("region")).toBeNull();
+});
+
+const platform = (width: number): Scene["objects"][number] => ({
+  id: "deck", name: "Deck", kind: "platform", group: "set", role: "platform", parentId: null, params: {},
+  position: { x: 0, y: 0, z: 0 }, size: { width, depth: 2, height: 1 }, rotation: { x: 0, y: 0, z: 0 },
+  asset: null, material: null, notes: null, visible: true, locked: false, status: "draft", provenance: "exact",
+});
+const changed = { ...scene, revision: 9, objects: [platform(6)] };
+const restoreCurrent = async (n = 4) => {
+  const button = within(row(n)).getByRole("button", { name: "Restore" }) as HTMLButtonElement;
+  await waitFor(() => expect(button.disabled).toBe(false));
+  fireEvent.click(button);
+  return screen.findByRole("alertdialog");
+};
+const posts = () => calls.filter((c) => c.method === "POST");
+
+it("current take, changed scene: says what differs and restores only after a confirmation (#846)", async () => {
+  replies["GET /api/takes/t4"] = { body: { ...takes[3], snapshot: { ...scene, objects: [platform(4)] } } };
+  await setup(null, undefined, changed);
+  expect((await screen.findByTestId("working-scene-changes")).textContent).toBe("Not in this take: resized deck to 6.0 × 2.0 × 1.0 m.");
+  expect(within(row(4)).getByText("Working scene changed")).toBeTruthy();
+  expect(within(row(4)).getByText("Current")).toBeTruthy();
+
+  let dialog = await restoreCurrent();
+  expect(dialog.textContent).toContain("Restore Take 4 over the working scene?");
+  expect(dialog.textContent).toContain("resized deck to 6.0 × 2.0 × 1.0 m");
+  // The panel's letter keys do nothing behind the question.
+  fireEvent.keyDown(dialog, { key: "b" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(posts()).toEqual([]);
+
+  dialog = await restoreCurrent();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Restore without saving" }));
+  await waitFor(() => expect(posts()).toEqual([{ method: "POST", url: "/api/takes/t4/restore", body: { baseRevision: 9 } }]));
+});
+
+it("current take, one-take scene: can keep the working scene as a take before restoring", async () => {
+  const only = take({ id: "t4", number: 1, current: true });
+  replies["GET /api/scenes/scene/takes"] = { body: { takes: [only] } };
+  replies["GET /api/takes/t4"] = { body: { ...only, snapshot: { ...scene, objects: [platform(4)] } } };
+  replies["POST /api/scenes/scene/takes"] = { body: take({ id: "t5", number: 2, sceneRevision: 9 }) };
+  await setup(null, undefined, changed);
+  fireEvent.click(within(await restoreCurrent(1)).getByRole("button", { name: "Save a take, then restore" }));
+  await waitFor(() => expect(posts().map((c) => [c.url, c.body])).toEqual([
+    ["/api/scenes/scene/takes", {}],
+    ["/api/takes/t4/restore", { baseRevision: 10 }],
+  ]));
+});
+
+it("current take: a refused restore keeps the reason, and Retry asks again instead of resending", async () => {
+  replies["GET /api/takes/t4"] = { body: { ...takes[3], snapshot: { ...scene, objects: [platform(4)] } } };
+  replies["POST /api/takes/t4/restore"] = { status: 409, body: { error: "The working scene changed after you chose to restore" } };
+  await setup(null, undefined, changed);
+  fireEvent.click(within(await restoreCurrent()).getByRole("button", { name: "Restore without saving" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Restore failed for Take 4: The working scene changed after you chose to restore.");
+  fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("alertdialog")).toBeTruthy();
+  expect(posts()).toHaveLength(1);
+});
+
+it("current take: when the restore fails after the save, the message names the saved take", async () => {
+  replies["GET /api/takes/t4"] = { body: { ...takes[3], snapshot: { ...scene, objects: [platform(4)] } } };
+  replies["POST /api/scenes/scene/takes"] = { body: take({ id: "t5", number: 5, sceneRevision: 9 }) };
+  replies["POST /api/takes/t4/restore"] = { status: 422, body: { error: "Object is locked" } };
+  await setup(null, undefined, changed);
+  fireEvent.click(within(await restoreCurrent()).getByRole("button", { name: "Save a take, then restore" }));
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Object is locked. The working scene was saved as Take 5, which is now Current. The list has been reloaded from the server.");
+});
+
+it("current take: a snapshot that cannot be read does not block the restore, and says so", async () => {
+  replies["GET /api/takes/t4"] = { status: 500, body: { error: "Unavailable" } };
+  await setup();
+  expect((await restoreCurrent()).textContent).toContain("could not be compared");
+});
+
+it("Current follows the live scene when the list is older, and the list is read again", async () => {
+  const live = { ...scene, revision: 9, settings: { takes: { currentTakeId: "t5", approvedTakeId: "t2", camera: { position: [1, 1, 1], target: [0, 0, 0] } } } } as Scene;
+  await setup(null, undefined, live);
+  // Take 4 is Current in the list, but a later take was saved elsewhere: restoring it is an ordinary restore.
+  await waitFor(() => expect(calls.filter((c) => c.url === "/api/scenes/scene/takes")).toHaveLength(2));
+  expect(within(row(4)).queryByText("Current")).toBeNull();
+  fireEvent.click(within(row(4)).getByRole("button", { name: "Restore" }));
+  await waitFor(() => expect(posts()).toEqual([{ method: "POST", url: "/api/takes/t4/restore", body: {} }]));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+it.each([[201, "saved, but the list has not caught up"], [429, "refused"]])(
+  "thumbnails: one attempt per take while the panel is open when the upload is %i (%s)",
+  async (status) => {
+    const bare = [takes[0], { ...takes[1], thumbnailKey: null }, takes[2], { ...takes[3], thumbnailKey: null }];
+    replies["GET /api/scenes/scene/takes"] = { body: { takes: bare } };
+    replies["GET /api/takes/t2"] = { body: { ...bare[1], snapshot: scene } };
+    replies["GET /api/takes/t4"] = { body: { ...bare[3], snapshot: scene } };
+    replies["POST /api/assets"] = { status, body: { key: "users/u/t.png" } };
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await setup();
+      for (let i = 0; i < 6; i++) await act(() => vi.advanceTimersByTimeAsync(1600));
+      expect(calls.filter((c) => c.url === "/api/assets")).toHaveLength(2);
+      expect(calls.filter((c) => c.method === "PATCH").map((c) => c.url)).toEqual(status === 201 ? ["/api/takes/t2", "/api/takes/t4"] : []);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("thumbnails: closing and reopening the panel mid-render still uploads one image per take", async () => {
+  replies["GET /api/scenes/scene/takes"] = { body: { takes: [{ ...takes[0], thumbnailKey: null }, { ...takes[3], thumbnailKey: null }] } };
+  for (const t of [takes[0], takes[3]]) replies[`GET /api/takes/${t.id}`] = { body: { ...t, snapshot: scene } };
+  replies["POST /api/assets"] = { status: 201, body: { key: "users/u/t.png" } };
+  const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false, staleTime: Infinity } } });
+  const panel = (open: boolean) => (
+    <QueryClientProvider client={client}><TakesPanel scene={scene} open={open} onOpenChange={() => {}} /></QueryClientProvider>
+  );
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const { rerender } = render(panel(true));
+    await screen.findByRole("list", { name: "Take tree" });
+    await screen.findByTestId("viewport");
+    await act(() => vi.advanceTimersByTimeAsync(700));
+    rerender(panel(false));
+    await waitFor(() => expect(screen.queryByTestId("viewport")).toBeNull());
+    rerender(panel(true));
+    for (let i = 0; i < 6; i++) await act(() => vi.advanceTimersByTimeAsync(1600));
+    expect(calls.filter((c) => c.method === "PATCH").map((c) => c.url)).toEqual(["/api/takes/t1", "/api/takes/t4"]);
+  } finally {
+    vi.useRealTimers();
+  }
 });

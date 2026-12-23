@@ -2,7 +2,10 @@ import type { z } from "zod";
 import type { Env } from "../../env";
 import { generateToken, hashToken } from "../../auth/session";
 import { ApiError, notFound, unauthorized } from "../../lib/errors";
-import { fleetSecret, type fleetEnrollmentSchema, type fleetHeartbeatSchema, type FleetSlot } from "../../../shared/fleet";
+import {
+  FLEET_ROSTER_LIMIT, fleetRegistrySlotsSchema, fleetSecret,
+  type fleetEnrollmentSchema, type fleetHeartbeatSchema, type FleetRegistrySnapshot,
+} from "../../../shared/fleet";
 
 export const FRESHNESS_MS = 45_000;
 const CREDENTIAL_LIFETIME_MS = 24 * 60 * 60_000;
@@ -75,27 +78,45 @@ export async function heartbeatFleetNode(env: Env, node: FleetIdentity, input: z
   if (result.meta.changes !== 1) throw new ApiError(409, "Heartbeat did not advance");
 }
 
-export async function fleetOverview(env: Env, now = Date.now()) {
+interface RegistryNodeRow {
+  id: string;
+  pool_id: string;
+  desired_state: FleetRegistrySnapshot["nodes"][number]["desiredState"];
+  last_seen_ms: number | null;
+  agent_build: string;
+  slots: string;
+  credential_expires_ms: number;
+}
+
+export async function fleetOverview(env: Env, now = Date.now()): Promise<FleetRegistrySnapshot> {
   requireLocalFleet(env);
+  const probeLimit = FLEET_ROSTER_LIMIT + 1;
   const [pools, nodes] = await Promise.all([
-    env.DB.prepare(`SELECT id, site_class, dispatch_enabled FROM fleet_pools WHERE environment = ? ORDER BY id LIMIT 100`).bind(env.ENVIRONMENT).all<{id: string; site_class: string; dispatch_enabled: number}>(),
+    env.DB.prepare(`SELECT id, site_class, dispatch_enabled FROM fleet_pools WHERE environment = ? ORDER BY id LIMIT ?`)
+      .bind(env.ENVIRONMENT, probeLimit).all<FleetRegistrySnapshot["pools"][number]>(),
     env.DB.prepare(`SELECT id, pool_id, desired_state, last_seen_ms, agent_build, slots, credential_expires_ms
-      FROM fleet_nodes WHERE environment = ? ORDER BY id LIMIT 100`).bind(env.ENVIRONMENT).all<{
-        id: string; pool_id: string; desired_state: string; last_seen_ms: number | null;
-        agent_build: string; slots: string; credential_expires_ms: number;
-      }>(),
+      FROM fleet_nodes WHERE environment = ? ORDER BY id LIMIT ?`)
+      .bind(env.ENVIRONMENT, probeLimit).all<RegistryNodeRow>(),
   ]);
   return {
+    version: 1,
     environment: env.ENVIRONMENT,
     asOf: new Date(now).toISOString(),
-    pools: pools.results,
-    nodes: nodes.results.map(row => ({
-      id: row.id, pool: row.pool_id, agentBuild: row.agent_build,
-      lastSeen: typeof row.last_seen_ms === "number" ? new Date(row.last_seen_ms).toISOString() : null,
-      status: row.desired_state === "revoked" ? "revoked" : row.desired_state === "draining" ? "draining" :
-        typeof row.last_seen_ms !== "number" || now - row.last_seen_ms >= FRESHNESS_MS || Number(row.credential_expires_ms) <= now ? "offline" : "online",
-      slots: JSON.parse(String(row.slots)) as FleetSlot[],
-    })),
-    partial: pools.results.length === 100 || nodes.results.length === 100,
+    pools: pools.results.slice(0, FLEET_ROSTER_LIMIT),
+    nodes: nodes.results.slice(0, FLEET_ROSTER_LIMIT).map(row => {
+      const desiredState = row.desired_state;
+      const lastSeen = row.last_seen_ms;
+      const heartbeatStatus = lastSeen === null ? "unreported" : now - lastSeen >= FRESHNESS_MS ? "stale" : "fresh";
+      const credentialStatus = desiredState === "revoked" ? "revoked" : row.credential_expires_ms <= now ? "expired" : "valid";
+      const online = heartbeatStatus === "fresh" && credentialStatus === "valid";
+      return {
+        id: row.id, pool: row.pool_id, agentBuild: row.agent_build,
+        lastSeen: lastSeen === null ? null : new Date(lastSeen).toISOString(),
+        status: desiredState === "active" ? online ? "online" : "offline" : desiredState,
+        desiredState, heartbeatStatus, credentialStatus,
+        slots: fleetRegistrySlotsSchema.parse(JSON.parse(row.slots)),
+      };
+    }),
+    partial: pools.results.length > FLEET_ROSTER_LIMIT || nodes.results.length > FLEET_ROSTER_LIMIT,
   };
 }
