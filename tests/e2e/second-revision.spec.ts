@@ -84,8 +84,9 @@ test('Guided aperture revision survives undo, review and four frozen handoffs', 
   await dock.getByRole('combobox', { name: 'Stop' }).selectOption(stopIds[3]);
   await dock.getByRole('button', { name: 'Play', exact: true }).press('Enter');
   await expect(dock.getByTestId('rehearsal-status')).toContainText('Holding for Go at Gallery reveal on return');
-  await dock.getByRole('button', { name: 'Go', exact: true }).press('Enter');
+  // Go sits with the cue details, which start closed.
   await dock.getByRole('button', { name: 'Timing and cue details' }).click();
+  await dock.getByRole('button', { name: 'Go', exact: true }).press('Enter');
   await expect(dock.getByRole('table', { name: 'Cue sheet' })).toContainText('reveal-cue');
 
   const reviewLink = async (takeId: string) => payload<{ link: { id: string }; token: string }>(await api.post(`/api/scenes/${scene.id}/review-links`, { data: { takeId, access: 'comment' } }), 201);
