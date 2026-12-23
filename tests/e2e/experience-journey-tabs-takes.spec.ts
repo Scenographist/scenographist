@@ -78,6 +78,7 @@ for (const width of [1440, 390]) test(`second-tab rail reorder of a revisit, ren
   await page.keyboard.press('Escape'); await expect(sheet).toBeHidden();
   expect((await api.post(`/api/scenes/${initial.id}/takes`, { data: { name: 'Immersive AV take' } })).status()).toBe(201);
   await page.getByRole('button', { name: /^Takes/ }).first().click(); await expect(sheet).toBeVisible();
+  await expect(row.getByText('Current', { exact: true })).toHaveCount(0);
   await row.getByRole('button', { name: 'Restore', exact: true }).click();
   await expect.poll(async () => avOf(await read())).toEqual(av);
   await page.keyboard.press('Escape'); await expect(sheet).toBeHidden();

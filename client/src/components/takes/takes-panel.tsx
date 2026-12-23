@@ -118,6 +118,9 @@ function ThumbnailRenderer({ take, scene, onDone }: { take: Take; scene: Scene; 
   const full = useTake(take.id);
   const camera = takesSettings(scene).camera;
   const done = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  // Closing the panel ends this render; the next open starts its own.
+  useEffect(() => () => clearTimeout(timer.current), []);
   if (!full.data?.snapshot) return null;
   return (
     <div style={{ position: "fixed", left: -10000, top: 0, ...THUMB }} aria-hidden>
@@ -128,7 +131,7 @@ function ThumbnailRenderer({ take, scene, onDone }: { take: Take; scene: Scene; 
         cameraPose={camera}
         onReady={(canvas) => {
           // Give stored models a moment to load before the capture.
-          setTimeout(() => {
+          timer.current = setTimeout(() => {
             if (done.current) return;
             done.current = true;
             canvas.toBlob(async (blob) => {
@@ -501,7 +504,20 @@ export function TakesPanel({
     },
   });
   const pending = action.isPending;
-  const takes = list.data?.takes ?? [];
+  // The live scene holds the Current and Approved pointers. The list can be
+  // older: a take saved in another tab or by the command rail is not in it yet.
+  const pointers = takesSettings(scene);
+  const listed = list.data?.takes;
+  const takes = useMemo(
+    () =>
+      (listed ?? []).map((t) =>
+        pointers.currentTakeId ? { ...t, current: t.id === pointers.currentTakeId, approved: t.id === pointers.approvedTakeId } : t),
+    [listed, pointers.currentTakeId, pointers.approvedTakeId],
+  );
+  const unlisted = !!listed && !!pointers.currentTakeId && !listed.some((t) => t.id === pointers.currentTakeId);
+  useEffect(() => {
+    if (open && unlisted) void client.invalidateQueries({ queryKey: key });
+  }, [open, unlisted, pointers.currentTakeId]);
   const tree = takeTree(takes);
   const focused = takes.find((t) => t.id === focus) ?? takes.find((t) => t.current);
   const send = (request: TakeRequest) => {
@@ -615,7 +631,13 @@ export function TakesPanel({
       );
     return () => off.forEach((fn) => fn());
   }, [open, focused?.id, focused?.number, focused?.current, focused?.approved, scene.id, scene.revision, working, changes, confirming, pending, view, tree.length]);
-  const missing = takes.find((t) => !t.thumbnailKey && t.id !== rendering);
+  // One attempt per take while the panel is open. The list still shows a take
+  // without its thumbnail until the refetch lands, and after a failed upload.
+  const attempted = useRef(new Set<string>());
+  useEffect(() => {
+    if (!open) attempted.current.clear();
+  }, [open]);
+  const missing = takes.find((t) => !t.thumbnailKey && t.id !== rendering && !attempted.current.has(t.id));
   useEffect(() => {
     if (open && !rendering && missing) setRendering(missing.id);
   }, [open, rendering, missing?.id]);
@@ -649,7 +671,9 @@ export function TakesPanel({
             take={renderingTake}
             scene={scene}
             onDone={() => {
-              setRendering(null);
+              attempted.current.add(renderingTake.id);
+              // An upload that outlived its panel must not end the render running now.
+              setRendering((id) => (id === renderingTake.id ? null : id));
               void client.invalidateQueries({ queryKey: key });
             }}
           />

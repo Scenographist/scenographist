@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Scene } from "@shared/scene";
 import type { Take } from "@shared/takes";
@@ -10,8 +11,12 @@ import type { Viewport as StudioViewport } from "@/components/studio/viewport";
 
 // The panel's viewports need WebGL; the panel's behaviour does not.
 vi.mock("@/components/studio/viewport", () => ({
-  Viewport: ({ scene, cameraPose }: React.ComponentProps<typeof StudioViewport>) =>
-    <div data-testid="viewport" data-revision={scene.revision} data-pose={JSON.stringify(cameraPose)} />,
+  Viewport: ({ scene, cameraPose, onReady }: React.ComponentProps<typeof StudioViewport>) => {
+    useEffect(() => {
+      onReady?.({ toBlob: (done: BlobCallback) => done(new Blob(["png"])) } as HTMLCanvasElement);
+    }, []);
+    return <div data-testid="viewport" data-revision={scene.revision} data-pose={JSON.stringify(cameraPose)} />;
+  },
 }));
 
 const scene: Scene = {
@@ -59,7 +64,7 @@ beforeEach(() => {
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
-      calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      calls.push({ method, url, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined });
       const reply = replies[`${method} ${url}`] ?? { body: {} };
       if (reply instanceof Promise) return reply;
       return new Response(JSON.stringify(reply.body ?? {}), { status: reply.status ?? 200 });
@@ -486,4 +491,59 @@ it("current take: a snapshot that cannot be read does not block the restore, and
   replies["GET /api/takes/t4"] = { status: 500, body: { error: "Unavailable" } };
   await setup();
   expect((await restoreCurrent()).textContent).toContain("could not be compared");
+});
+
+it("Current follows the live scene when the list is older, and the list is read again", async () => {
+  const live = { ...scene, revision: 9, settings: { takes: { currentTakeId: "t5", approvedTakeId: "t2", camera: { position: [1, 1, 1], target: [0, 0, 0] } } } } as Scene;
+  await setup(null, undefined, live);
+  // Take 4 is Current in the list, but a later take was saved elsewhere: restoring it is an ordinary restore.
+  await waitFor(() => expect(calls.filter((c) => c.url === "/api/scenes/scene/takes")).toHaveLength(2));
+  expect(within(row(4)).queryByText("Current")).toBeNull();
+  fireEvent.click(within(row(4)).getByRole("button", { name: "Restore" }));
+  await waitFor(() => expect(posts()).toEqual([{ method: "POST", url: "/api/takes/t4/restore", body: {} }]));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+it.each([[201, "saved, but the list has not caught up"], [429, "refused"]])(
+  "thumbnails: one attempt per take while the panel is open when the upload is %i (%s)",
+  async (status) => {
+    const bare = [takes[0], { ...takes[1], thumbnailKey: null }, takes[2], { ...takes[3], thumbnailKey: null }];
+    replies["GET /api/scenes/scene/takes"] = { body: { takes: bare } };
+    replies["GET /api/takes/t2"] = { body: { ...bare[1], snapshot: scene } };
+    replies["GET /api/takes/t4"] = { body: { ...bare[3], snapshot: scene } };
+    replies["POST /api/assets"] = { status, body: { key: "users/u/t.png" } };
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await setup();
+      for (let i = 0; i < 6; i++) await act(() => vi.advanceTimersByTimeAsync(1600));
+      expect(calls.filter((c) => c.url === "/api/assets")).toHaveLength(2);
+      expect(calls.filter((c) => c.method === "PATCH").map((c) => c.url)).toEqual(status === 201 ? ["/api/takes/t2", "/api/takes/t4"] : []);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("thumbnails: closing and reopening the panel mid-render still uploads one image per take", async () => {
+  replies["GET /api/scenes/scene/takes"] = { body: { takes: [{ ...takes[0], thumbnailKey: null }, { ...takes[3], thumbnailKey: null }] } };
+  for (const t of [takes[0], takes[3]]) replies[`GET /api/takes/${t.id}`] = { body: { ...t, snapshot: scene } };
+  replies["POST /api/assets"] = { status: 201, body: { key: "users/u/t.png" } };
+  const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false, staleTime: Infinity } } });
+  const panel = (open: boolean) => (
+    <QueryClientProvider client={client}><TakesPanel scene={scene} open={open} onOpenChange={() => {}} /></QueryClientProvider>
+  );
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const { rerender } = render(panel(true));
+    await screen.findByRole("list", { name: "Take tree" });
+    await screen.findByTestId("viewport");
+    await act(() => vi.advanceTimersByTimeAsync(700));
+    rerender(panel(false));
+    await waitFor(() => expect(screen.queryByTestId("viewport")).toBeNull());
+    rerender(panel(true));
+    for (let i = 0; i < 6; i++) await act(() => vi.advanceTimersByTimeAsync(1600));
+    expect(calls.filter((c) => c.method === "PATCH").map((c) => c.url)).toEqual(["/api/takes/t1", "/api/takes/t4"]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
