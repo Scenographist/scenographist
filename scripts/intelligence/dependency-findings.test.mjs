@@ -97,7 +97,11 @@ test('a report whose packages cannot all be kept is incomplete, not clean', () =
 });
 
 test('dependency review: added vulnerable packages are findings; removed ones are not', () => {
-  const changes = JSON.parse(readFileSync(join(FIXTURES, 'vulnerable-changes.json'), 'utf8'));
+  const all = JSON.parse(readFileSync(join(FIXTURES, 'vulnerable-changes.json'), 'utf8'));
+  const changes = all.filter((c) => c.ecosystem === 'npm');
+  // The fixture also adds a vulnerable Python package: that review is not clean and not fully readable here.
+  assert.equal(changes.length, all.length - 1);
+  assert.deepEqual([fromDependencyReview(all, opts(HEAD))].map((d) => [d.evaluation, d.reason, d.counts, d.findings.length]), [['not-evaluated', 'unsupported-ecosystem', null, 0]]);
   const doc = fromDependencyReview(changes, opts(HEAD));
   assert.deepEqual(validateFindings(doc), []);
   assert.deepEqual(doc.findings.map((f) => [f.package, f.ghsa, f.version]), [
@@ -166,7 +170,12 @@ test('validators refuse outage-with-zero counts, tampering, unknown fields and f
     ['unknown field', reseal({ ...ok, title: 'x' }), 'fields'],
     ['counts that disagree', reseal({ ...ok, counts: { ...ok.counts, high: 0 } }), 'counts-mismatch'],
     ['finding with free text', reseal({ ...ok, findings: [{ ...ok.findings[0], title: 'x' }, ok.findings[1]] }), 'finding'],
-    ['finding id for another advisory', reseal({ ...ok, findings: [{ ...ok.findings[0], ghsa: G3 }, ok.findings[1]].sort((a, b) => (a.id < b.id ? -1 : 1)) }), 'finding-id'],
+    ['finding id for another advisory', reseal({ ...ok, findings: [{ ...ok.findings[0], ghsa: G3, url: `https://github.com/advisories/${G3}` }, ok.findings[1]].sort((a, b) => (a.id < b.id ? -1 : 1)) }), 'finding-id'],
+    ['link to another site', reseal({ ...ok, findings: ok.findings.map((f) => ({ ...f, url: 'https://example.invalid/advisory' })) }), 'finding'],
+    ['link without an advisory', reseal({ ...ok, findings: ok.findings.map((f) => ({ ...f, ghsa: null })) }), 'finding'],
+    ['list in place of a version', reseal({ ...ok, findings: ok.findings.map((f) => ({ ...f, version: ['1.0.0'] })) }), 'finding'],
+    ['free text as the job name', reseal({ ...ok, run: { id: '1', attempt: 1, job: 'a <b>job</b> name' } }), 'run'],
+    ['list in place of a run id', reseal({ ...ok, run: { id: ['1'], attempt: 1, job: 'audit' } }), 'run'],
     ['unsorted findings', reseal({ ...ok, findings: [...ok.findings].reverse() }), 'finding-order'],
   ];
   for (const [name, value, code] of bad) assert.ok(validateFindings(value).includes(code), `${name}: ${validateFindings(value)}`);
@@ -184,8 +193,11 @@ test('the CLI writes review and delta documents with the documented exit codes',
   try {
     const script = join(here, 'dependency-findings.mjs');
     const cli = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env: { ...process.env, GITHUB_RUN_ID: '', GITHUB_RUN_ATTEMPT: '', GITHUB_JOB: '' } });
-    const r1 = cli('review', join(FIXTURES, 'vulnerable-changes.json'), join(dir, 'head.json'), '--sha', HEAD);
+    const changes = JSON.parse(readFileSync(join(FIXTURES, 'vulnerable-changes.json'), 'utf8'));
+    writeFileSync(join(dir, 'npm.json'), JSON.stringify(changes.filter((c) => c.ecosystem === 'npm')));
+    const r1 = cli('review', join(dir, 'npm.json'), join(dir, 'head.json'), '--sha', HEAD);
     assert.equal(r1.status, 0, r1.stderr);
+    assert.equal(cli('review', join(FIXTURES, 'vulnerable-changes.json'), join(dir, 'mixed.json'), '--sha', HEAD).status, 1);
     const r2 = cli('review', '-', join(dir, 'base.json'), '--sha', BASE, '--unavailable', 'review-unavailable');
     assert.equal(r2.status, 1);
     const d = cli('delta', join(dir, 'base.json'), join(dir, 'head.json'), join(dir, 'delta.json'));
@@ -213,6 +225,10 @@ test('uncertain dependency evidence cannot appear clean or resolve a change-only
   assert.equal(review.findings[0].url, `https://github.com/advisories/${G1}`);
   assert.equal(delta(review, fromDependencyReview([], opts(HEAD))).reason, 'change-report-only');
   assert.equal(fromDependencyReview([{ ...row, vulnerabilities: [{}] }], opts(HEAD)).reason, 'review-output-invalid');
+  for (const ecosystem of ['pip', 'actions', 'unknown'])
+    assert.equal(fromDependencyReview([{ ...row, ecosystem }], opts(HEAD)).reason, 'unsupported-ecosystem');
+  assert.equal(fromDependencyReview([{ ...row, ecosystem: 'pip', change_type: 'removed' }], opts(HEAD)).evaluation, 'evaluated');
+  assert.equal(fromDependencyReview([{ ...row, ecosystem: 'pip', vulnerabilities: [] }], opts(HEAD)).evaluation, 'evaluated');
   const full = fromNpmAudit(audit(twoFindings), opts(BASE));
   assert.equal(delta(full, full).reason, 'same-revision');
   const source = audit(twoFindings);

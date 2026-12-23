@@ -3,7 +3,7 @@
 import "./renderers";
 import { registerInspectorSection, registerModePanel } from "@/components/studio/mode-panels";
 import { CameraInspector, FilmShootPanel, LedWallInspector } from "./film";
-import { FixtureInspector, StageLightPanel } from "./stage";
+import { FixtureInspector, LightingPositionInspector, StageLightPanel } from "./stage";
 import { GamesBlockoutPanel } from "./games";
 import { ArchDaylightPanel, ArchPlanPanel, ArchSchedulePanel } from "./arch";
 
@@ -23,4 +23,5 @@ once(() => registerModePanel({ id: "arch-daylight", mode: "Light", disciplines: 
 once(() => registerModePanel({ id: "arch-schedule", mode: "Dress", disciplines: [...arch], component: ArchSchedulePanel }));
 once(() => registerInspectorSection("camera", CameraInspector));
 once(() => registerInspectorSection("fixture", FixtureInspector));
+once(() => registerInspectorSection("lighting_position", LightingPositionInspector));
 once(() => registerInspectorSection("led_wall", LedWallInspector));
