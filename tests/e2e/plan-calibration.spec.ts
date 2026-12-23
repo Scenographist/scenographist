@@ -4,7 +4,7 @@ import { venueCalibrationOf } from "../../shared/lens/experience/venue-calibrati
 import { fixtureOwner } from "./fixture-auth";
 
 // Synthetic 6 × 4 m hall at 100 px per metre.
-const plan = (wall: number) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><rect width="600" height="400" fill="#fff"/><path d="M50 50H550V350H50Z M${wall} 50V350" fill="none" stroke="#333" stroke-width="6"/></svg>`);
+const plan = (wall: number) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><script>window.opener.planScript = true</script><rect width="600" height="400" fill="#fff"/><path d="M50 50H550V350H50Z M${wall} 50V350" fill="none" stroke="#333" stroke-width="6"/></svg>`);
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   test(`calibrates, rejects and rechecks a venue plan at ${viewport.width}`, async ({ page, context }, info) => {
@@ -31,6 +31,19 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await fill("Largest error allowed (mm)", "50");
     await fill("Survey date", "2026-12-20");
     const drawing = dialog.locator("svg[role=img]");
+    // The shown picture is a redrawn PNG. An SVG opened in its own tab could
+    // run the file's scripts as this app.
+    const href = (await drawing.locator("image").getAttribute("href"))!;
+    const shown = await page.evaluate(async url => {
+      const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+      return String.fromCharCode(...bytes.slice(1, 4));
+    }, href);
+    expect(shown).toBe("PNG");
+    const tab = page.waitForEvent("popup");
+    await page.evaluate(url => { window.open(url); }, href);
+    await (await tab).waitForLoadState();
+    expect(await page.evaluate(() => "planScript" in window)).toBe(false);
+    await (await tab).close();
     // Marks land where the pointer is, at any drawn size.
     for (const [name, x, y] of [["Reference A", 100, 100], ["Reference B", 500, 100], ["Checkpoint", 100, 300]] as const) {
       await dialog.getByRole("button", { name: `Place ${name} on plan on the plan` }).click();

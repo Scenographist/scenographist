@@ -2,7 +2,7 @@
 
 In Advanced Studio, with nothing selected, open **Calibrate venue plan** in the Inspector (#558). The rules are in `shared/lens/experience/venue-calibration.ts` (#735); this view does not change them.
 
-1. Choose the plan file. It is read in the browser and never uploaded. The scene keeps its name, SHA-256 fingerprint, survey date, marks and areas.
+1. Choose the plan file. It is read in the browser and never uploaded. The picture shown is a redrawn PNG, so scripts inside an SVG plan cannot run. The scene keeps its name, SHA-256 fingerprint, survey date, marks and areas.
 2. State what the measurements are for and the largest error allowed. The first check fixes both. Changing either clears the checkpoint's site reading.
 3. Mark Reference A, Reference B and a checkpoint on the plan, then enter where each was measured on site. The references set the scale and always fit. Only the checkpoint tests the plan.
 4. Mark areas as measured, inferred or not observed. A measured area needs a mark inside it. Lengths are given only inside one.

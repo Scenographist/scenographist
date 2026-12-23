@@ -36,6 +36,21 @@ function restore(key: string, scene: Scene): CalibrationDraft {
   }
 }
 
+/** Show pixels, never the file itself: an SVG opened in its own tab could run
+ * its scripts as this app. Positions keep the file's own size. */
+async function redraw(image: HTMLImageElement): Promise<Blob | null> {
+  const scale = Math.min(1, 4096 / Math.max(image.naturalWidth, image.naturalHeight));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  try {
+    canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+  } catch {
+    return null; // Some pictures can't be redrawn; positions can still be typed.
+  }
+}
+
 async function readPlan(file: File): Promise<PlanFile> {
   const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
   const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
@@ -48,11 +63,10 @@ async function readPlan(file: File): Promise<PlanFile> {
     image.onerror = () => resolve(false);
     image.src = url;
   });
-  if (!loaded || Math.max(image.naturalWidth, image.naturalHeight) > 10_000) {
-    URL.revokeObjectURL(url);
-    return plan;
-  }
-  return { ...plan, url, width: image.naturalWidth, height: image.naturalHeight };
+  const { naturalWidth: width, naturalHeight: height } = image;
+  const picture = loaded && Math.max(width, height) <= 10_000 ? await redraw(image) : null;
+  URL.revokeObjectURL(url);
+  return picture ? { ...plan, url: URL.createObjectURL(picture), width, height } : plan;
 }
 
 function PlanDrawing({ draft, plan, corners, line, onPlace }: {
@@ -160,8 +174,8 @@ function Calibration({ scene, onEdit, disabled }: { scene: Scene; onEdit: (ops: 
     setError("");
     try {
       const next = await readPlan(file);
+      if (mine !== reading.current) { URL.revokeObjectURL(next.url); return; }
       if (next.url) urls.current.add(next.url);
-      if (mine !== reading.current) return;
       if (!draft.source) {
         change({ ...draft, source: { id: next.id, sha256: next.sha256, revision: 1, surveyedOn: "" } });
         setPlan(next);
