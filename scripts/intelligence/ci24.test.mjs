@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { CASES, SCENARIOS, SUPPORTING, bind, inspectControlResult, inspectTestResult, withoutGuard } from './ci24.mjs';
+import { CASES, SCENARIOS, SUPPORTING, bind, inspectControlResult, inspectTestResult, requireCompleteLists, withoutGuard } from './ci24.mjs';
 
 const result = (line, counts) => ({
   status: 0,
@@ -87,4 +87,48 @@ test('the binding refuses another patch, commit or base, and an unclean checkout
   for (const bad of [{ baseSha: 'HEAD' }, { testedSha: testedSha.slice(0, 12) }, { patchDigest: '' }, { baseSha: testedSha }]) assert.throws(() => bind({ ...good, ...bad }, root), /supply full/);
   writeFileSync(join(root, 'stray.txt'), 'untracked');
   assert.throws(() => bind(good, root), /clean checkout/);
+});
+
+test('the binding reads the files and commits themselves, not what Git was told to believe', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'sceno-ci24-believe-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: root, env });
+  const commit = (text) => {
+    writeFileSync(join(root, 'guard.txt'), text);
+    git('add', '-A');
+    git('commit', '-qm', 'x');
+    return git('rev-parse', 'HEAD').toString().trim();
+  };
+  git('init', '-q');
+  const baseSha = commit('base\n');
+  symlinkSync('guard.txt', join(root, 'link'));
+  const testedSha = commit('guard removed\n');
+  const patchDigest = createHash('sha256').update(git('diff', '--binary', '--full-index', '--no-renames', baseSha, testedSha, '--')).digest('hex');
+  const good = { baseSha, testedSha, patchDigest };
+  assert.deepEqual(bind(good, root), good, 'a symbolic link is compared too');
+
+  for (const [on, off] of [['--assume-unchanged', '--no-assume-unchanged'], ['--skip-worktree', '--no-skip-worktree']]) {
+    git('update-index', on, 'guard.txt');
+    writeFileSync(join(root, 'guard.txt'), 'guard kept on disk only\n');
+    assert.equal(git('status', '--porcelain').length, 0, 'Git calls it clean');
+    assert.throws(() => bind(good, root), /differs from the tested commit/, on);
+    git('update-index', off, 'guard.txt');
+    git('checkout', '-q', '--', 'guard.txt');
+  }
+
+  // The tested commit replaced by one with the guard: checked out, and clean, under the tested commit's ID.
+  const kept = commit('guard kept\n');
+  git('checkout', '-q', '--detach', testedSha);
+  git('replace', testedSha, kept);
+  git('reset', '-q', '--hard', testedSha);
+  assert.equal(readFileSync(join(root, 'guard.txt'), 'utf8'), 'guard kept\n');
+  assert.throws(() => bind(good, root), /clean checkout|differs from the tested commit/);
+});
+
+test('a shortened list or a case without a control is refused before anything runs', () => {
+  requireCompleteLists();
+  const swap = (list, at, over) => list.map((x, i) => (i === at ? { ...x, ...over } : x));
+  for (const [cases, scenarios] of [[[], SCENARIOS], [CASES.slice(1), SCENARIOS], [CASES, SCENARIOS.slice(0, 11)], [swap(CASES, 3, { controls: [] }), SCENARIOS], [swap(CASES, 3, { controls: undefined }), SCENARIOS], [swap(CASES, 3, { groups: [] }), SCENARIOS], [swap(CASES, 3, { groups: [['x']] }), SCENARIOS], [swap(CASES, 3, { id: 3 }), SCENARIOS]])
+    assert.throws(() => requireCompleteLists(cases, scenarios), /not complete/);
 });

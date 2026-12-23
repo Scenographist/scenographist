@@ -4,7 +4,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
@@ -17,6 +17,8 @@ const gitEnv = {
   GIT_CONFIG_NOSYSTEM: '1',
   GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_OPTIONAL_LOCKS: '0',
+  // A replace ref would show other content under the real commit IDs.
+  GIT_NO_REPLACE_OBJECTS: '1',
 };
 
 const collector = 'scripts/intelligence/collector.test.mjs';
@@ -224,6 +226,29 @@ function git(root, args, stdin) {
 function requireCleanHead(root, testedSha) {
   if (git(root, ['rev-parse', 'HEAD']).toString().trim() !== testedSha) throw new Error('the checkout does not match the expected tested SHA');
   if (git(root, ['status', '--porcelain=v1', '--untracked-files=all']).length) throw new Error('qualification requires a clean checkout');
+  // Git's own answer can be wrong: an assume-unchanged file counts as clean. Compare every file with the commit.
+  for (const entry of git(root, ['ls-tree', '-r', '-z', testedSha]).toString().split('\0').filter(Boolean)) {
+    const [, mode, type, id, path] = /^(\d{6}) (\w+) ([0-9a-f]{40})\t([\s\S]+)$/.exec(entry) ?? [];
+    if (type !== 'blob' || blobId(join(root, path), mode) !== id) throw new Error('a file on disk differs from the tested commit');
+  }
+}
+
+/** The Git ID of a file's raw bytes, or null when it is missing or not the kind of file its mode says. */
+function blobId(path, mode) {
+  try {
+    const stat = lstatSync(path);
+    if (mode === '120000' ? !stat.isSymbolicLink() : !stat.isFile()) return null;
+    const bytes = mode === '120000' ? readlinkSync(path, { encoding: 'buffer' }) : readFileSync(path);
+    return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+/** Both approved lists, whole: twelve cases with at least one control each, and twelve scenarios. */
+export function requireCompleteLists(cases = CASES, scenarios = SCENARIOS) {
+  const twelve = (list) => list.length === 12 && list.every(({ id, groups }, i) => id === i + 1 && groups.length > 0 && groups.every((g) => g.length > 1));
+  if (!twelve(cases) || !twelve(scenarios) || cases.some(({ controls }) => !controls?.length)) throw new Error('the case lists are not complete');
 }
 
 export function bind({ baseSha, testedSha, patchDigest }, root = REPO_ROOT) {
@@ -310,6 +335,7 @@ function scratchCopy(root) {
 }
 
 function runQualification(binding) {
+  requireCompleteLists();
   const scenarios = SCENARIOS.map(({ id, groups }) => {
     const tests = groups.map(runGroup);
     return { id, outcome: tests.every((item) => item.outcome === 'passed') ? 'passed' : 'not-passed', tests };
