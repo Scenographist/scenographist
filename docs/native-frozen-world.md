@@ -10,6 +10,14 @@ The `diff` identifies changed definitions and affected instances by ID. Modified
 
 A stale scene or composition returns HTTP 409. An invalid composition, such as a cyclic reparent or an edit under a locked destination, returns HTTP 422. Apply an accepted proposal with the existing `set scene setting` operation at the previewed `baseRevision`. The write checks the revision and composition again.
 
+### In Studio
+
+**Blockout → Native assets** makes linked copies and simple groups. A copy shares its definition with the original and keeps its own placement, part names and materials. Grouping, and taking an object out of a group, keep every object where it stands. Moving a group moves its contents.
+
+Changing the size of a shape that has linked copies opens a preview from the route above: how many objects change and which materials stay local. Nothing is saved until **Apply**. **Only this one** gives that copy its own definition. It is off for a copy with its own part names or materials, because those belong to feature IDs of the shared definition. If the scene moves on while the preview is open, the same change is previewed again on top of the newer composition.
+
+Studio's Undo does not cover native composition edits yet. Save a take first to be able to go back. To roll these controls back, revert their commit: they write the existing version 1 setting, so saved scenes stay readable.
+
 ## Seal and read a native take
 
 Create a regular take, then use these owner-scoped endpoints.
