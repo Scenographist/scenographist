@@ -203,12 +203,51 @@ describe("access denied", () => {
     expect(screen.getByTestId("admin-denied")).toBeTruthy();
   });
 
-  it.each(["/admin/audit", "/admin/grants", "/admin/incidents/corr-aaa-111"])("denies %s the same way", async (path) => {
+  it.each(["/admin/audit", "/admin/grants", "/admin/fleet", "/admin/incidents/corr-aaa-111"])("denies %s the same way", async (path) => {
     serve(() => Response.json({ error: "Forbidden" }, { status: 403 }), me(false));
     open(path);
-    expect(text(await screen.findByTestId("admin-denied"))).toContain("You do not have operator access");
+    expect(text(await screen.findByTestId("admin-denied", {}, { timeout: 5_000 }))).toContain("You do not have operator access");
     expect(screen.queryByRole("table")).toBeNull();
-    expect(adminCalls).toHaveLength(1);
+    expect(adminCalls).toHaveLength(path === "/admin/fleet" ? 2 : 1);
+  });
+});
+
+describe("Fleet", () => {
+  const fleetMissing = (url: URL) => url.pathname === "/api/admin/fleet"
+    ? Response.json({ error: "Not found" }, { status: 404 })
+    : overview({ queue: ok(sections().queue.data, { asOf: ago(360_000) }) });
+
+  it("separates stale D1 work from unavailable queue transport and GPU readings", async () => {
+    serve(fleetMissing);
+    open("/admin/fleet");
+    const jobs = await screen.findByRole("region", { name: "D1 workload" }, { timeout: 5_000 });
+    expect(within(jobs).getByText("Stale")).toBeTruthy();
+    expect(within(jobs).getByText("7")).toBeTruthy();
+    expect(within(jobs).getByText("nothing queued")).toBeTruthy();
+    const transport = screen.getByRole("region", { name: "Cloudflare queue transport" });
+    expect(within(transport).getByText("Unavailable")).toBeTruthy();
+    expect(within(transport).queryByText("7")).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Worker capacity" })).getAllByText("not reported")).toHaveLength(4);
+    expect(screen.getByText("Fleet telemetry is unavailable in this environment.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Fleet" }).getAttribute("aria-current")).toBe("page");
+    expect(adminCalls).toEqual(expect.arrayContaining(["/api/admin/overview", "/api/admin/fleet"]));
+  });
+
+  it("recovers a missing workload report while keeping focus on Refresh fleet", async () => {
+    let overviewReads = 0;
+    serve((url) => {
+      if (url.pathname === "/api/admin/fleet") return Response.json({ error: "Not found" }, { status: 404 });
+      overviewReads += 1;
+      return overviewReads === 1 ? overview({ queue: unavailable("Workload source unavailable") }) : overview();
+    });
+    open("/admin/fleet");
+    expect(await screen.findByText("Workload source unavailable", {}, { timeout: 5_000 })).toBeTruthy();
+    const refresh = screen.getByRole("button", { name: "Refresh fleet" });
+    refresh.focus();
+    fireEvent.click(refresh);
+    await within(screen.getByRole("region", { name: "D1 workload" })).findByText("7", {}, { timeout: 5_000 });
+    expect(document.activeElement).toBe(refresh);
+    expect(adminCalls.filter((call) => call === "/api/admin/overview")).toHaveLength(2);
   });
 });
 

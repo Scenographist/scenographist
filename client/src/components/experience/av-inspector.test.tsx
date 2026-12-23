@@ -103,6 +103,44 @@ it('does not acknowledge an optimistic write and retains the draft after refusal
   expect(screen.getByRole('status').textContent).toBe('AV changes are not saved');
   expect(screen.getByRole('button', { name: 'Save AV setup' })).toHaveProperty('disabled', false);
 });
+it('does not acknowledge an optimistic write while a server hold keeps it unsaved', async () => {
+  const seed = avScene(); let hold!: () => void;
+  function Harness() {
+    const [scene, setScene] = useState(seed), [pending, setPending] = useState(false), [unsaved, setUnsaved] = useState(false);
+    return <AvInspector scene={scene} selected={[]} onSelect={vi.fn()} disabled={pending} unsaved={unsaved} unsavedReason={unsaved ? 'Recorded AV persistence unavailable' : null} onEdit={ops => {
+      setPending(true); setScene(applyOps(seed, ops));
+      hold = () => { setPending(false); setUnsaved(true); };
+    }} />;
+  }
+  render(<Harness />); fireEvent.click(screen.getByText('AV inspector · evidence and geometry'));
+  fireEvent.change(screen.getByLabelText('Screen object'), { target: { value: 'screen' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save AV setup' }));
+  expect(screen.getByRole('status').textContent).toBe('Saving AV setup…');
+  act(() => hold());
+  expect((await screen.findByRole('alert')).textContent).toContain('Recorded AV persistence unavailable');
+  expect((screen.getByLabelText('Screen object') as HTMLSelectElement).value).toBe('screen');
+  expect(screen.getByRole('status').textContent).toBe('AV changes are not saved');
+});
+it('keeps what is typed while an earlier save is held, whatever becomes of that save', () => {
+  for (const end of ['accepted', 'another reason', 'discarded'] as const) {
+    const seed = avScene(); let set!: (next: { scene: ReturnType<typeof avScene>; unsaved: boolean; reason?: string }) => void, shown = seed;
+    const Harness = () => {
+      const [state, setState] = useState<{ scene: ReturnType<typeof avScene>; unsaved: boolean; reason?: string }>({ scene: seed, unsaved: false }); set = setState;
+      return <AvInspector scene={state.scene} selected={[]} onSelect={vi.fn()} disabled={false} unsaved={state.unsaved} unsavedReason={state.reason} onEdit={ops => {
+        shown = applyOps(seed, ops); setState({ scene: shown, unsaved: true, reason: 'Server error' });
+      }} />;
+    };
+    render(<Harness />); fireEvent.click(screen.getByText('AV inspector · evidence and geometry'));
+    fireEvent.change(screen.getByLabelText('Screen object'), { target: { value: 'screen' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save AV setup' }));
+    expect(screen.getByText(/Evidence source: pending write/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Ceiling height (m)'), { target: { value: '3.7' } });
+    act(() => set(end === 'accepted' ? { scene: shown, unsaved: false } : end === 'discarded' ? { scene: seed, unsaved: false } : { scene: shown, unsaved: true, reason: 'No connection' }));
+    expect((screen.getByLabelText('Ceiling height (m)') as HTMLInputElement).value, end).toBe('3.7');
+    expect(screen.getByRole('status').textContent, end).toBe('AV changes are not saved');
+    cleanup();
+  }
+});
 it('shows a measured fit from independent hand values and removes it when the measurement basis changes', async () => {
   // Hand values from the fixture coordinates alone (screen 4 x 2.25 m centred at
   // (0, 2, 0) facing +Z, lens at (0, 2, 7) with ratio 1.5–2, viewer eye at (0, 1.2, 6)).

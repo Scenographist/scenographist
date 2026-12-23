@@ -11,7 +11,7 @@
   "account": {
     "id": "REPLACE_WITH_INTELLIGENCE_ACCOUNT_ID",
     "status": "unknown",
-    "reason": "Which Cloudflare account will hold the stack is an owner decision and is not in the repository. A separate account from production is preferred; whether one exists is unknown."
+    "reason": "Which Cloudflare account will hold the stack is an owner decision and is not in the repository. A separate account from production is preferred; none existed on 2026-12-22."
   },
   "worker": {
     "id": "worker",
@@ -23,6 +23,18 @@
     "authorityResource": "ingestion-endpoint",
     "owningIssue": 599,
     "purpose": "The authenticated ingestion API. Accepts signed batches from the collector and the reviewer only. The entry file is intelligence-worker/src/index.ts (#599); it is tested locally and never deployed from the repository."
+  },
+  "metricsWorker": {
+    "id": "worker-dlq-metrics",
+    "name": "sceno-intel-dlq-metrics",
+    "main": "intelligence-worker/dlq-metrics/index.ts",
+    "exampleConfig": "deployment/intelligence/wrangler.intelligence-dlq-metrics.example.toml",
+    "workersDev": false,
+    "previewUrls": false,
+    "routes": [],
+    "authorityResource": "dlq",
+    "owningIssue": 601,
+    "purpose": "The metrics-only Worker of the dead-letter queue (owner decision of 2026-12-22 on #601). Every queue binding can send, so this Worker alone holds the producer binding on sceno-intel-processing-dlq. It answers one RPC method, metrics(), over the ingestion Worker's service binding, and has no fetch, scheduled or queue handler. It is deployed before the ingestion Worker, whose service binding names it; it is never deployed from the repository."
   },
   "databases": [
     {
@@ -106,10 +118,13 @@
       "retentionSetAt": "provisioning",
       "metricsBinding": {
         "binding": "INTEL_DLQ_METRICS",
+        "kind": "service",
+        "service": "sceno-intel-dlq-metrics",
+        "producerBinding": "INTEL_DLQ",
         "use": "metrics-only",
         "sendCalls": "forbidden",
         "enforcedBy": 601,
-        "enforcement": "A producer binding on this queue used only for metrics() (backlogCount, backlogBytes, oldestMessageTimestamp). Code never calls send or sendBatch on INTEL_DLQ_METRICS; messages arrive only through the processing consumer's dead_letter_queue. #601 adds a static test that fails if any source file calls send or sendBatch on it."
+        "enforcement": "The ingestion Worker binds the metrics Worker as a service and calls its one RPC method, metrics() (backlogCount, backlogBytes, oldestMessageTimestamp); it holds no binding that can send to this queue. The producer binding INTEL_DLQ exists only in the metrics Worker, whose whole source #601 pins by digest and which names no send method. Messages arrive only through the processing consumer's dead_letter_queue."
       },
       "monitoring": {
         "cron": "17 3 * * *",
@@ -238,15 +253,23 @@
       {
         "resource": "worker",
         "kind": "unknown",
-        "reason": "No Workers request or CPU price is recorded in the repository. docs/providers.md names a Workers Paid tier for Workers AI only, with no price.",
+        "reason": "Workers prices are recorded in docs/intelligence/prices/cloudflare-2026-12-22.md. No estimate is entered until the owner chooses the account and sets the ceiling.",
         "assumptions": [
           { "status": "assumption", "quantity": 2000, "unit": "requests per day", "note": "Collector and reviewer posts plus cron runs. Not measured." }
         ]
       },
       {
+        "resource": "worker-dlq-metrics",
+        "kind": "unknown",
+        "reason": "Workers prices are recorded in docs/intelligence/prices/cloudflare-2026-12-22.md, which does not price a call over a service binding. No estimate is entered until the owner chooses the account and sets the ceiling.",
+        "assumptions": [
+          { "status": "assumption", "quantity": 1, "unit": "call per day", "note": "The daily dead-letter check over the service binding. Not measured." }
+        ]
+      },
+      {
         "resource": "d1-metadata",
         "kind": "unknown",
-        "reason": "No D1 storage or row price is recorded in the repository.",
+        "reason": "D1 prices are recorded in docs/intelligence/prices/cloudflare-2026-12-22.md. No estimate is entered until the owner chooses the account and sets the ceiling.",
         "assumptions": [
           { "status": "assumption", "quantity": 1, "unit": "GB stored", "note": "Metadata only; bytes live in R2. Not measured." },
           { "status": "assumption", "quantity": 50000, "unit": "rows written per day", "note": "Events, outbox and nonce rows. Not measured." }
@@ -255,7 +278,7 @@
       {
         "resource": "d1-keys",
         "kind": "unknown",
-        "reason": "No D1 storage or row price is recorded in the repository.",
+        "reason": "D1 prices are recorded in docs/intelligence/prices/cloudflare-2026-12-22.md. No estimate is entered until the owner chooses the account and sets the ceiling.",
         "assumptions": [
           { "status": "assumption", "quantity": 10, "unit": "rows stored", "note": "A few key rows, read by the Worker at most once a minute per isolate. Not measured." }
         ]
@@ -263,7 +286,7 @@
       {
         "resource": "r2-objects",
         "kind": "unknown",
-        "reason": "No R2 storage or operation price is recorded in the repository.",
+        "reason": "R2 prices are recorded in docs/intelligence/prices/cloudflare-2026-12-22.md. No estimate is entered until the owner chooses the account and sets the ceiling.",
         "assumptions": [
           { "status": "assumption", "quantity": 10, "unit": "GB stored", "note": "Verified evidence objects under retention (#602). Not measured." }
         ]
@@ -271,7 +294,7 @@
       {
         "resource": "r2-quarantine",
         "kind": "unknown",
-        "reason": "No R2 storage or operation price is recorded in the repository.",
+        "reason": "R2 prices are recorded in docs/intelligence/prices/cloudflare-2026-12-22.md. No estimate is entered until the owner chooses the account and sets the ceiling.",
         "assumptions": [
           { "status": "assumption", "quantity": 2, "unit": "GB stored", "note": "Short-lived unverified bytes. Not measured." }
         ]
@@ -279,7 +302,7 @@
       {
         "resource": "queue-processing",
         "kind": "unknown",
-        "reason": "No Queues operation price is recorded in the repository, and whether Queues need a paid Workers plan on the chosen account is not recorded.",
+        "reason": "Queues prices are recorded in docs/intelligence/prices/cloudflare-2026-12-22.md; the 14-day retention needs Workers Paid. No estimate is entered until the owner chooses the account and sets the ceiling.",
         "assumptions": [
           { "status": "assumption", "quantity": 5000, "unit": "messages per day", "note": "One per accepted batch, with up to 3 retries. Not measured." }
         ]
@@ -287,7 +310,7 @@
       {
         "resource": "dlq-processing",
         "kind": "unknown",
-        "reason": "Priced as a queue; no Queues price is recorded in the repository.",
+        "reason": "Priced as a queue; Queues prices are recorded in docs/intelligence/prices/cloudflare-2026-12-22.md. No estimate is entered until the owner chooses the account and sets the ceiling.",
         "assumptions": [
           { "status": "assumption", "quantity": 10, "unit": "messages per day", "note": "Poison messages only. Not measured." }
         ]
@@ -295,7 +318,7 @@
       {
         "resource": "owner-alert",
         "kind": "unknown",
-        "reason": "Cloudflare documents sends to verified destination addresses as free on every plan, but no price record is committed under docs/intelligence/prices/, so the line stays unknown until the owner confirms it.",
+        "reason": "Sends to verified recipients are free, as recorded in docs/intelligence/prices/cloudflare-2026-12-22.md, but the chosen account's destination is not confirmed. No estimate is entered until the owner chooses the account and sets the ceiling.",
         "assumptions": [
           { "status": "assumption", "quantity": 2, "unit": "messages per day at most", "note": "One dead-letter warning a day at most, plus a kill switch engagement. Not measured." }
         ]
@@ -303,13 +326,13 @@
       {
         "resource": "access",
         "kind": "unknown",
-        "reason": "No Cloudflare Access or Zero Trust plan or seat price is recorded in the repository.",
+        "reason": "The Zero Trust Free allowance is recorded in docs/intelligence/prices/cloudflare-2026-12-22.md, but the chosen account's plan is not confirmed. No estimate is entered until the owner chooses the account and sets the ceiling.",
         "assumptions": [
           { "status": "assumption", "quantity": 1, "unit": "human user (the owner)", "note": "Plus two service tokens. Not measured." }
         ]
       }
     ],
-    "unknownResources": ["access", "d1-keys", "d1-metadata", "dlq-processing", "owner-alert", "queue-processing", "r2-objects", "r2-quarantine", "worker"],
+    "unknownResources": ["access", "d1-keys", "d1-metadata", "dlq-processing", "owner-alert", "queue-processing", "r2-objects", "r2-quarantine", "worker", "worker-dlq-metrics"],
     "ownerMustConfirm": [
       "Which account holds the stack, and its current Workers plan.",
       "Workers: price per request and per CPU time, and any included allowance on that plan.",
@@ -336,7 +359,7 @@
   "approvals": {
     "approver": "owner",
     "steps": [
-      { "id": "provision-worker", "action": "provision", "resources": ["worker"], "status": "not-approved", "approval": null },
+      { "id": "provision-worker", "action": "provision", "resources": ["worker-dlq-metrics", "worker"], "status": "not-approved", "approval": null },
       { "id": "provision-d1", "action": "provision", "resources": ["d1-metadata", "d1-keys"], "status": "not-approved", "approval": null },
       { "id": "provision-r2", "action": "provision", "resources": ["r2-objects", "r2-quarantine"], "status": "not-approved", "approval": null },
       { "id": "provision-queues", "action": "provision", "resources": ["queue-processing", "dlq-processing"], "status": "not-approved", "approval": null },
@@ -344,7 +367,7 @@
       { "id": "provision-owner-alert", "action": "provision", "resources": ["owner-alert"], "status": "not-approved", "approval": null },
       { "id": "store-secrets", "action": "store-secret", "resources": ["secrets"], "status": "not-approved", "approval": null },
       { "id": "set-budget", "action": "spend", "resources": ["budget"], "status": "not-approved", "approval": null },
-      { "id": "first-deploy", "action": "deploy", "resources": ["worker", "crons", "kill-switch"], "status": "not-approved", "approval": null }
+      { "id": "first-deploy", "action": "deploy", "resources": ["worker-dlq-metrics", "worker", "crons", "kill-switch"], "status": "not-approved", "approval": null }
     ]
   }
 }

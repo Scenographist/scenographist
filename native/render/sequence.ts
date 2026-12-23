@@ -17,7 +17,31 @@ export interface JournalEntry { index: number; file: string; bytes: number; sha2
 export interface SequenceRun { rendered: number[]; kept: number[]; repaired: number[]; interrupted: number[]; frames: FrameMeta[]; excluded: JournalEntry[] }
 
 async function readJournal(file: string): Promise<JournalEntry[]> {
-  try { return (await readFile(file, 'utf8')).split('\n').filter(Boolean).map(l => JSON.parse(l) as JournalEntry); } catch { return []; }
+  const content = await readFile(file, 'utf8').catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
+    throw error;
+  });
+  const lines = content.split('\n');
+  const tail = lines.pop()!;
+  if (tail) {
+    // Every committed line ends in LF. Remove only the torn suffix so an
+    // interrupted append cannot invalidate the previously accepted frames.
+    await writeFile(file, lines.length ? lines.join('\n') + '\n' : '', { mode: 0o600 });
+  }
+  try {
+    return lines.map(line => JSON.parse(line) as JournalEntry);
+  } catch {
+    throw new ShotError('Sequence journal has a damaged committed line');
+  }
+}
+
+function readMetadata(content: string): FrameMeta | null {
+  try {
+    const value = JSON.parse(content);
+    return value && typeof value === 'object' ? value as FrameMeta : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -44,10 +68,22 @@ export async function renderSequence(dir: string, take: VerifiedTake, plan: Shot
   const run: SequenceRun = { rendered: [], kept: [], repaired: [], interrupted: [], frames: [], excluded };
   const latest = new Map(journal.map(j => [j.index, j]));
   for (let i = plan.frames.first; i <= plan.frames.last; i++) {
-    const entry = latest.get(i), metaFile = path.join(frames, `${path.basename(frameFileOf(plan, i), '.exr')}.json`);
-    if (entry) {
-      const bytes = await readFile(path.join(frames, entry.file)).catch(() => null);
-      if (bytes && bytes.length === entry.bytes && sha(bytes) === entry.sha256) { run.kept.push(i); run.frames.push(JSON.parse(await readFile(metaFile, 'utf8'))); continue; }
+    const entry = latest.get(i), file = frameFileOf(plan, i);
+    const metaFile = path.join(frames, `${path.basename(file, '.exr')}.json`);
+    if (entry?.file === file) {
+      const [bytes, meta] = await Promise.all([
+        readFile(path.join(frames, file)).catch(() => null),
+        readFile(metaFile, 'utf8').then(readMetadata, () => null),
+      ]);
+      if (bytes && bytes.length === entry.bytes && sha(bytes) === entry.sha256 &&
+          meta?.index === i && meta.file === file && meta.planDigest === pd &&
+          meta.output?.sha256 === entry.sha256 && meta.output.bytes === entry.bytes &&
+          meta.renderer?.engineDigest === engineDigest && meta.take?.takeDigest === plan.take.takeDigest &&
+          meta.camera?.id === plan.camera.id && meta.camera.revision === plan.camera.revision) {
+        run.kept.push(i);
+        run.frames.push(meta);
+        continue;
+      }
     }
     const damaged = await readFile(path.join(frames, frameFileOf(plan, i))).then(() => true, () => false);
     const { exr, meta } = renderFrame(take, plan, i, engineDigest);

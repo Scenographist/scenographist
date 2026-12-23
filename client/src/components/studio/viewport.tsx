@@ -21,6 +21,7 @@ import { formatLength, useDisplayUnits } from "@/lib/units";
 import { blockoutSettings } from "@shared/scene";
 import { planEdges, snapCoordinate } from "@shared/blockout-geometry";
 import { objectRenderers } from "./renderers";
+import { nativeCompositionMeshes } from "./native-starters";
 import { layoutFor, mountWorld } from "./world-renderer";
 import type { WorldLayout } from "@shared/world";
 import "./primitives";
@@ -75,8 +76,6 @@ export interface ViewportMarker {
 }
 interface Props {
   scene: Scene;
-  /** Keep a secondary preview independent of the live Studio lens and capture. */
-  independent?: boolean;
   /** #19 read-only surface picking (review pins): object id and local point. */
   onPick?: (hit: { objectId: string; local: Vec3; world: Vec3 }) => void;
   /** #19 controlled camera: a new `key` flies the orbit camera there. */
@@ -114,7 +113,9 @@ interface Props {
   transformLocked?: boolean;
   extras?: ViewportExtras;
   /** Fixed camera pose, e.g. the contact-sheet camera (#10). */
-  cameraPose?: { position: [number, number, number]; target: [number, number, number] };
+  cameraPose?: { position: [number, number, number]; target: [number, number, number]; up?: [number, number, number]; fov?: number };
+  /** A take preview has its own camera and does not publish to the Studio viewport bridge. */
+  isolatedPreview?: boolean;
   /** Called once after the first frame with the canvas, for thumbnails. */
   onReady?: (canvas: HTMLCanvasElement) => void;
   /** A loaded model's measured triangles and native box (#9). */
@@ -141,7 +142,6 @@ interface Props {
 }
 export function Viewport({
   scene,
-  independent = false,
   assetUrl,
   readOnly = false,
   selected = [],
@@ -157,6 +157,7 @@ export function Viewport({
   transformLocked = false,
   extras,
   cameraPose,
+  isolatedPreview = false,
   onReady,
   onMeasured,
   onDistanceMeasured,
@@ -244,7 +245,7 @@ export function Viewport({
     setContextLost(false);
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
-    const unregisterRenderer = independent ? undefined : viewportBridge.registerRenderer(renderer);
+    const unregisterRenderer = isolatedPreview ? undefined : viewportBridge.registerRenderer(renderer);
     if (cameraKey.current !== `${scene.id}|${view}`) {
       cameraKey.current = `${scene.id}|${view}`;
       cameraState.current = undefined;
@@ -264,7 +265,7 @@ export function Viewport({
       renderer.forceContextLoss();
       renderer.domElement.remove();
     };
-  }, [scene.id, view, !!onReady, maxPixelRatio, rendererGeneration, independent]);
+  }, [scene.id, view, !!onReady, maxPixelRatio, rendererGeneration, isolatedPreview]);
   useEffect(() => {
     const container = host.current;
     const renderer = rendererRef.current;
@@ -312,6 +313,7 @@ export function Viewport({
             scene.bounds.depth,
           ),
       );
+    if (!plan && cameraPose?.up) camera.up.set(...cameraPose.up);
     const orbit = new OrbitControls(camera, renderer.domElement);
     if (plan) {
       orbit.enableRotate = false;
@@ -393,6 +395,8 @@ export function Viewport({
     };
     const abort = new AbortController();
     const worldDisposers: (() => void)[] = [];
+    const native = isolatedId ? undefined : nativeCompositionMeshes(scene);
+    if (native) world.add(native);
     const ownedPartMaterials = new Set<THREE.Material>();
     for (const object of scene.objects) {
       const part =
@@ -578,7 +582,7 @@ export function Viewport({
         });
         stats.set(id, { triangles:measured.triangles,vertices:measured.vertices,geometryBytes:measured.geometryBytes,asset:root.userData.sourceMeasurement, materials: materials.size, textureBytes, drawCalls:measured.drawCalls, measured: "browser" });
       }
-      if (!independent) viewportBridge.setStats(stats);
+      if (!isolatedPreview) viewportBridge.setStats(stats);
     };
     publishStats();
     const chosen = scene.objects.filter((o) => selected.includes(o.id) && roots.get(o.id)?.visible);
@@ -970,7 +974,7 @@ export function Viewport({
       overlayDisposers.clear();
     };
     const syncBridge = () => {
-      if (independent) return;
+      if (isolatedPreview) return;
       const b = viewportBridge.get();
       if (b.overlayVersion === seenVersion) return;
       seenVersion = b.overlayVersion;
@@ -995,15 +999,15 @@ export function Viewport({
         overlayGroup.add(arc, marker);
       }
     };
-    if (!independent) viewportBridge.registerCapture(() => {
+    if (!isolatedPreview) viewportBridge.registerCapture(() => {
       renderer.render(world, camera);
       return renderer.domElement.toDataURL("image/png");
     });
     const render = () => {
       if (disposed) return;
       frame = requestAnimationFrame(render);
-      syncBridge();
-      const view = independent ? null : viewportBridge.get().view;
+      if (!isolatedPreview) syncBridge();
+      const view = isolatedPreview ? null : viewportBridge.get().view;
       // Lens view overrides are perspective shots. The plan camera stays orthographic.
       if (view && camera instanceof THREE.PerspectiveCamera) {
         orbit.enabled = false;
@@ -1019,9 +1023,10 @@ export function Viewport({
           camera.updateProjectionMatrix();
         }
       } else {
-        if (!dragging) orbit.enabled = true;
-        if (camera instanceof THREE.PerspectiveCamera && camera.fov !== baseFov.current) {
-          camera.fov = baseFov.current;
+        if (!dragging) orbit.enabled = !cameraPose;
+        const fov = cameraPose?.fov ?? baseFov.current;
+        if (camera instanceof THREE.PerspectiveCamera && camera.fov !== fov) {
+          camera.fov = fov;
           camera.updateProjectionMatrix();
         }
         orbit.update();
@@ -1110,9 +1115,9 @@ export function Viewport({
       abort.abort();
       worldDisposers.forEach((d) => d());
       ownedPartMaterials.forEach((material) => material.dispose());
-      if (!independent) viewportBridge.registerCapture(null);
+      if (!isolatedPreview) viewportBridge.registerCapture(null);
       // A lens view override is temporary; keep the orbit the user left.
-      if (independent || !viewportBridge.get().view) {
+      if (isolatedPreview || !viewportBridge.get().view) {
         cameraState.current = {
           position: camera.position.clone(),
           target: orbit.target.clone(),
@@ -1143,7 +1148,6 @@ export function Viewport({
     };
   }, [
     rendererGeneration,
-    independent,
     maxPixelRatio,
     scene.id,
     sceneContent,
@@ -1158,6 +1162,7 @@ export function Viewport({
     transformLocked,
     extras,
     cameraPose ? JSON.stringify(cameraPose) : "",
+    isolatedPreview,
     worldLayout,
     isolatedId,
     hoveredId,
@@ -1215,8 +1220,8 @@ export function Viewport({
           ))}
         </div>
       )}
-      {!independent && bridge.view?.aspect && <FrameGuides aspect={bridge.view.aspect} label={bridge.view.label} />}
-      {!independent && bridge.view && !bridge.view.aspect && bridge.view.label && (
+      {!isolatedPreview && bridge.view?.aspect && <FrameGuides aspect={bridge.view.aspect} label={bridge.view.label} />}
+      {!isolatedPreview && bridge.view && !bridge.view.aspect && bridge.view.label && (
         <p className="absolute top-3 left-3 bg-background/80 px-2 py-1 text-xs font-mono" data-testid="view-label">{bridge.view.label}</p>
       )}
       {error && (

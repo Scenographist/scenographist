@@ -146,6 +146,8 @@ export function PartList({
       {parts.map((p) => {
         const params = partParams(p);
         const low = params.confidence !== null && params.confidence < LOW_CONFIDENCE;
+        const unmapped = params.meshRef === null && !p.asset;
+        const mappingStatus = `part-mapping-${p.id}`;
         return (
           <div
             key={p.id}
@@ -163,6 +165,7 @@ export function PartList({
           >
             <button
               aria-label={params.name}
+              aria-describedby={unmapped ? mappingStatus : undefined}
               className="flex-1 text-left truncate"
               onClick={(e) => onSelect(p.id, e.shiftKey)}
             >
@@ -171,6 +174,7 @@ export function PartList({
                 <span className="text-muted-foreground"> · {Math.round(params.confidence * 100)}%</span>
               )}
             </button>
+            {unmapped && <span id={mappingStatus} className="shrink-0 text-muted-foreground">Unmapped</span>}
             <button
               aria-label={`${params.hidden ? "Show" : "Hide"} ${params.name}`}
               disabled={disabled}
@@ -223,6 +227,11 @@ export function PartInspector({
       </div>
       {params.confidence !== null && (
         <p>Segmentation confidence · {Math.round(params.confidence * 100)}%</p>
+      )}
+      {params.meshRef === null && !part.asset && (
+        <p role="status" className="rounded border p-2 text-muted-foreground">
+          Unmapped part. Its label and material are saved and will be used when the part is matched again.
+        </p>
       )}
       <label className="block">
         Material

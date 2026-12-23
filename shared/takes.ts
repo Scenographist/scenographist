@@ -139,6 +139,34 @@ export function diffScenes(
   return out;
 }
 
+/** Equal as JSON, whatever order the keys were written in. */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b || Array.isArray(a) !== Array.isArray(b)) return false;
+  const x = a as Record<string, unknown>, y = b as Record<string, unknown>;
+  const keys = (o: Record<string, unknown>) => Object.keys(o).filter((k) => o[k] !== undefined);
+  const left = keys(x);
+  return left.length === keys(y).length && left.every((k) => sameJson(x[k], y[k]));
+}
+
+/**
+ * Does the working scene hold anything a restore of this snapshot would change
+ * (#846)? Exact, unlike diffScenes, which leaves out changes too small to list
+ * and changes to parameters, materials and settings. Take pointers, object
+ * order and provenance are left out: a restore does not write them.
+ */
+export function workingSceneDiffers(
+  snapshot: Pick<Scene, "objects" | "bounds" | "settings">,
+  scene: Pick<Scene, "objects" | "bounds" | "settings">,
+): boolean {
+  const content = ({ objects, bounds, settings }: typeof scene) => ({
+    objects: Object.fromEntries(objects.map(({ provenance: _p, ...o }) => [o.id, o])),
+    bounds,
+    settings: { ...settings, takes: undefined },
+  });
+  return !sameJson(content(snapshot), content(scene));
+}
+
 const m = (v: number) => `${Math.abs(v).toFixed(1)} m`;
 const lower = (name: string) => name.charAt(0).toLowerCase() + name.slice(1);
 

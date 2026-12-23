@@ -5,6 +5,7 @@ import { formatLength } from "@/lib/units";
 import { useShortcut } from "@/lib/shortcuts";
 import { loadBriefDraft, newMutationId, saveBriefDraft, type DraftContent } from "@/lib/brief-draft-client";
 import type { BriefDraft, BriefFields } from "@shared/brief-draft";
+import { ReferenceConflicts, sourceName } from "./reference-conflicts";
 
 const fieldsList = [
   ["audience", "Audience"],
@@ -29,6 +30,8 @@ export function SavedBrief({ projectId, content, onResume, disabled, active }: {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const attempt = useRef<{ version: number; content: DraftContent; mutationId: string }>();
+  // While a save's outcome is unknown, a decision would take its version.
+  const [unacknowledged, setUnacknowledged] = useState(false);
   const mounted = useRef(false);
   const details = useRef<HTMLDetailsElement>(null);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -82,6 +85,7 @@ export function SavedBrief({ projectId, content, onResume, disabled, active }: {
       const request = attempt.current ?? { version, content: { ...content, fields, fixedDimensions: fixed }, mutationId: newMutationId() };
       const result = await saveBriefDraft(projectId, request.version, request.content, request.mutationId);
       if (!mounted.current) return;
+      setUnacknowledged(result.kind === "uncertain");
       if (result.kind === "saved") {
         setKnown(result.draft);
         setVersion(result.draft.version);
@@ -132,18 +136,27 @@ export function SavedBrief({ projectId, content, onResume, disabled, active }: {
             <ul>
               {known.assertions.map(assertion => (
                 <li key={assertion.id}>
-                  {assertion.locator.kind === "pdf" ? `PDF page ${assertion.locator.page}`
-                    : assertion.locator.kind === "image" ? "Image crop"
-                      : assertion.locator.kind === "glb" ? "GLB frame" : "Brief excerpt"}
+                  {sourceName(assertion)}
                   {" · "}{assertion.intent.role === "dimension" ? `${assertion.intent.axis} ${formatLength(assertion.intent.metres, undefined, 2)}` : assertion.intent.description}
                   {" · "}{assertion.status === "needs-review" ? "Needs review" : assertion.status}
                   {assertion.intent.role === "dimension" && assertion.intent.metresPerUnit === null && " · Scale needed"}
                 </li>
               ))}
             </ul>
-            {known.assertionConflicts?.map(conflict => (
-              <p key={conflict.assertions.join(":")}>Conflicting {conflict.axis}: {conflict.valuesMetres.map(value => formatLength(value, undefined, 2)).join(" / ")}</p>
-            ))}
+            <ReferenceConflicts projectId={projectId} draft={known} disabled={pending || disabled || unacknowledged}
+              onDraft={draft => {
+                // Only a form already on this version may save over the next one.
+                if (version === known.version) setVersion(draft.version);
+                setKnown(draft);
+              }}
+              onStale={current => {
+                setKnown(current);
+                setResume(current);
+                if (!current) {
+                  setVersion(0);
+                  setError("The draft was discarded elsewhere. Save draft to start a new version.");
+                }
+              }} />
           </section>
         )}
         {pending && <p role="status">Checking saved draft…</p>}

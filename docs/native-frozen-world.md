@@ -2,6 +2,16 @@
 
 Save the version 1 `native-composition` scene setting through the existing scene operations endpoint. A new composition starts at revision zero. An edit sends the current scene revision and increments the composition revision by one. The same operation saves definitions, parent-relative instances, stable feature IDs, material overrides and semantic part labels or locks. The scene transaction refuses stale edits, invalid ancestry, dangling palette references and edits to locked geometry. Take snapshots keep the editable inputs.
 
+## Preview composition regeneration
+
+Send `POST /api/scenes/{id}/native-composition/preview` as the scene owner. The body contains the current scene `baseRevision` and the complete proposed `composition` with its revision incremented by one. The preview uses the saved palette and validates the proposal without advancing the scene revision.
+
+The `diff` identifies changed definitions and affected instances by ID. Modified instances include their before and after parent, definition and column-major world matrix, along with retained material overrides. Added and removed instances have separate ID lists. If a removed member carries a material override or part edit, the diff lists it and sets `applicable` to `false`. To apply that removal, first reassign or clear the affected edits in a saved revision, then preview the new proposal.
+
+A stale scene or composition returns HTTP 409. An invalid composition, such as a cyclic reparent or an edit under a locked destination, returns HTTP 422. Apply an accepted proposal with the existing `set scene setting` operation at the previewed `baseRevision`. The write checks the revision and composition again.
+
+## Seal and read a native take
+
 Create a regular take, then use these owner-scoped endpoints.
 
 | Method and suffix under `/api/takes/{id}/native-world/v1` | Result |
@@ -16,6 +26,8 @@ The manifest identifies its source project, scene, take and scene revision, uses
 
 Cell summaries share one mesh digest across linked instances. Bounds use transformed box corners and half-open cell ownership. Cross-cell summaries repeat the stable object ID, and the manifest lists the asset once. Requests outside the supported cell budget fail with a reason. Actual asset fetches remain scoped to the authorized take.
 
+New seals with film cameras or stage lighting also include `cameraLighting` in the hashed manifest and compiled projection. Each definition records its stable scene object ID, visibility and authored absolute pose in `SOURCE_FRAME`. Film cameras carry the original lens and sensor settings. Stage fixtures carry their authored settings and link to a lighting position by ID when mounted. Compilation checks that every mounting reference resolves. These definitions describe the authored scene and carry no measured light output or renderer-specific exposure. Seals without camera or lighting definitions omit the field, so historical geometry-only manifests and projections remain readable byte for byte.
+
 ## Frozen cell preview in Takes
 
 Select a saved take with a native composition and open **Preview frozen cells**. The preview prepares the immutable manifest on first use and then asks for detail near its own camera target. Meshes come through the authorized take endpoint with two concurrent requests and a 16 MiB mesh-payload budget. Shared meshes stay resident across adjacent cells that still need them.
@@ -26,4 +38,4 @@ Tab through the disclosure to **Frozen object**. Use the arrow keys or touch to 
 - The same selection remains after retry restores both meshes in the cell. [Desktop, 1440 × 900](evidence/frozen-cell-recovery/desktop.png)
 - The Chromium fixture took 3,623 ms from opening the disclosure to an enabled object selector. It recorded three mesh requests and 10,568 delivered payload bytes before the injected graphics reset. This is one local run of a read-only preview. [Measurement receipt](evidence/frozen-cell-recovery/measurements.json)
 
-The preview covers authored native composition. Full mixed-scene assets, released textures, cameras, lights, scores, eager-load comparisons and nominated-device measurements remain open. The analytical starter geometry is authored and unreviewed.
+This version covers authored native compositions and camera and lighting definitions. The existing publication ZIP and v1 receipt path remain available. Full mixed-scene assets, released textures, scores, CPU/GPU renderer adoption, live viewport cell attachment, eager-load comparisons and nominated-device measurements require their own integration and verification. The analytical starter geometry is authored and unreviewed.

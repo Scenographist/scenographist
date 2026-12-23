@@ -129,7 +129,7 @@ function CellViewport({ take, snapshot, manifest }: { take: Take; snapshot: Scen
       </label>}
       {showBounds && <p>Bounds only · measurements pending verified mesh</p>}
       <div className="h-52 overflow-hidden rounded border" data-testid="frozen-cell-viewport">
-        <Viewport scene={scene} assetUrl={() => ""} readOnly independent extras={extras} goTo={pose}
+        <Viewport scene={scene} assetUrl={() => ""} readOnly isolatedPreview extras={extras} goTo={pose}
           minimalReadouts maxPixelRatio={1} contextLostHint="Object summaries and the selected frozen revision remain available."
           restartFocus={() => { (objectControl.current ?? statusLine.current)?.focus(); return true; }} />
       </div>

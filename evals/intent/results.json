@@ -1,0 +1,162 @@
+{
+  "schema": "scenographist.intent-benchmark/v1",
+  "evidence": "synthetic fixtures; no model, no participants",
+  "benchmark": "intent-benchmark/2026-12-22.1",
+  "digest": "9def1c1a45e1a319f63b4d774cb3abc670bc0353bd73763c089b14787dfa33e0",
+  "development": 14,
+  "heldOut": 28,
+  "runs": [
+    {
+      "ranker": "rules/1",
+      "pins": {
+        "prompt": "none",
+        "adapter": "rules/1",
+        "schema": "scene-operations",
+        "scorer": "intent-score/v1",
+        "provenance": "authored synthetic",
+        "split": "9def1c1a45e1a319f63b4d774cb3abc670bc0353bd73763c089b14787dfa33e0"
+      },
+      "cases": 28,
+      "outcomes": {
+        "accepted": 17,
+        "partial": 0,
+        "missed-intent": 4,
+        "invalid-edit": 0,
+        "hard-violation": 0,
+        "correct-clarification": 7,
+        "wrong-clarification": 0,
+        "needless-clarification": 0,
+        "should-have-asked": 0
+      },
+      "violations": 0,
+      "overconfident": 4,
+      "confidenceUnknown": 0,
+      "fieldsToCorrect": 4,
+      "correctionSeconds": null,
+      "severe": 0,
+      "errors": [
+        {
+          "family": "clockmaker-exhibition/upstage",
+          "outcome": "missed-intent",
+          "fieldsToCorrect": 1
+        },
+        {
+          "family": "rooftop-musical/width",
+          "outcome": "missed-intent",
+          "fieldsToCorrect": 1
+        },
+        {
+          "family": "courtroom-drama/finish",
+          "outcome": "missed-intent",
+          "fieldsToCorrect": 1
+        },
+        {
+          "family": "arcade-game-level/width",
+          "outcome": "missed-intent",
+          "fieldsToCorrect": 1
+        }
+      ]
+    },
+    {
+      "ranker": "retrieval/1",
+      "pins": {
+        "prompt": "none",
+        "adapter": "retrieval/1",
+        "schema": "scene-operations",
+        "scorer": "intent-score/v1",
+        "provenance": "authored synthetic",
+        "split": "9def1c1a45e1a319f63b4d774cb3abc670bc0353bd73763c089b14787dfa33e0"
+      },
+      "cases": 28,
+      "outcomes": {
+        "accepted": 15,
+        "partial": 0,
+        "missed-intent": 3,
+        "invalid-edit": 0,
+        "hard-violation": 5,
+        "correct-clarification": 3,
+        "wrong-clarification": 0,
+        "needless-clarification": 2,
+        "should-have-asked": 0
+      },
+      "violations": 5,
+      "overconfident": 8,
+      "confidenceUnknown": 0,
+      "fieldsToCorrect": 7,
+      "correctionSeconds": null,
+      "severe": 5,
+      "errors": [
+        {
+          "family": "clockmaker-exhibition/upstage",
+          "outcome": "needless-clarification",
+          "fieldsToCorrect": 1
+        },
+        {
+          "family": "rooftop-musical/width",
+          "outcome": "missed-intent",
+          "fieldsToCorrect": 1
+        },
+        {
+          "family": "forest-game-level/ask-locked",
+          "outcome": "hard-violation",
+          "fieldsToCorrect": 0
+        },
+        {
+          "family": "courtroom-drama/finish",
+          "outcome": "missed-intent",
+          "fieldsToCorrect": 1
+        },
+        {
+          "family": "courtroom-drama/ask-locked",
+          "outcome": "hard-violation",
+          "fieldsToCorrect": 0
+        },
+        {
+          "family": "moon-base-film/upstage",
+          "outcome": "needless-clarification",
+          "fieldsToCorrect": 1
+        },
+        {
+          "family": "school-pantomime/ask-locked",
+          "outcome": "hard-violation",
+          "fieldsToCorrect": 0
+        },
+        {
+          "family": "arcade-game-level/width",
+          "outcome": "missed-intent",
+          "fieldsToCorrect": 1
+        },
+        {
+          "family": "wine-cellar/ask-locked",
+          "outcome": "hard-violation",
+          "fieldsToCorrect": 0
+        },
+        {
+          "family": "winter-garden/remove",
+          "outcome": "hard-violation",
+          "fieldsToCorrect": 2
+        }
+      ]
+    }
+  ],
+  "comparison": {
+    "ranker": "retrieval/1",
+    "baseline": "rules/1",
+    "families": 28,
+    "newSevere": [
+      "forest-game-level/ask-locked",
+      "courtroom-drama/ask-locked",
+      "school-pantomime/ask-locked",
+      "wine-cellar/ask-locked",
+      "winter-garden/remove"
+    ],
+    "measures": "fields-to-correct",
+    "reduction": {
+      "estimate": -0.75,
+      "low": -4,
+      "high": 0
+    },
+    "verdict": "below-bar"
+  },
+  "rankerEvaluated": null
+}

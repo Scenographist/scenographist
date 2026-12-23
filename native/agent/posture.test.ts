@@ -43,7 +43,7 @@ test("cloud startup with unavailable evidence never reads its enrollment code", 
     }));
     const lines: string[] = [];
     const status = await main(["--config", file, "--run"], {
-      get SCENOGRAPHIST_ENROLLMENT_CODE() { throw Error("Cloud startup accessed the enrollment code"); },
+      get SCENOGRAPHIST_ENROLLMENT_CODE(): never { throw Error("Cloud startup accessed the enrollment code"); },
     }, line => lines.push(line));
     assert.equal(status, 1);
     assert.equal(JSON.parse(lines[0]).posture.state, "refused");

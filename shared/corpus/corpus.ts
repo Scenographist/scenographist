@@ -10,7 +10,7 @@
  *   kept only if validateScene and the example's hard constraints still pass.
  *   A variant carries its parent's family and therefore its parent's split.
  * - A revoked source (by fingerprint) removes every example that cites it and
- *   every variant descended from one.
+ *   every variant or borrowed recipe descended from one.
  */
 import {
   applyRecipeOps,
@@ -190,6 +190,43 @@ function depthOf(byId: Map<string, unknown>, raw: unknown): number {
   return depth;
 }
 
+function withdrawnRecipes(examples: Example[], revoked: Set<string>) {
+  const byBorrowedFamily = new Map<string, Example[]>();
+  const withdrawn = new Map<string, string>();
+  const families = new Set<string>();
+  for (const example of examples) {
+    for (const ref of example.references) {
+      if (ref.permission.status === "revoked") revoked.add(ref.fingerprint);
+    }
+    for (const family of example.derivedFrom) {
+      const borrowers = byBorrowedFamily.get(family) ?? [];
+      borrowers.push(example);
+      byBorrowedFamily.set(family, borrowers);
+    }
+  }
+  for (const example of examples) {
+    if (example.references.some((ref) => revoked.has(ref.fingerprint))) {
+      withdrawn.set(example.id, "cites a revoked source");
+      families.add(example.familyId);
+    }
+  }
+  // A borrowed recipe identifies its source family, so withdrawal follows
+  // that dependency even when the borrower has different source references.
+  // Walk a growing list so a newly withdrawn borrower family is visited too.
+  const pendingFamilies = Array.from(families);
+  for (let i = 0; i < pendingFamilies.length; i++) {
+    const family = pendingFamilies[i]!;
+    for (const borrower of byBorrowedFamily.get(family) ?? []) {
+      if (!withdrawn.has(borrower.id)) withdrawn.set(borrower.id, `borrows from withdrawn family ${family}`);
+      if (!families.has(borrower.familyId)) {
+        families.add(borrower.familyId);
+        pendingFamilies.push(borrower.familyId);
+      }
+    }
+  }
+  return withdrawn;
+}
+
 /**
  * Build a manifest. Examples with problems or revoked sources are excluded
  * with their reason, and so is every descendant of an excluded example. An
@@ -211,18 +248,19 @@ export async function buildManifest(
     if (byId.has(id)) throw new Error("Duplicate corpus example id");
     byId.set(id, raw);
   }
-  const ordered = [...examples].sort((a, b) => depthOf(byId, a) - depthOf(byId, b) || idOf(a).localeCompare(idOf(b)));
+  const ordered = [...examples]
+    .sort((a, b) => depthOf(byId, a) - depthOf(byId, b) || idOf(a).localeCompare(idOf(b)))
+    .map((raw) => ({ id: idOf(raw), ...checkExample(raw) }));
+  const withdrawn = withdrawnRecipes(ordered.flatMap(({ example }) => example ? [example] : []), revoked);
   const excluded: Manifest["excluded"] = [];
   const out = new Set<string>();
   const kept: Example[] = [];
   const keptById = new Map<string, Example>();
   const canTrain = new Map<string, boolean>();
-  for (const raw of ordered) {
-    const { example, problems } = checkExample(raw);
-    const id = example?.id ?? idOf(raw);
+  for (const { id, example, problems } of ordered) {
     let reason: string | null = problems[0] ?? null;
-    if (!reason && example!.references.some((r) => revoked.has(r.fingerprint))) reason = "cites a revoked source";
     if (!reason && example!.parentId && out.has(example!.parentId)) reason = `descends from excluded ${example!.parentId}`;
+    if (!reason) reason = withdrawn.get(id) ?? null;
     const parent = example?.parentId ? keptById.get(example.parentId) : undefined;
     if (!reason && example!.parentId && !parent) reason = `parent ${example!.parentId} is not in the manifest`;
     if (!reason && parent && parent.familyId !== example!.familyId) reason = "variant family differs from its parent";
@@ -235,8 +273,10 @@ export async function buildManifest(
       canTrain.set(id, trainingEligible(example!) && (!parent || canTrain.get(parent.id) === true));
     }
   }
-  // Held-out families are never in a corpus split, directly or through a group.
-  const groups = familyGroups(kept);
+  // Keep withdrawn links when assigning groups. Removing a source must not
+  // admit material that was connected to a held-out family through that source.
+  const withdrawnLinks = ordered.flatMap(({ id, example }) => example && withdrawn.has(id) ? [example] : []);
+  const groups = familyGroups([...kept, ...withdrawnLinks]);
   const heldOutGroup = new Map<string, string>();
   for (const f of Array.from(heldOut).sort()) {
     const g = groups.get(f);

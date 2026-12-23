@@ -303,6 +303,11 @@ route tests fail (201 instead of 502); with it, they pass.
 
 ## Owner preview check for the live-call criterion, 2026-12-09 (#6)
 
+> **Historical notice (22 December 2026, #440).** This check, and the owner gates for the
+> Workers AI model and binding at the end of this page, are superseded. Decision D1 in the
+> register of #439 rules out hosted model, CAD and generation services. Do not run the two
+> paid calls.
+
 The remaining #6 criterion needs a live call on a deployed preview. The call must return
 either rows that meet the schema conditions or the 502/503 failure, and never
 invalid rows. No session has run it: it needs an owner-nominated preview with
