@@ -143,7 +143,7 @@ test('closing the sheet after a refusal and opening another project shows no sta
   await openBrief(page);
   const brief = page.getByRole('region', { name: 'Brief' });
   await brief.getByRole('combobox', { name: 'Project' }).selectOption(other.id);
-  await brief.getByRole('textbox', { name: 'Brief' }).fill('A second synthetic brief');
+  await brief.getByRole('textbox', { name: 'Brief' }).fill('A second synthetic brief: one small room with a table and two chairs');
   await brief.getByRole('textbox', { name: 'Brief' }).press('ControlOrMeta+Enter');
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page.getByRole('alert').filter({ hasText: 'Synthetic outage' })).toHaveCount(0);
