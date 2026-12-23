@@ -3,8 +3,12 @@
 
 // --- Time: exact rationals with BigInt --------------------------------------------------------
 
-/** floor(tick · rate / T) */
-export const refSample = (tick, T, rate) => (BigInt(tick) * BigInt(rate)) / BigInt(T);
+/** floor(tick · rate / T). BigInt division truncates toward zero, so negative input is refused. */
+export function refSample(tick, T, rate) {
+  const t = BigInt(tick), r = BigInt(rate), d = BigInt(T);
+  if (t < 0n || r <= 0n || d <= 0n) throw new RangeError('tick must be non-negative, rate and base positive');
+  return (t * r) / d;
+}
 
 /** True when sample/rate <= tick/T < (sample+1)/rate, compared exactly. */
 export function refBracketed(sample, tick, T, rate) {
@@ -31,6 +35,13 @@ export const det3 = (m) =>
 
 /** Pan of a source for a listener at the origin facing -Z with +Y up (scene frame): x / hypot(x, z). */
 export const refPan = (p, at = { x: 0, y: 0, z: 0 }) => { const x = p.x - at.x, f = -(p.z - at.z), h = Math.hypot(x, f); return h > 1e-9 ? x / h : 0; };
+
+/** Everything a listener at `at`, facing -Z, hears of a source: inverse distance (ref 1 m, max 50 m, rolloff 1) and equal-power pan. */
+export function refHeard(p, at) {
+  const pan = refPan(p, at), d = Math.min(50, Math.max(1, Math.hypot(p.x - at.x, p.y - at.y, p.z - at.z)));
+  const gain = 1 / d, theta = ((pan + 1) * Math.PI) / 4;
+  return { pan, gain, left: gain * Math.cos(theta), right: gain * Math.sin(theta) };
+}
 
 // --- DSP: RBJ cookbook low-pass biquad, written from the published formulas --------------------
 

@@ -92,8 +92,8 @@ jobs:
       - run: node --import tsx scripts/mvr/generate.ts test-results/mvr
       - run: python scripts/mvr/verify.py test-results/mvr --self-test
       # SCENO-INT-13 (#593): receipt with parser and application receivers kept apart; extra negative controls.
-      - run: python -I scripts/intelligence/domain/mvr/collect.py test-results/mvr --out test-results/mvr-receipt.json
-      - run: node scripts/intelligence/domain/mvr/validate.mjs test-results/mvr-receipt.json --root .
+      - run: python -I scripts/intelligence/domain/mvr/collect.py test-results/mvr --out test-results/mvr-receipt.json --revision "$(git rev-parse HEAD)"
+      - run: node scripts/intelligence/domain/mvr/validate.mjs test-results/mvr-receipt.json --root . --archives test-results/mvr --sha "$(git rev-parse HEAD)"
       - run: MVR_PYTHON=python node --test scripts/intelligence/domain/mvr/*.test.mjs
   validate:
     runs-on: ubuntu-latest
@@ -109,6 +109,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Recorded licence evidence matches the packages just installed (#441). Offline.
+      - run: node scripts/ci/dependency-policy.mjs installed
       - run: node --test scripts/e2e-diagnostics.test.mjs
       - run: node --import tsx --test scripts/e2e-registration-pacing.test.mjs
       - run: node --test scripts/device/evidence.test.mjs
@@ -127,7 +129,9 @@ jobs:
       - run: node --import tsx --test scripts/security-smoke.test.mjs
       # #415 offline cloud pilot: fixture-only (fake provider, fake clock), no GPU or network.
       - run: node --import tsx --test native/cloud/*.test.ts
-      # SCENO-INT-14 (#594): GPU device and visual receipt; fixtures only, no GPU. Uses the ffmpeg decode in native/render/compare.ts when present.
+      # #391/#392: CPU image and recovery parity. No device setup or external decoder.
+      - run: node --import tsx --test native/render/backend-compare.test.ts native/render/image-fixtures.test.ts native/render/kernel-corpus.test.ts
+      # SCENO-INT-14 (#594): GPU device and visual receipt; fixtures only, no GPU.
       - run: node --import tsx --test scripts/intelligence/domain/gpu/*.test.ts
       # SCENO-INT-12 (#592): audio timing and gain receipt against an independent reference; offline, software only.
       - run: node --import tsx --test scripts/intelligence/domain/audio/*.test.ts
@@ -156,10 +160,11 @@ jobs:
           name: khronos-validation
           path: test-results/export-validation/*report.json
           retention-days: 7
-      # Intelligence sidecar (SCENO-INT-07, #588, docs/intelligence/ci-sidecars.md):
+      # Intelligence sidecar (SCENO-INT-08, #588, docs/intelligence/ci-sidecars.md):
       # test-events/v1 from the Vitest reports above, a manifest/v1 over them and
-      # its digest in the job summary. Advisory: it cannot change this job's result.
-      - if: always()
+      # its digest in the job summary. The artifact security check remains required.
+      - id: intelligence-evidence
+        if: always()
         continue-on-error: true
         timeout-minutes: 3
         run: node scripts/intelligence/sidecar.mjs vitest --out test-results/intelligence --name intelligence-tests --sha "$(git rev-parse HEAD)" --report worker=test-results/vitest-worker.json --report client=test-results/vitest-client.json
@@ -167,7 +172,9 @@ jobs:
         if: always()
         run: node scripts/ci/artifact-check.mjs intelligence-tests
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && steps.artifact-intelligence.outputs.safe == 'true'
+        if: always() && steps.intelligence-evidence.outputs.manifest-ready == 'true' && steps.artifact-intelligence.outputs.safe == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
         with:
           name: intelligence-tests
           path: test-results/intelligence/
@@ -226,10 +233,11 @@ jobs:
           # Raw JSON can embed base64 images; publish the public summary only.
           path: test-results/public-summary.json
           retention-days: 7
-      # Intelligence sidecar (SCENO-INT-07, #588): this slot's browser-receipt/v1
+      # Intelligence sidecar (SCENO-INT-08, #588): this slot's browser-receipt/v1
       # from the report and plan above, a manifest/v1 and its digest in the job
-      # summary. Advisory: it cannot change this job's result.
-      - if: always()
+      # summary. The artifact security check remains required.
+      - id: intelligence-evidence
+        if: always()
         continue-on-error: true
         timeout-minutes: 3
         run: node scripts/intelligence/sidecar.mjs e2e --out test-results/intelligence --name intelligence-e2e-${{ matrix.shard }} --sha "$(git rev-parse HEAD)" --results test-results/results.json --plan "$RUNNER_TEMP/shard-plan.json" --shard ${{ matrix.shard }}
@@ -237,7 +245,9 @@ jobs:
         if: always()
         run: node scripts/ci/artifact-check.mjs intelligence-e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && steps.artifact-intelligence.outputs.safe == 'true'
+        if: always() && steps.intelligence-evidence.outputs.manifest-ready == 'true' && steps.artifact-intelligence.outputs.safe == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
         with:
           name: intelligence-e2e-${{ matrix.shard }}
           path: test-results/intelligence/
@@ -391,7 +401,7 @@ jobs:
       # that those readbacks still match what the writers produce.
       - run: npx tsx scripts/receiving/blender-synthetic-readbacks.ts --check export-fixtures/contracts
       - run: python3 -I scripts/receiving/test_check_blender.py
-      - run: bash scripts/ci/drop-microsoft-apt.sh && sudo apt-get update && sudo apt-get install -y --no-install-recommends blender python3-numpy
+      - run: bash scripts/ci/apt-install.sh blender python3-numpy
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'

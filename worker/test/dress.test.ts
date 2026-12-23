@@ -1,4 +1,4 @@
-import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
@@ -219,6 +219,123 @@ describe("job lifecycle through the fake adapter", () => {
     expect(after.status).toBe("draft");
     expect(after.provenance).toBe("visual only");
     expect((await getScene(user, scene.id)).objects.find((o) => o.id === "column")!.provenance).toBe("exact");
+  });
+
+  it("attaches a result only to the scene the designer compared, and only from the current attempt (#547)", async () => {
+    const job = (await (await dressOne("deck")).json()) as GenerationJob;
+    await run(sent[0]);
+    await complete(job.id);
+    const choose = (body: unknown) => requestAs(user, `/api/jobs/${job.id}/choose`, json("POST", body));
+    const seen = (await getScene(user, scene.id)).revision;
+    await edit(user, scene.id, [{ type: "set notes", id: "deck", notes: "made narrower" }]);
+    const moved = await getScene(user, scene.id);
+    const stale = await choose({ baseRevision: seen });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ details: { revision: moved.revision } });
+    expect(await getScene(user, scene.id)).toEqual(moved);
+    expect((await choose({ baseRevision: "4" })).status).toBe(400);
+
+    expect((await choose({ baseRevision: moved.revision })).status).toBe(200);
+    const chosen = await getScene(user, scene.id);
+    // The same request again (lost response) answers without a second edit.
+    expect((await choose({ baseRevision: moved.revision })).status).toBe(200);
+    expect(await getScene(user, scene.id)).toEqual(chosen);
+
+    await edit(user, scene.id, [{ type: "set asset", id: "deck", asset: null }]);
+    await env.DB.prepare("UPDATE generation_jobs SET superseded_by = 'job-newer' WHERE id = ?").bind(job.id).run();
+    expect((await choose({})).status).toBe(409);
+    expect((await getScene(user, scene.id)).objects.find((o) => o.id === "deck")!.asset).toBeNull();
+  });
+
+  describe("files that arrive after the job ended (#547)", () => {
+    const files = async (jobId: string) =>
+      (await env.BUCKET.list({ prefix: `users/${user.id}/models/${jobId}` })).objects.map((o) => o.key);
+    const cancelJob = (jobId: string) => requestAs(user, `/api/jobs/${jobId}/cancel`, json("POST", {}));
+    /** Run the poll with `during` happening while the second file downloads. */
+    async function finishWith(during: (jobId: string) => Promise<unknown>) {
+      const job = (await (await dressOne("deck")).json()) as GenerationJob;
+      await run(sent[0]);
+      const download = vi.mocked(globalThis.fetch).getMockImplementation()!;
+      vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+        if (String(input instanceof Request ? input.url : input).endsWith("model.obj")) {
+          expect(await files(job.id)).toHaveLength(1);
+          await during(job.id);
+        }
+        return download(input, init);
+      });
+      await complete(job.id);
+      return job.id;
+    }
+
+    it("removes them when a cancel wins during the copy, and never changes the scene", async () => {
+      const before = await getScene(user, scene.id);
+      const id = await finishWith(cancelJob);
+      expect((await jobRows())[0]).toMatchObject({ status: "cancelled", r2_key: null, output_keys: "[]" });
+      expect(await files(id)).toEqual([]);
+      expect(await getScene(user, scene.id)).toEqual(before);
+    });
+
+    it("keeps them when the result was accepted first and the cancel is refused", async () => {
+      const id = await finishWith(async () => undefined);
+      expect((await cancelJob(id)).status).toBe(409);
+      await complete(id);
+      expect(await files(id)).toHaveLength(3);
+      expect((await jobRows())[0].status).toBe("succeeded");
+    });
+
+    it("retries the removal when storage refuses it, until the files are gone", async () => {
+      const refuse = vi.spyOn(env.BUCKET, "delete").mockRejectedValue(new Error("storage down"));
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const id = await finishWith(cancelJob);
+      expect(await files(id)).toHaveLength(3);
+      await complete(id);
+      expect(await files(id)).toHaveLength(3);
+      const status = async () => (await env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(id)).fetch("https://do/status")).json();
+      expect(await status()).toEqual({ job: null, unadmitted: expect.arrayContaining(await files(id)) });
+      refuse.mockRestore();
+      await complete(id);
+      expect(await files(id)).toEqual([]);
+      expect(await status()).toEqual({ job: null });
+    });
+
+    it("never removes an accepted file when the job stopped right after saving its row", async () => {
+      const id = await finishWith(async () => undefined);
+      const accepted = await files(id);
+      const stray = `users/${user.id}/models/${id}.stray`;
+      await env.BUCKET.put(stray, "late");
+      await runInDurableObject(env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(id)), async (_job, state) => {
+        await state.storage.put("unadmitted", { jobId: id, userId: user.id, keys: [...accepted, stray], attempts: 0 });
+        await state.storage.setAlarm(Date.now() + 60_000);
+      });
+      await complete(id);
+      expect(await files(id)).toEqual(accepted);
+    });
+
+    it("removes files a host uploaded for a job that was cancelled", async () => {
+      const at = (jobId: string) => `users/${user.id}/models/${jobId}/`;
+      restore.push(registerAdapter({
+        ...fake,
+        prefix: ({ jobId }) => at(jobId),
+        poll: async (_key, state) => {
+          const jobId = state.taskId.replace("task-", "");
+          await env.BUCKET.put(`${at(jobId)}part.glb`, "glb", { customMetadata: { source: "host", userId: user.id, jobId } });
+          return { status: "succeeded", progress: 100, outputs: [
+            { url: "", storedKey: `${at(jobId)}part.glb`, format: "glb" },
+            { url: "https://provider.test/model.obj", format: "obj" },
+          ] };
+        },
+      }));
+      const id = await finishWith(cancelJob);
+      expect((await jobRows())[0].status).toBe("cancelled");
+      expect(await files(id)).toEqual([]);
+    });
+
+    it("removes the first file when a later one cannot be stored", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const id = await finishWith(async () => { throw new Error("connection lost"); });
+      expect((await jobRows())[0]).toMatchObject({ status: "failed", output_keys: "[]" });
+      expect(await files(id)).toEqual([]);
+    });
   });
 
   it("retry creates one new row, supersedes the failed one and leaves the rest untouched", async () => {

@@ -112,6 +112,23 @@ outcome). An upload interrupted before then is not in the draft. After a
 restart the designer sees the saved references and re-selects only the missing
 one.
 
+## Settling conflicting sources (#551)
+
+When two sources give different values for the same dimension of the same
+output, the saved brief offers **Keep current** and **Propose change** with an
+optional reason. Either one is a single `resolve` write to
+`POST …/brief-draft/assertions`: `{ kind: "resolve", keep, drop, rationale }`.
+It confirms `keep` and dismisses `drop`. Both keep their earlier source, status
+and reason in `previous` (last four). Other assertions do not change, and
+neither does the scene.
+
+It is refused when the two no longer conflict, when the kept source has changed,
+is a photo or has no scale, or when it conflicts with another confirmed source.
+A retry with the same `mutationId` returns the first result.
+
+Rollback: stored drafts keep the same format, so an older Worker reads them. It
+only refuses new `resolve` requests.
+
 ## Optional fields and the breakdown
 
 Empty or whitespace-only fields are stored as absent. `breakdownRequestFromDraft`

@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import museum from "../../tests/fixtures/experience/museum.json";
 import { threeRoomScene, threeRoomScore } from "../../tests/fixtures/playback/three-room";
 import { framesToTicks, seconds, ticksToFrames, TICKS_PER_SECOND } from "../../shared/playback/ticks";
+import { HOLD_SECONDS, q1Trace } from "../../shared/playback/q1-trace";
 import { mul, parseDecimal, sub, toFixed } from "../../shared/pricing/exact";
 import { Q1_FIXTURE, RETIRED_FOR_Q1, fixtureClaimProblems, q1Identities } from "../../shared/acceptance/q1-fixture";
 
@@ -64,6 +65,44 @@ describe("Q1 canonical fixture identities (#150 11–20)", () => {
     // B's one-second shift is 24 frames and 48,000 samples (#150 A/B proof).
     expect(t.bShiftSeconds * t.audioSampleRate).toBe(48_000);
     expect(t.bShiftSeconds * t.rate.num / t.rate.den).toBe(24);
+  });
+
+  it("pins the hold: 1 s for A and 2 s for B, in frames, samples and ticks", () => {
+    const { hold, rate, audioSampleRate, bShiftSeconds } = F.transition;
+    expect(hold.A).toEqual({ seconds: 1, frame: 24, sample: 48_000 });
+    expect(hold.B).toEqual({ seconds: 2, frame: 48, sample: 96_000 });
+    expect(hold.B.seconds - hold.A.seconds).toBe(bShiftSeconds);
+    for (const h of [hold.A, hold.B]) {
+      expect(ticksToFrames(seconds(h.seconds), rate)).toBe(h.frame);
+      expect(h.seconds * audioSampleRate).toBe(h.sample);
+    }
+  });
+
+  it("S09's landed trace holds and fades as pinned, for both takes", async () => {
+    const { hold, fade, cue, frames } = F.transition;
+    expect(fade.frames).toBe(frames.last - frames.first + 1);
+    for (const take of ["A", "B"] as const) {
+      expect(HOLD_SECONDS[take]).toBe(hold[take].seconds);
+      const t = await q1Trace(take);
+      expect(t.events.find((e) => e.type === "hold")).toMatchObject({ cueId: cue, frame: hold[take].frame, sample: hold[take].sample });
+      expect(t.releaseTick).toBe(seconds(hold[take].seconds));
+      expect(t.checkpoints.map((c) => c.light)).toEqual(Array.from({ length: fade.frames + 1 }, (_, f) => fade.from + ((fade.to - fade.from) * f) / fade.frames));
+    }
+  });
+
+  it("refuses a claim whose hold or fade differs from the pinned timing", () => {
+    const claim = (takeId: string, sceneRevision: number, timing: { holdFrame: number; fadeFrames: number; fade: "up" | "down" }) =>
+      fixtureClaimProblems({ sceneId: "authored-museum", takeId, sceneRevision, ids: [], timing });
+    expect(claim("take-a", 7, { holdFrame: 24, fadeFrames: 48, fade: "up" })).toEqual([]);
+    expect(claim("take-b", 8, { holdFrame: 48, fadeFrames: 48, fade: "up" })).toEqual([]);
+    // S07's s12-transition shot as it stood on 22 December 2026: hold at 0.5 s, 60 → 15 cd over 1.5 s.
+    expect(claim("take-a", 7, { holdFrame: 12, fadeFrames: 36, fade: "down" })).toEqual([
+      "cue-hold-b holds at frame 12, take A holds at frame 24",
+      "trk-key-fade fades over 36 frames, not 48",
+      "trk-key-fade fades down, not up",
+    ]);
+    // B must actually be retimed.
+    expect(claim("take-b", 8, { holdFrame: 24, fadeFrames: 48, fade: "up" })).toEqual(["cue-hold-b holds at frame 24, take B holds at frame 48"]);
   });
 
   it("takes A and B are distinct and B is the later revision", () => {

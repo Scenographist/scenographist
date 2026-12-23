@@ -21,7 +21,8 @@ for (const width of [1440, 390]) test(`second-tab rail reorder of a revisit, ren
   setup.zoneId = 'zone-entry'; setup.routeId = 'route-journey'; setup.input.lensThrowRatio = { state: 'missing' };
   plan.zones.push({ id: 'zone-store', name: 'Store room', kind: 'experience', outline: [{ x: -1, z: -3 }, { x: 1, z: -3 }, { x: 1, z: -1 }, { x: -1, z: -1 }], objectIds: [], notes: 'Not on a route' });
   expect((await api.post(`/api/scenes/${initial.id}/ops`, { data: { baseRevision: initial.revision, ops: [...objects.map(({ provenance, ...object }) => ({ type: 'add', object })), experienceOp(plan), avOp(setup)] } })).status()).toBe(200);
-  const read = async () => await (await api.get(`/api/scenes/${initial.id}`)).json() as Scene;
+  // A refused read names its status and reason instead of failing later on a missing field.
+  const read = async () => { const response = await api.get(`/api/scenes/${initial.id}`); expect(response.status(), await response.text()).toBe(200); return await response.json() as Scene; };
   const write = async (next: SavedExperiencePlan) => { const s = await read(); return api.post(`/api/scenes/${initial.id}/ops`, { data: { baseRevision: s.revision, ops: [experienceOp(next)] } }); };
   const original = await read(), av = avOf(original)!, ids = [...experienceOf(original)!.routes[0].stopIds].sort();
   const take = await (await api.post(`/api/scenes/${initial.id}/takes`, { data: { name: 'Entry AV take' } })).json();
@@ -70,12 +71,14 @@ for (const width of [1440, 390]) test(`second-tab rail reorder of a revisit, ren
   await page.getByRole('button', { name: /^Takes/ }).first().click();
   const sheet = page.getByRole('dialog', { name: 'Takes' }); await expect(sheet).toBeVisible();
   const row = sheet.getByRole('listitem').filter({ has: page.locator(`[data-take-row="${take.id}"]`) });
-  // The original take is current (no later take), so the UI refuses restoring it onto itself; save a later take first.
-  await expect(row.getByRole('button', { name: 'Restore', exact: true })).toBeDisabled();
+  // The original take is current, but the AV saved since is not in it, so restoring it is offered (#846). Here a later take is saved first.
+  await expect(row.getByText('Working scene changed')).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Restore', exact: true })).toBeEnabled();
   await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true);
   await page.keyboard.press('Escape'); await expect(sheet).toBeHidden();
   expect((await api.post(`/api/scenes/${initial.id}/takes`, { data: { name: 'Immersive AV take' } })).status()).toBe(201);
   await page.getByRole('button', { name: /^Takes/ }).first().click(); await expect(sheet).toBeVisible();
+  await expect(row.getByText('Current', { exact: true })).toHaveCount(0);
   await row.getByRole('button', { name: 'Restore', exact: true }).click();
   await expect.poll(async () => avOf(await read())).toEqual(av);
   await page.keyboard.press('Escape'); await expect(sheet).toBeHidden();

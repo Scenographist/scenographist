@@ -225,3 +225,23 @@ test('uncertain dependency evidence cannot appear clean or resolve a change-only
   assert.equal(fromDependencyReview(duplicate, opts(HEAD)).reason, 'review-output-invalid');
   assert.equal(fromDependencyReview([...duplicate].reverse(), opts(HEAD)).reason, 'review-output-invalid');
 });
+
+test('one npm advisory with several affected ranges is one finding, not an incomplete report', () => {
+  const url = 'https://github.com/advisories/GHSA-2p57-rm9w-gvfp';
+  const report = (advisories) => ({
+    kind: 'findings', reason: null, counts: { critical: 0, high: 0, moderate: 1, low: 0, info: 0, total: 1 },
+    packages: [{ name: 'example-ranges', severity: 'moderate', range: '<7.8.6', direct: false, fix: 'none', via: [], advisories }],
+  });
+  const entries = [{ url, severity: 'moderate', range: '>=7.0.0 <7.8.6' }, { url, severity: 'high', range: '>=6.0.0 <6.3.2' }];
+  const doc = fromNpmAudit(report(entries), opts(HEAD));
+  assert.deepEqual(validateFindings(doc), []);
+  assert.equal(doc.evaluation, 'evaluated');
+  assert.equal(doc.findings.length, 1);
+  assert.equal(doc.findings[0].version, '>=6.0.0 <6.3.2 || >=7.0.0 <7.8.6');
+  assert.equal(doc.findings[0].severity, 'high');
+  // The order npm lists them in does not change the document.
+  assert.equal(fromNpmAudit(report([...entries].reverse()), opts(HEAD)).digest, doc.digest);
+  // Too long to join, or an unusable range: the package's range, never a dropped finding.
+  const many = Array.from({ length: 12 }, (_, i) => ({ url, severity: 'moderate', range: `>=${i}.0.0 <${i}.9.9` }));
+  for (const list of [many, [...entries, { url, severity: 'low', range: '' }]]) assert.equal(fromNpmAudit(report(list), opts(HEAD)).findings[0].version, '<7.8.6');
+});

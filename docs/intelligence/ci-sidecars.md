@@ -1,4 +1,4 @@
-# CI sidecars (SCENO-INT-07, #588)
+# CI sidecars (SCENO-INT-08, #588)
 
 Two CI jobs get an advisory step that turns reports they already write into
 intelligence records. The step uploads those records as a separate artifact.
@@ -25,7 +25,9 @@ the records.
   1. the sidecar, with `if: always()`, `continue-on-error: true` and
      `timeout-minutes: 3`;
   2. `artifact-check.mjs` on the sidecar output (id `artifact-intelligence`);
-  3. `upload-artifact`, pinned like the others, with `if-no-files-found: ignore`.
+  3. `upload-artifact`, pinned like the others, with `if-no-files-found: ignore`,
+     `continue-on-error: true` and `timeout-minutes: 3`. It runs only after the
+     producer builds a manifest and the artifact security check reports safe.
 
 Unchanged: `ci-gate`, `scripts/ci/gate.mjs`, the gate table, the
 `studio-e2e` reconcile job, the job names, triggers and permissions
@@ -40,7 +42,8 @@ No `pull_request_target`, no secrets, no `id-token`.
 | A report is missing (e.g. `npm ci` failed) | That adapter writes nothing. The sidecar exits 1 or 2, and `continue-on-error` keeps the job's result. |
 | An adapter finds a problem (count mismatch, unapproved skip, unverified slot) | The record is still written with `check.ok: false`. The sidecar exits 1, and the job's result is kept. |
 | The sidecar hangs | It is stopped at 3 minutes (each child at 2), and the job's result is kept. |
-| No run identity | `manifest.mjs build` refuses, and there is no manifest and no digest. |
+| No run identity or another manifest build failure | There is no readiness output. The guard still scans the directory, and the upload is skipped. |
+| The advisory upload fails or times out | The step records the transport failure. The existing test and gate results are kept. |
 | `artifact-check.mjs` finds a secret marker, a symlink or an unexpected file in `test-results/intelligence/` | This step has no `continue-on-error`, the same as every other artifact check: a leak fails the job and nothing is uploaded. This is deliberate. Only the sidecar writes that directory, and nothing is required (`require: []`), so a missing record never trips it. |
 
 The step summary carries fixed text, artifact names, exit codes and the digest.
