@@ -39,6 +39,7 @@ import { ExplodeSlider } from "@/components/studio/part-view";
 import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
 import { ExportDialog } from "@/components/export/ExportDialog";
 import { ViewpointEditor } from "@/components/review/viewpoint-editor";
+import { viewportBridge } from "@/components/studio/viewport-bridge";
 import { RehearsalDock } from "@/components/rehearsal/rehearsal-dock";
 import type { CameraPose } from "@/components/studio/viewport";
 import { BuildSheet } from "@/components/build-sheet/BuildSheet";
@@ -1039,7 +1040,7 @@ export default function Studio() {
             ) : dock === "Viewpoints" ? (
               <ViewpointEditor
                 sceneId={scene.id}
-                camera={() => pose.current}
+                camera={() => viewportBridge.orbit() ?? pose.current}
                 onGoTo={setGoTo}
               />
             ) : dock === "Materials" ? (

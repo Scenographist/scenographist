@@ -372,15 +372,17 @@ export function Viewport({
     const roots = new Map<string, THREE.Object3D>(),
       pickables: THREE.Object3D[] = [];
     live.current = { camera, orbit };
+    const orbitPose = () => ({
+      position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+      target: { x: orbit.target.x, y: orbit.target.y, z: orbit.target.z },
+    });
+    const unregisterOrbit = plan || isolatedPreview ? undefined : viewportBridge.registerOrbit(orbitPose);
     let lastPose = 0;
     orbit.addEventListener("change", () => {
       const now = performance.now();
       if (!latest.current.onCamera || now - lastPose < 250) return;
       lastPose = now;
-      latest.current.onCamera({
-        position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
-        target: { x: orbit.target.x, y: orbit.target.y, z: orbit.target.z },
-      });
+      latest.current.onCamera(orbitPose());
     });
     const isolatedParent = isolatedId
       ? scene.objects.find((o) => o.id === isolatedId)
@@ -1114,6 +1116,7 @@ export function Viewport({
       worldDisposers.forEach((d) => d());
       ownedPartMaterials.forEach((material) => material.dispose());
       if (!isolatedPreview) viewportBridge.registerCapture(null);
+      unregisterOrbit?.();
       // A lens view override is temporary; keep the orbit the user left.
       if (!viewportBridge.get().view) {
         cameraState.current = {
@@ -1123,10 +1126,7 @@ export function Viewport({
         } as typeof cameraState.current;
         // The throttled reports can miss the last orbit step; a layout switch
         // (Guided and Advanced, #5) restores the camera from this final pose.
-        latest.current.onCamera?.({
-          position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
-          target: { x: orbit.target.x, y: orbit.target.y, z: orbit.target.z },
-        });
+        latest.current.onCamera?.(orbitPose());
       }
       if (typeof cleanupExtras === "function") cleanupExtras();
       cancelAnimationFrame(frame);

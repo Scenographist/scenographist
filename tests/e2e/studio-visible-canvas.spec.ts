@@ -130,6 +130,9 @@ test('a phone switches Plan and 3D, keeps selection and camera, and draws and ed
   await page.keyboard.press('Shift+P');
   await expect(view.getByRole('button', { name: 'Plan' })).toHaveAttribute('aria-pressed', 'true');
   await expect(view.getByRole('button', { name: '3D' })).toBeDisabled();
+  // Shift+X waits too, as the 3D button does: it must not drop the tool.
+  await page.keyboard.press('Shift+X');
+  await expect(view.getByRole('button', { name: 'Plan' })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Place platform' }).click();
   await expect.poll(async () => (await read()).objects.length).toBe(5);
   await page.keyboard.press('Escape');
@@ -138,6 +141,22 @@ test('a phone switches Plan and 3D, keeps selection and camera, and draws and ed
 
   const axe = await new AxeBuilder({ page }).analyze();
   expect(axe.violations.map(v => `${v.id}: ${v.nodes.map(n => n.target).join(' ')}`)).toEqual([]);
+});
+
+test('a stop is added from a 3D camera, and the plan says why it cannot', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await page.getByRole('button', { name: 'Viewpoints', exact: true }).click();
+  const editor = page.getByTestId('viewpoint-editor');
+  await editor.getByRole('button', { name: 'Add this view' }).click();
+  await expect(editor.getByText('Open a 3D view first.')).toBeVisible();
+  await expect(editor.getByTestId('viewpoint-row')).toHaveCount(0);
+  await page.getByRole('group', { name: 'Scene view' }).getByRole('button', { name: '3D' }).click();
+  await expect(page.getByText(/tris · orbit/)).toBeVisible();
+  // Nobody has turned this view yet; it still has a camera.
+  await editor.getByRole('button', { name: 'Add this view' }).click();
+  await expect(editor.getByTestId('viewpoint-row')).toHaveCount(1);
+  await expect(editor.getByText('Open a 3D view first.')).toHaveCount(0);
 });
 
 test('Guided keeps a usable scene and a reachable object list at every size', async ({ page }) => {

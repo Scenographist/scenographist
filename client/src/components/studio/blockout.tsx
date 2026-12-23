@@ -221,11 +221,14 @@ export function BlockoutWorkspace({
   };
   const viewNow = useRef(view);
   viewNow.current = view;
+  // Like the 3D button: not while drawing, which leaving the plan would discard.
+  const drawingNow = useRef(false);
+  drawingNow.current = !!drawKind || experience.drawing;
   useEffect(() => {
-    if (!single) return;
-    return registerShortcut({ id: "blockout-view", label: "Blockout: switch Plan / 3D", key: "shift+x",
-      run: () => { cancelPlanning.current(); setDrawKind(null); setView(viewNow.current === "plan" ? "perspective" : "plan"); } });
-  }, [single, setView]);
+    if (!single || plan) return; // a scene with an experience plan shows no Plan / 3D switch
+    return registerShortcut({ id: "blockout-view", label: "Blockout: switch Plan / 3D", key: "shift+x", enabled: () => !drawingNow.current,
+      run: () => setView(viewNow.current === "plan" ? "perspective" : "plan") });
+  }, [single, !!plan, setView]);
   useEffect(() => { if (drawKind) setView("plan"); }, [drawKind]); // drawing happens in the plan
   useEffect(() => { if (drawKind && objectToolsDetails.current) objectToolsDetails.current.open = true; }, [drawKind, !!plan]);
   const cancelPlanning=useRef(experience.cancelDrawing);cancelPlanning.current=experience.cancelDrawing;
