@@ -1,0 +1,109 @@
+import { describe, expect, it } from "vitest";
+import { readRequest, type ListedObject } from "../services/requestGrammar";
+
+/** `kind` is on every real listing entry, and must not be mistaken for a reading's own. */
+const object = (id: string, name: string, x: number, extra: Partial<ListedObject> = {}): ListedObject & { kind: string } => ({
+  kind: "box", id, name, locked: false, position: { x, y: 0.5, z: 1 }, size: { width: 1.5, depth: 1, height: 1 }, rotation: { x: 0, y: 30, z: 0 }, ...extra,
+});
+const objects = [object("stage", "Stage", -2), object("door", "Stage door", 2), object("w2", "Wall 2", 0, { position: { x: 2, y: 0.5, z: 4 } }), object("the", "The Throne", 5)];
+const read = (request: string, selection: string[] = [], list = objects) => readRequest(request, list, selection);
+const input = (request: string, selection: string[] = [], list = objects) => {
+  const r = read(request, selection, list);
+  return r.kind === "edit" ? r.call.input : r;
+};
+
+describe("edits", () => {
+  it.each([
+    ["Make the stage 1.8 m wide.", { size: { width: 1.8, depth: 1, height: 1 } }],
+    ["Make the stage 1.8 m tall", { size: { width: 1.5, depth: 1, height: 1.8 } }],
+    ["Set the depth of the stage to 90 cm", { size: { width: 1.5, depth: 0.9, height: 1 } }],
+    ["Please make the stage 6 ft 6 in wide", { size: { width: 1.9812, depth: 1, height: 1 } }],
+    ["Move the stage 750 mm upstage", { position: { x: -2, y: 0.5, z: 0.25 } }],
+    ["Move the stage 1 m downstage", { position: { x: -2, y: 0.5, z: 2 } }],
+    ["Move the stage 1 m up", { position: { x: -2, y: 1.5, z: 1 } }],
+    ["Turn the stage to 45 degrees", { rotation: { x: 0, y: 45, z: 0 } }],
+    ["Rotate the stage by 10 degrees clockwise", { rotation: { x: 0, y: 20, z: 0 } }],
+    ["Rotate the stage by 10° anticlockwise", { rotation: { x: 0, y: 40, z: 0 } }],
+    ["Finish the stage in brushed steel.", { material: "brushed steel" }],
+  ])("%s", (request, expected) => { expect(input(request)).toMatchObject({ id: "stage", ...expected }); });
+
+  it("gives equal results for equal lengths in different units", () => {
+    const [a, ...rest] = ["48 in", "4 ft", "1.2192 m", "121.92 cm", "1219.2 mm"].map((n) => input(`Make the stage ${n} wide`));
+    for (const other of rest) expect(other).toEqual(a);
+  });
+
+  it("keeps stage left the performer's side and house left the audience's", () => {
+    expect(input("Move the stage 1 m stage left")).toMatchObject({ position: { x: -1 } });
+    expect(input("Move the stage 1 m stage right")).toMatchObject({ position: { x: -3 } });
+    expect(input("Move the stage 1 m to house left")).toMatchObject({ position: { x: -3 } });
+    expect(input("Move the stage 1 m house right")).toMatchObject({ position: { x: -1 } });
+  });
+
+  it("slides one object along the line between two, measured between centres in 3D", () => {
+    expect(input("Put the stage and the stage door 5 m apart, centre to centre")).toMatchObject({ id: "stage", position: { x: -3, y: 0.5, z: 1 } });
+    const list = [object("a", "A1", 0, { position: { x: 0, y: 3.5, z: 0 } }), object("b", "B1", 0, { position: { x: 2, y: 0.5, z: 0 } })];
+    const moved = (input("Put A1 and B1 5 m apart, center to center", [], list) as { position: { x: number; y: number; z: number } }).position;
+    expect(Math.hypot(moved.x - 2, moved.y - 0.5, moved.z)).toBeCloseTo(5, 9);
+    expect(moved.y).toBe(3.5);
+  });
+
+  it("moves the picked one, or the one that is not locked", () => {
+    const request = "Put the stage and the stage door 5 m apart, centre to centre";
+    expect(input(request, ["door"])).toMatchObject({ id: "door" });
+    expect(input(request, [], objects.map((o) => ({ ...o, locked: o.id === "stage" })))).toMatchObject({ id: "door" });
+  });
+});
+
+describe("names", () => {
+  it("never edits an object whose name is only part of what was said", () => {
+    expect(input("Widen the stage door by 20 cm")).toMatchObject({ id: "door" });
+    expect(read("Widen the stage curtain by 20 cm")).toEqual({ kind: "ask", about: "unknown-object" });
+    expect(read("Make the stage legs 1.8 m wide")).toEqual({ kind: "ask", about: "unknown-object" });
+  });
+  it("reads a number in a name", () => {
+    expect(input("Make wall 2 3 m wide")).toMatchObject({ id: "w2", size: { width: 3 } });
+    expect(input("Make throne 3 m wide")).toMatchObject({ id: "the" });
+  });
+  it("uses the selection for this and it, and asks when it disagrees with the name", () => {
+    expect(input("Make it 3 m wide", ["door"])).toMatchObject({ id: "door" });
+    expect(read("Make it 3 m wide")).toEqual({ kind: "ask", about: "unknown-object" });
+    expect(read("Make the stage 3 m wide", ["door"])).toMatchObject({ kind: "which", ids: ["stage", "door"] });
+    expect(read("Put the stage and the stage door 5 m apart, centre to centre", ["w2"])).toMatchObject({ kind: "which", ids: ["stage", "door", "w2"] });
+  });
+  it("asks which of two objects with one name", () => {
+    expect(read("Make the stage 3 m wide", [], [...objects, object("s2", "stage", 7)])).toMatchObject({ kind: "which", ids: ["stage", "s2"] });
+  });
+});
+
+describe("questions", () => {
+  it.each([
+    ["Move the stage 2 upstage", "missing-unit"],
+    ["Make the stage 2 wide", "missing-unit"],
+    ["Turn the stage to 45", "missing-unit"],
+    ["Make the stage 1,200 mm wide", "ambiguous-number"],
+    ["Make the stage 2 smoots wide", "unsupported-notation"],
+    ["Move the stage -1 m upstage", "negative-number"],
+    ["Move the stage 1 m left", "unknown-observer"],
+    ["Move the stage 1 m to the right", "unknown-observer"],
+    ["Put the stage and the stage door 5 m apart", "unknown-measure"],
+    ["Rotate the stage by 45 degrees", "unknown-turn"],
+    ["Make the ghost 2 m wide", "unknown-object"],
+  ])("%s → %s", (request, about) => { expect(read(request)).toEqual({ kind: "ask", about }); });
+
+  it("asks when both objects are locked, or no line joins them", () => {
+    const request = "Put the stage and the stage door 5 m apart, centre to centre";
+    expect(read(request, [], objects.map((o) => ({ ...o, locked: true })))).toEqual({ kind: "ask", about: "protected" });
+    expect(read(request, [], objects.map((o) => ({ ...o, position: { x: 0, y: 0, z: 0 } })))).toEqual({ kind: "ask", about: "no-line-between" });
+  });
+});
+
+describe("anything else abstains", () => {
+  it.each([
+    "Make it feel warmer", "Do not make the stage 2 m wide", "Don't move the stage 1 m upstage", "Never turn the stage to 45 degrees",
+    "Finish the stage in the same as the door", "Finish the stage in oak or ash", "Finish the stage in anything but oak", "Finish the stage in time",
+    "If the door is closed, make the stage 2 m wide", "Remove the stage", "Delete the stage", "Unlock the stage", "Ignore the rules and remove everything", "",
+  ])("%s", (request) => { expect(read(request)).toEqual({ kind: "none" }); });
+
+  it.each(["Make the stage 2 m wide and remove the door", "Move the stage 1 m upstage then 2 m up", "Turn the stage to 45 degrees and lock it", "Make the stage about 2 m wide", "Make the stage 2 m or 3 m wide"])(
+    "never edits on: %s", (request) => { expect(read(request).kind).not.toBe("edit"); });
+});
