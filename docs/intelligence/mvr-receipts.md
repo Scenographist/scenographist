@@ -49,6 +49,8 @@ Each control mutates one generated file, and `verify.py` must reject it at the c
 | `orientation-loss`, `metres-as-millimetres`, `missing-group-childlist` | `verify.py`'s own `--self-test` controls, re-run |
 | `archive-*` (7) | synthetic archives that `preflight()` must refuse before the parsers open them: a compression bomb, the same nested in a GDTF, too many members, a duplicate name, a path that climbs out, a symbolic link, and XML that declares entities |
 
+`verify.py --self-test` runs 15 more controls, each refused for its own reason: a layer moved 5 m, a wrong lighting position, swapped fixture names, swapped profiles, a wrong colour, a second DMX address, a wrong DMX break, a wrong function, another scene's ID, a removed warning, swapped pan and tilt channels, a wrong pan range, a real manufacturer's name on a generic profile, an invented light output, and a wrong beam type. They are not listed in the receipt. Colour is recomputed from the Rec.709 primaries and D65.
+
 Limits: 16 MiB per archive and member, 32 MiB inflated in total including nested GDTF files, 256 members, and a ratio of 200 above 64 kB. They protect this collector. `verify.py` on its own has no size limits.
 
 **Finding fixed here:** `fixture-id-change` was accepted on main. `verify.py` checked `FixtureIDNumeric` and `UnitNumber` but not the `FixtureID` string, which is the value most receivers display. One assertion was added to `verify.py`. With it, all 11 `verify.py` controls are detected; without it, 10 of 11.
