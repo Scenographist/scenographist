@@ -99,14 +99,14 @@ it("nudges in plan by 0.1 m, or 1.0 m with Shift", () => {
   expect(nudge(bench, "forward", true)).toEqual({ x: 0, y: 0.25, z: 4 });
 });
 
-function renderGuided(options: { objects?: SceneObject[]; selected?: string[]; view?: GuidedView; disabled?: boolean; goTo?: unknown } = {}) {
+function renderGuided(options: { objects?: SceneObject[]; selected?: string[]; view?: GuidedView; disabled?: boolean; goTo?: unknown; mobile?: boolean } = {}) {
   const edits: SceneOp[][] = [], selections: string[][] = [], views: GuidedView[] = [], workspaces: string[] = [], next: string[] = [];
   const ref = { current: null as HTMLButtonElement | null };
   const props = {
     scene: scene(options.objects ?? [object("Bench 1"), object("Bench 2", { position: { x: 1, y: 0.25, z: 3 } })]),
     selected: options.selected ?? [],
     tool: "select" as const,
-    mobile: false,
+    mobile: options.mobile ?? false,
     onSelect: (id: string) => selections.push([id]),
     setSelected: (ids: string[]) => selections.push(ids),
     onEdit: (ops: SceneOp[]) => edits.push(ops),
@@ -164,6 +164,55 @@ it("places a 0-credit platform in an empty scene and selects it", () => {
     expect(op.object.kind).toBe("platform");
     expect(selections.at(-1)).toEqual([op.object.id]);
   }
+});
+
+it("keeps the scene in view after the first add on a phone, and Adjust opens the size sheet", () => {
+  for (const mobile of [true, false]) {
+    const { edits, props, rerender } = renderGuided({ objects: [], mobile });
+    expect(screen.getByTestId("guided-selection-bar").textContent).toContain("Empty scene");
+    fireEvent.click(screen.getByRole("button", { name: "Place a platform" }));
+    const op = edits[0][0];
+    if (op.type !== "add") throw new Error("expected an add");
+    const added = op.object as SceneObject;
+    // The selection can land a render before the object does.
+    rerender(<GuidedStudio {...props} selected={[added.id]} />);
+    rerender(<GuidedStudio {...props} selected={[added.id]} scene={scene([added])} />);
+    const sheet = () => screen.queryByRole("complementary", { name: `${added.name} size and position` });
+    expect(!!sheet()).toBe(!mobile);
+    if (mobile) {
+      expect(screen.getByTestId("guided-selection-bar").textContent).toContain(`Selected ${added.name}`);
+      fireEvent.click(screen.getByRole("button", { name: "Adjust" }));
+      expect(sheet()).toBeTruthy();
+      expect(document.activeElement).toBe(screen.getByLabelText("Length"));
+      // Undo then Redo brings it back without covering the scene; a later pick opens the sheet.
+      rerender(<GuidedStudio {...props} selected={[added.id]} scene={scene([])} />);
+      rerender(<GuidedStudio {...props} selected={[added.id]} scene={scene([added])} />);
+      expect(sheet()).toBeNull();
+      rerender(<GuidedStudio {...props} selected={[]} scene={scene([added])} />);
+      rerender(<GuidedStudio {...props} selected={[added.id]} scene={scene([added])} />);
+      expect(sheet()).toBeTruthy();
+    }
+    cleanup();
+  }
+});
+
+it("says a held edit is not saved yet, on a phone and on a desktop", () => {
+  for (const mobile of [true, false]) {
+    const { props, rerender } = renderGuided({ mobile });
+    expect(screen.getByTestId("guided-save-state").textContent).toContain("saved");
+    rerender(<GuidedStudio {...props} history={{ ...props.history, unsaved: "offline" }} />);
+    expect(screen.getByTestId("guided-save-state").textContent).toContain("Not saved yet");
+    expect(screen.getByTestId("guided-save-state").textContent).not.toContain("All changes saved");
+    cleanup();
+  }
+});
+
+it("opens the size panel for a scene pick after an arrow key stayed on the selected row", () => {
+  const { props, rerender } = renderGuided({ selected: ["Bench 1"] });
+  fireEvent.keyDown(screen.getByRole("option", { name: "Bench 1" }), { key: "Home" });
+  rerender(<GuidedStudio {...props} selected={["Bench 1", "Bench 2"]} />);
+  rerender(<GuidedStudio {...props} selected={["Bench 1"]} />);
+  expect(screen.getByRole("complementary", { name: "Bench 1 size and position" })).toBeTruthy();
 });
 
 it("edits the selected bench's size, nudges it with arrow keys and places it from the plan", () => {

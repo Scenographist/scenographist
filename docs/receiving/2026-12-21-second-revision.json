@@ -1,0 +1,215 @@
+{
+  "version": 1,
+  "fixture": "museum-second-revision/1",
+  "baseline": "b0e4b44840a9d7805c7d242fe53fa99ffddad7dd",
+  "scope": "synthetic-local-unreleased",
+  "browserRunSeconds": 19.6,
+  "local": {
+    "scope": "local",
+    "browser": "159.0.8154.6",
+    "release": {
+      "state": "unknown",
+      "reason": "attribution_unknown",
+      "frontend": {
+        "component": "frontend",
+        "artifactId": "9e03e3c0b2b8e8e1",
+        "revision": null,
+        "builtAt": "2026-12-21T04:48:28.177Z",
+        "apiContract": "scenographist.api/v1",
+        "capabilityContract": "scenographist.capabilities/v1"
+      },
+      "api": {
+        "component": "api",
+        "artifactId": null,
+        "revision": null,
+        "builtAt": null,
+        "apiContract": "scenographist.api/v1",
+        "capabilityContract": "scenographist.capabilities/v1"
+      }
+    },
+    "a": {
+      "revision": 2,
+      "digest": "ccbadbf7a32d4647cfa541412fb2e604be64e772cc9aeee13600c1dd0af32f70"
+    },
+    "b": {
+      "revision": 6,
+      "digest": "098a54172b61bbaccdfb4fc40f3d14e0dfbda1a7e94d2fa90037e48f8f67bbcc"
+    },
+    "volumeM3": {
+      "a": 0.3,
+      "b": 0.27
+    },
+    "stopIds": [
+      "visit-arrival",
+      "visit-gallery-first",
+      "visit-dwell",
+      "visit-gallery-return"
+    ],
+    "artifacts": [
+      {
+        "kind": "engine",
+        "revision": 6,
+        "sha256": "14e6ce925d4056d00b45c578a4b787e0d8a141bc544922f94db4b22f7787081f",
+        "primary": "engine/scene.glb",
+        "entries": 9
+      },
+      {
+        "kind": "previs",
+        "revision": 6,
+        "sha256": "0e541ba4dadd6424e10c23c80856b91c479ed703ca85a21e5ee5c64d94adc707",
+        "primary": "previs/cameras.usda",
+        "entries": 11
+      },
+      {
+        "kind": "stage",
+        "revision": 6,
+        "sha256": "444f55cf50dc1bb53ce2f49ff04f2c45abd15581a2c7e1c9d69aa0fa82888af7",
+        "primary": "stage/rig.mvr",
+        "entries": 10
+      },
+      {
+        "kind": "bim",
+        "revision": 6,
+        "sha256": "c019ec5acab84e111554e2c58b00343c8a0ee62cd52c512335be607e1db3b779",
+        "primary": "bim/scene.ifc",
+        "entries": 12
+      }
+    ]
+  },
+  "receivers": {
+    "engine": {
+      "archiveSha256": "14e6ce925d4056d00b45c578a4b787e0d8a141bc544922f94db4b22f7787081f",
+      "glbSha256": "ad7626dab7edeaf9a6e4fcf7193aef3bfe4991e22bec4167b6114be785104e09",
+      "disposition": "hold-frame-collision",
+      "receiver": "Godot",
+      "build": "4.7.2-stable (official)",
+      "visualMeshes": 9,
+      "collisionShapes": 5,
+      "apertureNodeWidthM": 2.20000004768372,
+      "frameCollisionExtentsM": [
+        3.0,
+        2.0,
+        0.09999990463256037
+      ],
+      "khronos": {
+        "version": "2.0.0-dev.3.10",
+        "rows": [
+          {
+            "file": "scene",
+            "sha256": "ad7626dab7edeaf9a6e4fcf7193aef3bfe4991e22bec4167b6114be785104e09",
+            "numErrors": 0,
+            "numWarnings": 0,
+            "numInfos": 1,
+            "numHints": 0,
+            "messages": [
+              {
+                "code": "UNUSED_OBJECT",
+                "message": "This object may be unused.",
+                "severity": 2,
+                "pointer": "/meshes/1"
+              }
+            ],
+            "truncated": false
+          },
+          {
+            "file": "collision",
+            "sha256": "43a8c7cd53410bfd4bfef1c06e67a997dcf815ebb5b9b337983ea0a0735061ae",
+            "numErrors": 0,
+            "numWarnings": 0,
+            "numInfos": 1,
+            "numHints": 0,
+            "messages": [
+              {
+                "code": "UNUSED_OBJECT",
+                "message": "This object may be unused.",
+                "severity": 2,
+                "pointer": "/meshes/1"
+              }
+            ],
+            "truncated": false
+          }
+        ]
+      }
+    },
+    "previs": {
+      "archiveSha256": "0e541ba4dadd6424e10c23c80856b91c479ed703ca85a21e5ee5c64d94adc707",
+      "receiver": "OpenUSD",
+      "build": [
+        0,
+        26,
+        11
+      ],
+      "cameraM": [
+        0.0,
+        1.5,
+        5.0
+      ],
+      "focusM": 3,
+      "disposition": "camera-readback"
+    },
+    "stage": {
+      "archiveSha256": "444f55cf50dc1bb53ce2f49ff04f2c45abd15581a2c7e1c9d69aa0fa82888af7",
+      "receiver": "pymvr + pygdtf",
+      "build": [
+        "1.0.7",
+        "1.4.5"
+      ],
+      "fixture": "9DDEE484-FF3D-5951-8265-DC1055DE5C6F",
+      "mode": "Dimmer",
+      "address": 1,
+      "disposition": "flat-position-aim-patch-readback",
+      "softwareImport": {
+        "receiver": "BlenderDMX",
+        "version": "2.3.2",
+        "blender": "5.3.1",
+        "build": "6dba84d904e6",
+        "positionZUpM": [
+          0,
+          -3,
+          3
+        ],
+        "focusZUpM": [
+          0,
+          -3,
+          1
+        ],
+        "channels": [
+          "Dimmer"
+        ],
+        "breaks": [
+          {
+            "break": 1,
+            "universe": 1,
+            "address": 1
+          }
+        ],
+        "provenancePreserved": false,
+        "outputDisconnected": true
+      }
+    },
+    "bim": {
+      "archiveSha256": "c019ec5acab84e111554e2c58b00343c8a0ee62cd52c512335be607e1db3b779",
+      "receiver": "IfcOpenShell",
+      "build": "0.9.0.post1",
+      "wallType": "IfcBuildingElementProxy",
+      "wallFaces": 12,
+      "wallM3": 0.6000000000000001,
+      "voidRelationships": 0,
+      "scheduleMetres": 2.2,
+      "disposition": "hold-opening-geometry"
+    }
+  },
+  "productionObservation": {
+    "result": "unverified",
+    "link": "https://scenographist.pages.dev",
+    "observations": [
+      "DNS lookup timed out for the read-only probe",
+      "GitHub deployment listing returned no entries"
+    ],
+    "status": "hold"
+  },
+  "pilot": {
+    "participants": 0,
+    "status": "hold"
+  }
+}

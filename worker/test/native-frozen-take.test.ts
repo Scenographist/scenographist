@@ -1,12 +1,12 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, expect, it } from 'vitest';
-import { NATIVE_COMPOSITION_KEY, type NativeComposition } from '../../shared/native/composition';
+import { NATIVE_COMPOSITION_KEY, type NativeComposition, type nativeRegenerationDiff } from '../../shared/native/composition';
 import { SOURCE_FRAME } from '../../shared/export/take-publication';
-import type { FrozenNativeManifest } from '../../shared/native/frozen-take';
+import { compileFrozenNativeTake, type FrozenNativeManifest } from '../../shared/native/frozen-take';
 import { glbJson } from '../../shared/glb-parts';
 import { PARTS_MATERIALS_KEY } from '../../shared/scene';
 import { json, registerUser, requestAs, resetDatabase } from './helpers';
-import { createScene, getScene } from './scene-fixtures';
+import { createScene, getScene, primitive } from './scene-fixtures';
 
 const world = (openingWidth = 2, revision = 0): NativeComposition => ({
   version: 1, units: 'm', id: 'entrance', revision,
@@ -24,6 +24,13 @@ const op = (value: NativeComposition) => ({ type: 'set scene setting', key: NATI
 const palette = { type: 'set scene setting', key: PARTS_MATERIALS_KEY, value: { locked: false, materials: [
   { id: 'red', name: 'Paint', color: '#ff0000', roughness: 0.5, metalness: 0 },
 ] } };
+const optics = { sensorFormat: 'S35', sensorWidth: 24.89, sensorHeight: 18.66, focalLength: 35, focusDistance: 3, aperture: 2.8, aspect: '16:9' };
+const lighting = { type: 'fresnel', mode: 'Dimmer', channel: 1, universe: 1, address: 12, colour: '#ffeecc', purpose: 'Fill',
+  positionId: 'rig', offset: 0.5, focus: { x: 0, y: 1, z: 2 }, beamAngle: 35 };
+const camera = primitive('box', 'wide', { kind: 'camera', group: 'cameras', params: optics, position: { x: 2, y: 1.6, z: 5 } });
+const fixture = primitive('box', 'fill', { kind: 'fixture', group: 'lights', params: lighting, position: { x: 0.5, y: 4, z: 0 } });
+const rig = primitive('box', 'rig', { kind: 'lighting_position', group: 'lights', position: { x: 0, y: 4, z: 0 },
+  params: { type: 'bar', label: 'LX1', height: 4, length: 6 } });
 
 beforeEach(resetDatabase);
 
@@ -45,12 +52,16 @@ it('seals the editable A/B inputs and regenerates compiled bytes from frozen fil
   };
   const compile = (id: string) => requestAs(owner, path(id) + '/compiled');
 
-  expect((await save(created.revision, palette, op(world()))).status).toBe(200);
+  const initialOps = [camera, rig, fixture].map(object => ({ type: 'add', object }));
+  expect((await save(created.revision, palette, op(world()), ...initialOps)).status).toBe(200);
   const a = await take('Entrance A');
   const scene = await getScene(owner, created.id);
   expect(scene.settings[NATIVE_COMPOSITION_KEY]).toEqual(world());
   expect((await save(scene.revision - 1, op(world(2.2, 1)))).status).toBe(409);
-  expect((await save(scene.revision, op(world(2.2, 1)))).status).toBe(200);
+  expect((await save(scene.revision, op(world(2.2, 1)),
+    { type: 'set params', id: 'wide', params: { ...optics, focalLength: 50 } },
+    { type: 'set params', id: 'fill', params: { ...lighting, colour: '#aabbff' } },
+  )).status).toBe(200);
   const b = await take('Entrance B');
   // Seal A after the live change. Only the frozen source may contribute.
   const [frozenA, replayA] = await Promise.all([seal(a), seal(a)]);
@@ -58,6 +69,18 @@ it('seals the editable A/B inputs and regenerates compiled bytes from frozen fil
   expect(replayA).toEqual(frozenA);
   expect(frozenA.manifest.frame).toEqual(SOURCE_FRAME);
   expect(frozenA.digest).not.toBe(frozenB.digest);
+  expect(frozenA.manifest.cameraLighting).toMatchObject({
+    cameras: [{ id: 'wide', position: camera.position, optics }],
+    fixtures: [{ id: 'fill', position: fixture.position, lighting }],
+    positions: [{ id: 'rig', position: rig.position, support: rig.params }],
+  });
+  expect(frozenB.manifest.cameraLighting).toMatchObject({
+    cameras: [{ id: 'wide', optics: { focalLength: 50 } }],
+    fixtures: [{ id: 'fill', lighting: { colour: '#aabbff' } }],
+  });
+  expect(await (await requestAs(owner, path(a))).json()).toEqual(frozenA);
+  expect((await requestAs(other, path(a))).status).toBe(404);
+  expect((await requestAs(other, path(a) + '/compiled')).status).toBe(404);
   const [defA] = frozenA.manifest.definitions;
   const [defB] = frozenB.manifest.definitions;
   expect(defA.volumeM3).toBeCloseTo(0.300, 12);
@@ -71,6 +94,11 @@ it('seals the editable A/B inputs and regenerates compiled bytes from frozen fil
     id: string; worldMatrix: number[]; mesh: { sha256: string }; parts: { featureId: string; materialOverride: string | null; name: string }[];
     openingCorners: number[][] | null }[] };
   expect(compiled.takeDigest).toBe(frozenA.digest);
+  expect(compiled).toMatchObject({ cameraLighting: frozenA.manifest.cameraLighting });
+  const unmounted = structuredClone(frozenA.manifest);
+  unmounted.cameraLighting!.positions = [];
+  await expect(compileFrozenNativeTake(unmounted, frozenA.digest, () => Promise.resolve(null)))
+    .rejects.toThrow('Frozen light fill references missing lighting position rig');
   const left = compiled.instances.find(instance => instance.id === 'left')!;
   const right = compiled.instances.find(instance => instance.id === 'right')!;
   expect(left.worldMatrix.slice(12, 15)).toEqual([10, 0, 3]);
@@ -118,6 +146,110 @@ it('seals the editable A/B inputs and regenerates compiled bytes from frozen fil
   expect((await requestAs(owner, path(a) + '/cells')).status).toBe(200);
   expect((await requestAs(owner, `/api/projects/${created.projectId}`, { method: 'DELETE' })).status).toBe(204);
   expect(await env.BUCKET.head(key)).toBeNull();
+});
+
+it('previews linked definition changes and local overrides before two revision-checked saves', async () => {
+  const owner = await registerUser('native-preview-owner@example.test');
+  const other = await registerUser('native-preview-other@example.test');
+  const scene = await createScene(owner);
+  const path = `/api/scenes/${scene.id}`;
+  const save = (baseRevision: number, ...ops: unknown[]) => requestAs(owner, path + '/ops', json('POST', { baseRevision, ops }));
+  const preview = (baseRevision: number, composition: NativeComposition, user = owner) =>
+    requestAs(user, path + '/native-composition/preview', json('POST', { baseRevision, composition }));
+
+  expect((await save(scene.revision, palette, op(world()))).status).toBe(200);
+  const saved = await getScene(owner, scene.id);
+  const proposal = world(2.2, 1);
+  expect((await preview(saved.revision, proposal, other)).status).toBe(404);
+  const response = await preview(saved.revision, proposal);
+  expect(response.status).toBe(200);
+  expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+  const body = await response.json();
+  expect(body).toMatchObject({
+    baseRevision: saved.revision, compositionRevision: 0,
+    diff: {
+      changedDefinitionIds: ['frame'], changedIds: ['left', 'right'], addedIds: [], removedIds: [],
+      instanceChanges: [
+        { id: 'left', definitionChanged: true, retainedMaterialOverrides: [], before: { parentId: 'room' }, after: { parentId: 'room' } },
+        { id: 'right', definitionChanged: true, retainedMaterialOverrides: [{ featureId: 'native:frame:right', materialId: 'red' }] },
+      ],
+      applicable: true, previewOnly: true,
+    },
+  });
+  const { instanceChanges } = (body as { diff: ReturnType<typeof nativeRegenerationDiff> }).diff;
+  expect(instanceChanges[0].after.worldMatrix.slice(12, 15)).toEqual([10, 0, 3]);
+  expect(instanceChanges[0].after.worldMatrix).toEqual(instanceChanges[0].before.worldMatrix);
+  expect(await (await preview(saved.revision, proposal)).json()).toEqual(body);
+  expect(await getScene(owner, scene.id)).toEqual(saved);
+
+  expect((await save(saved.revision, op(proposal))).status).toBe(200);
+  const first = await getScene(owner, scene.id);
+  const stale = await preview(saved.revision, proposal);
+  expect(stale.status).toBe(409);
+  expect(await stale.json()).toMatchObject({ details: { revision: first.revision } });
+  expect((await preview(first.revision, proposal)).status).toBe(409);
+  const secondProposal = world(2.4, 2);
+  expect((await preview(first.revision, secondProposal)).status).toBe(200);
+  expect((await save(first.revision, op(secondProposal))).status).toBe(200);
+  expect((await getScene(owner, scene.id)).settings[NATIVE_COMPOSITION_KEY]).toEqual(secondProposal);
+
+  const take = await requestAs(owner, path + '/takes', json('POST', { name: 'Previewed composition' }));
+  expect(take.status).toBe(201);
+  const { id } = await take.json() as { id: string };
+  const sealed = await requestAs(owner, `/api/takes/${id}/native-world/v1`, json('POST', {}));
+  expect(sealed.status).toBe(200);
+  const compiled = await requestAs(owner, `/api/takes/${id}/native-world/v1/compiled`);
+  expect(compiled.status).toBe(200);
+  const { instances } = await compiled.json() as { instances: { id: string; mesh: { sha256: string } | null; worldMatrix: number[] }[] };
+  const left = instances.find(instance => instance.id === 'left');
+  expect(left?.mesh?.sha256).toMatch(/^[a-f0-9]{64}$/);
+  expect(left?.mesh).toEqual(instances.find(instance => instance.id === 'right')?.mesh);
+  expect(left?.worldMatrix.slice(12, 15)).toEqual([10, 0, 3]);
+});
+
+it('flags lost native overrides and refuses cycles, unknown materials and locked destinations without saving', async () => {
+  const owner = await registerUser('native-preview-guards@example.test');
+  const scene = await createScene(owner);
+  const path = `/api/scenes/${scene.id}`;
+  const save = (baseRevision: number, ...ops: unknown[]) => requestAs(owner, path + '/ops', json('POST', { baseRevision, ops }));
+  const original = world();
+  original.instances.push({ ...original.instances[0], id: 'locked-group', locked: true });
+  expect((await save(scene.revision, palette, op(original))).status).toBe(200);
+  const saved = await getScene(owner, scene.id);
+  const preview = (composition: NativeComposition) =>
+    requestAs(owner, path + '/native-composition/preview', json('POST', { baseRevision: saved.revision, composition }));
+  const proposal = () => ({ ...structuredClone(original), revision: 1 });
+  const remove = proposal();
+  remove.instances = remove.instances.filter(instance => instance.id !== 'right');
+  const impact = await preview(remove);
+  expect(impact.status).toBe(200);
+  expect(await impact.json()).toMatchObject({
+    diff: {
+      applicable: false, removedIds: ['right'],
+      removedOverrides: [{ instanceId: 'right', featureId: 'native:frame:right', materialId: 'red' }],
+      removedPartEdits: [{ instanceId: 'right', featureId: 'native:frame:right' }],
+    },
+  });
+  expect((await save(saved.revision, op(remove))).status).toBe(400);
+
+  const cycle = proposal();
+  cycle.instances[0].parentId = 'left';
+  const invalidAncestry = await preview(cycle);
+  expect(invalidAncestry.status).toBe(422);
+  expect(await invalidAncestry.json()).toMatchObject({ error: expect.stringContaining('Cyclic') });
+
+  const material = proposal();
+  material.instances[2].materialOverrides['native:frame:right'] = 'missing';
+  const invalidMaterial = await preview(material);
+  expect(invalidMaterial.status).toBe(422);
+  expect(await invalidMaterial.json()).toMatchObject({ details: [{ message: expect.stringContaining('unknown material missing') }] });
+
+  const reparent = proposal();
+  reparent.instances[1].parentId = 'locked-group';
+  const locked = await preview(reparent);
+  expect(locked.status).toBe(422);
+  expect(await locked.json()).toMatchObject({ error: 'Locked native destination parent: locked-group' });
+  expect(await getScene(owner, scene.id)).toEqual(saved);
 });
 
 it('refuses stale, cyclic and locked edits without changing the saved composition', async () => {

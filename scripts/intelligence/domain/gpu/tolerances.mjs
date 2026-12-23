@@ -8,5 +8,5 @@ export const METRICS = Object.freeze([
   { name: 'mask-disagreement-outside-edge-band', tolerance: 0.001, comparator: '<=' },
   { name: 'interior-material-mean-abs-levels', tolerance: 2, comparator: '<=' },
 ]);
-/** Areas every receipt from this build must list as not run. */
-export const REQUIRED_NOT_RUN = Object.freeze(['physical-gpu-execution', 'shader-validation', 'driver-compatibility', 'vram-and-timing']);
+/** Areas every receipt must list as not run, whatever it claims: no evidence in this version can clear one. */
+export const REQUIRED_NOT_RUN = Object.freeze(['physical-gpu-execution', 'shader-validation', 'driver-compatibility', 'vram-and-timing', 'localised-error', 'device-attestation', 'envelope-binding']);

@@ -322,6 +322,7 @@ export default function LandingPage({ signedIn = false }: { signedIn?: boolean }
             <span className="font-semibold">scenographist</span>
           </div>
           <nav aria-label="Footer" className="flex flex-wrap gap-x-[22px] gap-y-2">
+            <a href="/guides" className={`text-muted-foreground hover:text-primary ${focusRing}`}>Guides</a>
             {FOOTER_LINKS.map((l) => (
               <a key={l.label} href={l.href} target="_blank" rel="noopener noreferrer" className={`text-muted-foreground hover:text-primary ${focusRing}`}>
                 {l.label}

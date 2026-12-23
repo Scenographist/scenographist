@@ -50,11 +50,22 @@ export const Q1_FIXTURE = {
     cue: "cue-hold-b",
     shotId: "s12-transition",
     rate: { num: 24, den: 1 },
-    /** Zero-based, inclusive first and last frame of the 48-frame transition. */
+    /** Zero-based, inclusive first and last frame of the 48-frame transition, counted from the cue's release. */
     frames: { first: 0, last: 47 },
     audioSampleRate: 48000,
     /** B retimes the cue by this many seconds. */
     bShiftSeconds: 1,
+    /** Project time where the cue holds and is released (#150: a cue at 1 s is frame 24 and sample 48,000). */
+    hold: {
+      A: { seconds: 1, frame: 24, sample: 48_000 },
+      B: { seconds: 2, frame: 48, sample: 96_000 },
+    },
+    /**
+     * The key light's level from the release, over the whole transition. The
+     * level is a fraction of the light's authored intensity. #150 gives the
+     * length; the linear rise is S09's landed trace (#436).
+     */
+    fade: { startsAt: "release", frames: 48, curve: "linear", from: 0, to: 1 },
   },
   takes: {
     A: { takeId: "take-a", sceneRevision: 7 },
@@ -103,6 +114,8 @@ export interface FixtureClaim {
   ids: string[];
   /** Frame rate the evidence was produced at. */
   rate?: { num: number; den: number };
+  /** Cue timing the evidence shows, in project frames at the Q1 rate. */
+  timing?: { holdFrame: number; fadeFrames: number; fade: "up" | "down" };
 }
 
 /** Problems with a receipt that claims to be about the Q1 fixture. Empty means it names the canonical fixture. */
@@ -119,5 +132,12 @@ export function fixtureClaimProblems(c: FixtureClaim): string[] {
   }
   if (c.rate && (c.rate.num * f.transition.rate.den !== f.transition.rate.num * c.rate.den))
     out.push(`rate ${c.rate.num}/${c.rate.den} fps is not the Q1 ${f.transition.rate.num}/${f.transition.rate.den} fps`);
+  if (c.timing) {
+    const label = c.takeId === f.takes.A.takeId ? "A" : c.takeId === f.takes.B.takeId ? "B" : null;
+    const { hold, fade, cue, track } = f.transition;
+    if (label && c.timing.holdFrame !== hold[label].frame) out.push(`${cue} holds at frame ${c.timing.holdFrame}, take ${label} holds at frame ${hold[label].frame}`);
+    if (c.timing.fadeFrames !== fade.frames) out.push(`${track} fades over ${c.timing.fadeFrames} frames, not ${fade.frames}`);
+    if (c.timing.fade !== "up") out.push(`${track} fades ${c.timing.fade}, not up`);
+  }
   return out;
 }

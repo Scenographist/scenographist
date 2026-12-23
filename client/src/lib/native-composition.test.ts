@@ -28,6 +28,18 @@ describe('native parent-relative world composition', () => {
     expect(nativeRegenerationDiff(world,next,3).changedIds).toEqual(['child']);
     expect(composeNativeWorld(next).instances[1].materialOverrides).toEqual(child.materialOverrides);
   });
+  it('treats a definition list reorder as unchanged and reports inherited movement by instance ID', () => {
+    const definitions = [definition, {...definition,id:'spare'}];
+    const previous = {...world,definitions};
+    const proposed = {...previous,revision:4,definitions:[...definitions].reverse(),instances:[{...group,position:[11,0,5]},child]};
+    const diff = nativeRegenerationDiff(previous,proposed,3);
+    expect(diff.definitionsChanged).toBe(false);
+    expect(diff.changedDefinitionIds).toEqual([]);
+    expect(diff.changedIds).toEqual(['group','child']);
+    const moved = diff.instanceChanges.find(instance => instance.id === 'child');
+    expect(moved?.after.worldMatrix.slice(12,15)).toEqual([11,0,3]);
+    expect(moved?.retainedMaterialOverrides).toEqual([{featureId:'native:panel:body',materialId:'red'}]);
+  });
   it('returns one unmatched override when its member disappears instead of silently applying', () => {
     const diff = nativeRegenerationDiff(world,{...world,revision:4,instances:[group]},3);
     expect(diff.removedOverrides).toEqual([{instanceId:'child',featureId:'native:panel:body',materialId:'red'}]);

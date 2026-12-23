@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "scenographist-npm-audit",
+          "rules": [
+            {
+              "id": "GHSA-2p57-rm9w-gvfp",
+              "shortDescription": {
+                "text": "Security advisory GHSA-2p57-rm9w-gvfp"
+              },
+              "helpUri": "https://github.com/advisories/GHSA-2p57-rm9w-gvfp"
+            },
+            {
+              "id": "transitive-dependency",
+              "shortDescription": {
+                "text": "The package depends on a vulnerable package."
+              }
+            }
+          ]
+        }
+      },
+      "automationDetails": {
+        "id": "dependency-findings/npm-audit/"
+      },
+      "versionControlProvenance": [
+        {
+          "repositoryUri": "https://github.com/Scenographist/scenographist",
+          "revisionId": "2222222222222222222222222222222222222222"
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true
+        }
+      ],
+      "results": [
+        {
+          "ruleId": "GHSA-2p57-rm9w-gvfp",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "example-direct (<1.2.3) is affected by GHSA-2p57-rm9w-gvfp."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "package-lock.json"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "scenoFindingId/v1": "d_2ed55139307fa9439a2cae198ae45cff"
+          },
+          "properties": {
+            "package": "example-direct",
+            "version": "<1.2.3",
+            "severity": "high",
+            "direct": true,
+            "fixAvailable": true
+          }
+        },
+        {
+          "ruleId": "transitive-dependency",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "example-transitive (*) depends on a vulnerable package."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "package-lock.json"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "scenoFindingId/v1": "d_8de027b468a3059af7b0d6bfe05aa2f4"
+          },
+          "properties": {
+            "package": "example-transitive",
+            "version": "*",
+            "severity": "moderate",
+            "direct": false,
+            "fixAvailable": false
+          }
+        }
+      ],
+      "properties": {
+        "evaluation": "evaluated",
+        "reason": null,
+        "run": {
+          "id": "300",
+          "attempt": 1,
+          "job": "npm-audit"
+        },
+        "findingsDigest": "149f598efc66ed501a5297b909475f3faf23ec6fa55f4301229993f9b947254a"
+      }
+    }
+  ]
+}

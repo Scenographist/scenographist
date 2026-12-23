@@ -10,8 +10,13 @@ reason with Retry and Dismiss. Rename stays open with the typed name until the
 server accepts it; an empty name is refused before any request. Copy link
 reports success only after the clipboard write resolves and otherwise leaves a
 selectable link. Tree rows are keyboard-focusable (↑ ↓ move the focused take),
-the first take of a branch names its parent, and Restore on the current take and
-Approve on the approved take are off with visible reasons. The contact sheet
+the first take of a branch names its parent, and Approve on the approved take is
+off with a visible reason. Current names the take last saved or restored, not the
+state of the working scene: when the two differ, the row says what changed and
+Restore asks before replacing it, with the choice to save the working scene as a
+take first (#846). Restore on the current take is off only while they match. The
+confirmed restore carries the scene revision the question was asked about, and the
+server refuses it (409) if the scene has changed since. The contact sheet
 shows Current/Approved on tiles, a selected count, Clear and an explicit Compare
 selected that explains why it is off; Compare has compact A/B pickers, a
 difference count, an overlay colour legend and Home/End on the wipe.

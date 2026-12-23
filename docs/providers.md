@@ -1,5 +1,13 @@
 # Provider register
 
+> **Historical notice (22 December 2026, #440).** This register records the earlier
+> direction for Meshy, Tripo, Rodin, World Labs, SAM 3D on a serverless endpoint,
+> Hunyuan3D-Part, Workers AI and Zoo. Decision D1 in the register of #439 rules out hosted
+> model, CAD and generation services. Do not accept terms, buy credits or set keys on the
+> strength of a row here. The rows stay because current code still reads this register
+> until #372 and #453 replace it, and because saved assets keep their provenance. Spark is
+> a browser library and is not affected.
+
 This register records, for every third-party model, API or library the Worker
 depends on, what we use it for, what its terms say about delivering, storing and
 re-serving the output to paying subscribers, and what it costs.
