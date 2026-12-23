@@ -140,17 +140,21 @@ An item that does not fit is not a failure: the receipt passes when the product
 says so. In all five fixtures the screen overhangs its zone, and in
 `authored-exhibition` the arrival graphic also overhangs the venue.
 
-The product subtracts one polygon from the other. `fitsInside` shares no code
-with it: a box fits when its centre is inside the zone and no part of the zone
-boundary reaches into the box. That catches a notch or spike that misses every
-corner. Edges may touch, and an overhang up to 1e-9 m counts as touching.
-Between 0.9e-9 and 1.1e-9 m the answer is `unmeasured`.
+The product walks the item's outline and asks whether every part of it lies in
+the zone. `fitsInside` shares no code with it: a box fits when its centre is
+inside the zone and no part of the zone boundary reaches into the box. Both
+catch a notch or spike that misses every corner. Edges may touch, and an
+overhang up to 1e-9 m counts as touching. Between 0.9e-9 and 1.1e-9 m the
+receipt's answer is `unmeasured`.
 
 The tests hold 20 hand-worked cases, 1,500 seeded placements compared with the
-product, and 11 altered outputs. They found a product fault: an item turned 270
-or 360 degrees and flush with its zone edge was sometimes reported outside it,
-because of rounding far below 1e-9 m. `polygonWithin` now applies its module's
-1e-9 m tolerance.
+product, 2,000 placements in turned zones whose overhang is known by
+construction, and 11 altered outputs. They and the review of #923 found faults
+in the earlier rule, which used the `polygon-clipping` library: an item flush
+with its zone edge could be reported outside it, reported inside it when 1 mm
+over, or stop the whole analysis with an error. `polygonWithin` no longer uses
+the library. Stand areas and overlaps still do, so an unusual stand outline can
+still stop the analysis.
 
 This is plan geometry of synthetic fixtures. It is not a clearance, access,
 loading or safety assessment.

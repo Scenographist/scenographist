@@ -83,6 +83,31 @@ test('the product and the calculation agree on 1,500 seeded placements, both ans
   assert.ok(tally.true > 200 && tally.false > 200, JSON.stringify(tally));
 });
 
+test('zones turned with the item: 2,000 placements whose overhang is known by construction', () => {
+  // Reported in review of #923: the Boolean library threw on about one in five of these at 270 degrees.
+  let seed = 923;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647, cm = (n: number) => Math.round(n * 100) / 100;
+  const tally = { true: 0, false: 0 };
+  for (let i = 0; i < 2000; i++) {
+    const yaw = [0, 90, 180, 270, 360, 45, 60, -117][Math.floor(random() * 8)], over = [-1e-3, -1e-6, 0, 0, 1e-6, 1e-3][Math.floor(random() * 6)];
+    const x = cm(random() * 6 - 3), z = cm(random() * 6 - 3), width = cm(0.5 + random() * 2), depth = cm(0.5 + random() * 2);
+    const c = Math.cos((yaw * Math.PI) / 180), s = Math.sin((yaw * Math.PI) / 180);
+    // In the item's own frame: the zone's left edge lies `over` inside the item's, its near edge is flush, and it is larger elsewhere.
+    const [l, n, r, f] = [-width / 2 + over, -depth / 2, width / 2 + cm(random()), depth / 2 + cm(random())];
+    const zone = [[l, n], [r, n], [r, f], [l, f]].map(([u, v]) => [x + u * c + v * s, z - u * s + v * c]);
+    const item = box(x, z, width, depth, yaw), expected = over <= 0;
+    assert.equal(fitsInside(item, poly(zone)).fits, expected, 'independent calculation');
+    assert.equal(product(item, zone), expected, JSON.stringify({ item, zone, over }));
+    tally[`${expected}`]++;
+  }
+  assert.ok(tally.true > 500 && tally.false > 500);
+});
+
+test('the placement that made the analysis throw is answered', () => {
+  const zone = [[-2.1762624243200124, -0.6206029104747199], [-0.8312624243200123, -2.9502112466548596], [1.9313586137523466, -1.3552112466548594], [0.5863586137523465, 0.9743970895252805]];
+  assert.equal(product(box(0, -1.05, 2.46, 3.04, 60), zone), true);
+});
+
 let root: string;
 const write = (dir: string) => {
   for (const fixture of EQUIPMENT_FIXTURES) {

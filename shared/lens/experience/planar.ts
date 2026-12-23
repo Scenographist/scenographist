@@ -222,18 +222,26 @@ export function unionInside(
 }
 /**
  * Boundary-inclusive full polygon containment; vertices alone fail for concave venues.
- * An overhang within PLAN_EPSILON_M does not count: a turned box flush with an edge leaves rounding slivers outside it.
+ * Both polygons are simple, so `inner` lies within `outer` when its whole outline does. Each edge is cut where the
+ * outer outline meets it and beside each outer corner; between cuts the outline is straight, so the cuts and midpoints
+ * decide. An overhang up to PLAN_EPSILON_M counts as touching. The Boolean library is not used here: it can throw, or
+ * leave slivers, for turned boxes that sit flush with an edge.
  */
 export function polygonWithin(inner: PlanPolygon, outer: PlanPolygon) {
-  return polygonClipping
-    .difference(asPolygon(inner), asPolygon(outer))
-    .every(([ring, ...holes]) => {
-      const points = ring.map(([x, z]) => ({ x, z }));
-      const perimeter = polygonEdges(points).reduce((n, [a, b]) => n + distance(a, b), 0);
-      // Both are needed: a filled notch has every corner on the edge, and a long sliver can have one corner off it.
-      return (
-        multiArea([[ring, ...holes]]) <= (PLAN_EPSILON_M * perimeter) / 2 &&
-        points.every((p) => pointLocation(p, outer) !== "outside")
-      );
-    });
+  return polygonEdges(inner).every(([a, b]) => {
+    const length = distance(a, b);
+    if (length <= PLAN_EPSILON_M) return pointLocation(a, outer) !== "outside";
+    const cuts = [0, 1];
+    for (const [c, d] of polygonEdges(outer)) {
+      const hit = segmentContact(a, b, c, d);
+      if (hit) cuts.push(...hit.a);
+      cuts.push(clamp(((c.x - a.x) * (b.x - a.x) + (c.z - a.z) * (b.z - a.z)) / (length * length)));
+    }
+    cuts.sort((x, y) => x - y);
+    return cuts.every(
+      (t, i) =>
+        pointLocation(along(a, b, t), outer) !== "outside" &&
+        (i === 0 || pointLocation(along(a, b, (cuts[i - 1] + t) / 2), outer) !== "outside"),
+    );
+  });
 }
