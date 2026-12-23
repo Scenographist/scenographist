@@ -1,7 +1,8 @@
 # Offline Studio edit proposals
 
 The command rail's **Manual preview** opens a typed editor for a width delta,
-world X position, or a left/right position relative to another object. A
+world X position, a left/right position relative to another object, or a move
+[in a named direction](#moving-in-a-direction). A
 designer chooses an explicit number notation (English, French, Turkish or
 Arabic), enters units and reviews the original expression and the computed
 before/after dimensions. An unknown observer, a missing unit or a number with
@@ -33,6 +34,25 @@ Every proposed change is checked against all rules, including rules unrelated
 to the targeted dimension. A missing dependent object is unknown and cannot
 be used to pass a protected rule. These are analytic scene checks, not
 regulatory or fabrication clearance.
+
+## Moving in a direction
+
+**Move in a direction** covers upstage, downstage, left, right, in front, behind,
+up and down (#554). The distance starts at the object's present place or at
+another object, either between centres or as the clear gap. `spatial-meaning.ts`
+works out the world direction, so the sides are the ones in
+[its table](spatial-meaning.md).
+
+- It asks whose side when left, right, in front or behind is chosen without one.
+- It asks for upstage, downstage or the object's own side when "in front" or
+  "behind" is from the audience or performer.
+- Only the chosen direction changes. The preview shows the centre distance in
+  that direction before and after. A negative number means the other side.
+- A blocked move lists its reasons and offers no alternatives, because it can
+  change two axes at once.
+
+Undo on an older build still works, because it uses the saved inverse move. That
+build refuses a new preview of this kind, and refuses to apply one still open.
 
 ## When an edit is blocked
 

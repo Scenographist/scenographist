@@ -37,6 +37,8 @@ type Target = { before: number; after: number; field: "x" | "y" | "z" | "width" 
 
 /** The one number this action changes, its allowed range in micrometres, and how to say a new result in the action's own terms. */
 function targetOf(scene: Scene, action: WorkspaceAction): Target | null {
+  // A move in a direction can change two axes at once, so no single number can be searched.
+  if (action.kind === "offset") return null;
   const o = scene.objects.find(x => x.id === action.target), metres = spatialMetres(action.quantity);
   if (!o || metres === null) return null;
   const bounded = takesBounds(o.kind), { bounds } = scene;
