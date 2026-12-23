@@ -131,13 +131,8 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
       setInput(null);
     }
   },[accountId]);
-  // The sheet opens from an event, not a Radix trigger, so remember the
-  // control that opened it (the Brief, for ⌘/Ctrl+Enter) to return focus (#134).
-  const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const open = (e: Event) => {
-      if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body)
-        opener.current = document.activeElement;
       setInput({ value: (e as CustomEvent<NewSceneInput>).detail, id: ++sequence.current,accountId:activeAccount.current });
     };
     window.addEventListener("scenographist:new-scene", open);
@@ -157,14 +152,6 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
     >
       <SheetContent
         className="w-full sm:max-w-5xl overflow-y-auto"
-        onCloseAutoFocus={(e) => {
-          const target = opener.current;
-          opener.current = null;
-          if (target?.isConnected) {
-            e.preventDefault();
-            target.focus();
-          }
-        }}
       >
         <SheetHeader>
           <SheetTitle>New scene</SheetTitle>

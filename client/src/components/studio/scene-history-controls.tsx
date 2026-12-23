@@ -18,7 +18,7 @@ export function SceneHistoryControls({history,shortcuts=true,icons=false}:{histo
 function HistoryShortcuts({canUndo,canRedo,undo,redo}:{canUndo:boolean;canRedo:boolean;undo:()=>void;redo:()=>void}){
  const undoEnabled=useCallback(()=>canUndo && !typingIn(document.activeElement),[canUndo]);
  const redoEnabled=useCallback(()=>canRedo && !typingIn(document.activeElement),[canRedo]);
- useShortcut({id:'studio-undo-edit',key:'mod+z',label:'Studio: undo scene object edit',run:undo,enabled:undoEnabled});
- useShortcut({id:'studio-redo-edit',key:'mod+shift+z',label:'Studio: redo scene object edit',run:redo,enabled:redoEnabled});
+ useShortcut({id:'studio-undo-edit',key:'mod+z',label:'Studio: undo scene object edit',run:undo,enabled:undoEnabled,reserved:true});
+ useShortcut({id:'studio-redo-edit',key:'mod+shift+z',label:'Studio: redo scene object edit',run:redo,enabled:redoEnabled,reserved:true});
  return null;
 }

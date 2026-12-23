@@ -37,6 +37,7 @@ import { MaterialPalette } from "@/components/studio/material-palette";
 import { ExplodeSlider } from "@/components/studio/part-view";
 import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
 import { ExportDialog } from "@/components/export/ExportDialog";
+import { focusFirstOf } from "@/lib/return-focus";
 import { ViewpointEditor } from "@/components/review/viewpoint-editor";
 import { RehearsalDock } from "@/components/rehearsal/rehearsal-dock";
 import type { CameraPose } from "@/components/studio/viewport";
@@ -805,7 +806,7 @@ export default function Studio() {
         notes={fieldNotes} onNote={setFieldNote} goTo={goTo} onCamera={(p) => (pose.current = p)}
         inspector={<Inspector scene={scene} object={selectedObject} selection={selection} mode={mode} onSelect={setSelected} onEdit={edit} disabled={query.pending} />}
       /> : <>{fieldReturn && <FieldReturnNotice scene={scene} selected={selected} view={guided ? guidedView : undefined}
-        measurement={fieldMeasurement} drafts={Object.keys(fieldNotes).length} onDismiss={() => setFieldReturn(false)} />}
+        measurement={fieldMeasurement} drafts={Object.keys(fieldNotes).length} onDismiss={() => { setFieldReturn(false); focusFirstOf([fieldEntry.current, guidedButton.current]); }} />}
       {guided ? <GuidedStudio
         scene={scene} selected={selected} tool={tool} mobile={mobile}
         onSelect={choose} setSelected={setSelected} onEdit={edit} disabled={query.pending} assetUrl={resolveAsset}
