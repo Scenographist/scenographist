@@ -15,6 +15,12 @@
 import type { Env } from "../env";
 import type { GenerationMessage } from "../queue";
 import { SubmissionUnknown } from "../lib/providerHttp";
+import {
+  PROCESSING_INTERRUPTED,
+  PROVIDER_OUTCOME_UNKNOWN,
+  requiresReconciliation,
+  SUBMISSION_INTERRUPTED,
+} from "../lib/job-reconciliation";
 import { assertProvider } from "../services/providers";
 import { priceFor } from "../services/pricing";
 import { copyProviderAsset } from "../lib/providerAsset";
@@ -235,17 +241,6 @@ export class GenerationJob implements DurableObject {
       await this.endJob();
       return;
     }
-    try {
-      await assertJobSource(this.env, job);
-    } catch (error) {
-      await this.stopRemote(job);
-      await this.fail(
-        job,
-        error instanceof Error ? error.message : "The source is unavailable",
-      );
-      return;
-    }
-
     if (job.stage === "submitting") {
       const row = await this.env.DB.prepare(
         "SELECT status FROM generation_jobs WHERE id = ?",
@@ -255,7 +250,8 @@ export class GenerationJob implements DurableObject {
       if (row?.status === "running")
         await this.fail(
           job,
-          "Submission interrupted; inspect the provider before retrying",
+          SUBMISSION_INTERRUPTED,
+          { reconciliation: true },
         );
       else
         await this.recoverEnqueue(
@@ -271,7 +267,18 @@ export class GenerationJob implements DurableObject {
     if (job.pollInFlight) {
       await this.fail(
         job,
-        "Processing interrupted; inspect the provider before retrying",
+        PROCESSING_INTERRUPTED,
+        { reconciliation: true },
+      );
+      return;
+    }
+    try {
+      await assertJobSource(this.env, job);
+    } catch (error) {
+      await this.stopRemote(job);
+      await this.fail(
+        job,
+        error instanceof Error ? error.message : "The source is unavailable",
       );
       return;
     }
@@ -309,7 +316,7 @@ export class GenerationJob implements DurableObject {
       result = await adapter.poll(key, job, adapterConfig(this.env, adapter));
     } catch (error) {
       if (error instanceof SubmissionUnknown) {
-        await this.fail(job, error.message);
+        await this.fail(job, error.message, { reconciliation: true });
         return;
       }
       // A transient provider error shouldn't kill the job; re-arm and try again
@@ -498,9 +505,13 @@ export class GenerationJob implements DurableObject {
 
   private async stopRemote(job: Omit<JobState,"attempts">) {
     const adapter = findAdapter(job.kind, job.provider);
-    if (job.taskId && adapter?.cancel && !adapterProblem(this.env, adapter))
-      await adapter.cancel(this.env[adapter.secret] as string, job, adapterConfig(this.env, adapter))
-        .catch(() => console.error(`Job ${job.jobId} provider cancellation failed`));
+    if (!job.taskId || !adapter?.cancel || adapterProblem(this.env, adapter)) return;
+    const row = await this.env.DB.prepare(
+      "SELECT status,status_reason,error FROM generation_jobs WHERE id = ? AND user_id = ?",
+    ).bind(job.jobId, job.userId).first<{ status: string; status_reason: string | null; error: string | null }>();
+    if (row && requiresReconciliation(row)) return;
+    await adapter.cancel(this.env[adapter.secret] as string, job, adapterConfig(this.env, adapter))
+      .catch(() => console.error(`Job ${job.jobId} provider cancellation failed`));
   }
 
   private async reschedule(job: JobState): Promise<void> {
@@ -717,7 +728,7 @@ export class GenerationJob implements DurableObject {
       await this.notify(job, "succeeded", 100);
     } catch (error) {
       console.error(`Job ${job.jobId} store failed`);
-      await this.fail(job, "Could not store the generated files", settledHere);
+      await this.fail(job, "Could not store the generated files", { settledHere });
       await this.discardUnadmitted();
     }
   }
@@ -725,20 +736,21 @@ export class GenerationJob implements DurableObject {
   private async fail(
     job: JobState,
     message: string,
-    settledHere = false,
+    { settledHere = false, reconciliation = false } = {},
   ): Promise<void> {
     const time = new Date().toISOString();
     const failed = await this.env.DB.prepare(
-      "UPDATE generation_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN " +
+      "UPDATE generation_jobs SET status = 'failed', status_reason = ?, error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN " +
         (settledHere
           ? "('queued','running','succeeded')"
           : "('queued','running')"),
     )
-      .bind(message, time, time, job.jobId, job.userId)
+      .bind(reconciliation ? PROVIDER_OUTCOME_UNKNOWN : null, message, time, time, job.jobId, job.userId)
       .run();
     await this.endJob();
     if (!failed.meta.changes) return;
     await this.notify(job, "failed", job.progress ?? 0, message);
+    if (reconciliation) return;
     const adapter = findAdapter(job.kind, job.provider);
     await adapter
       ?.failed?.(this.env, job, message)
