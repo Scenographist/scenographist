@@ -146,6 +146,8 @@ test('closing the sheet after a refusal and opening another project shows no sta
   await brief.getByRole('textbox', { name: 'Brief' }).fill('A second synthetic brief: one small room with a table and two chairs');
   await brief.getByRole('textbox', { name: 'Brief' }).press('ControlOrMeta+Enter');
   await expect(page.getByRole('dialog')).toBeVisible();
+  // The second run finishes (recorded reply) and still shows no earlier error.
+  await expect(page.getByLabel('Element 1', { exact: true })).toHaveValue('Bench');
   await expect(page.getByRole('alert').filter({ hasText: 'Synthetic outage' })).toHaveCount(0);
 });
 
