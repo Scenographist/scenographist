@@ -552,20 +552,60 @@ test('signed approvals: a batch that is already queued is not sent again without
   assert.equal(r.env.INTEL_QUEUE.sent.length, sent);
   assert.deepEqual(r.logs.filter((l) => l.event === 'replay-approvals-refused').map((l) => l.reason), ['bad-signature', 'no-approval-key']);
   // It does not stay queued for good: the sweep makes it a dead letter the owner can approve again.
-  assert.equal(await sweepStuckQueued(r.env.INTEL_DB, { now: r.clock.now + STUCK_QUEUED_SECONDS + 1, limit: 10 }), 1);
+  assert.equal(await sweepStuckQueued(r.env.INTEL_DB, { now: r.clock.now + STUCK_QUEUED_SECONDS + APPROVAL_MAX_AGE_SECONDS + 1, limit: 10 }), 1);
   assert.deepEqual(lifecycle(r, id), { state: 'dead-lettered', seq: 4 });
 });
 
-test('overlapping dispatchers may send one approval twice; it is processed once', async () => {
+test('overlapping dispatchers can send one approval twice; it is processed once', async () => {
   const r = rig();
   const id = await deadLettered(r);
   approve(r, id, 2);
-  const sent = r.env.INTEL_QUEUE.sent.length;
-  await Promise.all([dispatch(r), dispatch(r), dispatch(r)]);
-  assert.ok(r.env.INTEL_QUEUE.sent.length > sent);
+  const queue = r.env.INTEL_QUEUE;
+  const sent = queue.sent.length;
+  // The first dispatcher is held inside its send while a second one runs from start to end.
+  const send = queue.sendBatch.bind(queue);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => void (release = resolve));
+  let entered = () => {};
+  const inside = new Promise<void>((resolve) => void (entered = resolve));
+  queue.sendBatch = async (messages) => {
+    queue.sendBatch = send;
+    entered();
+    await held;
+    await send(messages);
+  };
+  const first = dispatch(r);
+  await inside;
+  assert.equal((await dispatch(r)).replayed, 1);
+  release();
+  assert.equal((await first).replayed, 1);
+  assert.equal(queue.sent.length, sent + 2, 'sent twice');
   assert.equal(one(r.env.INTEL_DB, 'SELECT count(*) AS n FROM dlq_replays WHERE sent_at IS NOT NULL')!.n, 1);
   assert.deepEqual(lifecycle(r, id), { state: 'queued', seq: 3 }, 'moved once');
   assert.equal((await dispatch(r)).replayed, 0, 'and never again after it is recorded');
+  assert.deepEqual(await consume(r, queue.sent.slice(sent).map((m) => delivered(m)), { process: async () => ({ ok: true }) }), ['processed', 'duplicate']);
+  assert.equal(events(r, id).filter((e) => e === 'queued->processed').length, 1);
+});
+
+test('the sweep waits for a message sent on the approval\'s last day whose record was lost, and for an approval dated just ahead', async () => {
+  const r = rig();
+  const id = await deadLettered(r);
+  const at = new Date(r.clock.now * 1000).toISOString();
+  approve(r, id, 2, { at });
+  // Queued on day 0, sent on day 7, and sent_at never recorded: the message may live until day 21.
+  assert.ok(await transitionBatch(r.env.INTEL_DB, { batchId: id, kind: KIND, from: 'dead-lettered', seq: 2, to: 'queued', at }));
+  const until = r.clock.now + APPROVAL_MAX_AGE_SECONDS + 14 * 86_400;
+  assert.equal(await sweepStuckQueued(r.env.INTEL_DB, { now: until, limit: 10 }), 0);
+  assert.equal(await sweepStuckQueued(r.env.INTEL_DB, { now: until + 86_401, limit: 10 }), 1);
+
+  for (const [ahead, form, swept] of [[0, 'Z', 0], [0, '.0Z', 0], [APPROVAL_CLOCK_SKEW_SECONDS, '.000Z', 0], [APPROVAL_CLOCK_SKEW_SECONDS, 'Z', 0], [APPROVAL_CLOCK_SKEW_SECONDS + 2, '.000Z', 1]] as const) {
+    const r2 = rig();
+    const id2 = await deadLettered(r2);
+    const now = r2.clock.now + STUCK_QUEUED_SECONDS + 86_400;
+    approve(r2, id2, 2, { at: new Date((now + ahead) * 1000).toISOString().replace('.000Z', form) });
+    await transitionBatch(r2.env.INTEL_DB, { batchId: id2, kind: KIND, from: 'dead-lettered', seq: 2, to: 'queued', at: new Date(r2.clock.now * 1000).toISOString() });
+    assert.equal(await sweepStuckQueued(r2.env.INTEL_DB, { now, limit: 10 }), swept, `${ahead} s ahead, ${form}`);
+  }
 });
 
 test('signed approvals: the table needs a well-formed signature, and a correction cannot move an approval or mark it sent', async () => {
@@ -675,13 +715,14 @@ test('the stuck-queued sweep dead-letters only batches whose message outlived th
   assert.deepEqual(lifecycle(r2, id), { state: 'queued', seq: 3 });
   const replayQueuedAt = Date.parse(one(r2.env.INTEL_DB, 'SELECT updated_at FROM batch_lifecycle WHERE batch_id = ?', id)!.updated_at as string) / 1000;
   const later = replayQueuedAt + STUCK_QUEUED_SECONDS + 86_400;
-  // Past the bound its approval has expired, so nothing would send it: swept. In a copy, since the rest needs it queued.
+  // Past the bound and its approval's validity, no message can be left: swept. In a copy, since the rest needs it queued.
   const expired = rig();
   const expiredId = await deadLettered(expired);
   approve(expired, expiredId, 2);
   expired.env.INTEL_QUEUE.down = true;
   await dispatch(expired);
-  assert.equal(await sweepStuckQueued(expired.env.INTEL_DB, { now: later, limit: 10 }), 1, 'an expired approval holds nothing back');
+  assert.equal(await sweepStuckQueued(expired.env.INTEL_DB, { now: later, limit: 10 }), 0, 'a send may have gone unrecorded');
+  assert.equal(await sweepStuckQueued(expired.env.INTEL_DB, { now: later + APPROVAL_MAX_AGE_SECONDS, limit: 10 }), 1, 'an expired approval holds nothing back');
   const ahead = rig();
   const aheadId = await deadLettered(ahead);
   approve(ahead, aheadId, 2, { at: '2099-01-01T00:00:00.000Z' });
@@ -1055,7 +1096,7 @@ test('static: the owner approval key and its check are pinned, and only tests re
   assert.ok(bindingFindings('index.ts', own).some((f) => /names approvalKey/.test(f)));
   // A local checkApproval cannot stand in for the reviewed one.
   const queue = read('intelligence-worker/src/queue.ts');
-  const shadow = `${queue.replace('import { checkApproval, ', 'import { ')}\nasync function checkApproval(): Promise<null> { return null; }\n`;
+  const shadow = `${queue.replace(' checkApproval, ', ' ')}\nasync function checkApproval(): Promise<null> { return null; }\n`;
   assert.ok(bindingFindings('queue.ts', shadow).some((f) => /checkApproval/.test(f)));
 });
 

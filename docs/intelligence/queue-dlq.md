@@ -193,9 +193,10 @@ never swept. A batch is swept only if all of these hold:
   earlier send failed, and the dispatcher still owes it). Only an approval
   for the dead letter just before the current `queued` event counts
   (`r.seq = l.seq - 1`), and only if it was sent within the bound, or is
-  unsent and was signed within the bound. An unsent approval that has
-  expired no longer keeps its batch `queued`: the sweep dead-letters the
-  batch at a new `seq`, and the owner approves that one. An
+  unsent and was signed within the bound plus its 7 days of validity (22
+  days): its message may have been sent on the last day and the record lost.
+  After that the sweep dead-letters the batch at a new `seq`, and the owner
+  approves that one. An
   old approval that was never sent, because its batch moved on, does not
   keep a later stuck batch from being swept (second review of #674,
   finding 3).
@@ -205,19 +206,22 @@ most 1,000 batches a run, oldest first.
 
 ### Migration 0003 was edited after it merged
 
-D1 refuses a `GLOB` pattern longer than 50 bytes, so 0003 as first merged
-fails there. It was corrected in place. Wrangler records migrations by name
+D1 refuses a `GLOB` pattern longer than 50 bytes. 0003 as first merged is
+still accepted there, but every `INSERT` of an approval then fails. It was corrected in place. Wrangler records migrations by name
 and never applies one again, so a database that already lists
 `0003_queue_dlq.sql` does not get the correction. Before the first deploy, the
 owner checks each intelligence database:
 
 ```sql
-SELECT name FROM d1_migrations WHERE name = '0003_queue_dlq.sql';
+SELECT instr(sql, 'substr(approved_at, 1, 10) GLOB') > 0 AS corrected
+FROM sqlite_master WHERE type = 'table' AND name = 'dlq_replays';
 ```
 
-No row: nothing to do. A row: compare `SELECT sql FROM sqlite_master WHERE name
-= 'dlq_replays'` with the file. If they differ, export the table, follow
-"Rollback" below for 0005 and 0003, and apply the migrations again.
+| Result | Meaning |
+|---|---|
+| No row | 0003 was never applied. Nothing to do. |
+| `1` | The corrected version. Nothing to do. |
+| `0` | The first version. Export `dlq_status`, `dlq_replays` and `batch_dead_letters`, follow "Rollback" below (skip the 0005 script if 0005 is not in `d1_migrations`), then apply the migrations again. |
 
 ## Owner-approved replay
 
@@ -332,7 +336,7 @@ id, kind, seq and reason:
 | `no-approval-key` | No key is pinned. |
 | `unsigned` | The row is older than migration 0005 and has no signature. |
 | `bad-signature` | Not signed by the pinned key over exactly these values. |
-| `expired` | Signed more than 7 days ago. Sign again with `--correct`. |
+| `expired` | Signed more than 7 days ago. Sign again with `--correct`. If the sweep has dead-lettered the batch since, approve its new `seq` instead: correcting the old row does nothing. |
 | `not-yet-valid` | Dated more than 5 minutes ahead. Check the signing computer's clock. |
 
 Refused approvals do not hold back valid ones: one run reads up to 1,000
@@ -384,7 +388,9 @@ sends it, for as long as the approval is valid.
 The batch moves once and `sent_at` is set once, but the message itself can be
 sent more than once: by two dispatches that overlap, or after a crash between
 steps 2 and 3. The consumer then processes it once, as for any message. Each
-overlapping run counts it in its own `replayed` number. If the batch is
+overlapping run counts it in its own `replayed` number. If an owner signs again
+and a dispatch sends in the moment between the sweep's read and its write, the
+batch can still be dead-lettered under that message; approve its new `seq`. If the batch is
 processed before a crashed run could set `sent_at`, the approval stays without
 one, so `sent_at IS NULL` does not prove that nothing was sent; the batch's
 events do.

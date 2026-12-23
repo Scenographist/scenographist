@@ -11,7 +11,7 @@
 // with it is decided by the batch's lifecycle state in D1, not by having
 // seen the message before. Processing must be idempotent too.
 
-import { checkApproval, OWNER_APPROVAL_PUBLIC_KEY, type ApprovalRefusal } from './approvals.ts';
+import { APPROVAL_CLOCK_SKEW_SECONDS, APPROVAL_MAX_AGE_SECONDS, checkApproval, OWNER_APPROVAL_PUBLIC_KEY, type ApprovalRefusal } from './approvals.ts';
 import { OUTBOX_CONTRACT, OUTBOX_TOPIC, pendingOutbox, transitionBatch, type OutboxMessage } from './metadata.ts';
 import { quarantineKey, readKillSwitch, type D1Batchable, type D1Like, type D1Statement, type R2Readable } from './stores.ts';
 import { sha256Hex } from './verify.ts';
@@ -316,7 +316,7 @@ const APPROVALS_SQL =
   'SELECT r.batch_id, r.kind, r.seq, r.approved_at, r.reason, r.signature, l.state, l.seq AS lseq, o.payload FROM dlq_replays r JOIN batch_lifecycle l ON l.batch_id = r.batch_id AND l.kind = r.kind JOIN outbox o ON o.batch_id = r.batch_id AND o.kind = r.kind WHERE r.sent_at IS NULL AND ((l.state = \'dead-lettered\' AND l.seq = r.seq) OR (l.state = \'queued\' AND l.seq = r.seq + 1)) ORDER BY r.approved_at, r.batch_id, r.kind LIMIT ?1 OFFSET ?2';
 const APPROVAL_SENT_SQL = 'UPDATE dlq_replays SET sent_at = ?4 WHERE batch_id = ?1 AND kind = ?2 AND seq = ?3 AND sent_at IS NULL';
 const STUCK_SQL =
-  'SELECT l.batch_id, l.kind, l.seq FROM batch_lifecycle l WHERE l.state = \'queued\' AND l.updated_at < ?1 AND NOT EXISTS (SELECT 1 FROM dlq_replays r WHERE r.batch_id = l.batch_id AND r.kind = l.kind AND r.seq = l.seq - 1 AND (r.sent_at >= ?1 OR (r.sent_at IS NULL AND r.approved_at >= ?1 AND r.approved_at <= ?3))) ORDER BY l.updated_at LIMIT ?2';
+  'SELECT l.batch_id, l.kind, l.seq FROM batch_lifecycle l WHERE l.state = \'queued\' AND l.updated_at < ?1 AND NOT EXISTS (SELECT 1 FROM dlq_replays r WHERE r.batch_id = l.batch_id AND r.kind = l.kind AND r.seq = l.seq - 1 AND (r.sent_at >= ?1 OR (r.sent_at IS NULL AND r.approved_at >= ?3 AND r.approved_at <= ?4))) ORDER BY l.updated_at LIMIT ?2';
 
 /**
  * Sends undispatched outbox messages and approved replays to INTEL_QUEUE,
@@ -409,15 +409,20 @@ export async function dispatchOutbox(db: D1Batchable, producer: QueueProducer, p
  * longer ago than STUCK_QUEUED_SECONDS, with no replay sent since then and
  * none the dispatcher could still send (every delivery failed to reach D1,
  * the message went to the dead-letter queue, or it expired). An unsent
- * approval older than the bound, or dated ahead of now, is refused by
- * approvals.ts and holds nothing back. At most `limit` per run, oldest first.
+ * approval may have been sent with the record lost, as late as its last valid
+ * day, so it holds its batch for the bound plus its own validity. One dated
+ * further ahead than approvals.ts allows holds nothing back. At most `limit`
+ * per run, oldest first.
  */
 export async function sweepStuckQueued(db: D1Batchable, p: { now: number; limit: number }): Promise<number> {
   const cutoff = new Date((p.now - STUCK_QUEUED_SECONDS) * 1000).toISOString();
   const at = new Date(p.now * 1000).toISOString();
+  const oldest = new Date((p.now - STUCK_QUEUED_SECONDS - APPROVAL_MAX_AGE_SECONDS) * 1000).toISOString();
+  // One second more: times are compared as text, where `…:00Z` sorts after `…:00.000Z`.
+  const newest = new Date((p.now + APPROVAL_CLOCK_SKEW_SECONDS + 1) * 1000).toISOString();
   const { results } = await db
     .prepare(STUCK_SQL)
-    .bind(cutoff, p.limit, at)
+    .bind(cutoff, p.limit, oldest, newest)
     .all<{ batch_id: string; kind: string; seq: number }>();
   let n = 0;
   for (const r of results ?? []) if (await deadLetter(db, { batchId: r.batch_id, kind: r.kind, seq: r.seq, reason: 'stuck-queued', attempts: 0, at })) n++;
