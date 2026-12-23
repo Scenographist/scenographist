@@ -13,9 +13,9 @@ Nothing here changes the `npm-audit` job, its `--audit-level=low` threshold,
 `dependency-review.yml` or `ci-gate`. #467 stays the authority for the gate.
 This module records evidence only and does not upgrade any dependency.
 
-The schema is provisional. SCENO-INT-03 (#583, Session 01) owns the closed
-schemas. Until it lands, `validateFindings()` and `validateDelta()` are the
-closed checks.
+The shared schemas of #583 have no dependency kind, so `validateFindings()` and
+`validateDelta()` are the closed checks. Digests use the same canonical JSON as
+#583's `recordDigest()`.
 
 ## Outage versus finding
 

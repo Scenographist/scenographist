@@ -25,8 +25,8 @@
 // registry (titles, messages) is not stored: findings keep a package name,
 // version or range, severity, GHSA ID and advisory URL.
 //
-// The schema is provisional: SCENO-INT-03 (#583) owns the closed schemas;
-// validateFindings() and validateDelta() are the closed checks until it lands.
+// #583 has no dependency kind, so validateFindings() and validateDelta() are
+// the closed checks of these documents.
 //
 // Usage:
 //   node scripts/intelligence/dependency-findings.mjs audit <out.json> --sha <40-hex> [--repository o/n] [-- <extra npm audit args>]
