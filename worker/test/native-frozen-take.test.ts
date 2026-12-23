@@ -114,6 +114,11 @@ it('seals the editable A/B inputs and regenerates compiled bytes from frozen fil
   const derivedKey = `users/${owner.id}/projects/${created.projectId}/takes/${b}/native-world-take-v1/compiled/${frozenB.digest}.json`;
   const derived = await env.BUCKET.get(derivedKey);
   expect(await derived?.text()).toBe(original);
+  // The compiled form is derived, never edited: no method writes or deletes it.
+  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+    expect((await requestAs(owner, path(b) + '/compiled', json(method, { compiled: 'edited' }))).status, method).toBe(404);
+  }
+  expect(await (await env.BUCKET.get(derivedKey))?.text()).toBe(original);
   await env.BUCKET.put(derivedKey, 'modified');
   expect((await compile(b)).status).toBe(409);
   await env.BUCKET.delete(derivedKey);
