@@ -17,7 +17,8 @@
 | --- | --- |
 | `untrusted-verification` | the receipt doesn't match the digest supplied separately by the verifier |
 | `not-isolated-pass` | not a pass, or made without filesystem and network isolation |
-| `not-independent` | the verifier wrote the patch, or a name isn't a plain identifier |
+| `untrusted-qualification` | the qualification's digest isn't the digest of its own contents, or it has another schema |
+| `not-independent` | the verifier wrote the patch, whoever wrote a patch signed the package, or a name isn't a plain identifier |
 | `other-change` | the receipt starts at another commit, or its result isn't the exact tree of the fixed commit |
 | `nothing-approved` | the memory holds only the empty baseline |
 | `not-the-approved-generation` | the signed package isn't exactly the promoted generation, even if its signature is valid |
@@ -28,12 +29,12 @@
 ## Revocation and rollback
 
 - Read through `LearningLoop.read`, not the store, so that a change on the memory side takes effect at once.
-- `rollback(target)` is for the supervising operator. It moves the memory, then the store. If the older package no longer passes every check, the store is left disabled.
-- After a revocation, call `follow()`. A package signed under the old epoch can't be reused: the reviewer signs the surviving generation again, as the next number in the lineage.
+- `rollback(target)` is for the supervising operator. It switches the store off, moves the memory, then reactivates the older package. If the store can't be switched off, nothing moves. If the older package no longer passes every check, the store is left disabled.
+- After a revocation, call `follow()`. It returns the digest of the package only if that package can be read now, and otherwise null. A package signed under the old epoch can't be reused: the reviewer signs the surviving generation again, as the next number in the lineage.
 
 ## Limits
 
-- The memory lasts only as long as the process, unless it is kept in a file ([memory-store.md](memory-store.md)). The link between its generations and installed packages always ends with the process. After a restart, `LearningLoop.read` works again as soon as the memory has been reopened, but `follow` and `rollback` disable the package, and the reviewer must sign it again.
+- The memory lasts only as long as the process, unless it is kept in a file ([memory-store.md](memory-store.md)). The link between its generations and installed packages always ends with the process. After a restart the signed package is still on disk, but `LearningLoop.read` refuses it until the memory has been reopened or rebuilt. A new `LearningLoop` then keeps the package if it is still the right one. If it can't be read when `follow()` is first called, for example while the kill switch is engaged, it is disabled and has to be signed again.
 - The owner states `sourceTasks`. A wrong list could let a task a repair was learned from count as fresh.
 - The tests use a synthetic repository, fixed test keys and synthetic model outputs. They show that the parts fit and refuse. They are not evidence for any intelligence level.
 - Where the host has no Bubblewrap sandbox, the tests write the isolated receipt by hand. Hosts with it run the real check.

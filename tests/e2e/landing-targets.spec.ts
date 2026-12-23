@@ -39,12 +39,18 @@ async function nativeHits(page: Page, cdp: CDPSession, selector: string) {
 for (const [width,height] of [[320,844],[390,844],[844,390]]) {
   test('Landing controls have reachable hit surfaces at '+width+'x'+height,async({page,context})=>{
     await page.setViewportSize({width,height});
+    // Authored prices: a plan without one has no link to measure (#132).
+    await page.route('**/api/stripe/products',route=>route.fulfill({json:{data:['studio','production'].map(tier=>({
+      id:`fixture-${tier}`,name:tier,description:null,active:true,metadata:{tier},
+      prices:[{id:`fixture-price-${tier}`,unit_amount:1200,currency:'usd',active:true,lookup_key:tier,recurring:{interval:'month'}}],
+    }))}}));
     await page.goto('/');
     await expect(page.getByRole('group',{name:'Choose image'}).getByRole('button').first()).toBeVisible();
     // The plan links render only once GET /api/stripe/products settles (success or
     // error); until then #plans shows skeletons with aria-busy=true. Count after it.
     await expect(page.locator('#plans')).toHaveAttribute('aria-busy','false');
-    await expect(page.locator('#plans a[href^="/login?next=checkout&tier="]')).toHaveCount(3);
+    await expect(page.locator('#plans a[href^="/login?next=checkout&tier="]')).toHaveCount(2);
+    await expect(page.locator('#plans a[href="/login"]')).toHaveCount(1);
     const header=page.getByRole('banner');
     for(const link of await header.getByRole('link').all()){
       if(!await link.isVisible())continue;

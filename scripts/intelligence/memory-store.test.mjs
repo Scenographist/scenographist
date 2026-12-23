@@ -58,7 +58,7 @@ function fixture(t) {
     const body = { schema: 'sceno.intelligence.repair-qualification/v1', status: 'verified', reason: 'synthetic', record: repair, fingerprint, beforeSha: before, afterSha: after, patchSha256,
       reproduction: { workflow: { runId: 1001 } }, regression: { workflow: { runId: 1002 } } };
     const digest = recordDigest(body);
-    qualified.set(digest, { verifier: 'regression-local', sourceTasks: [] });
+    qualified.set(digest, { verifier: 'regression-local', sourceTasks: [], author: 'agent-local' });
     const pending = requestReview({ repository, testedSha: after, subject: { kind: 'repair', digest: recordDigest(repair) }, producer, at: '2026-12-20T10:00:00Z' });
     authority().submit(pending);
     const admission = authority().decide(pending.id, recordDigest(pending), { decision: 'approved', reviewer, rights, killSwitchEngaged: false, at: '2026-12-20T10:30:00Z', ...signer });
@@ -99,6 +99,7 @@ test('a restart keeps the promoted knowledge, the learner level and the receipts
   assert.equal(f.open().assess(score).progression.state.openings, 1);
   assert.deepEqual(f.open().active(), generation);
   assert.equal(f.open().approved().entries.length, 1);
+  assert.equal(f.open().approved().entries[0].author, 'agent-local', 'the author check needs this after a restart too');
   assert.equal(f.open().assess(score).code, 'evaluation-used');
   assert.equal(f.open().promote(generation, receipt).code, 'stale-or-invalid-generation');
   const again = f.open().assess(f.evidence('curriculum', [generation], {}));
@@ -279,6 +280,10 @@ test('with the learning loop: installed knowledge stays readable after a restart
   start().install(signLearned({ memory: f.open(), repository, rights, expiresAt: '2026-12-20T13:00:00.000Z', ...signer }, options));
   assert.equal(start().read('evaluation', after).evidence.length, 1);
   rejects(() => start().read('retrieval', after), 'purpose-denied');
-  f.open().rollback(parent.digest);
-  rejects(() => start().read('evaluation', after), 'out-of-step');
+  const held = start().follow();
+  assert.ok(held, 'a new loop keeps the package that is still right');
+  assert.equal(start().read('evaluation', after).evidence.length, 1);
+  start().rollback(parent.digest);
+  assert.equal(f.open().active().digest, parent.digest, 'the rollback went through the file');
+  assert.equal(start().read('evaluation', after), null, 'and nothing is installed any more');
 });

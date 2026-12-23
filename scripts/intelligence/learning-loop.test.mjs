@@ -33,6 +33,9 @@ const key = (seed) => createPrivateKey({ key: Buffer.concat([Buffer.from('302e02
 const reviewer = { role: 'reviewer', principal: 'reviewer-local' };
 const reviewerKey = key(7);
 const signer = { keyId: reviewer.principal, privateKey: reviewerKey };
+// Whoever wrote the patches also holds an active reviewer key.
+const patchAuthor = { role: 'reviewer', principal: 'agent-local' };
+const authorSigner = { keyId: patchAuthor.principal, privateKey: key(9) };
 const RIGHTS = { retrieval: 'granted', evaluation: 'granted', 'repair-guidance': 'granted', training: 'denied' };
 const curriculum = JSON.parse(readFileSync(new URL('./fixtures/curriculum/curriculum.json', import.meta.url), 'utf8'));
 const tasks = Array.from({ length: 6 }, (_, i) => ({ id: `task-${i}`, capability: 'openings', level: 1, introducedRound: 10 }));
@@ -101,7 +104,7 @@ function fixture(t) {
   const repo = repository(t);
   const dir = mkdtempSync(join(tmpdir(), 'sceno-loop-store-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const publicKeys = [[reviewer, reviewerKey], [{ role: 'producer', principal: 'producer-local' }, key(8)]].map(([who, k]) => ({
+  const publicKeys = [[reviewer, reviewerKey], [patchAuthor, authorSigner.privateKey], [{ role: 'producer', principal: 'producer-local' }, key(8)]].map(([who, k]) => ({
     keyId: who.principal, identity: who.role, algorithm: 'Ed25519', status: 'active', publicKey: encodePublicKey(createPublicKey(k)) }));
   const ledger = new MemoryStore();
   const authority = new AdmissionAuthority({ store: ledger, publicKeys });
@@ -148,11 +151,11 @@ function fixture(t) {
     return next;
   };
   const options = () => ({ readAuthority: () => ledger.read(), publicKeys, now, maxApprovalAgeMs: 7_200_000, killSwitchEngaged: false });
-  const sign = (predecessor) => signLearned({ memory, repository: REPO, predecessor, rights: RIGHTS, expiresAt: EXPIRES, ...signer }, options());
+  const sign = (predecessor, by = signer) => signLearned({ memory, repository: REPO, predecessor, rights: RIGHTS, expiresAt: EXPIRES, ...by }, options());
   const revoke = (decision, at = '2026-12-20T12:10:00Z') => authority.revoke(decision.id, recordDigest(decision), { by: reviewer, reason: 'incorrect', at, ...signer });
   const first = { before: repo.start, after: repo.summed, file: 'sum', expected: '5', run: 100 };
   const second = { before: repo.summed, after: repo.done, file: 'area', expected: '6', run: 200 };
-  return { repo, memory, store, loop, approve, admit, evaluate, promote, sign, options, revoke, first, second, clock: (at) => { now = Date.parse(at); } };
+  return { repo, dir, memory, store, loop, approve, admit, evaluate, promote, sign, options, revoke, first, second, clock: (at) => { now = Date.parse(at); } };
 }
 
 test('a repair travels from an isolated check to an installed package, and curriculum follows it', (t) => {
@@ -256,7 +259,11 @@ test('an isolated receipt proves only its own change, and only when someone else
   rejects(() => isolatedProof({ ...input, qualification: qualified(f.repo, f.second) }), 'other-change');
   rejects(() => isolatedProof(changed({ startSha: f.repo.done })), 'other-change');
   rejects(() => isolatedProof(changed({ resultTree: '0'.repeat(40) })), 'other-change');
-  rejects(() => isolatedProof({ ...input, qualification: { ...qualification, status: 'rejected' } }), 'not-verified');
+  const redigested = (edit) => { const { digest: _, ...body } = { ...qualification, ...edit }; return { ...body, digest: recordDigest(body) }; };
+  rejects(() => isolatedProof({ ...input, qualification: redigested({ status: 'rejected' }) }), 'not-verified');
+  // Another repair's digest on this one's contents would file this proof under the other, unverified repair.
+  for (const forged of [{ ...qualification, digest: qualified(f.repo, f.second).digest }, redigested({ schema: 'other/v1' }), null])
+    rejects(() => isolatedProof({ ...input, qualification: forged }), 'untrusted-qualification');
   rejects(() => isolatedProof({ ...input, sourceTasks: undefined }), 'source-tasks');
 });
 
@@ -273,4 +280,53 @@ test('whoever wrote the patch can neither approve nor verify it', (t) => {
     const g = fixture(t);
     assert.equal(g.admit(g.first, over).code, 'untrusted-qualification');
   }
+});
+
+test('whoever wrote a patch cannot sign the package that installs it', (t) => {
+  const f = fixture(t);
+  const sum = f.admit(f.first);
+  f.promote([sum.entry], f.repo.summed, ['task-0']);
+  rejects(() => f.sign(null, authorSigner), 'not-independent');
+  // Signed without signLearned, the package is valid for the store but not here.
+  const own = signGeneration({ repository: REPO, testedSha: f.repo.summed, rights: RIGHTS, entries: [{ admissionId: sum.decision.id, evidence: sum.record, expiresAt: EXPIRES }], ...authorSigner }, f.options());
+  rejects(() => f.loop.install(own), 'not-independent');
+  assert.equal(f.store.read('retrieval', f.repo.summed), null);
+  f.store.install(own);
+  rejects(() => f.loop.read('retrieval', f.repo.summed), 'not-independent');
+  assert.equal(f.loop.follow(), null);
+  assert.equal(f.store.read('retrieval', f.repo.summed), null);
+});
+
+test('a rollback that cannot switch the store off moves nothing', (t) => {
+  const f = fixture(t);
+  const root = f.memory.active();
+  const sum = f.admit(f.first);
+  const one = f.promote([sum.entry], f.repo.summed, ['task-0']);
+  const installed = f.loop.install(f.sign(null));
+  mkdirSync(join(f.dir, 'generation.lock'));
+  rejects(() => f.loop.rollback(root.digest), 'store-busy');
+  assert.equal(f.memory.active().digest, one.digest);
+  assert.deepEqual(f.loop.read('retrieval', f.repo.summed).evidence, [sum.record]);
+  rmSync(join(f.dir, 'generation.lock'), { recursive: true });
+  // An invalid target leaves the installed package readable.
+  assert.equal(f.loop.rollback('0'.repeat(64)).code, 'invalid-rollback');
+  assert.equal(f.loop.follow(), installed.digest);
+  assert.deepEqual(f.loop.rollback(root.digest), { ok: true, installed: null });
+  assert.equal(f.store.read('retrieval', f.repo.summed), null);
+});
+
+test('follow() names only a package that can be read, and a new loop keeps a valid one', (t) => {
+  const f = fixture(t);
+  const sum = f.admit(f.first);
+  f.promote([sum.entry], f.repo.summed, ['task-0']);
+  const { digest: installed } = f.loop.install(f.sign(null));
+  const later = new LearningLoop({ memory: f.memory, store: f.store });
+  assert.equal(later.follow(), installed);
+  assert.deepEqual(later.read('retrieval', f.repo.summed).evidence, [sum.record]);
+  // An admitted repair that was never promoted is revoked: same memory generation, new epoch.
+  const area = f.admit(f.second);
+  f.clock('2026-12-20T12:11:00Z');
+  f.revoke(area.decision);
+  rejects(() => f.loop.read('retrieval', f.repo.summed), 'stale-epoch');
+  assert.equal(f.loop.follow(), null);
 });

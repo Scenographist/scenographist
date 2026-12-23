@@ -92,6 +92,34 @@ describe("collision", () => {
     p = stepCapsule(p, { x: 1.0, z: 0 }, list, m);
     expect(p).toEqual(before);
   });
+  it("a fast move cannot cross a wall, however thin or turned", () => {
+    for (const depth of [0.2, 0.01, 0.001])
+      for (const yaw of [0, 30]) {
+        const wall = obj("wall", { position: { x: 0, y: 1.5, z: -3 }, rotation: { x: 0, y: yaw, z: 0 }, size: { width: 6, depth, height: 3 } });
+        const start = { x: 0, y: 0, z: 0 };
+        for (const length of [4, 10, 100]) expect(stepCapsule(start, { x: 0, z: -length }, colliders([wall]), m)).toBe(start);
+        expect(stepCapsule(start, { x: 8, z: 0 }, colliders([wall]), m)).toEqual({ x: 8, y: 0, z: 0 });
+      }
+  });
+  it("walks under a high beam at speed, and not under a low one", () => {
+    const beam = (bottom: number) => colliders([obj("beam", { position: { x: 0, y: bottom + 0.1, z: -3 }, size: { width: 6, depth: 0.2, height: 0.2 } })]);
+    const start = { x: 0, y: 0, z: 0 };
+    expect(stepCapsule(start, { x: 0, z: -10 }, beam(2.5), m)).toEqual({ x: 0, y: 0, z: -10 });
+    expect(stepCapsule(start, { x: 0, z: -10 }, beam(1.5), m)).toBe(start);
+  });
+  it("walks up a ramp from its low edge at any frame rate, and down again", () => {
+    const ramp = colliders([obj("ramp", { kind: "ramp", position: { x: 0, y: 0.5, z: 0 }, size: { width: 2, depth: 4, height: 1 } })]);
+    for (const n of [1, 5, 40, 240]) {
+      let p = { x: 0, y: 0, z: -3 };
+      for (let i = 0; i < n; i++) p = stepCapsule(p, { x: 0, z: 4.5 / n }, ramp, m);
+      expect(p.z).toBeCloseTo(1.5, 9);
+      expect(p.y).toBeCloseTo(0.875, 9);
+      for (let i = 0; i < n; i++) p = stepCapsule(p, { x: 0, z: -4.5 / n }, ramp, m);
+      expect(p.y).toBeCloseTo(0, 9);
+    }
+    const high = { x: 0, y: 0, z: 3 };
+    expect(stepCapsule(high, { x: 0, z: -1.5 }, ramp, m)).toBe(high);
+  });
 });
 
 describe("overlays, path and kit", () => {

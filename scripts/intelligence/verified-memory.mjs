@@ -143,7 +143,7 @@ export class VerifiedMemory {
     if (!this.#entries.has(entry.id) && this.#entries.size >= LIMITS.entries) return denied('capacity');
     const current = this.#entries.get(entry.id);
     if (current && current.admissionId !== admissionId) return denied('admission-conflict');
-    this.#entries.set(entry.id, { entry, admissionId, admissionDigest: recordDigest(admission), repair: structuredClone(repair) });
+    this.#entries.set(entry.id, { entry, admissionId, admissionDigest: recordDigest(admission), repair: structuredClone(repair), author: proof.author });
     return { ok: true, entry: structuredClone(entry) };
   }
 
@@ -207,14 +207,14 @@ export class VerifiedMemory {
     return structuredClone(this.#store.generations[this.#store.active]);
   }
 
-  /** The promoted knowledge in use, with the admission and repair record behind each entry. Null for the empty baseline. */
+  /** The promoted knowledge in use, with the admission, repair record and patch author (when known) behind each entry. Null for the empty baseline. */
   approved() {
     if (!this.#refresh()) return null;
     const { digest: id, baseSha, entries } = this.#store.generations[this.#store.active];
     if (!entries.length || !entries.every((entry) => this.#eligible(entry, 'repair-guidance'))) return null;
     return { digest: id, baseSha, entries: entries.map((entry) => {
-      const { admissionId, repair } = this.#entries.get(entry);
-      return { admissionId, evidence: structuredClone(repair) };
+      const { admissionId, repair, author } = this.#entries.get(entry);
+      return { admissionId, evidence: structuredClone(repair), author };
     }) };
   }
 
@@ -273,10 +273,12 @@ export class VerifiedMemory {
   }
 
   // Invoked only by the supervising operator. The candidate API omits this method.
-  rollback(target) {
+  // `before` runs once the target is known to be valid; if it throws, the memory has not moved.
+  rollback(target, before) {
     if (!this.#refresh()) return denied('stale-authority');
     const result = rollback(this.#store, target);
     if (result.problems.length) return denied('invalid-rollback');
+    before?.();
     this.#store = result.store;
     this.#learner = {};
     this.#measured.clear();

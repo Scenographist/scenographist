@@ -31,6 +31,18 @@ function FleetSection({ title, status, children }: { title: string; status?: "Un
 const workloads = [{ id: "generation", label: "Generation" }, { id: "export", label: "Exports" }];
 const count = z.number().int().nonnegative();
 const timestamp = z.string().datetime();
+const waitingReasons = z.object({
+  poolPaused: count,
+  noReadyNode: count,
+  noCompatibleGpu: count,
+  compatibleNodesBusy: count,
+});
+const reasonLabels = {
+  poolPaused: "Pool dispatch paused",
+  noReadyNode: "No eligible node online",
+  noCompatibleGpu: "No GPU matches memory, runtime and recipe",
+  compatibleNodesBusy: "Compatible nodes busy",
+};
 const observation = z.object({
   environment: fleetId,
   asOf: timestamp,
@@ -43,7 +55,10 @@ const observation = z.object({
     id: fleetId, pool: fleetId, status: z.enum(["online", "offline", "draining", "revoked"]),
     lastSeen: timestamp.nullable(), slots: z.array(z.object({ vramBytes: count })).max(16),
   })).max(100),
-  queue: z.object({ scope: z.literal("local-fixture"), queued: count, oldestWaitMs: count.nullable(), multipleSlotsRequired: count }),
+  queue: z.object({
+    scope: z.literal("local-fixture"), queued: count, oldestWaitMs: count.nullable(), multipleSlotsRequired: count,
+    waitingReasons: waitingReasons.optional(),
+  }),
 });
 const fleetEndpoint = "/api/admin/fleet";
 const fleetKey = [fleetEndpoint];
@@ -88,6 +103,7 @@ export function FleetView({ onDenied }: { onDenied: () => void }) {
   }, [fetching, fleetQuery, overviewQuery]);
   useShortcut({ id: "admin-fleet-refresh", label: "Refresh Fleet", key: "", group: "Operations", run: refresh });
   if (denied) return null;
+  const reasons = fleet?.queue.waitingReasons;
 
   const queue = overview?.sections?.queue;
   const queueData = reported(queue);
@@ -131,6 +147,9 @@ export function FleetView({ onDenied }: { onDenied: () => void }) {
               <div><dt>Queued fixtures</dt><dd>{fleet.queue.queued}</dd></div>
               <div><dt>Oldest wait</dt><dd>{fleet.queue.oldestWaitMs === null ? "Not reported" : `${Math.round(fleet.queue.oldestWaitMs / 1000)} s`}</dd></div>
               <div><dt>Waiting for multiple slots</dt><dd>{fleet.queue.multipleSlotsRequired}</dd></div>
+              {reasons && (Object.keys(reasonLabels) as (keyof typeof reasonLabels)[]).map(reason =>
+                reasons[reason] > 0 && <div key={reason}><dt>{reasonLabels[reason]}</dt><dd>{reasons[reason]}</dd></div>
+              )}
             </dl>
             {fleet.pools.length > 0 && (
               <ul aria-label="Fleet pools" className="flex flex-wrap gap-2 text-xs">

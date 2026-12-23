@@ -83,7 +83,7 @@ beforeEach(async () => {
   const up = await requestAs(user, "/api/assets", {
     method: "POST",
     headers: { "Content-Type": "image/png" },
-    body: new Uint8Array([137, 80, 78, 71, 1, 2, 3]),
+    body: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]),
   });
   imageKey = ((await up.json()) as { key: string }).key;
 });

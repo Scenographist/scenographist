@@ -149,8 +149,16 @@ export class LeaseBook {
   #log = [];
   #clock = 0;
 
-  constructor(routes) {
+  /** `saved` is an earlier snapshot() of a book with the same routes. */
+  constructor(routes, saved = { leases: [], epochs: [], clock: 0 }) {
     this.#routes = new Map(routes.map(({ subtaskId, decision }) => [subtaskId, { ...decision }]));
+    this.#leases = new Map(structuredClone(saved.leases));
+    this.#epochs = new Map(saved.epochs);
+    this.#clock = saved.clock;
+  }
+  /** Everything a restart must not forget. The log is not included. */
+  snapshot() {
+    return structuredClone({ leases: [...this.#leases], epochs: [...this.#epochs], clock: this.#clock });
   }
   get log() { return structuredClone(this.#log); }
   #record(entry) { this.#log.push(structuredClone({ seq: this.#log.length + 1, ...entry })); return entry; }
@@ -258,10 +266,12 @@ export class PermissionBroker {
   #scope;
   #isApproved;
   #leases;
-  #used = new Set();
+  /** Request digest -> digest of the approval it used up. */
+  #used;
   #log = [];
 
-  constructor({ humans, plan, leases, scope, isApproved = () => false }) {
+  constructor({ humans, plan, leases, scope, isApproved = () => false, used = [] }) {
+    this.#used = new Map(used);
     this.#humans = new Set(humans);
     this.#plan = structuredClone(plan);
     this.#scope = structuredClone(scope);
@@ -269,6 +279,8 @@ export class PermissionBroker {
     this.#leases = leases;
   }
   get log() { return structuredClone(this.#log); }
+  /** Granted requests, each with the approval it used: these can never be granted again. */
+  get used() { return [...this.#used]; }
   decide(request, approvals, nowMs) {
     const { agentId, action, subtaskId, target, planDigest, leaseEpoch, payloadDigest, draft } = request ?? {};
     const out = (granted, reason, approvalDigest = null) => {
@@ -300,7 +312,7 @@ export class PermissionBroker {
     const approvalDigest = digest(matching);
     if (this.#isApproved(approvalDigest) !== true) return out(false, 'untrusted-approval');
     if (this.#used.has(key)) return out(false, 'approval-used');
-    this.#used.add(key);
+    this.#used.set(key, approvalDigest);
     return out(true, 'approved', approvalDigest);
   }
 }
@@ -345,10 +357,38 @@ export class TeamCoordinator {
   #runs = new Set();
   #roster;
   #reviewOf;
+  #isApproved;
 
-  constructor({ roster, reviewOf }) {
+  /**
+   * `saved` is an earlier snapshot(). `isApproved` is the default for runs that
+   * register without their own; a restored run always uses it, because a
+   * function cannot be saved. team-store.mjs keeps the snapshot on disk.
+   */
+  constructor({ roster, reviewOf, isApproved = () => false, saved }) {
     this.#roster = new Map(Object.entries(roster));
     this.#reviewOf = reviewOf;
+    this.#isApproved = isApproved;
+    if (!saved) return;
+    this.#runs = new Set(saved.runs);
+    for (const [key, run] of structuredClone(saved.active)) {
+      // An agent taken off the roster, or given another role, does not keep its lease.
+      run.leases.leases = run.leases.leases.filter(([, { holder }]) => this.#roster.get(holder.agentId) === holder.roleId);
+      this.#open(key, { ...run, leases: new LeaseBook(run.routes, run.leases), accepted: new Map(run.accepted) });
+    }
+  }
+
+  #open(key, { scope, plan, routes, humans, leases, accepted, used, isApproved = this.#isApproved }) {
+    const broker = new PermissionBroker({ scope, plan, leases, humans, isApproved, used });
+    this.#active.set(key, { scope, plan, routes, humans, leases, broker, accepted });
+  }
+
+  /** Plain data for every run: plans, leases, fences, accepted handoffs, used approvals and used run IDs. */
+  snapshot() {
+    return structuredClone({
+      runs: [...this.#runs],
+      active: [...this.#active].map(([key, { scope, plan, routes, humans, leases, broker, accepted }]) =>
+        [key, { scope, plan, routes, humans, leases: leases.snapshot(), accepted: [...accepted], used: broker.used }]),
+    });
   }
 
   register({ scope, plan, roles, evaluations, policy, humans, isApproved }) {
@@ -369,8 +409,7 @@ export class TeamCoordinator {
       if (collision) return { ok: false, reason: 'scope-conflict' };
     }
     const leases = new LeaseBook(checked.routes);
-    const broker = new PermissionBroker({ scope, plan, leases, humans, isApproved });
-    this.#active.set(key, { scope: structuredClone(scope), plan: structuredClone(plan), leases, broker, accepted: new Map() });
+    this.#open(key, { ...structuredClone({ scope, plan, routes: checked.routes, humans: [...humans] }), leases, accepted: new Map(), isApproved });
     this.#runs.add(scope.runId);
     return { ok: true, key, planDigest: checked.planDigest };
   }

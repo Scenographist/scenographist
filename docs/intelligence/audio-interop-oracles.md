@@ -1,7 +1,7 @@
 # Audio, temporal and spatial interoperability oracles (SCENO-INT-40, #620)
 
 This page covers the audio-side part of #620. glTF, USD, IFC and MVR conformance waits on
-#590, #591, #593 and the #583 envelope, and every receipt lists it as not run.
+#590, #591 and #593, and every receipt lists it as not run.
 
 ```bash
 node --import tsx --test scripts/intelligence/domain/oracles/audio-interop/*.test.ts
@@ -78,9 +78,8 @@ catches that mutant.
 - `product-filter`: no filter, EQ or convolution exists in the product.
 - `browser-audio`
 - `physical-output`
-- `gltf-usd-ifc-conformance`: waits on #590, #591 and #583. There is no USD reader.
+- `gltf-usd-ifc-conformance`: waits on #590 and #591. There is no USD reader.
 - `mvr-receiver-audio`: no receiver places audio sources.
-- `envelope-binding`: the schema (#583) is on main; this payload is not bound to it yet, and it has no domain for oracle results.
 
 These are fixture results, not acceptance.
 

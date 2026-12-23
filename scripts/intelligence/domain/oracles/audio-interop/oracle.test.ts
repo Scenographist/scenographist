@@ -34,7 +34,7 @@ test('the reference imports nothing', () => {
 
 test('notRun lists every required area, including the conformance work that waits on other issues', () => {
   for (const a of REQUIRED_NOT_RUN) assert.ok(base.notRun.some((n) => n.area === a), a);
-  assert.match(base.notRun.find((n) => n.area === 'gltf-usd-ifc-conformance')!.reason, /#590.*#591.*#583/);
+  assert.match(base.notRun.find((n) => n.area === 'gltf-usd-ifc-conformance')!.reason, /#590.*#591/);
 });
 
 // --- Wrong products ------------------------------------------------------------------------
