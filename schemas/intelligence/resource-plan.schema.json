@@ -5,7 +5,7 @@
   "description": "A typed plan for a Cloudflare stack separate from production. It provisions nothing. Isolation from production, the public key registry, dead-letter queues (retention, metrics binding, monitoring), the owner alert, secret holders, Access, cron bounds, the budget, the kill switch, approvals and placeholders are checked by checkPlan in scripts/intelligence/resource-plan.mjs, not by this schema. The contract name scenographist.intelligence.resource-plan/1 and the schema id name the same version.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "contract", "issue", "revision", "status", "authorityMatrix", "productionSources", "exampleConfig", "namePrefix", "account", "worker", "databases", "publicKeyRegistry", "buckets", "queues", "deadLetterQueues", "ownerAlert", "access", "secrets", "crons", "budget", "killSwitch", "approvals"],
+  "required": ["schema", "contract", "issue", "revision", "status", "authorityMatrix", "productionSources", "exampleConfig", "namePrefix", "account", "worker", "metricsWorker", "databases", "publicKeyRegistry", "buckets", "queues", "deadLetterQueues", "ownerAlert", "access", "secrets", "crons", "budget", "killSwitch", "approvals"],
   "properties": {
     "schema": {
       "type": "object",
@@ -49,6 +49,24 @@
         "id": { "$ref": "#/$defs/id" },
         "name": { "$ref": "#/$defs/resourceName" },
         "main": { "$ref": "#/$defs/path" },
+        "workersDev": { "type": "boolean" },
+        "previewUrls": { "type": "boolean" },
+        "routes": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/text" } },
+        "authorityResource": { "$ref": "#/$defs/id" },
+        "owningIssue": { "$ref": "#/$defs/issue" },
+        "purpose": { "$ref": "#/$defs/text" }
+      }
+    },
+    "metricsWorker": {
+      "description": "The Worker that alone holds the dead-letter queue's producer binding and answers metrics() over a service binding (#601). A plan without one is a finding of checkPlan.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["id", "name", "main", "exampleConfig", "workersDev", "previewUrls", "routes", "authorityResource", "owningIssue", "purpose"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "$ref": "#/$defs/resourceName" },
+        "main": { "$ref": "#/$defs/path" },
+        "exampleConfig": { "const": "deployment/intelligence/wrangler.intelligence-dlq-metrics.example.toml" },
         "workersDev": { "type": "boolean" },
         "previewUrls": { "type": "boolean" },
         "routes": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/text" } },
@@ -161,9 +179,12 @@
           "metricsBinding": {
             "type": ["object", "null"],
             "additionalProperties": false,
-            "required": ["binding", "use", "sendCalls", "enforcedBy", "enforcement"],
+            "required": ["binding", "kind", "service", "producerBinding", "use", "sendCalls", "enforcedBy", "enforcement"],
             "properties": {
               "binding": { "$ref": "#/$defs/binding" },
+              "kind": { "description": "How the ingestion Worker reaches the queue's metrics. A producer binding can always send, so checkPlan accepts only service.", "enum": ["service", "producer"] },
+              "service": { "$ref": "#/$defs/resourceName" },
+              "producerBinding": { "$ref": "#/$defs/binding" },
               "use": { "enum": ["metrics-only", "producer"] },
               "sendCalls": { "enum": ["forbidden", "allowed"] },
               "enforcedBy": { "$ref": "#/$defs/issue" },

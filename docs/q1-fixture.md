@@ -13,7 +13,11 @@
 | Cameras | `cam-1`, `cam-2` | S07 take fixture |
 | Emitters | `emitter-speaker` (on `speaker`), `emitter-exhibit-2` (on `exhibit-2`) | Proposed here; S10 (#387) has not named Q1 emitters |
 | Transition | light `key-light`, track `trk-key-fade`, cue `cue-hold-b`, shot `s12-transition`, frames 0–47 at 24/1 fps, 48 kHz audio | S07 `s12-transition` shot plan |
+| Hold | `cue-hold-b` holds and releases at 1 s (frame 24, sample 48,000) in A and 2 s (frame 48, sample 96,000) in B | #150's cue arithmetic and 1 s shift; S09 trace (#436) |
+| Fade | `trk-key-fade` rises linearly from 0 to 1 of the authored intensity over the 48 frames after the release | #150's 48-frame transition; the linear rise is S09's trace (#436) |
 | Takes | `take-a` at revision 7, `take-b` at revision 8 | S07 take fixture |
+
+Transition frames 0–47 count from the release, so they are project frames 24–71 in A and 48–95 in B. A receipt can state its timing in `FixtureClaim.timing`; `fixtureClaimProblems` then refuses a different hold, fade length or direction. A claim without `timing` is not checked for it.
 
 The arithmetic checks are independent:
 - 48 frames at 24 fps is 2 s. In #397's tick model the 48th frame boundary is `2 × TICKS_PER_SECOND`.
@@ -25,6 +29,6 @@ The arithmetic checks are independent:
 These are recorded rather than changed, because each path has an owner.
 
 - **S07 take B (#418)** moves the opening wall 0.5 m and keeps the 2.00 m aperture. #150's A/B proof widens the aperture to 2.20 m with the outer frame fixed. Until B widens the aperture, a B render cannot show the 0.300 → 0.270 m³ change.
-- **S07 `trk-key-fade`** spans 1.5 s, which is 36 frames at 24 fps, inside the 48-frame `s12-transition` shot. The shot length matches Q1. The fade length is S07's choice and is not a Q1 requirement.
+- **S07 `s12-transition` (#418)** holds `cue-hold-b` at 0.5 s (frame 12) and fades `trk-key-fade` down from 60 to 15 cd over 1.5 s (36 frames). The shot length matches Q1, but the hold and fade do not match the timing pinned above. S07 needs to retime the shot before its render can stand as Q1 film evidence.
 - **S09 playback fixture (#380, `tests/fixtures/playback/three-room.ts`)** uses `scene-three-room`, `room-a/b/c`, `route-visit` and 25 fps. **S10's sound fixtures (#387)** use `scene_sound` at 25 fps. Both are valid for their own suites. A Q1 receipt that cites them is refused by `fixtureClaimProblems`.
 - **S12 #404's synthetic evidence test** uses placeholder IDs such as `obj-entry-frame` and `cam-arrival`. Those test the validator rules, not the fixture, and are listed in `RETIRED_FOR_Q1` so they cannot pass as fixture evidence.

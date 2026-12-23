@@ -243,16 +243,17 @@ async function referenceImage(env: Env, userId: string, key: string) {
   return `data:${type};base64,${btoa(binary)}`;
 }
 
-/**
- * #159: a job cancelled while the consumer held its claim keeps its quote
- * until the consumer knows no provider call was made (or the provider
- * refused it); then the quote is released, as for a queued cancel.
- */
-async function releaseCancelledQuote(env: Env, jobId: string) {
+/** A claim can outlive cancellation. Record affirmative no-charge evidence
+ * only on paths that either skipped dispatch or observed a provider refusal. */
+async function recordUnbilledCancellation(
+  env: Env, job: GenerationMessage, disposition: "before-dispatch" | "provider-refused",
+) {
   await env.DB.prepare(
-    "UPDATE generation_jobs SET cost_credits = NULL WHERE id = ? AND status = 'cancelled' AND provider_job_id IS NULL",
+    `UPDATE generation_jobs SET cost_credits = NULL, cancellation_disposition = ?
+     WHERE id = ? AND user_id = ? AND status = 'cancelled' AND cancellation_disposition = 'unverified'
+       AND provider_job_id IS NULL AND started_at IS NULL`,
   )
-    .bind(jobId)
+    .bind(disposition, job.jobId, job.userId)
     .run();
 }
 
@@ -379,7 +380,7 @@ export async function startJob(
     )
       .bind(job.jobId, job.userId)
       .run();
-    await releaseCancelledQuote(env, job.jobId);
+    await recordUnbilledCancellation(env, job, "before-dispatch");
     throw error;
   }
   const stillActive = await env.DB.prepare(
@@ -389,7 +390,7 @@ export async function startJob(
     .first<{ status: string }>();
   if (stillActive?.status !== "running") {
     // Cancelled after the claim but before any provider call: nothing started.
-    await releaseCancelledQuote(env, job.jobId);
+    await recordUnbilledCancellation(env, job, "before-dispatch");
     return "skipped";
   }
   let task: Awaited<ReturnType<typeof adapter.start>>;
@@ -436,7 +437,7 @@ export async function startJob(
       .run();
     // The provider explicitly refused the submission: a job cancelled
     // meanwhile never started.
-    await releaseCancelledQuote(env, job.jobId);
+    await recordUnbilledCancellation(env, job, "provider-refused");
     throw error;
   }
 

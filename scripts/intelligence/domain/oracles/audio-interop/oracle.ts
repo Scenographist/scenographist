@@ -14,6 +14,7 @@
 //    back, and left must stay left.
 //
 // Usage: node --import tsx scripts/intelligence/domain/oracles/audio-interop/oracle.ts [--out file]
+//        node --import tsx scripts/intelligence/domain/oracles/audio-interop/oracle.ts --verify file --sha <trusted commit>
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -27,16 +28,17 @@ import { parseMatrix } from '../../../../../shared/export/mvr';
 import { TICKS_PER_SECOND } from '../../../../../shared/playback/ticks';
 import {
   AXIS_MAP, det3, refBracketed, refCommonGridHz, refExact, refFromMvr, refImpulseResponse, refLowpass,
-  refMagnitude, refPan, refPoleRadius, refSample, refSpectralEnergy, refToMvr,
+  refMagnitude, refHeard, refPoleRadius, refSample, refSpectralEnergy, refToMvr,
 } from './reference.mjs';
 import { REQUIRED_NOT_RUN, TOLERANCES, TOLERANCE_TABLE_VERSION } from './tolerances.mjs';
-import { verdictOf } from './validate.mjs';
+import { validateAudioOracleReceipt, verdictOf } from './validate.mjs';
+import { compareReplay } from '../../replay.mjs';
 
 export const SCHEMA = 'scenographist.audio-interop-oracle/1';
 export const ROOT = resolve(import.meta.dirname, '../../../../..');
 const DIR = 'scripts/intelligence/domain/oracles/audio-interop';
 export const SUBJECT_FILES = ['shared/sound/timing.ts', 'shared/sound/offline.ts', 'shared/sound/listener.ts', 'shared/export/mvr-transform.ts', 'shared/export/mvr.ts', 'shared/playback/ticks.ts'];
-export const CHECKER_FILES = [`${DIR}/oracle.ts`, `${DIR}/reference.mjs`, `${DIR}/tolerances.mjs`, `${DIR}/validate.mjs`];
+export const CHECKER_FILES = [`${DIR}/oracle.ts`, `${DIR}/reference.mjs`, `${DIR}/tolerances.mjs`, `${DIR}/validate.mjs`, 'scripts/intelligence/domain/replay.mjs'];
 export const SAMPLE_RATES = [44100, 48000, 96000] as const;
 
 export interface Product {
@@ -75,7 +77,7 @@ function caseList(p: Product) {
   // --- Sample synchronisation -------------------------------------------------------------
   const T = 705_600_000; // flicks, stated here independently of the product constant
   const base = { ticksPerSecond: T, frameRate: { numerator: 24, denominator: 1 } };
-  add('sync.time-base', 'sync.sample', { quantity: 'ticksPerSecond' }, T, () => p.ticksPerSecond);
+  add('sync.time-base', 'sync.time-base', { quantity: 'ticksPerSecond' }, T, () => p.ticksPerSecond);
   add('sync.common-grid', 'sync.common-grid', { rates: SAMPLE_RATES.join(',') }, 300, () => refCommonGridHz([...SAMPLE_RATES]));
   const grid = T / 300; // every rate has a sample on each 1/300 s
   // 4_000_001_013_632_000 is a float trap at 44.1 kHz: tick x rate is past 2^53 and a float product floors one sample low.
@@ -112,7 +114,8 @@ function caseList(p: Product) {
   const imp = (n: number, at: number, a = 1) => { const s = new Float32Array(n); s[at] = a; return s; };
   const render = (sources: { at: number; amp: number; start: number }[], frames = 1024) =>
     p.renderOffline({ frames, sources: sources.map((s, i) => ({ id: `s${i}`, samples: imp(64, s.at, s.amp), startSample: s.start, gainDb: 0, placement: { kind: 'ambient' as const } })), listenerAt: still });
-  for (const start of [0, 127, 128, 300]) {
+  // Offset 5: starts 122 and 123 put the impulse on samples 127 and 128, the two sides of a block edge.
+  for (const start of [0, 122, 123, 300]) {
     const k = start + 5;
     add(`dsp.delta.${start}.left`, 'dsp.ir-amplitude', { start, offset: 5 }, Math.fround(Math.SQRT1_2), () => render([{ at: 5, amp: 1, start }]).left[k]);
     add(`dsp.delta.${start}.right`, 'dsp.ir-amplitude', { start, offset: 5 }, Math.fround(Math.SQRT1_2), () => render([{ at: 5, amp: 1, start }]).right[k]);
@@ -125,12 +128,15 @@ function caseList(p: Product) {
   add('dsp.linearity', 'dsp.linearity', { a: 0.25, b: 0.5, offset: 10 }, 0, () => {
     const both = render([{ at: 10, amp: 0.25, start: 0 }, { at: 10, amp: 0.5, start: 0 }]);
     const a = render([{ at: 10, amp: 0.25, start: 0 }]), b = render([{ at: 10, amp: 0.5, start: 0 }]);
-    let m = 0; for (let i = 0; i < both.left.length; i++) m = Math.max(m, Math.abs(both.left[i] - (a.left[i] + b.left[i])));
+    let m = 0;
+    for (const ch of ['left', 'right'] as const) for (let i = 0; i < both[ch].length; i++) m = Math.max(m, Math.abs(both[ch][i] - (a[ch][i] + b[ch][i])));
     return m;
   });
   add('dsp.shift-invariance', 'dsp.shift-invariance', { shift: 77 }, 0, () => {
     const a = render([{ at: 3, amp: 0.5, start: 20 }]), b = render([{ at: 3, amp: 0.5, start: 97 }]);
-    let m = 0; for (let i = 0; i + 77 < a.left.length; i++) m = Math.max(m, Math.abs(a.left[i] - b.left[i + 77]));
+    // Every output sample, both channels; the first 77 samples of the shifted render must be silent.
+    let m = 0;
+    for (const ch of ['left', 'right'] as const) for (let i = 0; i < b[ch].length; i++) m = Math.max(m, Math.abs(b[ch][i] - (i < 77 ? 0 : a[ch][i - 77])));
     return m;
   });
 
@@ -148,7 +154,10 @@ function caseList(p: Product) {
   }
 
   // --- Audio through the MVR axis conversion -------------------------------------------------
-  add('coord.axis-map-determinant', 'coord.handedness', {}, 1, () => det3(AXIS_MAP));
+  add('coord.axis-map-determinant', 'coord.handedness', { map: 'reference' }, 1, () => det3(AXIS_MAP));
+  // The product's own map, read off from where it sends the three unit positions.
+  add('coord.product-determinant', 'coord.handedness', { map: 'product' }, 1, () => det3([[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(([x, y, z]) =>
+    p.mvrTransform({ position: { x, y, z }, rotation: { x: 0, y: 0, z: 0 } })[3].map((v) => v / 1000))));
   const pose = still();
   const spots: [string, V][] = [['stage-left-3m', { x: -3, y: 1.6, z: -2 }], ['house-right', { x: 4.25, y: 2, z: 6 }], ['overhead', { x: 0.5, y: 6, z: -0.5 }], ['far', { x: -12.345678, y: 0.3, z: -40.000001 }]];
   for (const [name, pos] of spots) {
@@ -159,11 +168,14 @@ function caseList(p: Product) {
       add(`coord.mvr-mm.${name}.${axis}`, 'coord.position', { x: pos.x, y: pos.y, z: pos.z }, mm[i] / 1000, () => p.mvrTransform({ position: pos, rotation: { x: 0, y: 30, z: 0 } })[3][i] / 1000);
       add(`coord.round-trip.${name}.${axis}`, 'coord.position', { x: pos.x, y: pos.y, z: pos.z }, pos[axis as 'x'], () => back()[axis as 'x']);
     }
-    const direct = p.spatialise(pose, pos, model);
-    add(`coord.pan.${name}`, 'coord.pan-invariance', { source: name }, direct.pan, () => p.spatialise(pose, back(), model).pan);
-    add(`coord.gain.${name}`, 'coord.gain-invariance', { source: name }, direct.gain, () => p.spatialise(pose, back(), model).gain);
+    // Expected values come from the reference and the scene position, never from the product's own spatialiser.
+    const want = refHeard(pos, { x: 0, y: 1.6, z: 0 }), heard = () => p.spatialise(pose, back(), model);
+    add(`coord.pan.${name}`, 'coord.pan-invariance', { source: name }, want.pan, () => heard().pan);
+    add(`coord.gain.${name}`, 'coord.gain-invariance', { source: name }, want.gain, () => heard().gain);
+    add(`coord.left.${name}`, 'coord.channel-gain', { source: name }, want.left, () => heard().left);
+    add(`coord.right.${name}`, 'coord.channel-gain', { source: name }, want.right, () => heard().right);
     const side = (pan: number) => (Math.abs(pan) < 1e-9 ? 'centre' : pan > 0 ? 'right' : 'left');
-    add(`coord.side.${name}`, 'coord.side', { source: name }, side(refPan(pos, pose.position)), () => side(p.spatialise(pose, back(), model).pan));
+    add(`coord.side.${name}`, 'coord.side', { source: name }, side(want.pan), () => side(p.spatialise(pose, back(), model).pan));
   }
   return out;
 }
@@ -193,8 +205,8 @@ export function buildAudioOracleReceipt(opts: { product?: Product; revision?: st
       { area: 'browser-audio', reason: 'No Web Audio context runs here; scheduling in a browser is not measured.' },
       { area: 'physical-output', reason: 'No headphone, speaker or audio interface is used. Software only.' },
       { area: 'gltf-usd-ifc-conformance', reason: 'Waits on #590 and #591 (Session 06) and the #583 envelope; no USD reader exists in the repository.' },
-      { area: 'mvr-receiver-audio', reason: 'MVR receiver evidence is #593 (PR #656, open); no receiving application places audio sources here.' },
-      { area: 'envelope-binding', reason: 'The #583 shared envelope (Session 01) has not landed; this payload binds to it as oracle-audio later.' },
+      { area: 'mvr-receiver-audio', reason: 'MVR receiver evidence is #593; no receiving application places audio sources here.' },
+      { area: 'envelope-binding', reason: 'This payload is not yet written as a sceno.intelligence.domain-receipt/v1 record (#583).' },
     ],
   };
 }
@@ -203,14 +215,36 @@ export { REQUIRED_NOT_RUN };
 
 const git = (args: string[]) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
 
+/** The checkout this runs in: its commit, and any judged or checking file that differs from it. */
+export function checkoutState() {
+  const dirty = git(['status', '--porcelain', '--', ...SUBJECT_FILES, ...CHECKER_FILES]).split('\n').filter(Boolean).map((l) => l.replace(/^\s*\S+\s+/, ''));
+  return { revision: git(['rev-parse', 'HEAD']), dirtyFiles: dirty };
+}
+
+/** Full check: well formed, passing, and identical to a rebuild from this checkout at the commit the caller trusts. */
+export function verifyReceipt(doc: unknown, trustedRevision: string, state = checkoutState(), fresh = buildAudioOracleReceipt(state)) {
+  const problems: { code: string; where: string }[] = validateAudioOracleReceipt(doc);
+  if (state.revision !== trustedRevision) problems.push({ code: 'checkout-not-trusted-revision', where: state.revision });
+  problems.push(...compareReplay(doc, fresh, trustedRevision));
+  if ((doc as { verdict?: unknown })?.verdict !== 'pass') problems.push({ code: 'not-passing', where: 'verdict' });
+  return problems;
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const outAt = process.argv.indexOf('--out');
-  const dirty = git(['status', '--porcelain', '--', ...SUBJECT_FILES, ...CHECKER_FILES]).split('\n').filter(Boolean).map((l) => l.slice(3));
-  const receipt = buildAudioOracleReceipt({ revision: git(['rev-parse', 'HEAD']), dirtyFiles: dirty });
-  const text = `${JSON.stringify(receipt, null, 2)}\n`;
-  if (outAt > 0) {
-    writeFileSync(process.argv[outAt + 1], text);
-    console.log(`${relative(process.cwd(), process.argv[outAt + 1])}: ${receipt.verdict} ${receipt.summary.passed}/${receipt.summary.total}`);
-  } else process.stdout.write(text);
-  process.exitCode = receipt.verdict === 'pass' ? 0 : 1;
+  const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
+  const outFile = arg('--out'), verifyFile = arg('--verify');
+  if (verifyFile) {
+    const problems = verifyReceipt(JSON.parse(readFileSync(verifyFile, 'utf8')), arg('--sha') ?? '');
+    for (const q of problems.slice(0, 20)) console.log(`${q.code} ${q.where}`);
+    console.log(`${verifyFile}: ${problems.length ? `refused (${problems.length} problems)` : 'verified by replay'}`);
+    process.exitCode = problems.length ? 1 : 0;
+  } else {
+    const receipt = buildAudioOracleReceipt(checkoutState());
+    const text = `${JSON.stringify(receipt, null, 2)}\n`;
+    if (outFile) {
+      writeFileSync(outFile, text);
+      console.log(`${relative(process.cwd(), outFile)}: ${receipt.verdict} ${receipt.summary.passed}/${receipt.summary.total}`);
+    } else process.stdout.write(text);
+    process.exitCode = receipt.verdict === 'pass' ? 0 : 1;
+  }
 }

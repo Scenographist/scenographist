@@ -103,7 +103,8 @@ export async function reconcileWorkspaceJob(
 
   const terminalCondition = evidence.kind === "accepted"
     ? "g.status = 'succeeded' AND g.provider_job_id = ? AND g.r2_key IS NOT NULL AND g.r2_key <> ''"
-    : "g.status = 'cancelled' AND g.started_at IS NULL AND g.provider_job_id IS NULL";
+    : `g.status = 'cancelled' AND g.cancellation_disposition IN ('before-dispatch', 'provider-refused')
+       AND g.started_at IS NULL AND g.provider_job_id IS NULL AND g.r2_key IS NULL AND g.output_keys = '[]'`;
   const [updated, saved] = await db.batch<Reservation>([
     db.prepare(`
       UPDATE workspace_credit_reservations

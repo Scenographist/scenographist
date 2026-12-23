@@ -1,0 +1,31 @@
+# Revision components (#572)
+
+`GET /api/takes/:id/components/:other` compares two frozen takes of one scene, one line per scheduled object. It needs the owner's session, and another user's take returns 404.
+
+The furniture schedule merges matching items into one row with a quantity. Changing one of five matching finishes therefore gives a row of four and a row of one, and neither is the original line. This keeps five lines with stable object IDs: four `preserved` and one `changed`.
+
+Each line has:
+
+- `id`: the scene object ID;
+- `change`: `preserved`, `changed`, `added` or `removed`;
+- `fields`: any of `item`, `size`, `asset`, `finish` and `provenance`;
+- `before` and `after`: the component on each side;
+- `source`: the take and object each side came from.
+
+A finish covers the object and each of its parts. Recolouring a palette entry changes every component that uses it. Moving an object is not a component change. Objects outside the furniture schedule, such as walls, are not listed.
+
+## Limits
+
+- There are no prices, quotes, currencies or lead times here. Those belong to the estimate worksheet in #726, whose lines are typed by hand today. It can use `id` to reprice only the changed lines once it merges.
+- An object that was deleted and drawn again has a new ID, so it reads as one removed and one added.
+- The response names internal asset keys. It is for the owner, and must not be sent to a client as it is.
+
+## Evidence
+
+`worker/test/revision-components.test.ts` covers the five-finish case. It also saves takes A and B, reissues B, and checks that A and the first comparison read the same afterwards. All fixtures are synthetic.
+
+Not run: the estimate screens, the client PDF and CSV, and a real production's schedule.
+
+## Rollback
+
+Remove the route and the module. It only reads takes, so nothing stored changes.

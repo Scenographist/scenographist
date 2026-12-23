@@ -55,7 +55,7 @@ function AvDiagram({ scene, setup, selected, onSelect, elevation }: { scene: Sce
   </svg>;
 }
 
-export function AvInspector({ scene, selected, onSelect, onEdit, disabled, refused, journey, onJourneyZone, requestOpen }: { scene: Scene; selected: string[]; onSelect: (id: string) => void; onEdit: (ops: SceneOp[]) => void; disabled: boolean; refused?: RefusedEdit | null; journey?: JourneySelection; onJourneyZone?: (zoneId: string | null, routeId?: string | null) => void; requestOpen?: { key: number; returnFocus: HTMLElement | null } }) {
+export function AvInspector({ scene, selected, onSelect, onEdit, disabled, unsaved, unsavedReason, refused, journey, onJourneyZone, requestOpen }: { scene: Scene; selected: string[]; onSelect: (id: string) => void; onEdit: (ops: SceneOp[]) => void; disabled: boolean; unsaved?: boolean; unsavedReason?: string | null; refused?: RefusedEdit | null; journey?: JourneySelection; onJourneyZone?: (zoneId: string | null, routeId?: string | null) => void; requestOpen?: { key: number; returnFocus: HTMLElement | null } }) {
   const stored = avOf(scene), signature = JSON.stringify(stored), plan = experienceOf(scene);
   const units = useDisplayUnits(), [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<SavedAv>(() => stored ?? emptyAv()), [error, setError] = useState('');
@@ -70,14 +70,18 @@ export function AvInspector({ scene, selected, onSelect, onEdit, disabled, refus
       loaded.current = { sceneId: scene.id, signature }; return;
     }
     const attempt = submission.current;
-    // useScene publishes an optimistic snapshot while disabled/pending. It is
-    // not a storage acknowledgement and must not replace a staged draft.
+    // useScene publishes an optimistic snapshot while disabled/pending, and
+    // again while a 5xx hold keeps that snapshot on screen. Neither is a
+    // storage acknowledgement and must not replace a staged draft.
     if (disabled) { if (attempt) attempt.waited = true; return; }
     if (attempt) {
-      const acknowledged = signature === JSON.stringify(savedAvSchema.parse(attempt.value));
+      const acknowledged = !unsaved && signature === JSON.stringify(savedAvSchema.parse(attempt.value));
       const rejection = refused && Date.parse(refused.time) >= attempt.startedAt && refused.ops.some(op => op.type === 'set scene setting' && op.key === AV_KEY);
-      if (acknowledged) { setDraft(stored ?? emptyAv()); setError(''); }
-      else if (attempt.waited || rejection) { setDraft(attempt.value); setError(rejection ? refused!.message : 'AV setup was not saved. Review the scene and retry.'); }
+      // The form is open while a write is held: typing since then is a newer draft.
+      const keep = JSON.stringify(draft) !== JSON.stringify(attempt.value);
+      if (acknowledged) { if (!keep) setDraft(stored ?? emptyAv()); setError(''); }
+      else if (unsaved) { setError(unsavedReason || 'AV setup was not saved. Review the scene and retry.'); setSaving(false); attempt.waited = true; return; }
+      else if (attempt.waited || rejection) { if (!keep) setDraft(attempt.value); setError(rejection ? refused!.message : 'AV setup was not saved. Review the scene and retry.'); }
       else return;
       submission.current = null; setSaving(false);
       loaded.current = { sceneId: scene.id, signature }; return;
@@ -85,7 +89,7 @@ export function AvInspector({ scene, selected, onSelect, onEdit, disabled, refus
     if (loaded.current.signature !== signature) {
       setDraft(stored ?? emptyAv()); setError(''); loaded.current = { sceneId: scene.id, signature };
     }
-  }, [scene.id, signature, disabled, refused?.time]);
+  }, [scene.id, signature, disabled, unsaved, unsavedReason, refused?.time]);
   useEffect(() => setOpen(false), [scene.id]);
   useEffect(() => plan ? registerShortcut({ id: 'studio-av-inspector', key: '', label: 'AV: open evidence inspector', run: () => {
     setOpen(true);
@@ -96,7 +100,7 @@ export function AvInspector({ scene, selected, onSelect, onEdit, disabled, refus
   // Compare validated values, not the property order of partially edited fields.
   // A successful identical server write need not change the setting signature.
   const canonical = parsed.success ? { ...parsed.data, input: resolved! } : null;
-  const dirty = JSON.stringify(canonical ?? draft) !== signature;
+  const dirty = !!unsaved || JSON.stringify(canonical ?? draft) !== signature;
   const evidence = (id: AvInputId, patch: Record<string, unknown>) => setDraft(previous => {
     const next = structuredClone(previous), current = next.input[id];
     if (current.state !== 'missing') Reflect.set(next.input, id, { ...current, ...patch });
@@ -163,7 +167,7 @@ export function AvInspector({ scene, selected, onSelect, onEdit, disabled, refus
       {(error || !parsed.success) && <p role="alert">{error || 'Enter finite positive dimensions and a valid ratio range with evidence references before saving or computing.'}</p>}
       {parsed.success && <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" aria-label="Linked AV views"><AvDiagram scene={scene} setup={parsed.data} selected={selected} onSelect={onSelect} elevation={false} /><AvDiagram scene={scene} setup={parsed.data} selected={selected} onSelect={onSelect} elevation /></div>}
       {report && <>
-        <p>Evidence source: {saving ? 'pending write' : report.source} · scene revision {report.revision}</p>
+        <p>Evidence source: {saving || unsaved ? 'pending write' : report.source} · scene revision {report.revision}</p>
         <dl className="space-y-2" aria-label="AV results">{report.results.map(result => <div key={result.id} data-testid={`av-${result.id}`} className="border-b pb-1"><dt>{result.label} · {result.evidence}</dt><dd>{result.evidence === 'blocked' ? `Blocked: missing ${result.missing.map(id => AV_INPUT_LABELS[id].label).join(', ')}` : result.unit === 'm' && typeof result.value === 'number' ? formatLength(result.value, units, 3) : `${valueText(result.value)} ${result.unit}`}{result.notice && <p className="text-muted-foreground">{result.notice}</p>}</dd></div>)}</dl>
         <ul aria-label="Unresolved AV questions">{report.unresolved.map(question => <li key={question.input}>{question.question}</li>)}</ul>
         <p className="text-muted-foreground">{report.notice} Plan/elevation are orthographic projections, not visibility, brightness, lens compatibility or safety checks. Handoff retains source IDs, scene revision, metres/degrees and evidence references.</p>

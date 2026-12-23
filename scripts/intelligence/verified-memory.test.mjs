@@ -37,7 +37,7 @@ function fixture() {
     authority, qualificationOf: (digest) => qualified.get(digest), evaluationOf: (digest) => evaluations.get(digest),
     repository, baselineSha: before, tasks, curriculum,
   });
-  function qualification({ status = 'verified', payload = 'c', verifier = 'regression-local', sourceTasks = [], grant = rights } = {}) {
+  function qualification({ status = 'verified', payload = 'c', verifier = 'regression-local', sourceTasks = [], grant = rights, reason = 'synthetic fixture', at = '2026-12-20T10:00:00Z', recordedAt = '2026-12-20T09:00:00Z' } = {}) {
     const patchSha256 = payload.repeat(64);
     const assertion = 'a_' + '1'.repeat(32);
     const repair = {
@@ -46,21 +46,21 @@ function fixture() {
       failure: { fingerprint, beforeSha: before, assertions: [assertion], evidence: ['2'.repeat(64)] },
       fix: { commits: [after], patchSha256 },
       verification: { passed: status === 'verified' ? [assertion] : [], failed: status === 'rejected' ? [assertion] : [], evidence: ['3'.repeat(64)] },
-      recordedAt: '2026-12-20T09:00:00Z',
+      recordedAt,
     };
     const body = {
-      schema: 'sceno.intelligence.repair-qualification/v1', status, reason: 'synthetic fixture', record: repair,
+      schema: 'sceno.intelligence.repair-qualification/v1', status, reason, record: repair,
       fingerprint, beforeSha: before, afterSha: after, patchSha256,
       reproduction: { workflow: { runId: 1001 } }, regression: { workflow: { runId: 1002 } },
     };
     const digest = recordDigest(body);
     qualified.set(digest, { verifier, sourceTasks });
     const pending = requestReview({
-      repository, testedSha: after, subject: { kind: 'repair', digest: recordDigest(repair) }, producer, at: '2026-12-20T10:00:00Z',
+      repository, testedSha: after, subject: { kind: 'repair', digest: recordDigest(repair) }, producer, at,
     });
     authority.submit(pending);
     const admission = authority.decide(pending.id, recordDigest(pending), {
-      decision: 'approved', reviewer, rights: grant, killSwitchEngaged: false, at: '2026-12-20T11:00:00Z',
+      decision: 'approved', reviewer, rights: grant, killSwitchEngaged: false, at: at.replace(/:00:00Z$/, ':30:00Z'),
       keyId: reviewer.principal, privateKey: reviewerKey,
     });
     return { receipt: { ...body, digest }, admission };
@@ -68,7 +68,13 @@ function fixture() {
   const candidate = (parent, entries) => buildGeneration({ parent: parent.digest, round: parent.round + 1, baseSha: after, entries }).generation;
   function evidence(purpose, generations, adjust = (rows) => rows) {
     const subjects = [...new Set(generations.map((g) => g.digest))].sort();
-    const results = adjust(subjects.flatMap((generation) => tasks.map(({ id }) => ({ generation, task: id, passed: true, score: 1 }))));
+    // In promotion receipts every older generation fails task-5, which the newest passes.
+    const newest = Math.max(...generations.map((g) => g.round));
+    const older = new Set(purpose === 'promotion' ? generations.filter((g) => g.round < newest).map((g) => g.digest) : []);
+    const results = adjust(subjects.flatMap((generation) => tasks.map(({ id }) => {
+      const passed = !(older.has(generation) && id === 'task-5');
+      return { generation, task: id, passed, score: passed ? 1 : 0 };
+    })));
     const receipt = { repository, admissionEpoch: authority.epoch(), purpose, generations: subjects, results, tasksDigest: recordDigest(tasks) };
     const digest = recordDigest(receipt);
     evaluations.set(digest, receipt);
@@ -170,4 +176,33 @@ test('a later positive claim cannot hide a recorded unsuccessful version of the 
   const child = candidate(root, [entry]);
   assert.equal(memory.promote(child, evidence('promotion', [root, child])).code, 'conflicting-knowledge');
   assert.equal(memory.active().digest, root.digest);
+});
+
+test('promotion needs a fresh task that newly passes: ties are held, including when every task fails', () => {
+  const { memory, qualification, candidate, evidence } = fixture();
+  const good = qualification();
+  const root = memory.active();
+  const child = candidate(root, [memory.admit(good.receipt, good.admission.id).entry]);
+  for (const passed of [true, false]) {
+    const tie = evidence('promotion', [root, child], (rows) => rows.map((row) => ({ ...row, passed, score: passed ? 1 : 0 })));
+    const held = memory.promote(child, tie);
+    assert.equal(held.code, 'not-promoted');
+    assert.deepEqual(held.decision.reasons.map((r) => r.code), ['no-improvement']);
+  }
+  assert.equal(memory.active().digest, root.digest);
+});
+
+test('a withdrawn claim is refused even when the same patch is recorded, qualified and signed again', () => {
+  const { memory, authority, qualification } = fixture();
+  const good = qualification();
+  const entry = memory.admit(good.receipt, good.admission.id).entry;
+  authority.revoke(good.admission.id, recordDigest(good.admission), {
+    by: reviewer, reason: 'incorrect', at: '2026-12-20T12:00:00Z', keyId: reviewer.principal, privateKey: reviewerKey,
+  });
+  const again = qualification({ reason: 'second look', at: '2026-12-20T13:00:00Z', recordedAt: '2026-12-20T12:30:00Z' });
+  assert.notEqual(again.receipt.digest, good.receipt.digest);
+  assert.notEqual(again.admission.id, good.admission.id);
+  assert.equal(memory.admit(again.receipt, again.admission.id).code, 'revoked-claim');
+  const other = qualification({ payload: 'd' });
+  assert.notEqual(memory.admit(other.receipt, other.admission.id).entry.id, entry.id, 'other patches are unaffected');
 });

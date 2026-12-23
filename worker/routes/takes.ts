@@ -18,6 +18,7 @@ import {
 import { readCompiledNativeTake, readNativeTake, readNativeTakeFile, sealNativeTake } from "../services/native-takes";
 import { nativeCellsFromTake } from "../../shared/native-cells/frozen-world";
 import { diffScenes, summarise } from "../../shared/takes";
+import { revisionDelta } from "../../shared/revision-components";
 
 const createSchema = z
   .object({
@@ -33,6 +34,7 @@ const patchSchema = z
   .strict()
   .refine((v) => v.name !== undefined || v.thumbnailKey !== undefined, "Nothing to change");
 const branchSchema = z.object({ name: z.string().min(1).max(200).optional() }).strict();
+const restoreSchema = z.object({ baseRevision: z.number().int().nonnegative().optional() }).strict();
 const empty = z.object({}).strict();
 const body = async (c: { req: { json: () => Promise<unknown> } }) =>
   (await c.req.json().catch(() => ({}))) ?? {};
@@ -104,8 +106,8 @@ takes.patch("/api/takes/:id", async (c) => {
 });
 
 takes.post("/api/takes/:id/restore", async (c) => {
-  await parseBody(await body(c), empty);
-  return c.json(await restoreTake(c.env, c.get("userId"), c.req.param("id")));
+  const { baseRevision } = await parseBody(await body(c), restoreSchema);
+  return c.json(await restoreTake(c.env, c.get("userId"), c.req.param("id"), baseRevision));
 });
 
 takes.post("/api/takes/:id/branch", async (c) => {
@@ -131,6 +133,17 @@ takes.get("/api/takes/:id/diff/:other", async (c) => {
   if (a.scene_id !== b.scene_id) throw badRequest("Takes belong to different scenes");
   const differences = diffScenes(JSON.parse(a.snapshot), JSON.parse(b.snapshot));
   return c.json({ differences, summary: summarise(differences) });
+});
+
+/** Component lines from take :id to take :other, keyed by object (#572). No prices. */
+takes.get("/api/takes/:id/components/:other", async (c) => {
+  const userId = c.get("userId");
+  const [a, b] = await Promise.all([
+    ownedTake(c.env, userId, c.req.param("id")),
+    ownedTake(c.env, userId, c.req.param("other")),
+  ]);
+  if (a.scene_id !== b.scene_id) throw badRequest("Takes belong to different scenes");
+  return c.json(revisionDelta({ takeId: a.id, scene: JSON.parse(a.snapshot) }, { takeId: b.id, scene: JSON.parse(b.snapshot) }));
 });
 
 export default takes;

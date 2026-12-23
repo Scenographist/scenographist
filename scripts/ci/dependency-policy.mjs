@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const registerPath = 'policy/dependency-register.json';
@@ -8,14 +9,20 @@ export const quarantinePath = 'policy/quarantine-candidate.json';
 
 const classes = ['BUILD', 'SELF-HOST', 'RENT', 'FORBIDDEN'];
 const statuses = ['verified', 'unverified', 'restricted'];
-const safeLicense = /^(?:0BSD|Apache-2\.0|BSD-[23]-Clause|ISC|MIT)$/;
+// Approved by the owner on 22 December 2026: https://github.com/Scenographist/scenographist/issues/441#issuecomment-7968671689
+const safeLicense = /^(?:0BSD|Apache-2\.0|BlueOak-1\.0\.0|BSD-[23]-Clause|CC0-1\.0|ISC|MIT|Unlicense|Zlib)$/;
+// Every identifier must be on the list, so 'MIT OR GPL-3.0-only' still needs review.
+const passes = license => typeof license === 'string'
+  && license.replace(/[()]/g, ' ').trim().split(/\s+(?:AND|OR)\s+/).every(id => safeLicense.test(id.trim()));
 const https = /^https:\/\/[^\s/]+/;
 const date = /^\d{4}-\d{2}-\d{2}$/;
 const sha = /^[a-f0-9]{64}$/;
 
 export function validateRegister(register) {
   if (register.schema !== 1 || !Array.isArray(register.entries) || !Array.isArray(register.pendingLockEntries)
-    || !Array.isArray(register.workflowRequirements)) {
+    || !Array.isArray(register.workflowRequirements)
+    || !(register.lockEvidence === undefined || Array.isArray(register.lockEvidence))
+    || !(register.devExceptions === undefined || Array.isArray(register.devExceptions))) {
     throw new Error('Invalid dependency register schema');
   }
   const ids = new Set();
@@ -36,20 +43,97 @@ export function validateRegister(register) {
       || typeof row[1] !== 'string' || !(row[2] === null || typeof row[2] === 'string')
       || !(row[3] === null || typeof row[3] === 'string')) throw new Error('Invalid pending lock entry');
   }
+  const evidenced = new Set();
+  for (const row of register.lockEvidence ?? []) {
+    if (!row.path?.startsWith('node_modules/') || evidenced.has(row.path) || !row.version || !row.license
+      || !/^sha512-/.test(row.integrity ?? '') || !https.test(row.source ?? '') || !date.test(row.checkedOn ?? '')
+      || !(row.licenseFile === null ? row.licenseFileSha256 === null : row.licenseFile && sha.test(row.licenseFileSha256 ?? ''))) {
+      throw new Error(`Invalid lock evidence: ${row.path}`);
+    }
+    evidenced.add(row.path);
+  }
+  const excepted = new Set();
+  for (const row of register.devExceptions ?? []) {
+    if (!row.path?.startsWith('node_modules/') || excepted.has(row.path) || !row.version || !row.license
+      || !/^sha512-/.test(row.integrity ?? '') || !https.test(row.ownerDecision ?? '') || !date.test(row.decidedOn ?? '')) {
+      throw new Error(`Invalid development exception: ${row.path}`);
+    }
+    excepted.add(row.path);
+  }
 }
 
-export function lockFindings(lock, register) {
+// An owner exception for one exact package, valid only while the lockfile marks
+// it as a development dependency.
+const devException = (path, pkg, exceptions) => {
+  const row = exceptions.get(path);
+  return Boolean(row) && pkg.dev === true && row.version === pkg.version
+    && row.license === pkg.license && row.integrity === pkg.integrity;
+};
+
+// Licence evidence stands in only for a missing lockfile licence, and only for
+// the exact published bytes it was read from. A changed version, tarball or
+// integrity hash makes the package unresolved again.
+function lockLicense(path, pkg, evidence) {
+  if (pkg.license) return pkg.license;
+  const row = evidence.get(path);
+  return row && row.version === pkg.version && row.integrity === pkg.integrity && row.source === pkg.resolved
+    ? row.license : null;
+}
+
+export function lockReport(lock, register) {
   if (lock.lockfileVersion !== 3 || !lock.packages || !lock.packages['']) throw new Error('Expected npm lockfile v3');
   const flagged = new Set(register.entries.filter(entry => entry.reviewIssue).map(entry => entry.id));
   const accepted = new Set(register.entries.filter(entry => entry.status !== 'unverified'
     && entry.ownerDecision && entry.license && entry.class !== 'FORBIDDEN')
     .map(entry => JSON.stringify([entry.id, entry.version, entry.license])));
-  return Object.entries(lock.packages).filter(([path, pkg]) => {
-    if (!path) return false;
+  const evidence = new Map((register.lockEvidence ?? []).map(row => [row.path, row]));
+  const exceptions = new Map((register.devExceptions ?? []).map(row => [row.path, row]));
+  const report = { lockfile: 0, evidence: 0, accepted: 0, unresolved: [] };
+  for (const [path, pkg] of Object.entries(lock.packages)) {
+    if (!path) continue;
     const id = pkg.name ?? path.split('node_modules/').at(-1);
-    return (!safeLicense.test(pkg.license ?? '') || flagged.has(id))
-      && !accepted.has(JSON.stringify([id, pkg.version, pkg.license]));
-  }).map(([path, pkg]) => [path, pkg.version ?? '', pkg.license ?? null, pkg.integrity ?? null]);
+    const license = lockLicense(path, pkg, evidence);
+    if (accepted.has(JSON.stringify([id, pkg.version, license]))
+      || (devException(path, pkg, exceptions) && !flagged.has(id))) report.accepted++;
+    else if (passes(license) && !flagged.has(id)) report[pkg.license ? 'lockfile' : 'evidence']++;
+    else report.unresolved.push([path, pkg.version ?? '', pkg.license ?? null, pkg.integrity ?? null]);
+  }
+  return report;
+}
+
+export const lockFindings = (lock, register) => lockReport(lock, register).unresolved;
+
+// Older packages use `licenses: [{ type }]`. Only a single stated licence counts.
+function statedLicense({ license, licenses }) {
+  if (typeof license === 'string') return license;
+  return Array.isArray(licenses) && licenses.length === 1 && typeof licenses[0]?.type === 'string' ? licenses[0].type : null;
+}
+
+const licenseFileName = /^(?:licen[cs]e|copying)(?:[.-].*)?$/i;
+
+// Reads the licence that an installed package states about itself. `npm ci` has
+// already checked each tarball against the lockfile's integrity hash, so in CI
+// these are the published bytes. Needs no network.
+export function installedLicense(path, root = '.') {
+  const dir = join(root, path);
+  const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+  const licenseFile = readdirSync(dir).filter(name => licenseFileName.test(name)).sort()[0] ?? null;
+  return {
+    version: manifest.version,
+    license: statedLicense(manifest),
+    licenseFile,
+    licenseFileSha256: licenseFile && createHash('sha256').update(readFileSync(join(dir, licenseFile))).digest('hex'),
+  };
+}
+
+export function installedFindings(register, read = installedLicense) {
+  return (register.lockEvidence ?? []).flatMap(row => {
+    let seen;
+    try { seen = read(row.path); }
+    catch (error) { return [`${row.path}: cannot read the installed package (${error.code ?? error.message})`]; }
+    return ['version', 'license', 'licenseFile', 'licenseFileSha256'].filter(field => seen[field] !== row[field])
+      .map(field => `${row.path}: ${field} is ${seen[field]}, recorded as ${row[field]}`);
+  });
 }
 
 export function bundleFindings(bundle, register) {
@@ -62,7 +146,7 @@ export function bundleFindings(bundle, register) {
     if (kind !== 'linked' && kind !== 'separate-process') return [`${id}: invalid linkage`];
     if (!entry || entry.status === 'unverified' || entry.class === 'FORBIDDEN' || !license) return [`${id}@${version}: needs verified licence evidence`];
     if (kind === 'linked' && /\b(?:A?GPL|LGPL|MPL)(?:[-v\d]|\b)/i.test(license)) return [`${id}: copyleft-linked component`];
-    if ((!safeLicense.test(license) || entry.reviewIssue) && !entry.ownerDecision) return [`${id}: needs recorded owner decision`];
+    if ((!passes(license) || entry.reviewIssue) && !entry.ownerDecision) return [`${id}: needs recorded owner decision`];
     return [];
   });
 }
@@ -144,10 +228,17 @@ function main() {
     for (const finding of findings) console.error(finding);
     return findings.length ? 1 : 0;
   }
-  if (!['ci', 'strict'].includes(mode) || args.length > 1) throw new Error('Usage: dependency-policy.mjs ci|strict [git-base], or bundle <inventory.json>');
+  if (mode === 'installed' && !args.length) {
+    const findings = installedFindings(register);
+    for (const finding of findings) console.error(finding);
+    console.log(`Licence evidence: ${(register.lockEvidence ?? []).length} packages checked against node_modules, ${findings.length} differences`);
+    return findings.length ? 1 : 0;
+  }
+  if (!['ci', 'strict'].includes(mode) || args.length > 1) throw new Error('Usage: dependency-policy.mjs ci|strict [git-base], installed, or bundle <inventory.json>');
   const base = args[0];
   const lock = readJson('package-lock.json');
-  const pending = lockFindings(lock, register);
+  const report = lockReport(lock, register);
+  const pending = report.unresolved;
   const baseline = new Set(register.pendingLockEntries.map(row => JSON.stringify(row)));
   // Compare against the base on later changes so editing the snapshot cannot
   // approve a new unresolved entry. The introducing PR establishes it.
@@ -156,7 +247,7 @@ function main() {
     for (const row of baseline) if (!previous.has(row)) throw new Error(`Unresolved dependency snapshot grew: ${row}`);
   }
   const fresh = pending.filter(row => !baseline.has(JSON.stringify(row)));
-  console.log(`npm lock: ${Object.keys(lock.packages).length - 1 - pending.length} candidate SPDX matches, ${pending.length} unresolved; ${fresh.length} new or changed`);
+  console.log(`npm lock: ${report.lockfile} pass on the lockfile licence, ${report.evidence} on dated package evidence, ${report.accepted} on an owner decision; ${pending.length} unresolved, ${fresh.length} new or changed`);
   for (const [path, version, license] of mode === 'strict' ? pending : fresh) console.error(`${path}@${version}: ${license ?? 'no licence in lock'} needs review`);
   const quarantine = readJson(quarantinePath);
   if (quarantine.schema !== 1 || !Array.isArray(quarantine.entries)) throw new Error('Invalid quarantine schema');
