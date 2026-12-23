@@ -1,0 +1,96 @@
+{
+  "purpose": "Check that a player can walk through a door hosted in a single wall (#377, #562)",
+  "recipient": "Synthetic receiver run; no project or person",
+  "source": {
+    "scene": "godot-walk",
+    "revision": 1,
+    "sceneSha256": "0455f0c049e496597fe3253365b3d8d3f2f76033392abbe96a479994306e2c65",
+    "fixture": "scripts/receiving/godot-fixture.ts",
+    "kind": "synthetic scene, not a saved take"
+  },
+  "format": "glTF 2.0 binary (GLB)",
+  "writer": "Scenographist engine writer profile 2",
+  "units": "metres, Y up, right handed",
+  "receiver": {
+    "godot": "4.7.2-stable (official)",
+    "godotBinarySha256": "8d106cbe6144c2dc7e881d61d2429c1a8a76e6b22ef48bd5e48dcf934953f71e",
+    "import": "default editor import settings, headless"
+  },
+  "files": [
+    {
+      "path": "engine/scene.glb",
+      "writer": "glb-engine",
+      "bytes": 20280,
+      "sha256": "186965111c793faf95f1c9d5d05f9024135d39c5570474950d18bdc030446bda"
+    },
+    {
+      "path": "engine/collision.glb",
+      "writer": "engine-collision",
+      "bytes": 6100,
+      "sha256": "33991fd6a70b4abcae34b26280740cdaa0d4e71c0886786b3b2730a1863867ee"
+    },
+    {
+      "path": "engine/manifest.json",
+      "writer": "engine-manifest",
+      "bytes": 13906,
+      "sha256": "21d20645e0215b2fd855f52fd7835ff3a1f4a31ff4eb2d3444f1d5ab08d48e2a"
+    }
+  ],
+  "tolerances": {
+    "hullPoint_m": 0.005,
+    "position_m": 1e-05,
+    "volume_m3": 0.001
+  },
+  "before": {
+    "writerProfile": 1,
+    "hosted-door": "blocked at the wall",
+    "hosted-door-back": "blocked at the wall"
+  },
+  "walk": {
+    "ramp": "climbed onto the 0.6 m landing",
+    "solid-wall": "stopped at the wall face less the capsule radius",
+    "gap": "passed the 1 m gap",
+    "hosted-door": "passed the 1 m door",
+    "hosted-door-back": "passed the 1 m door from behind",
+    "door-jamb": "stopped at the door jamb it overlaps by 0.1 m",
+    "jamb": "stopped at the jamb it overlaps by 0.1 m",
+    "jamb-clear": "passed 0.05 m clear of the jamb",
+    "drop": "settled on the floor from 1 m"
+  },
+  "cutWallBodies": {
+    "door-wall": {
+      "bodies": 3,
+      "doors": 1,
+      "volume_m3": 1.98,
+      "expected_m3": 1.98
+    },
+    "turned-wall": {
+      "bodies": 6,
+      "doors": 2,
+      "volume_m3": 2.5775,
+      "expected_m3": 2.5775
+    }
+  },
+  "cutWallsDrawn": {
+    "door-wall": {
+      "doors": [
+        "door"
+      ],
+      "volume_m3": 1.98
+    },
+    "turned-wall": {
+      "doors": [
+        "turned-door-a",
+        "turned-door-b"
+      ],
+      "volume_m3": 2.57749
+    }
+  },
+  "negativeControlsRejected": 17,
+  "limits": [
+    "Doors only: a window keeps a solid wall",
+    "A door must be a child of its wall and lie flat in it; the export plan names doors that do not open",
+    "Unity 6 and Unreal Engine 5 were not run",
+    "No door leaf, trigger, audio or route was tested"
+  ]
+}
