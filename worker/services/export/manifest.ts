@@ -16,6 +16,8 @@ import { inspectSiteOpenings } from "./ifc-site";
 import { mvrWarnings } from "../../../shared/export/mvr";
 import { gamesSettings, verifiedLodKeys } from "../../../shared/lens/games/schema";
 import { packOptions } from "./options";
+import { envelopeWarning } from "../../../shared/lens/stage/envelope";
+import { displayUnitsFor } from "../../../shared/units";
 import { fileStem } from "./paths";
 import type { WorldParams } from "../../../shared/world";
 
@@ -98,6 +100,8 @@ export function planPackage(
     for(const object of drawnObjects(scene)) if(settings.lods[object.id]?.length && !verifiedLodKeys(settings,object).length)
       warnings.push(`${object.name}: LODs omitted because their source model is unverified or has changed; remake LODs.`);
   }
+  const outside = kind === "stage" && envelopeWarning(scene, displayUnitsFor(scene));
+  if (outside) warnings.push(outside);
   if (files.some((f) => f.writer === "stage-mvr")) warnings.push(...mvrWarnings(scene));
   warnings.push(...worldPlacementWarnings(scene, files));
   if(files.some(f=>f.writer==='ifc'))warnings.push(...ifcWarnings(scene, packOptions(options).ifcSite ? inspectSiteOpenings(scene) : undefined));

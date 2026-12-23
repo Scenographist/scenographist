@@ -267,3 +267,27 @@ it("stage: a refused channel says why, in the table and in the fixture inspector
   type("Address", "512");
   expect(edits).toMatchObject([[{ type: "set params", id: "f1", params: { address: 512 } }]]);
 });
+
+it("stage: in a 12 × 8 × 4 m playing area the default bar and fixture fit, and default seating is named as outside (#849)", async () => {
+  const small = { ...base("stage"), bounds: { width: 12, depth: 8, height: 4 } };
+  const m = mount(small, "Light");
+  fireEvent.click(screen.getByText("Add bar"));
+  const withBar = accept(small, m.edits[0]);
+  const lx = withBar.objects[0];
+  expect(lx.position.y).toBeCloseTo(3.95);
+  expect((lx.params as { height: number }).height).toBe(lx.position.y);
+  const hung = accept(withBar, [hangFixture(lx, 0.5, "profile", [], 1)]);
+  m.rerender(hung);
+  expect(screen.getByTestId("playing-area").textContent).toBe("Dashed outline: the playing area, 12.0 m × 8.0 m × 4.0 m, not the whole venue.");
+
+  const tall = accept(hung, [{ type: "move", id: lx.id, position: { ...lx.position, y: 6 } }]);
+  m.rerender(tall);
+  expect(screen.getByTestId("playing-area").textContent).toContain("Outside it: LX 1 (2.05 m above).");
+
+  fireEvent.mouseDown(screen.getByText("Sightlines"));
+  fireEvent.click(screen.getByText("Sightlines"));
+  fireEvent.click(screen.getByText("Add seating block"));
+  m.rerender({ ...accept(tall, m.edits.at(-1)!), revision: 2 });
+  await waitFor(() => screen.getByTestId("sightline-summary"));
+  expect(screen.getByTestId("playing-area").textContent).toContain("Outside it: Seating A (8.20 m in front).");
+});

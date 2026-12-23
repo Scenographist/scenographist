@@ -1,4 +1,4 @@
-import { formatLength } from "@/lib/units";
+import { formatLength, useDisplayUnits } from "@/lib/units";
 // Stage lens (#16): sightlines and a light plot, in Light mode.
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ComponentProps } from "react";
 import type { SceneObject } from "@shared/scene";
@@ -25,6 +25,7 @@ import {
   type SeatResult,
   type SightlineResult,
 } from "@shared/lens/stage/sightlines";
+import { defaultBar, envelopeExceptions, exceptionList, playingAreaText } from "@shared/lens/stage/envelope";
 import { modeChannels, patchProblems, rigMvr } from "@shared/export/mvr";
 import { stagePlanPdf, stageSectionPdf } from "@shared/export/plans";
 import { Button } from "@/components/ui/button";
@@ -209,6 +210,18 @@ export function StageLightPanel(props: PanelProps) {
   );
 }
 
+/** What the dashed outline on the plan is, and which objects of these kinds sit outside it (#849). */
+function PlayingAreaNote({ scene, kinds }: { scene: PanelProps["scene"]; kinds: string[] }) {
+  const units = useDisplayUnits();
+  const outside = envelopeExceptions(scene, kinds);
+  return (
+    <p className="text-[11px] text-muted-foreground" data-testid="playing-area">
+      Dashed outline: the playing area, {playingAreaText(scene, units)}, not the whole venue.
+      {outside.length > 0 && <span className="text-foreground"> Outside it: {exceptionList(outside, units)}.</span>}
+    </p>
+  );
+}
+
 function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) {
   const bars = scene.objects.filter((o) => o.kind === "lighting_position");
   const fixtures = scene.objects.filter((o) => o.kind === "fixture");
@@ -239,21 +252,23 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
     },
     [fixtures, selected],
   );
-  const addBar = () =>
+  const addBar = () => {
+    const { width, height, z } = defaultBar(scene, bars.length);
     onEdit([
       addObject({
         kind: "lighting_position",
         group: "lights",
         name: `LX ${bars.length + 1}`,
-        params: { type: "bar", label: `LX${bars.length + 1}`, length: Math.min(12, scene.bounds.width), height: 6 } satisfies LightingPositionParams,
-        position: { x: 0, y: 6, z: -scene.bounds.depth / 2 + 1.5 + bars.length * 2 },
-        size: { width: Math.min(12, scene.bounds.width), depth: 0.1, height: 0.1 },
+        params: { type: "bar", label: `LX${bars.length + 1}`, length: width, height } satisfies LightingPositionParams,
+        position: { x: 0, y: height, z },
+        size: { width, depth: 0.1, height: 0.1 },
       }),
     ]);
+  };
   const hang = (bar: SceneObject, type: FixtureParams["type"], offset?: number) => {
     const length = (bar.params as LightingPositionParams).length;
     const onBar = params.filter((f) => f.positionId === bar.id).length;
-    onEdit([hangFixture(bar, offset ?? Math.min(length, 0.5 + onBar * 0.75), type, params, fixtures.length + 1)]);
+    onEdit([hangFixture(bar, offset ?? Math.max(0, Math.min(length - 0.15, 0.5 + onBar * 0.75)), type, params, fixtures.length + 1)]);
   };
   const dropOnBar = (bar: SceneObject, e: React.DragEvent<SVGElement>) => {
     const type = e.dataTransfer.getData("application/x-fixture-type") as FixtureParams["type"];
@@ -288,6 +303,7 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
           </Button>
         ))}
       </div>
+      <PlayingAreaNote scene={scene} kinds={["lighting_position", "fixture"]} />
       <PlanSvg scene={scene} label="Light plot">
         <Footprints objects={scene.objects.filter((o) => o.kind !== "lighting_position")} selected={selected} onSelect={onSelect} />
         {fixtures.map((f) => {
@@ -508,7 +524,7 @@ function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps)
     ]);
   };
   const addMasking = (type: MaskingParams["type"]) => {
-    const p: MaskingParams = type === "border" ? { type, width: scene.bounds.width, height: 1.5 } : { type, width: 1.5, height: Math.min(scene.bounds.height, 6) };
+    const p: MaskingParams = type === "border" ? { type, width: scene.bounds.width, height: Math.min(1.5, scene.bounds.height) } : { type, width: Math.min(1.5, scene.bounds.width), height: Math.min(scene.bounds.height, 6) };
     onEdit([
       addObject({
         kind: "masking",
@@ -612,6 +628,7 @@ function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps)
       )}
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       {result && <p className="text-xs" data-testid="sightline-summary">{summaryLine(result)}</p>}
+      <PlayingAreaNote scene={scene} kinds={["seating_block"]} />
       {!blocks.length && <p className="text-xs text-muted-foreground">Add a seating block to check sightlines.</p>}
       {result && (
         <div className="flex items-center gap-1" role="radiogroup" aria-label="Heat map">

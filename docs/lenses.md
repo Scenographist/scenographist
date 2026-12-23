@@ -77,6 +77,15 @@ on, offset along the bar, focus point and beam angle) and `masking` (border or
 leg). Setting: `lens-stage`, the acting area polygon and target height. The
 default acting area is the stage bounds inset by 0.5 m.
 
+**The playing area (#849).** A stage scene's size is its playing area: the box
+that scenery, props, people and masking must fit in. It is not the venue.
+Audience seating, lighting positions and fixtures may sit outside it.
+`shared/lens/stage/envelope.ts` holds that rule; the inspector, light plot,
+sightlines and Stage pack notes all read it and give the distance past each
+side in the scene's units. **Add bar** hangs the bar at 6 m, or just under the
+top of a lower playing area. Seating is added in front of the stage and named
+as outside. None of this checks a real venue's size, structure or approval.
+
 - **Light plot.** Add bars, then drag a fixture type from the tray onto a bar
   (or click to hang it on the selected bar). New fixtures take the next
   channel and the next free DMX address. Beam pools are drawn on the plan and,
