@@ -128,6 +128,8 @@ for item in json.load(sys.stdin):
     names = []
     for n, i in enumerate(ops):
         if i.opname not in ("STORE_NAME", "STORE_GLOBAL") or i.argval == "__doc__" or i.argval in names: continue
+        # The compiler stores names of its own: from 3.14, __annotate__ and __conditional_annotations__ in a module with annotations.
+        if i.argval.startswith("__") and i.argval not in item["text"]: continue
         before = [o.opname for o in ops[max(0, n - 3):n]]
         if before[-1:] in (["IMPORT_NAME"], ["IMPORT_FROM"]) or (before[:1] == ["IMPORT_FROM"] and before[-1:] == ["POP_TOP"]): continue
         names.append(i.argval)

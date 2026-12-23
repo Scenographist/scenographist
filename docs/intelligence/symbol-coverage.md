@@ -37,6 +37,7 @@ The declarations are counted again with parsers the graph does not use.
 - **`outside`** counts what the graph does not claim to list: class members,
   nested functions and `.d.ts` files.
 - Python imports are import edges in the graph, not declarations.
+- Names the Python compiler adds itself, such as `__annotate__` from 3.14, are not counted unless the source mentions them. Tested on Python 3.11 to 3.14. One tracked file needs 3.12 syntax, so on 3.11 this repository measures as `incomplete`.
 - Columns written inside `CREATE TABLE` belong to the table. Only added columns count.
 
 ## Result

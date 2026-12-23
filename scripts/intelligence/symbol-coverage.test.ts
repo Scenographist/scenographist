@@ -54,6 +54,17 @@ test("declarations of every supported form are listed, and the share is counted 
   assert.equal(report.digest, measure(r.repo, r.sha).digest, "deterministic");
 });
 
+test("Python: names the compiler adds are not declarations, the same names written in the source are", () => {
+  const r = commit({
+    "gpu/added.py": "limit: int = 4\nif limit:\n    other: int = 5\n",
+    "gpu/written.py": '__version__ = "1"\ndef __annotate__(format): return {}\n',
+  });
+  const report = measure(r.repo, r.sha);
+  assert.deepEqual([report.verdict, report.missing, report.languages.python.declared], ["met", [], 4]);
+  const g = graphOf(r), cut = { ...g, symbols: g.symbols.filter((s) => s.name !== "__annotate__") };
+  assert.deepEqual(measure(r.repo, r.sha, { ...cut, digest: digestOf(cut) }).missing.map((m) => m.name), ["__annotate__"]);
+});
+
 test("a graph that lost symbols falls below, language by language", () => {
   const r = commit(FILES), g = graphOf(r);
   const drop = (keep: (s: RepoGraph["symbols"][number]) => boolean) => {
