@@ -454,6 +454,30 @@ async function openCollapsed(text: string) {
   fireEvent.click((await screen.findByText(text)).closest("tr")!);
 }
 
+it("keeps the recorded estimate and outputs visible without offering retries for an uncertain provider outcome", async () => {
+  serve({
+    "/api/jobs/tree": tree([group("s1", "Lobby", [job({
+      id: "hold-0001", status: "failed", reconciliationRequired: true, cost: 7, retryCost: null,
+    })])]),
+    "/api/generate/jobs/hold-0001/detail": detail({
+      id: "hold-0001", reconciliationRequired: true,
+      outputs: [{ key: "historical.glb", url: "/api/assets/historical.glb", provenance: "visual only" }],
+    }),
+  });
+  withClient(<RenderQueue />);
+  await screen.findByRole("button", { name: "Toggle Lobby" });
+  expect((screen.getByRole("button", { name: /Retry all eligible · 0/ }) as HTMLButtonElement).disabled).toBe(true);
+  await openCollapsed("hold-000");
+  const panel = within(await screen.findByRole("dialog"));
+  expect(panel.getByText(/Reconcile the existing job and its charge/)).toBeTruthy();
+  expect(panel.getByText("7")).toBeTruthy();
+  expect(panel.queryByRole("button", { name: /^Retry/ })).toBeNull();
+  await panel.findByRole("tab", { name: /Outputs/ });
+  press("3");
+  expect((await panel.findByRole("link", { name: "Open output" })).getAttribute("href")).toBe("/api/assets/historical.glb");
+  expect(calls.filter((call) => call.method === "POST")).toEqual([]);
+});
+
 it("#159: the status filter offers blocked, interrupted and cancelled, and stopped jobs show their reason", async () => {
   serve({
     "/api/jobs/tree": tree([

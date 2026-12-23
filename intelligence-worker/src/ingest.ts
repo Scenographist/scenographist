@@ -13,6 +13,8 @@
 //      transaction with its records, lifecycle row and outbox message (#600,
 //      metadata.ts). A repeated body is idempotent and answers with the
 //      first batch row.
+//      An admission or a generation must also carry its reviewer's own
+//      signature (decisions.ts, #615); if not, nothing is stored.
 //   7. A validated kill-switch request engages the switch and alerts the owner.
 //
 // Nothing here moves a batch out of quarantine or queues it: the outbox
@@ -31,6 +33,7 @@ import {
   type D1Batchable,
   type R2Like,
 } from './stores.ts';
+import { untrustedDecision } from './decisions.ts';
 import { recordBatch, recordRow, revokedSubjects, type RecordRow } from './metadata.ts';
 
 export const CONTRACT = 'sceno.intelligence.ingestion/v1';
@@ -41,7 +44,7 @@ export const GENERIC_401 = new Set(['unknown-key', 'revoked-key', 'identity-not-
 
 export type ResponseError =
   | 'unauthorized' | 'malformed-request' | 'method-not-allowed' | 'unknown-path' | 'body-too-large' | 'wrong-scope'
-  | 'replayed-nonce' | 'nonce-store-unavailable' | 'invalid-configuration' | 'kill-switch-engaged' | 'store-unavailable' | 'invalid-batch';
+  | 'replayed-nonce' | 'nonce-store-unavailable' | 'invalid-configuration' | 'kill-switch-engaged' | 'store-unavailable' | 'invalid-batch' | 'untrusted-decision';
 
 export interface Problem {
   /** 1-based JSONL line, or 0 for the batch as a whole. */
@@ -294,6 +297,12 @@ export async function handleIngest(request: Request, deps: IngestDeps): Promise<
   try {
     const existing = await findBatch(deps.db, batchId, kind);
     if (existing) return await answer(existing.state, existing.record_count, true);
+    // Not stored, so not remembered: the answer depends on the key registry, and the same body may be good once a key is added.
+    const untrusted = checked.problems.length ? null : await untrustedDecision(kind, checked.records, registry);
+    if (untrusted) {
+      log({ event: 'ingest-refused', reason: 'untrusted-decision', kind, keyId, batchId, ...untrusted });
+      return refuse(422, 'untrusted-decision', { batchId, kind, problems: [{ ...untrusted, path: '' }] });
+    }
     await putQuarantine(deps.quarantine, qKey, bytes, { kind, keyId, identity, receivedAt, contract: CONTRACT });
     const state = checked.problems.length ? 'rejected' : 'validated';
     const rows: RecordRow[] = state === 'validated' ? checked.records.map((r, i) => recordRow(kind, r, i + 1, deps.recordDigest(r))) : [];

@@ -101,11 +101,10 @@ Every receipt lists these areas under `notRun`, and the check refuses a receipt 
 - **headphone-or-speaker:** software device only (`deviceClass: software`).
 - **room-acoustics:** the product declares room acoustics unmeasured (`ROOM_ACOUSTICS`).
 - **filter:** no filter, EQ or convolution exists in `shared/sound` or the client audio path at this revision. The issue asks for filter fixtures; there is nothing to compare until a filter exists. A reference biquad response is planned under #620.
-- **envelope-binding:** see below.
 
 ## Shared envelope
 
-This is the per-domain payload only. The envelope schema `domain-receipt.v1` is now on main (#583, Session 01), but these receipts are not written in it yet. It has no text values and allows 256 measurements, so labels and long case lists need mapping first.
+CI replays the receipt, then writes it as two `audio.timing-gain` records of the shared schema ([domain-envelopes.md](domain-envelopes.md), #583).
 
 ## Failure handling and rollback
 

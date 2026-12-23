@@ -7,6 +7,7 @@ import { now } from "../lib/ids";
 import { parseBody, ownedProject, createVersion } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
 import { assertProvider } from "../services/providers";
+import { assertExecution } from "../services/executionPolicy";
 import { insertJob } from "../services/jobs";
 import { generateImage, buildCombinedPrompt, refinePrompt } from "../services/generation";
 
@@ -48,6 +49,7 @@ generation.post("/api/generate", async (c) => {
   }
 
   if (body.mode === "Image") {
+    assertExecution(c.env, "workersai", null);
     const result = await generateImage(c, body);
     if (!result.success) {
       throw new ApiError(result.retryable ? 503 : 502, result.error ?? "Generation failed");
@@ -101,6 +103,7 @@ async function enqueue3D(
   c: Context<AppEnv>,
   body: z.infer<typeof generateSchema>,
 ) {
+  assertExecution(c.env, "meshy", "generation.prompt.meshy");
   if (!c.env.MESHY_API_KEY) {
     throw capabilityRefused("3D generation is not configured", "generation.prompt.meshy", "setting_missing");
   }
@@ -236,6 +239,7 @@ generation.post("/api/iterate", async (c) => {
     throw capabilityRefused("Video iteration is not available yet.", "generation.video", "not_offered");
   }
 
+  assertExecution(c.env, "workersai", null);
   const result = await generateImage(c, { ...options, colorPalette: "" });
   if (!result.success) {
     throw new ApiError(result.retryable ? 503 : 502, result.error ?? "Iteration failed");

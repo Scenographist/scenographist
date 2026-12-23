@@ -26,6 +26,7 @@ import {
   useWholeSceneParameters,
 } from "@/components/studio/whole-scene-parameters";
 import { useDebouncedCallback } from "@/hooks/use-debounce";
+import { uploadFailure } from "@/lib/upload-failure";
 import { useShortcut } from "@/lib/shortcuts";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -665,7 +666,7 @@ function BreakdownFlow({
           headers: { "Content-Type": file.type },
           body: file,
         });
-        if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
+        if (!res.ok) throw await uploadFailure(res);
         const receipt = await res.json();
         if (typeof receipt?.key !== "string" || !receipt.key.trim())
           throw new Error("Upload failed: missing asset receipt");

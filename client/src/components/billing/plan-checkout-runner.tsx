@@ -4,6 +4,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import {
   BILLING_UNAVAILABLE_MESSAGE,
+  PLAN_PRICES_FRESH_MS,
   clearCheckoutPending,
   isBillingUnavailable,
   currentTier,
@@ -39,7 +40,7 @@ export function PlanCheckoutRunner() {
     const name = PLAN_NAMES[tier];
     void (async () => {
       try {
-        const products = await client.fetchQuery<{ data: StripeProduct[] }>({ queryKey: ["/api/stripe/products"] });
+        const products = await client.fetchQuery<{ data: StripeProduct[] }>({ queryKey: ["/api/stripe/products"], staleTime: PLAN_PRICES_FRESH_MS });
         const action = planAction(user as BillingUser, tier, products?.data ?? []);
         const message = planActionMessage(action, name);
         if (message) {

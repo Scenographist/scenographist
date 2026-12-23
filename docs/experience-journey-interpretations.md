@@ -13,4 +13,4 @@ Switching views is read-only. The JSON download includes route, revision, ordere
 
 The fixture covers two visits to Gallery, an optional skip, an exact cut at frame 50 on a 25 fps score, manual stage Go and an authored level entrance. It verifies that changing interpretations leaves scene revision and geometry untouched. The walkthrough and AV browser regressions cover the same persisted planning model, missing lens evidence, take comparison, revocation and expiration.
 
-The downloadable view describes editorial intent. The alternative entrance is an authored note. Trajectory preview, protected-mark path editing and the consented interpretation exercise remain tracked in #578.
+The downloadable view describes editorial intent. The alternative entrance is an authored note. The Film shot list previews a [camera orbit](lenses.md) with its loop seam, cues and marks. Moving-object paths and the consented interpretation exercise remain tracked in #578.
