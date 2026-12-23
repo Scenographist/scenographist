@@ -528,6 +528,7 @@ function BreakdownFlow({
         if (active && b.status !== "confirmed") {
           // Reopening a pending brief run restores its step (#6, #353),
           // even from the creation view: it is never charged twice.
+          setTyped({}); // the fields open again with the accepted sizes
           setMode("brief");
           setBreakdown(b);
           setBrief(b.brief);
@@ -808,7 +809,7 @@ function BreakdownFlow({
         error={error}
         onCreate={() => void empty(creationStart)}
         onCancel={onClose}
-        onWriteBrief={() => { setError(""); setMode("brief"); }}
+        onWriteBrief={() => { setError(""); setTyped({}); setMode("brief"); }}
       />
     );
   }
