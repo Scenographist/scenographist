@@ -8,6 +8,7 @@
  * an ordinary user, which closes the hole where an account first registered
  * with a password is later linked to Google while the password still works.
  */
+import { recordRevoked } from "../withdrawals";
 import type { Env, SessionAuth } from "../../env";
 import { ApiError, badRequest, forbidden, notFound } from "../../lib/errors";
 import { secureId, now } from "../../lib/ids";
@@ -260,13 +261,13 @@ const USABLE_GRANT = `admin_grants g JOIN users u ON u.id = g.user_id
  */
 export async function revokeAdmin(env: Env, actor: Actor, targetUserId: string, reason: string) {
   const at = now();
-  const [updated] = await env.DB.batch<GrantRow>([
+  const [updated] = await env.DB.batch<GrantRow & { id: string }>([
     env.DB.prepare(
       `UPDATE admin_grants SET revoked_at = ?, revoked_by = ?, revoke_reason = ?
         WHERE user_id = ? AND revoked_at IS NULL
           AND EXISTS (SELECT 1 FROM ${USABLE_GRANT} AND g.user_id <> ?)
           AND ${ACTOR_AUTHORIZED}
-        RETURNING ${GRANT_COLUMNS}`,
+        RETURNING id, ${GRANT_COLUMNS}`,
     ).bind(at, actor.userId, reason, targetUserId, targetUserId, actor.userId, actor.googleSub),
     conditionalAuditStatement(
       env.DB,
@@ -284,7 +285,10 @@ export async function revokeAdmin(env: Env, actor: Actor, targetUserId: string, 
     ),
   ]);
   const row = updated.results[0];
-  if (row) return toGrant(row);
+  if (row) {
+    await recordRevoked(env, row.user_id, { kind: "admin-grant", id: row.id });
+    return toGrant(row);
+  }
 
   // Authority is decided before the target: a revoked actor gets 403 (and a
   // refused audit row) even when there was nothing to revoke.

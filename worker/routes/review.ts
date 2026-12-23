@@ -1,3 +1,4 @@
+import { recordRevoked } from "../services/withdrawals";
 import { isOwnerSceneMedia } from "../lib/scene-media-access";
 /**
  * Review links (#19).
@@ -459,6 +460,7 @@ review.delete("/api/review-links/:id", async (c) => {
   await c.env.DB.prepare("UPDATE review_links SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?")
     .bind(new Date().toISOString(), link.id)
     .run();
+  await recordRevoked(c.env, userId, { kind: "review-link", id: link.id });
   try {
     await sceneStub(c.env, link.scene_id).fetch(
       new Request("https://scene/review-close", {

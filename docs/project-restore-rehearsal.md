@@ -76,9 +76,9 @@ Removing any one rule from the plan made the rehearsal fail (11 of 11 tried).
 
 ## Known gaps
 
-- **No withdrawal history is kept outside the database today**, so the plan holds.
-  A real restore would first have to read it from the damaged database. Keeping a
-  record elsewhere is a product decision.
+- **The restore plan does not read a withdrawal history yet**, so it holds. The
+  [withdrawal record](withdrawal-record.md) keeps one outside the database once it
+  is switched on; connecting the two is a later step.
 - **The highest revision is only partly recorded elsewhere.** Each scene's
   coordinator keeps a copy of its latest scene, which a database restore does not
   touch. That copy is best effort: a failed write is only logged, and deleting the

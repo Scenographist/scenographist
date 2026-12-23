@@ -1,0 +1,64 @@
+# Record of deletions and revoked access (#548)
+
+A database restore brings back scenes, links and tokens that were removed since the
+backup. This record says what they were. It lives in a Durable Object per account
+(`WithdrawalLog`, named by user id), which a D1 restore does not touch.
+
+**Status: built, off by default, not deployed.** The
+[restore plan](project-restore-rehearsal.md) does not read it yet.
+
+## What it holds
+
+An entry has a sequence number, a kind, an id, a project id for files and scenes, and
+two times. No names, text or file bytes. A file's id is the SHA-256 of its bytes.
+
+| Kind | Recorded when |
+| --- | --- |
+| `project` | A project is deleted. Its entry covers its scenes and files. |
+| `scene`, `file`, `chat`, `task` | One is deleted on its own. |
+| `review-link`, `api-token`, `admin-grant` | Access is revoked, including a connected app's grant ended for any reason. |
+
+The **last** entry for a target decides. The same file uploaded again to the same
+project adds a `returned` entry, so a restore must not remove it.
+
+## Rules
+
+- **A deletion is noted first, then done, then confirmed.** If it cannot be noted, the
+  user gets a 503 and nothing is deleted.
+- **An entry with no `settledAt` was asked for but not confirmed.** Retrying the
+  deletion confirms it. Otherwise a person decides.
+- **A revocation is never blocked.** It happens first and is recorded after. The hourly
+  job records any that were missed in the last two days.
+- **Entries are kept for 90 days** (`WITHDRAWAL_RETENTION_DAYS`) and dropped from the
+  front only, when the account next records something. Do not restore an older backup.
+- **No gap:** every sequence after `prunedThrough` up to `through` must be present.
+
+The object named `coverage` holds `since`: recording has been on, with revocations caught
+up, from then to `last`. Hold a restore to any earlier point. `since` starts again if the
+hourly job fails for more than two days, and is cleared when it finds recording off.
+
+## Turning it on
+
+1. Deploy with `WITHDRAWAL_RECORD = "off"`. This adds the Durable Object class, and
+   Cloudflare does not allow rolling back to a version from before it.
+2. In a later release set `WITHDRAWAL_RECORD = "on"` for that environment.
+3. After the next hourly job (minute 17), check that `coverage` has a `since`.
+
+To read an object without a route, use Cloudflare's
+[database export](https://developers.cloudflare.com/durable-objects/observability/export-database/)
+with class `WithdrawalLog` and the user id, or `coverage`, as the name. No route serves it.
+
+**Rollback:** set it to `"off"`. Deleting and revoking work as before, and what was
+recorded stays. Do not remove the class: that deletes the record.
+
+## Limits
+
+- It does not know about anything removed before it was on.
+- Turning it off and on again between two hourly jobs leaves a gap that `coverage` does
+  not show. Write down such a change.
+- Not recorded: discarded brief drafts, signing out, and a scene cleaned up after a
+  failed breakdown. The restore plan already signs everyone out.
+- It is in the same Cloudflare account as the database, so it does not survive losing
+  that account.
+- The remote preflight does not check for the deployed `WITHDRAWAL_LOG` binding, because
+  that check would block the release that adds it.

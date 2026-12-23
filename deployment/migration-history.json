@@ -150,6 +150,12 @@
       "new_sqlite_classes": [
         "SceneGraph"
       ]
+    },
+    {
+      "tag": "v3",
+      "new_sqlite_classes": [
+        "WithdrawalLog"
+      ]
     }
   ]
 }

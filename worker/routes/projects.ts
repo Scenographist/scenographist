@@ -1,3 +1,4 @@
+import { withdraw } from "../services/withdrawals";
 import { briefDraftKey, deleteProjectFiles } from "../services/projectFiles";
 import { deleteProjectCadMeshes } from "../services/cad-design";
 import { sceneRequest } from "../services/scene";
@@ -207,21 +208,24 @@ projects.patch("/api/projects/:id", async (c) => {
 });
 
 projects.delete("/api/projects/:id", async (c) => {
-  await ownedProject(c.env.DB, c.req.param("id"), c.get("userId"));
-  const scenes = await c.env.DB.prepare("SELECT id FROM scenes WHERE project_id=? AND user_id=?").bind(c.req.param("id"), c.get("userId")).all<{id:string}>();
-  for (const scene of scenes.results) {
-    const res = await sceneRequest(c.env,c.get("userId"),scene.id,"/delete","DELETE");
-    if (!res.ok) throw new ApiError(503,"Could not clear scene state; retry deletion");
-  }
-  await deleteProjectFiles(c.env, c.get("userId"), c.req.param("id"));
-  await deleteProjectCadMeshes(c.env, c.get("userId"), c.req.param("id"));
-  // #134: the project's brief draft lives beside its files.
-  await c.env.BUCKET.delete(briefDraftKey(c.get("userId"), c.req.param("id")));
-  const result = await c.env.DB.prepare("DELETE FROM projects WHERE id = ? AND user_id = ?")
-    .bind(c.req.param("id"), c.get("userId"))
-    .run();
-
-  if (!result.meta.changes) throw notFound("Project not found");
+  const userId = c.get("userId"), projectId = c.req.param("id");
+  await ownedProject(c.env.DB, projectId, userId);
+  // The project's entry covers its scenes and files.
+  await withdraw(c.env, userId, { kind: "project", id: projectId }, async () => {
+    const scenes = await c.env.DB.prepare("SELECT id FROM scenes WHERE project_id=? AND user_id=?").bind(projectId, userId).all<{id:string}>();
+    for (const scene of scenes.results) {
+      const res = await sceneRequest(c.env,userId,scene.id,"/delete","DELETE");
+      if (!res.ok) throw new ApiError(503,"Could not clear scene state; retry deletion");
+    }
+    await deleteProjectFiles(c.env, userId, projectId);
+    await deleteProjectCadMeshes(c.env, userId, projectId);
+    // #134: the project's brief draft lives beside its files.
+    await c.env.BUCKET.delete(briefDraftKey(userId, projectId));
+    const result = await c.env.DB.prepare("DELETE FROM projects WHERE id = ? AND user_id = ?")
+      .bind(projectId, userId)
+      .run();
+    if (!result.meta.changes) throw notFound("Project not found");
+  });
   return c.body(null, 204);
 });
 
@@ -280,13 +284,11 @@ projects.patch("/api/chats/:chatId", async (c) => {
 });
 
 projects.delete("/api/chats/:chatId", async (c) => {
-  const result = await c.env.DB.prepare(
-    "DELETE FROM project_chats WHERE id = ? AND user_id = ?",
-  )
-    .bind(c.req.param("chatId"), c.get("userId"))
-    .run();
-
-  if (!result.meta.changes) throw notFound("Chat not found");
+  const userId = c.get("userId"), id = c.req.param("chatId");
+  if (!(await c.env.DB.prepare("SELECT 1 FROM project_chats WHERE id = ? AND user_id = ?").bind(id, userId).first()))
+    throw notFound("Chat not found");
+  await withdraw(c.env, userId, { kind: "chat", id }, () =>
+    c.env.DB.prepare("DELETE FROM project_chats WHERE id = ? AND user_id = ?").bind(id, userId).run());
   return c.body(null, 204);
 });
 
