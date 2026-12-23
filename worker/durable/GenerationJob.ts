@@ -16,6 +16,7 @@ import type { Env } from "../env";
 import type { GenerationMessage } from "../queue";
 import { SubmissionUnknown } from "../lib/providerHttp";
 import { assertProvider } from "../services/providers";
+import { executionRefused, HOSTED_OFF_RUNNING } from "../services/executionPolicy";
 import { priceFor } from "../services/pricing";
 import { copyProviderAsset } from "../lib/providerAsset";
 import { assertJobSource } from "../services/jobSource";
@@ -296,7 +297,9 @@ export class GenerationJob implements DurableObject {
         ? (this.env[adapter.secret] as string)
         : undefined;
     if (!adapter || !key) {
-      await this.fail(job, "Generation is not configured for this provider");
+      await this.fail(job, executionRefused(this.env, job.provider)
+        ? HOSTED_OFF_RUNNING
+        : "Generation is not configured for this provider");
       return;
     }
 

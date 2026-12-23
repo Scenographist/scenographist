@@ -10,6 +10,7 @@
 import { glbJson, glbParts } from "../shared/glb-parts";
 import type { Env } from "./env";
 import type { Quality } from "../shared/dress";
+import { executionRefused, HOSTED_OFF } from "./services/executionPolicy";
 import { adapterConfig, adapterProblem, findAdapter, type StartInput } from "./services/adapters";
 import { hostAccess } from "./lib/hostUrls";
 import type { ProviderId } from "./services/providers";
@@ -275,6 +276,20 @@ export async function startJob(
   const kind = job.kind ?? "prompt";
   const provider = job.provider;
   if (!provider || provider !== row.provider || kind !== row.kind) return "skipped";
+
+  if (executionRefused(env, provider)) {
+    // Decided before the cap and the retry budget, so a redelivered or
+    // replayed message ends here. A row with no recorded start keeps no quote.
+    const time = new Date().toISOString();
+    await env.DB.prepare(
+      `UPDATE generation_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ?,
+         cost_credits = CASE WHEN started_at IS NULL AND provider_job_id IS NULL THEN NULL ELSE cost_credits END
+       WHERE id = ? AND user_id = ? AND status = 'queued'`,
+    )
+      .bind(HOSTED_OFF, time, time, job.jobId, job.userId)
+      .run();
+    return "skipped";
+  }
 
   const running = await env.DB.prepare(
     "SELECT COUNT(*) AS n FROM generation_jobs WHERE user_id = ? AND status = 'running'",
