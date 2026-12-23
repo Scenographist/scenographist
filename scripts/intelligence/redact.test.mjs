@@ -2,6 +2,7 @@
 // Secret-shaped values are assembled here from parts, so no token-shaped literal is committed
 // (secret scanning would flag one, and a real-looking token in the tree is itself a finding).
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -115,11 +116,54 @@ test('every pattern has a positive case in the fixture or here, and each kind is
     'stripe-key': ['sk', '_live_', filler('st', 24)].join(''),
     'google-api-key': ['AI', 'za', filler('g', 35)].join(''),
     'npm-token': ['np', 'm_', filler('n', 36)].join(''),
+    'bearer-token': `Bearer ${SECRETS.BEARER}`,
     assignment: `DB_PASSWORD=${filler('db', 12)}`,
   };
   for (const [kind, sample] of Object.entries(extra)) assert.deepEqual(redactString(`value ${sample} end`).redactions, { [kind]: 1 }, kind);
   const covered = new Set([...Object.keys(extra), ...Object.keys(prepareJsonl(parseJsonl(fill(fixture('secrets.template.jsonl')))).redactions)]);
   for (const kind of kinds) assert.ok(covered.has(kind), `no positive case for ${kind}`);
+});
+
+test('known shapes are caught beside an underscore, without an END line, and under plural names', () => {
+  const pem = (n) => ['-----BEGIN ', 'PRIVATE KEY-----\n', SECRETS.PEM_BODY, '\n', 'log line '.repeat(n)].join('');
+  for (const [text, secret, kind] of [
+    [`PREFIX_${SECRETS.GITHUB}_suffix`, SECRETS.GITHUB, 'github-token'],
+    [`key_${SECRETS.AWS}`, SECRETS.AWS, 'aws-access-key'],
+    [`x_${SECRETS.ANTHROPIC}`, SECRETS.ANTHROPIC, 'api-key'],
+    // A token that wraps a JWT behind an underscore.
+    [['gh', 's_123456_', SECRETS.JWT].join(''), SECRETS.JWT, 'jwt'],
+    [pem(4000), SECRETS.PEM_BODY, 'private-key'],
+    [pem(1), SECRETS.PEM_BODY, 'private-key'],
+    [`sent Bearer ${SECRETS.BEARER} to it`, SECRETS.BEARER, 'bearer-token'],
+  ]) {
+    const r = redactString(text);
+    assert.ok(!r.text.includes(secret), kind);
+    assert.equal(r.redactions[kind], 1, kind);
+    assert.equal(redactString(r.text).text, r.text, `${kind}: redacting again changes nothing`);
+  }
+  for (const key of ['passwords', 'apiKeys', 'private_keys']) assert.equal(redactValue({ [key]: ['hunter22'] }).value[key], MARK('sensitive-field'), key);
+  // Words, not secrets.
+  for (const text of ['the bearer authentication-scheme-is-not-supported', 'task-queue-dispatcher-runs-in-order', 'a Bearer token is needed', 'icon@home'])
+    assert.equal(redactString(text).text, text);
+  assert.equal(isSensitiveKey('tokens'), false, 'a count, in usage records');
+});
+
+test('a full disk is an error, not a shorter file', { skip: process.platform === 'win32' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'redact-full-'));
+  try {
+    const path = join(dir, 'out.jsonl');
+    const code = `process.on('SIGXFSZ', () => {});
+      const { writeRedactedJsonl } = await import(${JSON.stringify(new URL('./redact.mjs', import.meta.url).href)});
+      const at = ${JSON.stringify(path)};
+      writeRedactedJsonl(at, [{ a: 'kept' }]);
+      try { writeRedactedJsonl(at, Array.from({ length: 4000 }, () => ({ a: 'x'.repeat(200) }))); console.log('no error'); } catch (e) { console.log(e.code); }`;
+    const r = spawnSync('sh', ['-c', 'ulimit -f 128; exec "$0" --input-type=module -e "$1"', process.execPath, code], { encoding: 'utf8' });
+    assert.equal(r.stdout, 'EFBIG\n', r.stderr);
+    assert.equal(readFileSync(path, 'utf8'), '{"a":"kept"}\n');
+    assert.deepEqual(readdirSync(dir), ['out.jsonl'], 'no partial file');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('worst-case strings at the 256 KiB string limit are scanned in linear time', () => {
@@ -128,6 +172,9 @@ test('worst-case strings at the 256 KiB string limit are scanned in linear time'
     'a'.repeat(n - 1) + '@',
     'a@'.repeat(n / 2),
     'password='.repeat(Math.floor(n / 9)),
+    'bearer '.repeat(Math.floor(n / 7)),
+    `bearer ${'a'.repeat(n - 7)}`,
+    ['-----BEGIN ', 'PRIVATE KEY-----'].join('').repeat(Math.floor(n / 27)),
     '-----BEGIN RSA PRIVATE KEY-----' + 'A'.repeat(n - 40),
     'eyJ' + 'a'.repeat(n - 10) + '.',
     'https://' + 'u:'.repeat((n - 8) / 2),

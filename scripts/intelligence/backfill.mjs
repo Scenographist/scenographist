@@ -29,7 +29,7 @@
 // Every collected artifact has an idempotent ID (eventId in collector.mjs).
 
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, mkdirSync, openSync, writeSync, fsyncSync, closeSync, renameSync, rmSync, rmdirSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, mkdirSync, openSync, writeFileSync, fsyncSync, closeSync, renameSync, rmSync, rmdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BoundedInputError, LIMITS as INPUT_LIMITS, decodeUtf8, parseJson, safePath } from './bounded-input.mjs';
@@ -185,7 +185,7 @@ function writeDurably(outDir, file, text) {
   try {
     const fd = openSync(tmp, 'wx', 0o600);
     try {
-      writeSync(fd, text);
+      writeFileSync(fd, text); // writeSync may stop short, on a full disk for one, without an error
       fsyncSync(fd);
     } finally {
       closeSync(fd);

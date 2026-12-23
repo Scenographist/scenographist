@@ -774,6 +774,62 @@ test('the other attempts are read strictly, and only when an artifact needs it',
     await assert.rejects(collectRun(transportFor(fakeApi({ attempts: [runMeta(), latest], artifacts: [{ bytes }] })), request()), { code: 'metadata-mismatch' });
 });
 
+test('a secret in an artifact or member name is not kept, in the record or as a path', async () => {
+  const bad = { path: `logs/${GH_TOKEN}.txt`, data: Buffer.from('x') };
+  const { bytes, manifest } = artifactZip({ members: [...MEMBERS, bad] });
+  const api = fakeApi({ artifacts: [{ bytes }, { name: `run-${GH_TOKEN}`, bytes }] });
+  const c = await collectRun(transportFor(api), request(expectFor(manifest)));
+  assert.deepEqual(c.artifacts.map((a) => [a.artifact.name, a.outcome, a.problems]), [[NAME, 'verified', []], [null, 'refused', ['secret-in-name']]]);
+  assert.deepEqual(c.artifacts[0].members.filter((m) => m.refused).map((m) => [m.path, m.stored, m.refused]), [['redacted-name-2', false, 'secret-in-name']]);
+  const dir = tmp();
+  try {
+    writeCollection(dir, c);
+    for (const f of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+      assert.ok(!f.name.includes(GH_TOKEN), 'path');
+      if (f.isFile()) assert.ok(!readFileSync(join(f.parentPath, f.name), 'utf8').includes(GH_TOKEN), f.name);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  assert.throws(() => checkRequest(request({ [`x-${GH_TOKEN}`]: { manifestDigest: 'a'.repeat(64), job: JOB } })), { code: 'bad-request' });
+});
+
+test('a connection that drops inside a response is tried again, like a failed request', async () => {
+  const { bytes, manifest } = artifactZip({ members: MEMBERS });
+  const dropped = (type) => new Response(new ReadableStream({ pull(c) { c.enqueue(new Uint8Array([123])); c.error(new TypeError('terminated')); } }), { status: 200, headers: { 'content-type': type } });
+  const cut = (host) => {
+    const api = fakeApi({ artifacts: [{ bytes }] });
+    return makeTransport({ token: API_TOKEN, fetch: async (url, init) => (new URL(url).host === host ? dropped('x') : api.fetch(url, init)) });
+  };
+  await assert.rejects(collectRun(cut('api.github.com'), request()), (e) => e.code === 'metadata-unreadable' && isTransient(e));
+  const got = await collectRun(cut(new URL(BLOB).host), request(expectFor(manifest)));
+  assert.deepEqual([got.artifacts[0].outcome, got.artifacts[0].problems, got.artifacts[0].downloadTransient], ['missing', ['download-failed'], true]);
+});
+
+test('an artifact named like an Object member has no expected manifest unless the caller gives one', async () => {
+  for (const name of ['constructor', 'toString', 'hasOwnProperty']) {
+    const { bytes } = artifactZip({ members: MEMBERS });
+    const { artifacts } = await collectRun(transportFor(fakeApi({ artifacts: [{ name, bytes }] })), request());
+    assert.deepEqual([artifacts[0].outcome, artifacts[0].problems], ['unbound', ['no-trusted-manifest']], name);
+  }
+});
+
+test('a pull request run binds to the merge commit it tested, only when the caller names it', async () => {
+  const MERGE = 'b'.repeat(40);
+  const manifest = { ...manifestFor(MEMBERS), testedSha: MERGE };
+  const { bytes } = artifactZip({ members: MEMBERS, manifest });
+  const outcome = async (testedSha) => {
+    const expect = expectFor(manifest);
+    if (testedSha !== undefined) expect[NAME].testedSha = testedSha;
+    const { artifacts } = await collectRun(transportFor(fakeApi({ meta: runMeta({ event: 'pull_request' }), artifacts: [{ bytes }] })), request(expect));
+    return [artifacts[0].outcome, ...artifacts[0].problems];
+  };
+  assert.deepEqual(await outcome(MERGE), ['verified']);
+  assert.deepEqual(await outcome(), ['refused', 'identity-mismatch']);
+  assert.deepEqual(await outcome('c'.repeat(40)), ['refused', 'identity-mismatch']);
+  for (const bad of ['b'.repeat(39), 'HEAD', null]) await assert.rejects(outcome(bad), { code: 'bad-request' });
+});
+
 test('event IDs are stable and distinct per repository, run, attempt and name', () => {
   const id = eventId(REPO, RUN_ID, 1, NAME);
   assert.match(id, /^col_[0-9a-f]{40}$/);
