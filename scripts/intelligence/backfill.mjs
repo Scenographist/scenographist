@@ -680,7 +680,7 @@ async function main(argv, env) {
   const transport = makeTransport({ fetch: globalThis.fetch, token: env.GITHUB_TOKEN });
   const s = await backfill({ transport, repository, outDir: flags.out, workflow: flags.workflow, pages: flags.pages === undefined ? undefined : Number(flags.pages) });
   console.log(JSON.stringify({ collected: s.collected.length, recovered: s.recovered.length, skipped: s.skipped, failed: s.failed, gaveUp: s.gaveUp, tooManyAttempts: s.tooManyAttempts, pending: s.pending, complete: s.complete, stopped: s.stopped }));
-  return s.failed.length || s.stopped ? 1 : 0;
+  return s.failed.length || s.gaveUp || s.stopped ? 1 : 0;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

@@ -157,11 +157,11 @@ test('a full disk is an error, not a shorter file', { skip: process.platform ===
   try {
     const path = join(dir, 'out.jsonl');
     const code = `process.on('SIGXFSZ', () => {});
-      const { writeRedactedJsonl } = await import(${JSON.stringify(new URL('./redact.mjs', import.meta.url).href)});
-      const at = ${JSON.stringify(path)};
+      const { writeRedactedJsonl } = await import(process.env.MODULE);
+      const at = process.env.AT;
       writeRedactedJsonl(at, [{ a: 'kept' }]);
       try { writeRedactedJsonl(at, Array.from({ length: 4000 }, () => ({ a: 'x'.repeat(200) }))); console.log('no error'); } catch (e) { console.log(e.code); }`;
-    const r = spawnSync('sh', ['-c', 'ulimit -f 128; exec "$0" --input-type=module -e "$1"', process.execPath, code], { encoding: 'utf8' });
+    const r = spawnSync('sh', ['-c', 'ulimit -f 128; exec "$NODE" --input-type=module -'], { encoding: 'utf8', input: code, env: { NODE: process.execPath, MODULE: new URL('./redact.mjs', import.meta.url).href, AT: path } });
     assert.equal(r.stdout, 'EFBIG\n', r.stderr);
     assert.equal(readFileSync(path, 'utf8'), '{"a":"kept"}\n');
     assert.deepEqual(readdirSync(dir), ['out.jsonl'], 'no partial file');
