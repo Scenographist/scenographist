@@ -13,9 +13,9 @@ import { useQueryClient } from "@tanstack/react-query";
 
 const VIEWS = [
   { href: "/admin", label: "Overview" },
+  { href: "/admin/fleet", label: "Fleet" },
   { href: "/admin/audit", label: "Audit history" },
   { href: "/admin/grants", label: "Grants" },
-  { href: "/admin/fleet", label: "Fleet" },
 ] as const;
 
 function decode(value: string) {
@@ -81,12 +81,12 @@ export default function AdminPage() {
               <IncidentView correlationId={decode(rawIncident?.[1] ?? incident[1])} onDenied={onDenied} />
             ) : path === "/admin" ? (
               <OverviewView onDenied={onDenied} />
+            ) : path === "/admin/fleet" ? (
+              <FleetView onDenied={onDenied} />
             ) : path === "/admin/audit" ? (
               <AuditView onDenied={onDenied} />
             ) : path === "/admin/grants" ? (
               <GrantsView onDenied={onDenied} />
-            ) : path === "/admin/fleet" ? (
-              <FleetView onDenied={onDenied} />
             ) : (
               <p className="text-xs text-muted-foreground">
                 This operations view does not exist.{" "}

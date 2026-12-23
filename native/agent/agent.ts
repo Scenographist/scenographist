@@ -11,7 +11,7 @@ import { attemptDir, runAttempt, sendFinal } from './execute';
 import type { Logger } from './log';
 import { ProtocolError, type Assignment, type Capabilities, type ControlPlane, type FinalResult, type NodeIdentity } from './protocol';
 import { RECIPES, type RecipeEntry } from './recipes';
-import { readIdentity, readState, writeIdentity, writeState, type RestartState } from './state';
+import { readIdentity, readState, writeIdentity, writeState, type ActiveAttempt, type RestartState } from './state';
 
 export interface AgentOptions {
   config: AgentConfig;
@@ -99,6 +99,14 @@ export class Agent {
 
   /** After a restart, resume an attempt only if the control plane confirms it is still ours. */
   private async recover() {
+    // A finished attempt can look superseded after the server accepted its final.
+    // Replay the saved body to distinguish that duplicate from an expired lease.
+    for (const active of [...this.state.active]) {
+      if (!active.final) continue;
+      await rm(attemptDir(this.o.config.scratchRoot, active), { recursive: true, force: true });
+      try { await this.resendFinal(active.final); }
+      catch (e) { if (e instanceof ProtocolError && e.code === 'revoked') { this.halt('identity revoked'); return; } throw e; }
+    }
     for (const active of [...this.state.active]) {
       let status: 'current' | 'superseded' | 'cancelled';
       try { status = await this.o.control.attemptStatus(this.identity!, active.jobId, active.attemptId); }
@@ -107,16 +115,15 @@ export class Agent {
       // Partial scratch from the interrupted run is never trusted: it is removed either way.
       await rm(attemptDir(this.o.config.scratchRoot, active), { recursive: true, force: true });
       await this.forget(active.attemptId);
-      if (active.final) this.recovered.push(this.resendFinal(active.final));
-      else if (status === 'current') this.recovered.push(this.runOne(active.assignment, active.sequence));
+      if (status === 'current') this.recovered.push(this.runOne(active.assignment, active.sequence));
     }
   }
   /** Outputs were uploaded before the restart: resend the same completion (idempotent), do not render again. */
   private async resendFinal(final: FinalResult) {
     this.o.log('info', 'resending final result after restart', { jobId: final.jobId, attemptId: final.attemptId });
     const result = await sendFinal(final, { control: this.o.control, identity: () => this.identity!, log: this.o.log, retryMs: this.o.retryMs });
+    await this.forget(final.attemptId);
     if (result) this.results.push(result);
-    return result;
   }
   /** Attempts resumed at start-up after the control plane confirmed they are still ours. */
   readonly recovered: Promise<FinalResult | null>[] = [];
@@ -151,26 +158,33 @@ export class Agent {
   async runOne(assignment: Assignment, startSequence = 0) {
     const controller = new AbortController();
     this.running.set(assignment.jobId, controller);
-    this.state.active.push({ jobId: assignment.jobId, attemptId: assignment.attemptId, sequence: startSequence, phase: 'accepted', assignment });
+    const active: ActiveAttempt = {
+      jobId: assignment.jobId, attemptId: assignment.attemptId, sequence: startSequence, phase: 'accepted', assignment,
+    };
+    this.state.active.push(active);
+    let finished = false;
     await this.persist();
     try {
       const result = await runAttempt(assignment, {
         control: this.o.control, identity: () => this.identity!, config: this.o.config, log: this.o.log, signal: controller.signal,
         registry: this.o.registry, startSequence, renewEveryMs: this.o.renewEveryMs, retryMs: this.o.retryMs,
         onFinal: async result => {
-          const entry = this.state.active.find(a => a.attemptId === result.attemptId);
-          if (entry) { entry.final = result; await this.persist(); }
+          active.final = result;
+          await this.persist();
         },
-        onCheckpoint: async ({ attemptId, sequence, phase }) => {
-          const entry = this.state.active.find(a => a.attemptId === attemptId);
-          if (entry) { entry.sequence = sequence; entry.phase = phase; await this.persist(); }
+        onCheckpoint: async ({ sequence, phase }) => {
+          active.sequence = sequence;
+          active.phase = phase;
+          await this.persist();
         },
       });
+      finished = true;
       if (result) this.results.push(result);
       return result;
     } finally {
       this.running.delete(assignment.jobId);
-      await this.forget(assignment.attemptId);
+      if (finished || !active.final) await this.forget(assignment.attemptId);
+      else this.o.log('warn', 'completion kept for replay on restart', { jobId: active.jobId, attemptId: active.attemptId });
     }
   }
 

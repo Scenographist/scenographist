@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { AuditView } from "./audit";
 import { IncidentView } from "./incident";
 import { OverviewView, OVERVIEW_KEY } from "./overview";
+import { FleetView } from "./fleet";
 import { GrantsView } from "./grants";
 import { RecoveryCheck } from "./recovery";
 import { adminGet, AdminRequestError } from "./api";
@@ -30,6 +31,7 @@ it('requests a current server authorization result instead of allowing an HTTP c
 
 it.each([
   ['overview', OVERVIEW_KEY, overview, 'admin-sections', (onDenied:()=>void)=><OverviewView onDenied={onDenied}/>],
+  ['fleet', OVERVIEW_KEY, overview, 'fleet-telemetry', (onDenied:()=>void)=><FleetView onDenied={onDenied}/>],
   ['incident', ['/api/admin/incidents','fixture-correlation'], incident, 'admin-incident', (onDenied:()=>void)=><IncidentView correlationId="fixture-correlation" onDenied={onDenied}/>],
   ['audit', ['/api/admin/audit',{actor:'',action:'',from:'',to:''}], {pages:[{entries:[entry],nextCursor:null}],pageParams:[null]}, 'admin-audit-row', (onDenied:()=>void)=><AuditView onDenied={onDenied}/>],
   ['grants', ['/api/admin/grants'], {grants:[{userId:'fixture-target',grantedAt:at,grantedBy:null,revokedAt:null,revokedBy:null,reason:'Synthetic rotation'}]}, 'admin-grant-row', (onDenied:()=>void)=><GrantsView onDenied={onDenied}/>],

@@ -7,8 +7,9 @@
 // Bindings used here: INTEL_DB, INTEL_KEYS (through readOnlyD1 only),
 // INTEL_QUARANTINE and INTEL_OWNER_ALERT. INTEL_DB also holds the metadata
 // and outbox of #600 (metadata.ts). INTEL_QUEUE carries the outbox to the
-// queue consumer, and INTEL_DLQ_METRICS is read for metrics() only (#601,
-// queue.ts). INTEL_OBJECTS stores verified evidence only (#602).
+// queue consumer, and INTEL_DLQ_METRICS, a service binding to the metrics-only
+// Worker (../dlq-metrics), is read for metrics() only (#601, queue.ts).
+// INTEL_OBJECTS stores verified evidence only (#602).
 
 // First: freezes the isolate's built-ins before any other module runs (lockdown.ts, #674 review 13).
 import './lockdown.ts';

@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { SCHEMA, CHECKPOINT_FILE, backfill, backoff, readRunPage, readCheckpoint, writeCheckpoint, validateCheckpoint, emptyCheckpoint } from './backfill.mjs';
+import { SCHEMA, CHECKPOINT_FILE, RECHECK_FILE, RECHECK_SCHEMA, readRecheck, backfill, backoff, readRunPage, readCheckpoint, writeCheckpoint, validateCheckpoint, emptyCheckpoint } from './backfill.mjs';
 import { LIMITS as BOUNDS } from './bounded-input.mjs';
 import { makeTransport, eventId, collectRun, writeCollection } from './collector.mjs';
 
@@ -224,6 +224,127 @@ test('CI24-10: a re-run attempt is stored beside the first and never overwrites 
     const runRecord = JSON.parse(readFileSync(join(out, '201', '2', '_run.json'), 'utf8'));
     assert.equal(runRecord.otherAttempts, 1, "attempt 1's artifact is not taken for attempt 2's");
     assert.notEqual(eventId(REPO, '201', 1, 'report'), eventId(REPO, '201', 2, 'report'));
+  }));
+
+// ---------------------------------------------------------------- re-runs behind page 1
+
+const listPages = (api) => api.calls.filter((c) => c.includes('/actions/runs?')).map((c) => Number(/page=(\d+)$/.exec(c)[1]));
+const rerun = (run) => run.attempts.push({ ...window(2), artifacts: [{ name: 'report', bytes: report(`${run.id}/2`), createdAt: during(2) }] });
+
+test('a re-run of the oldest run, long behind page 1, is collected beside its first attempt', () =>
+  withStore(async (out) => {
+    const runs = range(1000, 250);
+    runs[0] = makeRun(1000);
+    const go = (opts = {}) => {
+      const api = fakeApi(runs);
+      return backfill({ transport: api.transport, repository: REPO, outDir: out, sleep: recorder().sleep, ...opts }).then((s) => ({ s, pages: listPages(api) }));
+    };
+    const first = await go();
+    assert.deepEqual([first.s.complete, first.pages, existsSync(join(out, RECHECK_FILE))], [true, [1, 2, 3], false], 'the invocation that completes the walk does not read it twice');
+    const before = snapshot(join(out, '1000', '1'));
+    rerun(runs[0]);
+    const { s, pages } = await go();
+    assert.deepEqual([s.collected, s.failed, s.stopped, pages], [['1000/2'], [], null, [1, 2, 3]]);
+    assert.deepEqual(snapshot(join(out, '1000', '1')), before);
+    assert.equal(readFileSync(join(out, '1000', '2', 'report', 'files', 'report.json'), 'utf8'), '{"text":"1000/2"}\n');
+    assert.equal(readRecheck(out, REPO), null, 'the pass is finished: the next one starts from page 2');
+    assert.deepEqual((await go()).s.collected, []);
+  }));
+
+test('a recheck resumes where the page budget ended, also after new runs and deletions', () =>
+  withStore(async (out) => {
+    const runs = range(1000, 450);
+    const go = async (pages) => {
+      const api = fakeApi(runs);
+      const s = await backfill({ transport: api.transport, repository: REPO, outDir: out, pages, sleep: recorder().sleep });
+      return [s.collected, listPages(api)];
+    };
+    await go(10);
+    rerun(runs[0]);
+    assert.deepEqual(await go(1), [[], [1, 2]]);
+    assert.equal(readRecheck(out, REPO), 250);
+    // 30 new runs use this invocation's page: no recheck, and the place is kept.
+    runs.push(...range(2000, 30));
+    assert.deepEqual((await go(1))[1], [1]);
+    assert.equal(readRecheck(out, REPO), 250);
+    // Rank 250 of 480 is on page 3. Runs 1210 to 1249 are rechecked last, whatever arrived.
+    rerun(runs[249]);
+    assert.deepEqual(await go(1), [['1249/2'], [1, 3]]);
+    assert.equal(readRecheck(out, REPO), 180);
+    // 40 of the newest are deleted: the same runs are found on an earlier page.
+    runs.splice(440, 40);
+    assert.deepEqual(await go(1), [[], [1, 3]]);
+    assert.deepEqual(await go(1), [[], [1, 4]]);
+    assert.deepEqual(await go(1), [['1000/2'], [1, 5]]);
+    assert.equal(readRecheck(out, REPO), null);
+  }));
+
+test('a re-run in progress behind page 1 is pending, then collected by ID', () =>
+  withStore(async (out) => {
+    const runs = range(1000, 150);
+    const go = () => backfill({ transport: fakeApi(runs).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    await go();
+    rerun(runs[0]);
+    runs[0].status = 'in_progress';
+    const s = await go();
+    assert.deepEqual([s.collected, s.pending, readCheckpoint(out, REPO).pending], [[], 1, ['1000']]);
+    runs[0].status = 'completed';
+    assert.deepEqual((await go()).collected, ['1000/2']);
+  }));
+
+test('a recheck position that cannot be used starts the pass again; it never stops the backfill', () =>
+  withStore(async (out) => {
+    const runs = range(1000, 350);
+    const path = join(out, RECHECK_FILE);
+    const go = async (opts = {}) => {
+      const api = fakeApi(runs, opts.api);
+      const s = await backfill({ transport: api.transport, repository: REPO, outDir: out, pages: 1, retries: 0, sleep: recorder().sleep });
+      return [listPages(api).at(-1), s.stopped];
+    };
+    for (let n = 0; n < 4; n++) await go();
+    const good = { schema: RECHECK_SCHEMA, repository: REPO, workflow: null, nextRank: 50 };
+    const write = (v) => writeFileSync(path, typeof v === 'string' ? v : JSON.stringify(v));
+    write(good);
+    assert.deepEqual(await go(), [4, null], 'the position is used');
+    for (const bad of ['{', '', '[]', { ...good, schema: 'v0' }, { ...good, repository: 'other/repo' }, { ...good, workflow: 'ci.yml' }, { ...good, nextRank: 0 }, { ...good, nextRank: '50' }, { ...good, extra: 1 }]) {
+      write(bad);
+      assert.equal(readRecheck(out, REPO), null, JSON.stringify(bad));
+      assert.deepEqual(await go(), [2, null], JSON.stringify(bad));
+    }
+    // A rank above the list, as after many deletions, reads page 2.
+    write({ ...good, nextRank: 9999 });
+    assert.deepEqual(await go(), [2, null]);
+    // A rate limit while rechecking stops the invocation and keeps the place.
+    write(good);
+    assert.deepEqual(await go({ api: { failures: [{ match: /page=4$/, statuses: [429] }] } }), [4, 'rate-limited']);
+    assert.equal(readRecheck(out, REPO), 50);
+    // So does one met while collecting a new attempt, not only while reading the list.
+    rerun(runs[0]);
+    assert.deepEqual(await go({ api: { failures: [{ match: /runs\/1000\/attempts\/2$/, statuses: [429] }] } }), [4, 'rate-limited']);
+    assert.equal(readRecheck(out, REPO), 50);
+  }));
+
+test('a recheck ends at the last run: no page past a full last one, none for a one-page list, and a count too high ends it too', () =>
+  withStore(async (out) => {
+    const go = async (runs, dir, inflate = 0) => {
+      const api = fakeApi(runs);
+      const transport = { ...api.transport, getJson: async (path) => {
+        const body = await api.transport.getJson(path);
+        return path.includes('/actions/runs?') ? { ...body, total_count: body.total_count + inflate } : body;
+      } };
+      await backfill({ transport, repository: REPO, outDir: join(out, dir), sleep: recorder().sleep });
+      return listPages(api);
+    };
+    await go(range(1000, 300), 'full');
+    assert.deepEqual(await go(range(1000, 300), 'full'), [1, 2, 3]);
+    await go(range(1000, 100), 'one');
+    assert.deepEqual(await go(range(1000, 100), 'one'), [1]);
+    assert.equal(existsSync(join(out, 'one', RECHECK_FILE)), false);
+    await go(range(1000, 250), 'high');
+    // The walk first looks for its anchor (pages 1 and 2 again); then the recheck reads 2 and 3.
+    const high = await go(range(1000, 250), 'high', 150);
+    assert.deepEqual([high.at(-1), Math.max(...high)], [3, 3], 'the short page is the end, whatever the count says');
+    assert.equal(readRecheck(join(out, 'high'), REPO), null);
   }));
 
 test('two artifacts with one name in one attempt are both refused, and neither is downloaded', () =>
@@ -940,11 +1061,12 @@ test('a failed attempt behind the walk is tried again by key', () =>
     const failing = { match: /runs\/8000\/attempts\/1$/, statuses: [500, 500, 500, 500] };
     const first = await backfill({ transport: fakeApi(runs, { failures: [failing] }).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
     assert.deepEqual([first.failed, first.complete], [[{ key: '8000/1', code: 'metadata-unreadable' }], true]);
-    // The walk is complete and page 2 is never read again, but the attempt is.
+    // The walk is complete. The attempt is fetched by key, before any page of the list is read.
     const api = fakeApi(runs);
     const second = await backfill({ transport: api.transport, repository: REPO, outDir: out, sleep: recorder().sleep });
     assert.deepEqual(second.collected, ['8000/1']);
-    assert.ok(!api.calls.some((c) => c.endsWith('page=2')));
+    const at = (part) => api.calls.findIndex((c) => c.includes(part));
+    assert.ok(at('/runs/8000/attempts/1') !== -1 && at('/runs/8000/attempts/1') < at('/actions/runs?'));
     assert.deepEqual(readCheckpoint(out, REPO).attempts['8000/1'], { state: 'collected', tries: 2, artifacts: 0 });
   }));
 

@@ -1,5 +1,10 @@
 # Roadmap consolidation — 2026-12-08 (#2)
 
+> **Historical notice (22 December 2026, #440).** Remaining items that wait for Workers
+> AI, Meshy, Tripo, World Labs, Zoo or a serverless GPU host are superseded. Decision D1
+> in the register of #439 rules out hosted model, CAD and generation services. The
+> recorded evidence is unchanged.
+
 This audits original acceptance criteria, including closed issues. Implementation,
 authored recordings, actual browser/file checks and external acceptance are
 distinct evidence. The roadmap remains open. No paid generation, infrastructure

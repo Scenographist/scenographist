@@ -1,6 +1,6 @@
 // SCENO-INT-39 (#619): the tolerance of every oracle, fixed before anything is
 // compared. A receipt that carries any other tolerance for a quantity is refused.
-export const TOLERANCE_TABLE_VERSION = 'render-sim-tolerances/1';
+export const TOLERANCE_TABLE_VERSION = 'render-sim-tolerances/2';
 
 /** integer: exact match; text: exact string. Others compare |actual - expected| <= tolerance. */
 export const UNITS = {
@@ -21,6 +21,9 @@ export const TOLERANCES = {
   'coverage.stratified-exact': { unit: 'ratio', tolerance: 1e-6 },
   // An edge inside a stratum: the share is within 1/n of the area (n samples per axis).
   'coverage.stratified-bound': { unit: 'ratio', tolerance: 0.25 },
+  // The same edge averaged over 256 seeds. Four of the 16 samples fall in the edge's stratum, each covered with
+  // probability 0.4, so one render has a standard deviation of 0.061 and the mean 0.0038: 0.015 is about 4 of those.
+  'coverage.stratified-mean': { unit: 'ratio', tolerance: 0.015 },
   // Furnace: unlit white is exactly 1; ambient-only grey is albedo x ambient in float32.
   'furnace.unlit-max-error': { unit: 'ratio', tolerance: 0 },
   'furnace.ambient-ratio': { unit: 'ratio', tolerance: 1e-6 },
@@ -37,4 +40,4 @@ export const TOLERANCES = {
   'collision.tunnel-threshold': { unit: 'm', tolerance: 1e-9 },
 };
 
-export const REQUIRED_NOT_RUN = ['gpu-renderer', 'shader-validation', 'physics-integrator', 'continuous-collision', 'physical-device'];
+export const REQUIRED_NOT_RUN = ['gpu-renderer', 'shader-validation', 'physics-integrator', 'continuous-collision', 'physical-device', 'envelope-binding'];

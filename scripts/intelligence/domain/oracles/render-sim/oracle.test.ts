@@ -4,10 +4,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { PRODUCT, ROOT, buildOracleReceipt, type Product, type OracleReceipt } from './oracle';
+import { PRODUCT, ROOT, buildOracleReceipt, verifyReceipt, type Product, type OracleReceipt } from './oracle';
 import { validateOracleReceipt, verdictOf } from './validate.mjs';
 import { REQUIRED_NOT_RUN, TOLERANCES } from './tolerances.mjs';
-import { refPlanTimeOfImpact, refStratifiedFraction, oscillator, INTEGRATORS, observedOrder } from './reference.mjs';
+import { energyDrift, refFloorRadiance, refPlanTimeOfImpact, refProject, refStratifiedFraction, oscillator, INTEGRATORS, observedOrder } from './reference.mjs';
 
 const base = buildOracleReceipt();
 const clone = (): OracleReceipt => JSON.parse(JSON.stringify(base));
@@ -58,6 +58,8 @@ mutant('projection never culls behind the camera', { projectPoint: (c, W, H, p) 
 mutant('one triangle of every quad dropped (crack)', { rasterize: (s, c, o) => PRODUCT.rasterize({ ...s, triangles: s.triangles.filter((_, i) => i % 2 === 0) }, c, o) }, /^fill\./);
 mutant('later equal-depth triangle replaces earlier', { rasterize: (s, c, o) => PRODUCT.rasterize({ ...s, triangles: [...s.triangles].reverse() }, c, o) }, /^depth\.tie-first-submitted$/);
 mutant('antialiasing samples ignored', { rasterize: (s, c, o) => PRODUCT.rasterize(s, c, { ...o, samples: 1 }) }, /^coverage\.stratified-exact/);
+mutant('jitter seed ignored', { rasterize: (s, c, o) => PRODUCT.rasterize(s, c, { ...o, seed: 1 }) }, /^coverage\.stratified-mean$/);
+mutant('touching counts as a collision', { stepCapsule: (p, mv, l, m) => PRODUCT.stepCapsule(p, mv, l, { ...m, capsuleRadius: m.capsuleRadius + 1e-6 }) }, /^collision\.(side\.graze|stop-on-face)$/);
 mutant('exposure doubled', { rasterize: (s, c, o) => PRODUCT.rasterize(s, c, { ...o, exposure: 2 }) }, /^(furnace\.ambient|radiance\.floor|energy\.lambert-albedo)/);
 mutant('ambient ignored', { rasterize: (s, c, o) => PRODUCT.rasterize(s, c, { ...o, ambient: 0.1 }) }, /^furnace\.ambient/);
 mutant('light intensity off by pi', { rasterize: (s, c, o) => PRODUCT.rasterize({ ...s, lights: s.lights.map((l) => ({ ...l, intensityCd: l.intensityCd * Math.PI })) }, c, o) }, /^energy\.lambert-albedo$/);
@@ -133,9 +135,70 @@ test('time of impact: hit, miss, parallel and start inside', () => {
   assert.equal(refPlanTimeOfImpact({ x: 0, z: 0 }, { x: 1, z: 0 }, box), 0);
 });
 
-test('a wrong integrator is caught by its order', () => {
-  const lazy = (s: { x: number; v: number }, dt: number) => ({ x: s.x + dt * s.v, v: s.v }); // ignores force
-  const r = observedOrder(lazy, oscillator(2), { x: 1, v: 0 }, 2, 256);
-  assert.ok(!(Math.abs(r.order - 1) <= 0.1) || r.e1 > 0.5, JSON.stringify(r));
-  assert.ok(Math.abs(observedOrder(INTEGRATORS.rk4, oscillator(2), { x: 1, v: 0 }, 2, 32).order - 4) <= 0.1);
+test('time of impact treats the box as open: graze, corner, face stop and touching start are not hits', () => {
+  const box = { minX: -1, maxX: 1, minZ: -1, maxZ: 1 };
+  assert.equal(refPlanTimeOfImpact({ x: -3, z: 1 }, { x: 6, z: 0 }, box), null, 'along an edge');
+  assert.equal(refPlanTimeOfImpact({ x: -2, z: 0 }, { x: 2, z: 2 }, box), null, 'through the corner (-1, 1)');
+  assert.equal(refPlanTimeOfImpact({ x: -3, z: 0 }, { x: 2, z: 0 }, box), null, 'stops on the face');
+  assert.equal(refPlanTimeOfImpact({ x: -1, z: 0 }, { x: -1, z: 0 }, box), null, 'touching, moving away');
+  assert.equal(refPlanTimeOfImpact({ x: -1, z: 0 }, { x: 1, z: 0 }, box), 0, 'touching, moving in');
+  assert.equal(refPlanTimeOfImpact({ x: 0, z: 0 }, { x: 0, z: 0 }, box), 0, 'inside, not moving');
 });
+
+test('a wrong integrator is caught by its order, and an unmeasurable error is refused', () => {
+  const lazy = (s: { x: number; v: number }, dt: number) => ({ x: s.x + dt * s.v, v: s.v }); // ignores force
+  for (const T of [1, 2, 3.7]) assert.ok(Math.abs(observedOrder(lazy, oscillator(2), { x: 1, v: 0 }, T, 512).order - 1) > 0.5, String(T));
+  const exact = (_: unknown, __: number) => ({ x: Number.NaN, v: 0 });
+  assert.throws(() => observedOrder(exact, oscillator(2), { x: 1, v: 0 }, 2, 32), RangeError);
+});
+
+test('the reference refuses degenerate cameras, a light on the surface and zero energy', () => {
+  const cam = { position: [0, 3, 0], verticalFovDeg: 60, near: 0.1 };
+  assert.throws(() => refProject({ ...cam, target: [0, 3, 0] }, 10, 10, [0, 0, 0]), RangeError);
+  assert.throws(() => refProject({ ...cam, target: [0, 0, 0] }, 10, 10, [0, 0, 0]), RangeError);
+  assert.throws(() => refFloorRadiance({ albedo: 1, ambient: 0, exposure: 1, light: { position: [0, 0, 0], color: 1, intensityCd: 1 }, point: [0, 0, 0] }), RangeError);
+  assert.throws(() => energyDrift(INTEGRATORS.rk4, oscillator(2), { x: 0, v: 0 }, 0.1, 2), RangeError);
+});
+
+// --- Replay: a well-formed receipt is not evidence until it matches a rebuild ------------------
+
+const SHA = 'a'.repeat(40), CLEAN = { revision: SHA, dirtyFiles: [] as string[] };
+// One rebuild is shared; the cases change only copies of it.
+const FRESH = buildOracleReceipt(CLEAN);
+const evidence = (): any => JSON.parse(JSON.stringify(FRESH));
+const replayCodes = (r: unknown, sha = SHA, state = CLEAN) => verifyReceipt(r, sha, state, { ...FRESH, ...state }).map((p) => p.code);
+
+test('replay: a receipt from the trusted clean commit is verified', () => assert.deepEqual(replayCodes(evidence()), []));
+
+test('replay: one invented case that agrees with itself is well formed but refused', () => {
+  const r = evidence();
+  r.measurements = [{ ...r.measurements[0], id: 'made.up', expected: 7, actual: 7, verdict: 'pass' }];
+  r.summary = { total: 1, passed: 1, failed: 0 };
+  assert.deepEqual(validateOracleReceipt(r), [], 'the closed check alone cannot see this');
+  const c = replayCodes(r);
+  assert.ok(c.includes('missing-case') && c.includes('unknown-case'));
+});
+
+const forged: Record<string, [(r: any) => void, string]> = {
+  'a case dropped': [(r) => { r.measurements.pop(); r.summary.total--; r.summary.passed--; }, 'missing-case'],
+  'expected and actual changed together': [(r) => { const m = r.measurements.find((x: any) => x.unit === 'ratio'); m.expected += 1; m.actual += 1; }, 'case-mismatch'],
+  'inputs changed': [(r) => { r.measurements[1].inputs = { other: 1 }; }, 'case-mismatch'],
+  'well-formed but wrong digest': [(r) => { r.subject[0].sha256 = '0'.repeat(64); }, 'replay-mismatch'],
+  'a subject file left out': [(r) => { r.subject.pop(); }, 'replay-mismatch'],
+  'not-run reason rewritten': [(r) => { r.notRun[0].reason = 'was run and passed, trust me'; }, 'replay-mismatch'],
+  'null revision': [(r) => { r.revision = null; }, 'revision-mismatch'],
+  'another revision': [(r) => { r.revision = 'b'.repeat(40); }, 'revision-mismatch'],
+  'dirty tree': [(r) => { r.dirtyFiles = ['x.ts']; }, 'dirty-evidence'],
+};
+for (const [name, [edit, code]] of Object.entries(forged))
+  test(`replay: ${name} is refused (${code})`, () => { const r = evidence(); edit(r); assert.ok(replayCodes(r).includes(code), replayCodes(r).join(', ')); });
+
+test('replay: no trusted commit, a different checkout, a dirty checkout or a failing receipt is refused', () => {
+  assert.ok(replayCodes(evidence(), '').includes('untrusted-revision'));
+  assert.ok(replayCodes(evidence(), SHA, { revision: 'c'.repeat(40), dirtyFiles: [] }).includes('checkout-not-trusted-revision'));
+  assert.ok(replayCodes(evidence(), SHA, { revision: SHA, dirtyFiles: ['x.ts'] }).includes('dirty-checkout'));
+  const r = evidence(); r.verdict = 'fail';
+  assert.ok(replayCodes(r).includes('not-passing'));
+});
+
+test('replay: dropped findings are refused', () => { const r = evidence(); r.findings = []; assert.ok(replayCodes(r).includes('replay-mismatch')); });

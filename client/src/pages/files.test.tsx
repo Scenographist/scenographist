@@ -207,3 +207,63 @@ it("offers camera capture on the phone and labels icon-only controls", async () 
   expect(screen.getByRole("button", { name: "Grid view" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "List view" })).toBeTruthy();
 });
+
+// #355: Files and Settings describe the same reading, and a missing one is never a zero.
+const listed = (size: unknown = 2048) => ({ id: "a".repeat(64), projectId: "p1", name: "plan.pdf", contentType: "application/pdf", size, createdAt: "2026-12-09T00:00:00.000Z", url: "/api/projects/p1/files/a" });
+function serveFiles(answers: { projects?: () => Response | Promise<Response>; files: () => Response | Promise<Response> }) {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/projects") return answers.projects?.() ?? Response.json([{ id: "p1", title: "Site visit" }]);
+    if (url === "/api/projects/p1/files") return answers.files();
+    return new Response("not found", { status: 404 });
+  }));
+}
+const unavailable = () => Response.json({ error: "Synthetic refusal" }, { status: 503 });
+const summary = () => screen.getByTestId("files-summary").textContent;
+
+it("never shows a zero total while the first reading is loading or after it fails, then recovers", async () => {
+  let answer!: (response: Response) => void;
+  let next: () => Response | Promise<Response> = () => new Promise<Response>((resolve) => { answer = resolve; });
+  serveFiles({ files: () => next() });
+  renderFiles();
+  await waitFor(() => expect(summary()).toBe("Reading files…"));
+  await act(async () => answer(unavailable()));
+  await waitFor(() => expect(summary()).toBe("File total unavailable"));
+  expect(screen.queryByTestId("files-freshness")).toBeNull();
+  expect(screen.queryByTestId("files-empty")).toBeNull();
+  next = () => Response.json([listed()]);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(summary()).toBe("1 file · 2.0 KB"));
+});
+
+it("keeps the last list, total and time after a failed refresh, warns, and clears the warning on success", async () => {
+  let next = () => Response.json([listed()]);
+  serveFiles({ files: () => next() });
+  renderFiles();
+  await waitFor(() => expect(summary()).toBe("1 file · 2.0 KB"));
+  const time = () => screen.getByTestId("files-freshness").querySelector("time")!.dateTime;
+  const read = time();
+  next = unavailable;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh files" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("may be out of date");
+  expect(summary()).toBe("1 file · 2.0 KB");
+  expect(screen.getByText("plan.pdf")).toBeTruthy();
+  expect(time()).toBe(read);
+  next = () => Response.json([listed(4096)]);
+  fireEvent.click(screen.getByRole("button", { name: "Refresh files" }));
+  await waitFor(() => expect(summary()).toBe("1 file · 4.0 KB"));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("gives no total for a malformed size, and says when the projects themselves cannot be read", async () => {
+  serveFiles({ files: () => Response.json([listed(null)]) });
+  renderFiles();
+  await waitFor(() => expect(summary()).toBe("1 file · total size unavailable"));
+  cleanup();
+  let projects = unavailable;
+  serveFiles({ projects: () => projects(), files: () => Response.json([]) });
+  renderFiles();
+  await waitFor(() => expect(summary()).toBe("Your projects could not be loaded"));
+  projects = () => Response.json([{ id: "p1", title: "Site visit" }]);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(summary()).toBe("0 files · 0 B"));
+});

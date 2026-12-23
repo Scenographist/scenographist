@@ -54,6 +54,9 @@
 
 ## Not covered and pending
 
+> **Historical notice (22 December 2026, #440).** "Owned hardware" on this page means
+> hardware that Scenographist operates, including a rented machine.
+
 - Physical benchmark: real photo, measured set and owned hardware. GPU memory and runtime are unmeasured.
 - Tilted cameras, occlusion, rotated (yawed) boxes and objects that are not on the ground.
 - A1/A2 take inputs, the G2 job (#379) and the S07 F3 assignment (#398) are stubbed locally until their owners publish them.

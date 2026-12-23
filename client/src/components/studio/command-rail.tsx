@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { CostLine } from "@/components/ui/cost-line";
 import { objectBox, type Scene, type SceneOp } from "@shared/scene";
 import type { ViewportExtras } from "./viewport";
+import { WorkspaceEditDialog } from "./workspace-edit-dialog";
 
 export interface RailChange {
   field: string;
@@ -264,6 +265,7 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
       className="absolute inset-x-3 bottom-3 z-10 flex flex-col gap-1 font-mono text-xs"
       data-testid="command-rail"
       onKeyDown={(e) => {
+        if (!e.currentTarget.contains(e.target as Node)) return;
         // ⌘/Ctrl+Enter applies the checked rows while a card is open.
         if (proposal && (e.metaKey || e.ctrlKey) && e.key === "Enter") {
           e.preventDefault();
@@ -399,8 +401,9 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
           ))}
         </ul>
       )}
+      <div className="flex items-center gap-1">
       <form
-        className="flex items-center gap-2 border bg-background/95 px-2"
+        className="flex min-w-0 flex-1 items-center gap-2 border bg-background/95 px-2"
         onSubmit={(e) => {
           e.preventDefault();
           if (text.startsWith("/")) {
@@ -461,6 +464,8 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
           Send <kbd className="ml-1 text-muted-foreground">⏎</kbd>
         </Button>
       </form>
+      <WorkspaceEditDialog key={scene.id} scene={scene} />
+      </div>
     </div>
   );
 });
