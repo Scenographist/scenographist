@@ -4,8 +4,8 @@ The command rail's **Manual preview** opens a typed editor for a width delta,
 world X position, or a left/right position relative to another object. A
 designer chooses an explicit number notation (English, French, Turkish or
 Arabic), enters units and reviews the original expression and the computed
-before/after dimensions. An unknown observer or missing unit asks for a
-decision. Reference estimates cannot become approved dimensions through this
+before/after dimensions. An unknown observer, a missing unit or a number with
+two readings (`1.200 mm` in Turkish or French) asks a specific question. Reference estimates cannot become approved dimensions through this
 path. The existing inspector and free brief-to-breakdown remain available.
 
 The owner-scoped route is `/api/scenes/:id/workspace-edit/{preview,apply,cancel,undo}`.

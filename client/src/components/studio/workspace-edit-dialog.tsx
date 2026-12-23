@@ -106,8 +106,8 @@ export function WorkspaceEditDialog({ scene }: { scene: Scene }) {
                 onChange={e => { setReference(e.target.value); resetPreview(); }} required><option value="">Choose object</option>{objects}</select></label>
               <label className="space-y-1 text-sm">Observer<select className={selectClass} value={observer ?? ""}
                 onChange={e => { setObserver(e.target.value ? e.target.value as typeof observer : null); resetPreview(); }}>
-                <option value="">Choose whose direction</option><option value="facing-positive-z">Facing world +Z</option>
-                <option value="facing-negative-z">Facing world −Z</option>
+                <option value="">Choose whose direction</option><option value="facing-positive-z">Performer, facing the audience (+Z)</option>
+                <option value="facing-negative-z">Audience, facing the stage (−Z)</option>
               </select></label>
             </>}
             <label htmlFor={input} className="space-y-1 text-sm">Quantity with units

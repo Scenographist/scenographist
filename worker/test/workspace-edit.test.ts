@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AUTHORING_REQUIREMENTS } from "../../shared/authoring-constraints";
 import type { Scene, SceneLog } from "../../shared/scene";
 import { spatialMetres } from "../../shared/spatial-intent";
+import { resolveMeaning } from "../../shared/spatial-meaning";
 import { workspacePlan, type WorkspaceAction } from "../../shared/workspace-edit";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
 import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
@@ -28,6 +29,7 @@ describe("offline spatial intent", () => {
     ["1,20 m", "fr", 1.2], ["1,20 m", "tr", 1.2], ["١٫٢٠ m", "ar", 1.2],
     ["120 cm", "en", 1.2], ["-1 ft 6 in", "en", -0.4572], ["−20 cm", "fr", -0.2],
     ["1,20 m", "en", null], ["1,2.0 m", "fr", null], ["2", "en", null], ["١٬٢٠٠ m", "ar", null],
+    ["1.200 mm", "tr", null], ["1.200 mm", "fr", null], ["1.200 mm", "en", 0.0012], ["1,2 metre", "tr", 1.2], ["١٫٢ م", "ar", 1.2],
   ] as const)("parses %s only under explicit notation", (text, locale, expected) => {
     const result = spatialMetres(quantity(text, locale));
     if (expected === null) expect(result).toBeNull();
@@ -80,6 +82,20 @@ describe("offline spatial intent", () => {
     expect(workspacePlan(sample, { ...action, observer: "facing-positive-z" })).toMatchObject({ state: "ready", after: 9 });
     expect(workspacePlan(sample, { ...action, observer: "facing-positive-z",
       quantity: { ...action.quantity, evidence: "reference-estimate" } })).toMatchObject({ state: "clarify" });
+  });
+  it.each([
+    ["1.2", "en", "Add a unit"], ["1.200 mm", "tr", "two ways"], ["1,20 m", "en", "two ways"], ["about a metre", "en", "one length"],
+  ] as const)("asks a specific question about %s (%s)", (text, locale, question) => {
+    const result = workspacePlan(sample, { kind: "resize", target: "a", axis: "width", mode: "absolute", quantity: quantity(text, locale) });
+    expect(result).toEqual({ state: "clarify", reason: expect.stringContaining(question) });
+  });
+  it("names the same sides as the stage convention: the audience's left is -X and the performer's is +X", () => {
+    const left = { kind: "relative", target: "a", reference: "b", direction: "left", quantity: quantity("5 m") } as const;
+    for (const [mine, theirs, answer] of [["facing-negative-z", "audience", -1], ["facing-positive-z", "performer", 9]] as const) {
+      expect(workspacePlan(sample, { ...left, observer: mine })).toMatchObject({ after: answer });
+      expect(resolveMeaning(sample, { kind: "offset", original: { text: "5 m left", locale: "en" }, subject: "a", basis: "stated", plusMinus: null,
+        distance: { text: "5 m", locale: "en" }, direction: "left", observer: theirs, anchor: "b", measure: "centres" })).toMatchObject({ state: "ready", meaning: { to: { x: answer } } });
+    }
   });
   it("rejects geometry that passes the width rule but breaks an independent requirement", () => {
     const checks = [
