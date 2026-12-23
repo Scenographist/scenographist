@@ -39,7 +39,7 @@ A fixture claims nothing. Its `comparison.status` still shows the result of the 
 
 ## Device classes
 
-The classifier lowercases names and strips spaces and punctuation before matching. This catches variants that an exact-name list misses: "CPU reference", "cpu-reference", "LLVMpipe", "Swift Shader", and SwiftShader wrapped inside an ANGLE string. Software names are checked before vendor names, so "ANGLE (Google, Vulkan (SwiftShader Device))" is software. `physical` needs a known hardware vendor in the adapter or device name and a driver string containing a version number. It is the probe's self-report, not attestation: `device.selfReported` is always `true`.
+The classifier lowercases names and strips spaces and punctuation before matching. This catches variants that an exact-name list misses: "CPU reference", "cpu-reference", "LLVMpipe", "Swift Shader", and SwiftShader wrapped inside an ANGLE string. Software names are checked before vendor names, so "ANGLE (Google, Vulkan (SwiftShader Device))" is software. A processor name such as "AMD EPYC 7763" or "Intel(R) Xeon(R) Platinum 8370C" is software, because drivers such as PoCL report only the processor. A processor name that also mentions its graphics ("AMD Ryzen 7 7840U w/ Radeon 780M Graphics") is `unknown`: either could have run. The list holds known product names, so a future processor family from a GPU vendor would still be read as `physical`. `physical` needs a known hardware vendor in the adapter or device name and a driver string containing a version number. It is the probe's self-report, not attestation: `device.selfReported` is always `true`.
 
 Earlier finding this addresses: in the #404 check in December, a farm record whose backend was "CPU reference" passed as GPU evidence because the list matched exact names only.
 
@@ -47,15 +47,15 @@ Coordination note for #478: `scripts/device/evidence.mjs` uses `/SwiftShader|llv
 
 ## Adversarial fixtures
 
-- **Classifier table:** 20 names, including CPU-reference labels on a "GPU" run, llvmpipe, lavapipe, SwiftShader in ANGLE, WARP, softpipe, virgl, empty and placeholder names, a vendor with no driver, an unknown vendor, NVIDIA, ANGLE over NVIDIA and AMD.
-- **Observed runs on software names:** observed runs on CPU-reference, llvmpipe, SwiftShader and virgl names are never even reported as physical. Editing the claim or the class afterwards is refused.
+- **Classifier table:** 31 names, including CPU-reference labels on a "GPU" run, llvmpipe, lavapipe, SwiftShader in ANGLE, WARP, softpipe, virgl, PoCL, empty and placeholder names, a vendor with no driver, an unknown vendor, NVIDIA, ANGLE over NVIDIA, AMD, processor names, and integrated graphics.
+- **Observed runs on software names:** observed runs on CPU-reference, llvmpipe, SwiftShader, virgl and processor names are never even reported as physical. Editing the claim or the class afterwards is refused.
 - **Builder refusals:** the builder refuses an output whose backend disagrees with the selection, and a selection that cannot produce output.
-- **Tampered receipts (31, each with its own code):**
+- **Tampered receipts (32, each with its own code):**
   - comparison and metrics: a loosened threshold in the record or on a metric, a flipped metric, accepted over a failing metric, a missing metric, a non-finite metric, a metric outside its possible range
   - subject and take: a candidate that is not the workload output, a comparison from another take, blocked with metrics, parity claimed over a rejection
   - kernels: a dropped or invented kernel
   - provenance and claims: a fixture with provenance, observed without provenance, physical claimed from a fixture, release authorised
-  - device and execution: device not marked self-reported, a device renamed after classification, a CPU run labelled GPU, a GPU run without a renderer
+  - device and execution: device not marked self-reported, a device renamed after classification, reasons that do not follow from the names, a CPU run labelled GPU, a GPU run without a renderer
   - shape: a dropped not-run area, an unknown field, a bad digest, zero frames, a short revision
 
 `verify.ts` uses the comparator that wrote the record, so it catches altered numbers and swapped images, not a mistake in the comparator. The mask metric divides by the reference foreground and can exceed 1, so its upper limit is the pixel count.

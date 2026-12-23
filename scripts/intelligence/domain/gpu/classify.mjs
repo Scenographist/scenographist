@@ -22,9 +22,13 @@ export const norm = (s) => String(s ?? '').normalize('NFKD').toLowerCase().repla
 
 const CPU_REFERENCE = ['cpureference', 'cpuref', 'pinnedreference', 'scenographistcpu'];
 const SOFTWARE = ['llvmpipe', 'lavapipe', 'softpipe', 'swiftshader', 'subzero', 'softwarerasterizer', 'softwarerenderer',
-  'microsoftbasicrender', 'basicrenderdriver', 'warp', 'mesaoffscreen', 'osmesa', 'swrast', 'cpudevice', 'cpuadapter', 'vulkancpu'];
+  'microsoftbasicrender', 'basicrenderdriver', 'warp', 'mesaoffscreen', 'osmesa', 'swrast', 'cpudevice', 'cpuadapter', 'vulkancpu', 'portablecomputinglanguage', 'pocl', 'pthread'];
 const VIRTUAL = ['virgl', 'virtio', 'venus', 'vmwaresvga', 'svga3d', 'paravirtual', 'parallelsdisplay', 'qxl', 'bochs', 'cirrus'];
 const VENDORS = ['nvidia', 'geforce', 'quadro', 'tesla', 'amd', 'radeon', 'instinct', 'intel', 'uhdgraphics', 'apple', 'mali', 'adreno', 'powervr', 'qualcomm', 'imagination'];
+// Processor product names. AMD, Intel and Apple make both, so the vendor alone does not show a GPU:
+// PoCL reports "pthread-AMD EPYC 7763 64-Core Processor", Intel's CPU runtime "Intel(R) Xeon(R) Platinum 8370C".
+const PROCESSOR = ['epyc', 'ryzen', 'threadripper', 'opteron', 'athlon', 'xeon', 'pentium', 'celeron', 'intelratom', 'intelatom', 'corei3', 'corei5', 'corei7', 'corei9', 'coretm', 'coreultra', 'coreprocessor', 'neoverse', 'cortex'];
+const GRAPHICS = ['graphics', 'radeon', 'geforce', 'quadro', 'tesla', 'instinct', 'mali', 'adreno'];
 const PLACEHOLDER = /^(|unknown|unk|na|none|null|undefined|tbd|todo|other|gpu|device|adapter|generic|default|x+)$/;
 
 /** Software names are checked first: "ANGLE (Google, Vulkan (SwiftShader Device))" is software, whatever wraps it. */
@@ -44,6 +48,12 @@ export function classifyDevice({ executed, adapter, device, driver } = {}) {
     return { deviceClass: 'software', reasons };
   }
   if (VIRTUAL.some((k) => all.includes(k))) return { deviceClass: 'virtual', reasons: ['virtual-gpu-name'] };
+  if (PROCESSOR.some((k) => names[0].includes(k) || names[1].includes(k))) {
+    // "AMD Ryzen 7 7840U w/ Radeon 780M Graphics" is a processor's name that mentions its GPU: either could have run.
+    return GRAPHICS.some((k) => names[0].includes(k) || names[1].includes(k))
+      ? { deviceClass: 'unknown', reasons: ['processor-or-its-graphics'] }
+      : { deviceClass: 'software', reasons: ['processor-name'] };
+  }
   if (PLACEHOLDER.test(names[0]) && PLACEHOLDER.test(names[1])) return { deviceClass: 'unknown', reasons: ['no-device-name'] };
   if (!VENDORS.some((k) => names[0].includes(k) || names[1].includes(k))) return { deviceClass: 'unknown', reasons: ['no-known-hardware-vendor'] };
   if (PLACEHOLDER.test(names[2]) || !/\d/.test(String(driver ?? ''))) return { deviceClass: 'unknown', reasons: ['no-driver-version'] };
