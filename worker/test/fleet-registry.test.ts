@@ -2,7 +2,9 @@ import { env } from "cloudflare:test";
 import { beforeEach, expect, it } from "vitest";
 import { createApp } from "../index";
 import { generateToken, hashToken } from "../auth/session";
-import { authenticateFleetNode, enrollFleetNode, fleetOverview, heartbeatFleetNode } from "../services/fleet/registry";
+import { fleetRegistrySnapshotSchema } from "../../shared/fleet";
+import sampleRegistry from "../../docs/evidence/fleet-registry/registry-v1.json";
+import { authenticateFleetNode, enrollFleetNode, FRESHNESS_MS, fleetOverview, heartbeatFleetNode } from "../services/fleet/registry";
 import { json, makeSuperAdmin, registerUser, request, requestAs, resetDatabase } from "./helpers";
 
 const prefix = "/api/fleet/v1";
@@ -48,9 +50,15 @@ it("fences replay, stale credentials and revoked nodes, with server-observed fre
   const clock = 2_000_000;
   const node = await enrollFleetNode(env, await grant("studio", clock + 10_000), clock);
   const auth = await authenticateFleetNode(env, `Bearer ${node.credential}`, clock);
+  expect((await fleetOverview(env, clock)).nodes[0]).toMatchObject({
+    status: "offline", heartbeatStatus: "unreported", credentialStatus: "valid", lastSeen: null,
+  });
   await heartbeatFleetNode(env, auth, announce, clock);
-  await expect(heartbeatFleetNode(env, auth, announce, clock + 44_999)).rejects.toMatchObject({ status: 409 });
-  expect((await fleetOverview(env, clock + 45_000)).nodes[0]).toMatchObject({ status: "offline", lastSeen: new Date(clock).toISOString() });
+  await expect(heartbeatFleetNode(env, auth, announce, clock + FRESHNESS_MS - 1)).rejects.toMatchObject({ status: 409 });
+  expect((await fleetOverview(env, clock + FRESHNESS_MS - 1)).nodes[0]).toMatchObject({ status: "online", heartbeatStatus: "fresh" });
+  expect((await fleetOverview(env, clock + FRESHNESS_MS)).nodes[0]).toMatchObject({
+    status: "offline", heartbeatStatus: "stale", lastSeen: new Date(clock).toISOString(),
+  });
 
   const live = await enrollFleetNode(env, await grant("dedicated"));
   expect((await nodeRequest("heartbeat", live.credential, announce)).status).toBe(204);
@@ -62,16 +70,81 @@ it("fences replay, stale credentials and revoked nodes, with server-observed fre
   expect((await nodeRequest("heartbeat", current.credential, { ...announce, sequence: 2 })).status).toBe(204);
   await env.DB.prepare("UPDATE fleet_nodes SET desired_state = 'revoked' WHERE id = ?").bind(live.nodeId).run();
   expect((await nodeRequest("rotate", current.credential, {})).status).toBe(401);
+  expect((await fleetOverview(env)).nodes.find(row => row.id === live.nodeId)).toMatchObject({
+    status: "revoked", desiredState: "revoked", credentialStatus: "revoked",
+  });
+});
+
+it("keeps fresh heartbeats and expired credentials distinct at the exact deadline", async () => {
+  const clock = 2_000_000;
+  const node = await enrollFleetNode(env, await grant("studio", clock + 10_000), clock);
+  const auth = await authenticateFleetNode(env, `Bearer ${node.credential}`, clock);
+  const expiry = Date.parse(node.credentialExpiresAt);
+  await heartbeatFleetNode(env, auth, announce, expiry - 1);
+  expect((await fleetOverview(env, expiry - 1)).nodes[0]).toMatchObject({
+    status: "online", heartbeatStatus: "fresh", credentialStatus: "valid",
+  });
+  await expect(authenticateFleetNode(env, `Bearer ${node.credential}`, expiry)).rejects.toMatchObject({ status: 401 });
+  expect((await fleetOverview(env, expiry)).nodes[0]).toMatchObject({
+    status: "offline", heartbeatStatus: "fresh", credentialStatus: "expired", desiredState: "active",
+  });
+});
+
+it("matches the scrubbed registry example and reports a stale draining node", async () => {
+  const clock = Date.parse(sampleRegistry.asOf);
+  const reports = [
+    { pool: "studio", observed: clock - 4_000 },
+    { pool: "dedicated", observed: clock - FRESHNESS_MS },
+  ];
+  for (const { pool, observed } of reports) {
+    const node = await enrollFleetNode(env, await grant(pool, clock + 10_000), observed);
+    const auth = await authenticateFleetNode(env, `Bearer ${node.credential}`, observed);
+    await heartbeatFleetNode(env, auth, announce, observed);
+    if (pool === "dedicated") {
+      await env.DB.prepare("UPDATE fleet_nodes SET desired_state = 'draining' WHERE id = ?").bind(node.nodeId).run();
+    }
+  }
+  const snapshot = fleetRegistrySnapshotSchema.parse(await fleetOverview(env, clock));
+  expect({
+    ...snapshot,
+    nodes: snapshot.nodes.map(node => ({ ...node, id: `fixture-${node.pool}` })).sort((a, b) => a.pool.localeCompare(b.pool)),
+  }).toEqual(sampleRegistry);
+});
+
+it("reports a partial inventory only when an additional row exists", async () => {
+  await env.DB.prepare(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<98)
+    INSERT INTO fleet_pools (environment,id,site_class) SELECT 'test', 'pool-' || n, 'studio' FROM seq`).run();
+  const full = await fleetOverview(env);
+  expect(full.pools).toHaveLength(100);
+  expect(full.partial).toBe(false);
+  await env.DB.prepare("INSERT INTO fleet_pools (environment,id,site_class) VALUES ('test','zzz','studio')").run();
+  const truncated = await fleetOverview(env);
+  expect(truncated.pools).toEqual(full.pools);
+  expect(truncated.partial).toBe(true);
 });
 
 it("keeps the observer behind the admin session boundary and refuses non-fixture execution", async () => {
   const ordinary = await registerUser("fleet-ordinary@example.test");
   const granted = await makeSuperAdmin(await registerUser("fleet-admin@example.test"), "fleet-google");
+  const node = await enrollFleetNode(env, await grant("studio"));
+  const auth = await authenticateFleetNode(env, `Bearer ${node.credential}`);
+  await heartbeatFleetNode(env, auth, announce);
+  await env.DB.prepare("UPDATE fleet_nodes SET slots = ? WHERE id = ?")
+    .bind(JSON.stringify([{ ...fixtureSlots[0], fixturePrivateTag: "fixture-private-slot" }]), node.nodeId).run();
   expect((await requestAs(ordinary, "/api/admin/fleet")).status).toBe(403);
   expect((await request("/api/admin/fleet")).status).toBe(401);
+  expect((await request("/api/admin/fleet", { headers: { authorization: `Bearer ${node.credential}` } })).status).toBe(401);
   const viewer = await requestAs(granted, "/api/admin/fleet");
   expect(viewer.status).toBe(200);
-  expect(await viewer.text()).not.toMatch(/credential|enrollment|display_name/);
+  expect(viewer.headers.get("Cache-Control")).toBe("no-store");
+  const payload = await viewer.text();
+  expect(fleetRegistrySnapshotSchema.parse(JSON.parse(payload)).nodes).toMatchObject([{ id: node.nodeId, slots: fixtureSlots }]);
+  for (const privateValue of [
+    node.credential, auth.credential_digest, "Repeated Host", "credential_digest", "credential_version",
+    "enrollment_digest", "tenant_id", "fixture-private-slot",
+  ]) {
+    expect(payload).not.toContain(privateValue);
+  }
   expect((await createApp().request("https://example.test/api/fleet/v1/enroll", json("POST", await grant("studio")), {
     ...env, ENVIRONMENT: "production",
   })).status).toBe(404);
