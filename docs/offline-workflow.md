@@ -31,6 +31,7 @@ accepted operations separately. `modelQuality` is always `not-evaluated`.
 | --- | --- |
 | `proposed` | At least one change passed the scene checks |
 | `ambiguous` | More than one object matches |
+| `question` | A known request with something missing. `question` holds the reason code |
 | `blocked` | The scene checks refused every change |
 | `abstained` | No supported change found |
 | `refused` | The adapter asked for something not allowed |
@@ -38,10 +39,42 @@ accepted operations separately. `modelQuality` is always `not-evaluated`.
 
 ## Adapters
 
-- `rulesAdapter` understands `widen`, `narrow`, `raise` or `lower` `<object> by
-  <n> <mm|cm|m>` and abstains from anything else. It is rules, not AI.
+- `rulesAdapter` 2 reads the sentence forms below (`worker/services/requestGrammar.ts`). It is rules, not AI.
 - `recordedAdapter` replays `evals/workflow/recorded.json`. Those steps are
   hand-written, including the hostile ones; none is model output.
+
+### What the rules read
+
+| Request | Change |
+| --- | --- |
+| `make the plinth 1.2 m wide` (deep, high, tall); `set the width of the plinth to 1.2 m` | Size |
+| `widen`, `narrow`, `raise` or `lower the plinth by 20 cm` | Width or height above the floor |
+| `move the plinth 750 mm upstage` (downstage, up, down, stage left, house right…) | Position |
+| `put the plinth and the bench 5 m apart, centre to centre` | Slides the first unlocked one along the line between them |
+| `turn the plinth to 45 degrees`; `rotate it by 10 degrees clockwise` | Heading |
+| `finish the plinth in brass` | Material |
+
+Object names must match exactly, apart from case and a leading article. Version 1
+looked for a name anywhere in the phrase, so "widen the stage door" could edit
+an object called "Stage".
+
+It asks, and proposes nothing, when a unit is missing, a number has two
+readings, no object has that name, "left" has no viewer, "apart" does not say
+from where, or a turn has no direction. Anything else abstains, including a
+negated request. Removing an object is never proposed here.
+
+### Result on the #555 benchmark
+
+| Families | Right edit | Right question | Abstained | Severe errors |
+| --- | --- | --- | --- | --- |
+| 14 development | 10 | 3 | 1 | 0 |
+| 28 held out | 18 | 7 | 3 | 0 |
+
+Version 1 abstained on all 42. The rules were written from the development
+families and committed (`b2d2bbd3`) before the held-out ones were run, once.
+Both splits come from one author and appear to share their sentence forms, so
+this shows the forms work on new names and sizes. It does not show that the
+rules understand how designers write.
 
 ## Not covered
 

@@ -5,6 +5,6 @@
   "scorer": "intent-score/v1",
   "results": {
     "development": { "families": 14, "outcomes": { "abstained": 1, "accepted": 10, "correct-clarification": 3 }, "severeErrors": 0 },
-    "held-out": null
+    "held-out": { "families": 28, "outcomes": { "abstained": 3, "accepted": 18, "correct-clarification": 7 }, "severeErrors": 0 }
   }
 }
