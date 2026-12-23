@@ -21,7 +21,8 @@ for (const width of [1440, 390]) test(`second-tab rail reorder of a revisit, ren
   setup.zoneId = 'zone-entry'; setup.routeId = 'route-journey'; setup.input.lensThrowRatio = { state: 'missing' };
   plan.zones.push({ id: 'zone-store', name: 'Store room', kind: 'experience', outline: [{ x: -1, z: -3 }, { x: 1, z: -3 }, { x: 1, z: -1 }, { x: -1, z: -1 }], objectIds: [], notes: 'Not on a route' });
   expect((await api.post(`/api/scenes/${initial.id}/ops`, { data: { baseRevision: initial.revision, ops: [...objects.map(({ provenance, ...object }) => ({ type: 'add', object })), experienceOp(plan), avOp(setup)] } })).status()).toBe(200);
-  const read = async () => await (await api.get(`/api/scenes/${initial.id}`)).json() as Scene;
+  // A refused read names its status and reason instead of failing later on a missing field.
+  const read = async () => { const response = await api.get(`/api/scenes/${initial.id}`); expect(response.status(), await response.text()).toBe(200); return await response.json() as Scene; };
   const write = async (next: SavedExperiencePlan) => { const s = await read(); return api.post(`/api/scenes/${initial.id}/ops`, { data: { baseRevision: s.revision, ops: [experienceOp(next)] } }); };
   const original = await read(), av = avOf(original)!, ids = [...experienceOf(original)!.routes[0].stopIds].sort();
   const take = await (await api.post(`/api/scenes/${initial.id}/takes`, { data: { name: 'Entry AV take' } })).json();
