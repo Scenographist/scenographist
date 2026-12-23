@@ -44,7 +44,8 @@ routes.post(`${agent}/complete`, async c => {
 });
 routes.get("/api/admin/fleet", async c => {
   c.header("Cache-Control", "no-store");
-  const [registry, queue] = await Promise.all([fleetOverview(c.env), fixtureQueueSummary(c.env)]);
+  const now = Date.now();
+  const [registry, queue] = await Promise.all([fleetOverview(c.env, now), fixtureQueueSummary(c.env, now)]);
   return c.json({ ...registry, queue });
 });
 export default routes;

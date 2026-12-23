@@ -17,6 +17,7 @@ import {
 } from "@shared/dress";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import { objectBox } from "@shared/scene";
+import { uploadFailure } from "@/lib/upload-failure";
 import { apiRequest } from "@/lib/queryClient";
 import { formatLength } from "@/lib/units";
 import { Button } from "@/components/ui/button";
@@ -304,7 +305,7 @@ export function DressControls({
         headers: { "Content-Type": file.type },
         body: file,
       });
-      if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
+      if (!res.ok) throw await uploadFailure(res);
       setReference((await res.json()).key);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Upload failed");
