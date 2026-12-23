@@ -160,7 +160,7 @@ export default function Studio() {
   guidedViewRef.current=guidedView;
   const [walkRequested,setWalkRequested]=useState<string|null>(null);
   const walkDone=useCallback(()=>setWalkRequested(null),[]);
-  const dockContents = useRef<HTMLDivElement>(null);
+  const dockBar = useRef<HTMLDivElement>(null), dockContents = useRef<HTMLDivElement>(null);
   const [rehearsalRequested, setRehearsalRequested] = useState(false);
   const openRehearsal = useCallback(() => {
     setDock("Rehearsal");
@@ -422,6 +422,8 @@ export default function Studio() {
         label: "Toggle Studio dock",
         key: "`",
         run: () => setDockOpen((v) => !v),
+        // Guided, Field and the scene list draw no dock to toggle.
+        enabled: () => !!dockBar.current,
       }),
     ];
     return () => unregister.forEach((fn) => fn());
@@ -1006,7 +1008,7 @@ export default function Studio() {
           </ResizablePanelGroup>
         )}
       </div>
-      <div className="border-t">
+      <div ref={dockBar} className="border-t">
         <div className="flex items-center gap-1 p-1 overflow-x-auto [&>button]:shrink-0">
           {["Console", "Outputs", "Materials", "Viewpoints", "Rehearsal", "Scene"].map((name) => (
             <Button

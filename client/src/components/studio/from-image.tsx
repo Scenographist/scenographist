@@ -31,6 +31,7 @@ interface Proposed {
 }
 type State =
   | { step: "empty" }
+  | { step: "uploading" }
   | { step: "confirm"; key: string; preview: string; price?: Estimate["price"]; configured?: boolean }
   | { step: "working"; key: string; preview: string; jobId?: string }
   | { step: "done"; preview: string; jobId: string; objects: Proposed[] }
@@ -71,12 +72,14 @@ export function FromImage({ scene }: { scene: Scene }) {
   async function upload(file: File) {
     if (!ACCEPT.includes(file.type))
       return setState({ step: "failed", message: "Use a PNG, JPEG or WebP image." });
+    setState({ step: "uploading" });
     const res = await fetch("/api/assets", {
       method: "POST",
       headers: { "Content-Type": file.type },
       body: file,
       credentials: "include",
-    });
+    }).catch(() => null);
+    if (!res) return setState({ step: "failed", message: "The upload did not finish. Check the connection and try again." });
     if (!res.ok) return setState({ step: "failed", message: await errorText(res) });
     const { key } = (await res.json()) as { key: string };
     const preview = URL.createObjectURL(file);
@@ -146,7 +149,18 @@ export function FromImage({ scene }: { scene: Scene }) {
   }
 
   return (
-    <section aria-label="From image" className="space-y-2 text-xs font-mono">
+    <section
+      aria-label="From image"
+      className="space-y-2 text-xs font-mono"
+      // The whole panel takes a dropped image, so the folded row does too.
+      onDragOver={(e) => foldable && e.preventDefault()}
+      onDrop={(e) => {
+        if (!foldable) return;
+        e.preventDefault();
+        const file = e.dataTransfer.files[0];
+        if (file) void upload(file);
+      }}
+    >
       <h2 className="uppercase tracking-wider">
         {foldable ? (
           <button
@@ -167,15 +181,7 @@ export function FromImage({ scene }: { scene: Scene }) {
       <div id={contentId} hidden={!open} className="space-y-2">
         <p className="text-muted-foreground">{IMAGE_LAYOUT_NOTICE}</p>
         {foldable && (
-          <label
-            className="block border border-dashed p-4 text-center cursor-pointer focus-within:outline focus-within:outline-2"
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              const file = e.dataTransfer.files[0];
-              if (file) void upload(file);
-            }}
-          >
+          <label className="block border border-dashed p-4 text-center cursor-pointer focus-within:outline focus-within:outline-2">
             Drop one reference image, or choose a file
             <input
               type="file"
@@ -190,6 +196,7 @@ export function FromImage({ scene }: { scene: Scene }) {
           </label>
         )}
       </div>
+      {state.step === "uploading" && <p role="status">Uploading the image…</p>}
       {state.step === "confirm" && (
         <div className="space-y-2">
           <img src={state.preview} alt="Reference" className="max-h-32" />

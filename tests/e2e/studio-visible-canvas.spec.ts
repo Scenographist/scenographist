@@ -9,8 +9,9 @@ import type { Scene } from '../../shared/scene';
 const SIZES = [[320, 568], [390, 844], [430, 932], [844, 390], [768, 1024], [834, 1112], [1024, 768], [1280, 720], [1280, 800], [1366, 768], [1440, 900]] as const;
 const FLOOR = 200;
 
-async function open(page: Page, { blocks = true, discipline = 'stage' } = {}) {
-  await fixtureOwner(page.context(), 'visible-canvas');
+/** Each group is one account: a case that reloads or revisits needs its own API budget. */
+async function open(page: Page, { blocks = true, discipline = 'stage', group = 'visible-canvas' } = {}) {
+  await fixtureOwner(page.context(), group);
   const api = page.context().request;
   const project = await (await api.post('/api/projects', { data: { title: 'Visible canvas', category: 'stage-design', chatType: 'concept' } })).json();
   const scene = await (await api.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Four blocks', discipline, bounds: { width: 24, depth: 18, height: 12 } } })).json() as Scene;
@@ -82,7 +83,7 @@ test('the full Studio keeps a usable scene at every size, dock open or collapsed
 });
 
 test('the dock starts collapsed, remembers the person, and not what the app opened', async ({ page }) => {
-  const { scene } = await open(page);
+  const { scene } = await open(page, { group: 'visible-canvas-dock' });
   const contents = page.getByRole('region', { name: /dock contents$/ });
   const expand = page.getByRole('button', { name: /^Expand dock/ }), collapse = page.getByRole('button', { name: /^Collapse dock/ });
   await expect(expand).toBeVisible();
@@ -111,31 +112,97 @@ test('the dock starts collapsed, remembers the person, and not what the app open
   await page.goto(`/studio/${scene.id}`);
   await expect(expand).toBeVisible({ timeout: 30_000 });
   await expect(contents).toHaveCount(0);
+
+  // The Expand/Collapse button is the same choice.
+  await expand.click();
+  await expect(contents).toBeVisible();
+  await page.reload();
+  await expect(collapse).toBeVisible({ timeout: 30_000 });
+  await collapse.click();
+  await expect(contents).toHaveCount(0);
+  await page.reload();
+  await expect(expand).toBeVisible({ timeout: 30_000 });
+  await expect(contents).toHaveCount(0);
 });
 
+test('the dock key does nothing where no dock is drawn', async ({ page }) => {
+  const { scene } = await open(page, { group: 'visible-canvas-dock-key' });
+  const stored = () => page.evaluate(() => localStorage.getItem('scenographist-studio-dock'));
+  const expand = page.getByRole('button', { name: /^Expand dock/ });
+  await page.getByRole('button', { name: 'Guided', exact: true }).click();
+  await expect(page.getByTestId('guided-object-list')).toBeVisible();
+  await page.keyboard.press('`');
+  expect(await stored(), 'Guided').toBeNull();
+  await page.getByRole('button', { name: 'Advanced', exact: true }).click();
+  await expect(expand).toBeVisible();
+  await page.getByRole('button', { name: 'Field mode', exact: true }).click();
+  await expect(expand).toHaveCount(0);
+  await page.keyboard.press('`');
+  expect(await stored(), 'Field').toBeNull();
+  await page.goto('/studio');
+  await expect(page.getByRole('heading', { name: 'Four blocks' })).toBeVisible({ timeout: 30_000 });
+  await page.keyboard.press('`');
+  expect(await stored(), 'scene list').toBeNull();
+  await page.goto(`/studio/${scene.id}`);
+  await expect(expand).toBeVisible({ timeout: 30_000 });
+  await page.keyboard.press('`');
+  expect(await stored(), 'Advanced').toBe('open');
+});
+
+for (const pointer of ['mouse', 'touch']) test.describe(pointer, () => {
+if (pointer === 'touch') test.use({ hasTouch: true, isMobile: true });
 for (const discipline of ['stage', 'architecture'])
 test(`an empty ${discipline} scene keeps its plan and readouts clear of the first-step card`, async ({ page }) => {
-  await open(page, { blocks: false, discipline });
+  await open(page, { blocks: false, discipline, group: `visible-canvas-empty-${pointer}` });
   const card = page.getByTestId('blockout-empty'), plan = page.getByLabel('Scene viewport').first();
   const readouts = [plan.getByText(/fps · plan/), plan.getByText(/1 m grid/), plan.getByRole('group', { name: 'Scale bar' }),
     ...(discipline === 'architecture' ? [plan.getByRole('img', { name: /^North arrow/ })] : [])];
-  for (const [width, height] of [[1440, 900], [1280, 800], [1024, 768], [390, 844], [320, 568]] as const) {
+  for (const [width, height] of [[1440, 900], [1366, 768], [1280, 800], [1280, 720], [1240, 800], [1200, 800], [1200, 720], [1100, 800], [1024, 768], [390, 844], [320, 568]] as const) {
     await page.setViewportSize({ width, height });
     for (const dock of ['collapsed', 'open']) {
       if (dock === 'open') await page.keyboard.press('`');
       const at = `${width}×${height}, dock ${dock}`;
       await expect(async () => {
         // A phone's first screen shows only the top of the plan, so the share is a desktop measure.
-        if (width >= 1024) expect((await canvases(page))[0].reached, `${at}: share of the plan in the clear`).toBeGreaterThan(0.5);
-        const box = (await card.boundingBox())!;
-        for (const readout of readouts) {
+        // Two 220 px panes, or touch-size buttons, leave the grid less than a full pane does.
+        const roomy = pointer === 'mouse' && ['1440×900', '1280×800', '1024×768'].includes(`${width}×${height}`);
+        if (width >= 1024) expect((await canvases(page))[0].reached, `${at}: share of the plan in the clear`).toBeGreaterThan(roomy ? 0.5 : 0.35);
+        // The card is a title row over its tools, and each part is its own box: the title ends beside the north arrow.
+        const boxes = await card.locator('> *').evaluateAll(parts => parts.map(e => { const { x, y, width, height } = e.getBoundingClientRect(); return { x, y, width, height }; }));
+        expect(boxes, at).not.toHaveLength(0);
+        for (const readout of readouts) for (const box of boxes) {
           const r = (await readout.boundingBox())!;
           expect(r.x >= box.x + box.width || r.x + r.width <= box.x || r.y >= box.y + box.height || r.y + r.height <= box.y, `${at}: ${readout}`).toBe(true);
         }
       }).toPass({ timeout: 10_000 });
-      for (const name of [/^platform/i, /^wall/i, /^volume/i, 'New scene…']) await expect(card.getByRole('button', { name })).toBeEnabled();
+      for (const name of [/^platform/i, /^wall/i, /^volume/i, 'New scene…']) {
+        const action = card.getByRole('button', { name });
+        await expect(action).toBeEnabled();
+        const size = (await action.boundingBox())!;
+        if (pointer === 'touch') expect(Math.min(size.width, size.height), `${at}: ${name}`).toBeGreaterThanOrEqual(44);
+      }
     }
     await page.keyboard.press('`');
+  }
+});
+});
+
+test('without WebGL an empty plan shows its alert in the clear and keeps the tools', async ({ page }) => {
+  await page.addInitScript(() => {
+    const real = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+      return type.startsWith('webgl') ? null : (real as (...args: unknown[]) => unknown).call(this, type, ...rest);
+    } as typeof real;
+  });
+  await open(page, { blocks: false });
+  const alert = page.getByLabel('Scene viewport').first().getByRole('alert');
+  for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(alert).toContainText('WebGL is unavailable');
+    await expect(page.getByTestId('blockout-empty')).toHaveCount(0);
+    await alert.scrollIntoViewIfNeeded();
+    expect(await alert.evaluate(e => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }), `${width}×${height}`).toBe(true);
+    await expect(page.getByRole('toolbar', { name: 'Blockout tools' }).getByRole('button', { name: /^platform/i })).toBeEnabled();
   }
 });
 

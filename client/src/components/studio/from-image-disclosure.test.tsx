@@ -51,6 +51,26 @@ it("opens and takes focus from its command", async () => {
   await waitFor(() => expect(document.activeElement).toBe(row()));
 });
 
+it("takes an image dropped on the folded row", async () => {
+  mount();
+  expect(fireEvent.dragOver(row()!)).toBe(false); // the browser would open the file otherwise
+  expect(fireEvent.drop(row()!, { dataTransfer: { files: [png()] } })).toBe(false);
+  await screen.findByText("Estimate · 16 credits");
+});
+
+it("shows an upload in progress, which cannot be folded away, and a connection that fails", async () => {
+  mount();
+  let fail = (_: Error) => {};
+  vi.stubGlobal("fetch", vi.fn(() => new Promise((_, reject) => { fail = reject; })));
+  choose();
+  expect(screen.getByRole("status").textContent).toBe("Uploading the image…");
+  expect(row()).toBeNull();
+  expect(shown(IMAGE_LAYOUT_NOTICE)).toBe(true);
+  await act(async () => fail(new TypeError("Failed to fetch")));
+  expect(screen.getByRole("alert").textContent).toContain("The upload did not finish");
+  screen.getByRole("button", { name: "Start over" });
+});
+
 it("never folds the confirm, working or result step, even if the row was folded", async () => {
   let done = false;
   mount(() => done

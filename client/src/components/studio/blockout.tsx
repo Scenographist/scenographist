@@ -118,7 +118,7 @@ export function rejectedOutline(object: {
 }
 
 const quickTools: BlockoutKind[] = ["platform", "wall", "volume"];
-const emptyAction = "min-h-7 gap-1 px-1 text-[11px] [@media(pointer:coarse)]:min-h-11";
+const emptyAction = "min-h-7 gap-1 px-1 text-[11px] [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11";
 
 export function BlockoutWorkspace({
   scene,
@@ -168,6 +168,7 @@ export function BlockoutWorkspace({
   onView?: (view: "plan" | "perspective") => void;
 }) {
   const [drawKind, setDrawKind] = useState<BlockoutKind | null>(null);
+  const [planDown, setPlanDown] = useState(false);
   const panelId = useId();
   // #156: below this width two canvases are slivers, so one shows at a time.
   const single = useWindowUnder("width", 1200);
@@ -328,8 +329,8 @@ export function BlockoutWorkspace({
       ))}
     </div>
   );
-  // The plan's north arrow takes a corner; the empty card is narrower beside it
-  // and leaves the keys to the tool strip next to it.
+  // The plan's north arrow takes a corner: the empty card's title row ends
+  // before it, and its tools start below it.
   const northArrow = scene.discipline === "architecture";
   const empty = elementCount(scene.objects) === 0 && !hasNativeGeometry(scene);
   return (
@@ -346,7 +347,7 @@ export function BlockoutWorkspace({
         <ExperienceHelp plan={plan} zoneId={selectedJourney.zoneId} stopId={selectedJourney.stopId} avSaved={!!avOf(scene)} canEdit />
       </div>
       <AvInspector scene={scene} selected={selected} onSelect={id => selectObject(id, false)} onEdit={onEdit} disabled={disabled} unsaved={unsaved} unsavedReason={unsavedReason} refused={refused} journey={plan ? selectedJourney : undefined} onJourneyZone={chooseZone} requestOpen={avRequest} />
-      <div className={`flex ${experience.active ? 'flex-none min-h-[360px] lg:flex-1' : 'min-h-52 flex-1 max-sm:flex-col max-sm:min-h-[19rem]'}`}>
+      <div className={`flex ${experience.active ? 'flex-none min-h-[360px] lg:flex-1' : `min-h-52 flex-1 max-sm:flex-col max-sm:min-h-[19rem] ${empty ? 'sm:[@media(pointer:coarse)]:min-h-56' : ''}`}`}>
         {!plan && (single ? <div className="flex min-h-0 flex-col max-sm:flex-row max-sm:items-stretch">{viewSwitch}{objectTools}</div> : objectTools)}
         {plan ? <div className="flex min-w-0 flex-1 flex-col lg:flex-row" data-testid="experience-workspace" role="region" aria-label="Experience plan workspace">
           <div className="flex min-w-0 flex-1 flex-col lg:order-last">
@@ -375,6 +376,7 @@ export function BlockoutWorkspace({
               tool={drawKind||experience.drawing ? "select" : tool}
               transformLocked={settings.structureLocked||experience.drawing}
               onPlanPoint={experience.onPlanPoint}
+              onUnavailable={setPlanDown}
               drawKind={drawKind}
               onDraw={(draw) => {
                 onDismissRefused?.();
@@ -382,36 +384,37 @@ export function BlockoutWorkspace({
               }}
             />
             {/* Over the top of the plan only: the grid, the scale bar and the
-                other readouts stay in view. A refused draw has this corner first. */}
-            {empty && !drawKind && !experience.active && !(rejected && refused) && (
-              <div
-                data-testid="blockout-empty"
-                className={`absolute left-1 top-1 space-y-1 border bg-background/90 p-1.5 font-mono text-[11px] rounded-[4px] ${northArrow ? "right-12" : "right-1"} w-fit`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-serif text-base leading-tight">Nothing drawn yet</h3>
-                  {onNewScene && (
-                    <Button size="sm" variant="ghost" className={emptyAction} onClick={onNewScene}>
-                      New scene…
-                    </Button>
-                  )}
-                </div>
-                <p className="text-muted-foreground">Grey, true scale, no credits.</p>
-                <div className="flex flex-wrap gap-1">
-                  {quickTools.map((kind) => (
-                    <Button
-                      key={kind}
-                      size="sm"
-                      variant="outline"
-                      className={`capitalize ${emptyAction}`}
-                      aria-keyshortcuts={`Shift+${toolKeys[kind].slice(-1).toUpperCase()}`}
-                      disabled={disabled}
-                      onClick={() => setDrawKind(kind)}
-                    >
-                      {kind}
-                      {!northArrow && <kbd className="text-[10px]">⇧{toolKeys[kind].slice(-1).toUpperCase()}</kbd>}
-                    </Button>
-                  ))}
+                other readouts stay in view. A refused draw or a lost canvas has
+                this place first; the tool strip still offers every tool. */}
+            {empty && !drawKind && !experience.active && !(rejected && refused) && !planDown && (
+              <div className="pointer-events-none absolute inset-x-1 top-1 [container-type:inline-size]">
+                <div data-testid="blockout-empty" className="w-fit max-w-full font-mono text-[11px] [&>*]:pointer-events-auto">
+                  <div className={`flex items-center justify-between gap-2 rounded-t-[4px] border bg-background/90 px-1 py-0.5 ${northArrow ? "min-h-14 max-w-[calc(100cqw-2.75rem)]" : ""}`}>
+                    <h3 className="font-serif text-base leading-tight">Nothing drawn yet</h3>
+                    {onNewScene && (
+                      <Button size="sm" variant="ghost" className={`shrink-0 ${emptyAction}`} onClick={onNewScene}>
+                        New scene…
+                      </Button>
+                    )}
+                  </div>
+                  <div className="-mt-px space-y-1 rounded-b-[4px] border bg-background/90 px-1 py-1">
+                    <p className="text-muted-foreground">Grey, true scale, 0 credits.</p>
+                    <div className="flex flex-wrap gap-1">
+                      {quickTools.map((kind) => (
+                        <Button
+                          key={kind}
+                          size="sm"
+                          variant="outline"
+                          className={`capitalize ${emptyAction}`}
+                          aria-keyshortcuts={`Shift+${toolKeys[kind].slice(-1).toUpperCase()}`}
+                          disabled={disabled}
+                          onClick={() => setDrawKind(kind)}
+                        >
+                          {kind}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
