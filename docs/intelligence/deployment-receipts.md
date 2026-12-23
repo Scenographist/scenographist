@@ -46,6 +46,14 @@ retains the distinct prior and restored revisions. The observed mode requires
 an authorized historical artifact and separate trusted metadata for the same
 operation. An ordinary fixture or dry run cannot supply those facts.
 
+`validateReleaseEvidence(document)` is the closed check of a stored document. It
+recomputes the digest and the qualification. It refuses a simulation relabelled
+as staging or production, a staging document relabelled as production, a
+qualification its health does not support, and an observation without
+provenance. It checks consistency only: an invented observation that agrees with
+itself passes. To authenticate one, run `observedReleaseEvidence()` again on the
+artifact and trusted metadata.
+
 The implementation reads only local Git objects and supplied evidence. It
 does not run deployments, network smoke or migrations. The history describes
 declared migrations from Git. It does not attest the database contents.

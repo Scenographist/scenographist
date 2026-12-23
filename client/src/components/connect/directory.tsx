@@ -83,7 +83,7 @@ function ConnectorCard({ connector, showLink }: { connector: Connector; showLink
  * automation and handoff, with each Live link token as a connection showing
  * direction, scope, last exchange and state, and a Revoke action.
  */
-export function ConnectDirectory({ project }: { project?: ConnectProject }) {
+export function ConnectDirectory({ project, connectors = CONNECTORS }: { project?: ConnectProject; connectors?: readonly Connector[] }) {
   const client = useQueryClient();
   const tokens = useQuery<TokenConnection[]>({ queryKey: ["/api/tokens"], staleTime: 0 });
   const projects = useQuery<ConnectProject[]>({ queryKey: ["/api/projects"], enabled: !project });
@@ -131,18 +131,24 @@ export function ConnectDirectory({ project }: { project?: ConnectProject }) {
           </p>
         </div>
       )}
-      {GROUPS.map((group) => (
+      {/* A search leaves out groups without a match, but never the connections
+          themselves: a token stays visible and revocable (#843). */}
+      {GROUPS.map((group) => ({ ...group, shown: connectors.filter((c) => c.group === group.id) })).filter((group) => group.shown.length > 0 || group.id === "automation").map((group) => (
         <div key={group.id} className="space-y-2" data-testid={`group-${group.id}`}>
-          <h3 className="font-medium">{group.title}</h3>
-          <p className="text-sm text-muted-foreground">{group.description}</p>
-          <ul className="grid gap-2 md:grid-cols-2">
-            {CONNECTORS.filter((c) => c.group === group.id).map((c) => (
-              <ConnectorCard key={c.id} connector={c} showLink={!project} />
-            ))}
-          </ul>
+          {group.shown.length > 0 && (
+            <>
+              <h3 className="font-medium">{group.title}</h3>
+              <p className="text-sm text-muted-foreground">{group.description}</p>
+              <ul className="grid gap-2 md:grid-cols-2">
+                {group.shown.map((c) => (
+                  <ConnectorCard key={c.id} connector={c} showLink={!project} />
+                ))}
+              </ul>
+            </>
+          )}
           {group.id === "automation" && (
             <div className="space-y-2" data-testid="connections">
-              <h4 className="text-sm font-medium">{project ? "Project connections" : "Your connections"}</h4>
+              <h3 className="text-sm font-medium">{project ? "Project connections" : "Your connections"}</h3>
               {tokens.isLoading && <p className="text-sm">Loading connections…</p>}
               {tokens.error && (
                 <p className="text-sm text-destructive" role="alert">
