@@ -30,7 +30,7 @@ Nothing inside a downloaded zip is a source of truth, including its own
 | Zip bytes | GitHub's recorded `digest` (`sha256:…`) and `size_in_bytes` | `refused`, `zip-digest-mismatch` / `size-mismatch` / `no-artifact-digest` |
 | Zip structure | `readZip` (#587) | `refused`, `zip-refused`, with `zipCode` naming the #587 code |
 | `manifest.json` digest | `expect[name].manifestDigest` | `refused`, `manifest-digest-mismatch` |
-| Manifest identity | repository, head SHA, workflow file, run ID and attempt from the API; job from `expect` | `refused`, `identity-mismatch` |
+| Manifest identity | repository, head SHA (or `expect`'s `testedSha`), workflow file, run ID and attempt from the API; job from `expect` | `refused`, `identity-mismatch` |
 | Members | the manifest, byte for byte, in memory | `refused`, `missing-member` / `member-mismatch` / `extra-member` |
 | Provenance | head repository equals the repository; event is `push`, `pull_request`, `merge_group`, `workflow_dispatch` or `schedule` | `untrusted`, `fork` / `untrusted-event` |
 
@@ -65,7 +65,7 @@ Each artifact gets exactly one outcome. Only `verified` may count as a pass.
 | `verified` | All checks passed: digest, structure, manifest binding, provenance. |
 | `unbound` | The bytes are intact and well formed, but there is nothing to bind them to: the caller gave no `expect` entry (`no-trusted-manifest`), or gave none and the zip has no manifest (`no-manifest`). |
 | `untrusted` | Intact and bound, but the run came from a fork or from an event such as `pull_request_target` or `workflow_run`. Those events run base-branch credentials over pull-request content. |
-| `refused` | An integrity, structure or binding check failed, two artifacts share a name (`duplicate-artifact`), or the artifact could belong to another attempt (`ambiguous-attempt`). |
+| `refused` | An integrity, structure or binding check failed, two artifacts share a name (`duplicate-artifact`), the artifact could belong to another attempt (`ambiguous-attempt`), or its name holds a secret shape (`secret-in-name`; the record then has no name). A member whose path holds one is recorded as `redacted-name-<n>` and not stored. |
 | `missing` | Expired, gone (`410`), storage not answering `200` (`download-failed`), or expected but not listed (`not-listed`). |
 
 Problem codes are closed (`PROBLEMS`). They carry no input text.
@@ -78,6 +78,8 @@ GITHUB_TOKEN=<read-only token> node scripts/intelligence/collector.mjs \
 ```
 
 `expect.json` maps artifact names to `{ "manifestDigest": "<64 hex>", "job": "<job id>" }`.
+A `pull_request` run tests the merge commit, not the head SHA the API gives, so
+its artifacts verify only with that commit as an extra `"testedSha"`.
 
 | Exit | Meaning |
 |---|---|
@@ -205,8 +207,10 @@ rename would leave an empty claim, and the attempt would read as
   times, a trusted manifest's `runAttempt` binds it (`identity-mismatch`).
   Without one, the collector reads the run's other attempts and refuses the
   artifact (`ambiguous-attempt`, nothing downloaded) when another attempt's
-  window also holds it, when a time is missing, or when there are more than 20
-  other attempts. A run with one attempt is never ambiguous. This costs one
+  window also holds it, when a time is missing or the other attempt cannot be
+  read, or when there are more than 20 other attempts. An attempt still under
+  way without times is an error to try again, not a refusal, because a refusal
+  is stored for good. A run with one attempt is never ambiguous. This costs one
   extra request per collected attempt, plus one per other attempt, and only
   when an artifact has no `expect` entry.
 - **IDs and errors:** each record has an idempotent `id` (`eventId`). Errors

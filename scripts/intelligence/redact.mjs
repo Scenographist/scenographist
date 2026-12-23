@@ -13,7 +13,7 @@
 // Inputs should already exclude raw logs (#584).
 
 import { randomBytes } from 'node:crypto';
-import { closeSync, fsyncSync, openSync, renameSync, rmSync, writeSync } from 'node:fs';
+import { closeSync, fsyncSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, basename, join } from 'node:path';
 import { limits, parseJsonl } from './bounded-input.mjs';
 
@@ -35,20 +35,22 @@ const hidesSecret = (x) => x !== null && x !== '' && !(typeof x === 'string' && 
  * linear time (redact.test.mjs measures it).
  */
 export const PATTERNS = Object.freeze([
-  { kind: 'private-key', re: /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[\s\S]{0,16384}?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|$)/g },
-  { kind: 'github-token', re: /\b(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})\b/g },
-  { kind: 'aws-access-key', re: /\b(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|AIPA)[A-Z0-9]{16}\b/g },
-  { kind: 'slack-token', re: /\bxox[abposr]-[A-Za-z0-9-]{10,255}\b/g },
-  { kind: 'api-key', re: /\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,255}\b/g },
-  { kind: 'stripe-key', re: /\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,255}\b/g },
-  { kind: 'google-api-key', re: /\bAIza[0-9A-Za-z_-]{35}\b/g },
-  { kind: 'npm-token', re: /\bnpm_[A-Za-z0-9]{36}\b/g },
-  { kind: 'jwt', re: /\beyJ[A-Za-z0-9_-]{8,4096}\.eyJ[A-Za-z0-9_-]{8,8192}\.[A-Za-z0-9_-]{8,4096}\b/g },
+  { kind: 'private-key', re: /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----(?:[\s\S]{0,16384}?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|[\s\S]{0,16384})/g },
+  { kind: 'github-token', re: /(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})/g },
+  { kind: 'aws-access-key', re: /(?<![A-Za-z0-9])(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|AIPA)[A-Z0-9]{16}\b/g },
+  { kind: 'slack-token', re: /(?<![A-Za-z0-9])xox[abposr]-[A-Za-z0-9-]{10,255}\b/g },
+  { kind: 'api-key', re: /(?<![A-Za-z0-9])sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,255}\b/g },
+  { kind: 'stripe-key', re: /(?<![A-Za-z0-9])(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,255}/g },
+  { kind: 'google-api-key', re: /(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}/g },
+  { kind: 'npm-token', re: /(?<![A-Za-z0-9])npm_[A-Za-z0-9]{36}/g },
+  { kind: 'jwt', re: /(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{8,4096}\.eyJ[A-Za-z0-9_-]{8,8192}\.[A-Za-z0-9_-]{8,4096}/g },
   {
     kind: 'authorization-header',
     re: new RegExp(`\\b((?:proxy-)?authorization["']?\\s{0,8}[:=]\\s{0,8}["']?(?:bearer|basic|token|digest)\\s{1,8})${NOT_MARK}[^\\s"',;]{1,4096}`, 'gi'),
     keep: 1,
   },
+  // A bare "Bearer <token>". A token has a digit; prose after the word does not.
+  { kind: 'bearer-token', re: new RegExp(`\\b(bearer\\s{1,8})${NOT_MARK}(?=[A-Za-z._~+/=-]{0,255}[0-9])[A-Za-z0-9._~+/=-]{20,4096}`, 'gi'), keep: 1 },
   { kind: 'url-credentials', re: new RegExp(`\\b([a-z][a-z0-9+.-]{0,31}://)${NOT_MARK}[^\\s/:@]{1,256}:[^\\s/@]{1,256}@`, 'gi'), keep: 1, suffix: '@' },
   {
     kind: 'assignment',
@@ -65,7 +67,7 @@ export const PATTERNS = Object.freeze([
 // word(s) name a credential (githubToken, api_key, secret_key, client_secret,
 // pwd, auth), so token_count, password_policy and author are left alone.
 // A number, array or object under such a key is replaced too (review on #659).
-const SENSITIVE_KEY = /(?:^|_)(?:password|passwd|passphrase|pass|pwd|secret|secret_?key|token|auth|api_?key|access_?key|authorization|cookie|private_?key|credentials?|session_?id)$/;
+const SENSITIVE_KEY = /(?:^|_)(?:passwords?|passwd|passphrases?|pass|pwd|secret|secret_?keys?|token|auth|api_?keys?|access_?keys?|authorization|cookie|private_?keys?|credentials?|session_?ids?)$/;
 const snake = (key) => key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[-.\s]+/g, '_').toLowerCase();
 
 export const isSensitiveKey = (key) => SENSITIVE_KEY.test(snake(key));
@@ -188,7 +190,7 @@ export function writeRedactedJsonl(path, records, opts = {}) {
   const tmp = join(dirname(path), `.${basename(path)}.${randomBytes(6).toString('hex')}.tmp`);
   const fd = openSync(tmp, 'wx', 0o600);
   try {
-    writeSync(fd, text);
+    writeFileSync(fd, text); // writeSync may stop short, on a full disk for one, without an error
     fsyncSync(fd);
     closeSync(fd);
     renameSync(tmp, path);

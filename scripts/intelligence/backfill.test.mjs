@@ -14,6 +14,25 @@ import { SCHEMA, CHECKPOINT_FILE, RECHECK_FILE, RECHECK_SCHEMA, readRecheck, bac
 import { LIMITS as BOUNDS } from './bounded-input.mjs';
 import { makeTransport, eventId, collectRun, writeCollection } from './collector.mjs';
 
+test('a checkpoint that does not fit on the disk is an error, and the last good one stays', { skip: process.platform === 'win32' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'backfill-full-'));
+  try {
+    const code = `process.on('SIGXFSZ', () => {});
+      const { writeCheckpoint, emptyCheckpoint } = await import(${JSON.stringify(new URL('./backfill.mjs', import.meta.url).href)});
+      const c = emptyCheckpoint('a/b');
+      const entry = { state: 'collected', tries: 1, artifacts: 1 };
+      c.attempts['1/1'] = entry;
+      writeCheckpoint(${JSON.stringify(dir)}, c);
+      for (let i = 2; i < 4000; i++) c.attempts[i + '/1'] = entry;
+      try { writeCheckpoint(${JSON.stringify(dir)}, c); console.log('no error'); } catch (e) { console.log(e.code); }`;
+    const r = spawnSync('sh', ['-c', 'ulimit -f 128; exec "$0" --input-type=module -e "$1"', process.execPath, code], { encoding: 'utf8' });
+    assert.equal(r.stdout, 'EFBIG\n', r.stderr);
+    assert.deepEqual(Object.keys(readCheckpoint(dir, 'a/b').attempts), ['1/1']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 const CLI = fileURLToPath(new URL('./backfill.mjs', import.meta.url));
 const REPO = 'Scenographist/scenographist';
 const SHA = 'c'.repeat(40);

@@ -23,7 +23,7 @@
 // unverifiable artifact.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, openSync, writeSync, fsyncSync, closeSync, renameSync, rmSync, existsSync, readdirSync } from 'node:fs';
+import { mkdirSync, openSync, writeFileSync, fsyncSync, closeSync, renameSync, rmSync, existsSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BoundedInputError, readBounded, decodeUtf8, parseJson, parseJsonl, readZip } from './bounded-input.mjs';
@@ -57,7 +57,7 @@ export const OUTCOMES = Object.freeze(['verified', 'unbound', 'untrusted', 'refu
 
 export const PROBLEMS = Object.freeze([
   // metadata
-  'bad-request', 'metadata-unreadable', 'metadata-mismatch', 'too-many-artifacts', 'not-listed', 'duplicate-artifact', 'ambiguous-attempt',
+  'bad-request', 'metadata-unreadable', 'metadata-mismatch', 'too-many-artifacts', 'not-listed', 'duplicate-artifact', 'ambiguous-attempt', 'secret-in-name',
   // download
   'expired', 'no-artifact-digest', 'too-large', 'download-failed', 'redirect-refused', 'size-mismatch', 'zip-digest-mismatch',
   // content (readZip codes are reported as zip:<code>)
@@ -155,7 +155,8 @@ export function makeTransport({ fetch, token, apiBase = 'https://api.github.com'
         return parseJson(decodeUtf8(bytes, { limits: { streamBytes: LIMITS.metadataBytes } }));
       } catch (e) {
         if (e instanceof BoundedInputError) fail('metadata-unreadable', e.code);
-        throw e;
+        // The connection dropped inside the body: as a failed request.
+        fail('metadata-unreadable', 'response interrupted', null);
       }
     },
 
@@ -189,7 +190,7 @@ export function makeTransport({ fetch, token, apiBase = 'https://api.github.com'
         return await readBounded(blob.body, maxBytes);
       } catch (e) {
         if (e instanceof BoundedInputError) fail('too-large');
-        throw e;
+        fail('download-failed', 'response interrupted', null);
       }
     },
   };
@@ -216,10 +217,12 @@ export function allowedDownload(location, hosts = DOWNLOAD_HOSTS) {
  *   repository  owner/name
  *   runId       decimal string
  *   attempt     positive integer
- *   expect      { [artifactName]: { manifestDigest, job } }, optional. The
- *               manifest digest the producing job published (#588) and the
- *               job that uploaded the artifact. Without it, an artifact can
- *               be at most "unbound".
+ *   expect      { [artifactName]: { manifestDigest, job, testedSha? } },
+ *               optional. The manifest digest the producing job published
+ *               (#588) and the job that uploaded the artifact. Without it, an
+ *               artifact can be at most "unbound". testedSha is the commit
+ *               the job checked out when that is not the run's head SHA: a
+ *               pull_request run tests the merge commit.
  */
 export function checkRequest(req) {
   if (!req || typeof req !== 'object') fail('bad-request');
@@ -229,7 +232,7 @@ export function checkRequest(req) {
   const expect = req.expect ?? {};
   if (typeof expect !== 'object' || Array.isArray(expect)) fail('bad-request', 'expect');
   for (const [name, e] of Object.entries(expect)) {
-    if (!ARTIFACT.test(name) || !e || !HEX64.test(e.manifestDigest ?? '') || !JOB.test(e.job ?? '')) fail('bad-request', 'expect');
+    if (!ARTIFACT.test(name) || nameHoldsSecret(name) || !e || !HEX64.test(e.manifestDigest ?? '') || !JOB.test(e.job ?? '') || (e.testedSha !== undefined && !SHA.test(e.testedSha))) fail('bad-request', 'expect');
   }
   return { repository: req.repository, runId: req.runId, attempt: req.attempt, expect };
 }
@@ -278,8 +281,10 @@ export function inAttempt(raw, run) {
 
 /**
  * The windows of the run's other attempts, as the API gives them. An attempt
- * whose window cannot be read exactly, or a run with too many attempts, gives
- * a window without times, which every artifact falls in.
+ * that is gone or cannot be read exactly, or a run with too many attempts,
+ * gives a window without times, which every artifact falls in. A refusal is
+ * stored for good, so an attempt still under way without times yet, or an
+ * error that may pass, is thrown as transient instead: a later try decides.
  */
 async function otherWindows(transport, req) {
   const path = `/repos/${req.repository}/actions/runs/${req.runId}`;
@@ -288,7 +293,15 @@ async function otherWindows(transport, req) {
   if (latest.run_attempt - 1 > LIMITS.attempts) return [{ startedAt: null, updatedAt: null }];
   const windows = [];
   for (let attempt = 1; attempt <= latest.run_attempt; attempt++) {
-    if (attempt !== req.attempt) windows.push(readRun(await transport.getJson(`${path}/attempts/${attempt}`), { ...req, attempt }));
+    if (attempt === req.attempt) continue;
+    let other = { startedAt: null, updatedAt: null };
+    try {
+      other = readRun(await transport.getJson(`${path}/attempts/${attempt}`), { ...req, attempt });
+    } catch (e) {
+      if (!(e instanceof CollectorError) || isTransient(e)) throw e;
+    }
+    if (other.status !== undefined && other.status !== 'completed' && (!other.startedAt || !other.updatedAt)) fail('metadata-unreadable', 'another attempt has no times yet', null);
+    windows.push(other);
   }
   return windows;
 }
@@ -349,7 +362,7 @@ function bindManifest(entries, run, artifact, expected, problems) {
   if (!expected) return problems.push('no-trusted-manifest'), digest;
   if (digest !== expected.manifestDigest) problems.push('manifest-digest-mismatch');
   const w = manifest.workflow;
-  if (manifest.repository !== run.repository || manifest.testedSha !== run.headSha || w.path !== run.workflowPath || w.runId !== run.id || w.runAttempt !== run.attempt || w.job !== expected.job || manifest.artifact.name !== artifact.name)
+  if (manifest.repository !== run.repository || manifest.testedSha !== (expected.testedSha ?? run.headSha) || w.path !== run.workflowPath || w.runId !== run.id || w.runAttempt !== run.attempt || w.job !== expected.job || manifest.artifact.name !== artifact.name)
     problems.push('identity-mismatch');
   const present = new Map(entries.filter((e) => e !== file).map((e) => [e.path, e]));
   for (const m of manifest.members) {
@@ -382,6 +395,12 @@ export function storable(path, data) {
   }
   return null;
 }
+
+/** The caller's own entry: an artifact named like an Object member ("constructor") has none. */
+const expectedFor = (req, name) => (Object.hasOwn(req.expect, name) ? req.expect[name] : undefined);
+
+/** A name is written to records and paths, so one that holds a secret is never kept. */
+const nameHoldsSecret = (name) => typeof name === 'string' && redactString(name).text !== name;
 
 async function collectArtifact(transport, req, run, trust, raw) {
   const problems = [];
@@ -425,16 +444,16 @@ async function collectArtifact(transport, req, run, trust, raw) {
   }
 
   const binding = [];
-  const manifestDigestHex = bindManifest(entries, run, artifact, req.expect[artifact.name], binding);
+  const manifestDigestHex = bindManifest(entries, run, artifact, expectedFor(req, artifact.name), binding);
   problems.push(...binding, ...trust.reasons);
 
   const members = [];
   const files = [];
-  for (const e of entries) {
-    const kept = storable(e.path, e.data);
+  for (const [i, e] of entries.entries()) {
+    const kept = nameHoldsSecret(e.path) ? { refused: 'secret-in-name' } : storable(e.path, e.data);
     const stored = kept?.text !== undefined;
     members.push({
-      path: e.path,
+      path: kept?.refused === 'secret-in-name' ? `redacted-name-${i + 1}` : e.path,
       size: e.data.length,
       sha256: sha256(e.data),
       stored,
@@ -446,7 +465,7 @@ async function collectArtifact(transport, req, run, trust, raw) {
   }
 
   // Unbound: nothing to bind against. A manifest the caller expected but the zip lacks is a refusal.
-  const expected = req.expect[artifact.name] !== undefined;
+  const expected = expectedFor(req, artifact.name) !== undefined;
   const unbound = binding.length === 1 && (binding[0] === 'no-trusted-manifest' || (binding[0] === 'no-manifest' && !expected));
   const outcome = binding.length && !unbound ? 'refused' : !trust.trusted ? 'untrusted' : unbound ? 'unbound' : 'verified';
   return result(outcome, { manifestDigest: manifestDigestHex, members, files });
@@ -478,6 +497,10 @@ export async function collectRun(transport, request) {
   const artifacts = [];
   for (const raw of listed) {
     const name = raw?.name;
+    if (nameHoldsSecret(name)) {
+      artifacts.push({ artifact: { name: null }, outcome: 'refused', problems: ['secret-in-name'], members: [], files: [] });
+      continue;
+    }
     if (count.get(name) > 1) {
       if (!seen.has(name) && ARTIFACT.test(name ?? '')) artifacts.push({ artifact: { name }, outcome: 'refused', problems: ['duplicate-artifact'], members: [], files: [] });
       seen.add(name);
@@ -528,7 +551,7 @@ function writeFileDurable(path, text) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const fd = openSync(path, 'wx', 0o600);
   try {
-    writeSync(fd, text);
+    writeFileSync(fd, text); // writeSync may stop short, on a full disk for one, without an error
     fsyncSync(fd);
   } finally {
     closeSync(fd);
