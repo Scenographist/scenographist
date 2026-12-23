@@ -159,3 +159,27 @@ test('Guided keeps a usable scene and a reachable object list at every size', as
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${at}: no sideways page scroll`).toBe(true);
   }
 });
+
+test('a scene opened after another one keeps its own camera', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { api, scene } = await open(page);
+  const other = await (await api.post(`/api/projects/${scene.projectId}/scenes`, { data: { title: 'Second scene', bounds: { width: 24, depth: 18, height: 12 } } })).json() as Scene;
+  const readout = page.getByText(/tris · orbit/).last();
+  const angle = async () => /orbit (-?\d+)/.exec((await readout.textContent()) ?? '')?.[1];
+  await expect.poll(angle).toBeTruthy();
+  await page.waitForTimeout(900);
+  const first = await angle();
+  const go = async (s: Scene) => { await page.evaluate(id => history.pushState(null, '', `/studio/${id}`), s.id); await expect(page.getByRole('heading', { name: s.title }).or(page.getByText(s.title, { exact: true })).first()).toBeVisible(); await page.waitForTimeout(900); };
+  await go(other); await go(scene); await go(other);
+  const box = (await page.locator('canvas').last().boundingBox())!;
+  const before = await angle();
+  await page.mouse.move(box.x + box.width - 40, box.y + 60);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 200, box.y + 64, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(angle, { timeout: 5000 }).not.toBe(before);
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(scene.id));
+  await page.waitForTimeout(900);
+  expect(await angle()).toBe(first);
+});

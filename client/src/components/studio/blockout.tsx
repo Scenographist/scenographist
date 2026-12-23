@@ -174,10 +174,15 @@ export function BlockoutWorkspace({
   const view = sharedView ?? ownView[0], setView = onView ?? ownView[1];
   // A canvas that comes back opens at the camera it was left at, unless a
   // viewpoint was chosen meanwhile.
-  const left = useRef<{ pose: CameraPose; at?: string }>();
-  const reportCamera = (pose: CameraPose) => { left.current = { pose, at: goTo?.key }; onCamera?.(pose); };
-  const openAt = left.current && left.current.at === goTo?.key ? { ...left.current.pose, key: goTo?.key ?? "kept" } : goTo;
   const goToKey = goTo?.key;
+  const shows3d = !single || view === "perspective";
+  const left = useRef<{ pose: CameraPose; at?: string; scene: string }>();
+  const reportCamera = (pose: CameraPose) => { left.current = { pose, at: goToKey, scene: scene.id }; onCamera?.(pose); };
+  // Settled when the canvas appears: a camera reported later must not move it.
+  const openAt = useMemo(() => {
+    const last = left.current;
+    return last && last.scene === scene.id && last.at === goToKey ? { ...last.pose, key: goToKey ?? "kept" } : goTo;
+  }, [shows3d, scene.id, goToKey]);
   const seenGoTo = useRef(goToKey);
   useEffect(() => {
     if (seenGoTo.current === goToKey) return;
@@ -436,7 +441,7 @@ export function BlockoutWorkspace({
             </div>
           </ResizablePanel>}
           {!single && <ResizableHandle withHandle aria-label="Resize plan and perspective" />}
-          {(!single || view === "perspective") && <ResizablePanel id={`${panelId}-perspective`} order={2} defaultSize={50} minSize={20}>
+          {shows3d && <ResizablePanel id={`${panelId}-perspective`} order={2} defaultSize={50} minSize={20}>
             <Viewport {...shared} tool={tool} goTo={openAt} onCamera={reportCamera} />
           </ResizablePanel>}
         </ResizablePanelGroup>}
