@@ -139,3 +139,23 @@ test('a phone switches Plan and 3D, keeps selection and camera, and draws and ed
   const axe = await new AxeBuilder({ page }).analyze();
   expect(axe.violations.map(v => `${v.id}: ${v.nodes.map(n => n.target).join(' ')}`)).toEqual([]);
 });
+
+test('Guided keeps a usable scene and a reachable object list at every size', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: 'Guided', exact: true }).click();
+  await expect(page.getByTestId('guided-object-list')).toBeVisible();
+  for (const [width, height] of SIZES) {
+    await page.setViewportSize({ width, height });
+    const at = `${width}×${height}`;
+    await expect(async () => {
+      const views = await canvases(page);
+      expect(views, at).toHaveLength(1);
+      expect(views[0].height, `${at}: visible height`).toBeGreaterThanOrEqual(FLOOR);
+      expect(views[0].width, `${at}: visible width`).toBeGreaterThanOrEqual(FLOOR);
+    }).toPass({ timeout: 10_000 });
+    const row = page.getByRole('option', { name: 'Block 3' });
+    await row.scrollIntoViewIfNeeded();
+    expect(await row.evaluate(e => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }), `${at}: last object`).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${at}: no sideways page scroll`).toBe(true);
+  }
+});

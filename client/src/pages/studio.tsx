@@ -1,3 +1,4 @@
+import { cn } from "@/lib/utils";
 import { hasNativeGeometry } from "@/components/studio/native-starters";
 import { useIsMobile, useWindowUnder } from "@/hooks/use-mobile";
 import { useAuth } from "@/hooks/use-auth";
@@ -461,9 +462,9 @@ export default function Studio() {
           </p>
         )}
       </div>
-      {/* #156: one scrolling row on phones, like the dock bar. Wrapped, it took
-          the height of the scene. */}
-      <div className={mobile ? "-m-1 flex max-w-full items-center gap-2 overflow-x-auto p-1 [&>*]:shrink-0" : "flex min-w-0 flex-wrap items-center gap-2"}>
+      {/* #156: one scrolling row on the smallest phones, like the dock bar.
+          Wrapped, it took the height of the scene. */}
+      <div className={cn("flex min-w-0 max-w-full items-center gap-2 [&>*]:shrink-0", short ? "p-1" : "flex-wrap max-[359px]:-m-1 max-[359px]:flex-nowrap max-[359px]:overflow-x-auto max-[359px]:p-1")}>
         {id && scene && (
           <>
             {/* The two layouts made for a phone come first in its scrolling row. */}
@@ -774,8 +775,8 @@ export default function Studio() {
           </p>
         )}
         </div>
-        {dressNote}
         {dressBar}
+        {dressNote}
         </div>
       )}
       {/* Room for the command field, which is placed over the bottom edge: the
