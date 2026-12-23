@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { Link } from 'wouter';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { useShortcut } from '@/lib/shortcuts';
@@ -33,6 +34,7 @@ export function WorkspaceHelp(){
           <p className="text-sm">Open the sample, choose its project, then Parse explicit dimensions. Review every row and room, Preview and Draft blockout. The boxes are proxies; their supplied sizes are not surveyed geometry.</p>
           <p className="text-sm">In Studio edit an opening and use Experience / Exhibition planning to draw a quiet route. Rehearse visible cues only when a playback score is saved. Save a take before sharing or handing off its frozen revision. Undo uses the existing editor history.</p>
           <Button onClick={()=>{setOpen(false);openNewScene({newProject:{title:'Three-room exhibition',category:'stage-design'},brief:THREE_ROOM_BRIEF});}}>Open free three-room sample</Button>
+          <Link href="/guides" className="block underline underline-offset-4" onClick={() => setOpen(false)}>Read the exhibition revision guide</Link>
           <p className="text-xs text-muted-foreground">Synthetic inputs only. Optional photos are references, not extracted measurements. No generation, upload or credits are requested by opening this sample.</p>
         </section>
         <dl className="text-sm space-y-4">{WORKSPACE_TOOLS.map(([name,inputs,outputs,availability])=><div key={name}>

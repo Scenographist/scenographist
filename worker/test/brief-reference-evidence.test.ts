@@ -83,6 +83,47 @@ describe("project-scoped source decisions", () => {
     expect(reloaded.fields).toEqual(draft.fields);
   });
 
+  it("settles a conflict in one write, keeping both histories, and refuses it once stale or no longer in conflict", async () => {
+    await bind(decision("current", { kind: "brief-text", start: 0, end: 10 }, dimension(2)));
+    await confirm("current");
+    await bind(decision("proposed", { kind: "brief-text", start: 0, end: 10 }, dimension(2.2)));
+    await bind(decision("palette", { kind: "brief-text", start: 0, end: 10 }, { role: "palette", description: "Warm timber" }));
+    const other = await registerUser("reference-resolve-other@example.test");
+    const change = { kind: "resolve", keep: "proposed", drop: "current", rationale: "Measured on site" };
+    expect((await call(change, draft.version, other)).status).toBe(404);
+    expect((await call(change, draft.version - 1)).status).toBe(409);
+    expect((await call({ ...change, drop: "palette" })).status).toBe(409);
+    expect((await call({ ...change, drop: "proposed" })).status).toBe(409);
+
+    const palette = draft.assertions!.find(a => a.id === "palette");
+    const body = { change, baseVersion: draft.version, mutationId: crypto.randomUUID() };
+    const send = () => requestAs(user, path + "/assertions", json("POST", body));
+    const first = await (await send()).json<{ draft: BriefDraft; replayed: boolean }>();
+    expect(first.draft.version).toBe(draft.version + 1);
+    expect(first.draft.assertionConflicts).toEqual([]);
+    expect(first.draft.assertions).toMatchObject([
+      { id: "current", status: "dismissed", rationale: "Measured on site", intent: dimension(2),
+        previous: [{ status: "confirmed", rationale: "Checked by the designer", intent: dimension(2) }] },
+      { id: "proposed", status: "confirmed", confidence: "designer-attested", rationale: "Measured on site",
+        previous: [{ status: "suggested" }] },
+      palette,
+    ]);
+    expect(await (await send()).json()).toEqual({ ...first, replayed: true });
+    expect((await call(change, first.draft.version)).status).toBe(409);
+  });
+
+  it("will not settle a conflict for a photo, or against a third confirmed source", async () => {
+    const photo = await upload(png, "image/png");
+    await bind(decision("text", { kind: "brief-text", start: 0, end: 10 }, dimension(2)));
+    await bind(decision("photo", { kind: "image", fileId: photo, region: box }, dimension(2.2)));
+    expect((await call({ kind: "resolve", keep: "photo", drop: "text", rationale: "Looks wider" })).status).toBe(400);
+    await bind(decision("third", { kind: "brief-text", start: 0, end: 10 }, dimension(2.4)));
+    await confirm("third");
+    const before = draft;
+    expect((await call({ kind: "resolve", keep: "text", drop: "photo", rationale: "Keep the drawing" })).status).toBe(409);
+    expect(await (await requestAs(user, path)).json()).toEqual(before);
+  });
+
   it("shows conflicting dimensions, refuses a photo as scale and checks both project boundaries", async () => {
     const photo = await upload(png, "image/png");
     const otherProject = (await createScene(user)).projectId;

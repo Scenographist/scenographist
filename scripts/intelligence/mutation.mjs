@@ -27,8 +27,8 @@
 //
 // The baseline (no mutant) must pass first; otherwise nothing is mutated.
 //
-// SCENO-INT-03 (#583) owns the closed schemas; validateMutation() is
-// local to this runner; the engineering graph derives symbol links.
+// #583 has no mutation kind, so validateMutation() is this document's closed
+// check; the engineering graph derives symbol links.
 //
 // Usage:
 //   node scripts/intelligence/mutation.mjs <out.json> --sha <40-hex> --target <file.mjs> <test-file>... [--max N] [--root <dir>]

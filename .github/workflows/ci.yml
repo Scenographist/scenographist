@@ -109,6 +109,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Recorded licence evidence matches the packages just installed (#441). Offline.
+      - run: node scripts/ci/dependency-policy.mjs installed
       - run: node --test scripts/e2e-diagnostics.test.mjs
       - run: node --import tsx --test scripts/e2e-registration-pacing.test.mjs
       - run: node --test scripts/device/evidence.test.mjs
@@ -399,7 +401,7 @@ jobs:
       # that those readbacks still match what the writers produce.
       - run: npx tsx scripts/receiving/blender-synthetic-readbacks.ts --check export-fixtures/contracts
       - run: python3 -I scripts/receiving/test_check_blender.py
-      - run: bash scripts/ci/drop-microsoft-apt.sh && sudo apt-get update && sudo apt-get install -y --no-install-recommends blender python3-numpy
+      - run: bash scripts/ci/apt-install.sh blender python3-numpy
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'

@@ -1,0 +1,26 @@
+# EXAMPLE ONLY. NOT DEPLOYABLE. SCENO-INT-21 (#601).
+#
+# The metrics-only Worker of the dead-letter queue, metricsWorker in
+# docs/intelligence/resource-plan.json. It alone holds a producer binding on
+# sceno-intel-processing-dlq and answers one RPC method, metrics(), over the
+# ingestion Worker's service binding (wrangler.intelligence.example.toml).
+# It has no route, workers.dev or preview URL, cron, database, bucket or queue
+# consumer. account_id is a REPLACE_WITH_... placeholder, so it cannot deploy.
+# When the owner deploys the stack, this Worker goes first: the ingestion
+# Worker's service binding names it.
+#
+# The dead-letter queue's 14-day message retention is set when the queue is
+# created, not here. scripts/intelligence/resource-plan.mjs checks this file
+# against the plan exactly.
+
+name = "sceno-intel-dlq-metrics"
+main = "intelligence-worker/dlq-metrics/index.ts"
+compatibility_date = "2026-08-01"
+account_id = "REPLACE_WITH_INTELLIGENCE_ACCOUNT_ID"
+workers_dev = false
+preview_urls = false
+routes = []
+
+[[queues.producers]]
+binding = "INTEL_DLQ"
+queue = "sceno-intel-processing-dlq"

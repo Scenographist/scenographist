@@ -6,8 +6,8 @@ It is offline only. It never runs an agent, pushes, opens a pull request, commen
 
 It builds on SCENO-INT-30 (#610, `specialists.mjs`) for routing and review. The demonstrated integration is a single-supervisor local control plane.
 
-## Decomposition and plans (`sceno.intelligence.team-plan/v1`)
-- **`decompose(task, roles)`** groups a task's paths by their set of owning roles. It produces one subtask per group, each with its own branch: `agent/<task>/<n>-<roles>`. Paths no role owns form a subtask that routing abstains on, so it goes to a person.
+## Decomposition and plans (`sceno.intelligence.team-plan/v2`)
+- **`decompose(task, roles)`** groups a task's paths by their set of owning roles. It produces one subtask per group, each with the task's `taskClass` (#610's class bars apply per subtask) and its own branch: `agent/<task>/<n>-<roles>`. Paths no role owns form a subtask that routing abstains on, so it goes to a person.
 - **`checkPlan(plan, roles, evaluations)`** refuses:
   - unknown fields;
   - unsafe paths;
