@@ -40,8 +40,10 @@ export function nvidiaSmiProbe(run: (file: string, args: string[]) => Promise<st
   };
 }
 
-/** sha256 over "relative-path NUL file-sha256 LF" for every installed source file, sorted. Tests are excluded. */
-export async function installedDigest(root = AGENT_ROOT): Promise<Probed<string>> {
+/** sha256 over "relative-path NUL file-sha256 LF" for every installed source file, sorted. Tests are excluded. The install is
+ *  `native/` and the `shared/` code it imports; packages in node_modules are covered by the worker bundle's digest instead. */
+export async function installedDigest(only?: string): Promise<Probed<string>> {
+  const root = only ?? path.dirname(AGENT_ROOT), folders = only ? [only] : [AGENT_ROOT, path.join(root, 'shared')];
   const files: string[] = [];
   const walk = async (dir: string): Promise<void> => {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -50,7 +52,7 @@ export async function installedDigest(root = AGENT_ROOT): Promise<Probed<string>
       else if (entry.isFile() && /\.(ts|mjs|sh|json)$/.test(entry.name) && !/\.test\.ts$/.test(entry.name)) files.push(full);
     }
   };
-  try { await walk(root); } catch (e) { return { state: 'unavailable', reason: `Install root unreadable: ${(e as Error).message}` }; }
+  try { for (const folder of folders) await walk(folder); } catch (e) { return { state: 'unavailable', reason: `Install root unreadable: ${(e as Error).message}` }; }
   if (!files.length) return { state: 'unavailable', reason: 'No installed files found' };
   const hash = createHash('sha256');
   for (const file of files.map(f => path.relative(root, f).split(path.sep).join('/')).sort())

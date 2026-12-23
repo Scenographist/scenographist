@@ -115,13 +115,19 @@ export async function finishAttempt(env: Env, node: FleetIdentity, jobId: string
   return settled;
 }
 
-const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+/** First bytes of each binary kind; null matches any byte (a WAV file holds its length there). */
+const SIGNATURES = {
+  "image/png": [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  "image/x-exr": [0x76, 0x2f, 0x31, 0x01],
+  "audio/wav": [0x52, 0x49, 0x46, 0x46, null, null, null, null, 0x57, 0x41, 0x56, 0x45],
+} as const;
 /** A first look before release: the bytes must at least be the assigned kind of file. It does not decode them or scan for malware. */
 async function looksLike(env: Env, key: string, mediaType: FleetAssignment["outputs"][number]["mediaType"]) {
-  if (mediaType === "image/png") {
-    const start = await env.BUCKET.get(key, { range: { offset: 0, length: PNG.length } });
+  if (mediaType !== "application/json") {
+    const expected = SIGNATURES[mediaType];
+    const start = await env.BUCKET.get(key, { range: { offset: 0, length: expected.length } });
     const bytes = start && new Uint8Array(await start.arrayBuffer());
-    return !!bytes && PNG.every((value, i) => bytes[i] === value);
+    return !!bytes && expected.every((value, i) => value === null ? i < bytes.length : bytes[i] === value);
   }
   const object = await env.BUCKET.get(key);
   return !!object && await object.json().then(() => true, () => false);

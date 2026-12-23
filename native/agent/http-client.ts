@@ -8,6 +8,7 @@
  *  - the credential is sent only as a bearer header to that origin, never in a URL;
  *  - the agent never opens a listening socket.
  */
+import { deviceNameKind } from '../../shared/device-class';
 import { createReceiptKey, signReceipt } from './receipt';
 import { ProtocolError, type Assignment, type ArtifactRef, type Capabilities, type ControlPlane, type EnrollmentRequest, type FinalResult, type NodeIdentity, type ProgressEvent } from './protocol';
 import { fleetAssignmentSchema, fleetRecipeDigest, sha256Hex, type FleetDeviceClass, type FleetSlot } from '../../shared/fleet';
@@ -17,14 +18,14 @@ const MAX_REDIRECTS = 3;
 const API = '/api/fleet/v1';
 const HEARTBEAT_MS = 15_000;
 
-/** Device names that mean software behind a GPU interface. */
-const SIMULATED = /swiftshader|llvmpipe|lavapipe|softpipe|basic render|software|simulated|synthetic|fake/i;
 /** What a slot is, from the node's own probes. A named GPU is still only a report, not a measurement. */
 export function deviceClassOf(gpuIndex: number | null, { gpus, backend }: Pick<Capabilities, 'gpus' | 'backend'>): FleetDeviceClass {
   const gpu = gpuIndex !== null && gpus.state === 'available' ? gpus.value[gpuIndex] : null;
   if (!gpu) return 'cpu';
   const names = [gpu.model, ...(backend?.state === 'available' ? [backend.value.name, backend.value.device] : [])];
-  return names.some(name => SIMULATED.test(name)) ? 'gpu-simulated' : 'gpu';
+  if (deviceNameKind(...names) === 'software' || names.some(name => /simulated|synthetic|fake/i.test(name))) return 'gpu-simulated';
+  // Behind a virtual adapter the real device is unknown, so the slot takes CPU work only.
+  return deviceNameKind(...names) === 'virtual' ? 'cpu' : 'gpu';
 }
 
 export class HttpControlPlane implements ControlPlane {

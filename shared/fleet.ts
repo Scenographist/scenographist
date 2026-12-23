@@ -102,9 +102,9 @@ export const fleetAssignmentSchema = z.object({
   params: z.record(z.string(), z.unknown()),
   inputs: z.array(z.object({
     name: contractName, kind: z.literal("scene-package"), bytes: positive.max(FLEET_MAX_ARTIFACT_BYTES), sha256: fleetDigest,
-  }).strict()).min(1).max(8),
+  }).strict()).max(8),
   outputs: z.array(z.object({
-    name: contractName, maxBytes: positive.max(FLEET_MAX_ARTIFACT_BYTES), mediaType: z.enum(["image/png", "application/json"]),
+    name: contractName, maxBytes: positive.max(FLEET_MAX_ARTIFACT_BYTES), mediaType: z.enum(["image/png", "image/x-exr", "audio/wav", "application/json"]),
   }).strict()).min(1).max(8),
   limits: z.object({ wallClockMs: positive, scratchBytes: positive, inputBytes: positive }).strict(),
 }).strict().superRefine((value, context) => {
