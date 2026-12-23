@@ -107,10 +107,44 @@ test("reads registrations by method list and by path constant", () => {
     ["GET /api/x/:id/archive", "HEAD /api/x/:id/archive", "POST /api/x/:id", "GET /api/x/:id/a", "PUT /api/x/:id/b"]);
 });
 
+test("reads registrations in a loop over texts, and OPTIONS", () => {
+  const code = `const base = "/api/x/:id";
+    for (const action of ["apply", "undo"] as const) app.post(\`\${base}/\${action}\`, h);
+    for (const path of ["/api/t", "/api/r"]) app.options(path, h);
+    for (const path of paths) app.options(path, h);
+    app.post(\`\${base}/\${action}\`, h);`;
+  assert.deepEqual(otherRoutes("worker/a.ts", code).map((r) => `${r.method} ${r.path}`),
+    ["POST /api/x/:id/apply", "POST /api/x/:id/undo", "OPTIONS /api/t", "OPTIONS /api/r"]);
+});
+
+test("reads paths joined from constants in scope", () => {
+  const found = (code: string) => references("a.ts", code).map((r) => [r.method, r.path, r.open]);
+  assert.deepEqual(found('const send = (name) => request(prefix + "/" + name, { ...json("POST") }); const prefix = "/api/f/v1";'),
+    [["POST", "/api/f/v1/${}", false], [null, "/api/f/v1", false]]);
+  assert.deepEqual(found('const path = (t) => `/api/t/${t.id}/w`; request(path(a) + "/cells"); request(`${path(a)}/c`);'),
+    [[null, "/api/t/${}/w", false], ["GET", "/api/t/${}/w/cells", false], ["GET", "/api/t/${}/w/c", false]]);
+  // The nearest declaration counts; a parameter, a `let` or an outside name is not guessed.
+  assert.deepEqual(found('const p = "/api/a"; { const p = "/api/b"; get(p + "/x"); } get(p + "/y");').map((f) => f[1]), ["/api/a", "/api/b", "/api/b/x", "/api/a/y"]);
+  assert.deepEqual(found('const p = "/api/a"; const f = (p) => get(p + "/x"); let q = "/api/q"; get(q + "/x"); get(r + "/x");').map((f) => f[1]), ["/api/a", "/api/q"]);
+  // The pieces of one path are not further paths, but a path inside a computed piece is.
+  assert.deepEqual(found('get("/api/a/" + id); get("/api/b/" + f("/api/c"));').map((f) => f[1]), ["/api/a/${}", "/api/b/${}", "/api/c"]);
+});
+
+test("a listed route names its method, and is kept apart from a call", (t) => {
+  assert.deepEqual(references("a.ts", 'const access = { "POST /api/a/:id{[0-9]+}/b": 1, "GET /api/a is described": 2, "SEND /api/a": 3 };').map((r) => [r.method, r.segments, r.listed]),
+    [["POST", ["api", "a", null, "b"], true]]);
+  const { repo, write } = repository(t);
+  write("worker/test/access.test.ts", 'export const ACCESS = { "GET /api/unused": 1, "GET /api/scenes/:id": 1, "GET /api/scenes/price": 1 };\n');
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { env: ENV }).toString().trim();
+  git("add", "-A"); git("commit", "-qm", "list");
+  const map = buildApiMap(repo, git("rev-parse", "HEAD"));
+  assert.deepEqual([map.unnamed, map.listedOnly], [["PUT /api/scenes/:id"], ["GET /api/unused"]]);
+});
+
 test("matches parameters, patterns, wildcards and computed tails", () => {
   const match = (code: string, route: string) => matches(references("a.ts", `x(${code})`)[0], route);
   const yes: [string, string][] = [["`/api/a/${i}`", "/api/a/:id"], ['"/api/a/7"', "/api/a/:id{[0-9]+}"], ['"/api/f/x/y"', "/api/f/*"], ["`/api/a${q}`", "/api/a"],
-    ["`/api/r/${t}${rest}`", "/api/r/:token/comments"], ["`/api/a/b${q}`", "/api/a/bcd"]];
+    ["`/api/r/${t}${rest}`", "/api/r/:token/comments"], ["`/api/a/b${q}`", "/api/a/bcd"], ["`/api/f/x/y-${n}.txt`", "/api/f/*"]];
   // `/api/a${q}` with q = "?x=1" is /api/a, whose last segment starts with "a".
   for (const [code, route] of yes) assert.equal(match(code, route), true, `${code} ${route}`);
   const no: [string, string][] = [['"/api/a/x"', "/api/a/:id{[0-9]+}"], ['"/api/a"', "/api/a/:id"], ['"/api/a/1/2"', "/api/a/:id"], ["`/api/b${q}`", "/api/a"], ['"/api/g/x"', "/api/f/*"]];

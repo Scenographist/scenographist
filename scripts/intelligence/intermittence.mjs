@@ -6,8 +6,8 @@
  * trusted runs of ONE commit and says, per failure fingerprint, whether the
  * failure repeats. It is advisory: it changes no repair record and no gate.
  */
-import { fingerprintId, fingerprints } from './repair.mjs';
-import { recordDigest } from './schemas.mjs';
+import { ASSERTION, FILE, fingerprintId, fingerprints } from './repair.mjs';
+import { recordDigest, validate } from './schemas.mjs';
 import { validateTestEvents } from './test-events.mjs';
 import { verifiedJsonMember } from './verified-member.mjs';
 
@@ -71,20 +71,46 @@ export function classifyRuns(runs) {
 }
 
 const HEX64 = /^[0-9a-f]{64}$/;
-/** Problems with a report, including verdicts that do not follow from their counts. */
+const keysAre = (v, keys) => Object.keys(v).sort().join() === keys;
+const text = (v, pattern) => typeof v === 'string' && pattern.test(v);
+const ascending = (list, before) => list.every((v, i) => i === 0 || before(list[i - 1], v));
+
+function originOk(r) {
+  return text(r.repository, /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/) && text(r.testedSha, /^[0-9a-f]{40}$/) && ['worker', 'client'].includes(r.suite) &&
+    keysAre(r.workflow, 'job,path') && text(r.workflow.path, /^\.github\/workflows\/[A-Za-z0-9_.-]{1,100}\.ya?ml$/) && text(r.workflow.job, /^[A-Za-z0-9_-]{1,100}$/);
+}
+
+/** 2 to 64 different runs, in order, each with its own events. */
+function runsOk(runs) {
+  return Array.isArray(runs) && runs.length >= 2 && runs.length <= MAX_RUNS &&
+    runs.every((x) => keysAre(x, 'attempt,eventsDigest,id') && text(x.id, /^\d{1,20}$/) && Number.isSafeInteger(x.attempt) && x.attempt >= 1 && text(x.eventsDigest, HEX64)) &&
+    ascending(runs, (a, b) => BigInt(a.id) < BigInt(b.id) || (a.id === b.id && a.attempt < b.attempt)) &&
+    new Set(runs.map((x) => x.eventsDigest)).size === runs.length;
+}
+
+const sourceOk = (f) => text(f.file, FILE) &&
+  (f.failureClass === 'assertion-failure' ? text(f.assertionId, ASSERTION) : f.failureClass === 'setup-failure' && f.assertionId === null);
+
+/**
+ * Problems with a report, including verdicts that do not follow from their
+ * counts. The report is not signed: this checks that it is well formed, not
+ * that its runs took place. Only classifyRuns() checks the runs themselves.
+ */
 export function validateIntermittence(r) {
   try {
     const { digest, ...body } = r;
     if (r.schema !== SCHEMA || Object.keys(body).sort().join() !== 'failures,repository,runs,schema,suite,testedSha,workflow') return ['fields'];
     if (!HEX64.test(digest) || recordDigest(body) !== digest) return ['digest'];
+    if (!originOk(r)) return ['origin'];
+    if (!runsOk(r.runs)) return ['runs'];
     const n = r.runs.length;
     const bad = r.failures.filter((f) => {
       const counts = [f.failed, f.passed, f.notRun];
-      return !counts.every((c) => Number.isSafeInteger(c) && c >= 0) || f.failed < 1 || counts.reduce((a, b) => a + b) !== n ||
+      return !keysAre(f, 'assertionId,failed,failureClass,file,fingerprint,notRun,passed,verdict') || !sourceOk(f) || !counts.every((c) => Number.isSafeInteger(c) && c >= 0) || f.failed < 1 || counts.reduce((a, b) => a + b) !== n ||
         f.fingerprint !== fingerprintId({ repository: r.repository, suite: r.suite, failureClass: f.failureClass, file: f.file, assertionId: f.assertionId }) ||
         f.verdict !== (f.passed > 0 ? 'intermittent' : f.failed >= MIN_CONSISTENT ? 'consistent' : 'not-established');
     });
-    return bad.length ? ['failures'] : [];
+    return bad.length || !ascending(r.failures, (a, b) => a.fingerprint < b.fingerprint) ? ['failures'] : [];
   } catch {
     return ['malformed'];
   }
@@ -92,11 +118,13 @@ export function validateIntermittence(r) {
 
 /**
  * Whether a verified repair rests on a failure known to repeat. `repair` is a
- * #583 repair/v1 record; `report` covers its before commit.
+ * #583 repair/v1 record; `report` covers its before commit. A malformed record
+ * of either kind is refused.
  */
 export function repairSupport(repair, report) {
   if (validateIntermittence(report).length) throw new Error('invalid intermittence report');
-  if (repair?.status !== 'verified') return { support: 'none', reason: 'repair-not-verified' };
+  if (validate('repair', repair).length) throw new Error('invalid repair record');
+  if (repair.status !== 'verified') return { support: 'none', reason: 'repair-not-verified' };
   if (repair.repository !== report.repository || repair.failure.beforeSha !== report.testedSha) return { support: 'none', reason: 'different-commit' };
   const failure = report.failures.find((f) => f.fingerprint === repair.failure.fingerprint);
   if (!failure) return { support: 'none', reason: 'failure-not-observed' };

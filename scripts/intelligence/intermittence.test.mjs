@@ -1,9 +1,10 @@
 // Consistent and intermittent failures (SCENO-INT-25, #605). Synthetic events only.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { classifyRuns, repairSupport, validateIntermittence } from './intermittence.mjs';
-import { recordDigest } from './schemas.mjs';
+import { recordDigest, repairId } from './schemas.mjs';
 import { testEvents } from './test-events.mjs';
 
 const REPO = 'Scenographist/scenographist';
@@ -85,16 +86,63 @@ test('a report whose verdict does not follow from its counts is refused', () => 
   assert.deepEqual(validateIntermittence(null), ['malformed']);
 });
 
+test('a report is refused when its runs or fields could not come from classifyRuns, even with a fresh digest', () => {
+  const report = classifyRuns([run('1', 'failed'), run('2', 'failed'), run('3', 'failed')]);
+  const problems = (change) => {
+    const { digest: _, ...body } = structuredClone(report);
+    change(body);
+    return validateIntermittence({ ...body, digest: recordDigest(body) });
+  };
+  assert.deepEqual(problems(() => {}), []);
+  for (const change of [
+    (r) => { r.runs = [r.runs[0], r.runs[0], r.runs[0]]; },
+    (r) => { r.runs[1].id = '1'; },
+    (r) => { r.runs[1].eventsDigest = r.runs[0].eventsDigest; },
+    (r) => { r.runs.reverse(); },
+    (r) => { r.runs[0].id = 1; },
+    (r) => { r.runs[0].attempt = 0; },
+    (r) => { r.runs[0].eventsDigest = 'x'; },
+    (r) => { r.runs[0].note = 'free text'; },
+    (r) => { r.runs = r.runs.slice(0, 1); r.failures = []; },
+  ]) assert.deepEqual(problems(change), ['runs'], String(change));
+  assert.deepEqual(problems((r) => { r.runs = [null, null, null]; }), ['malformed']);
+  for (const change of [
+    (r) => { r.failures[0].note = 'free text'; },
+    (r) => { r.failures[0].failureClass = 'setup-failure'; },
+    (r) => { r.failures.push(r.failures[0]); },
+  ]) assert.deepEqual(problems(change), ['failures'], String(change));
+  for (const change of [
+    (r) => { r.workflow.note = 'free text'; },
+    (r) => { r.workflow.path = 'free text'; },
+    (r) => { r.testedSha = 'main'; r.failures = []; },
+    (r) => { r.suite = 'other'; r.failures = []; },
+    (r) => { r.repository = 'free text'; r.failures = []; },
+  ]) assert.deepEqual(problems(change), ['origin'], String(change));
+});
+
+const FIXTURES = new URL('./fixtures/int-03/repair/', import.meta.url);
+/** The #583 golden record, moved to this failure. */
+function repairOf(golden, { fingerprint, beforeSha = SHA }) {
+  const record = JSON.parse(readFileSync(new URL(golden, FIXTURES), 'utf8'));
+  record.failure = { ...record.failure, fingerprint, beforeSha };
+  record.id = repairId({ fingerprint, beforeSha, testedSha: record.testedSha, patchSha256: record.fix.patchSha256 });
+  return record;
+}
+
 test('a verified repair is supported only when its failure repeats before the change', () => {
   const steady = classifyRuns([run('1', 'failed'), run('2', 'failed'), run('3', 'failed')]);
   const flaky = classifyRuns([run('1', 'failed'), run('2', 'passed')]);
   const few = classifyRuns([run('1', 'failed'), run('2', 'failed')]);
-  const repair = { status: 'verified', repository: REPO, failure: { beforeSha: SHA, fingerprint: steady.failures[0].fingerprint } };
+  const { fingerprint } = steady.failures[0];
+  const repair = repairOf('golden-verified.json', { fingerprint });
   assert.deepEqual(repairSupport(repair, steady), { support: 'supported', reason: null });
   assert.deepEqual(repairSupport(repair, flaky), { support: 'weak', reason: 'intermittent-before-repair' });
   assert.deepEqual(repairSupport(repair, few), { support: 'weak', reason: 'too-few-runs' });
-  assert.equal(repairSupport({ ...repair, status: 'rejected' }, steady).reason, 'repair-not-verified');
-  assert.equal(repairSupport({ ...repair, failure: { ...repair.failure, beforeSha: '2'.repeat(40) } }, steady).reason, 'different-commit');
+  assert.equal(repairSupport(repairOf('golden-rejected.json', { fingerprint }), steady).reason, 'repair-not-verified');
+  assert.equal(repairSupport(repairOf('golden-verified.json', { fingerprint, beforeSha: '2'.repeat(40) }), steady).reason, 'different-commit');
   assert.equal(repairSupport(repair, classifyRuns([run('1', 'passed'), run('2', 'passed')])).reason, 'failure-not-observed');
   assert.throws(() => repairSupport(repair, { ...steady, digest: '0'.repeat(64) }), /invalid intermittence report/);
+  // A bare object that only claims to be a verified repair is not one.
+  for (const bad of [{ status: 'verified', repository: REPO, failure: { beforeSha: SHA, fingerprint } }, { ...repair, id: `r_${'0'.repeat(32)}` }, null])
+    assert.throws(() => repairSupport(bad, steady), /invalid repair record/);
 });

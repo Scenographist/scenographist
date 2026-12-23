@@ -18,7 +18,7 @@ One entry per failure fingerprint seen in any run, with counts of `failed`, `pas
 | `consistent` | it failed in at least 3 runs and never passed |
 | `not-established` | it failed in 1 or 2 runs and never passed |
 
-A skipped, missing or setup-blocked test is `notRun`, never a pass. `validateIntermittence(report)` recomputes the fingerprints, verdicts and digest.
+A skipped, missing or setup-blocked test is `notRun`, never a pass. `validateIntermittence(report)` recomputes the fingerprints, verdicts and digest, requires 2 to 64 different runs, and refuses any extra field. The digest is not a signature: a valid report is well formed, but only `classifyRuns()` checks that its runs are real.
 
 ## Use with a repair
 
@@ -28,13 +28,15 @@ A skipped, missing or setup-blocked test is `notRun`, never a pass. `validateInt
 - `weak`: it was intermittent (`intermittent-before-repair`) or seen too few times (`too-few-runs`). A pass afterwards may be luck.
 - `none`: the repair is not verified, or the report does not cover it.
 
+A repair record or a report that fails its own validation is refused with an error.
+
 ## Evidence and limits
 
 ```bash
 node --test scripts/intelligence/intermittence.test.mjs
 ```
 
-- 7 tests on synthetic events. No report from real CI runs exists yet. That needs collected runs of one commit (#588, #596).
+- 8 tests on synthetic events. No report from real CI runs exists yet. That needs collected runs of one commit (#588, #596).
 - Three failing runs is a chosen minimum, not a proof. A test that fails 80% of the time fails three times in a row about half the time (0.8³ = 0.51), so `consistent` means "no pass seen", not "always fails".
 - The cause is not identified. A slow runner, test order and a race look the same here.
 
