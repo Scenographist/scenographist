@@ -14,6 +14,7 @@ import { contributor, parseTakeSource } from "./registry";
 import { recomputeStage } from "../stage";
 import { exportScene } from "./options";
 import { discardObject, failUnconfirmedStorage } from "./cleanup";
+import { servingApiBuild } from "../../lib/release";
 
 export type ExportMessage =
   | { kind: "export"; packageId: string; fileId: string }
@@ -38,6 +39,13 @@ interface FileRow {
 }
 
 const now = () => new Date().toISOString();
+
+/** The release that wrote an object, kept on it so a receipt can say so (#559). */
+export const WRITER_RELEASE = "writer-release";
+const writerRelease = (env: Env) => {
+  const release = servingApiBuild(env);
+  return release ? { customMetadata: { [WRITER_RELEASE]: release } } : {};
+};
 
 /**
  * Bound on storing one file (#471): attempts in one delivery, and the pause
@@ -126,6 +134,7 @@ export async function handleExportMessage(
       try {
         const stored = await env.BUCKET.put(file.r2_key, bytes, {
           httpMetadata: { contentType: contentType(file.path) },
+          ...writerRelease(env),
           // Duplicate deliveries, recovery after a lost acknowledgement and a
           // retry after a put whose answer was lost all reuse the first
           // complete object, including its actual stored length.
