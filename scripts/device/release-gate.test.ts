@@ -21,7 +21,7 @@ test('missing, draft and historical/emulated records cannot support release clai
 });
 test('a complete record passes the preflight without authorizing anything, and each missing part refuses it',()=>{
   // Synthetic: this shows the preflight can accept, not that any device was tested.
-  const claim=(change:(r:any)=>void=()=>{},over={})=>{const record=physical();record.build.commit=commit;record.recordedAt='2026-12-16T00:00:00Z';change(record);return {...device(record),...over};};
+  const claim=(change:(r:any)=>void=()=>{},over={})=>{const record=physical();record.build.commit=commit;record.recordedAt='2026-12-16T00:00:00Z';for(const row of record.collected)row.recordedAt=row.recordedAt.replace('2026-12-10','2026-12-16');change(record);return {...device(record),...over};};
   assert.deepEqual(checkReleaseClaim(claim()),{eligibleForOwnerReview:true,component:'phone',reasonCodes:[],releaseAuthorized:false,listeningPassInferred:false});
   const refused:[any,string][]=[
     [claim(r=>{r.device.physical=false;}),'not-physical-device-evidence'],
@@ -29,6 +29,18 @@ test('a complete record passes the preflight without authorizing anything, and e
     [claim(()=>{},{commit:'b'.repeat(40)}),'wrong-build-commit'],
     [claim(r=>{r.recordedAt='2026-12-14T00:00:00Z';}),'record-predates-release'],
     [claim(r=>{r.operatorRole='automated fixture';}),'synthetic-or-automated-record'],
+    [claim(r=>{delete r.operatorRole;}),'synthetic-or-automated-record'],
+    [claim(r=>{r.device.model='Pixel 7 (emulated in DevTools)';}),'emulated-or-software-device'],
+    [claim(r=>{r.device.model='iPhone 17 Simulator';}),'emulated-or-software-device'],
+    [claim(r=>{r.device.model='sdk_gphone64_x86_64';}),'emulated-or-software-device'],
+    [claim(r=>{r.device.browser='HeadlessChrome';}),'emulated-or-software-device'],
+    [claim(r=>{r.collected[3].environment.renderer='Android Emulator OpenGL ES Translator';}),'emulated-or-software-device'],
+    [claim(r=>{r.collected[3].environment.vendor='Google (Emulator)';}),'emulated-or-software-device'],
+    [claim(r=>{r.device.class='tablet';for(const row of r.collected)row.environment.renderer='NVIDIA GeForce RTX 4070';},{deviceClass:'tablet'}),'emulated-or-software-device'],
+    [claim(r=>{r.collected[3].environment.renderer=null;}),'unidentified-graphics-hardware'],
+    [claim(r=>{r.collected[3].environment.vendor='';}),'unidentified-graphics-hardware'],
+    [claim(r=>{r.collected[3].recordedAt='2026-12-14T00:00:00Z';}),'rows-predate-release'],
+    [claim(r=>{r.blocked=[{step:1,reason:'synthetic'}];}),'device-workflow-not-complete'],
     [claim(r=>{r.collected.pop();r.collected.shift();}),'device-record-invalid-or-incomplete'],
     [claim(r=>{r.briefToReview[0].status='blocked';}),'device-workflow-not-complete'],
   ];
