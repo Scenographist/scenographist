@@ -1,0 +1,612 @@
+{
+ "format": "scenographist.geometry-qualification/1",
+ "date": "2026-12-23",
+ "mainCommit": "74713d113c4f0619022d414f1019a20b554b0004",
+ "tested": {
+  "tree": "main with the pull requests below merged locally; that merge was not published",
+  "pullRequests": {
+   "893": "c086052a9f808bdc4b8eb94a30aa8afc0e8d8e7e",
+   "894": "7cea6b4491a3db68eead80b716a583f5dc20a3c2",
+   "895": "276de933e5f2cb5150c23f0d169001a0024b0ca7",
+   "896": "8b827fddf2870cd706e9d0d7d1f9c3f42160189b",
+   "897": "166841c140f0259194441936b7b0270515eeb6e0",
+   "899": "b26ea46bc2ff6c8e0a8c1d7b66a459bae925f95f",
+   "900": "79c90a1b4a1c2d84ef18ad7c0d5ea67a0ae2cead",
+   "907": "c44e4ae103e1ae96d3b34a7fa28e83eefa21e55e",
+   "908": "4db75a26be20f16b76d7ef37d405f95e6de52029",
+   "872": "2febfd8ecf71867384e5a0825c6d5113c55b8b6f",
+   "916": "856ae670171ca9b88cd479f9440735ab635f3e2b",
+   "782": "3f46b7c35e8a31bf578fed7177af073c93ae0245",
+   "931": "223c7b479b19a22f61193071cc8081db87fe2d9b",
+   "932": "f383bff7281819a37d3a4f2f9f24e4201bef7318",
+   "933": "1742942d97454650a950e92cbbf4b69a06da877e",
+   "934": "4d870eed573f69184c92a24bdc54d353d7e03be9",
+   "935": "e860774c1dc1fc1d160a011f908744993709d845"
+  },
+  "separately": {
+   "890": "bc954fbf08",
+   "814": "7d2e5a141d",
+   "775": "f15053cc83"
+  },
+  "note": "896 has a newer head, a1d06c16b8, with the same shared/export code. 814 and 775 were tested on their own branches only."
+ },
+ "specifications": {
+  "glTF": "2.0",
+  "GLB container": "2",
+  "USD": "OpenUSD 26.11 text layers",
+  "USDZ": "stored, 64-byte aligned ZIP",
+  "IFC": "IFC4 (IFC4 ADD2 TC1 schema in IfcOpenShell)",
+  "DXF": "as read by ezdxf 1.4.5",
+  "STEP": "ISO 10303-21, AP214",
+  "MVR": "as written by the app; read with pymvr 1.0.7",
+  "GDTF": "DIN SPEC 15800, read with pygdtf 1.4.5",
+  "OpenTimelineIO": "0.18.1 file format"
+ },
+ "receivers": [
+  {
+   "receiver": "Khronos glTF Validator",
+   "version": "2.0.0-dev.3.10",
+   "files": "60 engine GLB files (29 wall cases and the exchange scene, visual and collision)",
+   "result": "passed",
+   "detail": "No errors or warnings. Two files failed before #934."
+  },
+  {
+   "receiver": "Blender (bpy)",
+   "version": "5.3.1, build 6dba84d904e6",
+   "files": "58 wall GLB files, default import",
+   "result": "passed",
+   "detail": "Every wall volume matches the exact solid."
+  },
+  {
+   "receiver": "Blender (bpy), return",
+   "version": "5.3.1, build 6dba84d904e6",
+   "files": "17 turned objects sent, imported and returned",
+   "result": "passed",
+   "detail": "No untouched object is offered as an edit. Four were before #935."
+  },
+  {
+   "receiver": "Godot",
+   "version": "4.7.2.stable.official.ed1daf0bf",
+   "files": "29 collision GLB files; the repository's own contract, walkthrough and LOD packages",
+   "result": "passed",
+   "detail": "5,800 physics point queries match the exact solids. The repository's walkthrough passes and its 17 deliberate faults are refused."
+  },
+  {
+   "receiver": "IfcOpenShell",
+   "version": "0.9.0.post1",
+   "files": "30 IFC4 files; the site and opening fixture",
+   "result": "passed",
+   "detail": "Schema and EXPRESS rules, real voids, volumes, four surveyed points and the IDS rules. A library, not a desktop BIM application."
+  },
+  {
+   "receiver": "OpenUSD",
+   "version": "26.11",
+   "files": "USD layout, look and film camera layers",
+   "result": "passed",
+   "detail": "Corners within 0.01 mm. Cameras Cam, Cam_3 and Cam_2 keep their source labels."
+  },
+  {
+   "receiver": "ezdxf",
+   "version": "1.4.5",
+   "files": "Layout DXF",
+   "result": "passed",
+   "detail": "Corners within 0.001 mm. Doors are still drawn as boxes."
+  },
+  {
+   "receiver": "OpenCascade",
+   "version": "7.9.3.1.1",
+   "files": "Native assembly, planar part, oblique cylinder and fabrication plate STEP",
+   "result": "passed",
+   "detail": "Plate with a 20 mm hole: 196,858.4073 mm³ per part, as calculated. Wrong units, swapped axes and a flattened assembly are refused."
+  },
+  {
+   "receiver": "OpenTimelineIO with FFmpeg",
+   "version": "0.18.1 with 6.1.1",
+   "files": "Relocated 96-frame cuts at 24, 29.97 (2997/100) and 30000/1001 frames a second",
+   "result": "passed",
+   "detail": "First, cut-adjacent and last frames decode as A1005, A1052, B2005 and B2052."
+  },
+  {
+   "receiver": "pymvr with the Python standard library",
+   "version": "1.0.7",
+   "files": "15 MVR files with sparse fixture modes",
+   "result": "passed",
+   "detail": "No overlap, nothing crosses a universe, and the next free address matches a brute-force search."
+  },
+  {
+   "receiver": "BlenderDMX",
+   "version": "2.3.2",
+   "files": "Oriented rigs",
+   "result": "not run here",
+   "detail": "The repository CI runs it."
+  },
+  {
+   "receiver": "Unity 6 with glTFast",
+   "version": "none",
+   "files": "Test package prepared",
+   "result": "not run",
+   "detail": "No Unity installation or licence here."
+  },
+  {
+   "receiver": "Unreal Engine 5 with Interchange",
+   "version": "none",
+   "files": "Test package prepared",
+   "result": "not run",
+   "detail": "No Unreal installation here."
+  },
+  {
+   "receiver": "Desktop BIM, lighting consoles, desktop editors, Apple Quick Look",
+   "version": "none",
+   "files": "none",
+   "result": "not run",
+   "detail": "Not available here."
+  }
+ ],
+ "steps": {
+  "cases": "0",
+  "write-walls": "0",
+  "exchange-scene": "0",
+  "write-exchange": "0",
+  "khronos": "0",
+  "walls-glb": "0",
+  "walls-ifc": "0",
+  "walls-blender": "0",
+  "walls-godot": "0",
+  "exchange": "0",
+  "planar-write": "0",
+  "planar": "0",
+  "usdz-write": "0",
+  "tamper": "0"
+ },
+ "artifacts": {
+  "walls": {
+   "above-top/scene.glb": "a97955a8d8730981175aebc3aa35269874ef5f8db224bcc0488befa9f9db21af",
+   "along-z/scene.glb": "956bdeef107a2f20eb1920966fe202c8645b797d4483d17b0bdb978166695cf5",
+   "compound/scene.glb": "bea22b4e44a2f2a98d26e043be62cfb5dc7735b8343ccf0af11dcfc082c2731a",
+   "diagonal-corners/scene.glb": "426311a3d271f48ab6026bfe80a9afe97a9862b55d0077030de7cf2629907d11",
+   "end-full-height/scene.glb": "3ad5b4d00eab7ee28dfbadbb105b4104e6e3d7656e0873460e09b43cf1c93951",
+   "end-to-floor/scene.glb": "fae3739984344324aa44a4caef5f2d4119929df4c6a9b633cbec8e9d267536d2",
+   "far/scene.glb": "c060ab1382a3c86382e8a11fe35ac558c60f201754314fd5ff6e0f7e3e6bbf5b",
+   "full-height-middle/scene.glb": "4dbf8a12d076c9c87ca0fd19cc9baec75a9c903d92d671de4f70606b970e3c68",
+   "half-turned-door/scene.glb": "c3f8024783b68cd2fe4ebb2b03bc546f6c427c8854cc01f1aa33476267fe807e",
+   "hidden-door/scene.glb": "d7d61f57234566e4abb0b6f854183ed44a9edfc441705d9a2573cfb848ee838d",
+   "larger-than-wall/scene.glb": "2f6ebcd6859cd0a97a2c1774485bd528ebfa92806035f072a8dd150f87027ed6",
+   "material-on-door/scene.glb": "684364782af409fe7aa0a7cc34533f9a5bab1a8a10e8bacc47adcd518befc61b",
+   "misses/scene.glb": "58108a4c989f97747875ea760a8ed9a76d632970787c53d9694104f043efbb61",
+   "nested/scene.glb": "afcd058e17c65d64b9c7f52ee474ee395b11f13194d1e18e2122929e33c0a92c",
+   "overlapping/scene.glb": "25a451be0b0fef935caa08fad21d9281a4f16dce35890d7e744cb5686525e04d",
+   "plain/scene.glb": "52e7aafe986085a3d99fae4598caf5e29b94b2649f91d5aefb3ec872a30f00f1",
+   "quarter-turned-door/scene.glb": "5378de6c99403680448ffe6dc18c96670842aee9f6b730c0544369d859707bc1",
+   "recess/scene.glb": "448ef1133e172e42b96e18e6fd2bc1d1b86ea6b0307c4793f6a4c87a2bb5441d",
+   "sliver-left/scene.glb": "6d4b0e751b80dd57f6b1cc849e855cee5060ebe794a160c4919bbbb4408b04fb",
+   "square-plan/scene.glb": "d25a18196bc2ba32b6a1abe78b65cc3b303e6be1fb2207eb4ce434a6ef7b843d",
+   "thicker-door/scene.glb": "513fa81fa4a2e78062318601186a0bc75ca893f5fd18ec6314222e0330fec158",
+   "tilted-wall-90/scene.glb": "fddb175b4f8495aa8f4529f1536af17d7916af04d974c79f25ff8ca9b7148e90",
+   "top-strip/scene.glb": "146ba6285ad137c16b2e2fec3d3f203190c4b7d476b985b5bb9faee2b44bffb1",
+   "touching-edges/scene.glb": "2b29222952b455c5286907e8c9633c5b6beecf48de10171cc4010170b4931a1f",
+   "turned-10/scene.glb": "3dbf51bafffec45e33fe84a79cc287ade4118d01351c501cebdbd1c839893090",
+   "twelve/scene.glb": "d69a36dbfee16ec1aec2f5bde4ca23159b31c8fb49927199e3d21bf6e4d6e954",
+   "two-doors/scene.glb": "6373e60f3fbd8899744cd6132fbba1723dce09336084469dcb2ee736aa40e963",
+   "window/scene.glb": "35d57a158d77213012f4c5269084ed30e4f8c72b3ee0afbebb0e0461937a522f",
+   "yaw37/scene.glb": "e81a0d5e49c4ffd945626e607e36284227825cb7c9379b4e7f2c41763a533598",
+   "above-top/collision.glb": "895c9ab5621683dcf11ad63f6ddb8a35e670bbd697d777842b7cf9d06c4c09a3",
+   "along-z/collision.glb": "de56b43077b6e9a692d9c3b06ad9876396d741f5915696f5b7c42b05321032c5",
+   "compound/collision.glb": "a59060efbf7a67680559db245a3e7028f07cf0af7c6ec51b6deac9bea2003603",
+   "diagonal-corners/collision.glb": "bf8c10018e3cde046158d3054f55a2d193176dd37e997eecb0cec32ccd9a8042",
+   "end-full-height/collision.glb": "6cd8850633ccbeab5fa633e66f53e6acc76fa16882d80e6c37a816ec8087bf60",
+   "end-to-floor/collision.glb": "c939bfeb55130a8e36328afd74be0fa85a2f5b481a0994a2222cc0d610c2e7b7",
+   "far/collision.glb": "42d8c70307d107abda68f53bebf8058b973f03d1f235e3b0d7a40e84071dde7a",
+   "full-height-middle/collision.glb": "f74b128d5bba239a1354cd7b291c6db6dae86a438b322ed127c1810c244bf422",
+   "half-turned-door/collision.glb": "f285395f389ec2df88f716fdd807d4bf3c772957b0f67f559778385f296f5480",
+   "hidden-door/collision.glb": "336806aacfd30f49e69ad2105e08069468c040655da1144a1b99e7d52b411ef2",
+   "larger-than-wall/collision.glb": "1ab0910ac429e06da3a6eb83ed2d49c0e22d7412c0456c31afb14d2946f6e6a8",
+   "material-on-door/collision.glb": "68307fa41aa553f4b195fc1e1addc187b8b846cedce125111bdb1b3b40eea460",
+   "misses/collision.glb": "f523ce549bf5e94452d78e692d89d246e5d419ce03748fb3f1430adf0e568663",
+   "nested/collision.glb": "bda4055a7bcd0f609c6877344b1ba2e21b18a3e02e6e0cd2f8231946019dfb2c",
+   "overlapping/collision.glb": "f744da5d14f5c66823658a975cb5970e340c976f269daf622cedd614a00e14bc",
+   "plain/collision.glb": "dd2694a13900dbab86c4785b82f61c859083c78b9fb0a2453fe014d9d8484872",
+   "quarter-turned-door/collision.glb": "6f535084c70cca58a3d543678acc62e1cf8c1fd5b9898198427303e3446979a2",
+   "recess/collision.glb": "0759732cd6f760bbb059189a019c61cfc071ff2d69d6a33d2f2f1d1b37abbe2b",
+   "sliver-left/collision.glb": "7f08f48c85612b2d55737c8a7c41519a38b82ae088ad9fc817f6f785b08e62fa",
+   "square-plan/collision.glb": "c0648342cabfb1a73cc214d18f9e258a3cea41819abcda70572b189f2bbf234a",
+   "thicker-door/collision.glb": "461a16c28aa9e28b186669f6f4fc310a0290bbd763edd0b8cd2033fe2cdf421d",
+   "tilted-wall-90/collision.glb": "36a07886f67334b2c0f80633728b82224d2ecef63f2243532fad1720d2a9bae4",
+   "top-strip/collision.glb": "72bd6484a50821c4328d1879c3d86118f6ae505609746fa6da1c5097724eb54b",
+   "touching-edges/collision.glb": "c3726d6b4d9b2208654ccd4356544420810deeba3e0c2c7083b9ec1052465984",
+   "turned-10/collision.glb": "4ef2d4e3eb47c46a56439f7508bf37ae1701d14c413c8cbda5849ecbdfff8114",
+   "twelve/collision.glb": "d8fd65f8fa970f0643c2e1fdab135e02fe7fa01751d4215c7276a3b2c51ba16f",
+   "two-doors/collision.glb": "ef96ebca32fda6108d9883197803a75fd1383e4374a1720542fba45ca35548ed",
+   "window/collision.glb": "0043c9bfad0b3e47edcc594266a0cbdf6738ab551f7fd886aa48e8dc17d4a5f6",
+   "yaw37/collision.glb": "632659ca0978719e616fc48c76395444ca8a8a7b8cd11dc624f209460e6cf14c",
+   "above-top/scene.ifc": "5a10c29fd1fd257f8897d3905875858f6219ec4edf09c21bdd5dea842ccc32ac",
+   "along-z/scene.ifc": "1f87b6432138306117d9d9e2075583860db66201dd046a2dd4fa5cfae03baf7e",
+   "compound/scene.ifc": "47859e44264c8c3a943ff8f2c5c584004ef2119fc131c5069cb2d9088eb11123",
+   "diagonal-corners/scene.ifc": "0c56c787664ffc14a3830fe29779db061beff7730f6330635467caf285fd2120",
+   "end-full-height/scene.ifc": "143a9796f9f18b1298733eed4d36c320fecad4e08beb72a4f6e3019a6ba671cb",
+   "end-to-floor/scene.ifc": "488e5a26b9aafd00d0c781aef401be534fc6bdf975798fe3eaa3e815da9d41ef",
+   "far/scene.ifc": "82a703b3d7fc9d0dcf191a5ebb07f6d332b6a679a5d01d4915389f5150c70fc7",
+   "full-height-middle/scene.ifc": "e4e814dd373ebe6994c90774c3ab2880aa643d81ed87d24c6c279f4735618beb",
+   "half-turned-door/scene.ifc": "edd04d215971cf1e3081228d1087291be9d704bdad6eb290de961ba8ceee8b5c",
+   "hidden-door/scene.ifc": "f0803c528ff22dfbcdee6d27a74be3e25ebe1f37400989832686b7b02f947b8a",
+   "larger-than-wall/scene.ifc": "e9a151cf2ca5029f331d29a63f439aacfb4ddb9e56941cbb04d11b6756739a05",
+   "material-on-door/scene.ifc": "07010a2c2f5efd27245dada1f3b21e4de81824e1b70e651b6fc5d2a7722a1056",
+   "misses/scene.ifc": "e15e1fa16026d3715e9b095290cfc6369cdfc710addb8a666af914e44ef4d663",
+   "nested/scene.ifc": "5c145e5e66a1c2bed3d4790c6c9f348b65c6865c26a90ca870a02f6c16b692aa",
+   "overlapping/scene.ifc": "e39832e0ec437513700df7bd99ca8df835b7c68c420171256f61cf8f3ccea337",
+   "plain/scene.ifc": "046e43b12513c85a0aea761b7e7d53e54645e928ab346ccd04dc4ca22d5aa05e",
+   "quarter-turned-door/scene.ifc": "81255b11f1506c5f8d07271aceca482a53156d5194f47ef1bc75e95774ba837c",
+   "recess/scene.ifc": "9de9944a617cbe9f020ccfec94f6ce61a91e32c7258c36a013b614afae1ad3cb",
+   "sliver-left/scene.ifc": "e8ebe1e62a09e606be1079752d268cc738667e1cf23bdc07a8b94c52e7b95266",
+   "square-plan/scene.ifc": "2312c407685c629e6248d549edeceb961b1c825c1f5b932484a4cc671ab45ad8",
+   "thicker-door/scene.ifc": "6bbc02c95caef322cb0aeba41df09d5b166b5fc4808d17fa09510f04254a9398",
+   "tilted-wall-90/scene.ifc": "ae0d7a30d3a46d75177625253aee12367fbf387f6ffecd7a24a0a08f08f972f0",
+   "top-strip/scene.ifc": "86e44b51686c1a175b1436e5bb5a402663a2331ebdf170494e2b7895ae862aa5",
+   "touching-edges/scene.ifc": "a1f90d55e944110b6d02a235126cc79190273c7455db8ce10251201b0cfc51e7",
+   "turned-10/scene.ifc": "8991cf55cf391f546cc4b6ffc1632ed9b1b305986a08553753c10879819b0da4",
+   "twelve/scene.ifc": "d3c8d3ec0da06557fa537176dc1ff2151d2d3b0edf38052e87385795119bbc76",
+   "two-doors/scene.ifc": "b1b3588eb236965948cd913b6b6b9079995d5bdb545b7b74a83e899421535fa8",
+   "window/scene.ifc": "3ce6d0fdcc72abe8f803b30c021b5dcdcc18918e0b896334fbf5579b7790a513",
+   "yaw37/scene.ifc": "b8df0e51dea5b409708439fcd00665d962077b0ba39c4f84b918f11a92c51bc0"
+  },
+  "exchange": {
+   "scene.glb": "0c5ccdb4a1bff8a63451be15f6662151960dbff576df5738c1445b7f7d9290fb",
+   "collision.glb": "df330cd3f7c353ccf5c7b7692ecbb8d9d9f848943c7fe03a58a13da2ea3eb5d9",
+   "scene.ifc": "968876e98f3268f0f043ed4e7b7201cc3747328f0ff010f84fe22304a97aef9f",
+   "scene.dxf": "9aacafcf90a490d63efa05c1d92a29e2733dca3ba5dc7c559e1741b684219201",
+   "usd/assets.usda": "4236c0accfb3036290aabee5c4480e1351fa6141bf3bb8a97354a2ee1016903f",
+   "usd/layout.usda": "4e4b69eadb9feb294c98ec13754ed9e2eb54e61173545531b89761b2089c964f",
+   "usd/looks.usda": "7be2ba2299fd83243067f0f0b9cec96897d44c35d06df39d91a8ad5c079e4b40",
+   "usd/scene.usda": "f2b527ddd9707c4425928ef4552821ff6f8886727acffb7cb7b3176631d105bb"
+  },
+  "nativeStep": {
+   "native-rig.step": "52d7cd5fb4c86f4df71dae4d180ab0d3d377b5c32624eb6b7f38c6825022febb",
+   "oblique-cylinder.step": "fc4be2bc6bd63555afa83b8a9f82b7ed2ca9285df1047b25fb7211e315070130",
+   "planar-features.step": "441dc32d912a5933cf73cfbef78d4132379015c7e112dd6ab314275275a8a6f2",
+   "analytic.step": "d2060dc10207651d812d21c8f302553c3f401e2ae6191a84f4a4874eed2651b5",
+   "faceted.step": "bd51893f0ff3e6cf0528e9e27c3a76c4f5ccbafb24eb51de3465375a0202a831"
+  },
+  "ifcSite": {
+   "A.ifc": "f158329e26ebceb8f4eda726f128dc073de69f856b71fc50ad14c655d5acbb05",
+   "B.ifc": "fabf27bbff17b2d2b019e10da5f0be9cb9043ecd30f68f2c536ba64ca8dd4400",
+   "C.ifc": "763e22e87b97a38a40df5bd99f4c3cc23331da7dcd1296fea6ced8848abec21d",
+   "site.dxf": "718f501c077f26b358c0cfba9612b3c77ac796b31cbb66f23c13b45e042dc044"
+  },
+  "unityPackage": {
+   "engine/collision.glb": "1d440671240e122aa763f0478979a11dfc84032f5823565d7764536b25bafd2a",
+   "engine/manifest.json": "fd362c8bd8e51f6bedb4110fe6f0570fa0af46998b1941193596d9099d641aae",
+   "engine/scene.glb": "186965111c793faf95f1c9d5d05f9024135d39c5570474950d18bdc030446bda",
+   "expected.json": "82167158ac0a2af93efff76ec61cfa8a4bde464eea383db6b4a5425487be14fe"
+  },
+  "unrealPackage": {
+   "engine/collision.glb": "1d440671240e122aa763f0478979a11dfc84032f5823565d7764536b25bafd2a",
+   "engine/manifest.json": "d29f172603de2990154eb0ce98a5b4298236b8d4314211c8996262c1d62b1729",
+   "engine/scene.glb": "186965111c793faf95f1c9d5d05f9024135d39c5570474950d18bdc030446bda",
+   "expected.json": "f0ca4d894ea47aa5e308d37c2d13a3822dba05e29cc743a9d78a24fefd81bd73"
+  }
+ },
+ "omissions": [
+  "IFC: overlapping doors, doors above the wall top, doors that do not pass through and doors turned out of the wall are not cut. Each is named in the export notes.",
+  "Engine files: a shallow recess drawn as a door is cut through the whole wall. IFC refuses the same door.",
+  "USD layout and DXF draw doors as boxes and do not cut walls.",
+  "USD keeps nine significant digits in centimetres: about 0.1 mm at 10 km from the origin.",
+  "No package carries cue timing or sound (#543).",
+  "USDZ packages with a binary USD layer are held.",
+  "STEP: only planar and cylindrical faces."
+ ],
+ "pullRequests": [
+  {
+   "number": 893,
+   "finding": "Correct after 934",
+   "evidence": "29 wall and door cases agree with exact solids in four readers.",
+   "next": "Merge, then 934."
+  },
+  {
+   "number": 894,
+   "finding": "Correct after 933",
+   "evidence": "Real IFC voids. Each opening it cannot cut is named.",
+   "next": "Merge with 933."
+  },
+  {
+   "number": 895,
+   "finding": "Correct",
+   "evidence": "Sparse and dense modes, 15 files. Universe 32767 full: it offers 32768, which the scene then refuses with an unclear message.",
+   "next": "Merge. The last-universe message is a small follow-up."
+  },
+  {
+   "number": 896,
+   "finding": "Correct",
+   "evidence": "645 changes to files, names and receipt fields are refused. The digest matches an independent calculation. Receipts are not signed.",
+   "next": "Merge."
+  },
+  {
+   "number": 897,
+   "finding": "Correct",
+   "evidence": "Reads a package written by OpenUSD. No one-bit change alters what it reads, and every truncation is refused. Binary USD layers are held.",
+   "next": "Merge."
+  },
+  {
+   "number": 899,
+   "finding": "Correct",
+   "evidence": "30,026 lengths and 12,016 typed texts agree with exact fractions.",
+   "next": "Merge. Who owns the unit setting is an owner decision (#839)."
+  },
+  {
+   "number": 900,
+   "finding": "Correct for its scope",
+   "evidence": "Its tests pass. The CPU renderer does not read the compiled take yet.",
+   "next": "Merge. #445 stays open."
+  },
+  {
+   "number": 907,
+   "finding": "Correct after 935",
+   "evidence": "Conflicts, lost IDs and stale approvals are held. Untouched turned objects could look edited.",
+   "next": "Fix the failing workflow check, merge, then 935."
+  },
+  {
+   "number": 908,
+   "finding": "Correct",
+   "evidence": "800 random group, ungroup and duplicate steps keep world positions within 2 micrometres and IDs unique.",
+   "next": "Merge."
+  },
+  {
+   "number": 872,
+   "finding": "Correct",
+   "evidence": "Promised paths equal written files for all four packs in its tests.",
+   "next": "Merge."
+  },
+  {
+   "number": 890,
+   "finding": "Correct",
+   "evidence": "2,000 random objects: which side is outside, and by how much, matches a separate calculation.",
+   "next": "Merge. It conflicts with other open pull requests in three files."
+  },
+  {
+   "number": 916,
+   "finding": "Discloses only",
+   "evidence": "Counts of omitted cues and sounds are right. No package carries them.",
+   "next": "Merge. #543 stays open."
+  },
+  {
+   "number": 782,
+   "finding": "Correct after 931",
+   "evidence": "The 0.178 m³ panel is exact. The shared kernel refused some valid outlines.",
+   "next": "Fix the failing workflow check, merge with 931."
+  },
+  {
+   "number": 814,
+   "finding": "Tests pass; conflicts with main",
+   "evidence": "25 Worker and 12 client tests pass on its own branch.",
+   "next": "Resolve worker/services/sceneCommands.ts."
+  },
+  {
+   "number": 775,
+   "finding": "Tests pass; conflicts with main",
+   "evidence": "228 client tests for Studio and Takes pass on its own branch.",
+   "next": "Resolve takes-panel.tsx and native-frozen-world.md."
+  }
+ ],
+ "issues": [
+  {
+   "number": 839,
+   "state": "After a decision",
+   "pullRequests": "899",
+   "remaining": "Decide whether units belong to a person or a scene. Then check the served build."
+  },
+  {
+   "number": 840,
+   "state": "After merge",
+   "pullRequests": "899",
+   "remaining": "Check the served inspector once."
+  },
+  {
+   "number": 842,
+   "state": "After merge",
+   "pullRequests": "872",
+   "remaining": "Check Back, reload and option changes on the served build."
+  },
+  {
+   "number": 848,
+   "state": "After merge",
+   "pullRequests": "895",
+   "remaining": "The input check is on main ([#851](https://github.com/Scenographist/scenographist/pull/851)). Check the served build."
+  },
+  {
+   "number": 849,
+   "state": "After merge",
+   "pullRequests": "890",
+   "remaining": "Confirm that scene size means the playing area."
+  },
+  {
+   "number": 847,
+   "state": "Closable after a check",
+   "pullRequests": "855, merged",
+   "remaining": "Check the served build."
+  },
+  {
+   "number": 32,
+   "state": "Open",
+   "pullRequests": "685, merged",
+   "remaining": "Lost-mapping recovery and the full part workflow were not re-checked here."
+  },
+  {
+   "number": 41,
+   "state": "Open",
+   "pullRequests": "688, merged",
+   "remaining": "Panel create, reopen, edit and undo in the served app."
+  },
+  {
+   "number": 148,
+   "state": "Open by design",
+   "pullRequests": "this record",
+   "remaining": "Unity, Unreal, desktop BIM and consoles have no record."
+  },
+  {
+   "number": 373,
+   "state": "Open",
+   "pullRequests": "685, merged",
+   "remaining": "Three starter scenes built through Studio were not re-checked here."
+  },
+  {
+   "number": 374,
+   "state": "Open",
+   "pullRequests": "785, merged",
+   "remaining": "Contracts are owned by Session 05 and were only read here."
+  },
+  {
+   "number": 377,
+   "state": "After merge",
+   "pullRequests": "893, 932, 934",
+   "remaining": "Automatic LOD attachment in Godot."
+  },
+  {
+   "number": 378,
+   "state": "After merge",
+   "pullRequests": "782, 931",
+   "remaining": "None found in the kernel. Check the sketch editor on the served build."
+  },
+  {
+   "number": 379,
+   "state": "After merge",
+   "pullRequests": "908",
+   "remaining": "Undo of a grouped edit is not covered."
+  },
+  {
+   "number": 380,
+   "state": "Closable after review",
+   "pullRequests": "779, merged",
+   "remaining": "Frame timing is exact at seven rates. No gap found."
+  },
+  {
+   "number": 382,
+   "state": "Closable after review",
+   "pullRequests": "776, merged",
+   "remaining": "Volume, 23 segments and four refusals match the issue."
+  },
+  {
+   "number": 383,
+   "state": "Open",
+   "pullRequests": "775",
+   "remaining": "Resolve conflicts. Physical-device measurement and the eager-load comparison."
+  },
+  {
+   "number": 389,
+   "state": "Closable after review",
+   "pullRequests": "688, merged",
+   "remaining": "OpenCascade agrees. No commercial CAD system has opened the files."
+  },
+  {
+   "number": 445,
+   "state": "Open",
+   "pullRequests": "900",
+   "remaining": "The CPU renderer must read the compiled take (Session 06)."
+  },
+  {
+   "number": 552,
+   "state": "Open",
+   "pullRequests": "814",
+   "remaining": "Resolve conflicts. MCP and dependent constraints."
+  },
+  {
+   "number": 559,
+   "state": "Open",
+   "pullRequests": "896",
+   "remaining": "Receipts are unsigned, not shown in the Export sheet, and do not track media rights."
+  },
+  {
+   "number": 560,
+   "state": "After merge",
+   "pullRequests": "897",
+   "remaining": "Binary USD stays held. Quick Look not run."
+  },
+  {
+   "number": 561,
+   "state": "Open",
+   "pullRequests": "907, 935",
+   "remaining": "A return from a real editor loaded through the screen."
+  },
+  {
+   "number": 562,
+   "state": "Open",
+   "pullRequests": "893, 934",
+   "remaining": "The Unity and Unreal runs. Packages and steps are ready."
+  },
+  {
+   "number": 563,
+   "state": "Closable after review",
+   "pullRequests": "746, merged",
+   "remaining": "Camera names and the 10 mm focus line re-checked."
+  },
+  {
+   "number": 564,
+   "state": "Open",
+   "pullRequests": "746, merged",
+   "remaining": "No desktop editor has opened the timeline."
+  },
+  {
+   "number": 565,
+   "state": "Open",
+   "pullRequests": "895, 906",
+   "remaining": "A named lighting console or visualiser. Returned-file review."
+  },
+  {
+   "number": 566,
+   "state": "Open",
+   "pullRequests": "894, 933",
+   "remaining": "A desktop BIM reader. BCF was not re-checked here."
+  },
+  {
+   "number": 567,
+   "state": "Open",
+   "pullRequests": "737, merged",
+   "remaining": "Venue measurements. Changed bytes in the package are refused."
+  },
+  {
+   "number": 568,
+   "state": "Open",
+   "pullRequests": "742, merged",
+   "remaining": "USD look re-checked. MaterialX and OCIO have no receiver."
+  },
+  {
+   "number": 569,
+   "state": "Open",
+   "pullRequests": "739, merged",
+   "remaining": "Not re-checked here. Competing cue sources and display delay."
+  },
+  {
+   "number": 570,
+   "state": "Open",
+   "pullRequests": "743, merged",
+   "remaining": "Not re-checked here. A physical print."
+  },
+  {
+   "number": 571,
+   "state": "Open",
+   "pullRequests": "689, merged",
+   "remaining": "Plate volume re-checked. The fit-check screen is Session 06's; workshop results are physical."
+  },
+  {
+   "number": 572,
+   "state": "Open",
+   "pullRequests": "none merged",
+   "remaining": "Session 10 holds the first part."
+  },
+  {
+   "number": 573,
+   "state": "Open",
+   "pullRequests": "747, merged",
+   "remaining": "Not re-checked here. A second operator's reinstall."
+  },
+  {
+   "number": 574,
+   "state": "Open",
+   "pullRequests": "747, merged",
+   "remaining": "Not re-checked here. Needs qualified reviewers."
+  },
+  {
+   "number": 575,
+   "state": "Open",
+   "pullRequests": "747, merged",
+   "remaining": "Not re-checked here. A real restore and custody record."
+  }
+ ]
+}
