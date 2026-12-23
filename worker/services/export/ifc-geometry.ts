@@ -171,7 +171,7 @@ export function inspectIfc(scene: Scene) {
   return { objects, geometries };
 }
 export const IFC_SITE_NOTICE = "IFC includes the explicit projected datum and supported rectangular opening relationships. Other geometry may use proxies. This is coordination evidence and does not certify site survey or regulatory compliance.";
-export const IFC_WALL_NOTICE = "IFC writes authored walls as IfcWall, with rectangular openings cut by IfcOpeningElement. Other objects are generic building-element proxies with limited authored parametric geometry. No door or window leaf, material layers, georeferencing, engineering verification or complete BIM classification is supplied.";
+export const IFC_WALL_NOTICE = "IFC writes authored walls as IfcWall, with rectangular openings cut by IfcOpeningElement. Other objects are generic building-element proxies with limited authored parametric geometry. No door or window leaf, material layers, georeferencing or engineering verification is supplied. No complete BIM classification is supplied.";
 type Inspected = ReturnType<typeof inspectIfc>;
 export function ifcWarnings(scene: Scene, qualifiedOpenings?: ReadonlyMap<string, string>, bodies?: Inspected & { notice: string }) {
   const { objects, geometries } = bodies ?? inspectIfc(scene);
