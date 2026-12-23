@@ -230,7 +230,7 @@ test('state machine: only the closed transitions, one step at a time, each one a
   assert.equal(await step('queued', 1, 'dead-lettered'), true);
   // A replay needs the owner's approval of this dead letter (0003, #601).
   await assert.rejects(step('dead-lettered', 2, 'queued'), /owner approval/);
-  exec(db, "INSERT INTO dlq_replays (batch_id, kind, seq, approved_by, approved_at, reason) VALUES (?, ?, 2, 'owner', '2027-01-15T09:00:00.000Z', 'test')", b.batchId, b.kind);
+  exec(db, "INSERT INTO dlq_replays (batch_id, kind, seq, approved_by, approved_at, reason, signature) VALUES (?, ?, 2, 'owner', '2027-01-15T09:00:00.000Z', 'test', ?)", b.batchId, b.kind, 'A'.repeat(86));
   assert.equal(await step('dead-lettered', 2, 'queued'), true, 'replay');
   assert.equal(await step('queued', 3, 'processed'), true);
   await assert.rejects(step('processed', 4, 'queued'), /not a transition/);
