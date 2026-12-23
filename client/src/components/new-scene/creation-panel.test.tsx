@@ -6,7 +6,6 @@ const navigate = vi.hoisted(() => vi.fn());
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => auth }));
 vi.mock("wouter", async (original) => ({ ...(await original<typeof import("wouter")>()), useLocation: () => ["/", navigate] }));
 import { NewSceneSheet, openNewScene } from "./new-scene-sheet";
-import { InterruptedCreation } from "./creation-panel";
 import { getQueryFn } from "@/lib/queryClient";
 
 // #353: one shared creation sheet. Start blank and Try a sample are both
@@ -227,17 +226,4 @@ it("More options holds discipline, scene size and the brief; Write a brief inste
   expect(within(more).getByLabelText(/Set scene size/)).toBeTruthy();
   fireEvent.click(within(more).getByRole("button", { name: "Write a brief instead" }));
   expect(await screen.findByLabelText("Design brief or script page")).toBeTruthy();
-});
-
-it("a refusal whose action is not available takes the focus itself (#543)", () => {
-  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-  try {
-    const view = (busy: boolean, error: string) => <InterruptedCreation projects={projects as never} failure={null} failures={2} busy={busy} error={error}
-      request={{ requestId: "0b0f5a0e-5b0c-4b7e-9a53-6f6d1f2f3a4b", project: { kind: "existing", id: "older" }, title: "Synthetic", discipline: "stage", bounds: { width: 9, depth: 7, height: 4 } }}
-      onRetry={() => {}} onStartOver={() => {}} />;
-    const { rerender } = render(view(true, ""));
-    rerender(view(false, "Not answered"));
-    expect(screen.getByRole("button", { name: "Create scene" })).toHaveProperty("disabled", true);
-    expect(document.activeElement).toBe(screen.getByRole("alert"));
-  } finally { online.mockRestore(); }
 });

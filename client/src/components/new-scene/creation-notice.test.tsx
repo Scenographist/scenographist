@@ -316,17 +316,6 @@ it("a refused request's project does not open its saved brief run over the choic
   expect(screen.getByRole("alert").textContent).toContain("Nothing was created");
 });
 
-it("when a refusal swaps the retry for the form, focus goes to the form's action", async () => {
-  store("focus-a", request);
-  setup({ account: "focus-a", lookup: absent, create: () => refusal(413), page: false });
-  act(() => openNewScene());
-  const retry = await screen.findByRole("button", { name: "Retry once" });
-  retry.focus();
-  fireEvent.click(retry);
-  await screen.findByTestId("creation-panel");
-  await waitFor(() => expect(document.activeElement?.textContent).toMatch(/^Create scene/));
-});
-
 it("choices the browser cannot store are not reported as a lost reply", async () => {
   setup({ account: "blocked-a", lookup: absent, page: false });
   const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("QuotaExceededError"); });

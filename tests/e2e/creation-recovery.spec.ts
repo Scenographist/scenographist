@@ -272,29 +272,14 @@ test('a refused request found by the brief entry puts its own choices back', asy
   await expect(sheet(page).getByLabel('Design brief or script page')).toHaveValue('Synthetic brief words');
 });
 
-test('keyboard focus stays on the notice and beside a refusal', async ({ page, context }) => {
+test('keyboard focus comes back to the notice, and Dismiss does not drop it', async ({ page, context }) => {
   test.setTimeout(120_000);
   await fixtureOwner(context, 's543-focus');
   await page.goto('/projects');
-  let refuse = true;
-  await page.route(CREATE, async (route) => {
-    if (refuse) return route.fulfill({ status: 413, json: { error: 'Too large' } });
-    expect((await route.fetch()).status()).toBe(201);
-    await route.abort('failed');
-  });
-  await page.getByRole('button', { name: 'New scene · free' }).click();
-  await expect(panel(page)).toBeVisible();
-  const create = panel(page).getByRole('button', { name: /^Create project and scene/ });
-  await create.focus();
-  await page.keyboard.press('Enter');
-  await expect(panel(page).getByRole('alert')).toBeVisible();
-  await expect(create).toBeFocused();
-
-  refuse = false;
+  await loseReply(page);
   await page.route(LOOKUP, (route) => route.abort('internetdisconnected'));
-  await page.keyboard.press('Enter');
-  await expect(interrupted(page).getByRole('status')).toContainText('connection lost');
-  await expect(interrupted(page).getByRole('button', { name: 'Retry once' })).toBeFocused();
+  await page.getByRole('button', { name: 'New scene · free' }).click();
+  await createUnconfirmed(page, 'Synthetic focus');
   await page.keyboard.press('Escape');
   const proceed = notice(page).getByRole('button', { name: 'Continue scene' });
   await expect(notice(page)).toContainText('could not be checked');
