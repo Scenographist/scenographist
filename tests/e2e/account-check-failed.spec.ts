@@ -26,6 +26,34 @@ test('a failed account check offers a retry in place, not a sign-in form or a gu
   await expect(page).toHaveURL(/\/projects$/);
 });
 
+test('the front page says so too, and a retry opens the dashboard', async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fixtureOwner(page.context(), 'account-check-front');
+  let down = true;
+  await page.route('**/api/auth/user', route => down ? route.fulfill({ status: 503, json: { error: 'Synthetic outage' } }) : route.continue());
+  await page.goto('/');
+  const notice = page.getByTestId('account-check-notice'), retry = notice.getByRole('button', { name: 'Try again' });
+  await expect(notice).toContainText('could not be checked');
+  await info.attach('front-page', { body: await page.screenshot(), contentType: 'image/png' });
+  const covered = await retry.evaluate(e => { const r = e.getBoundingClientRect(); return !e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); });
+  expect(covered).toBe(false);
+  expect((await new AxeBuilder({ page }).include('[data-testid="account-check-notice"]').analyze()).violations.map(v => v.id)).toEqual([]);
+  const answered = page.waitForResponse('**/api/auth/user');
+  await retry.press('Enter');
+  await answered;
+  await expect(retry).toBeFocused();
+  down = false;
+  await retry.press('Enter');
+  await expect(notice).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Open commands' }).or(page.getByRole('link', { name: 'Projects' })).first()).toBeVisible();
+});
+
+test('a signed-out visitor sees the front page without the notice', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.getByTestId('account-check-notice')).toHaveCount(0);
+});
+
 test('someone who is signed out still gets the sign-in form', async ({ page }) => {
   await page.goto('/projects');
   await expect(page.getByRole('button', { name: /email/i }).first()).toBeVisible();
