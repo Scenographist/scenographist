@@ -49,3 +49,10 @@ it("one of two views of a scene shows the notice, and the lists mark each object
   act(() => modelLoaded("Bench", "Bench.glb"));
   expect(screen.getByRole("status").textContent).toBe("");
 });
+
+it("a view that reports the same failures in a new array does not redraw forever", () => {
+  // React replays a queued update with a fresh array while a redraw is pending.
+  function View() { return useModelFailureNotice([failure("Flat", "Asset has an empty bounding box")], false) ? <p>flat</p> : null; }
+  render(<View />);
+  expect(screen.getByText("flat")).toBeTruthy();
+});

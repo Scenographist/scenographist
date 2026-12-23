@@ -35,7 +35,9 @@ const marks = new Map<string, string>();
 const listeners = new Set<() => void>();
 let version = 0;
 function report(view: object, failures: ModelFailure[]) {
-  if (!failures.length && !views.has(view)) return;
+  // Only a change in what is said redraws the views: React can hand the same
+  // failures over in a new array, and redrawing for that would never end.
+  if (JSON.stringify(failures) === JSON.stringify(views.get(view) ?? [])) return;
   if (failures.length) views.set(view, failures);
   else views.delete(view);
   for (const failure of failures) marks.set(failure.id, failure.asset);
