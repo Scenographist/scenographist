@@ -13,6 +13,12 @@ export const analyticCadSchema=z.discriminatedUnion('kind',[
   z.object({...common,kind:z.literal('plate-bore'),width:length,height:length,thickness:length,
     bore:z.object({id,center:z.tuple([z.number().finite().min(-100).max(100),z.number().finite().min(-100).max(100)]),radius:length}).strict()}).strict(),
 ]);
+export type PlateBoreRecipe = Extract<z.infer<typeof analyticCadSchema>, { kind: 'plate-bore' }>;
+
+/** Smallest planar distance between the circle and a plate edge, in metres. */
+export function plateBoreClearance(spec: PlateBoreRecipe) {
+  return Math.min(spec.width / 2 - Math.abs(spec.bore.center[0]), spec.height / 2 - Math.abs(spec.bore.center[1])) - spec.bore.radius;
+}
 type P2=[number,number];type P3=[number,number,number];
 const TAU=Math.PI*2;
 export function chordError(radius:number,segments:number) {
@@ -40,7 +46,7 @@ export function evaluateAnalyticCad(raw:unknown) {
   const center:P2=spec.kind==='cylinder'?[0,0]:spec.bore.center;
   if(spec.kind==='plate-bore') {
     if(spec.id===spec.bore.id)throw new Error('CAD feature identities must be unique');
-    if(spec.width/2-Math.abs(center[0])-radius<=spec.tolerance||spec.height/2-Math.abs(center[1])-radius<=spec.tolerance)throw new Error(`${spec.bore.id}: bore must clear every outer edge; tangency is unsupported`);
+    if(plateBoreClearance(spec)<=spec.tolerance)throw new Error(`${spec.bore.id}: bore must clear every outer edge; tangency is unsupported`);
   }
   const segments=circleSegments(radius,spec.chordError,spec.maximumSegments);
   const circle=Array.from({length:segments},(_,i)=>[center[0]+radius*Math.cos(TAU*i/segments),center[1]+radius*Math.sin(TAU*i/segments)] as P2);

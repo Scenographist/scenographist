@@ -11,6 +11,7 @@
 // with it is decided by the batch's lifecycle state in D1, not by having
 // seen the message before. Processing must be idempotent too.
 
+import { APPROVAL_CLOCK_SKEW_SECONDS, APPROVAL_MAX_AGE_SECONDS, checkApproval, OWNER_APPROVAL_PUBLIC_KEY, type ApprovalRefusal } from './approvals.ts';
 import { OUTBOX_CONTRACT, OUTBOX_TOPIC, pendingOutbox, transitionBatch, type OutboxMessage } from './metadata.ts';
 import { quarantineKey, readKillSwitch, type D1Batchable, type D1Like, type D1Statement, type R2Readable } from './stores.ts';
 import { sha256Hex } from './verify.ts';
@@ -21,6 +22,11 @@ export const MAX_RETRIES = 3;
 export const MAX_DELAY_SECONDS = 43_200;
 /** At most this many messages per sendBatch (the Queues limit is 100). */
 export const DISPATCH_LIMIT = 100;
+/**
+ * Approvals read in one dispatch, in pages of DISPATCH_LIMIT. A refused approval stays in the
+ * table, so reading goes past it: up to this many, older ones cannot hold back a newer valid one.
+ */
+export const MAX_APPROVALS_READ = 1_000;
 /** The longest a queue keeps a message (Cloudflare Queues' maximum retention, 14 days). */
 export const MAX_RETENTION_SECONDS = 14 * 86_400;
 /**
@@ -298,16 +304,19 @@ interface ApprovalRow {
   state: string;
   lseq: number;
   payload: string;
+  approved_at: string;
+  reason: string;
+  signature: string | null;
 }
 
 // Every statement naming the approvals table: the static check allows these three
 // constants and refuses the table's name anywhere else in src/, so the Worker
 // cannot write an approval (only sent_at, once).
 const APPROVALS_SQL =
-  'SELECT r.batch_id, r.kind, r.seq, l.state, l.seq AS lseq, o.payload FROM dlq_replays r JOIN batch_lifecycle l ON l.batch_id = r.batch_id AND l.kind = r.kind JOIN outbox o ON o.batch_id = r.batch_id AND o.kind = r.kind WHERE r.sent_at IS NULL AND ((l.state = \'dead-lettered\' AND l.seq = r.seq) OR (l.state = \'queued\' AND l.seq = r.seq + 1)) ORDER BY r.approved_at, r.batch_id, r.kind LIMIT ?1';
+  'SELECT r.batch_id, r.kind, r.seq, r.approved_at, r.reason, r.signature, l.state, l.seq AS lseq, o.payload FROM dlq_replays r JOIN batch_lifecycle l ON l.batch_id = r.batch_id AND l.kind = r.kind JOIN outbox o ON o.batch_id = r.batch_id AND o.kind = r.kind WHERE r.sent_at IS NULL AND ((l.state = \'dead-lettered\' AND l.seq = r.seq) OR (l.state = \'queued\' AND l.seq = r.seq + 1)) ORDER BY r.approved_at, r.batch_id, r.kind LIMIT ?1 OFFSET ?2';
 const APPROVAL_SENT_SQL = 'UPDATE dlq_replays SET sent_at = ?4 WHERE batch_id = ?1 AND kind = ?2 AND seq = ?3 AND sent_at IS NULL';
 const STUCK_SQL =
-  'SELECT l.batch_id, l.kind, l.seq FROM batch_lifecycle l WHERE l.state = \'queued\' AND l.updated_at < ?1 AND NOT EXISTS (SELECT 1 FROM dlq_replays r WHERE r.batch_id = l.batch_id AND r.kind = l.kind AND r.seq = l.seq - 1 AND (r.sent_at IS NULL OR r.sent_at >= ?1)) ORDER BY l.updated_at LIMIT ?2';
+  'SELECT l.batch_id, l.kind, l.seq FROM batch_lifecycle l WHERE l.state = \'queued\' AND l.updated_at < ?1 AND NOT EXISTS (SELECT 1 FROM dlq_replays r WHERE r.batch_id = l.batch_id AND r.kind = l.kind AND r.seq = l.seq - 1 AND (r.sent_at >= ?1 OR (r.sent_at IS NULL AND r.approved_at >= ?3 AND r.approved_at <= ?4))) ORDER BY l.updated_at LIMIT ?2';
 
 /**
  * Sends undispatched outbox messages and approved replays to INTEL_QUEUE,
@@ -318,32 +327,53 @@ const STUCK_SQL =
  * is engaged.
  *   - Outbox: dispatched_at set once, attempts + 1, and the batch moves
  *     validated -> queued (no change if the consumer already moved it).
- *   - Replay: an owner approval for the batch's current dead letter. The
- *     batch moves dead-lettered -> queued before the send (the migration
- *     refuses that step without an approval); the approval's sent_at is set
- *     after it. If the send fails, the next run finds the batch queued at
- *     seq + 1 and sends it again.
+ *   - Replay: an owner approval for the batch's current dead letter, signed
+ *     by the owner's key within the last 7 days (approvals.ts). Any other,
+ *     including one for a batch already queued by an earlier run, is skipped, logged and left for the owner to
+ *     correct; with no key set, every one is. Otherwise the batch moves
+ *     dead-lettered -> queued before the send (the migration refuses that
+ *     step without an approval); the approval's sent_at is set after it. If
+ *     the send fails, the next run finds the batch queued at seq + 1 and
+ *     sends it again.
  * A failed send adds 1 to attempts of the outbox messages and changes
  * nothing else.
  */
-export async function dispatchOutbox(db: D1Batchable, producer: QueueProducer, p: { now: number; limit: number; log: (e: Record<string, unknown>) => void }): Promise<DispatchReport> {
+export async function dispatchOutbox(db: D1Batchable, producer: QueueProducer, p: { now: number; limit: number; log: (e: Record<string, unknown>) => void; /** Tests only: index.ts never passes it (its text is pinned). */ approvalKey?: string | null }): Promise<DispatchReport> {
   const report: DispatchReport = { dispatched: 0, replayed: 0, failed: 0, skipped: null };
   if ((await readKillSwitch(db)).engaged) {
     report.skipped = 'kill-switch-engaged';
     return report;
   }
+  if (Number.isNaN(p.limit)) throw new Error('dispatch limit is not a number');
   const limit = Math.min(DISPATCH_LIMIT, Math.max(1, Math.floor(p.limit)));
   const at = new Date(p.now * 1000).toISOString();
 
   // Only approvals that still name the batch's current dead letter, or its replay
   // in flight: one whose batch moved on is never selected, so it cannot starve newer ones.
-  const { results: approvalRows } = await db.prepare(APPROVALS_SQL).bind(limit).all<ApprovalRow>();
+  const approvalKey = p.approvalKey === undefined ? OWNER_APPROVAL_PUBLIC_KEY : p.approvalKey;
   const approved: ApprovalRow[] = [];
-  for (const r of approvalRows ?? []) {
-    // dead-lettered at the approved seq: queue it now (refused if another writer moved it first).
-    // queued at seq + 1: queued by an earlier run whose send failed; send it again.
-    if (r.state === 'queued' || (await transitionBatch(db, { batchId: r.batch_id, kind: r.kind, from: 'dead-lettered', seq: r.seq, to: 'queued', at }))) approved.push(r);
+  let refused = 0;
+  let firstRefused: { reason: ApprovalRefusal; batchId: string; kind: string; seq: number } | null = null;
+  for (let offset = 0; approved.length < limit && offset < MAX_APPROVALS_READ; offset += DISPATCH_LIMIT) {
+    const { results } = await db.prepare(APPROVALS_SQL).bind(DISPATCH_LIMIT, offset).all<ApprovalRow>();
+    const page = results ?? [];
+    for (const r of page) {
+      if (approved.length === limit) break;
+      // The signature first: nothing moves on an approval the owner did not sign.
+      const refusal = await checkApproval(approvalKey, { batchId: r.batch_id, kind: r.kind, seq: r.seq, approvedAt: r.approved_at, reason: r.reason }, r.signature, p.now);
+      if (refusal !== null) {
+        refused++;
+        firstRefused ??= { reason: refusal, batchId: r.batch_id, kind: r.kind, seq: r.seq };
+        continue;
+      }
+      // dead-lettered at the approved seq: queue it now (refused if another writer moved it first).
+      // queued at seq + 1: queued by an earlier run whose send failed; send it again.
+      if (r.state === 'queued' || (await transitionBatch(db, { batchId: r.batch_id, kind: r.kind, from: 'dead-lettered', seq: r.seq, to: 'queued', at }))) approved.push(r);
+    }
+    if (page.length < DISPATCH_LIMIT) break;
   }
+  // One line for all of them, naming the oldest.
+  if (firstRefused) p.log({ event: 'replay-approvals-refused', refused, ...firstRefused });
   const pending = approved.length < limit ? await pendingOutbox(db, limit - approved.length) : [];
   const bodies = [...approved.map((r) => JSON.parse(r.payload) as OutboxMessage), ...pending];
   if (bodies.length === 0) return report;
@@ -377,16 +407,22 @@ export async function dispatchOutbox(db: D1Batchable, producer: QueueProducer, p
 /**
  * Dead-letters batches whose message can no longer be in any queue: queued
  * longer ago than STUCK_QUEUED_SECONDS, with no replay sent since then and
- * none waiting to be sent (every delivery failed to reach D1, the message
- * went to the dead-letter queue, or it expired). At most `limit` per run,
- * oldest first.
+ * none the dispatcher could still send (every delivery failed to reach D1,
+ * the message went to the dead-letter queue, or it expired). An unsent
+ * approval may have been sent with the record lost, as late as its last valid
+ * day, so it holds its batch for the bound plus its own validity. One dated
+ * further ahead than approvals.ts allows holds nothing back. At most `limit`
+ * per run, oldest first.
  */
 export async function sweepStuckQueued(db: D1Batchable, p: { now: number; limit: number }): Promise<number> {
   const cutoff = new Date((p.now - STUCK_QUEUED_SECONDS) * 1000).toISOString();
   const at = new Date(p.now * 1000).toISOString();
+  const oldest = new Date((p.now - STUCK_QUEUED_SECONDS - APPROVAL_MAX_AGE_SECONDS) * 1000).toISOString();
+  // One second more: times are compared as text, where `…:00Z` sorts after `…:00.000Z`.
+  const newest = new Date((p.now + APPROVAL_CLOCK_SKEW_SECONDS + 1) * 1000).toISOString();
   const { results } = await db
     .prepare(STUCK_SQL)
-    .bind(cutoff, p.limit)
+    .bind(cutoff, p.limit, oldest, newest)
     .all<{ batch_id: string; kind: string; seq: number }>();
   let n = 0;
   for (const r of results ?? []) if (await deadLetter(db, { batchId: r.batch_id, kind: r.kind, seq: r.seq, reason: 'stuck-queued', attempts: 0, at })) n++;
