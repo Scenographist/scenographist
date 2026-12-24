@@ -36,6 +36,8 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await expect(page).toHaveURL(/\/help$/);
     await expect(page.getByRole('heading', { level: 1, name: 'Help' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    // The More menu fades out over the page; a scan during the fade reads its half-faded text as low contrast.
+    await expect(page.getByTestId('menu-help')).toHaveCount(0);
     expect(await violations(page)).toEqual([]);
     for (const chapter of CHAPTERS) {
       await page.goto('/help');
