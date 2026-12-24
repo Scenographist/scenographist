@@ -76,6 +76,7 @@ import { rejectedPrimitive } from "@/components/studio/blockout";
 import { focusInspector, useStudioShortcuts } from "@/components/studio/studio-shortcuts";
 import { FieldStudio, type FieldPanel } from "@/components/studio/field-studio";
 import { useFieldMeasurement, useFieldNotes } from "@/components/studio/field-notes";
+import { measuredLength, type Measured } from "@/components/studio/measure-model";
 import { FieldDrafts } from "@/components/studio/field-drafts";
 import { describeEdits, GuidedReturnNotice, ReturnNotice, type GuidedReturn } from "@/components/studio/return-notice";
 import { usePlanZoom } from "@/components/studio/plan-zoom";
@@ -866,6 +867,7 @@ export default function Studio() {
         guidedRef={guidedButton}
         noted={new Set(Object.keys(fieldNotes))}
         fieldDrafts={fieldDrafts}
+        measured={fieldMeasurement}
         notice={guidedReturn && <GuidedReturnNotice scene={scene} selected={selected} tool={tool} back={guidedReturn} canUndo={query.canUndo}
           onDismiss={() => { setGuidedReturn(null); guidedButton.current?.focus({ preventScroll: true }); }} />}
         edited={edited}
@@ -1143,7 +1145,7 @@ export default function Studio() {
 
 /** #156: after Back from Field, say what was kept; the workspace itself is as it was. */
 function FieldReturnNotice({ scene, selected, view, measurement, drafts, onDismiss }: {
-  scene: Scene; selected: string[]; view?: "perspective" | "plan"; measurement: number | null; drafts: number; onDismiss: () => void;
+  scene: Scene; selected: string[]; view?: "perspective" | "plan"; measurement: Measured | null; drafts: number; onDismiss: () => void;
 }) {
   const object = selected.length === 1 ? scene.objects.find((o) => o.id === selected[0]) : undefined;
   const name = object ? (object.kind === "part" ? partParams(object).name : object.name) : undefined;
@@ -1152,7 +1154,7 @@ function FieldReturnNotice({ scene, selected, view, measurement, drafts, onDismi
     view && (view === "plan" ? "Plan" : "3D"),
     zoom !== 100 && view !== "perspective" ? `${view ? "" : "Plan "}zoom ${zoom}%` : undefined,
     name ? `${name} selected` : selected.length > 1 ? `${selected.length} objects selected` : undefined,
-    measurement !== null ? `${formatLength(measurement)} measurement` : undefined,
+    measurement !== null ? `${measuredLength(measurement.metres)} measurement` : undefined,
     drafts ? `${drafts} draft ${drafts === 1 ? "note" : "notes"}` : undefined,
   ].filter(Boolean);
   return (

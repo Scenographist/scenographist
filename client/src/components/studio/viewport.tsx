@@ -17,6 +17,7 @@ import {
   type SceneOp,
 } from "@shared/scene";
 import { surfaceMaterial } from "@shared/materials";
+import { measureEnds, snapPick, type Measured, type MeasuredEnd } from "./measure-model";
 import { freePlaces, nameAndSize, overlaps, shortName, type CanvasName, type Rect } from "./canvas-names";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { blockoutSettings } from "@shared/scene";
@@ -136,8 +137,8 @@ interface Props {
       bbox: { width: number; depth: number; height: number };
     },
   ) => void;
-  /** Point-to-point measurement in canonical scene metres. */
-  onDistanceMeasured?: (metres: number | null) => void;
+  /** Field (#156): what two picks measured, on which objects; null while a new one is begun. The owner draws it. */
+  onDistanceMeasured?: (measured: Measured | null) => void;
   /** The canvas has no picture: its own alert (no WebGL, or a lost context) shows instead. */
   onUnavailable?: (unavailable: boolean) => void;
   /** Where editing continues while the 3D view is lost (#137, #5 Guided). */
@@ -250,6 +251,10 @@ export function Viewport({
     // scene or view starts from the default pose (#137).
     cameraKey = useRef("");
   const plan = view === "plan";
+  // The first measure pick, for this scene, view and use of the tool only (#915).
+  const measureStart = useRef<{ key: string; point: MeasuredEnd }>();
+  const measureKey = `${scene.id}:${view}`;
+  useEffect(() => { if (tool !== "measure") measureStart.current = undefined; }, [tool]);
   const showsFailures = useModelFailureNotice(assetErrors, isolatedPreview || !onShowObject);
   // Keep the WebGL context and parsed models across selection, tool and
   // document updates. Only changing scene/view tears down this viewport.
@@ -420,6 +425,9 @@ export function Viewport({
       pickables: THREE.Object3D[] = [];
     live.current = { camera, orbit };
     let lastPose = 0;
+    // This view's own: by its teardown the props are the next view's, and Plan's
+    // camera, 1 km up, must not become the 3D one.
+    const lastReport = latest.current.onCamera;
     orbit.addEventListener("change", () => {
       const now = performance.now();
       if (!latest.current.onCamera || now - lastPose < 250) return;
@@ -785,7 +793,14 @@ export function Viewport({
     const ray = new THREE.Raycaster(),
       pointer = new THREE.Vector2();
     let down: { x: number; y: number } | undefined,
-      first: THREE.Vector3 | undefined;
+      // A save can rebuild this effect between the two picks: keep the first one.
+      first = tool === "measure" && measureStart.current?.key === measureKey ? measureStart.current.point : undefined;
+    // Where the first pick landed, so a snap can be seen before the second.
+    const firstMark = new THREE.Points(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3()]), new THREE.PointsMaterial({ color: 0xe9c97c, size: 9, sizeAttenuation: false, depthTest: false }));
+    firstMark.renderOrder = 12;
+    firstMark.visible = !!first;
+    if (first) firstMark.position.set(first.x, first.y, first.z);
+    world.add(firstMark);
     const ground = (e: PointerEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.set(
@@ -906,19 +921,35 @@ export function Viewport({
             new THREE.Vector3(),
           );
         if (!point) return;
+        const report = latest.current.onDistanceMeasured;
+        let end: MeasuredEnd = { x: point.x, y: point.y, z: point.z };
+        if (report) {
+          let on: THREE.Object3D | null | undefined = hit?.object;
+          while (on && !on.userData.objectId) on = on.parent;
+          // A finger is wider than a mouse pointer.
+          const pixel = camera instanceof THREE.OrthographicCamera ? (camera.top - camera.bottom) / camera.zoom / rect.height
+            : (2 * camera.position.distanceTo(point) * Math.tan((camera.fov * Math.PI) / 360)) / rect.height;
+          end = snapPick(scene, end, on?.userData.objectId, pixel * (e.pointerType === "touch" ? 24 : 12), plan);
+        }
         if (!first) {
-          first = point.clone();
+          first = end;
+          measureStart.current = { key: measureKey, point: end };
+          firstMark.position.set(end.x, end.y, end.z);
+          firstMark.visible = true;
           setMeasurement(null);
-          latest.current.onDistanceMeasured?.(null);
+          report?.(null);
         } else {
-          setMeasurement(distance(first, point));
-          latest.current.onDistanceMeasured?.(distance(first, point));
-          const line = new THREE.Line(
-            new THREE.BufferGeometry().setFromPoints([first, point]),
-            new THREE.LineBasicMaterial({ color: 0xe9c97c }),
-          );
-          world.add(line);
+          if (report) report(measureEnds(first, end, plan));
+          else {
+            setMeasurement(distance(first, end));
+            world.add(new THREE.Line(
+              new THREE.BufferGeometry().setFromPoints([first, end].map((p) => new THREE.Vector3(p.x, p.y, p.z))),
+              new THREE.LineBasicMaterial({ color: 0xe9c97c }),
+            ));
+          }
           first = undefined;
+          measureStart.current = undefined;
+          firstMark.visible = false;
         }
         return;
       }
@@ -1198,6 +1229,7 @@ export function Viewport({
       };
       const places = (name: CanvasName, { w, h }: { w: number; h: number }): Rect[] => {
         const at = onScreen(name.at), low = name.below && onScreen(name.below);
+        if (name.kind === "measure") return at ? [[0, -h - 6], [0, 6], [w / 2 + 8, -h / 2], [-w / 2 - 8, -h / 2], [0, -h * 2 - 12]].map(([dx, dy]) => ({ x: at.x - w / 2 + dx, y: at.y + dy, w, h })) : [];
         if (name.kind === "stop") return at ? [0, 1, -1].map((side) => ({ x: at.x - w / 2 + side * (w + 4), y: at.y - h / 2, w, h })) : [];
         if (name.kind === "room") {
           const far = name.far && onScreen(name.far);
@@ -1217,7 +1249,13 @@ export function Viewport({
         el.style.display = place ? "" : "none";
         if (place) el.style.transform = `translate(${place.x}px, ${place.y}px)`;
       };
-      const taken: Rect[] = [], rest = list.filter((n) => n.kind !== "selected");
+      const taken: Rect[] = [], rest = list.filter((n) => n.kind !== "selected" && n.kind !== "measure");
+      // What was measured is written before any name.
+      for (const name of list.filter((n) => n.kind === "measure")) {
+        const el = elements.get(name.id)!, place = freePlaces([places(name, measure(el, name.text))], width, height, taken)[0];
+        show(el, place);
+        if (place) taken.push(place);
+      }
       const chosen = list.filter((n) => n.kind === "selected").map((name): CanvasName => {
         // Where it is now, also in the middle of a drag.
         const root = name.objectId && roots.get(name.objectId), object = root && scene.objects.find((o) => o.id === name.objectId);
@@ -1227,6 +1265,7 @@ export function Viewport({
         const x = (live3.min.x + live3.max.x) / 2, z = (live3.min.z + live3.max.z) / 2;
         return { ...name, at: { x, y: live3.max.y, z }, below: { x, y: live3.min.y, z: live3.max.z } };
       });
+      const held = [...taken];
       for (const name of chosen) {
         const el = elements.get(name.id)!, place = freePlaces([places(name, measure(el, shortName(name.text)))], width, height, taken)[0];
         show(el, place);
@@ -1240,8 +1279,8 @@ export function Viewport({
       const seen = rects.filter(inView), clash = seen.some((r, i) => [...taken, ...seen.slice(i + 1)].some((other) => overlaps(r, other)));
       let joined = false;
       if (clash && chosen.length === 1 && selected.length === 1 && sides.length === 3) {
-        const name = chosen[0], el = elements.get(name.id)!, place = freePlaces([places(name, measure(el, nameAndSize(name.text, sides.map((side) => side.textContent).join(" × "))))], width, height, [])[0];
-        if (place) { show(el, place); taken.splice(0, taken.length, place); joined = true; }
+        const name = chosen[0], el = elements.get(name.id)!, place = freePlaces([places(name, measure(el, nameAndSize(name.text, sides.map((side) => side.textContent).join(" × "))))], width, height, held)[0];
+        if (place) { show(el, place); taken.splice(0, taken.length, ...held, place); joined = true; }
         else measure(el, shortName(name.text));
       }
       // No line for them all: as many as can be read.
@@ -1270,7 +1309,7 @@ export function Viewport({
         } as typeof cameraState.current;
         // The throttled reports can miss the last orbit step; a layout switch
         // (Guided and Advanced, #5) restores the camera from this final pose.
-        latest.current.onCamera?.({
+        lastReport?.({
           position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
           target: { x: orbit.target.x, y: orbit.target.y, z: orbit.target.z },
         });
@@ -1360,7 +1399,7 @@ export function Viewport({
           {names.map((name) => (
             <span key={name.id} dir="auto" data-name={name.id} data-kind={name.kind} style={{ display: "none" }}
               // The canvas is dark in both themes, so these are too.
-              className={`absolute left-0 top-0 ${name.kind === "selected" ? "whitespace-nowrap bg-[#0b0f0e]/80 px-1 text-[#53f7cc]" : name.kind === "stop" ? "min-w-[1.25rem] rounded-full border border-[#e9c97c] bg-[#0b0f0e] px-1 text-center text-[#e6e9ec]" : name.kind === "object" ? "max-w-[14rem] truncate bg-[#0b0f0e]/70 px-1 text-[#a4abb3]" : "max-w-[14rem] truncate bg-[#0b0f0e]/70 px-1 text-[#e6e9ec]"}`}>
+              className={`absolute left-0 top-0 ${name.kind === "selected" ? "whitespace-nowrap bg-[#0b0f0e]/80 px-1 text-[#53f7cc]" : name.kind === "measure" ? "whitespace-nowrap border border-[#e9c97c] bg-[#0b0f0e]/90 px-1 text-[#e6e9ec]" : name.kind === "stop" ? "min-w-[1.25rem] rounded-full border border-[#e9c97c] bg-[#0b0f0e] px-1 text-center text-[#e6e9ec]" : name.kind === "object" ? "max-w-[14rem] truncate bg-[#0b0f0e]/70 px-1 text-[#a4abb3]" : "max-w-[14rem] truncate bg-[#0b0f0e]/70 px-1 text-[#e6e9ec]"}`}>
               {name.text}
             </span>
           ))}

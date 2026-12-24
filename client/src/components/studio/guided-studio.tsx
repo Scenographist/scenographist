@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { drawToOp } from "./blockout";
 import { SceneHistoryControls } from "./scene-history-controls";
 import { SceneWalk } from "./scene-walk";
+import type { Measured } from "./measure-model";
 import { useCanvasNames } from "./canvas-names";
 import { FirstStepsStrip, type FirstStepsState } from "./first-steps";
 import { cueCaptions } from "./object-list-model";
@@ -100,7 +101,7 @@ export function WorkspaceSwitch({ value, onChange, guidedRef, advancedRef, class
 export function GuidedStudio({
   scene, selected, tool, mobile, onSelect, setSelected, onEdit, disabled, assetUrl, history,
   connection, refusedMessage, refusedBanner, view, onViewChange, goTo, onCamera, onWorkspace, onNext,
-  tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, notice, first,
+  tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, notice, first, measured = null,
 }: {
   scene: Scene;
   selected: string[];
@@ -133,6 +134,8 @@ export function GuidedStudio({
   fieldDrafts?: (objectId?: string) => ReactNode;
   /** #5: what was kept on return from Advanced. */
   notice?: ReactNode;
+  /** Measured in Field, and still drawn here (#156). */
+  measured?: Measured | null;
   /** The first scene's steps (#362). */
   first?: FirstStepsState;
 }) {
@@ -431,7 +434,7 @@ export function GuidedStudio({
     announce("First scene steps hidden. Commands can show them again.");
     requestAnimationFrame(() => focusIsFree() && (toolsButton.current ?? nextButton.current)?.focus({ preventScroll: true }));
   }} />;
-  const written = useCanvasNames(scene, selected, view, { active: !walking, few: phone });
+  const written = useCanvasNames(scene, selected, view, { active: !walking, few: phone, measured });
   const hasVisit = useMemo(() => routed && cueCaptions(scene).length > 0, [routed, scene.settings, scene.objects]);
   const details = `${scene.discipline} · ${objects.length} ${objects.length === 1 ? "object" : "objects"} · revision ${scene.revision}${edited.size ? ` · ${edited.size} edited this visit` : ""}`;
   const viewSwitch = (

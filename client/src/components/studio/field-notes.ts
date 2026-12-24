@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Scene } from "@shared/scene";
+import type { Measured } from "./measure-model";
 
 export const FIELD_NOTES_KEY = "scenographist.field-notes";
 export type FieldNotes = Record<string, string>;
@@ -86,7 +87,7 @@ export function useFieldNotes(sceneId: string | undefined) {
 /** The distance measured in Field, kept across Studio's layouts. A geometry
  * change clears it, wherever it was made; entering Field again does not. */
 export function useFieldMeasurement(scene: Scene | undefined) {
-  const [measurement, setMeasurement] = useState<number | null>(null);
+  const [measurement, setMeasurement] = useState<Measured | null>(null);
   const geometry = scene && JSON.stringify([scene.id, scene.objects.map((o) => [o.id, o.parentId, o.kind, o.params, o.position, o.rotation, o.size, o.asset, o.visible])]);
   const measured = useRef(geometry);
   useEffect(() => {
