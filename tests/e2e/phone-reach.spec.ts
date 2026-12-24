@@ -74,7 +74,8 @@ for (const size of phones) test(`the status line leaves the scene its height in 
   for (const layout of ['advanced', 'guided'] as const) {
     const { context, page } = await open(browser, baseURL!, size, layout);
     try {
-      await fixtureOwner(context, 'phone-reach');
+      // Its own account: with the target tests below, one would pass 100 requests in a minute and be refused.
+      await fixtureOwner(context, 'phone-status');
       const scene = await makeScene(context), field = layout === 'advanced', [, height] = size;
       let session = 200;
       await page.route('**/api/auth/user', (route) => session === 200 ? route.continue() : route.fulfill({ status: session, json: { error: 'Unavailable' } }));
