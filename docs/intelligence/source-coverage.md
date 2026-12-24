@@ -52,6 +52,10 @@ reachable, and it has no API, so pages that need data show their empty state.
 
 The full client run takes about three minutes on four cores. It is not a CI step.
 
+The executed counts vary slightly between runs. An independent run at `1a89255b`
+gave 4,532 functions and 12,447 lines. The cause is not known, so do not set an
+exact threshold on them.
+
 **Independent check.** A one-off script put an explicit counter call at the
 start of every function body and before every statement, and ran the same code
 without V8's counters or source maps. Two test files (209 and 6 functions) and
