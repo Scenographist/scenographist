@@ -69,6 +69,8 @@ export default function Projects() {
   });
   const { data: projects = [], isLoading, isError, refetch } = useQuery<Project[]>({
     queryKey: ["/api/projects"],
+    // Scene work changes the order and the Updated dates.
+    staleTime: 0,
   });
 
   const filteredProjects = projects.filter((project) => {

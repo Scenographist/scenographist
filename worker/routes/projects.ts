@@ -99,18 +99,26 @@ async function ownedProject(
 }
 
 projects.get("/api/projects", async (c) => {
+  // Work in a scene is work in its project (#353): the project's updated time
+  // is its own or its newest scene's, whichever is later. Read, not written, so
+  // an edit costs no second write and a project without scenes keeps its time.
   const { results } = await c.env.DB.prepare(
-    "SELECT * FROM projects WHERE user_id = ? ORDER BY updated_at DESC",
+    `SELECT p.*, MAX(p.updated_at, COALESCE(w.at, '')) AS worked_at FROM projects p
+     LEFT JOIN (SELECT project_id, MAX(updated_at) AS at FROM scenes WHERE user_id = ?1 GROUP BY project_id) w ON w.project_id = p.id
+     WHERE p.user_id = ?1 ORDER BY worked_at DESC`,
   )
     .bind(c.get("userId"))
-    .all<ProjectRow>();
+    .all<ProjectRow & { worked_at: string }>();
 
-  return c.json(results.map(toProject));
+  return c.json(results.map((row) => toProject({ ...row, updated_at: row.worked_at })));
 });
 
 projects.get("/api/projects/:id", async (c) => {
   const row = await ownedProject(c.env.DB, c.req.param("id"), c.get("userId"));
-  return c.json(toProject(row));
+  const scene = await c.env.DB.prepare("SELECT MAX(updated_at) AS at FROM scenes WHERE project_id = ? AND user_id = ?")
+    .bind(row.id, row.user_id)
+    .first<{ at: string | null }>();
+  return c.json(toProject(scene?.at && scene.at > row.updated_at ? { ...row, updated_at: scene.at } : row));
 });
 
 /** Plan ordering, for comparing a requested chatType against what's paid for. */
