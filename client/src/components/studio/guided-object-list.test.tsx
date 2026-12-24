@@ -209,4 +209,11 @@ it("shows, finds, steps through and announces the list by room", () => {
   expect(names()).toEqual(["Bench 1"]);
   fireEvent.change(screen.getByLabelText("Find objects by name or room"), { target: { value: "bench" } });
   expect(names()).toEqual(["Bench 2", "Bench 1"]);
+  // As the heading writes it; the word alone, or "not", is no room.
+  fireEvent.change(screen.getByLabelText("Find objects by name or room"), { target: { value: "room 1" } });
+  expect(names()).toEqual(["Bench 1"]);
+  for (const value of ["room", "not in"]) {
+    fireEvent.change(screen.getByLabelText("Find objects by name or room"), { target: { value } });
+    expect(screen.queryAllByRole("option")).toEqual([]);
+  }
 });

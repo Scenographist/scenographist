@@ -275,9 +275,11 @@ export function GuidedStudio({
     if (panelOpen) sizeFields.current?.querySelector("input")?.focus();
   }, [object, panelOpen]);
   const selectFromList = useCallback((id: string, extend: boolean, quiet = false) => {
-    quietId.current = quiet && !extend ? id : null;
+    // Space and Shift+click can leave one object selected too: the list stays then as well.
+    const next = !extend ? [id] : selected.includes(id) ? selected.filter((other) => other !== id) : [...selected, id];
+    quietId.current = quiet && next.length === 1 ? next[0] : null;
     onSelect(id, extend);
-  }, [onSelect]);
+  }, [onSelect, selected]);
   const openFromList = useCallback((id: string, how: "key" | "pointer") => {
     // Enter opens on Length and Esc comes back to the row; a tap or click
     // opens the panel the way a pick on the plan does.

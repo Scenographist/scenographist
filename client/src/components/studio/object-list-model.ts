@@ -42,6 +42,8 @@ export const stopNumber = (plan: Pick<SavedExperiencePlan, "routes">, route: num
 
 export interface RoomGroup {
   id: string;
+  /** As it was named; empty for the rest. */
+  name: string;
   /** "Room 2 · Archive"; "Not in a room" for the rest, which comes last. */
   label: string;
   /** "stop 2", "stops 2 and 4"; empty where no visitor route goes. */
@@ -72,11 +74,11 @@ export function objectsByRoom(scene: Pick<Scene, "settings">, objects: SceneObje
   }
   const groups = order.filter((id) => inside.has(id)).map((id): RoomGroup => {
     const stops = routes.flatMap((route, r) => route.zoneIds.flatMap((zone, i) => (zone === id ? [stopNumber(plan!, r, i)] : [])));
-    return { id, label: roomName(plan!, zones.findIndex((zone) => zone.id === id)), objects: inside.get(id)!,
+    return { id, name: zones.find((zone) => zone.id === id)!.name, label: roomName(plan!, zones.findIndex((zone) => zone.id === id)), objects: inside.get(id)!,
       stops: stops.length > 1 ? `stops ${stops.slice(0, -1).join(", ")} and ${stops[stops.length - 1]}` : stops.length ? `stop ${stops[0]}` : "" };
   });
   if (!groups.length) return null;
-  if (inside.has("")) groups.push({ id: "", label: "Not in a room", stops: "", objects: inside.get("")! });
+  if (inside.has("")) groups.push({ id: "", name: "", label: "Not in a room", stops: "", objects: inside.get("")! });
   return { groups, routed: visited.length > 0 };
 }
 export const roomLine = (group: RoomGroup | undefined) => (group?.id ? [group.label, group.stops].filter(Boolean).join(" · ") : "");

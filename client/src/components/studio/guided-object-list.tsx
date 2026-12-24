@@ -15,7 +15,7 @@ import { useShortcut } from "@/lib/shortcuts";
 import { VisitPlayer, type VisitHandle } from "./visit-player";
 import { cn } from "@/lib/utils";
 import { MODEL_FAILED, useFailedModels } from "./model-failures";
-import { clearGap, cueCaptions, objectsByRoom, roomLine } from "./object-list-model";
+import { clearGap, cueCaptions, objectsByRoom, roomLine, type RoomGroup } from "./object-list-model";
 
 export interface ObjectListHandle {
   /** Focus the row of this object (or the selected row); false when there is none. */
@@ -85,8 +85,10 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   // By room in the order of the visit where there are rooms, in scene order where there are none.
   const rooms = useMemo(() => objectsByRoom(scene, inScene), [scene.settings, inScene]);
   const objects = useMemo(() => rooms?.groups.flatMap((group) => group.objects) ?? inScene, [rooms, inScene]);
-  const groups = (rooms?.groups ?? [{ id: "", label: "", stops: "", objects }]).map((group) => ({ ...group,
-    objects: needle && !group.label.toLowerCase().includes(needle) ? group.objects.filter((o) => o.name.toLowerCase().includes(needle)) : group.objects })).filter((group) => group.objects.length);
+  // A room is found by its own name, or as "Room 2" is written; "room" alone is not every room.
+  const inRoom = (group: RoomGroup) => !!group.id && (group.name.toLowerCase().includes(needle) || (/^room\s*\d/.test(needle) && group.label.toLowerCase().startsWith(needle)));
+  const groups = (rooms?.groups ?? [{ id: "", name: "", label: "", stops: "", objects }]).map((group) => ({ ...group,
+    objects: needle && !inRoom(group) ? group.objects.filter((o) => o.name.toLowerCase().includes(needle)) : group.objects })).filter((group) => group.objects.length);
   const shown = groups.flatMap((group) => group.objects), place = new Map(shown.map((o, i) => [o.id, i]));
   const Box = rooms ? "div" : "ul";
   const roomOf = (id?: string) => roomLine(rooms?.groups.find((group) => group.objects.some((o) => o.id === id)));
@@ -96,10 +98,17 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   const captions = useMemo(() => cueCaptions(scene), [scene.settings, scene.objects]);
 
   // A pick on the plan or in a caption brings its row into view without
-  // taking focus from wherever the person is working.
+  // taking focus from wherever the person is working. So does a move to
+  // another room, which takes the row with it.
+  const singleRoom = rooms?.groups.find((group) => group.objects.some((o) => o.id === single?.id))?.id;
   useEffect(() => {
-    if (single) rows.current.get(single.id)?.scrollIntoView?.({ block: "nearest" });
-  }, [single?.id]);
+    if (single && !hidden) rows.current.get(single.id)?.scrollIntoView?.({ block: "nearest" });
+  }, [single?.id, singleRoom, !rooms, hidden]);
+  // A row that is drawn again in another room, or when rooms come or go, keeps the focus it had.
+  const active = document.activeElement, focused = active instanceof HTMLElement ? active.dataset.objectListRow : undefined;
+  useLayoutEffect(() => {
+    if (focused && document.activeElement === document.body) rows.current.get(focused)?.focus({ preventScroll: true });
+  });
   useEffect(() => {
     if (optionsOpen && focusMeasure.current) {
       focusMeasure.current = false;
@@ -199,7 +208,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
         mobile ? "max-h-[calc(20vh-0.75rem)] shrink-0 gap-1 overflow-y-auto border-t bg-background px-2 py-1" : "gap-1.5 overflow-y-auto p-2 absolute left-2 top-12 z-20 max-h-[calc(100%-7.5rem)] w-60 rounded-md border bg-background/90")}>
       <div className="flex items-center gap-2">
         <h2 id={`${ids}-heading`} className="font-serif text-lg leading-none">Objects</h2>
-        <span className="text-muted-foreground">{objects.length}{mobile && !rooms ? "" : ` · ${order}`}</span>
+        <span className="text-muted-foreground">{objects.length}{mobile ? "" : ` · ${order}`}</span>
         {mobile && find}
         <Button ref={optionsButton} size="sm" variant="outline" type="button" className={cn("ml-auto", touch)}
           aria-expanded={optionsOpen} aria-controls={`${ids}-options`} onClick={() => setOptionsOpen((open) => !open)}>
@@ -255,9 +264,9 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
           style={mobile ? undefined : { minHeight: `${Math.min(shown.length, 3) * 1.75}rem` }}>
           {!rooms ? shown.map(row) : groups.map((group) => (
             <div key={group.id} role="group" aria-label={[group.label, group.stops].filter(Boolean).join(" · ")}>
-              <p aria-hidden className="flex items-baseline gap-2 px-2 pb-0.5 pt-1.5 text-muted-foreground">
-                <span className="min-w-0 truncate text-foreground" title={group.label}>{group.label}</span>
-                {group.stops && <span className="shrink-0">{group.stops}</span>}
+              <p aria-hidden className={cn("flex flex-wrap items-baseline gap-x-2 px-2 text-muted-foreground", !mobile && "pb-0.5 pt-1.5")}>
+                <span className="max-w-full truncate text-foreground" title={group.label}>{group.label}</span>
+                {group.stops && <span>{group.stops}</span>}
               </p>
               <ul role="presentation">{group.objects.map(row)}</ul>
             </div>
