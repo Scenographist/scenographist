@@ -49,7 +49,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
 import { deterministicBreakdown, THREE_ROOM_BRIEF } from "@shared/deterministic-breakdown";
 import { createFreeBreakdown, FreeDraftError, freeBreakdownRequestSchema, type FreeBreakdownRequest } from "@/lib/free-breakdown";
-import { CreationPanel, InterruptedCreation, type CreationStart, type DestinationState } from "./creation-panel";
+import { CreationPanel, InterruptedCreation, SAMPLE, type CreationStart, type DestinationState } from "./creation-panel";
 import { MIN_BRIEF_WORDS, briefReady, checkBrief, countWords, missingItems, type BriefCheck } from "./brief-check";
 /** A sample brief for "Use sample": illustrative text only, not a saved scene. */
 export const SAMPLE_BRIEF =
@@ -672,7 +672,8 @@ function BreakdownFlow({
       setChoicesBrief(request.brief);
       if (request.brief && !brief.trim()) setBrief(request.brief);
       setDiscipline(request.discipline);
-      setCreationStart(request.sample ?? "blank");
+      // The form offers one sample: an earlier one starts from it instead.
+      setCreationStart(request.sample ? SAMPLE : "blank");
       setFixed(true);
       setDimensions(request.bounds);
       destinationTouched.current = true;
@@ -1029,7 +1030,7 @@ function BreakdownFlow({
           <div className="flex flex-wrap gap-2">
             <Button disabled={busy} onClick={() => void startFree("manual")}>Write rows manually</Button>
             <Button variant="outline" disabled={busy || !brief.trim()} onClick={() => void startFree("deterministic")}>Parse explicit dimensions</Button>
-            <Button variant="outline" disabled={busy} onClick={() => {setBrief(THREE_ROOM_BRIEF);setStep(0);setPrecheck(null);}}>Use three-room sample</Button>
+            <Button variant="outline" disabled={busy} onClick={() => {setBrief(THREE_ROOM_BRIEF);setStep(0);setPrecheck(null);}}>Use three-room recipe</Button>
           </div>
           <p>Recipe: Name | set/prop/light/people | quantity | width x depth x height (each with units) | material. Prefix a room name with “room:”. Missing scale stays unresolved; edit manually instead. These actions do not analyze or attach images. Keep project reference files in Files; existing saved brief drafts are unchanged.</p>
         </>}

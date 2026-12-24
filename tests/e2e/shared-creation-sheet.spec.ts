@@ -53,7 +53,7 @@ test('every entry opens the same free sheet; Cancel writes nothing; one Try a sa
   await page.goto('/projects');
   await page.getByRole('button', { name: 'New scene · free' }).click();
   await panel(page).getByRole('radio', { name: /Try a sample/ }).check();
-  await expect(panel(page).getByLabel('Scene name', { exact: true })).toHaveValue('Three-room exhibition');
+  await expect(panel(page).getByLabel('Scene name', { exact: true })).toHaveValue('Harbour light exhibition');
   await panel(page).getByLabel('Project name', { exact: true }).fill('Synthetic sample project');
   const create = panel(page).getByRole('button', { name: /^Create project and scene/ });
   await create.dblclick();
@@ -61,14 +61,14 @@ test('every entry opens the same free sheet; Cancel writes nothing; one Try a sa
   const sceneId = new URL(page.url()).pathname.split('/').pop()!;
   // Sample rooms are dressable, so Studio quotes a price with POST …/estimate.
   // That quote creates no job and charges nothing.
-  await expect(page.getByRole('treeitem', { name: /Entrance/ })).toBeVisible();
+  await expect(page.getByRole('treeitem', { name: /Arrival/ })).toBeVisible();
   expect(writes.filter((write) => write !== `POST /api/scenes/${sceneId}/estimate`)).toEqual(['POST /api/scenes/create']);
   const projects = await (await context.request.get('/api/projects')).json() as { id: string; title: string }[];
   expect(projects.map((p) => p.title)).toEqual(['Synthetic sample project']);
   const scenes = await (await context.request.get(`/api/projects/${projects[0].id}/scenes`)).json() as { id: string }[];
   expect(scenes.map((s) => s.id)).toEqual([sceneId]);
   await page.reload();
-  for (const room of ['Entrance', 'Projection', 'Quiet exit']) await expect(page.getByRole('treeitem', { name: new RegExp(room) })).toBeVisible();
+  for (const room of ['Arrival', 'Archive', 'Reveal']) await expect(page.getByRole('treeitem', { name: new RegExp(room) })).toBeVisible();
   expect(await (await context.request.get(`/api/scenes/${sceneId}/jobs`)).json()).toBeNull();
   const usage = await (await context.request.get('/api/usage/scenes')).json() as { rows: { sceneId: string; credits: number | null }[] };
   expect(usage.rows.find((r) => r.sceneId === sceneId)).toMatchObject({ credits: null });

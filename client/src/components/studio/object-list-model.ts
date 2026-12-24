@@ -51,7 +51,8 @@ export function cueCaptions(scene: Pick<Scene, "settings" | "objects">): CueCapt
     .map((cue, index) => {
       const targets = new Set(cue.changes.flatMap((change) => {
         const track = tracks.get(change.trackId);
-        return track?.target.kind === "object" ? [track.target.id] : [];
+        // A light or a camera is a scene object too; zones, stops and media are not.
+        return track && ["object", "light", "camera"].includes(track.target.kind) ? [track.target.id] : [];
       }));
       return {
         id: cue.id,

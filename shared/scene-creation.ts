@@ -2,17 +2,26 @@ import { z } from 'zod';
 import { boundsSchema, disciplineSchema, validateScene, type Scene, type SceneObject } from './scene';
 import { layoutBreakdown, normalizeBreakdownRows } from './breakdown';
 import { deterministicBreakdown, THREE_ROOM_BRIEF } from './deterministic-breakdown';
+import { formatLengthIn } from './units';
+import { HARBOUR_LIGHT_SIZE, harbourLight } from './harbour-light';
 
-/** Free samples the creation sheet can start from. Each is a fixed explicit
- * recipe laid out on the server: no model call, no credits, no assets. */
+/** Free samples a creation request can name. Each is fixed content laid out on
+ * the server: no model call, no credits, no assets. */
 export const FREE_SAMPLES = {
+  'harbour-light': {
+    label: 'Harbour light exhibition',
+    summary: 'Arrival, Archive and Reveal, one route, three stops',
+  },
+  /** The sample before Harbour light. No longer offered; still accepted, so a
+   * request stored or sent before the change completes as it was asked. */
   'three-room': {
     label: 'Three-room exhibition',
     summary: 'Entrance, Projection and Quiet exit as measured room boxes',
-    brief: THREE_ROOM_BRIEF,
   },
 } as const;
 export type FreeSample = keyof typeof FREE_SAMPLES;
+/** The one sample the app offers. */
+export const CURRENT_SAMPLE = 'harbour-light' satisfies FreeSample;
 
 /** The longest brief kept with a scene, as for a breakdown. */
 export const MAX_BRIEF_LENGTH = 20_000;
@@ -73,13 +82,20 @@ function spaced(objects: SceneObject[], bounds: Scene['bounds']): SceneObject[] 
   });
 }
 
-/** The sample's objects laid out inside the requested bounds, or an error
+function threeRooms(bounds: Scene['bounds']): SceneObject[] {
+  const rows = normalizeBreakdownRows(deterministicBreakdown(THREE_ROOM_BRIEF).rows, THREE_ROOM_BRIEF, bounds);
+  return spaced(layoutBreakdown(rows, bounds).objects.map(o => ({ ...o, provenance: 'exact' as const })), bounds);
+}
+
+/** The sample's objects and settings inside the requested bounds, or an error
  * naming why they do not fit. Deterministic, so a replay builds the same scene. */
-export function sampleObjects(sample: FreeSample, bounds: Scene['bounds']): SceneObject[] {
-  const { brief } = FREE_SAMPLES[sample];
-  const rows = normalizeBreakdownRows(deterministicBreakdown(brief).rows, brief, bounds);
-  const objects = spaced(layoutBreakdown(rows, bounds).objects.map(o => ({ ...o, provenance: 'exact' as const })), bounds);
-  const violations = validateScene({ id: 'sample', projectId: 'sample', title: 'Sample', discipline: 'stage', revision: 0, settings: {}, bounds, objects });
+export function sampleContent(sample: FreeSample, bounds: Scene['bounds']): Pick<Scene, 'objects' | 'settings'> {
+  if (sample === 'harbour-light' && (['width', 'depth', 'height'] as const).some(axis => bounds[axis] < HARBOUR_LIGHT_SIZE[axis])) {
+    const { width, depth, height } = HARBOUR_LIGHT_SIZE;
+    throw new Error(`${FREE_SAMPLES[sample].label} needs a scene of at least ${[width, depth, height].map(v => formatLengthIn(v)).join(' × ')}; enlarge the scene or start blank`);
+  }
+  const content = sample === 'harbour-light' ? harbourLight(bounds) : { objects: threeRooms(bounds), settings: {} };
+  const violations = validateScene({ id: 'sample', projectId: 'sample', title: 'Sample', discipline: 'stage', revision: 0, bounds, ...content });
   if (violations.length) throw new Error('The sample does not fit these scene dimensions; enlarge the scene or start blank');
-  return objects;
+  return content;
 }

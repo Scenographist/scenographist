@@ -75,12 +75,12 @@ it("several projects: the most recent is selected, Change picks another, and Try
   fireEvent.change(picker, { target: { value: "older" } });
   expect(within(panel).getByTestId("creation-destination").textContent).toBe("Harbour light exhibition");
   fireEvent.click(within(panel).getByRole("radio", { name: /Try a sample/ }));
-  expect(within(panel).getByLabelText(/Scene name/)).toHaveProperty("value", "Three-room exhibition");
+  expect(within(panel).getByLabelText(/Scene name/)).toHaveProperty("value", "Harbour light exhibition");
   fireEvent.change(within(panel).getByRole("combobox", { name: "Discipline" }), { target: { value: "game" } });
   fireEvent.click(within(panel).getByRole("button", { name: /^Create scene/ }));
   await waitFor(() => expect(navigate).toHaveBeenCalled());
   expect(bodies).toHaveLength(1);
-  expect(bodies[0]).toMatchObject({ project: { kind: "existing", id: "older" }, sample: "three-room", discipline: "game", title: "Three-room exhibition" });
+  expect(bodies[0]).toMatchObject({ project: { kind: "existing", id: "older" }, sample: "harbour-light", discipline: "game", title: "Harbour light exhibition" });
 });
 
 it("an entry with a project (Studio) keeps that destination", async () => {
@@ -136,7 +136,7 @@ it("an interrupted creation keeps its choices and retries the same request once,
   fireEvent.click(within(panel).getByRole("button", { name: /^Create scene/ }));
   const interrupted = await screen.findByTestId("creation-interrupted");
   expect(within(interrupted).getByRole("status").textContent).toMatch(/▲\s*Not confirmed · connection lost \d/);
-  expect(interrupted.textContent).toContain("Try a sample · Three-room exhibition · Free");
+  expect(interrupted.textContent).toContain("Try a sample · Harbour light exhibition · Free");
   expect(interrupted.textContent).toContain("Mirror pavilion");
   expect(within(interrupted).getByRole("alert").textContent).toContain("Creation was not acknowledged");
   fireEvent.click(within(interrupted).getByRole("button", { name: "Retry once" }));

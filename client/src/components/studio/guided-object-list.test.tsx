@@ -55,6 +55,12 @@ it("reads the stored score's cues in playback order as captions naming their obj
   const captions = cueCaptions(scene(benches, { [PLAYBACK_SETTINGS_KEY]: score() }));
   expect(captions.map((c) => c.label)).toEqual(["Arrival", "Archive"]);
   expect(captions[1].objects).toEqual([{ id: "Bench 2", name: "Bench 2" }]);
+  // A light is a scene object too; a zone is not one.
+  for (const [kind, names] of [["light", ["Bench 2"]], ["zone", []]] as const) {
+    const lit = score();
+    lit.tracks[0] = { ...lit.tracks[0], target: { kind, id: "Bench 2" } };
+    expect(cueCaptions(scene(benches, { [PLAYBACK_SETTINGS_KEY]: lit }))[1].objects.map((o) => o.name)).toEqual(names);
+  }
   expect(cueCaptions(scene(benches))).toEqual([]);
   expect(cueCaptions(scene(benches, { [PLAYBACK_SETTINGS_KEY]: { version: 999 } }))).toEqual([]);
 });
