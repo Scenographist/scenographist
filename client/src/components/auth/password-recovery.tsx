@@ -79,7 +79,7 @@ export function RequestRecovery({ email, onEmail, returnTo, onBack }: {
           </p>
           <p className="text-sm text-muted-foreground">
             Nothing after a few minutes? Check spam, or whether you signed up with Google or X instead. Each account
-            gets up to three links an hour.
+            can have three working links at a time.
           </p>
           <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => setSent(false)} data-testid="button-recovery-again">
             Send another link

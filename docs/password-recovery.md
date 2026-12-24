@@ -13,14 +13,15 @@ and the API answers 503 to everyone.
    so it is not sent to a server or in a Referer header. The page removes it from the
    address bar.
 3. **The new password** goes to `POST /api/auth/password/reset`. It signs the account
-   out everywhere, disconnects its connected apps and cancels its other links. The person then signs in as usual.
+   out everywhere, disconnects its connected apps and cancels its other links. The person then signs in as usual. A sign-in
+   that had already checked the old password is refused, and a notice of the change is emailed.
 
 ## Rules
 
 | Rule | Value |
 | --- | --- |
 | Link lifetime | 30 minutes, one use |
-| Links per account | 3 an hour; more requests get the same answer and no email |
+| Links per account | 3 usable at a time; more requests get the same answer and no email. A refused request therefore always means a working link is in the mailbox, so nobody else can block a recovery |
 | Requests per network address | the sign-in limit, 10 a minute, shared with sign-in and registration |
 | Stored | a hash of the token, never the token |
 | Link address | `PUBLIC_ORIGIN` only, never the request's own host |

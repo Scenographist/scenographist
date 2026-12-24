@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../index";
 import { hashToken } from "../auth/session";
 import type { Env } from "../env";
-import { RESET_LIMIT_PER_HOUR, RESET_TTL_SECONDS } from "../services/password-recovery";
+import { RESET_LIMIT, RESET_TTL_SECONDS } from "../services/password-recovery";
 import { signInReturn } from "../../shared/sign-in-return";
 import { TEST_ORIGIN, json, registerUser, requestAs, requestWithBearer, resetDatabase, type TestUser } from "./helpers";
 
@@ -89,17 +89,21 @@ describe("asking for a link", () => {
     expect(JSON.stringify(row)).not.toContain(token);
   });
 
-  it("sends an account at most three links an hour, and still answers the same", async () => {
+  it("sends no more than three usable links at a time, so a refusal always means one is in the mailbox", async () => {
     await registerUser("alice@example.com");
     await registerUser("bob@example.com");
-    for (let i = 0; i < RESET_LIMIT_PER_HOUR + 2; i++) expect((await forgot("alice@example.com")).status).toBe(202);
-    expect(outbox).toHaveLength(RESET_LIMIT_PER_HOUR);
+    for (let i = 0; i < RESET_LIMIT + 2; i++) expect((await forgot("alice@example.com")).status).toBe(202);
+    expect(outbox).toHaveLength(RESET_LIMIT);
     await forgot("bob@example.com");
     expect(outbox.at(-1)!.to).toBe("bob@example.com");
+    // Someone else asked for all three. Once those links stop working, the owner can ask again at once.
+    await env.DB.prepare("UPDATE password_resets SET created_at = created_at - ?1, expires_at = expires_at - ?1").bind(RESET_TTL_SECONDS).run();
+    await forgot("alice@example.com");
+    expect(outbox).toHaveLength(RESET_LIMIT + 2);
+    expect((await reset(tokenOf(outbox.at(-1)!))).status).toBe(200);
+    // Aged-out rows are gone, so the table does not grow.
     await env.DB.prepare("UPDATE password_resets SET created_at = created_at - 3601").run();
     await forgot("alice@example.com");
-    expect(outbox.at(-1)!.to).toBe("alice@example.com");
-    // Aged-out rows are gone, so the table does not grow.
     expect(await count("SELECT COUNT(*) AS n FROM password_resets")).toBe(1);
   });
 
@@ -203,6 +207,45 @@ describe("using a link", () => {
     const [won, lost] = statuses[0] === 200 ? ["password-from-one", "password-from-two"] : ["password-from-two", "password-from-one"];
     expect((await login("alice@example.com", won)).status).toBe(200);
     expect((await login("alice@example.com", lost)).status).toBe(401);
+  });
+
+  it("refuses a sign-in that checked the old password before the reset finished", async () => {
+    await registerUser("alice@example.com");
+    await forgot("alice@example.com");
+    const token = tokenOf(outbox[0]);
+    // The account row is read, the reset completes, and only then does the sign-in go on.
+    const prepare = (sql: string) => {
+      const statement = env.DB.prepare(sql);
+      if (!sql.startsWith("SELECT u.*")) return statement;
+      return { bind: (...args: unknown[]) => ({ first: async () => {
+        const row = await statement.bind(...args).first();
+        expect((await reset(token)).status).toBe(200);
+        return row;
+      } }) };
+    };
+    const on = withSettings({ DB: { prepare, batch: (all: D1PreparedStatement[]) => env.DB.batch(all) } });
+    const res = await call("/api/auth/login", { email: "alice@example.com", password: OLD }, { on });
+    expect(res.status).toBe(401);
+    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(await count("SELECT COUNT(*) AS n FROM sessions")).toBe(0);
+  });
+
+  it("tells the account that its password changed, and a failed notice does not undo the reset", async () => {
+    await registerUser("alice@example.com");
+    await forgot("alice@example.com");
+    expect((await reset(tokenOf(outbox[0]))).status).toBe(200);
+    expect(outbox[1]).toMatchObject({ to: "alice@example.com", subject: "Your Scenographist password was changed" });
+    expect(outbox[1].text).not.toMatch(/#reset=|a-different-passphrase/);
+    await forgot("alice@example.com");
+    const token = tokenOf(outbox[2]);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    mailer.mockRejectedValue(new Error("rejected alice@example.com"));
+    expect((await reset(token, "third-password-here")).status).toBe(200);
+    expect(logged.mock.calls).toEqual([["Password change notice was not sent"]]);
+    logged.mockRestore();
+    expect((await login("alice@example.com", "third-password-here")).status).toBe(200);
+    expect((await reset("unknown")).status).toBe(410);
+    expect(outbox).toHaveLength(3);
   });
 
   it("refuses an expired, unknown or stored-hash token without touching the account", async () => {

@@ -17,7 +17,8 @@ import { evaluateCapabilities } from "./capabilities";
 import { serverOrigin } from "./oauth";
 
 export const RESET_TTL_SECONDS = 30 * 60;
-export const RESET_LIMIT_PER_HOUR = 3;
+/** Usable links an account may have at once. A refused request always means one is already in the mailbox. */
+export const RESET_LIMIT = 3;
 const HOUR = 60 * 60;
 const NO_ORIGIN = "https://unset.invalid";
 
@@ -50,9 +51,9 @@ export async function sendRecoveryLink(env: Env, origin: string, email: string, 
       `INSERT INTO password_resets (id, user_id, created_at, expires_at)
        SELECT ?1, u.id, ?2, ?3 FROM users u
         WHERE u.email = ?4 AND u.password_hash IS NOT NULL
-          AND (SELECT COUNT(*) FROM password_resets r WHERE r.user_id = u.id) < ?5
+          AND (SELECT COUNT(*) FROM password_resets r WHERE r.user_id = u.id AND r.used_at IS NULL AND r.expires_at > ?2) < ?5
        RETURNING id`,
-    ).bind(id, at, at + RESET_TTL_SECONDS, email.toLowerCase(), RESET_LIMIT_PER_HOUR),
+    ).bind(id, at, at + RESET_TTL_SECONDS, email.toLowerCase(), RESET_LIMIT),
   ]);
   if (!created.results.length) return;
   try {
@@ -77,22 +78,42 @@ export async function sendRecoveryLink(env: Env, origin: string, email: string, 
   }
 }
 
-/** Set a new password with a link's token. False when the link is unknown, used or expired. */
-export async function resetPassword(env: Env, token: string, password: string): Promise<boolean> {
+/** Set a new password with a link's token. Returns the account's address, or null when the link is unknown, used or expired. */
+export async function resetPassword(env: Env, token: string, password: string): Promise<string | null> {
   const id = await hashToken(token);
   const usable = "SELECT user_id FROM password_resets WHERE id = ? AND used_at IS NULL AND expires_at > ?";
   // Checked first only to spare the hashing; the batch below decides.
-  if (!(await env.DB.prepare(usable).bind(id, seconds()).first())) return false;
+  if (!(await env.DB.prepare(usable).bind(id, seconds()).first())) return null;
   const passwordHash = await hashPassword(password);
   const at = seconds();
   // One transaction, with the link marked used last, so of two requests with the
   // same link the second finds it used in every statement and changes nothing.
-  const [updated] = await env.DB.batch([
+  const [updated] = await env.DB.batch<{ email: string }>([
     env.DB.prepare(
-      `UPDATE users SET password_hash = ?, updated_at = ? WHERE password_hash IS NOT NULL AND id = (${usable})`,
+      `UPDATE users SET password_hash = ?, updated_at = ? WHERE password_hash IS NOT NULL AND id = (${usable}) RETURNING email`,
     ).bind(passwordHash, now(), id, at),
     ...endAccessStatements(env.DB, usable, [id, at]),
     env.DB.prepare(`UPDATE password_resets SET used_at = ? WHERE used_at IS NULL AND user_id = (${usable})`).bind(at, id, at),
   ]);
-  return updated.meta.changes === 1;
+  return updated.results[0]?.email ?? null;
+}
+
+/** Tell the account that its password changed. A failure changes nothing: the reset is already done. */
+export async function sendPasswordChangedNotice(env: Env, email: string): Promise<void> {
+  if (!env.AUTH_EMAIL || !env.AUTH_EMAIL_FROM) return;
+  try {
+    await env.AUTH_EMAIL.send({
+      to: email,
+      from: env.AUTH_EMAIL_FROM,
+      subject: "Your Scenographist password was changed",
+      text: [
+        "The password of your Scenographist account was just changed with a recovery link sent to this address.",
+        "You were signed out everywhere and your connected apps were disconnected.",
+        "",
+        "If this was not you, someone else can read your email. Secure your mailbox first, then ask for a new recovery link on the login page.",
+      ].join("\n"),
+    });
+  } catch {
+    console.error("Password change notice was not sent");
+  }
 }

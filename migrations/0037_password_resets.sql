@@ -1,6 +1,5 @@
 -- #844. One row per recovery link sent. Only a hash of the link's token is kept,
--- so a leaked row cannot be used. Used rows stay until they age out: they count
--- towards the per-account hourly limit.
+-- so a leaked row cannot be used. Rows are deleted an hour after they were made.
 CREATE TABLE password_resets (
   id          TEXT PRIMARY KEY,
   user_id     TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,

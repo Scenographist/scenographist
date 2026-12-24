@@ -143,7 +143,7 @@
     },
     {
       "name": "0037_password_resets.sql",
-      "sha256": "52e953e0ea86d00541afc4bd849b7df49126c78bc0c18085d30db326a77ff4fc"
+      "sha256": "2246a545948ac4608944f22b1dee4b438743b51b93b03b3ef5531da1498634c6"
     }
   ],
   "durableObjects": [

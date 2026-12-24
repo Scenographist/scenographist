@@ -12,7 +12,7 @@ import { recordAuthEvent } from "../middleware/telemetry";
 import { bootstrapSuperAdmin, isSuperAdminSession } from "../services/admin/grants";
 import { deleteCookie, getCookie } from "hono/cookie";
 import { OAUTH_RESUME_COOKIE } from "../services/oauth";
-import { recoveryOrigin, resetPassword, sendRecoveryLink } from "../services/password-recovery";
+import { recoveryOrigin, resetPassword, sendPasswordChangedNotice, sendRecoveryLink } from "../services/password-recovery";
 import { isAppPage } from "../../shared/sign-in-return";
 
 const auth = new Hono<AppEnv>();
@@ -140,7 +140,8 @@ auth.post("/api/auth/login", async (c) => {
     throw failed(invalid);
   }
 
-  await createSession(c, row.id, "password");
+  // A password reset that finished since the row was read must not leave this session behind.
+  if (!(await createSession(c, row.id, "password", undefined, row.password_hash))) throw failed(invalid);
   recordAuthEvent(c, "signin.success.password");
   return c.json(redactPrivileged(toSessionUser(row), row.privileged));
 });
@@ -169,9 +170,12 @@ auth.post("/api/auth/password/reset", async (c) => {
   if (!parsed.success) {
     throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
   }
-  if (!(await resetPassword(c.env, parsed.data.token, parsed.data.password))) {
+  const email = await resetPassword(c.env, parsed.data.token, parsed.data.password);
+  if (!email) {
     throw new ApiError(410, "This link has expired or was already used. Ask for a new one.");
   }
+  recordAuthEvent(c, "password.reset");
+  c.executionCtx.waitUntil(sendPasswordChangedNotice(c.env, email));
   deleteCookie(c, SESSION_COOKIE, { path: "/" });
   return c.json({ message: "Password changed" });
 });
