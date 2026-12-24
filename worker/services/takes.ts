@@ -9,6 +9,7 @@ import { toTake, type TakeRow } from "../db/rows";
 import { takeId, now } from "../lib/ids";
 import { ApiError, notFound } from "../lib/errors";
 import { sceneRequest, writeScene } from "./scene";
+import { liveScene } from "../db/deleted";
 import {
   MAX_SCENE_BYTES,
   MAX_SCENE_OBJECTS,
@@ -104,7 +105,7 @@ export async function createTake(
 }
 
 export async function ownedTake(env: Env, userId: string, id: string) {
-  const row = await env.DB.prepare("SELECT * FROM takes WHERE id = ? AND user_id = ?")
+  const row = await env.DB.prepare(`SELECT * FROM takes WHERE id = ? AND user_id = ? AND ${liveScene("takes.scene_id")}`)
     .bind(id, userId)
     .first<TakeRow & { snapshot: string }>();
   if (!row) throw notFound("Take not found");

@@ -5,6 +5,7 @@ import { defaultTakeCamera } from '../../shared/takes';
 import { ownedProject } from '../routes/projects';
 import { projectId, sceneId, takeId, now } from '../lib/ids';
 import { ApiError } from '../lib/errors';
+import { liveProject, liveScene } from '../db/deleted';
 import { toScene, type SceneRow } from '../db/rows';
 
 interface Receipt { request: string; project_id: string; scene_id: string; take_id: string; completed: number; created_at: string }
@@ -43,15 +44,15 @@ export async function createFreeScene(env: Env, userId: string, input: SceneCrea
       .bind(receipt.project_id, userId, input.project.title, input.project.category,
         JSON.stringify({styles:[],mood:'',colorPalette:'',budgetLevel:'medium'}), '{}', receipt.created_at, receipt.created_at, userId, input.requestId));
     statements.push(env.DB.prepare(`INSERT INTO scenes(id,user_id,project_id,title,discipline,bounds,graph,revision,created_at,updated_at)
-      SELECT ?,?,?,?,?,?,?,0,?,? WHERE EXISTS (${pending})`)
-      .bind(scene.id,userId,scene.projectId,scene.title,scene.discipline,JSON.stringify(scene.bounds),JSON.stringify(scene),receipt.created_at,receipt.created_at,userId,input.requestId));
+      SELECT ?,?,p.id,?,?,?,?,0,?,? FROM projects p WHERE p.id=? AND ${liveProject('p.id')} AND EXISTS (${pending})`)
+      .bind(scene.id,userId,scene.title,scene.discipline,JSON.stringify(scene.bounds),JSON.stringify(scene),receipt.created_at,receipt.created_at,scene.projectId,userId,input.requestId));
     statements.push(env.DB.prepare(`INSERT INTO takes(id,scene_id,user_id,number,name,summary,snapshot,scene_revision,created_at)
       SELECT ?,?,?,1,'Take 1','first take',?,0,? WHERE EXISTS (${pending})`)
       .bind(receipt.take_id,scene.id,userId,JSON.stringify(scene),receipt.created_at,userId,input.requestId));
     statements.push(env.DB.prepare('UPDATE scene_creations SET completed=1 WHERE user_id=? AND request_id=?').bind(userId,input.requestId));
     await env.DB.batch(statements);
   }
-  const row = await env.DB.prepare('SELECT * FROM scenes WHERE id=? AND user_id=?').bind(receipt.scene_id,userId).first<SceneRow>();
+  const row = await env.DB.prepare(`SELECT * FROM scenes WHERE id=? AND user_id=? AND ${liveScene('scenes.id')}`).bind(receipt.scene_id,userId).first<SceneRow>();
   if (!row) throw new ApiError(409, 'This creation completed, but its scene was deleted; start a new scene');
   return toScene(row);
 }

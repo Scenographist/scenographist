@@ -16,6 +16,7 @@ import type {
 } from "../../shared/schema";
 import type { Discipline, Scene, SceneObject } from "../../shared/scene";
 import { hasColumns } from "../lib/schema-probe";
+import { liveJob, liveScene } from "../db/deleted";
 import { objectChanged } from "./review";
 
 interface SummaryRow {
@@ -135,7 +136,7 @@ async function failedJobs(db: D1Database, userId: string): Promise<{ counted: Ne
         scoped
           ? `SELECT j.id, j.status, ${reason} AS error, j.updated_at AS at, j.scene_id AS scene_id, s.title AS title FROM generation_jobs j
              LEFT JOIN scenes s ON s.id=j.scene_id AND s.user_id=j.user_id
-             WHERE j.user_id=? AND j.status IN ('failed','interrupted')${superseded}${notCancelled}`
+             WHERE j.user_id=? AND ${liveJob("j")} AND j.status IN ('failed','interrupted')${superseded}${notCancelled}`
           : `SELECT j.id, j.status, ${reason} AS error, j.updated_at AS at, NULL AS scene_id, NULL AS title FROM generation_jobs j
              WHERE j.user_id=? AND j.status IN ('failed','interrupted')${superseded}${notCancelled}`,
       ),
@@ -208,7 +209,7 @@ async function pendingReviews(db: D1Database, userId: string, now = Date.now()):
       capped(
         `SELECT l.id, l.scene_id, s.title, l.take_name, l.created_at AS at FROM review_links l
          JOIN scenes s ON s.id=l.scene_id AND s.user_id=l.user_id
-         WHERE l.user_id=? AND l.revoked_at IS NULL
+         WHERE l.user_id=? AND l.revoked_at IS NULL AND ${liveScene("s.id")}
            AND (l.expires_at IS NULL OR l.expires_at='' OR julianday(l.expires_at) > julianday(?))
            AND NOT EXISTS (SELECT 1 FROM review_decisions d WHERE d.link_id=l.id)`,
       ),
@@ -235,7 +236,7 @@ async function openComments(db: D1Database, userId: string): Promise<WithItems> 
       capped(
         `SELECT c.id, c.scene_id, s.title, c.author_name, substr(c.body, 1, 140) AS body, c.pin_number, c.created_at AS at
          FROM review_comments c JOIN scenes s ON s.id=c.scene_id
-         WHERE s.user_id=? AND c.resolved_at IS NULL AND c.parent_id IS NULL`,
+         WHERE s.user_id=? AND ${liveScene("s.id")} AND c.resolved_at IS NULL AND c.parent_id IS NULL`,
       ),
     )
     .bind(userId)
@@ -268,7 +269,7 @@ async function decisionsWaiting(db: D1Database, userId: string): Promise<WithIte
              ROW_NUMBER() OVER (PARTITION BY d.scene_id ORDER BY d.created_at DESC, d.rowid DESC) AS latest
            FROM review_decisions d JOIN scenes s ON s.id=d.scene_id
            LEFT JOIN review_links l ON l.id=d.link_id AND l.user_id=s.user_id
-           WHERE s.user_id=?
+           WHERE s.user_id=? AND ${liveScene("s.id")}
          ) x
          WHERE x.latest=1
            AND (x.take_id IS NULL OR x.take_id=''
@@ -403,7 +404,7 @@ const dashboard = new Hono<AppEnv>();
 dashboard.get("/api/dashboard/scenes", async (c) => {
   const userId = c.get("userId");
   const { results } = await c.env.DB.prepare(
-    "SELECT id,project_id,title,discipline,bounds,graph,stage,updated_at FROM scenes WHERE user_id=? ORDER BY updated_at DESC",
+    `SELECT id,project_id,title,discipline,bounds,graph,stage,updated_at FROM scenes WHERE user_id=? AND ${liveScene("scenes.id")} ORDER BY updated_at DESC`,
   )
     .bind(userId)
     .all<SummaryRow>();
@@ -451,7 +452,7 @@ dashboard.get("/api/usage/scenes", async (c) => {
   const available = await hasColumns(c.env.DB, "generation_jobs", "kind", "scene_id", "cost_credits");
   if (!available) {
     const { results } = await c.env.DB.prepare(
-      "SELECT id,title FROM scenes WHERE user_id=? ORDER BY updated_at DESC",
+      `SELECT id,title FROM scenes WHERE user_id=? AND ${liveScene("scenes.id")} ORDER BY updated_at DESC`,
     )
       .bind(userId)
       .all<{ id: string; title: string }>();
@@ -469,7 +470,7 @@ dashboard.get("/api/usage/scenes", async (c) => {
        SUM(CASE WHEN j.kind='object' THEN 1 ELSE 0 END) AS objects,
        SUM(CASE WHEN j.kind='world' THEN 1 ELSE 0 END) AS worlds
      FROM scenes s LEFT JOIN generation_jobs j ON j.scene_id=s.id AND j.user_id=s.user_id
-     WHERE s.user_id=? GROUP BY s.id ORDER BY s.updated_at DESC`,
+     WHERE s.user_id=? AND ${liveScene("s.id")} GROUP BY s.id ORDER BY s.updated_at DESC`,
   )
     .bind(userId)
     .all<{ id: string; title: string; credits: number | null; priced: number; objects: number | null; worlds: number | null }>();

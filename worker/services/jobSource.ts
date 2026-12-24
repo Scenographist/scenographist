@@ -2,6 +2,7 @@ import type { Env } from "../env";
 import type { Scene } from "../../shared/scene";
 import { ApiError } from "../lib/errors";
 import { sceneRequest } from "./scene";
+import { liveScene } from "../db/deleted";
 
 /** Repeat before submission and polling, which may initiate a paid next stage. */
 export async function assertJobSource(
@@ -17,7 +18,7 @@ export async function assertJobSource(
 ) {
   if (!job.sceneId) return;
   if (
-    !(await env.DB.prepare("SELECT id FROM scenes WHERE id = ? AND user_id = ?")
+    !(await env.DB.prepare(`SELECT id FROM scenes WHERE id = ? AND user_id = ? AND ${liveScene("scenes.id")}`)
       .bind(job.sceneId, job.userId)
       .first())
   )

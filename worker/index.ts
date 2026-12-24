@@ -3,6 +3,8 @@ import "../shared/registrations";
 import { createBreakdownRoutes } from "./routes/breakdown";
 import type { BreakdownModel } from "./services/breakdown";
 import sceneRoutes from "./routes/scenes";
+import deletedRoutes from "./routes/deleted";
+import { sweepDeleted } from "./services/deletions";
 import { capabilityInventory, publicInventory } from "./services/capabilities";
 import dashboardRoutes from "./routes/dashboard";
 import { createJobRoutes, type JobServices } from "./routes/jobs";
@@ -139,6 +141,8 @@ export function createApp(
     return c.json(publicInventory(await capabilityInventory(c.env)));
   });
 
+  // First: it answers DELETE for projects and scenes, and hides what is deleted.
+  app.route("/", deletedRoutes);
   app.route("/", createBreakdownRoutes(breakdownModel));
   app.route("/", sceneRoutes);
   app.route("/", createPartRoutes());
@@ -205,6 +209,8 @@ export { GenerationJob } from "./durable/GenerationJob";
 export default {
   fetch: app.fetch,
   scheduled: (controller: ScheduledController, env: Env, ctx: ExecutionContext) => {
+    // Recently deleted: what is past its 30 days goes for good.
+    ctx.waitUntil(sweepDeleted(env,controller.scheduledTime).catch(()=>{console.warn("Final deletion sweep failed");}));
     ctx.waitUntil(pruneTelemetry(env,controller.scheduledTime).catch(()=>{console.warn("Telemetry retention failed");}));
     // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).
     ctx.waitUntil(recoverExports(env).catch(()=>{console.warn("Export recovery sweep failed");}));

@@ -18,7 +18,8 @@ import {
   type Scene,
 } from "../../shared/scene";
 import { sceneRequest, writeScene } from "../services/scene";
-import { ApiError } from "../lib/errors";
+import { ApiError, notFound } from "../lib/errors";
+import { liveProject, liveScene } from "../db/deleted";
 import { createTake, readScene } from "../services/takes";
 import { sceneCreationSchema } from "../../shared/scene-creation";
 import { createFreeScene } from "../services/scene-creation";
@@ -69,21 +70,24 @@ export async function createScene(
     revision: 0,
   };
   const time = now();
-  await env.DB.prepare(
-    "INSERT INTO scenes(id,user_id,project_id,title,discipline,bounds,graph,revision,created_at,updated_at) VALUES(?,?,?,?,?,?,?,0,?,?)",
+  // Checked again in the insert: a project deleted meanwhile must not gain a live scene.
+  const added = await env.DB.prepare(
+    `INSERT INTO scenes(id,user_id,project_id,title,discipline,bounds,graph,revision,created_at,updated_at)
+     SELECT ?,?,p.id,?,?,?,?,0,?,? FROM projects p WHERE p.id=? AND ${liveProject("p.id")}`,
   )
     .bind(
       scene.id,
       userId,
-      projectId,
       scene.title,
       scene.discipline,
       JSON.stringify(scene.bounds),
       JSON.stringify(scene),
       time,
       time,
+      projectId,
     )
     .run();
+  if (!added.meta.changes) throw notFound("Project not found");
   return scene;
 }
 const scenes = new Hono<AppEnv>();
@@ -94,7 +98,7 @@ scenes.post("/api/scenes/create", async c => {
 scenes.get("/api/projects/:id/scenes", async (c) => {
   await ownedProject(c.env.DB, c.req.param("id"), c.get("userId"));
   const { results } = await c.env.DB.prepare(
-    "SELECT * FROM scenes WHERE project_id=? AND user_id=? ORDER BY updated_at DESC",
+    `SELECT * FROM scenes WHERE project_id=? AND user_id=? AND ${liveScene("scenes.id")} ORDER BY updated_at DESC`,
   )
     .bind(c.req.param("id"), c.get("userId"))
     .all<SceneRow>();
