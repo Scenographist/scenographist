@@ -184,6 +184,7 @@ const ACCESS: Record<string, Access> = {
   "PUT /api/scenes/:id": "owner",
   "DELETE /api/scenes/:id": "owner",
   "GET /api/scenes/:id/live": "owner",
+  "GET /api/scenes/:id/brief": "owner",
   "GET /api/scenes/:id/ops": "owner",
   "POST /api/scenes/:id/ops": "owner",
   "GET /api/scenes/:id/takes": "owner",

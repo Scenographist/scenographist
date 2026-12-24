@@ -21,7 +21,7 @@ import { sceneRequest, writeScene } from "../services/scene";
 import { ApiError } from "../lib/errors";
 import { createTake, readScene } from "../services/takes";
 import { sceneCreationSchema } from "../../shared/scene-creation";
-import { createFreeScene, creationOutcome } from "../services/scene-creation";
+import { createFreeScene, creationOutcome, sceneBrief } from "../services/scene-creation";
 import { NATIVE_COMPOSITION_KEY, nativeCompositionSchema, nativeRegenerationDiff } from "../../shared/native/composition";
 
 const nativePreviewSchema = z.object({
@@ -95,6 +95,10 @@ scenes.post("/api/scenes/create", async c => {
 scenes.get("/api/scene-creations/:id", async c => {
   c.header("Cache-Control", "private, no-store");
   return c.json(await creationOutcome(c.env, c.get("userId"), c.req.param("id")));
+});
+scenes.get("/api/scenes/:id/brief", async c => {
+  c.header("Cache-Control", "private, no-store");
+  return c.json(await sceneBrief(c.env, c.get("userId"), c.req.param("id")));
 });
 scenes.get("/api/projects/:id/scenes", async (c) => {
   await ownedProject(c.env.DB, c.req.param("id"), c.get("userId"));

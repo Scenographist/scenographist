@@ -14,6 +14,11 @@ export const FREE_SAMPLES = {
 } as const;
 export type FreeSample = keyof typeof FREE_SAMPLES;
 
+/** The longest brief kept with a scene, as for a breakdown. */
+export const MAX_BRIEF_LENGTH = 20_000;
+/** What a manual breakdown started without a brief carries in its place. */
+export const NO_BRIEF_TEXT = 'Manual scene elements';
+
 /** Free authoring only: callers cannot select a subscription tier or a model. */
 export const sceneCreationSchema = z.object({
   requestId: z.uuid(),
@@ -27,8 +32,14 @@ export const sceneCreationSchema = z.object({
   bounds: boundsSchema.default({ width: 24, depth: 18, height: 12 }),
   /** Start from a free sample instead of an empty plan (#353). */
   sample: z.enum(Object.keys(FREE_SAMPLES) as [FreeSample, ...FreeSample[]]).optional(),
+  /** The brief the scene was started from (#362), kept whole with the caller's
+   * own creation receipt: never in the scene, its takes, shares or exports. */
+  brief: z.string().max(MAX_BRIEF_LENGTH).refine(text => !!text.trim(), 'The brief is empty').optional(),
 }).strict();
 export type SceneCreation = z.infer<typeof sceneCreationSchema>;
+
+/** GET /api/scenes/:id/brief: the text the scene was started from, for its owner only. */
+export interface SceneBrief { brief: string | null }
 
 /** What the server knows of a creation request whose reply was lost (#543):
  * GET /api/scene-creations/:requestId. */

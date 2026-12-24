@@ -2,7 +2,7 @@ import { env } from 'cloudflare:test';
 import { beforeEach, expect, it } from 'vitest';
 import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from './helpers';
 import type { Scene } from '../../shared/scene';
-import { sampleObjects } from '../../shared/scene-creation';
+import { NO_BRIEF_TEXT, sampleObjects } from '../../shared/scene-creation';
 let user: TestUser;
 beforeEach(async () => { await resetDatabase(); user = await registerUser('free-creation@example.test'); });
 const input = () => ({ requestId: crypto.randomUUID(), project: { kind: 'new', title: 'First production', category: 'stage-design' },
@@ -111,6 +111,66 @@ it('does not call an interrupted, uncommitted creation saved', async () => {
   expect((await lookUp(body.requestId)).status).toBe(404);
   const scene = await (await create(body)).json() as Scene;
   expect(await (await lookUp(body.requestId)).json()).toMatchObject({ state: 'saved', scene: { id: scene.id } });
+});
+
+const BRIEF = `INT. SYNTHETIC HALL, NIGHT.\n${'A ring truss over three stepped platforms. '.repeat(12)}Last words of the brief.`;
+const readBrief = (id: string, owner = user) => requestAs(owner, `/api/scenes/${id}/brief`);
+it('keeps the whole brief with a free scene for its owner only, outside the scene and its takes', async () => {
+  const body = { ...input(), brief: BRIEF };
+  const created = await create(body);
+  expect(created.status).toBe(201);
+  const text = await created.text();
+  const scene = JSON.parse(text) as Scene;
+  expect(text).not.toContain('Last words');
+  const read = await readBrief(scene.id);
+  expect(read.headers.get('cache-control')).toContain('no-store');
+  expect(await read.json()).toEqual({ brief: BRIEF });
+  // A take, and so a review link or an export made from it, never carries it.
+  const row = await env.DB.prepare('SELECT t.snapshot, s.graph FROM takes t JOIN scenes s ON s.id=t.scene_id WHERE s.id=?').bind(scene.id).first<{ snapshot: string; graph: string }>();
+  expect(row!.snapshot + row!.graph).not.toContain('Last words');
+  // The same request again is the same scene; another brief is another request.
+  expect((await (await create(body)).json() as Scene).id).toBe(scene.id);
+  expect((await create({ ...body, brief: 'Another brief' })).status).toBe(409);
+  const other = await registerUser('other-brief@example.test');
+  const refused = await readBrief(scene.id, other);
+  expect(refused.status).toBe(404);
+  expect(await refused.text()).not.toContain('Last words');
+  expect((await request(`/api/scenes/${scene.id}/brief`)).status).toBe(401);
+});
+it('answers no brief for a scene without one, and refuses an empty or an oversized brief without writing', async () => {
+  const scene = await (await create(input())).json() as Scene;
+  expect(await (await readBrief(scene.id)).json()).toEqual({ brief: null });
+  expect((await readBrief('missing')).status).toBe(404);
+  const before = await count('scene_creations');
+  expect((await create({ ...input(), brief: '  ' })).status).toBe(400);
+  expect((await create({ ...input(), brief: 'x'.repeat(20_001) })).status).toBe(400);
+  expect(await count('scene_creations')).toBe(before);
+  expect((await create({ ...input(), brief: 'x'.repeat(20_000) })).status).toBe(201);
+});
+it('reads the brief of a scene confirmed from a breakdown, but not the filler of one started without a brief', async () => {
+  const { projectId } = await (await create(input())).json() as Scene;
+  const row = { element: 'Plinth', type: 'set', quantity: 1, size: { width: 1, depth: 1, height: 1 }, material: '', sourcePhrase: null };
+  const confirmed = async (brief: string) => {
+    const draft = await requestAs(user, '/api/breakdowns/manual', json('POST', { projectId, requestId: crypto.randomUUID(), brief, discipline: 'stage', rows: [row] }));
+    expect(draft.status).toBeLessThan(300);
+    const { id } = await draft.json() as { id: string };
+    const scene = await requestAs(user, `/api/breakdowns/${id}/confirm`, json('POST', {}));
+    expect(scene.status).toBeLessThan(300);
+    return (await scene.json() as Scene).id;
+  };
+  expect(await (await readBrief(await confirmed('One plinth for a synthetic sculpture.'))).json()).toEqual({ brief: 'One plinth for a synthetic sculpture.' });
+  expect(await (await readBrief(await confirmed(NO_BRIEF_TEXT))).json()).toEqual({ brief: null });
+});
+it('deletes the kept brief with its scene, and a replay still never brings the scene back', async () => {
+  const body = { ...input(), brief: BRIEF };
+  const scene = await (await create(body)).json() as Scene;
+  expect((await requestAs(user, `/api/scenes/${scene.id}`, { method: 'DELETE' })).status).toBe(204);
+  expect((await readBrief(scene.id)).status).toBe(404);
+  const receipt = await env.DB.prepare('SELECT request FROM scene_creations WHERE request_id=?').bind(body.requestId).first<{ request: string }>();
+  expect(receipt!.request).not.toContain('Last words');
+  expect((await create(body)).status).toBe(409);
+  expect(await (await lookUp(body.requestId)).json()).toEqual({ state: 'deleted' });
+  expect(await count('scenes')).toBe(0);
 });
 it('leaves every sample room room to grow, so the suggested first edit saves', async () => {
   const scene = await (await create({ ...input(), sample: 'three-room', bounds: { width: 24, depth: 18, height: 12 } })).json() as Scene;

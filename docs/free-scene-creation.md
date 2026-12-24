@@ -42,6 +42,19 @@ was created and can fill the form again. Only Continue scene does that: a sheet
 opened any other way keeps the project and start it was opened with. It leaves the list only when its choices
 are sent again or it is dismissed; another scene never takes its place.
 
+`brief` (#362) is optional: the text the scene was started from, at most 20,000
+characters, kept whole. The New scene sheet sends it with Create empty scene. It
+lives in the owner's creation receipt and nowhere else, so there is no migration,
+and the scene, its takes, review links and exports do not carry it.
+`GET /api/scenes/:id/brief` answers `{ brief }` to the scene's owner only: the
+receipt's text, or the brief of the breakdown the scene was confirmed from, or
+null. Studio shows it behind Brief in the top bar. Deleting the scene removes the
+text from the receipt; the receipt itself stays, so a replay is still refused.
+
+The sheet proposes a scene name the destination does not already hold (#353).
+Every sample room keeps a clear metre on all sides where the scene has it, so
+making a room longer saves.
+
 Closing before the Create action does not send a write. Closing after dispatch
 cannot revoke an already committed creation; its outcome is recovered instead.
 Changing an explicit discipline applies to both new and existing projects.

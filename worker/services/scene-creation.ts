@@ -1,5 +1,5 @@
 import type { Env } from '../env';
-import { sampleObjects, type CreationOutcome, type SceneCreation } from '../../shared/scene-creation';
+import { NO_BRIEF_TEXT, sampleObjects, type CreationOutcome, type SceneBrief, type SceneCreation } from '../../shared/scene-creation';
 import type { Scene } from '../../shared/scene';
 import { defaultTakeCamera } from '../../shared/takes';
 import { ownedProject } from '../routes/projects';
@@ -54,6 +54,19 @@ export async function createFreeScene(env: Env, userId: string, input: SceneCrea
   const row = await env.DB.prepare('SELECT * FROM scenes WHERE id=? AND user_id=?').bind(receipt.scene_id,userId).first<SceneRow>();
   if (!row) throw new ApiError(409, 'This creation completed, but its scene was deleted; start a new scene');
   return toScene(row);
+}
+
+/** The brief a scene was started from (#362): in the receipt of a free creation,
+ * or on the breakdown confirmed into it. Read under the caller's own user id
+ * and never copied into the scene, so a take, review link or export cannot carry it. */
+export async function sceneBrief(env: Env, userId: string, sceneId: string): Promise<SceneBrief> {
+  const row = await env.DB.prepare(`SELECT COALESCE(
+      (SELECT json_extract(c.request,'$.brief') FROM scene_creations c WHERE c.user_id=s.user_id AND c.scene_id=s.id AND c.completed=1),
+      (SELECT b.brief FROM breakdowns b WHERE b.user_id=s.user_id AND b.scene_id=s.id AND b.status='confirmed' AND b.brief<>? ORDER BY b.updated_at DESC LIMIT 1)
+    ) AS brief FROM scenes s WHERE s.id=? AND s.user_id=?`)
+    .bind(NO_BRIEF_TEXT, sceneId, userId).first<{ brief: string | null }>();
+  if (!row) throw new ApiError(404, 'Scene not found');
+  return { brief: row.brief };
 }
 
 /** Read only, the caller's own receipts only: did this request commit (#543)?
