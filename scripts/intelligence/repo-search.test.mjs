@@ -39,6 +39,12 @@ test('ranking follows BM25, worked out by hand', (t) => {
   assert.ok(Math.abs(ranked[1].score - idf * 2.2 / (1 + 1.2 * (0.25 + 0.75 * 5 / 4))) < 1e-12);
 });
 
+test('a word in both the path and the text counts one file, not two', (t) => {
+  const { repo, commit } = repository(t);
+  const index = buildIndex(repo, commit('base', { 'door.md': 'door', 'b.md': 'wall' }));
+  assert.equal(index.seenIn.get('door'), 1);
+});
+
 test('only the pinned commit is read, and secrets, links, binaries and large files are left out', (t) => {
   const { repo, commit } = repository(t);
   const files = { 'src/lamp.ts': 'export const lampHeight = 3;\n', '.env': 'LAMP=1', '.github/workflows/lamp.yml': 'lamp: 1', 'package.json': '{"lamp":1}', 'lamp.png': 'lamp', 'big-lamp.md': 'lamp '.repeat(LIMITS.fileBytes / 5 + 1) };
@@ -56,7 +62,7 @@ test('only the pinned commit is read, and secrets, links, binaries and large fil
 
 test('a result cites commit, blob and line; no shared word means no result', (t) => {
   const { repo, commit } = repository(t);
-  const sha = commit('base', { 'src/door.ts': '// nothing\nexport const doorWidth = 2;\n', 'src/wall.ts': 'export const wall = 1;\n' });
+  const sha = commit('base', { 'src/door.ts': '// nothing\nexport const doorWidth = 2;\nexport const widthOfDoor = 2;\n', 'src/wall.ts': 'export const wall = 1;\n' });
   const index = buildIndex(repo, sha);
   const found = searchFiles(index, 'How wide is the door width?');
   assert.deepEqual(found, {
@@ -86,7 +92,7 @@ test('evaluation tasks: the tree before the change is searched, and only for fil
   commit('Correct hinge swing direction', { 'src/door.ts': 'door hinge again' });
   commit('Paint the lamp bulb red', { 'src/lamp.ts': 'lamp bulb red' });
   commit('Only a new plaster file', { 'src/added.ts': 'plaster' });
-  const head = commit('Nothing about any searchable thing', { 'src/wall.ts': 'wall again' });
+  const head = commit('Nothing about any searchable thing', { 'src/wall.ts': 'a searchable thing' });
   const tasks = commitTasks(repo, head, 10);
   assert.deepEqual(tasks.map(({ question, files }) => [question, files]), [
     ['Nothing about any searchable thing', ['src/wall.ts']], ['Paint the lamp bulb red', ['src/lamp.ts']], ['Correct hinge swing direction', ['src/door.ts']],
@@ -96,7 +102,12 @@ test('evaluation tasks: the tree before the change is searched, and only for fil
   const report = evaluate(repo, tasks);
   assert.equal(report.ranked.tasks, 3);
   assert.equal(report.ranked.foundIn10, 2, 'a file that is never found is a miss');
-  assert.equal(report.rows[0].ranked, null);
+  assert.equal(report.rows[0].ranked, null, 'words the change itself added are not there to be found');
   assert.deepEqual(report.rows.map(({ named }) => named), [false, true, false], 'a subject that names the file is reported apart');
   assert.equal(report.withoutNamedFiles.ranked.tasks, 2);
+
+  commit('Add a package manifest', { 'package.json': '{}' });
+  const hidden = commit('Raise the package manifest version', { 'package.json': '{"version":2}' });
+  const unsearchable = evaluate(repo, commitTasks(repo, hidden, 1));
+  assert.deepEqual([unsearchable.skipped, unsearchable.ranked.tasks], [1, 0], 'a file that is never searched is not a miss');
 });
