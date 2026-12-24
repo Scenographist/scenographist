@@ -91,6 +91,31 @@ it("shows the handoff formats on each card in API order, or a dash when none", a
   expect(within(terrace).getByRole("list", { name: "Stage: Handed off" })).toBeTruthy();
 });
 
+it("finds scenes by name in Scene options, with / to reach the field and X to clear it", async () => {
+  serve(fourScenes);
+  renderDashboard();
+  await screen.findByTestId("scene-card-a");
+  const field = screen.getByLabelText("Search scenes by name", { selector: "input" }) as HTMLInputElement;
+  const options = screen.getByTestId("scene-options") as HTMLDetailsElement;
+  key("/");
+  await waitFor(() => expect(document.activeElement).toBe(field));
+  expect(options.open).toBe(true);
+  const title = fourScenes[0].title;
+  fireEvent.change(field, { target: { value: `  ${title.toUpperCase()} ` } });
+  expect(screen.getByTestId("scene-count").textContent).toBe("1 of 4 scenes");
+  expect(screen.getByTestId(`scene-card-${fourScenes[0].id}`)).toBeTruthy();
+  expect((screen.getByTestId("all-scenes") as HTMLDetailsElement).open).toBe(true);
+  fireEvent.change(field, { target: { value: "zz-none" } });
+  expect(screen.getByTestId("all-scenes").textContent).toContain("No scenes match “zz-none”.");
+  // Typing x in the field is text; on the page it clears.
+  key("x", field);
+  expect(screen.getByTestId("scene-count").textContent).toBe("0 of 4 scenes");
+  field.blur();
+  key("x");
+  expect(field.value).toBe("");
+  expect(screen.getByTestId("scene-count").textContent).toBe("4 of 4 scenes");
+});
+
 it("counts filtered scenes and clears filters with the button, the no-match message and X", async () => {
   serve(fourScenes);
   renderDashboard();

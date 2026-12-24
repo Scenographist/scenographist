@@ -776,16 +776,19 @@ export default function Dashboard() {
   const scenes = useQuery<DashboardScene[]>({ queryKey: ["/api/dashboard/scenes"], staleTime: 0 });
   const needs = useQuery<NeedsYou>({ queryKey: ["/api/dashboard/needs-you"], staleTime: 0 });
   const usage = useQuery<UsageResponse>({ queryKey: ["/api/usage/scenes"], staleTime: 0 });
-  const projects = useQuery<Project[]>({ queryKey: ["/api/projects"] });
+  const projects = useQuery<Project[]>({ queryKey: ["/api/projects"], staleTime: 0 });
   const assistance = useAssistanceAvailability();
+  const [search, setSearch] = useState("");
   const [discipline, setDiscipline] = useState<Discipline | "all">("all"),
     [stage, setStage] = useState<SceneStage | "all">("all"),
     [format, setFormat] = useState("all"),
     [briefOpen, setBriefOpen] = useState(false),
     [allOpen, setAllOpen] = useState(false);
   const formats = useMemo(() => Array.from(new Set((scenes.data ?? []).flatMap((s) => s.handoffFormats))).sort(), [scenes.data]);
+  const needle = search.trim().toLowerCase();
   const visible = (scenes.data ?? []).filter(
     (s) =>
+      s.title.toLowerCase().includes(needle) &&
       (discipline === "all" || s.discipline === discipline) &&
       (stage === "all" || s.stage === stage) &&
       (format === "all" || s.handoffFormats.includes(format)),
@@ -799,12 +802,13 @@ export default function Dashboard() {
   const lastScene = useMemo(() => (scenes.error ? readLastScene(accountId) : null), [scenes.error, accountId]);
   const firstRun = scenes.isSuccess && scenes.data.length === 0;
   const activity = !!needs.data?.items?.length || !!needs.data?.failedJobs?.count;
-  const filtersOn = discipline !== "all" || stage !== "all" || format !== "all";
+  const filtersOn = !!needle || discipline !== "all" || stage !== "all" || format !== "all";
   const filter = <T,>(set: (v: T) => void) => (v: T) => {
     set(v);
     setAllOpen(true); // the list a filter narrows comes into view
   };
   const clearFilters = useCallback(() => {
+    setSearch("");
     setDiscipline("all");
     setStage("all");
     setFormat("all");
@@ -865,6 +869,28 @@ export default function Dashboard() {
     key: "",
     run: useCallback(() => primaryLink.current?.click(), []),
     enabled: useCallback(() => !!latestRef.current, []),
+  });
+  // The field is folded in Scene options: open that, then type.
+  const searchField = useRef<HTMLInputElement>(null);
+  useShortcut({
+    id: "dashboard-search-scenes",
+    label: "Scenes: search by name",
+    key: "/",
+    run: useCallback(() => {
+      const options = searchField.current?.closest("details");
+      if (options) options.open = true;
+      // At once from the page, so the next key is text and not a shortcut.
+      if (noDialogOpen()) return searchField.current?.focus();
+      // From Commands: only once that dialog has gone and given focus back.
+      let clear = 0;
+      const focus = () => {
+        clear = noDialogOpen() ? clear + 1 : 0;
+        if (clear > 2) searchField.current?.focus();
+        else requestAnimationFrame(focus);
+      };
+      requestAnimationFrame(focus);
+    }, []),
+    enabled: useCallback(() => !!searchField.current && noDialogOpen(), []),
   });
   useShortcut({
     id: "dashboard-clear-filters",
@@ -974,7 +1000,7 @@ export default function Dashboard() {
                       </div>
                     ) : (
                       <p className="text-sm text-muted-foreground flex flex-wrap items-center gap-2">
-                        No scenes match these filters.
+                        {needle ? <>No scenes match “{search.trim()}”{discipline !== "all" || stage !== "all" || format !== "all" ? " and these filters" : ""}.</> : "No scenes match these filters."}
                         <Button variant="outline" size="sm" onClick={clearFilters}>Clear filters</Button>
                       </p>
                     )}
@@ -989,7 +1015,7 @@ export default function Dashboard() {
           <summary className="cursor-pointer p-3 min-h-11 flex flex-wrap items-center gap-2 font-mono text-sm">
             Scene options
             <span className="text-xs text-muted-foreground">
-              {firstRun ? "filters, usage, activity · folded while empty" : "filters, needs you, usage"}
+              {firstRun ? "filters, usage, activity · folded while empty" : "search, filters, needs you, usage"}
               {filtersOn ? " · filters on" : ""}
             </span>
           </summary>
@@ -999,6 +1025,16 @@ export default function Dashboard() {
             ) : (
               <>
                 <div className="flex flex-wrap gap-2 items-center text-sm">
+                  <input
+                    ref={searchField}
+                    type="search"
+                    aria-label="Search scenes by name"
+                    aria-keyshortcuts="/"
+                    placeholder="Search by name  /"
+                    className={`border bg-background rounded p-2 w-full sm:w-56 ${touch}`}
+                    value={search}
+                    onChange={(e) => filter(setSearch)(e.target.value)}
+                  />
                   <select aria-label="Filter by discipline" className={`border bg-background rounded p-2 capitalize ${touch}`} value={discipline} onChange={(e) => filter(setDiscipline)(e.target.value as Discipline | "all")}>
                     <option value="all">All disciplines</option>
                     {disciplineSchema.options.map((d) => <option key={d} value={d}>{d}</option>)}
