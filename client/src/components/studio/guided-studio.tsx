@@ -21,6 +21,7 @@ import { drawToOp } from "./blockout";
 import { SceneHistoryControls } from "./scene-history-controls";
 import { SceneWalk } from "./scene-walk";
 import { useCanvasNames } from "./canvas-names";
+import { FirstStepsStrip, type FirstStepsState } from "./first-steps";
 import { cueCaptions } from "./object-list-model";
 import { GuidedPath } from "./guided-path";
 import { contentKey, hasRoute, readPath, writePath, type PathStep } from "./guided-path-model";
@@ -99,7 +100,7 @@ export function WorkspaceSwitch({ value, onChange, guidedRef, advancedRef, class
 export function GuidedStudio({
   scene, selected, tool, mobile, onSelect, setSelected, onEdit, disabled, assetUrl, history,
   connection, refusedMessage, refusedBanner, view, onViewChange, goTo, onCamera, onWorkspace, onNext,
-  tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, notice,
+  tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, notice, first,
 }: {
   scene: Scene;
   selected: string[];
@@ -132,6 +133,8 @@ export function GuidedStudio({
   fieldDrafts?: (objectId?: string) => ReactNode;
   /** #5: what was kept on return from Advanced. */
   notice?: ReactNode;
+  /** The first scene's steps (#362). */
+  first?: FirstStepsState;
 }) {
   const units = useDisplayUnits();
   const ids = useId();
@@ -422,6 +425,7 @@ export function GuidedStudio({
   useShortcut({ id: "studio-guided-nudge-right", label: "Guided: move the selection right 0.1 m", key: "", run: nudgeRight, enabled: canPlace });
   useShortcut({ id: "studio-guided-nudge-back", label: "Guided: move the selection back 0.1 m", key: "", run: nudgeBack, enabled: canPlace });
   useShortcut({ id: "studio-guided-nudge-forward", label: "Guided: move the selection forward 0.1 m", key: "", run: nudgeForward, enabled: canPlace });
+  const firstSteps = first?.steps && !first.steps.hidden && !walking && <FirstStepsStrip steps={first.steps} mobile={mobile} onHide={() => { first.hide(true); announce("First scene steps hidden. Commands can show them again."); }} announce={announce} />;
   const written = useCanvasNames(scene, selected, view, { active: !walking, few: phone });
   const hasVisit = useMemo(() => routed && cueCaptions(scene).length > 0, [routed, scene.settings, scene.objects]);
   const details = `${scene.discipline} · ${objects.length} ${objects.length === 1 ? "object" : "objects"} · revision ${scene.revision}${edited.size ? ` · ${edited.size} edited this visit` : ""}`;
@@ -478,6 +482,7 @@ export function GuidedStudio({
           <span className="ml-auto"><GuidedSaveState pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} /></span>
         </header>
       )}
+      {!mobile && firstSteps}
       {!mobile && notice}
       <p className="sr-only" role="status" aria-live="polite" data-testid="guided-announcer" key={announcement.key}>{announcement.text}</p>
       <div className="flex min-h-0 flex-1 flex-col">
@@ -689,7 +694,7 @@ export function GuidedStudio({
           </span>
         </div>}
       </div>
-      {mobile && <GuidedObjectList ref={list} hidden={walking || (pathShown && !(panelOpen && !!object))} visitSlot={visitSlot} visitCovered={walking || (pathShown && (pathStep !== "visit" || toolsOpen || (panelOpen && !!object)))} scene={scene} objects={objects} selected={selected} edited={edited} mobile
+      {mobile && <GuidedObjectList ref={list} lead={firstSteps || undefined} hidden={walking || (pathShown && !(panelOpen && !!object))} visitSlot={visitSlot} visitCovered={walking || (pathShown && (pathStep !== "visit" || toolsOpen || (panelOpen && !!object)))} scene={scene} objects={objects} selected={selected} edited={edited} mobile
         roomy={lost && !sideways && !(panelOpen && !!object) && !toolsOpen} noted={noted}
         onSelect={selectFromList} onOpen={openFromList} announce={announce} />}
       </div>

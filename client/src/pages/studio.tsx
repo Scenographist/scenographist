@@ -82,6 +82,7 @@ import { usePlanZoom } from "@/components/studio/plan-zoom";
 import { useFieldSelection } from "@/components/studio/field-selection";
 import { partParams } from "@/components/studio/part-view";
 import { closeSheetEntry } from "@/lib/sheet-history";
+import { useFirstSteps } from "@/components/studio/first-steps";
 import { useStudioGuidanceCommand } from "@/components/studio/studio-guide";
 import { GuidedStudio, WorkspaceSwitch, type GuidedView } from "@/components/studio/guided-studio";
 import { readStudioWorkspace, requestedStudioWorkspace, storeStudioWorkspace, STUDIO_WORKSPACE_PARAM, type StudioWorkspace } from "@/components/studio/guided-model";
@@ -200,6 +201,8 @@ export default function Studio() {
     if(pose.current)setGoTo({...pose.current,key:`layout-${cameraLayout}-${Date.now()}`});
   },[cameraLayout]);
   useStudioGuidanceCommand(guided,changeGuidance,!fieldMode && !!id && !!query.data);
+  const first = useFirstSteps(query.data ? id : undefined, { canUndo: query.canUndo, canRedo: query.canRedo, exporting: exportOpen,
+    saving: !!query.pending || !!query.unsaved || !!query.conflict || !!query.refused });
   const [fieldPanel, setFieldPanel] = useState<FieldPanel>(null);
   const [commentObjectId, setCommentObjectId] = useState<string>();
   // #156: Field's measurement and drafts live here, so closing a sheet,
@@ -866,6 +869,7 @@ export default function Studio() {
         notice={guidedReturn && <GuidedReturnNotice scene={scene} selected={selected} tool={tool} back={guidedReturn} canUndo={query.canUndo}
           onDismiss={() => { setGuidedReturn(null); guidedButton.current?.focus({ preventScroll: true }); }} />}
         edited={edited}
+        first={first}
       /> : <>
       {header}
       <div className="flex flex-wrap items-center gap-1 border-b p-2">

@@ -49,6 +49,14 @@ beside the scene have the objects. Commands has "hide names on the canvas", kept
 this browser. Advanced is as it was, with its planning view. Take thumbnails and
 Compare have their own camera and draw none of this.
 
+## The first scene's steps (#362)
+
+A scene opened from the empty Scenes page carries its steps on in Guided: one edit,
+undo, saved, opened again, Export opened. Each is ticked by what was done, and names
+the tool it uses. A computer shows them in a strip above the scene, a phone in the
+object list, so the scene keeps its height. Hide is remembered in this browser, and
+Commands can show them again. Other scenes have no steps.
+
 ## Fresh evidence
 
 Base `9da55ea1624662706e2ef9ff31fec7003d32af68`; macOS arm64, Node22.23.4,

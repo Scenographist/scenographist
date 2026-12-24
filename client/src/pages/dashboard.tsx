@@ -3,6 +3,7 @@
 // on the last saved scene, then New scene. Every start opens the one New scene
 // sheet (#353); the brief opens it at its Breakdown step. Filters, Needs you
 // and usage fold into Scene options. This page creates no scene itself.
+import { startFirstRun } from "@/components/studio/first-steps-model";
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { Link } from "wouter";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
@@ -726,6 +727,8 @@ function FirstScene({ briefToggle, primaryRef, onStart }: { briefToggle: ReactNo
 
 /** Tool education beside the current task, not a separate tour (#362). */
 function BesideThisStep() {
+  // The scene started from here carries the steps on in Studio.
+  useEffect(() => startFirstRun(), []);
   return (
     <aside className="border rounded-md p-4 space-y-4 text-sm" aria-labelledby="beside-title" data-testid="beside-this-step">
       <div>

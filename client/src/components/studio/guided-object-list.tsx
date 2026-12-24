@@ -63,7 +63,9 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   /** The guided path plays the visit in its own panel (#543). */
   visitSlot?: HTMLElement | null;
   visitCovered?: boolean;
-}>(function GuidedObjectList({ scene, objects, selected, edited, mobile, onSelect, onOpen, announce, hidden = false, roomy = false, noted, visitSlot = null, visitCovered }, ref) {
+  /** Phone: above the rows, in the list's own scroll, so the scene keeps its room (#362). */
+  lead?: ReactNode;
+}>(function GuidedObjectList({ scene, objects, selected, edited, mobile, onSelect, onOpen, announce, hidden = false, roomy = false, noted, visitSlot = null, visitCovered, lead }, ref) {
   useDisplayUnits();
   const ids = useId();
   const [filter, setFilter] = useState("");
@@ -162,6 +164,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
           Options
         </Button>
       </div>
+      {lead}
       {optionsOpen && (
         <div id={`${ids}-options`} role="region" aria-label="Object options" className="space-y-2 rounded-md border p-2"
           onKeyDown={(event) => {
