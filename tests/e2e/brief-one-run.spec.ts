@@ -84,7 +84,10 @@ test("one brief goes through a conflict, a missing scale, a cancel and two lost 
   });
   await sheet.getByRole("button", { name: "Parse explicit dimensions" }).press("Enter");
   const again = page.waitForResponse((r) => r.url().endsWith("/api/breakdowns/deterministic") && r.ok());
-  await sheet.getByRole("button", { name: "Retry original draft" }).press("Enter");
+  const retry = sheet.getByRole("button", { name: "Retry original draft" });
+  // Shown at once, but disabled until the first request has settled; `press` does not wait for that.
+  await expect(retry).toBeEnabled();
+  await retry.press("Enter");
   expect(await (await again).json()).toMatchObject({ id: first, quotedCredits: 0, modelId: "explicit-lines/v1" });
   await expect(sheet.getByLabel("Element 1", { exact: true })).toHaveValue("Opening");
 
@@ -99,7 +102,8 @@ test("one brief goes through a conflict, a missing scale, a cancel and two lost 
   const draft = sheet.getByRole("button", { name: /Draft blockout/ });
   await draft.press("Enter");
   await expect.poll(() => confirmed).not.toBe("");
-  if (!/\/studio\//.test(page.url())) await draft.press("Enter").catch(() => undefined);
+  await expect(draft).toBeEnabled();
+  await draft.press("Enter");
   await expect(page).toHaveURL(/\/studio\//);
 
   const scenes = await drafts();
