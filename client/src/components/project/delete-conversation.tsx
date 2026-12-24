@@ -59,10 +59,10 @@ export function DeleteConversation({ chat, onClose, onDeleted, returnFocus }: {
   return (
     <AlertDialog open={chat !== null} onOpenChange={(open) => { if (!open && !busy) { setFailed(null); onClose(); } }}>
       <AlertDialogContent aria-describedby={detail} onCloseAutoFocus={(event) => { event.preventDefault(); returnFocus(); }}>
-        <AlertDialogHeader>
-          <AlertDialogTitle className="break-words">Delete “{last?.title}”?</AlertDialogTitle>
+        <AlertDialogHeader className="min-w-0">
+          <AlertDialogTitle className="[overflow-wrap:anywhere]">Delete “{last?.title}”?</AlertDialogTitle>
           <AlertDialogDescription id={detail}>
-            {last && <span className="mb-2 line-clamp-3 break-words">Last used {lastUsed(last)}.{last.begins && ` It begins: “${last.begins.slice(0, 200)}”`}</span>}
+            {last && <span className="mb-2 line-clamp-3 [overflow-wrap:anywhere]">Last used {lastUsed(last)}.{last.begins && ` It begins: “${last.begins.slice(0, 200)}”`}</span>}
             Its messages are deleted at once and cannot be restored. The project, its scenes and its files stay.
           </AlertDialogDescription>
         </AlertDialogHeader>

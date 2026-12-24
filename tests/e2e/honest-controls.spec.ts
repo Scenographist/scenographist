@@ -178,3 +178,32 @@ test('Files list keeps ordinary names whole from tablet to laptop width', async 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width}`).toBe(true);
   }
 });
+
+for (const [width, height] of [[1440, 900], [390, 844]] as const)
+  test(`Deleting a conversation that begins with a long link keeps its buttons on screen, and says what is really left, at ${width}px`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height });
+    await fixtureOwner(context, 'honest-controls-link');
+    const project = await createProject(page, `Harbour link ${width}`);
+    const ids: string[] = [];
+    for (const title of ['One', 'Two']) ids.push((await (await context.request.post(`/api/projects/${project.id}/chats`, { data: { title } })).json()).id);
+    await page.route('**/api/chats/*/messages', r => r.fulfill({ json: [{ id: 'm1', projectId: project.id, chatId: r.request().url().split('/').at(-2), role: 'user', content: `https://bucket.example.test/truss.png?X-Signature=${'a1B2'.repeat(40)}`, createdAt: '2026-12-01T10:00:00.000Z' }] }));
+    await page.goto(`/projects/${project.id}`);
+    await expect(page.getByText(/^https:\/\/bucket\.example\.test/).first()).toBeVisible();
+    await page.getByRole('button', { name: 'Project options' }).click();
+    await page.getByTestId('menu-delete').click();
+    const dialog = page.getByRole('alertdialog');
+    await settled(dialog);
+    await expect(dialog).toContainText('It begins: “https://bucket');
+    const frame = (await dialog.boundingBox())!;
+    for (const name of ['Keep it', 'Delete']) {
+      const box = (await dialog.getByRole('button', { name, exact: true }).boundingBox())!;
+      expect(box.x, name).toBeGreaterThanOrEqual(frame.x);
+      expect(box.x + box.width, name).toBeLessThanOrEqual(frame.x + frame.width);
+    }
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    // Both go: one from another tab while this dialog is open, the other here.
+    const title = (await dialog.getByRole('heading').textContent())!;
+    expect((await context.request.delete(`/api/chats/${ids[/One/.test(title) ? 1 : 0]}`)).ok()).toBe(true);
+    await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(page.getByText('This project has no other conversation.', { exact: true })).toBeVisible();
+  });

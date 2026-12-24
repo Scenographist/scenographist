@@ -689,12 +689,15 @@ export default function ProjectDetail() {
     queryClient.setQueryData(key, rest);
     setSelectedChatId((current) => (current === chat.id ? rest[0]?.id ?? null : current));
     setDeleting(null);
+    // Another tab may have deleted more: say what the refreshed list holds.
+    await queryClient.invalidateQueries({ queryKey: key });
+    const left = queryClient.getQueryData<ProjectChat[]>(key) ?? rest;
+    setSelectedChatId((current) => (left.some((c) => c.id === current) ? current : left[0]?.id ?? null));
     // The list is often closed, and another conversation opens in its place.
     toast({
       title: "Conversation deleted",
-      description: rest[0] ? `Now open: “${rest[0].title}”, last used ${lastUsed(rest[0])}.` : "This project has no other conversation.",
+      description: left[0] ? `Now open: “${left[0].title}”, last used ${lastUsed(left[0])}.` : "This project has no other conversation.",
     });
-    void queryClient.invalidateQueries({ queryKey: key });
   };
 
   const allOutputs = messages
