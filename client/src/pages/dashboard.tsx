@@ -35,6 +35,7 @@ import {
   type NeedsYouItem,
   type Project,
   type SceneStage,
+  type SceneUsage,
   type UsageResponse,
 } from "@shared/schema";
 
@@ -493,7 +494,19 @@ export function NeedsYouList({ items, now, truncated = [] }: { items: NeedsYouIt
   );
 }
 
-function UsagePanel({ data, error }: { data?: UsageResponse; error: Error | null }) {
+/**
+ * What a scene's credits cell can say truthfully (#841). No job at all is a
+ * known zero; a job without a recorded cost is not zero, and an older or
+ * unprepared server leaves it unknown.
+ */
+export function creditsLabel(row: SceneUsage, available: boolean, unit: string | null): string {
+  const amount = (n: number) => `${n} ${unit ?? "credits"}`;
+  if (!available || row.jobs === undefined) return row.credits === null ? "Unavailable" : amount(row.credits);
+  if (row.jobs === 0) return `${amount(0)} · no jobs`;
+  if (row.credits === null) return "Not recorded";
+  return row.unpricedJobs ? `${amount(row.credits)} + ${row.unpricedJobs} not recorded` : amount(row.credits);
+}
+export function UsagePanel({ data, error }: { data?: UsageResponse; error: Error | null }) {
   return (
     <section aria-label="Usage" className="border rounded-md p-4 space-y-2">
       <h2 className="text-xs uppercase tracking-wider text-muted-foreground">Cost per scene</h2>
@@ -503,18 +516,28 @@ function UsagePanel({ data, error }: { data?: UsageResponse; error: Error | null
         <Skeleton className="h-16 w-full" />
       ) : (
         <>
-          {!data.available && <p className="text-xs text-muted-foreground">Per-object job costs arrive with Dress mode (#9).</p>}
-          <table className="w-full text-sm font-mono">
+          <p className="text-xs text-muted-foreground" id="usage-notes">
+            {data.available
+              ? "Objects in scene counts everything placed, including free blockout boxes. Generated counts what a job made. Credits are the quotes on every job, including failed and cancelled ones; they are not your balance or a charge."
+              : "Job costs can't be read here, so credits and generated counts are unavailable, not zero."}
+          </p>
+          <table className="w-full text-xs sm:text-sm font-mono" aria-label="Cost per scene" aria-describedby="usage-notes">
             <thead className="text-xs text-muted-foreground text-left">
-              <tr><th className="font-normal">Scene</th><th className="font-normal text-right">Credits spent</th><th className="font-normal text-right">Objects</th><th className="font-normal text-right">Worlds</th></tr>
+              <tr className="align-bottom">
+                <th scope="col" className="font-normal">Scene</th>
+                {["Objects in scene", "Generated objects", "Generated worlds", "Credits quoted"].map((name) => (
+                  <th key={name} scope="col" className="font-normal text-right pl-2">{name}</th>
+                ))}
+              </tr>
             </thead>
             <tbody>
               {data.rows.map((r) => (
                 <tr key={r.sceneId} className="border-t">
-                  <td className="py-1">{r.title}</td>
-                  <td className="text-right">{r.credits === null ? "—" : `${r.credits} ${data.unit ?? ""}`.trim()}</td>
-                  <td className="text-right">{r.objects}</td>
-                  <td className="text-right">{r.worlds}</td>
+                  <td className="py-1 break-words">{r.title}</td>
+                  {[r.sceneObjects, r.generatedObjects, r.generatedWorlds].map((n, i) => (
+                    <td key={i} className="text-right pl-2">{n ?? "Unavailable"}</td>
+                  ))}
+                  <td className="text-right pl-2">{creditsLabel(r, data.available, data.unit)}</td>
                 </tr>
               ))}
             </tbody>
