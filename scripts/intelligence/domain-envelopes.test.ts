@@ -92,7 +92,7 @@ test('render and simulation: one v2 record each, every case in exactly one, noth
     assert.deepEqual(validate('domain-receipt', d), []);
     assert.deepEqual([d.receiver, d.environment.kind, d.environment.backend, d.environment.driver], [null, 'software', 'cpu-reference', null]);
     // A v1 reader's rule still refuses the new domains.
-    assert.deepEqual(validate('domain-receipt', { ...d, schema: 'sceno.intelligence.domain-receipt/v1' }).map((e) => [e.code, e.path]), [['INVALID_VALUE', '/domain']]);
+    assert.deepEqual(validate('domain-receipt', { ...d, schema: 'sceno.intelligence.domain-receipt/v1' }).map((e: any) => [e.code, e.path]), [['INVALID_VALUE', '/domain']]);
   }
   assert.deepEqual(all(docs).map((m) => m.name).sort(), payload.measurements.map((m) => measurementName(m.id)).sort());
   assert.ok(docs[1].measurements.every((m: any) => /^(sim|collision)\./.test(m.name)) && docs[0].measurements.every((m: any) => !/^(sim|collision)\./.test(m.name)));
