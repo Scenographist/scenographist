@@ -25,11 +25,11 @@
  * app-issued tokens. Bearer tokens are only accepted on /api/mcp; they never
  * reach admin or session routes (middleware/auth.ts AUTHENTICATORS).
  */
-import { unauthorized } from "../lib/errors";
 import type { Env } from "../env";
 import { hashToken } from "../auth/session";
 import { codeChallenge, randomToken } from "../auth/oauth";
 import { id as prefixedId } from "../lib/ids";
+import { unauthorized } from "../lib/errors";
 
 export type Access = "read" | "write";
 
