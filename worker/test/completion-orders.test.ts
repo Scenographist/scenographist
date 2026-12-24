@@ -1,0 +1,180 @@
+/**
+ * #576: a door changes between take A and take B while both packages are still
+ * being written. Their queue messages finish in 100 seeded orders, some twice,
+ * some overlapping, some after A was cancelled. The real export routes, queue
+ * handler, D1 and R2 decide what is stored. Each file must match the same file
+ * of the same take written alone, in order. Synthetic scene, local bindings.
+ */
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { env } from "cloudflare:test";
+import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { handleQueueBatch, type QueueBody } from "../queue";
+import type { ExportMessage } from "../services/export/handler";
+import type { Scene } from "../../shared/scene";
+
+const KINDS = ["bim", "engine"] as const;
+type Kind = (typeof KINDS)[number];
+type Files = Record<string, string>;
+
+let user: TestUser, scene: Scene, sent: ExportMessage[];
+let takes: { A: string; B: string };
+let alone: Record<Kind, { A: Files; B: Files }>;
+
+const part = (id: string, over: object) => ({
+  id, parentId: null, name: id, group: "set", role: "", kind: "wall", params: {}, position: { x: 0, y: 1.5, z: 0 },
+  size: { width: 0.2, depth: 6, height: 3 }, rotation: { x: 0, y: 0, z: 0 }, status: "blockout", asset: null,
+  material: null, notes: null, visible: true, locked: false, ...over,
+});
+
+/** mulberry32: the same seed always gives the same order. */
+function random(seed: number) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function shuffle<T>(rows: T[], next: () => number) {
+  for (let i = rows.length - 1; i > 0; i--) {
+    const j = Math.floor(next() * (i + 1));
+    [rows[i], rows[j]] = [rows[j], rows[i]];
+  }
+  return rows;
+}
+
+async function setOps(ops: unknown[]) {
+  const res = await requestAs(user, `/api/scenes/${scene.id}/ops`, json("POST", { baseRevision: scene.revision, ops }));
+  expect(res.status, await res.clone().text()).toBe(200);
+  scene = (await (await requestAs(user, `/api/scenes/${scene.id}`)).json()) as Scene;
+}
+async function freeze(name: string) {
+  const res = await requestAs(user, `/api/scenes/${scene.id}/takes`, json("POST", { name }));
+  expect(res.status).toBe(201);
+  scene = (await (await requestAs(user, `/api/scenes/${scene.id}`)).json()) as Scene;
+  return ((await res.json()) as { id: string }).id;
+}
+async function create(kind: Kind, takeId: string) {
+  sent = [];
+  const res = await requestAs(user, `/api/scenes/${scene.id}/exports`, json("POST", { kind, options: { takeId } }));
+  expect(res.status, await res.clone().text()).toBe(202);
+  return { id: ((await res.json()) as { id: string }).id, messages: [...sent] };
+}
+/** One delivery. Returns whether the queue would send the message again. */
+async function deliver(body: QueueBody) {
+  const message = { id: "m", timestamp: new Date(), body, attempts: 1, again: false, ack() {}, retry() { this.again = true; } };
+  await handleQueueBatch({ queue: "scenographist-generation", messages: [message], ackAll() {}, retryAll() {} } as unknown as MessageBatch<QueueBody>, env);
+  return message.again;
+}
+async function stored(packageId: string) {
+  const prefix = `users/${user.id}/exports/${packageId}/`, out: Files = {};
+  for (const object of (await env.BUCKET.list({ prefix })).objects) {
+    const digest = await crypto.subtle.digest("SHA-256", await (await env.BUCKET.get(object.key))!.arrayBuffer());
+    out[object.key.slice(prefix.length)] = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  return out;
+}
+async function status(id: string) {
+  const res = await requestAs(user, `/api/exports/${id}`);
+  expect(res.status, await res.clone().text()).toBe(200);
+  return ((await res.json()) as { status: string }).status;
+}
+
+beforeEach(async () => {
+  await resetDatabase();
+  user = await registerUser("completion-orders@example.test");
+  const project = (await (await requestAs(user, "/api/projects", json("POST", { title: "Orders", category: "stage-design", chatType: "concept" }))).json()) as { id: string };
+  scene = (await (await requestAs(user, `/api/projects/${project.id}/scenes`, json("POST", { title: "Door change" }))).json()) as Scene;
+  vi.spyOn(env.GENERATION_QUEUE as unknown as Queue<QueueBody>, "sendBatch").mockImplementation(async (messages) => {
+    sent.push(...[...messages].map((m) => m.body as ExportMessage));
+    return {} as QueueSendBatchResponse;
+  });
+  // One designer never asks for this many packages a minute, so the two rate limits step aside.
+  for (const limiter of [env.RL_GENERATION, env.RL_DEFAULT]) vi.spyOn(limiter, "limit").mockResolvedValue({ success: true });
+  const door = part("door", { name: "Door", kind: "opening", parentId: "wall", params: { type: "door", hinge: "left" }, position: { x: 0, y: 1.05, z: 0 }, size: { width: 0.2, depth: 0.9, height: 2.1 } });
+  await setOps([part("wall", { name: "Wall" }), door].map((object) => ({ type: "add", object })));
+  const A = await freeze("A");
+  await setOps([{ type: "resize", id: "door", size: { width: 0.2, depth: 1.4, height: 2.1 } }]);
+  takes = { A, B: await freeze("B") };
+  alone = {} as typeof alone;
+  for (const kind of KINDS) {
+    const write = async (takeId: string) => {
+      const pkg = await create(kind, takeId);
+      for (const message of pkg.messages) await deliver(message);
+      expect(await status(pkg.id)).toBe("succeeded");
+      return stored(pkg.id);
+    };
+    alone[kind] = { A: await write(takes.A), B: await write(takes.B) };
+  }
+});
+afterEach(() => vi.restoreAllMocks());
+
+/** Files of `kind` that a door change alters, so a mixed package cannot go unnoticed. */
+const changed = (kind: Kind) => Object.keys(alone[kind].A).filter((path) => alone[kind].A[path] !== alone[kind].B[path]);
+
+async function run(seed: number) {
+  const next = random(seed), kind = KINDS[seed % 2], cancels = seed % 4 > 1;
+  const packages = [];
+  for (const take of shuffle(["A", "B"] as ("A" | "B")[], next)) packages.push({ kind, take, ...(await create(kind, takes[take])) });
+  // The live scene moves on as well; no package may read it.
+  await setOps([{ type: "resize", id: "door", size: { width: 0.2, depth: 0.7 + next(), height: 2.1 } }]);
+
+  let queue = packages.flatMap((pkg) => pkg.messages);
+  queue = shuffle([...queue, ...queue.filter(() => next() < 0.25)], next);
+  const cancelAt = Math.floor(next() * queue.length);
+  let delivered = 0, cancelled = false;
+  while (queue.length) {
+    if (cancels && !cancelled && delivered >= cancelAt) {
+      cancelled = true;
+      for (const pkg of packages.filter((p) => p.take === "A")) {
+        const res = await requestAs(user, `/api/exports/${pkg.id}/cancel`, { method: "POST" });
+        // 409: every file was already written, so A had finished before the cancel.
+        expect([200, 409], await res.clone().text()).toContain(res.status);
+      }
+    }
+    const group = queue.splice(0, 1 + Math.floor(next() * 4));
+    const again = await Promise.all(group.map(deliver));
+    delivered += group.length;
+    expect(delivered, `seed ${seed} keeps retrying`).toBeLessThan(500);
+    // A package's last message waits for its files, as a retried message does.
+    queue.push(...group.filter((_, i) => again[i]));
+  }
+
+  let stoppedEarly = 0;
+  for (const pkg of packages) {
+    const label = `seed ${seed}, ${pkg.kind} ${pkg.take}`, files = await stored(pkg.id), expected = alone[pkg.kind][pkg.take];
+    const state = await status(pkg.id);
+    if (state === "cancelled") {
+      expect(pkg.take, label).toBe("A");
+      expect(expected, label).toMatchObject(files);
+      // Nothing was written after the cancel: storage holds exactly the files the package lists as written.
+      const written = await env.DB.prepare("SELECT path FROM export_files WHERE package_id = ? AND status = 'succeeded'").bind(pkg.id).all<{ path: string }>();
+      expect(Object.keys(files).sort(), label).toEqual(written.results.map((row) => row.path).sort());
+      if (Object.keys(files).length < Object.keys(expected).length) stoppedEarly++;
+    } else {
+      expect(state, label).toBe("succeeded");
+      expect(files, label).toEqual(expected);
+    }
+  }
+  return stoppedEarly;
+}
+
+it.each([0, 25, 50, 75])("25 completion orders from seed %i: every file belongs to its own take", async (first) => {
+  let stoppedEarly = 0;
+  for (let seed = first; seed < first + 25; seed++) stoppedEarly += await run(seed);
+  // The cancelled orders must include some that stop A part-way.
+  expect(stoppedEarly).toBeGreaterThan(0);
+}, 120_000);
+
+it("negative control: a package that reads the other take's scene is noticed", async () => {
+  for (const kind of KINDS) {
+    expect(changed(kind).length, kind).toBeGreaterThan(1);
+    const [a, b] = [await create(kind, takes.A), await create(kind, takes.B)];
+    const half = Math.ceil((a.messages.length - 1) / 2);
+    for (const message of a.messages.slice(0, half)) await deliver(message);
+    await env.DB.prepare("UPDATE export_packages SET snapshot = (SELECT snapshot FROM export_packages WHERE id = ?) WHERE id = ?").bind(b.id, a.id).run();
+    for (const message of a.messages.slice(half)) await deliver(message);
+    expect(await status(a.id)).toBe("succeeded");
+    expect(await stored(a.id), kind).not.toEqual(alone[kind].A);
+  }
+});
