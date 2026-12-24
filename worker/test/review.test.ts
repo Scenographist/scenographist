@@ -854,7 +854,7 @@ describe("reviewer sockets", () => {
     try {
       const response = await requestAs(owner, action === "revoke" ? `/api/review-links/${expiring.link.id}` : `/api/scenes/${scene.id}`, { method: "DELETE" });
       expect(response.status).toBe(204);
-      expect(await closed).toBe(action === "revoke" ? 4403 : 1000);
+      expect(await closed).toBe(4403);
       expect(await runInDurableObject(stub, (_, state) => state.storage.getAlarm())).toBeNull();
     } finally { reviewer.ws.close(1000); }
   });

@@ -12,7 +12,7 @@ import { createApp } from "../index";
 import { decodeBreakdownResponse } from "../services/breakdown";
 import { unitName, type Breakdown } from "../../shared/breakdown";
 import { validateScene, type Scene } from "../../shared/scene";
-import { json, registerUser, resetDatabase, type TestUser } from "./helpers";
+import { expireDeleted, json, registerUser, resetDatabase, type TestUser } from "./helpers";
 
 type Read = Breakdown & { summary: { elementCount: number } };
 const fixture = compatibility.find((c) => c.id === "units-centimetres")!;
@@ -138,6 +138,11 @@ it("refuses to rebuild a confirmed blockout whose scene was later deleted", asyn
   const draft = await draftWith(() => {});
   const scene = (await (await call(`/api/breakdowns/${draft.id}/confirm`, json("POST", {}))).json()) as Scene;
   expect((await call(`/api/scenes/${scene.id}`, { method: "DELETE" })).status).toBeLessThan(300);
+  // Recoverable: it says where the scene is, and restoring gives it back.
+  const held = await call(`/api/breakdowns/${draft.id}/confirm`, json("POST", {}));
+  expect(held.status).toBe(409);
+  expect(((await held.json()) as { error: string }).error).toBe("This breakdown was already confirmed. Its scene is in Recently deleted; restore it there.");
+  await expireDeleted();
   const retried = await call(`/api/breakdowns/${draft.id}/confirm`, json("POST", {}));
   // The breakdown stays confirmed with its scene link cleared; confirm refuses rather than rebuilding.
   expect(retried.status).toBe(409);
