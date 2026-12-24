@@ -16,6 +16,26 @@ Decode the named ZIP attachments from the JSON reporter into a clean directory. 
 python scripts/receiving/read_second_revision.py engine-B.zip previs-B.zip stage-B.zip bim-B.zip
 ```
 
+## The whole revision
+
+`full-second-revision.spec.ts` makes all four of #150's edits by hand in Studio, then freezes B. Guided widens the aperture from 2.00 to 2.20 m and moves the speaker 1 m left, and the emitter anchored to it follows. Advanced moves the dwell stop ahead of the first gallery visit and retimes the held cue from 1 s to 2 s. That is frame 24 to 48 at 24 fps, and sample 48,000 to 96,000 at 48 kHz. The test checks that B differs from A in those four values only, and that A's stored take is unchanged.
+
+| In package B | Game | Film | Stage | Architecture |
+| --- | --- | --- | --- | --- |
+| New stop order (`experience/plan.json`) | yes | yes | yes | yes |
+| Moved speaker, read independently at x = 4 m | GLB JSON | OpenUSD | not carried; rig only | IfcOpenShell |
+| Cue at its new time | no | no | no | no |
+| Emitter and sound layout | no | no | no | no |
+| Says the cue is left out | no | no | yes | no |
+| Says the sound is left out | no | no | no | no |
+
+So a receiver cannot rebuild the cue or the sound from any package, and three of the four do not say so. The test pins this gap, and fails when a package starts to carry or disclose either. The emitter uses a synthetic stem reference; no audio was played or measured. [Digests and readbacks](receiving/2026-12-23-full-second-revision.json).
+
+```sh
+npm run test:e2e -- tests/e2e/full-second-revision.spec.ts
+python scripts/receiving/read_second_revision.py engine-B.zip previs-B.zip stage-B.zip bim-B.zip --stops visit-arrival visit-dwell visit-gallery-first visit-gallery-return
+```
+
 ## Acceptance holds
 
 - Game receives the revised width in the display aperture node. The frame still appears as a blockout and its collision is a box. Gameplay traversal and Unity or Unreal acceptance remain open under the engine work and #148.

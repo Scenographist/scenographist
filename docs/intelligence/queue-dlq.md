@@ -9,12 +9,16 @@ queue.
 
 **Files**
 
-- Schema: `intelligence-worker/migrations/0003_queue_dlq.sql`
+- Schema: `intelligence-worker/migrations/0003_queue_dlq.sql` and
+  `0005_signed_replays.sql` (signed approvals)
+- Approval check: `intelligence-worker/src/approvals.ts`; the owner's offline
+  script: `scripts/intelligence/replay-approval.mjs`
 - Code: `intelligence-worker/src/queue.ts`
 - Wiring: `src/index.ts` (`runQueue`, `runDaily`, `runDlqMonitor`, and the dispatch after an accepted post in `fetch`)
 - Tests: `intelligence-worker/test/queue.test.ts`
 - Static check: `intelligence-worker/test/binding-check.ts` (`queueFindings`)
-- Rollback: `intelligence-worker/rollback/0003_queue_dlq.down.sql`
+- Rollback: `intelligence-worker/rollback/0005_signed_replays.down.sql`, then
+  `0003_queue_dlq.down.sql`
 
 **Related issues.**
 
@@ -188,7 +192,11 @@ never swept. A batch is swept only if all of these hold:
 - no approved replay of its current dead letter is waiting to be sent (an
   earlier send failed, and the dispatcher still owes it). Only an approval
   for the dead letter just before the current `queued` event counts
-  (`r.seq = l.seq - 1`), and only while unsent or sent within the bound. An
+  (`r.seq = l.seq - 1`), and only if it was sent within the bound, or is
+  unsent and was signed within the bound plus its 7 days of validity (22
+  days): its message may have been sent on the last day and the record lost.
+  After that the sweep dead-letters the batch at a new `seq`, and the owner
+  approves that one. An
   old approval that was never sent, because its batch moved on, does not
   keep a later stuck batch from being swept (second review of #674,
   finding 3).
@@ -196,20 +204,107 @@ never swept. A batch is swept only if all of these hold:
 The sweep runs before the dispatch in the daily run. It dead-letters at
 most 1,000 batches a run, oldest first.
 
+### Migration 0003 was edited after it merged
+
+D1 refuses a `GLOB` pattern longer than 50 bytes. 0003 as first merged is
+still accepted there, but every `INSERT` of an approval then fails. It was corrected in place. Wrangler records migrations by name
+and never applies one again, so a database that already lists
+`0003_queue_dlq.sql` does not get the correction. Before the first deploy, the
+owner checks each intelligence database:
+
+```sql
+SELECT instr(sql, 'substr(approved_at, 1, 10) GLOB') > 0 AS corrected
+FROM sqlite_master WHERE type = 'table' AND name = 'dlq_replays';
+```
+
+| Result | Meaning |
+|---|---|
+| No row | 0003 was never applied. Nothing to do. |
+| `1` | The corrected version. Nothing to do. |
+| `0` | The first version. Export `dlq_status`, `dlq_replays` and `batch_dead_letters`, follow "Rollback" below (skip the 0005 script if 0005 is not in `d1_migrations`), then apply the migrations again. |
+
 ## Owner-approved replay
 
 Replay of a dead letter needs the owner (authority rule R-14,
-human-interactive). After an interactive sign-in, the owner inserts the
-approval in the D1 console, as for keys:
+human-interactive). The owner signs each approval (owner decision of
+2026-12-22). The Worker can write the approvals table, so a row alone proves
+nothing; it verifies the signature before it replays.
 
-```sql
-INSERT INTO dlq_replays (batch_id, kind, seq, approved_by, approved_at, reason)
-SELECT batch_id, kind, seq, 'owner', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'object restored'
-FROM batch_lifecycle WHERE batch_id = '<batch id>' AND kind = '<kind>' AND state = 'dead-lettered';
+**No key is set yet.** `OWNER_APPROVAL_PUBLIC_KEY` in
+`intelligence-worker/src/approvals.ts` is `null`, so every replay is refused
+until the owner sets one.
+
+### Set the key (once)
+
+1. On the owner's own computer, create the key in a folder outside the
+   repository:
+
+   ```bash
+   node scripts/intelligence/replay-approval.mjs keygen --key ~/sceno-replay-owner.pem
+   ```
+
+   It asks for a passphrase of at least 20 characters, writes the private key encrypted (AES-256, file
+   mode 0600) and prints the public key. Keep the file offline and backed up.
+   Use a long random passphrase: the file's key derivation (PBKDF2, 2,048
+   rounds, fixed by `node:crypto`) slows a guesser very little.
+2. In a reviewed pull request, set `OWNER_APPROVAL_PUBLIC_KEY` to the public
+   key and update `APPROVALS_SHA256` in `test/binding-check.ts`. The tests
+   that expect no key (`queue.test.ts`, `replay-approval.test.mjs`) change
+   with it. The key is not a secret.
+3. Deploy the Worker.
+
+To change the key, repeat the steps. Approvals signed with the old key and not
+yet sent are then refused; sign them again with `--correct`.
+
+### Approve a replay
+
+1. Read the dead letter in the D1 console, after an interactive sign-in:
+
+   ```sql
+   SELECT l.batch_id, l.kind, l.seq, d.reason_code
+   FROM batch_lifecycle l
+   LEFT JOIN batch_dead_letters d ON d.batch_id = l.batch_id AND d.kind = l.kind AND d.seq = l.seq
+   WHERE l.state = 'dead-lettered';
+   ```
+
+2. Sign the approval offline:
+
+   ```bash
+   node scripts/intelligence/replay-approval.mjs sign --key ~/sceno-replay-owner.pem --batch <batch id> --kind <kind> --seq <seq> --reason 'object restored'
+   ```
+
+   It shows what will be approved, signs only after `approve` is typed, and
+   prints one `INSERT` statement. It refuses to run without a terminal, with a
+   key other than the one the Worker pins, or while none is pinned.
+3. Run the statement in the D1 console.
+
+If the Worker refuses the approval, sign again with `--correct`. It prints an
+`UPDATE` that replaces the time, reason and signature of the unsent approval.
+
+### What is signed
+
+Ed25519 over the UTF-8 text of this JSON array, without spaces:
+
+```json
+["sceno.intelligence.dlq-replay-approval/v2", "sceno-intel-metadata", "<batch id>", "<kind>", <seq>, "<approved_at>", "<reason>"]
 ```
+
+The first item names the purpose, so a signature made for anything else does
+not count. The second names the database (`APPROVAL_DATABASE`). It is a
+constant in the reviewed source, not read from Cloudflare: two deployments of
+the same source would accept the same approval, so a second environment needs
+its own value. The Worker accepts an approval for 7 days from `approved_at`,
+and at most 5 minutes before it. A signature that was replaced by a correction
+is still a valid signature for those 7 days: whoever can write the table could
+put the old values back until then. `seq` names one dead letter of one batch, so an approval cannot be
+used for another. A test compares the script's text with the Worker's.
+
+### What the table refuses
 
 The table refuses:
 
+- a new approval with no signature, or one that is not 86 base64url
+  characters. SQLite cannot check more than the form;
 - an approval that is not `approved_by = 'owner'`;
 - an `approved_at` that is not an ISO 8601 UTC time: `YYYY-MM-DDTHH:MM:SSZ`,
   or the same with 1 to 9 fractional digits, and a real calendar date and
@@ -219,16 +314,50 @@ The table refuses:
 - an approval whose batch is not dead-lettered at exactly that `seq`. An
   approval cannot be reused for a later dead letter of the same batch;
 - a second approval for the same dead letter, `INSERT OR REPLACE` included;
-- any update but setting `sent_at` once;
+- any update of an approval once `sent_at` is set. Before that, only two
+  updates are allowed: a correction (`approved_at`, `reason`, `signature`),
+  or setting `sent_at` on a signed approval, alone;
 - any delete.
 
 The step `dead-lettered -> queued` itself is refused by a trigger on
-`batch_lifecycle` unless an approval names exactly that dead letter. So
-only an owner approval brings a batch back, whatever the code does.
+`batch_lifecycle` unless an approval row names exactly that dead letter.
 
-The database cannot tell the owner from the Worker, since both write to
-`INTEL_DB`. The guard against the Worker approving its own replays is
-therefore the static check. In `src/`, the table's name may appear only
+### What the Worker checks
+
+Before a batch moves or a message is sent, `dispatchOutbox` verifies the
+signature with the pinned key. This covers a batch that is already `queued`
+and waits for a second send. An approval that fails is skipped: nothing
+moves, and the row stays for the owner to correct. Each run logs one
+`replay-approvals-refused` line with the number refused and the oldest one's
+id, kind, seq and reason:
+
+| `reason` | Meaning |
+|---|---|
+| `no-approval-key` | No key is pinned. |
+| `unsigned` | The row is older than migration 0005 and has no signature. |
+| `bad-signature` | Not signed by the pinned key over exactly these values. |
+| `expired` | Signed more than 7 days ago. Sign again with `--correct`. If the sweep has dead-lettered the batch since, approve its new `seq` instead: correcting the old row does nothing. |
+| `not-yet-valid` | Dated more than 5 minutes ahead. Check the signing computer's clock. |
+
+Refused approvals do not hold back valid ones: one run reads up to 1,000
+approvals (`MAX_APPROVALS_READ`), oldest first, until it has enough valid
+ones. With 1,000 refused ones ahead, newer approvals wait until the owner
+corrects them.
+
+### What still rests on review
+
+A forged row no longer replays anything. Code that skips the check still
+could: the Worker holds the queue producer and writes the lifecycle table.
+So the static check stays:
+
+- `approvals.ts`, with the key and the check, is pinned by digest
+  (`APPROVALS_SHA256`);
+- `checkApproval` may only be declared in `approvals.ts`, and only tests may
+  pass another key;
+- the table's name keeps the rule below.
+
+
+In `src/`, the table's name may appear only
 inside three reviewed statements in `queue.ts`, each pinned word for word
 in `binding-check.ts`:
 
@@ -244,13 +373,7 @@ as an identifier or in a regular expression (which reach a string through
 `.name`, `Object.keys` or `.source`). This is best effort: a name assembled at run time from pieces (`'dlq_re' + 'plays'`,
 `['dlq_re', 'plays'].join('')`) is not seen.
 
-**This is an interim guard.** The second review of #674 (finding 1) showed
-that a lexical check can be defeated by code built to defeat it, for example
-a name assembled at run time from pieces that are each harmless. The
-structural fix keeps approvals out of the Worker's reach: either in
-`sceno-intel-keys`, which the Worker binds read-only, or as owner-signed
-rows the Worker verifies. Both change the authority matrix and the resource
-plan, so they are an owner decision and are not in this pull request.
+### How the replay is sent
 
 The next dispatch, after a post or in the daily run, sends the replay:
 
@@ -260,7 +383,17 @@ The next dispatch, after a post or in the daily run, sends the replay:
 3. `sent_at` is set.
 
 If the send fails, the batch stays `queued` at `seq + 1`, and the next run
-sends it.
+sends it, for as long as the approval is valid.
+
+The batch moves once and `sent_at` is set once, but the message itself can be
+sent more than once: by two dispatches that overlap, or after a crash between
+steps 2 and 3. The consumer then processes it once, as for any message. Each
+overlapping run counts it in its own `replayed` number. If an owner signs again
+and a dispatch sends in the moment between the sweep's read and its write, the
+batch can still be dead-lettered under that message; approve its new `seq`. If the batch is
+processed before a crashed run could set `sent_at`, the approval stays without
+one, so `sent_at IS NULL` does not prove that nothing was sent; the batch's
+events do.
 
 An approval whose batch has moved on is never read: the query selects only
 approvals for a batch dead-lettered at the approved `seq`, or queued at
@@ -662,9 +795,12 @@ steps. The run then throws, so the platform records a failure.
   isolation is tested in local workerd. Whoever deploys the stack must still
   give the main Worker no queue binding on the dead-letter queue; the plan
   checker checks the example files, not an account.
-- **The approval guard is lexical** (see Owner-approved replay). Until the
-  owner chooses the structural fix, code review is the remaining guard
-  against Worker code that forges an approval.
+- **A signature does not bind Worker code.** It stops a forged approval row,
+  not a changed Worker that skips the check. The digest pin, the static check
+  and code review cover that.
+- **The owner's key is only as safe as its file and passphrase.** Whoever has
+  both, and write access to `INTEL_DB`, can approve replays. A replay sends the
+  same stored message again; it cannot add or change evidence.
 - **Live behaviour not exercised.**
   - The emulation does not reproduce the batching, the visibility timeouts
     or the delay limits of a real queue.
@@ -692,12 +828,18 @@ steps. The run then throws, so the platform records a failure.
    tables and is retried into the dead-letter queue.
 2. Export `batch_dead_letters`, `dlq_replays` and `dlq_status` if their rows
    are needed.
-3. Run `intelligence-worker/rollback/0003_queue_dlq.down.sql`. It drops the
+3. Roll back 0005 first: run
+   `intelligence-worker/rollback/0005_signed_replays.down.sql`, then
+   `DELETE FROM d1_migrations WHERE name = '0005_signed_replays.sql';`. The
+   0003 script stops before dropping anything while 0005 is applied. On its
+   own, this step returns to unsigned approvals: an older Worker replays any
+   unsent row, including those this one refused, so check them first.
+4. Run `intelligence-worker/rollback/0003_queue_dlq.down.sql`. It drops the
    trigger 0003 puts on `batch_lifecycle` (the approval rule), then the
    three 0003 tables with their indexes and triggers. The 0001 and 0002
    tables and rows are kept: a dead-lettered batch stays dead-lettered, and
    its events stay.
-4. Remove the migration's entry:
+5. Remove the migration's entry:
    `DELETE FROM d1_migrations WHERE name = '0003_queue_dlq.sql';`
 
 The test applies every migration and writes a dead letter, an approval and

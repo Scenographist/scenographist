@@ -117,3 +117,32 @@ export function refPlanTimeOfImpact(p, d, box) {
   }
   return t0;
 }
+
+// --- Colour ------------------------------------------------------------------------------------
+
+/** IEC 61966-2-1 decoding, encoded [0, 1] -> scene-linear, through exp and log. */
+export const refSrgbDecode = (e) => (e <= 0.04045 ? e / 12.92 : Math.exp(2.4 * Math.log((e + 0.055) / 1.055)));
+
+/** Solves a 3x3 system (rows of m) by Cramer's rule. */
+function solve3(m, b) {
+  const det = (a) => dot(a[0], cross(a[1], a[2]));
+  const d = det(m);
+  return [0, 1, 2].map((c) => det(m.map((row, r) => row.map((v, i) => (i === c ? b[r] : v)))) / d);
+}
+
+/**
+ * CIE 1931 [x, y, Y (0 to 100)] of 8-bit sRGB, from the published chromaticities
+ * of the Rec.709 primaries and D65, not from a rounded matrix. Black has no
+ * chromaticity; the white point is given with Y 0.
+ */
+export function refXyY(rgb) {
+  const white = [0.3127, 0.329];
+  const xyz = ([x, y]) => [x / y, 1, (1 - x - y) / y];
+  const primaries = [[0.64, 0.33], [0.3, 0.6], [0.15, 0.06]].map(xyz);
+  const rows = [0, 1, 2].map((r) => primaries.map((p) => p[r]));
+  const scale = solve3(rows, xyz(white));
+  const lin = rgb.map((v, i) => refSrgbDecode(v / 255) * scale[i]);
+  const [X, Y, Z] = rows.map((row) => dot(row, lin));
+  const sum = X + Y + Z;
+  return sum === 0 ? [...white, 0] : [X / sum, Y / sum, 100 * Y];
+}
