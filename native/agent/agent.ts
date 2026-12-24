@@ -65,6 +65,8 @@ export class Agent {
   async start(enrollmentCode?: string) {
     const { config, control } = this.o;
     this.capabilities = await probeCapabilities(config, this.o.probes ?? defaultProbes, this.o.registry ?? RECIPES);
+    const { runtimeDigest } = this.capabilities;
+    if (runtimeDigest.state !== 'available') throw new ProtocolError('rejected', `Not starting: ${runtimeDigest.reason}`);
     if (claimableMs(config, this.now()) <= 0) throw new ProtocolError('rejected', 'Host lifetime has ended: not enrolling or claiming');
     const ready = this.o.readiness?.(this.capabilities);
     if (ready && !ready.ready) {

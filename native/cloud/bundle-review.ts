@@ -67,6 +67,12 @@ export const secretFindings = (files: Iterable<[string, Uint8Array]>): string[] 
   return [...(SECRET_FILE.test(name) ? [`${name}: private file name`] : []), ...SECRETS.filter(([, p]) => p.test(text)).map(([kind]) => `${name}: ${kind}`)];
 });
 
+/** Files read by hand whose only match is help text they print. Any other bytes are checked as usual. */
+const READ_BY_HAND: Readonly<Record<string, string>> = {
+  '2f822d544601dfff107f57d945b649d15c5bf6302595735a6bd9cdc7ee9669bd': 'Node 22.23.5 for Linux x64: advice after a failed native module',
+  '0d1241812c443111d39475dfc66836003e9ef8b87e54d990dd67df29d20010e1': 'esbuild 0.25.12 lib/main.js: advice after a wrong-platform install',
+};
+
 export interface BundleReview { bundleSha256: string; state: 'approvable' | 'quarantined'; findings: string[] }
 export async function reviewBundle(tar: Uint8Array, signature: BundleSignature | null, keys: readonly TrustedKey[] = TRUSTED_KEYS): Promise<BundleReview> {
   const bundleSha256 = sha256(tar), findings: string[] = [];
@@ -83,7 +89,7 @@ export async function reviewBundle(tar: Uint8Array, signature: BundleSignature |
   const rebuilt = await buildBundle(manifest, async digest => byDigest.get(digest) ?? null).catch((e: Error) => { findings.push(e.message); return null; });
   if (rebuilt && rebuilt.sha256 !== bundleSha256) findings.push('the bundle is not what its manifest builds');
   findings.push(...secretFindings(files));
-  for (const [name, bytes] of files) if (/\.(?:sh|ts|js|mjs|cjs|json|toml|ya?ml)$|^bin\//.test(name))
+  for (const [name, bytes] of files) if (/\.(?:sh|ts|js|mjs|cjs|json|toml|ya?ml)$|^bin\//.test(name) && !(sha256(bytes) in READ_BY_HAND))
     findings.push(...registryFindings(Buffer.from(bytes).toString()).map(f => `${name}: hosted registry, ${f.split(':')[0]}`));
   const unsigned = signatureProblem(statementFor(tar, manifest.revision), signature, keys);
   if (unsigned) findings.push(unsigned);

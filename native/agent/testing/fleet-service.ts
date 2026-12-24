@@ -32,8 +32,9 @@ async function migrations() {
   return texts.flatMap(sql => (sql.match(/\s*CREATE TRIGGER[\s\S]*?\nEND;|[^;]+;/g) ?? []).map(s => s.trim()).filter(Boolean));
 }
 
-export async function startFleetService() {
-  const runtime = await installedDigest();
+/** `approved` is the bundle digest the service accepts; without it, this checkout's own. */
+export async function startFleetService(approved?: string) {
+  const runtime = approved ? { state: 'available' as const, value: `sha256:${approved}` } : await installedDigest();
   assert.ok(runtime.state === 'available');
   const runtimeSha256 = runtime.value.replace('sha256:', '');
   const directory = await mkdtemp(path.join(tmpdir(), 'scn-fleet-service-')), config = path.join(directory, 'wrangler.toml');

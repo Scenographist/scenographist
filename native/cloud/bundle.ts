@@ -22,7 +22,7 @@ export interface BundleManifest {
 
 const DIGEST = /^[0-9a-f]{64}$/;
 /** Relative, no empty, '.' or '..' part, and short enough for one tar header. */
-const PATH = /^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+const PATH = /^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[A-Za-z0-9@._-]+(?:\/[A-Za-z0-9@._-]+)*$/;
 const MANIFEST_PATH = 'bundle.json';
 
 export function bundleProblems(raw: unknown): string[] {
