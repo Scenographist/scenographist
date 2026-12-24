@@ -115,7 +115,7 @@ const changed = (kind: Kind) => Object.keys(alone[kind].A).filter((path) => alon
 
 async function run(seed: number) {
   const next = random(seed), kind = KINDS[seed % 2], cancels = seed % 4 > 1;
-  const packages = [];
+  const packages: ({ kind: Kind; take: "A" | "B" } & Awaited<ReturnType<typeof create>>)[] = [];
   for (const take of shuffle(["A", "B"] as ("A" | "B")[], next)) packages.push({ kind, take, ...(await create(kind, takes[take])) });
   // The live scene moves on as well; no package may read it.
   await setOps([{ type: "resize", id: "door", size: { width: 0.2, depth: 0.7 + next(), height: 2.1 } }]);
