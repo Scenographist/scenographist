@@ -13,8 +13,15 @@ interface Reservation {
   settled_microcredits: number | null;
 }
 
-export type ReservationStatus = 'reserved' | 'unchanged' | 'finalized' | 'insufficient' | 'unfunded' | 'conflict';
+export type ReservationStatus = 'reserved' | 'unchanged' | 'finalized' | 'insufficient' | 'ceiling' | 'unfunded' | 'conflict';
 export type SettlementStatus = 'settled' | 'unchanged' | 'missing' | 'conflict';
+
+/** Most that may be reserved or spent since `since` (Unix seconds), by this account and by everyone. */
+export interface SpendLimit {
+  accountMicrocredits: number;
+  totalMicrocredits: number;
+  since: number;
+}
 
 function reservation(db: D1Database, userId: string, jobId: string) {
   return db.prepare(`
@@ -27,32 +34,50 @@ function reservation(db: D1Database, userId: string, jobId: string) {
  * Admission and quote readback share one D1 transaction. A pending reservation
  * encumbers its cap. A settled reservation encumbers only the recorded charge.
  * The calling job must have one stable ID shared by every delivery and retry.
+ *
+ * With `limit`, the same statement also checks both spend ceilings, so requests
+ * at the same moment cannot pass them together. An unresolved reservation always
+ * counts, however old it is.
  */
 export async function reserveWorkspaceCredits(
   db: D1Database,
   userId: string,
   jobId: string,
   quote: WorkspaceCreditQuote,
+  limit?: SpendLimit,
 ): Promise<ReservationStatus> {
   if (!Number.isSafeInteger(quote.capMicrocredits) || quote.capMicrocredits <= 0) throw new RangeError('Invalid credit cap');
-  const [inserted, saved, funded] = await db.batch<Reservation>([
+  if (limit && ![limit.accountMicrocredits, limit.totalMicrocredits, limit.since].every(Number.isSafeInteger)) throw new RangeError('Invalid spend limit');
+  const counted = `SELECT COALESCE(SUM(COALESCE(s.settled_microcredits, s.cap_microcredits)), 0)
+    FROM workspace_credit_reservations s
+    WHERE (s.settlement_event_id IS NULL OR s.created_at IS NULL OR s.created_at > ?)`;
+  const withinLimit = limit ? `AND (${counted} AND s.user_id = w.user_id) + ? <= ? AND (${counted}) + ? <= ?` : '';
+  const limitBinds = limit
+    ? [limit.since, quote.capMicrocredits, limit.accountMicrocredits, limit.since, quote.capMicrocredits, limit.totalMicrocredits]
+    : [];
+  const [inserted, saved, funded] = await db.batch<Reservation & { enough: number }>([
     db.prepare(`
       INSERT INTO workspace_credit_reservations
-        (user_id, job_id, quote_id, quote_version, cap_microcredits)
-      SELECT w.user_id, ?, ?, ?, ?
+        (user_id, job_id, quote_id, quote_version, cap_microcredits, created_at)
+      SELECT w.user_id, ?, ?, ?, ?, ?
       FROM workspace_credit_wallets w
       WHERE w.user_id = ? AND w.funded_microcredits - COALESCE((
         SELECT SUM(COALESCE(r.settled_microcredits, r.cap_microcredits))
         FROM workspace_credit_reservations r WHERE r.user_id = w.user_id
-      ), 0) >= ?
+      ), 0) >= ? ${withinLimit}
       ON CONFLICT(user_id, job_id) DO NOTHING
-    `).bind(jobId, quote.id, quote.version, quote.capMicrocredits, userId, quote.capMicrocredits),
+    `).bind(jobId, quote.id, quote.version, quote.capMicrocredits, Math.floor(Date.now() / 1000), userId, quote.capMicrocredits, ...limitBinds),
     reservation(db, userId, jobId),
-    db.prepare('SELECT 1 FROM workspace_credit_wallets WHERE user_id = ?').bind(userId),
+    db.prepare(`
+      SELECT w.funded_microcredits - COALESCE((
+        SELECT SUM(COALESCE(r.settled_microcredits, r.cap_microcredits))
+        FROM workspace_credit_reservations r WHERE r.user_id = w.user_id
+      ), 0) >= ? AS enough FROM workspace_credit_wallets w WHERE w.user_id = ?
+    `).bind(quote.capMicrocredits, userId),
   ]);
   if (inserted.meta.changes === 1) return 'reserved';
   const row = saved.results[0];
-  if (!row) return funded.results.length ? 'insufficient' : 'unfunded';
+  if (!row) return !funded.results.length ? 'unfunded' : funded.results[0].enough ? 'ceiling' : 'insufficient';
   if (row.quote_id !== quote.id || row.quote_version !== quote.version || row.cap_microcredits !== quote.capMicrocredits) return 'conflict';
   return row.settlement_event_id === null ? 'unchanged' : 'finalized';
 }
@@ -140,4 +165,25 @@ export async function workspaceCreditBalance(db: D1Database, userId: string) {
     WHERE user_id = ?
     GROUP BY user_id
   `).bind(userId).first<{ available: number; reserved: number; spent: number }>();
+}
+
+/** After this long an unsettled reservation is no longer a request in progress. */
+export const HELD_AFTER_SECONDS = 15 * 60;
+
+/**
+ * Reservations nobody settled (#547): the Worker stopped midway, or settling
+ * failed. The outcome is unknown, so they are shown, never released here.
+ */
+export async function heldReservations(db: D1Database, userId: string, limit = 20) {
+  const { results } = await db.prepare(`
+    SELECT quote_id AS capability, cap_microcredits AS reserved, created_at AS at, COUNT(*) OVER () AS total
+    FROM workspace_credit_reservations
+    WHERE user_id = ? AND settlement_event_id IS NULL AND (created_at IS NULL OR created_at <= ?)
+    ORDER BY created_at, job_id LIMIT ?
+  `).bind(userId, Math.floor(Date.now() / 1000) - HELD_AFTER_SECONDS, limit)
+    .all<{ capability: string; reserved: number; at: number | null; total: number }>();
+  return {
+    count: results[0]?.total ?? 0,
+    items: results.map(({ capability, reserved, at }) => ({ capability, reserved, since: at === null ? null : new Date(at * 1000).toISOString() })),
+  };
 }

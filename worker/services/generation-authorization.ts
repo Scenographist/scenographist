@@ -6,7 +6,8 @@
  * - the capability inventory says the image is available, which needs an
  *   approved row in pricing.ts. There is none today, so every request stops here;
  * - the request names that price and one operation id;
- * - the credits are reserved against the account's funded balance.
+ * - the credits are reserved against the account's funded balance, and stay
+ *   within the approved spend ceilings (#547). There is no approved ceiling today.
  *
  * The reservation is also the replay record: the same operation id never
  * runs twice, and reusing it for a different request is refused.
@@ -16,6 +17,7 @@ import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import type { Env } from "../env";
 import { ApiError, capabilityRefused } from "../lib/errors";
 import { evaluateCapabilities } from "./capabilities";
+import { approvedCeiling } from "./pricing";
 import { assertExecution } from "./executionPolicy";
 import { reserveWorkspaceCredits, settleWorkspaceCredits } from "./workspace-credits";
 
@@ -52,6 +54,8 @@ export async function runConfirmedImage<T>(
   const { credits } = requireCapability(env, capability, "workersai");
   // An available capability without a price would be a mistake here; never run it.
   if (!credits) throw capabilityRefused("This has no approved price. Nothing was sent or charged.", capability, "price_missing");
+  const ceiling = approvedCeiling();
+  if (!ceiling) throw capabilityRefused("This has no approved spend limit. Nothing was sent or charged.", capability, "ceiling_missing");
   const price = { capability, credits };
   if (!confirm) throw new ApiError(409, "Confirm the price first. Nothing was sent or charged.", { ...price, reason: "confirmation_required" });
   if (confirm.credits !== credits)
@@ -62,7 +66,13 @@ export async function runConfirmedImage<T>(
     id: capability,
     version: `${credits}:${await sha256Hex(canonicalJson(request))}`,
     capMicrocredits: credits * MICRO,
+  }, {
+    accountMicrocredits: ceiling.accountCredits * MICRO,
+    totalMicrocredits: ceiling.totalCredits * MICRO,
+    since: Math.floor(Date.now() / 1000) - ceiling.days * 86_400,
   });
+  if (status === "ceiling")
+    throw new ApiError(429, "The spending limit for this period is reached. Nothing was sent or charged.", { ...price, reason: "spend_ceiling" });
   if (status === "unfunded" || status === "insufficient")
     throw new ApiError(402, "There are not enough credits for this. Nothing was sent or charged.", { ...price, reason: status });
   if (status === "conflict")

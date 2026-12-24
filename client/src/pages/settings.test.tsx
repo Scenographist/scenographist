@@ -275,3 +275,19 @@ it("names the current section in the chooser, collapses on choice and on Esc, an
   expect(document.activeElement).toBe(chooser);
   expect(screen.getByTestId("settings-modal")).toBeTruthy();
 });
+
+describe("credits held by an unknown outcome (#547)", () => {
+  const credits = (count: number) => serve(userA, (path) => path === "/api/billing/credits"
+    ? Response.json({ status: "funded", unit: "microcredits", available: 1, reserved: 3000000, spent: 0, held: { count, items: [] } }) : undefined);
+  it.each([[1, "1 request did not finish."], [2, "2 requests did not finish."]])("says so for %i", async (count, text) => {
+    credits(count);
+    open();
+    expect((await screen.findByTestId("text-held-credits")).textContent).toContain(text);
+  });
+  it("says nothing when none are held", async () => {
+    credits(0);
+    open();
+    await screen.findByText("Reserved");
+    expect(screen.queryByTestId("text-held-credits")).toBeNull();
+  });
+});

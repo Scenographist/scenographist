@@ -140,6 +140,10 @@
     {
       "name": "0035_review_comment_playback.sql",
       "sha256": "fc8430f1d3a6fac05adcecd49093a06473e300a871fa36ead2aa2ba4a94cd9fa"
+    },
+    {
+      "name": "0040_credit_reservation_time.sql",
+      "sha256": "79aed48c90b3c9a66ba5ab55232a374e258bf0d95d074603e70ab494cecb8eb1"
     }
   ],
   "durableObjects": [

@@ -30,7 +30,7 @@
 import type { Env } from "../env";
 import { adaptersForKind, adapterProblem, type ProviderAdapter } from "./adapters";
 import { providerEntry, isProviderId, type ProviderId } from "./providers";
-import { priceTable } from "./pricing";
+import { approvedCeiling, priceTable } from "./pricing";
 import { executionRefused } from "./executionPolicy";
 import "./adapters";
 import { assistanceModelDecision, type AssistanceRole } from "./assistanceModels";
@@ -46,6 +46,7 @@ export type CapabilityReason =
   | "terms_unconfirmed"
   | "not_offered"
   | "price_missing"
+  | "ceiling_missing"
   | "setting_missing"
   | "binding_missing"
   | "model_retired"
@@ -106,6 +107,7 @@ const MESSAGE: Record<CapabilityReason, (label: string) => string> = {
   terms_unconfirmed: (l) => `${l} is not offered yet.`,
   not_offered: (l) => `${l} is not offered yet.`,
   price_missing: (l) => `${l} is not offered yet.`,
+  ceiling_missing: (l) => `${l} is not offered yet.`,
   setting_missing: (l) => `${l} is not set up here yet.`,
   binding_missing: (l) => `${l} is not set up here yet.`,
   // Only analysis capabilities carry these three; each names the manual path.
@@ -117,7 +119,7 @@ const MESSAGE: Record<CapabilityReason, (label: string) => string> = {
 
 type Spec = Omit<CapabilityDetail, "state" | "reason" | "message" | "since" | "missing"> & {
   /** Product decision that keeps it off, with the date it was recorded. */
-  off?: { reason: "terms_blocked" | "terms_unconfirmed" | "not_offered" | "price_missing"; since: string | null };
+  off?: { reason: "terms_blocked" | "terms_unconfirmed" | "not_offered" | "price_missing" | "ceiling_missing"; since: string | null };
   bindings?: string[];
   /** Model the binding would be asked for (assistanceModels.ts); checked once the binding is present. */
   model?: { id: string; role: AssistanceRole };
@@ -172,7 +174,7 @@ function specs(): Spec[] {
       provider: "workersai",
       requires: ["AI"],
       bindings: ["AI"],
-      off: providerOff("workersai") ?? (imagePrice ? undefined : { reason: "price_missing", since: null }),
+      off: providerOff("workersai") ?? (!imagePrice ? { reason: "price_missing", since: null } : approvedCeiling() ? undefined : { reason: "ceiling_missing", since: null }),
       credits: imagePrice,
     },
     {
