@@ -188,6 +188,30 @@ describe("earlier packages (#140)", () => {
     expect(screen.getByTestId("export-already").textContent).toContain("Already exported from this take: Previs");
   });
 
+  it("does not call an older package it opened the last valid one, nor read the list again for it", async () => {
+    const s = setup((url) => (url.endsWith("/api/exports/exp-1") ? Response.json({ id: "exp-1", status: "succeeded", error: null, files: [{ path: "a.ifc", status: "succeeded", bytes: 1, url: "/a" }], source: { ...takeSource, take: null } }) : undefined), rows);
+    render(s.ui(true));
+    fireEvent.click(await screen.findByRole("button", { name: "Open package exp-1" }));
+    await waitFor(() => expect(screen.getByTestId("delivery-produced").getAttribute("data-state")).toBe("produced"));
+    expect(s.urls.filter((u) => u.includes("/export-history"))).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Export again with these settings" }));
+    await waitFor(() => expect(exportButton().disabled).toBe(false));
+    expect(screen.queryByRole("button", { name: "Show package exp-1" })).toBeNull();
+  });
+
+  it("asks again when the same objects are excluded from another source", async () => {
+    const s = setup((url) => (url.endsWith("/takes/take-7") ? Response.json({ ...take, snapshot: { ...frozen, objects: live.objects } }) : undefined));
+    render(s.ui(true));
+    fireEvent.change(await screen.findByRole("combobox", { name: "Blockout objects", hidden: true }), { target: { value: "omit" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Keep excluded" }));
+    await waitFor(() => expect(exportButton().disabled).toBe(false));
+    await screen.findByRole("option", { name: "Take 7 “Low truss” · revision 4" });
+    fireEvent.change(screen.getByRole("combobox", { name: "Export from" }), { target: { value: "take-7" } });
+    expect((await screen.findByTestId("export-exclusion")).textContent).toContain("New riser");
+    await screen.findByRole("button", { name: "Keep excluded" });
+    expect(exportButton().disabled).toBe(true);
+  });
+
   it("says a live package is behind the scene, and never retries an earlier failure blindly", async () => {
     const s = setup((url) => (url.endsWith("/api/exports/exp-1") ? Response.json({ id: "exp-1", status: "failed", error: "Stopped", files: [], source: { ...takeSource, revision: 6, take: null } }) : undefined), rows);
     render(s.ui(true));
@@ -233,6 +257,7 @@ describe("earlier packages (#140)", () => {
     expect(alreadyExported(rows, { takeId: "take-7", revision: 9 })).toEqual(["Previs"]);
     expect(alreadyExported(rows, { takeId: null, revision: 6 })).toEqual(["BIM"]);
     expect(alreadyExported(rows, { takeId: null, revision: 9 })).toEqual([]);
+    expect(alreadyExported([past({ id: "e", kind: "engine", options: { target: "ue5" } })], { takeId: "take-7", revision: 9 })[0]).toMatch(/^Engine \(.+\)$/);
   });
 });
 

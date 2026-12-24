@@ -40,7 +40,7 @@ function Check({ claim }: { claim: JudgedClaim }) {
   );
 }
 
-function Receipt({ detail, receipts }: { detail: ReceiptDetail; receipts: Receipts }) {
+function Receipt({ detail }: { detail: ReceiptDetail }) {
   const { receipt: r, claims, state } = detail;
   const checks = claims.length;
   return (
@@ -92,10 +92,10 @@ function Receipt({ detail, receipts }: { detail: ReceiptDetail; receipts: Receip
       {state !== "revoked" && (
         <>
           <More title="Record a check">
-            <RecordCheckForm receipt={r} onDone={() => void receipts.refresh()} />
+            <RecordCheckForm receipt={r} />
           </More>
           <More title="Revoke this receipt">
-            <RevokeForm receipt={r} onDone={() => void receipts.refresh()} />
+            <RevokeForm receipt={r} />
           </More>
         </>
       )}
@@ -117,7 +117,6 @@ export function PackageReceipts({ packageId, fromTake, receipts }: { packageId: 
       onDone={({ receipt, reprint: same }) => {
         setReprint(same ? receipt.sequence : null);
         receipts.choose(receipt.sequence);
-        void receipts.refresh();
       }}
     />
   );
@@ -153,7 +152,7 @@ export function PackageReceipts({ packageId, fromTake, receipts }: { packageId: 
             </label>
           )}
           {reprint !== null && reprint === sequence && <p role="status">Nothing has changed since receipt {reprint}, so no new one was issued.</p>}
-          {detail.data && <Receipt key={detail.data.receipt.sequence} detail={detail.data} receipts={receipts} />}
+          {detail.data && <Receipt key={detail.data.receipt.sequence} detail={detail.data} />}
           <More title="Issue another receipt">{issue}</More>
         </>
       ) : (

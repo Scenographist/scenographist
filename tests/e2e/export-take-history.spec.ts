@@ -111,7 +111,7 @@ for (const viewport of [{ name: 'desktop', width: 1440, height: 900 }, { name: '
   });
 }
 
-test('every control in the Export sheet is a 44 px target on a phone (#140, #148)', async ({ page, context }) => {
+test('the sheet’s own controls are 44 px targets on a phone (#140, #148)', async ({ page, context }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 390, height: 844 });
   const { live } = await sceneWithTake(context, 'export-take-phone');

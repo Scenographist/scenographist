@@ -24,7 +24,7 @@ import { EarlierPackageNote, ExportHistoryList, alreadyExported, historyKey, use
 import { keepSettings, keptSettings } from "./kept-settings";
 import { ReceivingFiles } from "./receiving-files";
 import { PackageReceipts } from "./package-receipts";
-import { recordedStates, usePackageReceipts, type ReceiptDetail } from "./receipt-data";
+import { recordedStates, usePackageReceipts, type ReceiptsRead } from "./receipt-data";
 import { PackageReadinessPanel, isReadiness, sourceLabel } from "./package-readiness";
 import {
   ENGINES,
@@ -178,8 +178,8 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
     () => (source.scene ? omittedObjects(source.scene, optionsFor(kind, packOptions)) : []),
     [source.scene, kind, packOptions],
   );
-  // A confirmation covers exactly these objects; a different set asks again.
-  const exclusionKey = omitted.length ? omitted.map((o) => o.id).join("\n") : null;
+  // A confirmation covers exactly these objects of this source; a different set or source asks again.
+  const exclusionKey = omitted.length ? [takeId ?? "live", ...omitted.map((o) => o.id)].join("\n") : null;
   const exclusionConfirmed = !!exclusionKey && confirmedExclusion === exclusionKey;
   const plan = useQuery<PackagePlan>({
     queryKey: ["export-plan", scene.id, takeId ? "frozen take" : scene.revision, body],
@@ -232,7 +232,8 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
   const copied = copiedCommand === curl;
   const copyError = failedCommand === curl;
   const failed = status.data?.status === "failed";
-  const settled = status.data && !running ? packageId : null;
+  // An earlier package settled before the list that opened it was read.
+  const settled = status.data && !running && !past ? packageId : null;
   useEffect(() => {
     if (settled) void queryClient.invalidateQueries({ queryKey: historyKey(scene.id) });
   }, [settled, queryClient, scene.id]);
@@ -241,9 +242,10 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
   // A cancelled package carries a stored error too; the cancel note below says it, not an alert.
   const packageError = cancelled ? null : status.data?.error;
   useEffect(() => {
-    if (packageId && status.data?.status === "succeeded" && status.data.files.length > 0)
+    // Opening an older package does not make it the last one.
+    if (packageId && !past && status.data?.status === "succeeded" && status.data.files.length > 0)
       setLastValid((v) => (v?.id === packageId ? v : { id: packageId, kind: packageKind }));
-  }, [packageId, packageKind, status.data]);
+  }, [packageId, packageKind, past, status.data]);
   // After an interruption, focus lands on Retry export; settings are kept.
   useEffect(() => {
     if (failed) retryRef.current?.focus({ preventScroll: true });
@@ -421,7 +423,7 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                 <SourcePicker source={source} live={scene} value={takeId} disabled={create.isPending} onChange={setTakeId} />
                 {exported.length > 0 && (
                   <p className="text-xs text-muted-foreground" data-testid="export-already">
-                    <span aria-hidden>✓ </span>Already exported from this {takeId ? "take" : "revision"}: {exported.join(", ")}
+                    <span aria-hidden>✓ </span>Already exported from this {takeId ? "take" : "revision"}: {exported.join(", ")} · options may differ
                   </p>
                 )}
 
@@ -724,7 +726,7 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                     </Button>
                   </p>
                 )}
-                {status.data && <DeliveryStates status={status.data} scene={scene} receipt={receipts.detail.data} />}
+                {status.data && <DeliveryStates status={status.data} scene={scene} receipts={receipts} />}
                 {packageId && status.data?.status === "succeeded" && status.data.source && (
                   <PackageReceipts key={packageId} packageId={packageId} fromTake={!!status.data.source.take} receipts={receipts} />
                 )}
@@ -821,8 +823,8 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
  * checker and hears from no receiver, so the last two stay "not yet" unless
  * the package's receipt holds a check somebody recorded; then they quote it.
  */
-export function DeliveryStates({ status, scene, receipt }: { status: PackageStatus; scene: Scene; receipt?: ReceiptDetail }) {
-  const recorded = recordedStates(receipt);
+export function DeliveryStates({ status, scene, receipts }: { status: PackageStatus; scene: Scene; receipts: ReceiptsRead }) {
+  const recorded = recordedStates(receipts);
   const total = status.files.length;
   const written = status.files.filter((f) => f.status === "succeeded").length;
   // The box that was exported, not the live scene's as it is now.

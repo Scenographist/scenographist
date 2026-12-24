@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PackageReceipts } from "./package-receipts";
-import { recordedStates, usePackageReceipts, type JudgedClaim, type ReceiptDetail } from "./receipt-data";
+import { recordedStates, usePackageReceipts, type JudgedClaim, type ReceiptDetail, type ReceiptsRead } from "./receipt-data";
 
 // #559, #543, #140: replies shaped as docs/package-receipts.md states them.
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -23,12 +23,13 @@ const detail = (over: Partial<ReceiptDetail> = {}): ReceiptDetail => ({ receipt:
 const row = (d: ReceiptDetail) => ({ sequence: d.receipt.sequence, digest: d.digest, issuedAt: d.receipt.issuedAt, recipient: d.receipt.recipient, purpose: d.receipt.purpose, revoked: d.revoked });
 
 /** A server holding these receipts; `route` false is a Worker without them. */
-function show({ held = [] as ReceiptDetail[], route = true, fromTake = true, refuse = "" } = {}) {
+function show({ held = [] as ReceiptDetail[], route = true, fromTake = true, refuse = "", wait = undefined as Promise<void> | undefined } = {}) {
   const calls: { method: string; url: string; body?: unknown }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET", body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method, url, body });
     if (!route) return Response.json({ error: "Not found" }, { status: 404 });
+    if (method === "POST") await wait;
     if (method === "POST" && refuse) return Response.json({ error: refuse }, { status: 409 });
     if (method === "POST" && url.endsWith("/claims")) { held[0] = { ...held[0], claims: [...held[0].claims, claim(body)] }; return Response.json(held[0].claims.at(-1), { status: 201 }); }
     if (method === "POST" && url.endsWith("/revoke")) { held[0] = { ...held[0], state: "revoked", revoked: { at: "2026-12-24T11:00:00.000Z", reason: body.reason } }; return Response.json({ sequence: 1, revoked: held[0].revoked }); }
@@ -44,8 +45,9 @@ function show({ held = [] as ReceiptDetail[], route = true, fromTake = true, ref
   }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   function Sheet() { return <PackageReceipts packageId="exp_1" fromTake={fromTake} receipts={usePackageReceipts("exp_1", fromTake)} />; }
-  render(<QueryClientProvider client={client}><Sheet /></QueryClientProvider>);
-  return { calls, posts: () => calls.filter((c) => c.method === "POST") };
+  const ui = (open: boolean) => <QueryClientProvider client={client}>{open && <Sheet />}</QueryClientProvider>;
+  const view = render(ui(true));
+  return { close: () => view.rerender(ui(false)), reopen: () => view.rerender(ui(true)), calls, posts: () => calls.filter((c) => c.method === "POST") };
 }
 const type = (form: HTMLElement, label: RegExp, value: string) => fireEvent.change(within(form).getByLabelText(label), { target: { value } });
 
@@ -123,26 +125,101 @@ describe("a package's receipt", () => {
   });
 });
 
+describe("a receipt form and the sheet around it", () => {
+  const fill = (form: HTMLElement) => {
+    type(form, /^Program it was opened in/, "Vectorworks"); type(form, /^Program version/, "2026"); type(form, /^Operating system/, "macOS 15");
+    type(form, /^Checked by/, "Synthetic reviewer"); type(form, /^Test/, "Opened and measured"); type(form, /^Differences/, "None");
+    fireEvent.click(within(form).getByRole("checkbox", { name: "rig.mvr", hidden: true }));
+  };
+  const check = () => screen.findByRole("form", { name: "Record a check", hidden: true });
+
+  it("shows a check that was still being sent when the sheet closed, and sends it once", async () => {
+    let answer = () => {};
+    const s = show({ held: [detail()], wait: new Promise<void>((done) => { answer = done; }) });
+    fill(await check());
+    fireEvent.submit(await check());
+    await waitFor(() => expect(s.posts()).toHaveLength(1));
+    s.close();
+    s.reopen();
+    const again = await check();
+    expect(within(again).getByRole("button", { hidden: true })).toHaveProperty("disabled", true);
+    fireEvent.submit(again);
+    answer();
+    expect((await screen.findByRole("list", { name: "Recorded checks" })).textContent).toContain("geometry passed");
+    expect(s.posts()).toHaveLength(1);
+    // Accepted, so nothing is left to send twice.
+    await waitFor(() => expect(screen.getByLabelText(/^Checked by/)).toHaveProperty("value", ""));
+    expect(screen.getByRole("checkbox", { name: "rig.mvr", hidden: true })).toHaveProperty("checked", false);
+  });
+
+  it("reads the receipt again when a check was accepted while the sheet was closed", async () => {
+    let answer = () => {};
+    const s = show({ held: [detail()], wait: new Promise<void>((done) => { answer = done; }) });
+    fill(await check());
+    fireEvent.submit(await check());
+    await waitFor(() => expect(s.posts()).toHaveLength(1));
+    s.close();
+    answer();
+    await new Promise((r) => setTimeout(r, 20));
+    s.reopen();
+    expect((await screen.findByRole("list", { name: "Recorded checks" })).textContent).toContain("geometry passed");
+  });
+
+  it("keeps typed text through closing and through another receipt, each with its own", async () => {
+    const s = show({ held: [detail(), detail({ receipt: receipt(2, "Synthetic venue") })] });
+    fill(await check());
+    fireEvent.change(within(await check()).getByLabelText(/^Result/), { target: { value: "failed" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Show" }), { target: { value: "1" } });
+    await waitFor(() => expect(screen.getByTestId("receipt-recipient").textContent).toBe("Synthetic rigging house"));
+    expect(within(await check()).getByLabelText(/^Checked by/)).toHaveProperty("value", "");
+    s.close();
+    s.reopen();
+    const form = await check();
+    expect(screen.getByTestId("receipt-recipient").textContent).toBe("Synthetic venue");
+    expect(within(form).getByLabelText(/^Checked by/)).toHaveProperty("value", "Synthetic reviewer");
+    expect(within(form).getByLabelText(/^Result/)).toHaveProperty("value", "failed");
+    expect(within(form).getByRole("checkbox", { name: "rig.mvr", hidden: true })).toHaveProperty("checked", true);
+  });
+});
+
 describe("what the delivery states may say", () => {
+  const read = (d: ReceiptDetail | undefined, over: Partial<ReceiptsRead> = {}): ReceiptsRead => {
+    const list = { latest: d ? 1 : null, receipts: d ? [row(d)] : [] };
+    return { enabled: true, list: { data: list, isError: false }, issued: list, detail: { data: d, isError: false }, sequence: d ? 1 : null, ...over };
+  };
   it("nothing without a recorded check", () => {
-    expect(recordedStates(undefined)).toBeNull();
-    expect(recordedStates(detail())).toBeNull();
+    expect(recordedStates(read(undefined))).toBeNull();
+    expect(recordedStates(read(detail()))).toBeNull();
+    expect(recordedStates(read(undefined, { enabled: false }))).toBeNull();
+    expect(recordedStates(read(undefined, { list: { data: "unavailable", isError: false }, issued: null }))).toBeNull();
+  });
+  it("does not say nothing was checked while another receipt may hold a check, or before receipts are read", () => {
+    const two = { latest: 2, receipts: [row(detail()), row(detail({ receipt: receipt(2) }))] };
+    const other = recordedStates(read(detail({ receipt: receipt(2) }), { list: { data: two, isError: false }, issued: two, sequence: 2 }))!;
+    expect(other.checked.text).toBe("No check is recorded on receipt 2 · other receipts of this package may hold one");
+    expect(other.opened.text).toContain("other receipts of this package may");
+    const expired = recordedStates(read(detail({ claims: [claim({}, "expired", ["rig.mvr changed"])] }), { list: { data: two, isError: false }, issued: two }))!;
+    expect(expired.checked.text).toBe("No check on receipt 1 holds now · rig.mvr changed");
+    const loading = [read(undefined, { list: { isError: false }, issued: null }), read(detail(), { detail: { isError: false } })];
+    expect(loading.map((r) => recordedStates(r)!.checked.text)).toEqual(Array(2).fill("Not known whether a check is recorded · reading receipts"));
+    const unread = [read(undefined, { list: { isError: true }, issued: null }), read(detail(), { detail: { isError: true } })];
+    expect(unread.map((r) => recordedStates(r)!.checked.text)).toEqual(Array(2).fill("Not known whether a check is recorded · receipts could not be read"));
   });
   it("quotes the check, and never calls a failed one opened", () => {
-    const passed = recordedStates(detail({ claims: [claim()] }))!;
+    const passed = recordedStates(read(detail({ claims: [claim()] })))!;
     expect([passed.checked.state, passed.opened.state]).toEqual(["recorded", "recorded"]);
     expect(passed.opened.text).toBe("Opened in Vectorworks 2026 on macOS 15, as the recorded check states");
-    const failed = recordedStates(detail({ claims: [claim(), claim({ aspect: "lights", result: "failed" })] }))!;
+    const failed = recordedStates(read(detail({ claims: [claim(), claim({ aspect: "lights", result: "failed" })] })))!;
     expect(failed.checked.state).toBe("failed");
-    expect(recordedStates(detail({ claims: [claim({ result: "failed" })] }))!.opened.state).toBe("not-yet");
-    expect(recordedStates(detail({ claims: [claim({ result: "inconclusive" })] }))!.checked.state).toBe("not-yet");
+    expect(recordedStates(read(detail({ claims: [claim({ result: "failed" })] })))!.opened.state).toBe("not-yet");
+    expect(recordedStates(read(detail({ claims: [claim({ result: "inconclusive" })] })))!.checked.state).toBe("not-yet");
   });
   it("drops a check that expired, or whose receipt was revoked or no longer matches", () => {
     const gone = [
       detail({ claims: [claim({}, "expired", ["rig.mvr changed"])] }),
       detail({ state: "revoked", claims: [claim({}, "suspended")] }),
       detail({ state: "held", claims: [claim({}, "suspended")] }),
-    ].map((d) => recordedStates(d)!);
+    ].map((d) => recordedStates(read(d))!);
     for (const said of gone) expect([said.checked.state, said.opened.state]).toEqual(["not-yet", "not-yet"]);
     expect(gone.map((s) => s.checked.text.split("· ")[1])).toEqual(["rig.mvr changed", "the receipt was revoked", "the stored files no longer match the receipt"]);
   });

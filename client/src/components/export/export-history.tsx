@@ -48,13 +48,14 @@ export type ExportHistory = ReturnType<typeof useExportHistory>;
 
 const packName = (kind: PackKind) => PACKS.find((p) => p.kind === kind)!.short;
 export const packageDate = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+const engineOf = (p: PastPackage) => ENGINES.find((e) => e.value === p.options.target)?.label;
 const whole = (p: PastPackage) => p.status === "succeeded" && p.files.total > 0 && p.files.missing === 0;
 
 /** Destinations already written whole from exactly this source, in the order made. */
 export function alreadyExported(packages: PastPackage[], source: { takeId: string | null; revision: number }) {
   const kinds = packages
     .filter((p) => whole(p) && (source.takeId ? p.source.take?.id === source.takeId : !p.source.take && p.source.revision === source.revision))
-    .map((p) => packName(p.kind));
+    .map((p) => (engineOf(p) ? `${packName(p.kind)} (${engineOf(p)})` : packName(p.kind)));
   return Array.from(new Set(kinds.reverse()));
 }
 
@@ -103,7 +104,7 @@ export function ExportHistoryList({ history, onOpen }: { history: ExportHistory;
         <ul className="divide-y">
           {rows.map((p) => {
             const s = state(p);
-            const engine = ENGINES.find((e) => e.value === p.options.target)?.label;
+            const engine = engineOf(p);
             return (
               <li key={p.id} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 py-2" data-testid={`export-past-${p.id}`}>
                 <div className="min-w-0 flex-1 space-y-0.5 break-words">

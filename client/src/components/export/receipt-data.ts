@@ -6,7 +6,7 @@
  * client: every state comes from a record somebody made.
  */
 import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { errorStatus, serverReason } from "@/lib/request-reason";
 
@@ -72,7 +72,6 @@ export interface ReceiptDetail {
 export const routeMissing = (error: unknown) => errorStatus(error) === 404 && serverReason((error as Error).message) === "Not found";
 
 export function usePackageReceipts(packageId: string | null, enabled: boolean) {
-  const client = useQueryClient();
   const [chosen, setChosen] = useState<{ packageId: string | null; sequence: number } | null>(null);
   const list = useQuery<ReceiptList | "unavailable">({
     queryKey: ["package-receipts", packageId],
@@ -95,6 +94,8 @@ export function usePackageReceipts(packageId: string | null, enabled: boolean) {
   const detail = useQuery<ReceiptDetail>({
     queryKey: ["package-receipts", packageId, sequence],
     enabled: enabled && !!packageId && !!issued && sequence !== null,
+    // A check can expire or a stored file change between two openings.
+    staleTime: 0,
     queryFn: async () => {
       const body = (await (await apiRequest("GET", `/api/exports/${packageId}/receipts/${sequence}`)).json()) as Partial<ReceiptDetail> | null;
       if (!body?.receipt || !Array.isArray(body.claims)) throw new Error("The server did not return the receipt.");
@@ -108,10 +109,18 @@ export function usePackageReceipts(packageId: string | null, enabled: boolean) {
     detail,
     sequence,
     choose: (n: number) => setChosen({ packageId, sequence: n }),
-    refresh: () => client.invalidateQueries({ queryKey: ["package-receipts", packageId] }),
   };
 }
 export type Receipts = ReturnType<typeof usePackageReceipts>;
+
+/** The parts recordedStates reads. */
+export interface ReceiptsRead {
+  enabled: boolean;
+  list: { data?: ReceiptList | "unavailable"; isError: boolean };
+  issued: ReceiptList | null;
+  detail: { data?: ReceiptDetail; isError: boolean };
+  sequence: number | null;
+}
 
 export const receiverName = (r: Receiver) => `${r.application} ${r.version}${r.environment ? ` on ${r.environment}` : ""}`;
 const unique = (list: string[]) => Array.from(new Set(list)).join(", ");
@@ -125,16 +134,36 @@ export interface RecordedState {
  * The two delivery states the app cannot see for itself. They stay "not yet"
  * unless a check still holds, and they quote that check: a passed or
  * inconclusive check needed the files open in the receiver it names, a failed
- * one may never have opened them.
+ * one may never have opened them. Null means nothing is recorded at all: one
+ * receipt without a check says nothing about the package's other receipts, and
+ * receipts that were not read say nothing either.
  */
-export function recordedStates(detail: ReceiptDetail | undefined): { checked: RecordedState; opened: RecordedState } | null {
-  if (!detail?.claims.length) return null;
+export function recordedStates({ enabled, list, issued, detail: read, sequence }: ReceiptsRead): { checked: RecordedState; opened: RecordedState } | null {
+  if (!enabled || list.data === "unavailable") return null;
+  const unread = list.isError || read.isError;
+  if (unread || !issued || (sequence !== null && !read.data)) {
+    const why = unread ? "receipts could not be read" : "reading receipts";
+    return {
+      checked: { mark: "○", state: "not-yet", text: `Not known whether a check is recorded · ${why}` },
+      opened: { mark: "○", state: "not-yet", text: `Not known whether an opening is recorded · ${why}` },
+    };
+  }
+  const detail = read.data;
+  if (!detail) return null;
+  const others = issued.receipts.length > 1;
+  if (!detail.claims.length) {
+    if (!others) return null;
+    return {
+      checked: { mark: "○", state: "not-yet", text: `No check is recorded on receipt ${detail.receipt.sequence} · other receipts of this package may hold one` },
+      opened: { mark: "○", state: "not-yet", text: `Receipt ${detail.receipt.sequence} does not record an opening · other receipts of this package may` },
+    };
+  }
   const held = detail.claims.filter((c) => c.state === "current");
   if (!held.length) {
     const why = unique(detail.claims.flatMap((c) => c.reasons));
     const text = detail.state === "revoked" ? "the receipt was revoked" : detail.state === "held" ? "the stored files no longer match the receipt" : why;
     return {
-      checked: { mark: "○", state: "not-yet", text: `No check holds for this package now · ${text}` },
+      checked: { mark: "○", state: "not-yet", text: `No check ${others ? `on receipt ${detail.receipt.sequence}` : "for this package"} holds now · ${text}` },
       opened: { mark: "○", state: "not-yet", text: "Not recorded as opened by a check that still holds" },
     };
   }

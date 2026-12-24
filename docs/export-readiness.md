@@ -116,7 +116,7 @@ the sheet on that take. The default view then shows four lines only:
   count and exclusions come from its own snapshot, and Export waits until that
   snapshot is read. The source stays the same while the destination changes, so
   one frozen take can go to all four, and the sheet names the destinations
-  already written whole from it.
+  already written whole from it, with the engine; their options may differ.
 - **Count.** The plan's files, exact and visual-only, the scene's objects, and
   how many objects the options exclude.
 - **Blocking.** Exactly one reason or "None". The order is: a plan the server
@@ -152,8 +152,8 @@ package fails.
 Closing the sheet keeps the destination, engine, options and exclusion choice for
 that scene until the page is reloaded. It does not keep the source or the
 package: the next opening starts from the live scene, and an old ZIP is never
-offered as the current export. A kept exclusion covers only the objects it was
-given for; a different set asks again.
+offered as the current export. A kept exclusion covers only the objects and the
+source it was given for; a different set or source asks again.
 
 ### Earlier packages
 
@@ -173,6 +173,9 @@ A finished package made from a saved take can have a receipt (#559, #543): who
 it is for, its digest, the files, what the writers do not support, and the
 checks people recorded. "Independently validated" and "opened in a named
 receiver" stay "not yet" until such a check is recorded and still holds, and
-then they quote it. The app verifies nothing by itself, and issuing a receipt
+then they quote it. They speak for the receipt shown: when the package has other
+receipts, or the receipts are not read, the sheet says that instead of "no
+checker has run". Text typed in a receipt form stays until it is accepted or the
+page is reloaded. The app verifies nothing by itself, and issuing a receipt
 sends nothing. On a server without the receipts route the sheet says that
 receipts are not available. A package made from the live scene cannot have one.
