@@ -28,19 +28,23 @@ Start from a frozen revision B of the synthetic exhibition. Use no customer work
 
 #576 names these seven. The reviewer chooses five more and does not tell the runner which. Do not reuse the names or values in the public test.
 
+**Every case includes the reference it is judged against**, for example the intended revision B. A moved object is a fault only compared with what was intended.
+
 Give each case an opaque random id. Give each family a **random id of at least 22 characters** instead of its name, and keep the list of names with the key. The commitment is a plain hash: with guessable family names, a runner could try the possible keys until one matches.
 
-## 2. Commit (reviewer, then owner)
+## 2. Fix the checks, then commit (owner, then reviewer)
+
+Before the commitment, the owner writes down one command for each type of input, and exactly which result counts as `detect` and which as `accept`. The reviewer confirms that every case has a type on that list. If a type has no check in the product, record that gap and stop: the grader needs all 24 cases.
 
 1. Write the key: `{ version: 1, reviewer, cases: [{ id, input, family, expected }] }`, 24 cases, `input` being the SHA-256 of the case's bytes and `expected` either `detect` or `accept`.
 2. Compute the commitment with `hashRecord(key)` and send **only that** to the owner, dated.
 3. Keep the key and names out of the repository, CI, issues and any model's context.
-4. Give the runner the 24 inputs and their ids, in random order.
+4. Give the runner the 24 inputs with their references and ids, in random order.
 
 ## 3. Run (runner)
 
 1. Fix the exact build first: frontend and API commit, configuration, browser and receiver versions.
-2. Run each input once. Record `detect` when a check refuses or flags it, and `accept` when it passes.
+2. Run each input once with the command fixed for its type, against its reference. Record `detect` or `accept` by the written rule. Do not choose or change a check after seeing an input.
 3. Keep the first result. If a run breaks for an unrelated reason, record that and the retry. Never replace the first result.
 4. Submit all 24. A case that could not run cannot be left out: the grader needs 24. Stop, and report the suite as not run.
 

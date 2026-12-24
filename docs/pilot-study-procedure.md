@@ -53,7 +53,7 @@ Allow a 20-minute practice in Scenographist first, untimed and on another scene.
 
 ## What to record
 
-One row per studio in the ledger, with random ids and no names.
+One row per studio in the ledger, with random ids and no names. `usualBrief` records which brief was done in the usual tools; without it on every row the code answers "hold".
 
 | Measure | Rule |
 | --- | --- |
@@ -73,7 +73,7 @@ One row per studio in the ledger, with random ids and no names.
 `summarizeRevisionPilot` applies these proposed criteria. The owner can change them only before the first session.
 
 - **Continue:** at least 8 accepted and timed pairs, a median active-time saving of at least 25%, no accepted hard violation, at least 4 settled purchases that were not refunded, and at least 3 second projects within 60 days.
-- **Hold:** an accepted hard violation, a wrong allocation, or the criteria are unmet and a 60-day window is still open.
+- **Hold:** an accepted hard violation, an allocation other than three studios per industry and three per combination of order and brief, or the criteria are unmet and a 60-day window is still open.
 - **Revise:** all windows are closed and a criterion was missed.
 
 The code can answer "continue" while some windows are still open, and a purchase can be refunded later. Report the number of open windows with every answer, and give the final one only after the last window closes.
@@ -113,7 +113,7 @@ A studio that leaves the last box empty is recorded as `none` with no second pro
 ## Handling the records
 
 - Consent forms and the name list stay outside the repository, the ledger and any model's context.
-- On a withdrawal, delete the files and measures and set both tasks to `withdrawn` with no effort, grade or cost. Then confirm the deletion to the participant.
+- On a withdrawal, delete the files and measures and set both tasks to `withdrawn` with no effort, grade or cost, `purchase` to `none`, and both projects to null. The code refuses a withdrawn studio that keeps any of the last three. Then confirm the deletion to the participant.
 - Before the first session, rehearse a withdrawal and a restore with made-up data, and check that a restored backup does not bring back a withdrawn participant.
 
 ## Owner decisions
