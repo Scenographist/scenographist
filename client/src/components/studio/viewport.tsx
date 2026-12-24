@@ -1042,6 +1042,8 @@ export function Viewport({
       renderer.render(world, camera);
       return renderer.domElement.toDataURL("image/png");
     });
+    // Where the camera was before a view that gives it back.
+    let before: { position: THREE.Vector3; quaternion: THREE.Quaternion } | null = null;
     const render = () => {
       if (disposed) return;
       frame = requestAnimationFrame(render);
@@ -1049,6 +1051,7 @@ export function Viewport({
       const view = isolatedPreview ? null : viewportBridge.get().view;
       // Lens view overrides are perspective shots. The plan camera stays orthographic.
       if (view && camera instanceof THREE.PerspectiveCamera) {
+        if (view.restore) before ??= { position: camera.position.clone(), quaternion: camera.quaternion.clone() };
         orbit.enabled = false;
         camera.position.set(view.position.x, view.position.y, view.position.z);
         camera.rotation.set(
@@ -1062,6 +1065,11 @@ export function Viewport({
           camera.updateProjectionMatrix();
         }
       } else {
+        if (before) {
+          camera.position.copy(before.position);
+          camera.quaternion.copy(before.quaternion);
+          before = null;
+        }
         if (!dragging) orbit.enabled = !cameraPose;
         const fov = cameraPose?.fov ?? baseFov.current;
         if (camera instanceof THREE.PerspectiveCamera && camera.fov !== fov) {
@@ -1155,8 +1163,9 @@ export function Viewport({
       worldDisposers.forEach((d) => d());
       ownedPartMaterials.forEach((material) => material.dispose());
       if (!isolatedPreview) viewportBridge.registerCapture(null);
+      if (before) camera.position.copy(before.position);
       // A lens view override is temporary; keep the orbit the user left.
-      if (!viewportBridge.get().view) {
+      if (before || !viewportBridge.get().view) {
         cameraState.current = {
           position: camera.position.clone(),
           target: orbit.target.clone(),

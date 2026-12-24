@@ -68,7 +68,7 @@ function renderGuided(selected: string[] = [], settings: Scene["settings"] = {},
     history: { pending: false, canUndo: false, canRedo: false, undo: async () => {}, redo: async () => {} },
     connection: "live", view: "plan" as const, onViewChange: vi.fn(), onCamera: vi.fn(), onWorkspace: vi.fn(), onNext: vi.fn(),
     tools: { onRehearse: vi.fn(), onExport: vi.fn(), onShare: vi.fn(), onTakes: vi.fn(), onField: vi.fn(), onNewScene: vi.fn(), onDraw: vi.fn() },
-    placeKeyAvailable: true, guidedRef: { current: null }, walkAvailable: false, edited,
+    placeKeyAvailable: true, guidedRef: { current: null }, edited,
   };
   const view = render(<GuidedStudio {...props} />);
   return { ...view, props, edits, selections };

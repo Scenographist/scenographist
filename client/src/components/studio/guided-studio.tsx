@@ -19,6 +19,7 @@ import { useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { drawToOp } from "./blockout";
 import { SceneHistoryControls } from "./scene-history-controls";
+import { SceneWalk } from "./scene-walk";
 import { Viewport, type CameraPose, type ViewportTool } from "./viewport";
 import { deferredControls, editable, guidedNextAction, nudge, type GuidedNextAction, type StudioWorkspace } from "./guided-model";
 import { GuidedName } from "./guided-name";
@@ -89,7 +90,7 @@ export function WorkspaceSwitch({ value, onChange, guidedRef, advancedRef, class
 export function GuidedStudio({
   scene, selected, tool, mobile, onSelect, setSelected, onEdit, disabled, assetUrl, history,
   connection, refusedMessage, refusedBanner, view, onViewChange, goTo, onCamera, onWorkspace, onNext,
-  tools, placeKeyAvailable, guidedRef, walkAvailable, edited = new Set<string>(), noted, fieldDrafts, notice,
+  tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, notice,
 }: {
   scene: Scene;
   selected: string[];
@@ -114,7 +115,6 @@ export function GuidedStudio({
   /** False while another screen owns the P key (the build sheet). */
   placeKeyAvailable: boolean;
   guidedRef: RefObject<HTMLButtonElement>;
-  walkAvailable: boolean;
   /** #137: objects edited during this visit, marked "edited" in the list. */
   edited?: ReadonlySet<string>;
   /** #156: objects with a draft note from Field. */
@@ -133,6 +133,8 @@ export function GuidedStudio({
   // cover the scene and the note of what was kept (#5).
   const [panelOpen, setPanelOpen] = useState(!!object && !mobile);
   const [lost, setLost] = useState(false);
+  const [walking, setWalking] = useState(false);
+  const [walked, setWalked] = useState(false);
   const [viewportNotice, setViewportNotice] = useState(false);
   // A phone held sideways: the scene is about 140 px high, with width to spare.
   const sideways = useMedia("(min-width: 560px) and (max-height: 500px)") && mobile;
@@ -141,6 +143,8 @@ export function GuidedStudio({
   const [renaming, setRenaming] = useState(false);
   const adjustButton = useRef<HTMLButtonElement>(null),
     toolsButton = useRef<HTMLButtonElement>(null),
+    nextButton = useRef<HTMLButtonElement>(null),
+    stopButton = useRef<HTMLButtonElement>(null),
     toolsPanel = useRef<HTMLDivElement>(null),
     sizeFields = useRef<HTMLFieldSetElement>(null),
     nameField = useRef<HTMLInputElement>(null),
@@ -300,9 +304,33 @@ export function GuidedStudio({
     setPlacing((value) => !value);
     if (view !== "plan") onViewChange("plan");
   }, [object, fixed, disabled, view, onViewChange]);
-  const next = guidedNextAction(scene);
+  // Walking is a look from inside: it needs the 3D view, and somewhere to walk.
+  const canWalk = !lost && objects.length > 0;
+  const walk = () => {
+    if (!canWalk) return;
+    setToolsOpen(false);
+    setPlacing(false);
+    if (view !== "perspective") onViewChange("perspective");
+    setWalking(true);
+    setWalked(true);
+  };
+  const stopWalking = () => {
+    setWalking(false);
+    announce("Stopped walking. The view is as you left it.");
+    requestAnimationFrame(() => focusIsFree() && nextButton.current?.focus({ preventScroll: true }));
+  };
+  // Losing the 3D view, or going from it to Plan, ends the walk; arriving from Plan does not.
+  const viewBefore = useRef(view);
+  useEffect(() => {
+    if (lost || (view === "plan" && viewBefore.current !== "plan")) setWalking(false);
+    viewBefore.current = view;
+  }, [lost, view]);
+  useEffect(() => { setWalking(false); setWalked(false); }, [scene.id]);
+  useEffect(() => { if (walking) stopButton.current?.focus({ preventScroll: true }); }, [walking]);
+  const next = guidedNextAction(scene, { walked, canWalk });
   const nextRun = useRef(() => {});
   nextRun.current = () => {
+    if (walking) return;
     if (next.id === "place") {
       if (disabled) return;
       const op = drawToOp(scene, { kind: "platform", x0: -1, z0: -0.5, x1: 1, z1: 0.5 });
@@ -315,6 +343,7 @@ export function GuidedStudio({
       }
       return;
     }
+    if (next.id === "walk") return walk();
     onNext(next);
   };
   const runNext = useCallback(() => nextRun.current(), []);
@@ -429,10 +458,11 @@ export function GuidedStudio({
           />
         </div>
         {/* Focus order (#137): the object list, then Plan/3D and the scene controls. */}
+        {walking && <SceneWalk scene={scene} mobile={mobile} onStop={stopWalking} announce={announce} stopRef={stopButton} />}
         {!mobile && <GuidedObjectList ref={list} scene={scene} objects={objects} selected={selected} edited={edited} mobile={false}
-          hidden={panelOpen && !!object} noted={noted}
+          hidden={walking || (panelOpen && !!object)} noted={noted}
           onSelect={selectFromList} onOpen={openFromList} announce={announce} />}
-        <div role="toolbar" aria-label="Scene controls" className="absolute left-2 top-2 z-20 flex flex-wrap items-center gap-1">
+        {!walking && <div role="toolbar" aria-label="Scene controls" className="absolute left-2 top-2 z-20 flex flex-wrap items-center gap-1">
           {!mobile && viewSwitch}
           {!mobile && <span className="inline-flex rounded-md border bg-background/90"><SceneHistoryControls history={history} /></span>}
           <WorkspaceSwitch value="guided" onChange={onWorkspace} guidedRef={guidedRef} className={mobile ? "[&>button]:min-h-11" : undefined} />
@@ -442,7 +472,7 @@ export function GuidedStudio({
               Scene tools
             </Button>
           )}
-        </div>
+        </div>}
         {refusedBanner && <div className="absolute left-0 right-0 top-12 z-30">{refusedBanner}</div>}
         {/* On a phone it lies on the scene, and gives way to the sheet and to what the viewport itself has to say. */}
         {mobile && !panelOpen && !viewportNotice && notice}
@@ -462,7 +492,7 @@ export function GuidedStudio({
             <section aria-labelledby={`${ids}-now`} className="space-y-1">
               <h3 id={`${ids}-now`} className="uppercase tracking-wider text-muted-foreground">Actions</h3>
               <div className={cn("grid grid-cols-2 gap-1 [&>button]:justify-start", mobile && "[&>button]:min-h-11")}>
-                <Button size="sm" variant="ghost" type="button" disabled={!walkAvailable} aria-describedby={`${ids}-walk`} onClick={() => onNext({ id: "walk", label: "Walk", reason: "" })}>Walk</Button>
+                <Button size="sm" variant="ghost" type="button" disabled={!canWalk} aria-describedby={`${ids}-walk`} onClick={walk}>Walk</Button>
                 <Button size="sm" variant="ghost" type="button" aria-describedby={`${ids}-rehearse`} onClick={tools.onRehearse}>Rehearse</Button>
                 <Button size="sm" variant="ghost" type="button" disabled aria-describedby={`${ids}-render`}>Render</Button>
                 <Button size="sm" variant="ghost" type="button" onClick={tools.onExport}>Export <kbd className="ml-auto text-[10px]">⌘⇧E</kbd></Button>
@@ -472,7 +502,7 @@ export function GuidedStudio({
                 <Button size="sm" variant="ghost" type="button" onClick={tools.onNewScene}>New scene <kbd className="ml-auto text-[10px]">N</kbd></Button>
                 <Button size="sm" variant="ghost" type="button" className="col-span-2" onClick={tools.onDraw}>Draw primitives · Advanced Blockout</Button>
               </div>
-              <p id={`${ids}-walk`} className="text-muted-foreground">Walk opens Game's Blockout walk controls in Advanced. It is unavailable in other disciplines or while already walking; Esc exits.</p>
+              <p id={`${ids}-walk`} className="text-muted-foreground">{lost ? "Walk needs the 3D view. Restart it first." : "Walk looks at the scene from inside at eye height, here in Guided. It changes nothing; Esc stops."}</p>
               <p id={`${ids}-rehearse`} className="text-muted-foreground">Rehearse opens the score dock in Advanced. Opening it saves nothing and starts no job.</p>
               <p id={`${ids}-render`} className="text-muted-foreground">Render needs an admitted render recipe and an approved quote. No render submission is connected here.</p>
             </section>
@@ -489,7 +519,7 @@ export function GuidedStudio({
             <p className="text-muted-foreground">Esc closes and returns focus to Scene tools.</p>
           </div>
         )}
-        {panelOpen && object && (
+        {panelOpen && object && !walking && (
           <aside
             // Opaque (#543). The .999 is invisible, and keeps Chromium's software
             // compositor from blanking the canvas beside a fully opaque layer.
@@ -574,7 +604,7 @@ export function GuidedStudio({
           </aside>
         )}
         {placeKeyAvailable && <PlaceShortcut run={startPlacing} enabled={canPlace} />}
-        {!mobile && <div className={cn("absolute bottom-2 left-2 z-20 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-2 rounded-md border bg-background/90 px-2 py-1 text-xs",
+        {!mobile && !walking && <div className={cn("absolute bottom-2 left-2 z-20 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-2 rounded-md border bg-background/90 px-2 py-1 text-xs",
           // Clear of the zoom controls: a long name takes a second line instead.
           view === "plan" && "max-w-[calc(100%-14.5rem)]")} data-testid="guided-selection-bar">
           <p role="status" className="flex min-w-0 flex-[1_1_10rem] items-center gap-1.5">
@@ -590,20 +620,20 @@ export function GuidedStudio({
           )}
           <span className="flex items-center gap-2">
             <span className="text-muted-foreground">Next</span>
-            <Button size="sm" type="button" aria-keyshortcuts="Shift+N" title={next.reason} onClick={runNext}>{next.label}</Button>
+            <Button size="sm" type="button" aria-keyshortcuts="Shift+N" title={next.reason} ref={nextButton} onClick={runNext}>{next.label}</Button>
           </span>
         </div>}
       </div>
-      {mobile && <GuidedObjectList ref={list} scene={scene} objects={objects} selected={selected} edited={edited} mobile
+      {mobile && <GuidedObjectList ref={list} hidden={walking} scene={scene} objects={objects} selected={selected} edited={edited} mobile
         roomy={lost && !sideways && !(panelOpen && !!object) && !toolsOpen} noted={noted}
         onSelect={selectFromList} onOpen={openFromList} announce={announce} />}
       </div>
-      {mobile && (
+      {mobile && !walking && (
         <nav aria-label="Guided actions" className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_minmax(0,1.2fr)] gap-1 border-t p-1 [&_button]:min-h-11 [&_button]:w-full [&_button]:min-w-11 [&_button]:whitespace-normal [&_button]:px-2">
           <Button ref={adjustButton} size="sm" variant="outline" type="button" disabled={!object} onClick={openPanel}>Adjust</Button>
           <span className="flex [&>span]:flex [&>span]:w-full"><SceneHistoryControls history={history} /></span>
           <Button ref={toolsButton} size="sm" variant="outline" type="button" aria-expanded={toolsOpen} aria-controls={`${ids}-tools`} onClick={toggleTools}>Scene tools</Button>
-          <Button size="sm" type="button" title={next.reason} onClick={runNext}>{next.label}</Button>
+          <Button size="sm" type="button" title={next.reason} ref={nextButton} onClick={runNext}>{next.label}</Button>
         </nav>
       )}
     </section>

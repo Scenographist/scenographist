@@ -9,10 +9,12 @@ selector and contextual actions; choosing Professional restores mode-button focu
 setting/schema/migration or duplicate selection store was added. Field mode
 keeps its existing separate opt-in layout and does not mount this guidance.
 
-Place opens the actual Blockout controls. Game Walk uses the existing walk
-controller via a palette command, opens the phone Viewport when necessary,
-and exits with Esc. Export opens the existing frozen-revision dialog and returns
-focus to its opener. Non-Game Walk is explicitly unavailable. No generation or
+Place opens the actual Blockout controls. Walk looks at any
+scene from inside at eye height without leaving Guided: walls, stairs and ramps
+stop or lift you, doors let you through, and Esc or Stop walking puts the camera
+back. It saves nothing and is not an access or egress check. Game's Blockout
+keeps its own walk controls, with player metrics and markers. Export opens the existing frozen-revision dialog and returns
+focus to its opener. No generation or
 quote is fabricated. Rehearse opens the existing score dock and focuses its
 contents at desktop and phone widths. A score with playable cues remains a
 prerequisite for playback; opening the dock saves nothing. Render submission

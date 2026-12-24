@@ -82,7 +82,7 @@ import { usePlanZoom } from "@/components/studio/plan-zoom";
 import { useFieldSelection } from "@/components/studio/field-selection";
 import { partParams } from "@/components/studio/part-view";
 import { closeSheetEntry } from "@/lib/sheet-history";
-import { PendingWalk, useStudioGuidanceCommand } from "@/components/studio/studio-guide";
+import { useStudioGuidanceCommand } from "@/components/studio/studio-guide";
 import { GuidedStudio, WorkspaceSwitch, type GuidedView } from "@/components/studio/guided-studio";
 import { readStudioWorkspace, requestedStudioWorkspace, storeStudioWorkspace, STUDIO_WORKSPACE_PARAM, type StudioWorkspace } from "@/components/studio/guided-model";
 import "@/components/lens";
@@ -158,8 +158,6 @@ export default function Studio() {
   const changeGuidedView=useCallback((view:GuidedView)=>{reopenCamera();setGuidedView(view);},[reopenCamera]);
   const guidedViewRef=useRef(guidedView);
   guidedViewRef.current=guidedView;
-  const [walkRequested,setWalkRequested]=useState<string|null>(null);
-  const walkDone=useCallback(()=>setWalkRequested(null),[]);
   const dockContents = useRef<HTMLDivElement>(null);
   const [rehearsalRequested, setRehearsalRequested] = useState(false);
   const openRehearsal = useCallback(() => {
@@ -850,12 +848,7 @@ export default function Studio() {
         view={guidedView} onViewChange={changeGuidedView} goTo={goTo} onCamera={(p) => (pose.current = p)}
         onWorkspace={(value) => applyWorkspace(value)}
         onNext={(action) => {
-          if (action.id === "walk") {
-            setMode("Blockout");
-            setMobilePanel("Viewport");
-            applyWorkspace("advanced");
-            setWalkRequested(scene.id);
-          } else if (action.id === "export") openExport();
+          if (action.id === "export") openExport();
         }}
         tools={{
           onRehearse: () => { applyWorkspace("advanced", null); openRehearsal(); },
@@ -872,7 +865,6 @@ export default function Studio() {
         fieldDrafts={fieldDrafts}
         notice={guidedReturn && <GuidedReturnNotice scene={scene} selected={selected} tool={tool} back={guidedReturn} canUndo={query.canUndo}
           onDismiss={() => { setGuidedReturn(null); guidedButton.current?.focus({ preventScroll: true }); }} />}
-        walkAvailable={scene.discipline === "game" && !walkRequested}
         edited={edited}
       /> : <>
       {header}
@@ -1094,7 +1086,6 @@ export default function Studio() {
       </>}</>}
       <EditConflictBanner scene={scene} conflict={query.conflict} busy={query.pending || !!query.unsaved}
         onSave={() => void query.resolveConflict()} onKeep={query.dismissConflict} />
-      <PendingWalk sceneId={scene.id} requested={walkRequested} onDone={walkDone} />
       <TakesPanel
         scene={scene}
         open={takesOpen}

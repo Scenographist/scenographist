@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import { useShortcuts } from "@/lib/shortcuts";
 import { GuidedStudio, type GuidedView } from "./guided-studio";
+import { viewportBridge } from "./viewport-bridge";
 import {
   STUDIO_WORKSPACE_KEY,
   guidedNextAction,
@@ -88,7 +89,10 @@ it("offers one contextual next action", () => {
   expect(guidedNextAction(scene([])).id).toBe("place");
   expect(guidedNextAction(scene([object("Part", { kind: "part" })])).id).toBe("place");
   expect(guidedNextAction(scene([object("Bench 2")], "game")).id).toBe("walk");
-  expect(guidedNextAction(scene([object("Bench 2")])).id).toBe("export");
+  expect(guidedNextAction(scene([object("Bench 2")]))).toMatchObject({ id: "walk", label: "Walk the stage" });
+  expect(guidedNextAction(scene([object("Bench 2")]), { walked: true }).id).toBe("export");
+  expect(guidedNextAction(scene([object("Bench 2")]), { canWalk: false }).id).toBe("export");
+  expect(guidedNextAction(scene([object("Bench 2")], "interior")).id).toBe("export");
 });
 
 it("nudges in plan by 0.1 m, or 1.0 m with Shift", () => {
@@ -123,7 +127,6 @@ function renderGuided(options: { objects?: SceneObject[]; selected?: string[]; v
     tools: { onRehearse: vi.fn(), onExport: vi.fn(), onShare: vi.fn(), onTakes: vi.fn(), onField: vi.fn(), onNewScene: vi.fn(), onDraw: vi.fn() },
     placeKeyAvailable: true,
     guidedRef: ref,
-    walkAvailable: false,
   };
   const view = render(<GuidedStudio {...props} />);
   return { ...view, props, edits, selections, views, workspaces, next };
@@ -135,6 +138,10 @@ it("shows one view, the selection and one next action, with expert controls list
   expect(viewports.at(-1)?.view).toBe("perspective");
   expect(screen.getByText(/All changes saved/)).toBeTruthy();
   expect(screen.queryByRole("tree")).toBeNull();
+  // A stage is walked first; the handoff follows, and walking asks nothing of the page around it.
+  fireEvent.click(screen.getByRole("button", { name: "Walk the stage" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop walking" }));
+  expect(next).toEqual([]);
   fireEvent.click(screen.getByRole("button", { name: "Export handoff" }));
   expect(next).toEqual(["export"]);
   fireEvent.click(screen.getByRole("button", { name: "Scene tools" }));
@@ -143,6 +150,31 @@ it("shows one view, the selection and one next action, with expert controls list
     expect(tools.textContent).toContain(name);
   fireEvent.keyDown(tools, { key: "Escape" });
   expect(screen.queryByRole("region", { name: "Scene tools" })).toBeNull();
+});
+
+it("walks inside Guided from Scene tools: controls give way, Plan becomes 3D and stops the walk, nothing is edited", () => {
+  const { edits, selections, views, next, props, rerender } = renderGuided({ view: "plan", selected: ["Bench 2"] });
+  fireEvent.click(screen.getByRole("button", { name: "Scene tools" }));
+  const walk = screen.getByRole("button", { name: "Walk" }) as HTMLButtonElement;
+  expect(walk.disabled).toBe(false);
+  fireEvent.click(walk);
+  expect(views).toEqual(["perspective"]);
+  rerender(<GuidedStudio {...props} view="perspective" />);
+  if (!screen.queryByRole("group", { name: "Walking the scene" })) throw new Error("the walk ended with the change of view");
+  expect(viewportBridge.get().view).toMatchObject({ restore: true, position: { y: 1.6 } });
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Stop walking" }));
+  expect(screen.queryByRole("toolbar", { name: "Scene controls" })).toBeNull();
+  expect(screen.queryByTestId("guided-selection-bar")).toBeNull();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("group", { name: "Walking the scene" })).toBeNull();
+  expect(viewportBridge.get().view).toBeNull();
+  // Changing to Plan in the middle of a walk ends it. The stage has been walked, so Walk is in Scene tools.
+  fireEvent.click(screen.getByRole("button", { name: "Scene tools" }));
+  fireEvent.click(screen.getByRole("button", { name: "Walk" }));
+  expect(screen.getByRole("group", { name: "Walking the scene" })).toBeTruthy();
+  rerender(<GuidedStudio {...props} view="plan" />);
+  expect(screen.queryByRole("group", { name: "Walking the scene" })).toBeNull();
+  expect([edits, selections, next]).toEqual([[], [], []]);
 });
 
 it("hands the kept camera only to 3D: Plan stays a north-up top view", () => {
