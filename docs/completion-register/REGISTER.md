@@ -4,7 +4,7 @@ Assessed at main `6a23bf2d`; refreshed at main `74713d11`. Full acceptance items
 
 A status is one reading of the issue, its comments and `main`. It is not an acceptance or a sign-off.
 
-**Open issues: 176. Closed since the snapshot: 10. Open pull requests: 82.**
+**Open issues: 176. Closed since the snapshot: 10. Open pull requests: 83.**
 
 | Status | Open issues |
 | --- | --- |
@@ -117,7 +117,7 @@ Closed since the snapshot: #137 #356 #494 #557 #558 #589 #590 #618 #843 #846
 | #586 [SCENO-INT-06][P0] Manifest and trusted digest binding | 2/3 | Session 02, 2026-12-19 | #583 | – | Partial: CODEX-03 (did not write the merged foundation) qualified it at b0e4b448, 2026-12- | – | Non-author reviews #687 strict manifest readback and re-runs manifest suite on current main. |
 | #587 [SCENO-INT-07][P0] Redaction and bounded parsing | 2/3 | CODEX-03, 2026-12-20 (follow-up; original Session 03, 2026-1 | #582 #583 | #864 #937 | Session 04 reviewed #659, 2026-12-19, https://github.com/Scenographist/scenographist/pull/ | – | Non-author reviews #687; then close on a current-main run of bounded-input and redact suites. |
 | #588 [SCENO-INT-08][P0] Sidecar upload without changing gates | 3/4 | Session 02, 2026-12-22 | #584 #585 #586 #587 | #887 | Partial: CODEX-03 (did not write the merged foundation) qualified it at b0e4b448, 2026-12- | – | Non-author reviews #686 and checks one hosted intelligence artifact digest from outside the run. |
-| #591 [SCENO-INT-11][P0] Spatial and opening schedule receipts | 2/3 | Session 02 (review), 2026-12-22 | #583 | #868 #923 #952 | Session 02, reviewed main 39daba23, 2026-12-22, https://github.com/Scenographist/scenograp | – | Someone other than Session 02 reviews #833 and re-runs spatial receipts on current main; then close. |
+| #591 [SCENO-INT-11][P0] Spatial and opening schedule receipts | 2/3 | Session 02 (review), 2026-12-22 | #583 | #868 #923 #952 #955 | Session 02, reviewed main 39daba23, 2026-12-22, https://github.com/Scenographist/scenograp | – | Someone other than Session 02 reviews #833 and re-runs spatial receipts on current main; then close. |
 | #595 [SCENO-INT-15][P0] Trusted local pull collector | 2/3 | Session 03, 2026-12-19 | #586 #587 #583 | #864 | Session 04 reviewed #669 at 74754139, 2026-12-19, https://github.com/Scenographist/scenogr | – | Non-author checks the refused-artifact fix and #763 on current main, accepting or fixing overlapping-window attribution. |
 | #596 [SCENO-INT-16][P0] Durable backfill and checkpoint | 3/4 | Session session_018PexNhNPUkaLuwQvp9noVM, 2026-12-22 | #595 | #864 | CODEX-02 reviewed #678, 2026-12-20, https://github.com/Scenographist/scenographist/issues/ | – | Non-author reviews the #813 older re-run change (now up to 10 list pages per call). |
 | #598 [SCENO-INT-18][P0] Private resource plan and cost review | 3/4 | Session session_018PexNhNPUkaLuwQvp9noVM, 2026-12-22 | #582 | – | Partial: CODEX-05 checked Session 01's plan, 2026-12-20, but also extended it in #698; no  | Provisioning itself needs the owner's nine approvals (outside this issue's acceptance) | Non-author reviews the merged plan after #821 and re-runs the plan checker on current main. |
