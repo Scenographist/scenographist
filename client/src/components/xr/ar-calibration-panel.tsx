@@ -12,6 +12,7 @@ import { ArCalibrationFlow, type Candidate } from "@shared/xr/ar-flow";
 import { TOLERANCES, type Use } from "@shared/xr/calibration";
 import type { Vec3 } from "@shared/xr/space";
 import type { SessionLike, XrSystemLike } from "@shared/xr/vr-session";
+import { observationPrefix, readArObservations, saveArObservation } from "@/lib/ar-observations";
 import { browserXr } from "@/lib/xr-system";
 
 export interface ArSensors { floorNormal(): Vec3 | null; now(): string; newId(): string }
@@ -28,10 +29,7 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
   const flow = useMemo(() => new ArCalibrationFlow(takeId, candidates, extent), [takeId, candidates, extent]);
   const [, bump] = useState(0);
   const refresh = () => bump((n) => n + 1);
-  const seen = useRef<"tracking" | "lost">("tracking");
   useEffect(() => {
-    if (tracking === seen.current) return;
-    seen.current = tracking;
     flow.tracking(tracking === "lost" ? "lost" : "restored");
     refresh();
   }, [tracking, flow]);
@@ -42,6 +40,22 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
   const request = useRef(0);
   const pending = useRef(false);
   const active = useRef<{ session: SessionLike; detach: () => void } | null>(null);
+  const [archive, setArchive] = useState<{ takeId: string; records: ReturnType<typeof readArObservations> | null } | null>(null);
+  const [archiveMessage, setArchiveMessage] = useState<{ takeId: string; text: string; failed: boolean } | null>(null);
+
+  const readArchive = () => {
+    try { setArchive({ takeId, records: readArObservations(window.localStorage, takeId) }); }
+    catch { setArchive({ takeId, records: null }); }
+  };
+
+  useEffect(() => {
+    readArchive();
+    const changed = (event: StorageEvent) => {
+      if (event.key === null || event.key.startsWith(observationPrefix(takeId))) readArchive();
+    };
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, [takeId]);
 
   useEffect(() => {
     setMode("plan"); setPlanReason(null); setError(null);
@@ -51,7 +65,10 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
       const current = active.current;
       active.current = null;
       current?.detach();
-      void current?.session.end().catch(() => undefined);
+      if (current) {
+        flow.tracking("restarted");
+        void current.session.end().catch(() => undefined);
+      }
     };
   }, [flow, xr]);
   const openAr = async () => {
@@ -109,16 +126,29 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
 
   const issues = flow.issues();
   const status = flow.status();
-  const draft = flow.calibration && (status.kind !== "aligned" || status.calibrationId !== flow.calibration.id) ? flow.calibration : null;
+  const draft = flow.draft;
   const warning = flow.spacingWarning();
   const floor = mode === "ar" ? flow.checkFloor(sensors.floorNormal()) : null;
+  const saved = archive?.takeId === takeId ? archive.records : undefined;
+  const saveObservation = () => {
+    const calibration = flow.committedCalibration;
+    if (!calibration || flow.status().kind !== "aligned" || mode !== "ar") return;
+    try {
+      saveArObservation(window.localStorage, calibration);
+      readArchive();
+      setArchiveMessage({ takeId, text: `Observation ${calibration.id} saved on this device.`, failed: false });
+    } catch {
+      setArchiveMessage({ takeId, text: "Could not save the observation on this device. Check browser storage and retry while aligned.", failed: true });
+    }
+  };
 
   return (
-    <section aria-label={`AR calibration · take ${takeId}`} className="space-y-2" data-testid="ar-calibration">
-      <p>Calibrations are kept on this device as observations. Take {takeId} is not changed.</p>
+    <section aria-label={`AR calibration · take ${takeId}`} className="space-y-3 font-mono text-xs" data-testid="ar-calibration">
+      <h2 className="font-serif text-2xl leading-tight">Site calibration</h2>
+      <p className="text-muted-foreground">Take {takeId} · frozen geometry. AR uses the camera to find the floor. The 2D plan stays available.</p>
       {mode === "ar" ? <div className="flex items-center gap-2"><p data-testid="ar-mode">AR open</p>
         <button type="button" className="h-11 rounded border px-3" onClick={() => void returnToPlan()}>Return to plan</button></div> : (
-        <button type="button" className="h-11 rounded border px-3" onClick={() => void openAr()} aria-disabled={mode === "asking"}>Open AR</button>
+        <button type="button" className="h-11 rounded bg-primary px-3 text-primary-foreground" onClick={() => void openAr()} aria-disabled={mode === "asking"}>Open AR</button>
       )}
       {planReason && <p role="status" data-testid="ar-plan">{planReason}</p>}
 
@@ -142,7 +172,7 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
       {warning && <p role="note" data-testid="ar-spacing">{warning}</p>}
       {floor && <p data-testid="ar-floor">{floor.text}</p>}
 
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <button ref={calibrateRef} type="button" className="h-11 rounded border px-3" aria-disabled={mode !== "ar" || issues.length > 0} onClick={() => { if (mode === "ar" && issues.length === 0) calibrate(); }}>
           {status.kind === "stale" ? "Realign" : "Calibrate"}
         </button>
@@ -153,6 +183,26 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
       {error && <p role="alert" data-testid="ar-error">{error}</p>}
       <p role="status" data-testid="ar-status">{flow.statusText()}</p>
       <p data-testid="ar-confidence">{flow.confidenceText()}</p>
+      <details className="rounded border px-3">
+        <summary className="min-h-11 cursor-pointer py-3">Calibration observations</summary>
+        <div className="space-y-2 pb-3">
+          <p className="text-muted-foreground">Device history for this take. Saved alignments are reference only until alignment and an independent checkpoint are verified in the field.</p>
+          {saved === null && <p role="alert">Saved observations could not be read on this device.</p>}
+          {saved && <>
+            {saved.unreadable > 0 && <p role="status">Some saved observations could not be read.</p>}
+            {saved.records.length === 0 ? <p>No saved observations for this take.</p> : (
+              <ul aria-label="Saved calibration observations" className="space-y-2">
+                {saved.records.map(record => <li key={record.id} className="break-words">
+                  <p>{record.id} · 1:1 scale · Reference only</p>
+                  <p className="text-muted-foreground"><time dateTime={record.observedAt}>{record.observedAt}</time> · {record.references.map(reference => `${reference.id} (${reference.unit})`).join(" + ")}</p>
+                </li>)}
+              </ul>
+            )}
+          </>}
+          <button type="button" className="min-h-11 rounded border px-3" disabled={mode !== "ar" || status.kind !== "aligned"} onClick={saveObservation}>Save observation</button>
+          {archiveMessage?.takeId === takeId && <p role={archiveMessage.failed ? "alert" : "status"}>{archiveMessage.text}</p>}
+        </div>
+      </details>
     </section>
   );
 }

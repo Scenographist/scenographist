@@ -46,7 +46,7 @@ export const REQUIRED_CONTROLS = Object.keys(CONTROL_REASONS);
 const SOURCE = 'tests/fixtures/mvr/rigs.json', WRITER = 'shared/export/mvr.ts', PINS = 'scripts/mvr/requirements.txt';
 export const CHECKER_FILES = ['scripts/mvr/verify.py', 'scripts/intelligence/domain/mvr/collect.py', 'scripts/intelligence/domain/mvr/validate.mjs'];
 export const APP_RECORDS = ['docs/receiving/2026-12-09-blenderdmx.json', 'docs/receiving/2026-12-10-gdtf-modes.json', 'docs/receiving/2026-12-10-mvr-identity.json'];
-export const REQUIRED_NOT_RUN = ['physical-console', 'physical-fixture', 'dmx-output', 'mvr-xchange', 'application-rerun', 'envelope-binding'];
+export const REQUIRED_NOT_RUN = ['physical-console', 'physical-fixture', 'dmx-output', 'mvr-xchange', 'application-rerun'];
 const PARSERS = ['pymvr', 'pygdtf'];
 const HEX64 = /^[0-9a-f]{64}$/;
 const HEX40 = /^[0-9a-f]{40}$/;

@@ -24,6 +24,8 @@ export class FakeProvider {
   readonly calls: { op: string; teardownId: string; at: number; ok: boolean }[] = [];
   /** Next N delete calls fail as if the provider API timed out. */
   failDeletes = 0;
+  /** Next N creates succeed at the provider but their answer is lost. */
+  loseCreateAnswers = 0;
   private seq = 0;
   scheduledStops = new Map<string, number>();
   constructor(private readonly clock: FakeClock) {}
@@ -47,6 +49,25 @@ export class FakeProvider {
     this.scheduledStops.set(instance, deadline);
     return instance;
   }
+
+  /** #451 fixture create. Repeating an instance id returns the machine already made for it. */
+  createInstance(request: { instanceId: string; farmTag: string; endsAtMs: number }) {
+    const { instanceId, farmTag, endsAtMs } = request, at = this.clock.now();
+    if (!Number.isFinite(endsAtMs) || endsAtMs <= at) throw new Error('A create request needs a maximum lifetime');
+    if (!this.resources.has(instanceId)) {
+      const common = { farmTag, teardownId: instanceId, retained: false, createdAt: at, endedAt: null };
+      this.resources.set(instanceId, { ...common, id: instanceId, kind: 'instance', state: 'running', deleteOnTerminate: false });
+      this.resources.set(`${instanceId}-disk`, { ...common, id: `${instanceId}-disk`, kind: 'disk', state: 'present', deleteOnTerminate: true });
+      this.scheduledStops.set(instanceId, endsAtMs);
+      this.calls.push({ op: 'create', teardownId: instanceId, at, ok: true });
+    }
+    if (this.loseCreateAnswers > 0) { this.loseCreateAnswers -= 1; throw new Error('provider timeout'); }
+  }
+  destroyInstance(instanceId: string) {
+    this.deleteAll(instanceId);
+    return this.leftovers(instanceId).length === 0;
+  }
+  isRunning(instanceId: string) { return this.resources.get(instanceId)?.state === 'running'; }
 
   /** The provider's own timer: runs whether or not any controller is alive. */
   tick() {

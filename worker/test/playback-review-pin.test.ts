@@ -2,13 +2,14 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { env } from 'cloudflare:test';
 import type { Scene } from '../../shared/scene';
 import { experienceOf, experienceOp } from '../../shared/lens/experience/saved';
-import { pinOperationKey, pinRequest, playbackRef, readPlaybackRef, reopenFromComment } from '../../shared/playback/review-pin';
+import { pinOperationKey, pinRequest, playbackRef, readPlaybackRef, reopenFromComment, type ReviewCueAnchor } from '../../shared/playback/review-pin';
+import { PLAYBACK_SETTINGS_KEY } from '../../shared/playback/score';
 import { framesToTicks, seconds } from '../../shared/playback/ticks';
 import { writeScene } from '../services/scene';
 import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from './helpers';
 import { threeRoomScene, threeRoomScore } from '../../tests/fixtures/playback/three-room';
 
-type Thread = { id: string; stopId: string | null; body: string; takeId?: string };
+type Thread = { id: string; stopId: string | null; body: string; takeId?: string; playback: ReviewCueAnchor | null };
 let owner: TestUser, scene: Scene;
 const score = () => { const s = threeRoomScore(); s.cues = s.cues.map((c) => (c.id === 'cue-b-hold' ? { ...c, stopId: 'stop-b' } : c)); return s; };
 const pin = { takeId: '', cueId: 'cue-b-hold', tick: seconds(20) + framesToTicks(12, { num: 25, den: 1 }) };
@@ -46,6 +47,7 @@ describe('#386 review pins through the accepted comment contract', () => {
     expect((await post(token, req.body, pinOperationKey())).status).toBe(201);
     const [t] = await threads(token);
     expect(t.stopId).toBe('stop-b');
+    expect(t.playback).toBeNull();
     expect(readPlaybackRef(t.body)).toEqual({ takeId: take, cueId: 'cue-b-hold', tick: pin.tick });
     expect(t.body).toContain(`(00:00:20:12)`);
   });
@@ -109,5 +111,66 @@ describe('#386 review pins through the accepted comment contract', () => {
     const [t] = await threads(token);
     expect(t.stopId).toBe('stop-b');
     expect(reopenFromComment(t.body, { id: take, score: score() })).toMatchObject({ ok: true, takeId: take, tick: pin.tick });
+  });
+});
+
+describe('#138 structured cue comments', () => {
+  async function scoredTake(stored = score()) {
+    const baseRevision = await revision();
+    expect((await writeScene(env, owner.id, scene.id, {
+      baseRevision, ops: [{ type: 'set scene setting', key: PLAYBACK_SETTINGS_KEY, value: stored }],
+    }, 'test', 'drawn')).status).toBe(200);
+    return { stored, sceneRevision: await revision(), take: await takeA() };
+  }
+
+  it('stores a stopless cue and replays the same tick without using a later take’s frame rate', async () => {
+    const { stored, sceneRevision, take } = await scoredTake();
+    const token = await link('comment', take);
+    const body = { authorName: 'Ada', body: 'Check opening', playback: { cueId: 'cue-open', tick: framesToTicks(1, stored.frameRate) } };
+    const key = 'cue-open-once';
+    expect((await post(token, body, key)).status).toBe(201);
+    const [saved] = await threads(token);
+    expect(saved).toMatchObject({
+      takeId: take, stopId: null, body: body.body,
+      playback: { takeId: take, sceneRevision, ...body.playback, frameRate: { num: 25, den: 1 } },
+    });
+    expect((await writeScene(env, owner.id, scene.id, {
+      baseRevision: await revision(),
+      ops: [{ type: 'set scene setting', key: PLAYBACK_SETTINGS_KEY, value: { ...stored, frameRate: { num: 30, den: 1 } } }],
+    }, 'test', 'drawn')).status).toBe(200);
+    await takeA();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const replay = await post(token, body, key);
+      expect(replay.status).toBe(200);
+      expect(await replay.json()).toMatchObject({ id: saved.id, replayed: true });
+    }
+    expect((await post(token, { ...body, playback: { ...body.playback, tick: 0 } }, key)).status).toBe(409);
+    expect(await threads(token)).toEqual([saved]);
+  });
+
+  it('derives the visit from the frozen cue and refuses missing or incompatible anchors', async () => {
+    const withMissingStop = score();
+    withMissingStop.frameRate = { num: 24000, den: 1001 };
+    withMissingStop.cues.push({
+      id: 'cue-orphaned', stopId: 'stop-deleted', order: 0, trigger: { type: 'time', at: 0 }, changes: [],
+    });
+    const { stored, take } = await scoredTake(withMissingStop);
+    const token = await link('comment', take);
+    const body = { authorName: 'Ada', body: 'Check the fade', playback: { cueId: 'cue-b-hold', tick: seconds(20) } };
+    expect((await post(token, { ...body, playback: { cueId: 'cue-from-another-take', tick: 0 } })).status).toBe(400);
+    expect((await post(token, { ...body, playback: { ...body.playback, tick: stored.durationTicks + 1 } })).status).toBe(400);
+    expect((await post(token, { ...body, stopId: 'stop-a' })).status).toBe(400);
+    expect((await post(await link('view', take), body)).status).toBe(403);
+    expect(await threads(token)).toEqual([]);
+
+    expect((await post(token, body)).status).toBe(201);
+    const [saved] = await threads(token);
+    expect(saved).toMatchObject({ stopId: 'stop-b', takeId: take, playback: { ...body.playback, frameRate: stored.frameRate } });
+    expect((await post(token, { ...body, parentId: saved.id })).status).toBe(400);
+    expect(await threads(token)).toEqual([saved]);
+    expect((await post(token, { ...body, playback: { cueId: 'cue-orphaned', tick: 0 } })).status).toBe(201);
+    expect(await threads(token)).toContainEqual(expect.objectContaining({
+      stopId: null, playback: expect.objectContaining({ cueId: 'cue-orphaned', tick: 0 }),
+    }));
   });
 });
