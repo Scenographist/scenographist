@@ -17,9 +17,8 @@ import { fileUnits } from "../../shared/export/file-units";
 import { ApiError, badRequest, notFound } from "../lib/errors";
 import { rateLimit } from "../middleware/rateLimit";
 import { WRITER_RELEASE } from "../services/export/handler";
-import { loadExtras, planPackage } from "../services/export/manifest";
-import { exportScene, optionWarnings } from "../services/export/options";
-import { parseTakeSource, type PackKind } from "../services/export/registry";
+import { limitationsKey, packageLimitationsSchema } from "../services/export/limitations";
+import { parseTakeSource } from "../services/export/registry";
 import { parseBody } from "./projects";
 
 /** Hashing reads every stored byte; larger packages have to be split. */
@@ -123,10 +122,14 @@ app.post(root, rateLimit("RL_GENERATION"), async (c) => {
   if (missing.length) throw held(`${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} required but not in the package.`);
   if (files.reduce((n, f) => n + (f.size_bytes ?? 0), 0) > MAX_RECEIPT_BYTES) throw new ApiError(413, "The package is too large for one receipt");
 
-  const scene = JSON.parse(pkg.snapshot) as Scene, kind = pkg.kind as PackKind, exported = exportScene(scene, options);
+  const scene = JSON.parse(pkg.snapshot) as Scene;
   const stored = await inventory(c.env, files, displayUnitsFor(scene));
   if (stored.releases.size > 1) throw held("two releases of Scenographist wrote parts of this package. Export again.");
-  const extras = await loadExtras({ env: c.env, userId, sceneId: pkg.scene_id, options, scene: exported, take }, kind);
+  // As the release that wrote the files stated them, never worked out again here.
+  const saved = await c.env.BUCKET.get(limitationsKey(pkg.r2_prefix));
+  if (!saved) throw held("its limitations were not saved when it was written. Export again.");
+  const { release, limitations } = packageLimitationsSchema.parse(await saved.json());
+  if (!stored.releases.has(release)) throw held("two releases of Scenographist wrote parts of this package. Export again.");
   const profile = options.engineWriterProfile ?? options.ifcWriterProfile;
   const { takeId: _take, ...settings } = options;
   const body = {
@@ -136,7 +139,7 @@ app.post(root, rateLimit("RL_GENERATION"), async (c) => {
     writer: { release: Array.from(stored.releases)[0], profile: typeof profile === "number" ? profile : null, settingsSha256: await sha256Hex(canonicalJson(settings)) },
     pack: pkg.kind, target: typeof options.target === "string" ? options.target : null,
     units: "scene in metres, Y up; each file states its own", files: stored.files,
-    limitations: [...planPackage(exported, kind, extras, options).warnings, ...optionWarnings(kind, options, scene, exported)],
+    limitations,
     receiverResult: "not run" as const, productionApproval: "not given" as const,
   };
   const content = canonicalJson(body), issued = await sequences(c.env, pkg);

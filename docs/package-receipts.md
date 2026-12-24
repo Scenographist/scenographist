@@ -16,10 +16,10 @@ A receipt says exactly what was handed over, to whom and for what (#559). It is 
 - The recipient, the purpose, and the receiver build they plan to use, if known.
 - The Scenographist release that wrote the files, the writer profile, and a digest of the export settings.
 - Every file: path, size, SHA-256, units, fidelity, and the format version read from the file's own bytes. A file that does not state one says so.
-- The limits the writers stated in the export plan.
+- The limits the writers stated, saved once when the last file was written. A later release never rewords them.
 - `receiverResult: "not run"` and `productionApproval: "not given"`. Issuing a receipt never changes either.
 
-No receipt is issued when a file is missing, failed, a different size or no longer stored; when a file in `requires` is not in the package; when the package came from the live scene; or when two releases wrote parts of it.
+No receipt is issued when a file is missing, failed, a different size or no longer stored; when a file in `requires` is not in the package; when the package came from the live scene; when two releases wrote parts of it; or when its limits were not saved, as in a package written before this feature. Export again in that case.
 
 ## Claims
 

@@ -89,6 +89,22 @@ describe("issuing", () => {
     expect([list.latest, list.receipts.map((r) => r.sequence)]).toEqual([3, [1, 2, 3]]);
   });
 
+  it("repeats the limitations saved with the files, whatever a later release would say", async () => {
+    const id = await pack(), key = (await keyOf(id, "bim/scene.dxf")).replace("bim/scene.dxf", "limitations.json");
+    const saved = (await (await env.BUCKET.get(key))!.json()) as { release: string | null; limitations: string[] };
+    expect((await issued(id)).receipt.limitations).toEqual(saved.limitations);
+    // Stands for a package an older release wrote, with its own wording.
+    const old = await pack(), oldKey = (await keyOf(old, "bim/scene.dxf")).replace("bim/scene.dxf", "limitations.json");
+    await env.BUCKET.put(oldKey, JSON.stringify({ ...saved, limitations: ["As the older release put it"] }));
+    const first = await issued(old);
+    expect(first.receipt.limitations).toEqual(["As the older release put it"]);
+    expect(await issued(old)).toEqual({ ...first, reprint: true });
+    await env.BUCKET.put(oldKey, JSON.stringify({ release: "another", limitations: [] }));
+    expect(((await (await issue(old, { purpose: "Cost" })).json()) as { error: string }).error).toContain("two releases");
+    await env.BUCKET.delete(oldKey);
+    expect(((await (await issue(old, { purpose: "Cost" })).json()) as { error: string }).error).toContain("limitations were not saved");
+  });
+
   it("keeps the take the package was made from through a rename and a later edit", async () => {
     const id = await pack({ takeId: take }, "bim", false), rest = queued.splice(1);
     await run();

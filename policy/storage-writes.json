@@ -15,6 +15,7 @@
     { "file": "worker/services/cad-design.ts", "writes": 1, "source": "app", "what": "mesh built from a validated recipe" },
     { "file": "worker/services/native-takes.ts", "writes": 3, "source": "app", "what": "frozen take files, content-addressed" },
     { "file": "worker/routes/export-receipts.ts", "writes": 2, "source": "app", "what": "package receipt and its revocation, JSON after schema validation, written once per number" },
+    { "file": "worker/services/export/limitations.ts", "writes": 1, "source": "app", "what": "limitations of a finished package, JSON after schema validation, written once" },
     { "file": "worker/services/export/handler.ts", "writes": 1, "source": "app", "what": "export package files" },
     { "file": "worker/services/take-publish.ts", "writes": 2, "source": "app", "what": "published take files" }
   ]
