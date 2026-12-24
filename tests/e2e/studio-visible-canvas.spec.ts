@@ -223,6 +223,11 @@ test('From image is one row that the keyboard opens', async ({ page }) => {
   await expect(page.getByLabel('Reference image')).toBeFocused();
   const axe = await new AxeBuilder({ page }).analyze();
   expect(axe.violations.map(v => `${v.id}: ${v.nodes.map(n => n.target).join(' ')}`)).toEqual([]);
+  // The chosen picture is stored first, then shown from there.
+  await page.getByLabel('Reference image').setInputFiles({ name: 'room.png', mimeType: 'image/png', buffer: await page.screenshot() });
+  const picture = page.getByRole('img', { name: 'Reference', exact: true });
+  await expect(picture).toHaveAttribute('src', /^\/api\/assets\//);
+  await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
 });
 
 test('Dress keeps the scene and its readouts clear of the command field', async ({ page }) => {

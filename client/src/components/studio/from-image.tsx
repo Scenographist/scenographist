@@ -6,6 +6,7 @@
  * "visual only". Discard writes nothing. Before an image is chosen the panel is
  * one folded row, so the scene keeps the height; every later step shows open.
  */
+import { assetUrl } from "@/components/lens/common";
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -85,7 +86,8 @@ export function FromImage({ scene }: { scene: Scene }) {
     // A reply cut short, or not ours, must not leave the panel on "Uploading".
     const key = ((await res.json().catch(() => null)) as { key?: string } | null)?.key;
     if (!key) return setState(unfinished);
-    const preview = URL.createObjectURL(file);
+    // The stored picture, as the server will read it, not the local file.
+    const preview = assetUrl(key);
     setState({ step: "confirm", key, preview });
     const est = await fetch(`/api/scenes/${scene.id}/image-layouts/estimate`, { credentials: "include" }).catch(() => null);
     if (!est?.ok) return;

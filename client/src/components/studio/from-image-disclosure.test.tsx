@@ -11,7 +11,6 @@ const png = () => new File([new Uint8Array([1])], "a.png", { type: "image/png" }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 function mount(job: () => object = () => ({ status: "running", error: null, objects: [] })) {
-  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x" }));
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url === "/api/assets") return Response.json({ key: "users/u/a.png" });
     if (url.endsWith("/estimate")) return Response.json({ configured: true, price: { credits: 16, minutes: 5 }, unit: "credits" });
@@ -56,6 +55,7 @@ it("takes an image dropped on the folded row", async () => {
   expect(fireEvent.dragOver(row()!)).toBe(false); // the browser would open the file otherwise
   expect(fireEvent.drop(row()!, { dataTransfer: { files: [png()] } })).toBe(false);
   await screen.findByText("Estimate · 16 credits");
+  expect(screen.getByAltText("Reference").getAttribute("src")).toMatch(/^\/api\/assets\//);
 });
 
 it("shows an upload in progress, which cannot be folded away, and a connection that fails", async () => {
