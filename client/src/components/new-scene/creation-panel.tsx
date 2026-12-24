@@ -54,6 +54,8 @@ export function CreationPanel(props: {
   discipline: Discipline;
   onDisciplineChange: (d: Discipline) => void;
   sizeFields: ReactNode;
+  /** The brief of the choices shown, when they came from one (#362). */
+  brief?: string;
   unitsLabel: string;
   busy: boolean;
   error: string;
@@ -88,7 +90,7 @@ export function CreationPanel(props: {
   };
   const action = destination.state === "empty" ? "Create project and scene" : "Create scene";
   const startOptions: { value: CreationStart; label: string; detail: string }[] = [
-    { value: "blank", label: "Start blank", detail: `Empty plan in ${props.unitsLabel}, no rooms. Opens in Studio.` },
+    { value: "blank", label: "Start blank", detail: `Empty plan in ${props.unitsLabel}, no rooms. Opens in Studio, plan view.` },
     { value: SAMPLE, label: "Try a sample", detail: `${FREE_SAMPLES[SAMPLE].label}: ${FREE_SAMPLES[SAMPLE].summary}.` },
   ];
   return (
@@ -171,6 +173,7 @@ export function CreationPanel(props: {
         </div>
       )}
 
+      {props.brief && <BriefKept brief={props.brief} />}
       <p className="text-muted-foreground">Both free. No brief, credit balance or render queue needed.</p>
 
       <details className="border p-3">
@@ -210,6 +213,10 @@ export function CreationPanel(props: {
       </footer>
     </form>
   );
+}
+
+function BriefKept({ brief }: { brief: string }) {
+  return <p className="border p-3 font-mono text-xs" data-testid="creation-brief">Brief · {brief.length} characters · kept with the scene</p>;
 }
 
 /** The last attempt: `lost` while a scene may exist, `status` when the server turned it away. */
@@ -264,6 +271,7 @@ export function InterruptedCreation(props: {
         <dd>{destination}</dd>
         <dt className="text-muted-foreground">Scene name</dt>
         <dd>{request.title}</dd>
+        {request.brief && <><dt className="text-muted-foreground">Brief</dt><dd>{request.brief.length} characters · kept with the scene</dd></>}
       </dl>
       {props.error && (
         <div role="alert" className="border border-destructive p-3 whitespace-pre-wrap break-words">

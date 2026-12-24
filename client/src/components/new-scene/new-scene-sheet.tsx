@@ -32,9 +32,11 @@ import { formatLength, useDisplayUnits } from "@/lib/units";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { lookUpCreation, useCreationCheck, useCreationSheetOpen, useFreeSceneRecovery } from "@/lib/free-scene-recovery";
 import { errorStatus, serverReason } from "@/lib/request-reason";
+import { keptBriefUsed } from "@/lib/kept-brief";
+import { proposedSceneName } from "@/lib/scene-name";
 import { RecoveredCreationRow } from "./creation-notice";
 import type { CreationFailure } from "./creation-panel";
-import { FREE_SAMPLES, sceneCreationSchema, type SceneCreation } from "@shared/scene-creation";
+import { FREE_SAMPLES, MAX_BRIEF_LENGTH, sceneCreationSchema, type SceneCreation } from "@shared/scene-creation";
 import {
   breakdownSummary,
   REFERENCE_IMAGE_TYPES, MAX_REFERENCE_IMAGE_BYTES, MAX_REFERENCE_TOTAL_BYTES,
@@ -42,7 +44,7 @@ import {
   type BreakdownRow,
 } from "@shared/breakdown";
 import { boundsSchema, disciplineSchema, type Discipline, type Scene } from "@shared/scene";
-import type { Project } from "@shared/schema";
+import type { DashboardScene, Project } from "@shared/schema";
 import { useAuth } from "@/hooks/use-auth";
 import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
 import { deterministicBreakdown, THREE_ROOM_BRIEF } from "@shared/deterministic-breakdown";
@@ -95,6 +97,8 @@ const waits = (status?: number) => status === 401 || status === 429;
  * and 425 say nothing certain about an earlier arrival, so they stay unknown. */
 const refusedForGood = (status?: number) =>
   status !== undefined && status >= 400 && status < 500 && !waits(status) && status !== 408 && status !== 425;
+/** The answer when the destination was deleted elsewhere, or is no longer the caller's. */
+const projectGone = (reason: string) => reason === "Project not found";
 /** Why a creation was refused, in plain words. */
 function refusal(status: number | undefined, message: string): string {
   if (status === 401) return "Your session has ended. Sign in again, then retry. Your choices are kept.";
@@ -248,8 +252,13 @@ function BreakdownFlow({
   const modeRef = useRef(mode);
   modeRef.current = mode;
   const [creationStart, setCreationStart] = useState<CreationStart>(initial.start ?? "blank");
-  const [sceneName, setSceneName] = useState(initial.start && initial.start !== "blank" ? FREE_SAMPLES[initial.start].label : "Scene 1");
-  const sceneNameTouched = useRef(false);
+  // Null until the person names the scene: until then the sheet proposes a
+  // name the destination does not already hold.
+  const [typedName, setTypedName] = useState<string | null>(null);
+  // The brief that came with a refused request's choices (#362).
+  const [choicesBrief, setChoicesBrief] = useState<string>();
+  // The text this sheet was opened with: used once its scene exists (#514).
+  const openedWith = useRef(initial.brief);
   // What this sheet's own attempts of one request came to. It is read only
   // while that request is the stored one, so whatever settles the request,
   // here or behind the sheet, also ends what was said about it (#543).
@@ -337,6 +346,18 @@ function BreakdownFlow({
   // A confirmed-empty account always creates the project with the scene.
   const destinationId = mode === "create" && projectsQuery.data?.length === 0 ? NEW_PROJECT : projectId;
   const storageKey = `breakdown-draft:${projectId}`;
+  const scenesQuery = useQuery<DashboardScene[]>({ queryKey: ["/api/dashboard/scenes"], enabled: mode === "create", staleTime: 0 });
+  const sceneName = typedName ?? proposedSceneName(
+    (scenesQuery.data ?? []).filter(scene => scene.projectId === destinationId).map(scene => scene.title),
+    creationStart === "blank" ? undefined : FREE_SAMPLES[creationStart].label,
+  );
+  /** The chosen project is gone (#514): say so and ask again, instead of offering it a second time. */
+  const chooseAgain = () => {
+    setError(refusal(404, ""));
+    setProjectId("");
+    setStep(0);
+    refreshProjects();
+  };
   // A create that lands after the sheet was closed or moved on is still a
   // quoted run of its project: record it so choosing that project restores it
   // instead of charging a second call (#6). A stale flow never replaces a run
@@ -451,6 +472,7 @@ function BreakdownFlow({
       remember(`breakdown-draft:${id}`, b.id);
     } catch (e) {
       const message = e instanceof Error ? e.message : "Breakdown failed";
+      if (projectGone(errorText(message))) { chooseAgain(); return; }
       setError(errorText(message));
       // The run is stored as failed; load it so the failed state can retry it.
       const failedId = failedBreakdownId(message);
@@ -503,6 +525,7 @@ function BreakdownFlow({
         sessionStorage.setItem(freeRequestKey,JSON.stringify(request));
         setFreeRequest(request);
       }
+      if (request.input.brief !== brief) openedWith.current = undefined; // An earlier draft, not this text.
       const draft = await createFreeBreakdown(request);
       sessionStorage.removeItem(freeRequestKey); setFreeRequest(null);
       remember(`breakdown-draft:${draft.projectId}`,draft.id);
@@ -512,7 +535,10 @@ function BreakdownFlow({
       setBreakdown(draft); setStep(1); setProjectId(draft.projectId);
     } catch (error) {
       if (error instanceof FreeDraftError && !error.uncertain) { sessionStorage.removeItem(freeRequestKey); setFreeRequest(null); }
-      if (mounted.current && isCurrent()) setError(error instanceof Error ? serverReason(error.message) : "Could not start a free draft");
+      if (mounted.current && isCurrent()) {
+        if (error instanceof Error && projectGone(serverReason(error.message))) chooseAgain();
+        else setError(error instanceof Error ? serverReason(error.message) : "Could not start a free draft");
+      }
     } finally { if (mounted.current) setBusy(false); }
   };
   useEffect(() => {
@@ -543,6 +569,7 @@ function BreakdownFlow({
           setMode("brief");
           setBreakdown(b);
           setBrief(b.brief);
+          openedWith.current = undefined;
           setDiscipline(b.discipline);
           setReferences(b.referenceKeys);
           setStep(1);
@@ -578,6 +605,7 @@ function BreakdownFlow({
         { expectedUpdatedAt: latest.current.updatedAt },
       );
       const scene = (await res.json()) as Scene;
+      keptBriefUsed(user?.id, latest.current?.brief, openedWith.current);
       if (!mounted.current || !isCurrent()) return;
       sessionStorage.removeItem(storageKey);
       navigate(`/studio/${scene.id}`);
@@ -591,7 +619,7 @@ function BreakdownFlow({
     } finally {
       setBusy(false);
     }
-  }, [busy, saveNow, storageKey, navigate, onClose, isCurrent]);
+  }, [busy, saveNow, storageKey, navigate, onClose, isCurrent, user?.id]);
   // Disabling Draft blockout while it saved dropped focus to the page; after a
   // refusal, put it back on the control the designer used, beside the alert.
   const confirmButton = useRef<HTMLButtonElement>(null), refusedConfirm = useRef(false);
@@ -623,8 +651,9 @@ function BreakdownFlow({
       setMode("create");
       setStep(breakdown ? step : 0);
       destinationRestored.current = true;
-      sceneNameTouched.current = true;
-      setSceneName(request.title);
+      setTypedName(request.title);
+      setChoicesBrief(request.brief);
+      if (request.brief && !brief.trim()) setBrief(request.brief);
       setDiscipline(request.discipline);
       setCreationStart(request.sample ?? "blank");
       setFixed(true);
@@ -656,6 +685,12 @@ function BreakdownFlow({
    */
   const empty = async (start: CreationStart = "blank") => {
     if (sending.current) return;
+    // The whole brief stays with the scene (#362), so one that is too long is refused, never cut.
+    const text = mode === "brief" ? brief : choicesBrief;
+    if (!pendingCreation && (text?.length ?? 0) > MAX_BRIEF_LENGTH) {
+      setError(`This brief has ${text!.length} characters and a scene keeps at most ${MAX_BRIEF_LENGTH}. Shorten it, then create again. Nothing was created.`);
+      return;
+    }
     if (!pendingCreation && (!destinationId || (destinationId === NEW_PROJECT && !newProjectTitle.trim()))) {
       setError(destinationId === NEW_PROJECT ? "Enter a project name" : "Choose a project for the scene");
       return;
@@ -679,6 +714,7 @@ function BreakdownFlow({
         discipline,
         bounds: fixed ? dimensions : venue.success ? venue.data : { width: 24, depth: 18, height: 12 },
         ...(start !== "blank" ? { sample: start } : {}),
+        ...(text?.trim() ? { brief: text } : {}),
       });
       // Persist before dispatch. Closing the sheet or losing its acknowledgement
       // must retry the same operation, including its original inputs.
@@ -719,6 +755,7 @@ function BreakdownFlow({
             clearCreation(request.requestId);
             restoreChoices(request, outcome.state === "deleted");
             if (status === 404 || status === 409) refreshProjects();
+            if (status === 404 && held.current.brief === request.requestId) setProjectId("");
             setError(outcome.state === "deleted"
               ? "This scene was saved earlier and has been deleted since. Your choices are kept in this form; create again to start a new scene."
               : refusal(status, (e as Error).message));
@@ -729,6 +766,7 @@ function BreakdownFlow({
       }
       const scene = (await res.json()) as Scene;
       ended(true);
+      keptBriefUsed(user?.id, request.brief, holds(request.requestId) && request.brief ? openedWith.current : undefined);
       if (!isCreationOwner()) clearCreation(request.requestId);
       else if (mounted.current && isCurrent()) openedCreation(request.requestId);
       // The sheet was closed before the reply: the page behind it says so.
@@ -903,12 +941,10 @@ function BreakdownFlow({
         projectName={newProjectTitle}
         onProjectNameChange={setNewProjectTitle}
         sceneName={sceneName}
-        onSceneNameChange={(name) => { sceneNameTouched.current = true; setSceneName(name); }}
+        onSceneNameChange={setTypedName}
         start={creationStart}
-        onStartChange={(start) => {
-          setCreationStart(start);
-          if (!sceneNameTouched.current) setSceneName(start === "blank" ? "Scene 1" : FREE_SAMPLES[start].label);
-        }}
+        onStartChange={setCreationStart}
+        brief={choicesBrief}
         discipline={discipline}
         onDisciplineChange={setDiscipline}
         unitsLabel={units === "imperial" ? "feet and inches" : "metres"}
@@ -989,7 +1025,7 @@ function BreakdownFlow({
               value={projectId}
               onChange={(e) => setProjectId(e.target.value)}
             >
-              <option value="">Choose a project</option>
+              <option value="">{projectsMoved ? "Choose again" : "Choose a project"}</option>
               <option value={NEW_PROJECT}>{initial.newProject ? `New project: ${newProjectTitle}` : "Create a new project"}</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -1474,7 +1510,7 @@ function BreakdownFlow({
       )}
       <footer className="border-t pt-4 flex flex-col sm:flex-row gap-3 sm:justify-between sm:items-center">
         <span className="text-muted-foreground">
-          No model call for an empty scene
+          No model call for an empty scene{brief.trim() ? " · the brief is kept with it" : ""}
         </span>
         <Button variant="outline" disabled={busy} onClick={() => void empty()}>
           Create empty scene

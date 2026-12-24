@@ -236,6 +236,28 @@ it("states the brief's price before it runs, and continues free when assisted br
   expect(brief.value).toBe(longBrief);
 });
 
+it("restores the kept brief on opening, and an untouched empty brief never drops one another tab keeps (#514)", async () => {
+  localStorage.clear();
+  serve([]);
+  const first = renderDashboard();
+  const empty = await openBrief();
+  expect(empty.value).toBe("");
+  // Another tab of this account keeps a brief; this one is only folded and opened.
+  const other = { brief: longBrief, discipline: "film", references: [], projectId: "", newName: null, open: true, savedAt: "2026-01-01T10:00:00.000Z" };
+  localStorage.setItem("scenographist:brief:kept:account-a", JSON.stringify(other));
+  fireEvent.click(screen.getByTestId("button-from-brief"));
+  fireEvent.click(screen.getByTestId("button-from-brief"));
+  expect(JSON.parse(localStorage.getItem("scenographist:brief:kept:account-a")!)).toEqual(other);
+  first.unmount();
+  renderDashboard();
+  await waitFor(() => expect((screen.getByTestId("input-brief") as HTMLTextAreaElement).value).toBe(longBrief));
+  expect(screen.getByRole("region", { name: "Brief" })).toBeTruthy();
+  // Folding it keeps the text and its time.
+  fireEvent.click(await screen.findByTestId("button-from-brief"));
+  expect(JSON.parse(localStorage.getItem("scenographist:brief:kept:account-a")!)).toMatchObject({ brief: longBrief, open: false, savedAt: other.savedAt });
+  localStorage.clear();
+});
+
 it("shows a loading status, then a load failure that R retries", async () => {
   const calls = serve("fail");
   renderDashboard();
