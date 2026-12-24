@@ -377,10 +377,21 @@ export interface NeedsYou {
 export interface SceneUsage {
   sceneId: string;
   title: string;
-  /** Null when no job of the scene recorded a cost. */
+  /** Sum of the credits quoted on the scene's jobs, whatever their outcome. Null when no job recorded a cost. */
   credits: number | null;
+  /** Object and world jobs of any status, including failed and cancelled ones. Not objects in the scene. */
   objects: number;
   worlds: number;
+  /** The fields below are absent from older servers. */
+  /** Every object in the scene graph: the number the scene card and the editor show. */
+  sceneObjects?: number;
+  /** Objects with at least one job that succeeded; an object made again counts once. */
+  generatedObjects?: number;
+  /** World jobs that succeeded. */
+  generatedWorlds?: number;
+  /** All generation jobs of the scene, and how many of them recorded no cost. */
+  jobs?: number;
+  unpricedJobs?: number;
 }
 export interface UsageResponse {
   /** False until #9's job columns (kind, scene_id, cost_credits) exist. */
@@ -398,6 +409,7 @@ export interface JobChild {
   status: "queued" | "running" | "succeeded" | "failed" | "blocked" | "interrupted" | "cancelled";
   /** Why a blocked, interrupted or cancelled job stopped (#159); absent for other statuses. */
   reason?: string | null;
+  reconciliationRequired?: true;
   progress: number | null;
   durationMs: number | null;
   cost: number | null;
@@ -429,6 +441,7 @@ export interface JobTree {
 }
 export interface JobDetail {
   id: string;
+  reconciliationRequired?: true;
   request: unknown;
   timeline: { label: string; at: string | null; detail?: string | null }[];
   outputs: { key: string; url: string; provenance: "exact" | "visual only"; }[];

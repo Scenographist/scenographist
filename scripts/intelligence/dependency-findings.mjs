@@ -44,7 +44,7 @@ export const SCHEMA = 'sceno.intelligence.dependency-findings/v1';
 export const DELTA_SCHEMA = 'sceno.intelligence.dependency-delta/v1';
 export const SOURCES = ['npm-audit', 'dependency-review'];
 export const SEVERITIES = ['critical', 'high', 'moderate', 'low', 'info'];
-export const NOT_EVALUATED = ['registry-unavailable', 'no-report', 'report-incomplete', 'review-unavailable', 'review-output-invalid'];
+export const NOT_EVALUATED = ['registry-unavailable', 'no-report', 'report-incomplete', 'review-unavailable', 'review-output-invalid', 'unsupported-ecosystem'];
 export const NOT_COMPARABLE = ['source-mismatch', 'repository-mismatch', 'base-not-evaluated', 'head-not-evaluated', 'change-report-only', 'same-revision'];
 
 const SHA1 = /^[0-9a-f]{40}$/;
@@ -55,10 +55,12 @@ const GHSA = /^GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}$/;
 // npm package names: optional @scope/, lowercase URL-safe characters.
 const PACKAGE = /^(?:@[a-z0-9][a-z0-9._~-]{0,213}\/)?[a-z0-9][a-z0-9._~-]{0,213}$/;
 const VERSION = /^[0-9A-Za-z.<>=|~^*+ -]{1,100}$/;
-const URL_RE = /^https:\/\/[A-Za-z0-9.-]+(?:\/[A-Za-z0-9._~%/#?=&+-]*)?$/;
+const JOB = /^[A-Za-z0-9_-]{1,100}$/;
 const MAX_FINDINGS = 5_000;
 
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
+/** RegExp.test turns an array or number into text first, so the type is checked too. */
+const matches = (pattern, v) => typeof v === 'string' && pattern.test(v);
 const plain = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const keysAre = (v, keys) => plain(v) && Object.keys(v).length === keys.length && keys.every((k) => Object.hasOwn(v, k));
 export function canonical(value) {
@@ -96,11 +98,15 @@ const advisoryUrl = (ghsa) => `https://github.com/advisories/${ghsa}`;
 const severityOf = (s) => (SEVERITIES.includes(s) ? s : null);
 const countsOf = (findings) => Object.fromEntries(SEVERITIES.map((s) => [s, findings.filter((f) => f.severity === s).length]));
 
+/** A run identity is null or three checked fields: it is copied into exports, so it must not carry free text. */
+const validRun = (run) => run === null || (keysAre(run, ['id', 'attempt', 'job']) && matches(/^\d{1,20}$/, run.id) &&
+  Number.isSafeInteger(run.attempt) && run.attempt >= 1 && matches(JOB, run.job));
+
 function document({ source, repository, sha, run, evaluation, reason, findings }) {
   if (!SOURCES.includes(source)) throw new Error('unknown source');
   if (!REPOSITORY.test(repository ?? '')) throw new Error('repository must be owner/name');
   if (!SHA1.test(sha ?? '')) throw new Error('sha must be 40 lowercase hex characters');
-  if (!(run === null || (keysAre(run, ['id', 'attempt', 'job']) && /^\d{1,20}$/.test(run.id) && Number.isSafeInteger(run.attempt) && run.attempt >= 1 && /^[A-Za-z0-9_-]{1,100}$/.test(run.job))))
+  if (!validRun(run))
     throw new Error('run must be null or { id, attempt, job }');
   const byId = new Map();
   for (const finding of findings) {
@@ -206,7 +212,13 @@ export function fromDependencyReview(changes, { repository, sha, run = null, una
     typeof c.ecosystem === 'string' && c.ecosystem.length > 0)) return invalid();
   const findings = [];
   for (const c of changes) {
-    if (c.change_type !== 'added' || c.ecosystem !== 'npm') continue;
+    if (c.change_type !== 'added') continue;
+    if (c.ecosystem !== 'npm') {
+      // Only npm changes can be normalized here. A vulnerable package of another
+      // ecosystem must not leave a document that reads as a clean review.
+      if (Array.isArray(c.vulnerabilities) && c.vulnerabilities.length === 0) continue;
+      return document({ ...base, evaluation: 'not-evaluated', reason: 'unsupported-ecosystem', findings: [] });
+    }
     if (!PACKAGE.test(c.name ?? '') || !Array.isArray(c.vulnerabilities) || c.vulnerabilities.length === 0) return invalid();
     for (const v of c.vulnerabilities) {
       const fromUrl = ghsaOf(v?.advisory_url);
@@ -238,22 +250,21 @@ export function validateFindings(doc) {
   if (!keysAre(doc, ['schema', 'source', 'repository', 'sha', 'run', 'evaluation', 'reason', 'counts', 'findings', 'digest'])) p.push('fields');
   if (doc.schema !== SCHEMA) p.push('schema');
   if (!SOURCES.includes(doc.source)) p.push('source');
-  if (!REPOSITORY.test(doc.repository ?? '')) p.push('repository');
-  if (!SHA1.test(doc.sha ?? '')) p.push('sha');
-  if (!(doc.run === null || (keysAre(doc.run, ['id', 'attempt', 'job']) && /^\d{1,20}$/.test(doc.run.id) && Number.isSafeInteger(doc.run.attempt) && doc.run.attempt >= 1)))
-    p.push('run');
+  if (!matches(REPOSITORY, doc.repository)) p.push('repository');
+  if (!matches(SHA1, doc.sha)) p.push('sha');
+  if (!validRun(doc.run)) p.push('run');
   const findings = Array.isArray(doc.findings) ? doc.findings : null;
   if (!findings) p.push('findings');
   else {
     for (const f of findings)
       if (
         !keysAre(f, FINDING_KEYS) ||
-        !FINDING.test(f.id ?? '') ||
-        !PACKAGE.test(f.package ?? '') ||
-        !(f.version === null || VERSION.test(f.version)) ||
+        !matches(FINDING, f.id) ||
+        !matches(PACKAGE, f.package) ||
+        !(f.version === null || matches(VERSION, f.version)) ||
         !(f.severity === null || SEVERITIES.includes(f.severity)) ||
-        !(f.ghsa === null || GHSA.test(f.ghsa)) ||
-        !(f.url === null || URL_RE.test(f.url)) ||
+        !(f.ghsa === null || matches(GHSA, f.ghsa)) ||
+        f.url !== (f.ghsa === null ? null : advisoryUrl(f.ghsa)) ||
         !nullableBool(f.direct) ||
         !nullableBool(f.fixAvailable)
       )
@@ -272,7 +283,7 @@ export function validateFindings(doc) {
     if (doc.counts !== null) p.push('outage-with-counts');
     if (findings && findings.length) p.push('outage-with-findings');
   } else p.push('evaluation');
-  if (!SHA256.test(doc.digest ?? '')) p.push('digest');
+  if (!matches(SHA256, doc.digest)) p.push('digest');
   else if (digestOf(doc) !== doc.digest) p.push('digest-mismatch');
   return [...new Set(p)];
 }
@@ -332,11 +343,11 @@ export function validateDelta(d) {
   if (!keysAre(d, ['schema', 'source', 'repository', 'base', 'head', 'comparable', 'reason', 'new', 'persisting', 'resolved', 'remediations', 'digest'])) p.push('fields');
   if (d.schema !== DELTA_SCHEMA) p.push('schema');
   if (!SOURCES.includes(d.source)) p.push('source');
-  if (!REPOSITORY.test(d.repository ?? '')) p.push('repository');
-  for (const k of ['base', 'head']) if (!keysAre(d[k], ['sha', 'digest']) || !SHA1.test(d[k].sha ?? '') || !SHA256.test(d[k].digest ?? '')) p.push(k);
+  if (!matches(REPOSITORY, d.repository)) p.push('repository');
+  for (const k of ['base', 'head']) if (!keysAre(d[k], ['sha', 'digest']) || !matches(SHA1, d[k].sha) || !matches(SHA256, d[k].digest)) p.push(k);
   const lists = ['new', 'persisting', 'resolved'];
   for (const k of lists)
-    if (!Array.isArray(d[k]) || !d[k].every((id) => FINDING.test(id)) || canonical(d[k]) !== canonical([...new Set(d[k])].sort())) p.push(k);
+    if (!Array.isArray(d[k]) || !d[k].every((id) => matches(FINDING, id)) || canonical(d[k]) !== canonical([...new Set(d[k])].sort())) p.push(k);
   if (lists.every((k) => Array.isArray(d[k]))) {
     const all = lists.flatMap((k) => d[k]);
     if (new Set(all).size !== all.length) p.push('overlap');
@@ -356,14 +367,14 @@ export function validateDelta(d) {
         !Array.isArray(d.resolved) ||
         !d.resolved.includes(r.findingId) ||
         r.resolvedAt !== d.head?.sha ||
-        !(r.repair === null || SHA256.test(r.repair))
+        !(r.repair === null || matches(SHA256, r.repair))
       )
         p.push('remediation');
   if (Array.isArray(d.remediations)) {
     const ids = d.remediations.map((r) => r?.findingId);
     if (canonical(ids) !== canonical([...new Set(ids)].sort())) p.push('remediation-order');
   }
-  if (!SHA256.test(d.digest ?? '')) p.push('digest');
+  if (!matches(SHA256, d.digest)) p.push('digest');
   else if (digestOf(d) !== d.digest) p.push('digest-mismatch');
   return [...new Set(p)];
 }

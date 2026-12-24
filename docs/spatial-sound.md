@@ -45,7 +45,7 @@ These requirements are returned to their owners. S10 does not edit their manifes
 2. An authority decision per read `{actorId, projectId, assetId, version}`, answering allowed or one of `not_project_member`, `version_not_released` or `asset_not_found`. S10 asks before reading any bytes.
 3. A byte read by `assetId` and `version` that returns null when the bytes are absent.
 4. A frozen take identity: `takeId`, a content `digest` of the frozen snapshot, and `sceneRevision`. Until A1 defines it, `localTakeIdentity` hashes the canonical snapshot JSON as a stand-in.
-5. Permission to store the layout under the scene-setting key `sound`. Registration (`registerSceneSetting("sound", soundLayoutSchema.nullable())`) belongs in the shared registration import, which S10 has not edited.
+5. The layout is stored under the scene-setting key `sound`, registered in `shared/sound/registration.ts`. It holds stem references only; storing one does not show that the asset is released or readable.
 
 **S09 · #380 (score and playback)**
 1. An integer tick clock with an integer `ticksPerSecond` and a rational frame rate (`TimeBase`).
@@ -54,7 +54,6 @@ These requirements are returned to their owners. S10 does not edit their manifes
 
 ## Integration still to do (owners of the shared files)
 
-- Register the `sound` setting as above.
 - Mount `SoundPanel` in Studio and save its `onChange` through the normal scene batch.
 - Pass the listener from the live camera instead of the takes camera.
 - Drive `CueTransport` from S09's playback engine once #380 lands.

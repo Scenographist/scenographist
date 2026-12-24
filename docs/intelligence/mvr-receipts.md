@@ -68,14 +68,13 @@ Every receipt lists these, and the check refuses one that omits any:
 - **dmx-output:** no DMX, Art-Net or sACN was sent; the application records are local file imports.
 - **mvr-xchange:** MVR-xchange network exchange is not implemented or tested.
 - **application-rerun:** BlenderDMX is not re-run by this collector.
-- **envelope-binding:** not yet written as a `domain-receipt.v1` record.
 
 ## Coordination
 
 - **#475 (scheduled receiving apps: Godot, GDTF):** keeps its workflows. This receipt reads the records those runs commit.
 - **#482 (Blender mesh identity):** unrelated to MVR and not touched.
 
-The shared envelope is #583 (Session 01); its schema is on main. This is the per-domain payload only.
+The shared envelope is #583 (Session 01); CI writes the parser lane as one `mvr.parser-readback` record ([domain-envelopes.md](domain-envelopes.md)). The dated application records stay in the payload: they were not measured at the tested commit.
 
 ## Failure handling and rollback
 

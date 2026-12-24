@@ -21,6 +21,7 @@ import {
   type SceneLog,
   type SceneOrigin,
 } from "../../shared/scene";
+import { assertMountsCarried } from "../../shared/lens/stage/mounting";
 import { ApiError } from "../lib/errors";
 import {
   workspacePreviewInput, workspaceApproval, workspacePlan, WORKSPACE_ADAPTER, WORKSPACE_VALIDATOR,
@@ -385,6 +386,8 @@ export class SceneGraph implements DurableObject {
       // Validating new references against the live palette rejects legitimate
       // take restores; no intermediate state is persisted or broadcast.
       next = applyOps(metadata?.settings ? { ...scene, settings: metadata.settings } : scene, batch.ops);
+      // A take or a replacement brings back a whole document as it was saved.
+      if (!metadata) assertMountsCarried(scene, next, batch.ops);
     } catch (e) {
       if (e instanceof SceneValidationError) throw e;
       throw new ApiError(
@@ -401,7 +404,7 @@ export class SceneGraph implements DurableObject {
         target.provenance = origin === "drawn" ? "exact" : "visual only";
       if (origin !== "drawn" && ["add","move","resize","rotate","set params","set asset"].includes(op.type)) target.provenance = "visual only";
       if (target.asset) {
-        if (!isOwnerSceneMedia(identity.userId, target.asset))
+        if (!isOwnerSceneMedia(identity.userId, target.asset, scene.projectId))
           throw new ApiError(400, "Asset must belong to the scene owner");
         // An uploaded/external mesh has no verified dimensional provenance.
         // A measured envelope does not certify the mesh placed inside it.
@@ -413,7 +416,7 @@ export class SceneGraph implements DurableObject {
         const params = target.params as Record<string, unknown>;
         for (const field of ["splatKey", "colliderKey", "meshKey"]) {
           const key = params[field];
-          if (typeof key === "string" && !isOwnerSceneMedia(identity.userId, key))
+          if (typeof key === "string" && !isOwnerSceneMedia(identity.userId, key, scene.projectId))
             throw new ApiError(400, "World files must belong to the scene owner");
         }
         // The provider's ground offset is the generation pipeline's to write
@@ -465,7 +468,7 @@ export class SceneGraph implements DurableObject {
     if (metadata) Object.assign(next,metadata);
     // Lens settings may hold R2 keys (shot thumbnails, LOD files).
     for (const key of sceneAssetKeys(next))
-      if (!isOwnerSceneMedia(identity.userId, key))
+      if (!isOwnerSceneMedia(identity.userId, key, scene.projectId))
         throw new ApiError(400, "Asset must belong to the scene owner");
     next.revision = scene.revision + 1;
     const violations = validateScene(next);
