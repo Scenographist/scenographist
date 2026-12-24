@@ -7,7 +7,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { Textarea } from "@/components/ui/textarea";
 import { LengthInput } from "@/components/ui/length-input";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { FieldSheet, sheetBody } from "./field-sheet";
 import { useShortcut } from "@/lib/shortcuts";
 import { closeSheetEntry, dropSheetEntry, openSheetEntry, sheetEntryLeft, skipStaleSheetEntry } from "@/lib/sheet-history";
 import { formatLength, useDisplayUnits } from "@/lib/units";
@@ -27,10 +27,6 @@ type History = { pending: boolean; canUndo: boolean; canRedo: boolean; undo: () 
 
 export type FieldPanel = "select" | "measure" | "note" | "more" | "inspect" | "dimensions" | null;
 const origin: Point = { x: 0, y: 0, z: 0 };
-// The sheet itself does not scroll: its title and Close stay on screen in
-// 844×390 while the body scrolls to the focused control.
-const sheetClass = "flex flex-col gap-2 [&>button:last-child]:h-11 [&>button:last-child]:w-11 [&>button:last-child]:top-1 [&>button:last-child]:right-1";
-const sheetBody = "-mx-6 min-h-0 flex-1 overflow-y-auto overscroll-contain px-6";
 
 /**
  * Field mode (#156): one full-width canvas with a Plan/3D switch, a slim Back
@@ -104,6 +100,10 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
   useLayoutEffect(() => { if (panel === "measure") setA(primary ? { ...primary.position } : origin); }, [panel]);
   const open = (next: Exclude<FieldPanel, null>) => { if (next === "select") onTool("select"); if (next === "measure") onTool("measure"); onPanelChange(next); };
   const comment = () => { if (primary?.visible) { triggers.note.current?.focus(); onComment(primary.id); } };
+  const shut = () => onPanelChange(null);
+  // A tap on the scene leaves a size half typed in an open sheet: save it to
+  // the object it was typed for before the selection moves.
+  const pick = (id: string) => { const at = document.activeElement; if (at instanceof HTMLElement && at.closest('[role="dialog"]')) at.blur(); onSelect(id, false); };
   const handoff = (action: () => void) => { afterClose.current = action; onPanelChange(null); };
   // Back closes an open sheet: each open sheet owns one same-URL history entry.
   const open_ = !!panel;
@@ -124,6 +124,8 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
   }, []);
   const restore = (event: Event) => {
     event.preventDefault();
+    // Another sheet took this one's place, and has the focus.
+    if (panelNow.current) return;
     // Dimensions opens the inspector; I opens it from More when nothing is selected.
     (triggers[lastPanel.current].current ?? triggers.more.current)?.focus({ preventScroll: true });
     const action = afterClose.current;
@@ -144,7 +146,7 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
   const thumb = "h-12 min-w-0 px-1 py-1 flex-col gap-0 whitespace-normal text-xs leading-tight";
   return (
     <section aria-label="Viewport-first Studio" data-testid="studio-field-mode" className="flex min-h-0 flex-1 flex-col bg-background [@media(max-height:500px)_and_(orientation:landscape)]:flex-row">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col [@media(max-height:500px)_and_(orientation:landscape)]:min-w-[50%]">
+      <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", !panel && "[@media(max-height:500px)_and_(orientation:landscape)]:min-w-[50%]")}>
         <header className="flex h-11 shrink-0 items-center gap-2 border-b pr-2 text-xs">
           <Button ref={exit} variant="ghost" className="h-11 shrink-0 px-3 text-xs" aria-keyshortcuts="Shift+B" onClick={onExit}><span aria-hidden>‹ </span>Back<span className="sr-only"> to Studio</span></Button>
           <h1 className="min-w-0 flex-1 truncate" title={`${scene.title} · Field`}>{scene.title} · Field</h1>
@@ -153,9 +155,9 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
               is as tall as its touch targets, so the canvas keeps its height. */}
           <SceneHistoryControls icons history={history} />
         </header>
-        <div className="relative min-h-0 flex-1" data-testid="field-viewport">
+        <div className="relative min-h-0 flex-1 overflow-hidden" data-testid="field-viewport">
           <Viewport scene={scene} assetUrl={assetUrl} readOnly selected={selected} onShowObject={id => onSelect(id, false)} view={view} tool={tool === "measure" ? "measure" : "select"}
-            onPick={hit => onSelect(hit.objectId, false)} onDistanceMeasured={setMeasurement} worldLayout="phone" maxPixelRatio={1.5}
+            onPick={hit => pick(hit.objectId)} onDistanceMeasured={setMeasurement} worldLayout="phone" maxPixelRatio={1.5}
             minimalReadouts="scale" names={written.names} caption={written.caption} planZoom="controls" noticeInset="inset-x-1 bottom-1 top-14"
             // The 3D camera carries across layouts; Plan stays north-up and keeps its own zoom.
             goTo={view === "perspective" ? goTo : undefined} onCamera={view === "perspective" ? onCamera : undefined} contextLostHint="Choose objects by name in Select, and edit sizes in Dimensions. Your selection, measurement and drafts are kept." />
@@ -171,36 +173,12 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
           {refused && <p role="alert" className="absolute left-2 right-2 bottom-2 z-20 border bg-background px-2 py-1 text-xs">Change not saved: {refused}</p>}
         </div>
       </div>
-      <div className="shrink-0 border-t bg-card [@media(max-height:500px)_and_(orientation:landscape)]:flex [@media(max-height:500px)_and_(orientation:landscape)]:w-52 [@media(max-height:500px)_and_(orientation:landscape)]:max-w-[50%] [@media(max-height:500px)_and_(orientation:landscape)]:flex-col [@media(max-height:500px)_and_(orientation:landscape)]:overflow-y-auto [@media(max-height:500px)_and_(orientation:landscape)]:border-l [@media(max-height:500px)_and_(orientation:landscape)]:border-t-0">
-        <section aria-label="Field selection" aria-live="polite" className="flex min-h-11 min-w-0 items-center gap-2 px-3 text-xs [@media(max-height:500px)_and_(orientation:landscape)]:shrink-0 [@media(max-height:500px)_and_(orientation:landscape)]:flex-wrap [@media(max-height:500px)_and_(orientation:landscape)]:py-1" data-testid="field-selection">
-          {/* On its side the column is narrow: the name and size take its full width, on as many lines as they need.
-              It never shrinks, or the actions below would cover Dimensions at a larger text size; the column scrolls. */}
-          <span className="min-w-0 flex-1 [@media(max-height:500px)_and_(orientation:landscape)]:basis-full [@media(max-height:500px)_and_(orientation:landscape)]:[&>span]:whitespace-normal [@media(max-height:500px)_and_(orientation:landscape)]:[&>span]:break-words">
-            <span className="block truncate">{primary ? `${name} · selected` : name}</span>
-            {size && <span className="block truncate text-[11px] text-muted-foreground">{size}{draft && " · draft note"}</span>}
-          </span>
-          {dress && <span className="shrink-0 text-muted-foreground">{dress}</span>}
-          {primary && <ProvenanceTag value={primary.provenance} />}
-          {primary && <Button ref={triggers.inspect} type="button" variant="outline" className="h-11 shrink-0 px-2 text-xs" aria-keyshortcuts="Shift+I" onClick={openDimensions}>Dimensions</Button>}
-        </section>
-        <nav aria-label="Field actions" className="grid grid-cols-4 gap-1 px-2 pt-1 pb-[max(.25rem,env(safe-area-inset-bottom))] [@media(max-height:500px)_and_(orientation:landscape)]:mt-auto [@media(max-height:500px)_and_(orientation:landscape)]:grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))]">
-          <Button ref={triggers.select} className={cn(thumb, tool !== "measure" && current)} variant="outline" aria-pressed={tool !== "measure"} aria-keyshortcuts="Q" onClick={() => open("select")}>Select <kbd className="text-[10px]">Q</kbd></Button>
-          <Button ref={triggers.measure} className={cn(thumb, tool === "measure" && current)} variant="outline" aria-pressed={tool === "measure"} aria-keyshortcuts="M" onClick={() => open("measure")}>Measure <kbd className="text-[10px]">M</kbd></Button>
-          <Button ref={triggers.note} className={thumb} variant="outline" aria-keyshortcuts="N" disabled={!primary?.visible} onClick={() => open("note")}>Note <kbd className="text-[10px]">N</kbd></Button>
-          <Button ref={triggers.more} className={thumb} variant="outline" aria-keyshortcuts="Shift+M" onClick={() => open("more")}>More <kbd className="text-[10px]">⇧M</kbd></Button>
-        </nav>
-      </div>
-      <Sheet open={panel === "select"} onOpenChange={open => !open && onPanelChange(null)}>
-        <SheetContent side="bottom" className={`max-h-[75dvh] ${sheetClass}`} onCloseAutoFocus={restore}>
-          <SheetHeader className="shrink-0 pr-8"><SheetTitle>Choose an object</SheetTitle><SheetDescription>The same selection as picking it in the viewport.</SheetDescription></SheetHeader>
+      <FieldSheet open={panel === "select"} onClose={shut} onCloseAutoFocus={restore} title="Choose an object" description="The same selection as picking it in the scene.">
           <div className={sheetBody}>
             <Outliner scene={scene} selected={selected} onSelect={(id, extend) => { onSelect(id, extend); if (!extend) onPanelChange(null); }} onEdit={onEdit} disabled={disabled} mode="Dress" jobs={jobs} />
           </div>
-        </SheetContent>
-      </Sheet>
-      <Sheet open={panel === "measure"} onOpenChange={open => !open && onPanelChange(null)}>
-        <SheetContent side="bottom" className={`max-h-[80dvh] ${sheetClass}`} onCloseAutoFocus={restore}>
-          <SheetHeader className="shrink-0 pr-8"><SheetTitle>Measure scene distance</SheetTitle><SheetDescription>Pick two places in the view; they snap to edges and corners. Or measure to an object by name. This is scene geometry, not a site survey.</SheetDescription></SheetHeader>
+      </FieldSheet>
+      <FieldSheet open={panel === "measure"} onClose={shut} onCloseAutoFocus={restore} title="Measure scene distance" description="Pick two places in the scene; they snap to edges and corners. Not a site survey.">
           <form className={`${sheetBody} space-y-3 pb-1`} onSubmit={e => { e.preventDefault(); setMeasurement({ kind: "points", a, b, metres: distance(a, b) }); onPanelChange(null); }}>
             {measurement !== null && <div className="flex flex-wrap items-center gap-2 border px-2 py-1 text-xs" data-testid="field-measure-result">
               <span className="min-w-0 flex-1"><span className="text-muted-foreground">{measuredBetween(scene, measurement) || "Scene distance"}</span> <strong className="block text-lg font-normal text-foreground">{measuredLength(measurement.metres)}</strong>
@@ -216,8 +194,8 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
                 </select>
               </label>}
             </div>}
-            <Button className="min-h-11 w-full" type="button" onClick={() => onPanelChange(null)}>{measurement ? "Keep measurement" : "Pick in viewport"}</Button>
-            {measurement && <Button className="min-h-11 w-full" type="button" variant="outline" onClick={() => { setMeasurement(null); onPanelChange(null); }}>Measure again</Button>}
+            <div className="flex gap-2"><Button className="min-h-11 flex-1" type="button" onClick={shut}>{measurement ? "Keep measurement" : "Pick in viewport"}</Button>
+            {measurement && <Button className="min-h-11" type="button" variant="outline" onClick={() => { setMeasurement(null); onPanelChange(null); }}>Measure again</Button>}</div>
             <details open={!measurement}><summary className="min-h-11 cursor-pointer py-3.5 text-xs">By coordinates</summary>
             {([['Point A', a, setA], ['Point B', b, setB]] as const).map(([label, point, update]) => <fieldset key={label} className="space-y-1">
               <legend className="text-xs">{label}</legend>
@@ -225,18 +203,12 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
             </fieldset>)}
             <Button className="mt-2 min-h-11" type="submit" variant="outline">Measure coordinates</Button></details>
           </form>
-        </SheetContent>
-      </Sheet>
-      <Sheet open={panel === "note" && !!primary?.visible} onOpenChange={open => !open && onPanelChange(null)}>
-        {/* Above a phone's keyboard there is room for the title row, with Save
-            draft in it, and the field; the rest of the sheet scrolls. */}
-        <SheetContent side="bottom" className={`max-h-[80dvh] [@media(max-height:499px)]:max-h-[60dvh] [@media(max-height:499px)]:gap-1 [@media(max-height:499px)]:py-1 ${sheetClass}`} onCloseAutoFocus={restore}
-          onOpenAutoFocus={event => { event.preventDefault(); const field = noteField.current; if (field) { field.focus(); field.setSelectionRange(field.value.length, field.value.length); } }}>
-          <SheetHeader className="shrink-0 pr-8 [@media(max-height:499px)]:min-h-11 [@media(max-height:499px)]:flex-row [@media(max-height:499px)]:items-center [@media(max-height:499px)]:gap-2 [@media(max-height:499px)]:space-y-0">
-            <SheetTitle className="min-w-0 [@media(max-height:499px)]:flex-1 [@media(max-height:499px)]:truncate [@media(max-height:499px)]:text-base">Note on {name}</SheetTitle>
-            <Button className="hidden h-11 shrink-0 [@media(max-height:499px)]:inline-flex" type="submit" form="field-draft-note-form">Save draft</Button>
-            <SheetDescription className="[@media(max-height:499px)]:sr-only">A draft for this object. It is kept on this device as you type and is not posted until you post it to a saved-take review.</SheetDescription>
-          </SheetHeader>
+      </FieldSheet>
+      {/* Where the sheet is short, Save draft is beside the title and the rest scrolls. */}
+      <FieldSheet open={panel === "note" && !!primary?.visible} onClose={shut} onCloseAutoFocus={restore}
+        onOpenAutoFocus={event => { event.preventDefault(); const field = noteField.current; if (field) { field.focus(); field.setSelectionRange(field.value.length, field.value.length); } }}
+        title={<>Note on {name}</>} description="Kept on this device as you type. It is posted only from a saved take's review."
+        action={<Button className="hidden h-11 shrink-0 [@media(max-height:640px)]:inline-flex" type="submit" form="field-draft-note-form">Save draft</Button>}>
           <form id="field-draft-note-form" className={`${sheetBody} space-y-2 pb-1 [@media(max-height:499px)]:space-y-1`} onSubmit={e => { e.preventDefault(); onPanelChange(null); }}>
             <label className="block text-xs" htmlFor="field-draft-note">Draft note</label>
             <Textarea ref={noteField} id="field-draft-note" rows={3} className="text-base [@media(max-height:499px)]:h-16 [@media(max-height:499px)]:min-h-0" value={draft} onChange={e => primary && onNote(primary.id, e.target.value)} />
@@ -245,20 +217,18 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
             </p>
             <div className="flex flex-wrap gap-2">
               {measurement !== null && primary && <Button className="min-h-11" type="button" variant="outline" onClick={() => { onNote(primary.id, attachToNote(draft, `Measured ${measuredText(scene, measurement)}`)); noteField.current?.focus(); }}>Attach {measuredLength(measurement.metres)}</Button>}
-              <Button className="min-h-11 [@media(max-height:499px)]:hidden" type="submit">Save draft</Button>
+              <Button className="min-h-11 [@media(max-height:640px)]:hidden" type="submit">Save draft</Button>
               <Button className="min-h-11" type="button" variant="outline" aria-keyshortcuts="Shift+J" onClick={() => handoff(comment)}>Post to review <kbd className="ml-1 text-[10px]">⇧J</kbd></Button>
             </div>
           </form>
-        </SheetContent>
-      </Sheet>
-      <Sheet open={panel === "dimensions" && !!primary} onOpenChange={open => !open && onPanelChange(null)}>
-        <SheetContent side="bottom" className={`max-h-[75dvh] ${sheetClass}`} onCloseAutoFocus={restore}
-          onOpenAutoFocus={event => { const input = sizeFields.current?.querySelector<HTMLInputElement>("input:enabled"); if (input) { event.preventDefault(); input.focus(); } }}>
-          <SheetHeader className="shrink-0 pr-8"><SheetTitle>Dimensions of {name}</SheetTitle><SheetDescription>{sizeFixed ? "These sizes are fixed: the object, the structure or its CAD recipe locks them." : "Each size is saved when you leave its field."}</SheetDescription></SheetHeader>
+      </FieldSheet>
+      <FieldSheet open={panel === "dimensions" && !!primary} onClose={shut} onCloseAutoFocus={restore}
+          onOpenAutoFocus={event => { const input = sizeFields.current?.querySelector<HTMLInputElement>("input:enabled"); if (input) { event.preventDefault(); input.focus(); } }}
+          title={<>Dimensions of {name}</>} description={sizeFixed ? "These sizes are fixed: the object, the structure or its CAD recipe locks them." : "Each size is saved when you leave its field."}>
           {primary && <div className={`${sheetBody} space-y-3 pb-1`}>
             {/* The same alert on the canvas is behind this sheet. */}
             {refused && <p role="alert" className="text-xs text-destructive">Change not saved: {refused}</p>}
-            <fieldset ref={sizeFields} disabled={sizeFixed} className="grid grid-cols-3 gap-2">
+            <fieldset key={primary.id} ref={sizeFields} disabled={sizeFixed} className="grid grid-cols-3 gap-2">
               <legend className="sr-only">Size of {name}</legend>
               {([["Width", "width"], ["Depth", "depth"], ["Height", "height"]] as const).map(([label, axis]) => (
                 <label key={axis} className="text-xs">{label}
@@ -269,12 +239,10 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
             </fieldset>
             <Button className="min-h-11" type="button" variant="outline" onClick={inspectAll}>All properties</Button>
           </div>}
-        </SheetContent>
-      </Sheet>
-      <Sheet open={panel === "more" || panel === "inspect"} onOpenChange={open => !open && onPanelChange(null)}>
-        <SheetContent ref={moreSheet} side="bottom" className={`max-h-[80dvh] ${sheetClass}`} onCloseAutoFocus={restore}
-          onOpenAutoFocus={event => { if (panel === "inspect") { const input = inspectorHost.current?.querySelector<HTMLInputElement>('input:not([disabled])'); if (input) { event.preventDefault(); input.focus(); } } }}>
-          <SheetHeader className="shrink-0 pr-8"><SheetTitle>More tools</SheetTitle><SheetDescription>Existing Studio tools use this scene and selection.</SheetDescription></SheetHeader>
+      </FieldSheet>
+      <FieldSheet open={panel === "more" || panel === "inspect"} onClose={shut} contentRef={moreSheet} onCloseAutoFocus={restore}
+          onOpenAutoFocus={event => { if (panel === "inspect") { const input = inspectorHost.current?.querySelector<HTMLInputElement>('input:not([disabled])'); if (input) { event.preventDefault(); input.focus(); } } }}
+          title="More tools" description="Studio's tools, for this scene and selection.">
           <div className={sheetBody}>
           <p className="text-xs text-muted-foreground">Scene revision {scene.revision}{draftCount ? ` · ${draftCount} draft ${draftCount === 1 ? "note" : "notes"} on this device` : ""}</p>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-xs [&_button]:min-h-11"><SceneHistoryControls shortcuts={false} history={history} /></div>
@@ -288,8 +256,26 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
           </div>
           <div ref={inspectorHost} className="mt-3 border-t">{inspector}</div>
           </div>
-        </SheetContent>
-      </Sheet>
+      </FieldSheet>
+      <div className="shrink-0 border-t bg-card [@media(max-height:500px)_and_(orientation:landscape)]:flex [@media(max-height:500px)_and_(orientation:landscape)]:w-52 [@media(max-height:500px)_and_(orientation:landscape)]:max-w-[50%] [@media(max-height:500px)_and_(orientation:landscape)]:flex-col [@media(max-height:500px)_and_(orientation:landscape)]:overflow-y-auto [@media(max-height:500px)_and_(orientation:landscape)]:border-l [@media(max-height:500px)_and_(orientation:landscape)]:border-t-0">
+        <section aria-label="Field selection" aria-live="polite" className={cn("flex min-h-11 min-w-0 items-center gap-2 px-3 text-xs [@media(max-height:500px)_and_(orientation:landscape)]:shrink-0 [@media(max-height:500px)_and_(orientation:landscape)]:flex-wrap [@media(max-height:500px)_and_(orientation:landscape)]:py-1", panel && "[@media(orientation:portrait)]:hidden")} data-testid="field-selection">
+          {/* On its side the column is narrow: the name and size take its full width, on as many lines as they need.
+              It never shrinks, or the actions below would cover Dimensions at a larger text size; the column scrolls. */}
+          <span className="min-w-0 flex-1 [@media(max-height:500px)_and_(orientation:landscape)]:basis-full [@media(max-height:500px)_and_(orientation:landscape)]:[&>span]:whitespace-normal [@media(max-height:500px)_and_(orientation:landscape)]:[&>span]:break-words">
+            <span className="block truncate">{primary ? `${name} · selected` : name}</span>
+            {size && <span className="block truncate text-[11px] text-muted-foreground">{size}{draft && " · draft note"}</span>}
+          </span>
+          {dress && <span className="shrink-0 text-muted-foreground">{dress}</span>}
+          {primary && <ProvenanceTag value={primary.provenance} />}
+          {primary && <Button ref={triggers.inspect} type="button" variant="outline" className="h-11 shrink-0 px-2 text-xs" aria-keyshortcuts="Shift+I" onClick={openDimensions}>Dimensions</Button>}
+        </section>
+        <nav aria-label="Field actions" className="grid grid-cols-4 gap-1 px-2 pt-1 pb-[max(.25rem,env(safe-area-inset-bottom))] [@media(max-height:500px)_and_(orientation:landscape)]:mt-auto [@media(max-height:500px)_and_(orientation:landscape)]:grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))]">
+          <Button ref={triggers.select} className={cn(thumb, tool !== "measure" && current)} variant="outline" aria-pressed={tool !== "measure"} aria-keyshortcuts="Q" aria-expanded={panel === "select" || undefined} onClick={() => (panel === "select" ? shut() : open("select"))}>Select <kbd className="text-[10px]">Q</kbd></Button>
+          <Button ref={triggers.measure} className={cn(thumb, tool === "measure" && current)} variant="outline" aria-pressed={tool === "measure"} aria-keyshortcuts="M" aria-expanded={panel === "measure" || undefined} onClick={() => (panel === "measure" ? shut() : open("measure"))}>Measure <kbd className="text-[10px]">M</kbd></Button>
+          <Button ref={triggers.note} className={thumb} variant="outline" aria-keyshortcuts="N" disabled={!primary?.visible} aria-expanded={panel === "note" || undefined} onClick={() => (panel === "note" ? shut() : open("note"))}>Note <kbd className="text-[10px]">N</kbd></Button>
+          <Button ref={triggers.more} className={thumb} variant="outline" aria-keyshortcuts="Shift+M" aria-expanded={panel === "more" || panel === "inspect" || undefined} onClick={() => (panel === "more" ? shut() : open("more"))}>More <kbd className="text-[10px]">⇧M</kbd></Button>
+        </nav>
+      </div>
     </section>
   );
 }

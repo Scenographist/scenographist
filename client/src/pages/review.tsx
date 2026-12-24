@@ -23,6 +23,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useShortcut, registerShortcut } from "@/lib/shortcuts";
 import { CommandPalette } from "@/components/command-palette";
 import { formatLength } from "@/lib/units";
+import { clearPostedNote, readFieldNotes } from "@/components/studio/field-notes";
 import { useSubmissionKey } from "@/components/review/submission-key";
 import {
   Viewport,
@@ -245,8 +246,15 @@ function ReviewView({
   const [decisions, setDecisions] = useState<Decision[]>([]);
   const [peers, setPeers] = useState<Record<string, Peer>>({});
   const [stop, setStop] = useState(-1);
-  const [draft, setDraft] = useState<{ objectId: string; anchor: Vec3 } | null>(null);
-  const [sheet, setSheet] = useState(false);
+  // Opened from Field's "Post to review" (#156): the note written there for this
+  // object, read from this browser. Nobody else who opens the link has it.
+  const [fieldNote, setFieldNote] = useState(() => {
+    const objectId = new URLSearchParams(location.search).get("object");
+    const text = objectId && canComment && data.scene.objects.some((o) => o.id === objectId && o.visible) ? readFieldNotes(data.scene.id)[objectId]?.trim() : "";
+    return objectId && text ? { objectId, text } : null;
+  });
+  const [draft, setDraft] = useState<{ objectId: string; anchor: Vec3; opened?: boolean } | null>(() => fieldNote && { objectId: fieldNote.objectId, anchor: { x: 0, y: 0, z: 0 }, opened: true });
+  const [sheet, setSheet] = useState(() => !!fieldNote && !!name.trim());
   const [error, setError] = useState("");
   // The thread whose last write failed, so it can show the failure inline and
   // relabel its action "Retry"; decision failures stay in the header only.
@@ -447,6 +455,12 @@ function ReviewView({
         onChange={(e) => setName(e.target.value)}
       />
       <CommandPalette />
+      {mobile && fieldNote && draft?.opened && !sheet && (
+        <div className="flex w-full flex-wrap items-center gap-2">
+          <p className="min-w-0 flex-1 text-xs text-muted-foreground">Your note on {objects.get(fieldNote.objectId)?.name} is ready to post.{needName && " Type your name first."}</p>
+          <Button size="sm" variant="outline" className="min-h-11" disabled={needName} onClick={() => setSheet(true)}>Open note</Button>
+        </div>
+      )}
       {error && (
         <div className="w-full flex flex-wrap items-center gap-2">
           <p role="alert" className="text-sm text-destructive">{error}</p>
@@ -517,6 +531,8 @@ function ReviewView({
       {!canComment && <p className="text-xs text-muted-foreground font-mono">View-only link · comments are off</p>}
       {draft && (
         <PinDraft
+          initialBody={fieldNote?.objectId === draft.objectId ? fieldNote.text : ""}
+          opened={draft.opened}
           objectName={objects.get(draft.objectId)?.name ?? draft.objectId}
           provenance={objects.get(draft.objectId)?.provenance}
           disabled={needName}
@@ -530,6 +546,7 @@ function ReviewView({
               key,
             );
             setThreads(res.threads);
+            if (fieldNote?.objectId === draft.objectId) { clearPostedNote(data.scene.id, fieldNote.objectId, fieldNote.text); setFieldNote(null); }
             closeDraft();
           }}
         />
@@ -751,6 +768,8 @@ function KeyboardPin({ objects, initialObjectId, disabled, buttonRef, onPin }: {
 }
 
 function PinDraft({
+  initialBody,
+  opened = false,
   objectName,
   provenance,
   disabled,
@@ -758,6 +777,10 @@ function PinDraft({
   onSubmit,
   onCancel,
 }: {
+  /** The Field note it was opened with. */
+  initialBody: string;
+  /** There from the start: it does not take the focus as the page opens. */
+  opened?: boolean;
   objectName: string;
   provenance?: "exact" | "visual only";
   disabled: boolean;
@@ -766,7 +789,7 @@ function PinDraft({
   onSubmit: (body: string, key: string) => Promise<void>;
   onCancel: () => void;
 }) {
-  const [body, setBody] = useState("");
+  const [body, setBody] = useState(initialBody);
   const [working, setWorking] = useState(false);
   const [failed, setFailed] = useState(false);
   const submission = useSubmissionKey();
@@ -785,7 +808,8 @@ function PinDraft({
       <p className="text-sm flex items-center gap-2">
         New pin on <strong>{objectName}</strong> {provenance && <ProvenanceTag value={provenance} />}
       </p>
-      <Textarea autoFocus value={body} onChange={(e) => { setBody(e.target.value); if (!e.target.value.trim()) submission.release(); }} aria-label="Comment on pinned object" placeholder="What should change?" />
+      <Textarea autoFocus={!opened} value={body} onChange={(e) => { setBody(e.target.value); if (!e.target.value.trim()) submission.release(); }} aria-label="Comment on pinned object" placeholder="What should change?" />
+      {initialBody && <p className="text-xs text-muted-foreground">Your note from Field, on this device only until you post it.</p>}
       {disabled && <p className="text-xs text-muted-foreground">Type your name in the header first.</p>}
       <div className="flex gap-2">
         <Button size="sm" disabled={disabled || !body.trim() || working}>

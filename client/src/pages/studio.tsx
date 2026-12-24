@@ -1110,6 +1110,7 @@ export default function Studio() {
         showReview
         focusReview={linkedReview}
         commentObjectId={fieldMode ? commentObjectId : undefined}
+        commentDraft={commentObjectId && fieldNotes[commentObjectId]}
       />
       <ExportDialog
         scene={scene}
