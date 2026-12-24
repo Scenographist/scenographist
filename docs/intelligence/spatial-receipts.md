@@ -57,6 +57,7 @@ and `visitor-routes.csv`).
 | `route.<id>.target-width` | length, m | authored `targetWidthM` | layout `targetWidthM` | 0 |
 | `route.<id>.target-width-schedule` | length, m | the same | `Target width (m)` in the schedule | 0 |
 | `route.<id>.below-target` | count | 1 when the recomputed width is below the authored target (builder's comparison) | layout `underTarget` | 0 |
+| `route.<id>.name`, `route.<id>.assumed-speed`, `route.<id>.assumed-travel` | count | 2 | matches with the authored route, one in the layout and one in the schedule. Without an authored speed both must be empty; travel is distance over speed | 0 (speed and travel compared at 1e-9) |
 
 1e-9 m is the checker's own tolerance (`TOLERANCE_M`). The builder refuses a
 route report made with any other tolerance.

@@ -123,6 +123,9 @@ describe('the #496 mutations fail the measurement they break', () => {
     };
     assert.deepEqual(edit('"18","0.5","1","2"', '"18","9","1","2"'), ['route.route-0.clearance-schedule']);
     assert.deepEqual(edit('"18","0.5","1","2"', '"18","0.5","1","1"'), ['route.route-0.target-width-schedule']);
+    assert.deepEqual(edit('Authored route 0', 'Main exit'), ['route.route-0.name']);
+    assert.deepEqual(edit('"1","2","",""', '"1","2","1.4",""'), ['route.route-0.assumed-speed']);
+    assert.deepEqual(edit('"1","2","",""', '"1","2","","12.9"'), ['route.route-0.assumed-travel']);
     assert.deepEqual(edit('"route-0"', '"route-0","copy","18","0.5","9","2","",""\r\n"route-0"'), ['route.route-0.corridor-width-schedule', 'routes.count-schedule']);
     const root = copy();
     editJson(join(root, MUSEUM, 'geometry-analysis.json'), (a) => a.journeys.routes.push({ ...a.journeys.routes[0], id: 'route-9' }));
