@@ -103,11 +103,9 @@ CI runs it in `validate` through the existing
 - **Offline core only.** No D1 or Durable Object store, no Worker route, and
   no deployed registry. A Worker backend must implement the store interface
   with the same compare-and-swap rule.
-- **The Worker does not yet check admission signatures.** Worker-side
-  ingestion (INT-19 and INT-20, `intelligence-worker/`) checks the request
-  signature but not the record's own signature. Calling `verifyAdmission`
-  there, or porting it, is proposed to the owners of that code; this PR does
-  not make that change.
+- **The Worker checks signatures on arrival only.** Ingestion checks each
+  record's own signature ([ingestion.md](ingestion.md), "Signed decisions"),
+  but does not check stored records again when a key is revoked later.
 - **Registry key status is all that limits a key in time.** Nothing records
   when a key became valid or invalid, so a record signed before a key was
   revoked also stops verifying. This is deliberate (fail closed), but it

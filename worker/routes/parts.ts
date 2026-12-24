@@ -20,6 +20,7 @@ import { ownedScene } from "../services/scene";
 import { readScene } from "../services/takes";
 import { insertJob } from "../services/jobs";
 import { findAdapter } from "../services/adapters";
+import { executionRefused, HOSTED_OFF } from "../services/executionPolicy";
 import { CREDIT, priceTable } from "../services/pricing";
 import { toJob, type JobRow } from "../db/rows";
 import type { GenerationRequest, SegmentationMessage } from "../queue";
@@ -59,7 +60,8 @@ export function splitUnavailable(env: Env) {
   return splitRefusal(env)?.message ?? null;
 }
 /** The same, with the #132 reason code. */
-function splitRefusal(env: Env): { message: string; reason: "setting_missing" | "price_missing" } | null {
+function splitRefusal(env: Env): { message: string; reason: "setting_missing" | "price_missing" | "runtime_not_permitted" } | null {
+  if (executionRefused(env, SEGMENTATION_PROVIDER)) return { message: HOSTED_OFF, reason: "runtime_not_permitted" };
   const adapter = findAdapter(SEGMENTATION_KIND, SEGMENTATION_PROVIDER);
   if (!adapter || !env[adapter.secret])
     return { message: "Split into parts is not configured (TRIPO_API_KEY is not set)", reason: "setting_missing" };

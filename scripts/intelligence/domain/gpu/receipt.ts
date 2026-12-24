@@ -90,7 +90,6 @@ export function buildGpuVisualReceipt(o: BuildOptions) {
     { area: 'vram-and-timing', reason: 'Peak VRAM and GPU timings need a GPU run on authorised hardware (#479, #415), against a stable workload budget (#477).' },
     { area: 'localised-error', reason: 'The colour metric is a mean over the interior, so a small patch with a large error can pass. A maximum or tile limit needs calibrated baselines (#477).' },
     { area: 'device-attestation', reason: 'Device names and provenance are text supplied with the run. No signature or attestation is checked (#584, #586).' },
-    { area: 'envelope-binding', reason: 'This payload is not yet written as a sceno.intelligence.domain-receipt/v1 record (#583).' },
   ];
   if (!comparison) notRun.push({ area: 'visual-comparison', reason: 'No comparison record was supplied for this output.' });
   return {
