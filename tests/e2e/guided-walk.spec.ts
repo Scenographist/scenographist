@@ -105,3 +105,26 @@ test('keys walk, turn and stop; letters keep their use in a field and after the 
   await expect(page.getByRole('button', { name: 'Plan', exact: true })).toHaveAttribute('aria-pressed', 'true');
   expect((await (await context.request.get(`/api/scenes/${scene.id}`)).json()).revision).toBe(scene.revision);
 });
+
+test('a take thumbnail made during a walk is the take from its own camera', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await fixtureOwner(context, 'guided-walk-thumbnail');
+  const pictures: Buffer[] = [];
+  for (const walking of [false, true]) {
+    const scene = await stage(context);
+    expect((await context.request.post(`/api/scenes/${scene.id}/takes`, { data: { name: 'Kept' } })).status()).toBe(201);
+    await page.goto(`/studio/${scene.id}?workspace=guided`);
+    await expect(page.getByTestId('guided-scene').locator('canvas')).toHaveCount(1);
+    if (walking) {
+      await page.getByRole('button', { name: 'Walk the stage' }).click();
+      await expect(page.getByRole('group', { name: 'Walking the scene' })).toBeVisible();
+    }
+    await page.getByRole('button', { name: /^Takes/ }).first().click();
+    const kept = async () => (await (await context.request.get(`/api/scenes/${scene.id}/takes`)).json() as { takes: { name: string; thumbnailUrl: string | null }[] }).takes.find((t) => t.name === 'Kept')!.thumbnailUrl;
+    await expect.poll(kept, { timeout: 30_000 }).toBeTruthy();
+    pictures.push(await (await context.request.get((await kept())!)).body());
+  }
+  expect(pictures[0].length).toBeGreaterThan(1000);
+  expect(pictures[1].equals(pictures[0])).toBe(true);
+});
