@@ -51,11 +51,12 @@ Compare have their own camera and draw none of this.
 
 ## The first scene's steps (#362)
 
-A scene opened from the empty Scenes page carries its steps on in Guided: one edit,
-undo, saved, opened again, Export opened. Each is ticked by what was done, and names
-the tool it uses. A computer shows them in a strip above the scene, a phone in the
-object list, so the scene keeps its height. Hide is remembered in this browser, and
-Commands can show them again. Other scenes have no steps.
+The first scene an account creates carries its steps on in Guided: one edit, undo,
+saved, opened again, Export opened. Each is ticked by what was done, and names the
+tool it uses. An edit counts once the server has it, so a refused one does not; a
+reload is not an opening. A computer shows the steps in a strip above the scene, a
+phone in the object list, so the scene keeps its height. They are kept in this
+browser for the account. Hide is remembered, and Commands can show them again.
 
 ## Fresh evidence
 

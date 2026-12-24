@@ -65,7 +65,9 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   visitCovered?: boolean;
   /** Phone: above the rows, in the list's own scroll, so the scene keeps its room (#362). */
   lead?: ReactNode;
-}>(function GuidedObjectList({ scene, objects, selected, edited, mobile, onSelect, onOpen, announce, hidden = false, roomy = false, noted, visitSlot = null, visitCovered, lead }, ref) {
+  /** On a short screen it comes after the rows, which would have no room under it. */
+  leadLast?: boolean;
+}>(function GuidedObjectList({ scene, objects, selected, edited, mobile, onSelect, onOpen, announce, hidden = false, roomy = false, noted, visitSlot = null, visitCovered, lead, leadLast = false }, ref) {
   useDisplayUnits();
   const ids = useId();
   const [filter, setFilter] = useState("");
@@ -164,7 +166,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
           Options
         </Button>
       </div>
-      {lead}
+      {!leadLast && lead}
       {optionsOpen && (
         <div id={`${ids}-options`} role="region" aria-label="Object options" className="space-y-2 rounded-md border p-2"
           onKeyDown={(event) => {
@@ -256,6 +258,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
         <InSlot slot={visitSlot}><VisitPlayer key={scene.id} ref={visit} scene={scene} captions={captions} selected={selected} onSelect={(id) => onSelect(id, false)}
           announce={announce} onEdges={setEdges} mobile={mobile} hidden={visitCovered ?? hidden} /></InSlot>
       )}
+      {leadLast && lead}
     </section>
   );
 });

@@ -201,8 +201,8 @@ export default function Studio() {
     if(pose.current)setGoTo({...pose.current,key:`layout-${cameraLayout}-${Date.now()}`});
   },[cameraLayout]);
   useStudioGuidanceCommand(guided,changeGuidance,!fieldMode && !!id && !!query.data);
-  const first = useFirstSteps(query.data ? id : undefined, { canUndo: query.canUndo, canRedo: query.canRedo, exporting: exportOpen,
-    saving: !!query.pending || !!query.unsaved || !!query.conflict || !!query.refused });
+  const first = useFirstSteps(account?.id, query.data ? id : undefined, { revision: query.data?.revision ?? 0, canUndo: query.canUndo, canRedo: query.canRedo, exporting: exportOpen,
+    guided: guided && !fieldMode, saving: !!query.pending || !!query.unsaved || !!query.conflict || !!query.refused });
   const [fieldPanel, setFieldPanel] = useState<FieldPanel>(null);
   const [commentObjectId, setCommentObjectId] = useState<string>();
   // #156: Field's measurement and drafts live here, so closing a sheet,

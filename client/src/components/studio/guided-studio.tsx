@@ -169,6 +169,7 @@ export function GuidedStudio({
   const [viewportNotice, setViewportNotice] = useState(false);
   // A phone held sideways: the scene is about 140 px high, with width to spare.
   const narrow = useMedia("(max-width: 639px)"), short = useMedia("(max-height: 500px)"), phone = mobile && (narrow || short);
+  const tiny = useMedia("(max-height: 640px)");
   const sideways = useMedia("(min-width: 560px) and (max-height: 500px)") && mobile;
   const [toolsOpen, setToolsOpen] = useState(false);
   const [placing, setPlacing] = useState(false);
@@ -425,7 +426,11 @@ export function GuidedStudio({
   useShortcut({ id: "studio-guided-nudge-right", label: "Guided: move the selection right 0.1 m", key: "", run: nudgeRight, enabled: canPlace });
   useShortcut({ id: "studio-guided-nudge-back", label: "Guided: move the selection back 0.1 m", key: "", run: nudgeBack, enabled: canPlace });
   useShortcut({ id: "studio-guided-nudge-forward", label: "Guided: move the selection forward 0.1 m", key: "", run: nudgeForward, enabled: canPlace });
-  const firstSteps = first?.steps && !first.steps.hidden && !walking && <FirstStepsStrip steps={first.steps} mobile={mobile} onHide={() => { first.hide(true); announce("First scene steps hidden. Commands can show them again."); }} announce={announce} />;
+  const firstSteps = first?.steps && !first.steps.hidden && !walking && <FirstStepsStrip steps={first.steps} mobile={mobile} empty={!objects.length} canUndo={history.canUndo} onHide={() => {
+    first.hide(true);
+    announce("First scene steps hidden. Commands can show them again.");
+    requestAnimationFrame(() => focusIsFree() && (toolsButton.current ?? nextButton.current)?.focus({ preventScroll: true }));
+  }} />;
   const written = useCanvasNames(scene, selected, view, { active: !walking, few: phone });
   const hasVisit = useMemo(() => routed && cueCaptions(scene).length > 0, [routed, scene.settings, scene.objects]);
   const details = `${scene.discipline} · ${objects.length} ${objects.length === 1 ? "object" : "objects"} · revision ${scene.revision}${edited.size ? ` · ${edited.size} edited this visit` : ""}`;
@@ -694,7 +699,7 @@ export function GuidedStudio({
           </span>
         </div>}
       </div>
-      {mobile && <GuidedObjectList ref={list} lead={firstSteps || undefined} hidden={walking || (pathShown && !(panelOpen && !!object))} visitSlot={visitSlot} visitCovered={walking || (pathShown && (pathStep !== "visit" || toolsOpen || (panelOpen && !!object)))} scene={scene} objects={objects} selected={selected} edited={edited} mobile
+      {mobile && <GuidedObjectList ref={list} lead={firstSteps || undefined} leadLast={sideways || tiny} hidden={walking || (pathShown && !(panelOpen && !!object))} visitSlot={visitSlot} visitCovered={walking || (pathShown && (pathStep !== "visit" || toolsOpen || (panelOpen && !!object)))} scene={scene} objects={objects} selected={selected} edited={edited} mobile
         roomy={lost && !sideways && !(panelOpen && !!object) && !toolsOpen} noted={noted}
         onSelect={selectFromList} onOpen={openFromList} announce={announce} />}
       </div>

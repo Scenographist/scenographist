@@ -1,43 +1,60 @@
 import { expect, it } from "vitest";
-import { currentStep, observe, openedScene, readFirstSteps, startFirstRun, writeFirstSteps } from "./first-steps-model";
+import { beginFirstSteps, currentStep, markFirstRun, observe, openedScene, readFirstSteps, together, writeFirstSteps, type FirstSteps } from "./first-steps-model";
 
 const store = () => { const kept = new Map<string, string>(); return { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) }; };
-const idle = { canUndo: false, canRedo: false, saving: false, exporting: false };
+const idle = { canUndo: false, canRedo: false, saving: false, exporting: false, advanced: false };
+const begun: FirstSteps = { sceneId: "a", done: ["open"], hidden: false };
 
-it("begins with the scene opened from the empty Scenes page, once, and not with any other", () => {
+it("begins with the first scene an account creates, and no other scene or account takes it over", () => {
   const session = store(), local = store();
-  expect(openedScene("a", session, local)).toBeNull();
-  startFirstRun(session);
-  expect(openedScene("a", session, local)).toEqual({ sceneId: "a", done: ["open"], hidden: false });
-  expect(openedScene("b", session, local)).toBeNull();
-  expect(readFirstSteps(local)?.sceneId).toBe("a");
+  beginFirstSteps("me", "x", session, local);
+  expect(readFirstSteps("me", local)).toBeNull();
+  markFirstRun("me", true, session);
+  // Somebody else signs in, in the same tab.
+  beginFirstSteps("you", "y", session, local);
+  expect(readFirstSteps("you", local)).toBeNull();
+  beginFirstSteps("me", "a", session, local);
+  expect(readFirstSteps("me", local)).toEqual(begun);
+  beginFirstSteps("me", "b", session, local);
+  // Even marked again, the first scene keeps its steps.
+  markFirstRun("me", true, session);
+  beginFirstSteps("me", "c", session, local);
+  expect(readFirstSteps("me", local)?.sceneId).toBe("a");
+  expect(openedScene("me", "b", false, local)).toBeNull();
+  expect(openedScene("you", "a", false, local)).toBeNull();
+  // The list has scenes now: nothing is waiting to begin.
+  markFirstRun("you", true, session); markFirstRun("you", false, session);
+  beginFirstSteps("you", "z", session, local);
+  expect(readFirstSteps("you", local)).toBeNull();
 });
 
-it("ticks what was done, in any order, and a reopening only after the edit was saved", () => {
-  const session = store(), local = store();
-  startFirstRun(session);
-  let steps = openedScene("a", session, local)!;
-  expect(observe(steps, idle)).toBe(steps);
-  steps = observe(steps, { ...idle, canUndo: true, saving: true });
-  expect(steps.done).toEqual(["open", "edit"]);
-  writeFirstSteps(steps, local);
-  // A reload while the edit was still on its way is not a reopening.
-  expect(openedScene("a", session, local)!.done).toEqual(["open", "edit"]);
-  steps = observe(steps, { ...idle, canRedo: true });
-  expect(steps.done).toEqual(["open", "edit", "undo", "saved"]);
-  expect(currentStep(steps)).toBe("reopen");
-  writeFirstSteps(steps, local);
-  steps = openedScene("a", session, local)!;
-  expect(steps.done).toContain("reopen");
-  steps = observe(steps, { ...idle, exporting: true });
-  expect(currentStep(steps)).toBeNull();
+it("counts an edit only once it is saved", () => {
+  expect(observe(begun, { ...idle, canUndo: true, saving: true })).toBe(begun);
+  // Refused, and the message dismissed: the revision never moved.
+  expect(observe(begun, { ...idle, canUndo: true })).toBe(begun);
+  // Dropped for somebody else's newer version: there is nothing of ours to undo.
+  expect(observe(begun, { ...idle, advanced: true })).toBe(begun);
+  const saved = observe(begun, { ...idle, canUndo: true, advanced: true });
+  expect(saved.done).toEqual(["open", "edit", "saved"]);
+  expect(currentStep(saved)).toBe("undo");
+  const undone = observe(saved, { ...idle, canRedo: true, advanced: true });
+  expect(currentStep(undone)).toBe("reopen");
+  expect(currentStep(observe({ ...undone, done: [...undone.done, "reopen"] }, { ...idle, exporting: true }))).toBeNull();
 });
 
-it("works without storage, and with what it cannot read", () => {
-  const broken = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); }, removeItem: () => {} };
-  expect(() => startFirstRun(broken)).not.toThrow();
-  expect(openedScene("a", broken, broken)).toBeNull();
+it("takes leaving and opening again for the reopening, not a reload", () => {
   const local = store();
-  local.setItem("scenographist.first-steps", '{"sceneId":4}');
-  expect(readFirstSteps(local)).toBeNull();
+  writeFirstSteps("me", { ...begun, done: ["open", "edit", "saved"] }, local);
+  expect(openedScene("me", "a", true, local)!.done).not.toContain("reopen");
+  expect(openedScene("me", "a", false, local)!.done).toContain("reopen");
+});
+
+it("keeps what another tab ticked, and works without storage or with what it cannot read", () => {
+  expect(together({ ...begun, hidden: true }, { ...begun, done: ["open", "export"] })).toEqual({ sceneId: "a", done: ["open", "export"], hidden: true });
+  const broken = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); }, removeItem: () => {} };
+  expect(() => { markFirstRun("me", true, broken); beginFirstSteps("me", "a", broken, broken); }).not.toThrow();
+  expect(openedScene("me", "a", false, broken)).toBeNull();
+  const local = store();
+  local.setItem("scenographist.first-steps.me", '{"sceneId":4}');
+  expect(readFirstSteps("me", local)).toBeNull();
 });

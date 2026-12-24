@@ -3,7 +3,7 @@
 // on the last saved scene, then New scene. Every start opens the one New scene
 // sheet (#353); the brief opens it at its Breakdown step. Filters, Needs you
 // and usage fold into Scene options. This page creates no scene itself.
-import { startFirstRun } from "@/components/studio/first-steps-model";
+import { markFirstRun } from "@/components/studio/first-steps-model";
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { Link } from "wouter";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
@@ -727,8 +727,6 @@ function FirstScene({ briefToggle, primaryRef, onStart }: { briefToggle: ReactNo
 
 /** Tool education beside the current task, not a separate tour (#362). */
 function BesideThisStep() {
-  // The scene started from here carries the steps on in Studio.
-  useEffect(() => startFirstRun(), []);
   return (
     <aside className="border rounded-md p-4 space-y-4 text-sm" aria-labelledby="beside-title" data-testid="beside-this-step">
       <div>
@@ -796,6 +794,9 @@ export default function Dashboard() {
   const sorted = useMemo(() => bySavedTime(scenes.data ?? []), [scenes.data]);
   const latest = sorted[0];
   const accountId = useAuth().user?.id ?? null;
+  // Only what the list says now: a cached empty list, on the way back from the first scene, is not a first run.
+  const noScenes = scenes.isSuccess && !scenes.isFetching ? scenes.data.length === 0 : null;
+  useEffect(() => { if (noScenes !== null) markFirstRun(accountId, noScenes); }, [accountId, noScenes]);
   useEffect(() => {
     if (latest) rememberLastScene(accountId, latest);
   }, [latest, accountId]);
