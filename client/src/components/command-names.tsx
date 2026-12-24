@@ -30,6 +30,15 @@ function useFirstRow(text: string, first: string | undefined) {
     list.current?.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
     moved.current = false;
   }, [text, first]);
+  // The rows moved under a list scrolled for other text, so the chosen row can
+  // be out of view. Once cmdk has done its own scrolling, show the top again.
+  useEffect(() => {
+    if (moved.current) return;
+    const top = () => { const scroller = list.current?.closest("[cmdk-list]"); if (scroller && !moved.current) scroller.scrollTop = 0; };
+    top();
+    const frame = requestAnimationFrame(top);
+    return () => cancelAnimationFrame(frame);
+  }, [text, first]);
   return list;
 }
 
