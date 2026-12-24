@@ -76,5 +76,10 @@ it("names what Advanced changed: the selection's values, the rest as a count", (
   render(<GuidedReturnNotice scene={scene} selected={["Bench"]} tool="select" canUndo={false} onDismiss={() => {}}
     back={{ sceneId: "scene", edits: ["Bench edited"], objects: "" }} />);
   // No undo to offer, so none is promised.
-  expect(screen.getByRole("status").textContent).toBe("✓ Back in Guided · Bench still selectedCamera keptAdvanced edit kept: Bench editedDismiss");
+  expect(screen.getByRole("status").textContent).toBe("✓ Back in Guided · Bench still selectedCamera keptChanged while in Advanced: Bench editedDismiss");
+  cleanup();
+  // Two edits, or somebody else's: one Undo is one edit of yours, and the note says no more.
+  render(<GuidedReturnNotice scene={scene} selected={["Bench"]} tool="select" canUndo onDismiss={() => {}}
+    back={{ sceneId: "scene", edits: ["Length 1.80 m → 2.40 m", "Depth 0.60 m → 0.90 m"], objects: "" }} />);
+  expect(screen.getByRole("status").textContent).toContain("Changed while in Advanced: Length 1.80 m → 2.40 m, Depth 0.60 m → 0.90 m · Undo reverts your last edit");
 });

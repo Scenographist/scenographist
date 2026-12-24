@@ -48,7 +48,7 @@ Save draft and the field in view, and the rest scrolls.
 | Note on the selected object | N opens the Note sheet; the draft is kept on this device as you type; Attach adds the last measurement | Escape, Save draft or swipe down returns to Note; the draft stays |
 | Post a note / comment on a saved take | Shift+J, or Post to review in Note, opens the saved-take handoff | Escape returns to Note |
 | Plan or 3D | V, the switch on the canvas, or the palette | Focus stays on the switch |
-| Dimensions of the selection (width, depth, height) | Dimensions in the selection strip, or Shift+I; All properties goes on to the inspector | Escape returns to Dimensions |
+| Dimensions of the selection (width, depth, height) | Dimensions in the selection strip, or Shift+I; All properties goes on to the inspector | Escape returns to Dimensions; the browser's Back closes the sheet and saves the size being typed |
 | Zoom the Plan | + and _ step, 0 fits; or the buttons on the canvas | Focus stays on the button |
 | More tools (Undo/Redo, Find object, saved-take comment, Takes, Share, Export, Full Studio, inspector) | Shift+M; Tab through the tools | Escape returns to More |
 | Inspect selection | I opens More with the first inspector input focused | Escape returns to More; an in-flight edit keeps a focus target in the sheet |

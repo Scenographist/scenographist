@@ -1238,7 +1238,7 @@ export function Viewport({
     <div className="relative h-full min-h-[160px] overflow-hidden" role="group" aria-label="Scene viewport" tabIndex={-1} data-render-stats={stats || undefined}>
       {/* A canvas without its context is painted white by some browsers. */}
       <div ref={host} className={`absolute inset-0 ${contextLost ? "invisible" : ""}`} />
-      <div ref={dimensions} className="absolute inset-0 pointer-events-none overflow-hidden">
+      <div ref={dimensions} className={`absolute inset-0 pointer-events-none overflow-hidden ${unavailable ? "invisible" : ""}`}>
         {(["width", "depth", "height"] as const).map((axis) => (
           <span key={axis} data-dimension={axis} role="group" aria-label={`Selection ${axis}`}
             className="absolute left-0 top-0 bg-background/80 px-1 text-[11px] font-mono text-emerald-200"
@@ -1292,27 +1292,26 @@ export function Viewport({
           className={`absolute z-10 space-y-2 overflow-y-auto bg-background p-2 border text-xs sm:p-4 sm:text-sm ${noticeInset ?? "inset-1 sm:inset-4"}`}
           data-testid="viewport-context-lost"
         >
-          <p className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <StatusLabel intent="warning"><span aria-hidden>⏸</span>3D paused</StatusLabel>
-            <span className="text-muted-foreground">Graphics context lost</span>
-          </p>
-          {/* First, so a sheet over the lower half leaves it in reach (#137). */}
-          <button
-            type="button"
-            className="inline-flex min-h-9 max-lg:min-h-11 [@media(pointer:coarse)]:min-h-11 max-w-full items-center justify-center rounded-sm border px-2 py-1 text-xs font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
-            onClick={(event) => {
-              // The recovery control disappears on restart; keep a stable focus
-              // destination so Tab continues through this viewport's controls.
-              if (!restartFocus?.()) event.currentTarget.closest<HTMLElement>('[aria-label="Scene viewport"]')?.focus({ preventScroll: true });
-              setContextLost(false);
-              setRestored(true);
-              setRendererGeneration((generation) => generation + 1);
-            }}
-            data-testid="button-restart-viewport"
-          >
-            Restart 3D view
-          </button>
-          <p>The 3D view stopped after a graphics reset.</p>
+            {/* In the first row, so a sheet over the lower half leaves it in reach (#137). */}
+            <button
+              type="button"
+              className="inline-flex min-h-9 max-lg:min-h-11 [@media(pointer:coarse)]:min-h-11 max-w-full items-center justify-center rounded-sm border px-2 py-1 text-xs font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
+              onClick={(event) => {
+                // The recovery control disappears on restart; keep a stable focus
+                // destination so Tab continues through this viewport's controls.
+                if (!restartFocus?.()) event.currentTarget.closest<HTMLElement>('[aria-label="Scene viewport"]')?.focus({ preventScroll: true });
+                setContextLost(false);
+                setRestored(true);
+                setRendererGeneration((generation) => generation + 1);
+              }}
+              data-testid="button-restart-viewport"
+            >
+              Restart 3D view
+            </button>
+          </div>
+          <p><span className="text-muted-foreground">Graphics context lost.</span> The 3D view stopped after a graphics reset.</p>
           <p>{contextLostHint}</p>
           <p className="text-muted-foreground">Or wait: 3D returns by itself when the browser allows.</p>
           <OutlinePlan scene={scene} selected={selected} />
@@ -1329,7 +1328,7 @@ export function Viewport({
             ? `Plan · 1 m grid, 5 m majors${planZoom ? ` · ${zoomPercent}%` : ""}`
             : `Y up · grid spacing ${formatLength(1)} · scale figure ${formatLength(1.75)}`}
         </p>}
-        {plan && bar > 0 && (
+        {plan && bar > 0 && !unavailable && (
           // In the left stack so it cannot collide with the caption when the
           // plan pane is narrow (blockout split view).
           <div role="group" aria-label="Scale bar">

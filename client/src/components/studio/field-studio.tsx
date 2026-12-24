@@ -110,7 +110,13 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
   const close = useRef(onPanelChange);
   close.current = onPanelChange;
   useEffect(() => {
-    const back = () => { if (sheetEntryLeft() && panelNow.current) close.current(null); else if (!panelNow.current) skipStaleSheetEntry(); };
+    const back = () => {
+      if (sheetEntryLeft() && panelNow.current) {
+        // A typed size is saved on leaving its field, by Back as by Close.
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        close.current(null);
+      } else if (!panelNow.current) skipStaleSheetEntry();
+    };
     if (!panelNow.current) skipStaleSheetEntry();
     addEventListener("popstate", back);
     return () => { removeEventListener("popstate", back); dropSheetEntry(); };
@@ -163,8 +169,9 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
         </div>
       </div>
       <div className="shrink-0 border-t bg-card [@media(max-height:500px)_and_(orientation:landscape)]:flex [@media(max-height:500px)_and_(orientation:landscape)]:w-52 [@media(max-height:500px)_and_(orientation:landscape)]:max-w-[50%] [@media(max-height:500px)_and_(orientation:landscape)]:flex-col [@media(max-height:500px)_and_(orientation:landscape)]:overflow-y-auto [@media(max-height:500px)_and_(orientation:landscape)]:border-l [@media(max-height:500px)_and_(orientation:landscape)]:border-t-0">
-        <section aria-label="Field selection" aria-live="polite" className="flex min-h-11 min-w-0 items-center gap-2 px-3 text-xs [@media(max-height:500px)_and_(orientation:landscape)]:flex-wrap [@media(max-height:500px)_and_(orientation:landscape)]:py-1" data-testid="field-selection">
-          {/* On its side the column is narrow: the name and size take its full width, on as many lines as they need. */}
+        <section aria-label="Field selection" aria-live="polite" className="flex min-h-11 min-w-0 items-center gap-2 px-3 text-xs [@media(max-height:500px)_and_(orientation:landscape)]:shrink-0 [@media(max-height:500px)_and_(orientation:landscape)]:flex-wrap [@media(max-height:500px)_and_(orientation:landscape)]:py-1" data-testid="field-selection">
+          {/* On its side the column is narrow: the name and size take its full width, on as many lines as they need.
+              It never shrinks, or the actions below would cover Dimensions at a larger text size; the column scrolls. */}
           <span className="min-w-0 flex-1 [@media(max-height:500px)_and_(orientation:landscape)]:basis-full [@media(max-height:500px)_and_(orientation:landscape)]:[&>span]:whitespace-normal [@media(max-height:500px)_and_(orientation:landscape)]:[&>span]:break-words">
             <span className="block truncate">{primary ? `${name} · selected` : name}</span>
             {size && <span className="block truncate text-[11px] text-muted-foreground">{size}{draft && " · draft note"}</span>}
@@ -233,6 +240,8 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
           onOpenAutoFocus={event => { const input = sizeFields.current?.querySelector<HTMLInputElement>("input:enabled"); if (input) { event.preventDefault(); input.focus(); } }}>
           <SheetHeader className="shrink-0 pr-8"><SheetTitle>Dimensions of {name}</SheetTitle><SheetDescription>{sizeFixed ? "These sizes are fixed: the object, the structure or its CAD recipe locks them." : "Each size is saved when you leave its field."}</SheetDescription></SheetHeader>
           {primary && <div className={`${sheetBody} space-y-3 pb-1`}>
+            {/* The same alert on the canvas is behind this sheet. */}
+            {refused && <p role="alert" className="text-xs text-destructive">Change not saved: {refused}</p>}
             <fieldset ref={sizeFields} disabled={sizeFixed} className="grid grid-cols-3 gap-2">
               <legend className="sr-only">Size of {name}</legend>
               {([["Width", "width"], ["Depth", "depth"], ["Height", "height"]] as const).map(([label, axis]) => (

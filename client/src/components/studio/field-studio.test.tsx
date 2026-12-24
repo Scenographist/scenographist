@@ -52,14 +52,28 @@ it("useFieldNotes stores as the person types and follows the scene", () => {
   expect(result.current[0]).toEqual({ "Vitrine 4": "Draft" });
 });
 
-function renderField(options: { scene?: Scene; selected?: string[]; panel?: FieldPanel; history?: Partial<Parameters<typeof FieldStudio>[0]["history"]>; notes?: Record<string, string>; measurement?: number | null; view?: FieldView } = {}) {
+it("useFieldNotes follows a draft changed in another tab, and the next one typed here keeps it", () => {
+  const { result } = renderHook(() => useFieldNotes("scene"));
+  act(() => result.current[1]("Vitrine 4", "Old text"));
+  // Another tab: the store changes and only then does this window hear of it.
+  storeFieldNotes("scene", { "Vitrine 4": "New text" });
+  storeFieldNotes("other", { Lamp: "Elsewhere" });
+  act(() => void window.dispatchEvent(new StorageEvent("storage", { key: `${FIELD_NOTES_KEY}.other` })));
+  expect(result.current[0]).toEqual({ "Vitrine 4": "Old text" });
+  act(() => void window.dispatchEvent(new StorageEvent("storage", { key: `${FIELD_NOTES_KEY}.scene` })));
+  expect(result.current[0]).toEqual({ "Vitrine 4": "New text" });
+  act(() => result.current[1]("Bench", "Here"));
+  expect(readFieldNotes("scene")).toEqual({ "Vitrine 4": "New text", Bench: "Here" });
+});
+
+function renderField(options: { refused?: string; scene?: Scene; selected?: string[]; panel?: FieldPanel; history?: Partial<Parameters<typeof FieldStudio>[0]["history"]>; notes?: Record<string, string>; measurement?: number | null; view?: FieldView } = {}) {
   const calls = { panels: [] as FieldPanel[], views: [] as FieldView[], notes: [] as [string, string][], comments: [] as string[], edits: [] as unknown[], exits: 0, measurements: [] as (number | null)[] };
   const props = {
     scene: options.scene ?? scene, selected: options.selected ?? [], tool: "select" as const, panel: options.panel ?? null,
     onPanelChange: (p: FieldPanel) => calls.panels.push(p), onSelect: () => {}, onEdit: (ops: unknown[]) => void calls.edits.push(ops), onTool: () => {},
     onComment: (id: string) => calls.comments.push(id), onExit: () => { calls.exits++; },
     onTakes: () => {}, onShare: () => {}, onExport: () => {}, inspector: null, jobs: [], disabled: false, assetUrl: (k: string) => k,
-    history: { pending: false, canUndo: false, canRedo: false, undo: async () => {}, redo: async () => {}, ...options.history }, connection: "live",
+    history: { pending: false, canUndo: false, canRedo: false, undo: async () => {}, redo: async () => {}, ...options.history }, connection: "live", refused: options.refused,
     view: options.view ?? ("perspective" as FieldView), onViewChange: (v: FieldView) => calls.views.push(v),
     measurement: options.measurement ?? null, onMeasurement: (metres: number | null) => calls.measurements.push(metres),
     notes: options.notes ?? {}, onNote: (id: string, text: string) => calls.notes.push([id, text]),
@@ -119,6 +133,13 @@ it("Dimensions is a short sheet with the three sizes; the full inspector is one 
   expect(calls.edits).toEqual([[{ type: "resize", id: "Vitrine 4", size: { width: 1.4, height: 1.1, depth: 0.6 } }]]);
   fireEvent.click(screen.getByRole("button", { name: "All properties" }));
   expect(calls.panels).toEqual(["inspect"]);
+});
+
+it("Dimensions says why a size was refused, on the sheet itself", () => {
+  renderField({ selected: ["Vitrine 4"], panel: "dimensions", refused: "Too wide for the scene" });
+  const sheet = screen.getByRole("dialog", { name: "Dimensions of Vitrine 4" });
+  expect(sheet.contains(screen.getByRole("alert"))).toBe(true);
+  expect(screen.getByRole("alert").textContent).toBe("Change not saved: Too wide for the scene");
 });
 
 it("does not offer an edit of fixed sizes, and opens the inspector for a part, whose size is its mesh's", () => {

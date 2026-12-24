@@ -62,6 +62,15 @@ export function useFieldNotes(sceneId: string | undefined) {
   useEffect(() => {
     if (state.sceneId !== sceneId) setState({ sceneId, notes: sceneId ? readFieldNotes(sceneId) : {} });
   }, [sceneId, state.sceneId]);
+  // Another tab's change is the current draft here too, and is not overwritten
+  // by the next one typed here. (No key: the whole store was cleared.)
+  useEffect(() => {
+    const follow = (event: StorageEvent) => {
+      if (sceneId && (event.key === null || event.key === storeKey(sceneId))) setState({ sceneId, notes: readFieldNotes(sceneId) });
+    };
+    window.addEventListener("storage", follow);
+    return () => window.removeEventListener("storage", follow);
+  }, [sceneId]);
   const notes = state.sceneId === sceneId ? state.notes : {};
   const setNote = useCallback((objectId: string, text: string) => {
     setState(current => {

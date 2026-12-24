@@ -486,7 +486,8 @@ export function GuidedStudio({
           <aside
             // Opaque (#543). The .999 is invisible, and keeps Chromium's software
             // compositor from blanking the canvas beside a fully opaque layer.
-            style={{ backgroundColor: "hsl(var(--card))", opacity: 0.999 }}
+            // While 3D is lost, the phone's sheet leaves the notice's Restart in reach (#137).
+            style={{ backgroundColor: "hsl(var(--card))", opacity: 0.999, maxHeight: mobile && lost ? "min(60%, calc(100% - 7.5rem))" : undefined }}
             aria-label={`${object.name} size and position`}
             className={cn("absolute z-20 space-y-3 overflow-y-auto border bg-background/95 p-3 text-xs shadow-lg",
               mobile ? "inset-x-0 bottom-0 max-h-[60%] rounded-t-md" : "left-2 top-12 max-h-[calc(100%-7.5rem)] w-72 rounded-md")}
@@ -565,11 +566,13 @@ export function GuidedStudio({
           </aside>
         )}
         {placeKeyAvailable && <PlaceShortcut run={startPlacing} enabled={canPlace} />}
-        {!mobile && <div className="absolute bottom-2 left-2 z-20 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-2 rounded-md border bg-background/90 px-2 py-1 text-xs" data-testid="guided-selection-bar">
-          <p role="status" className="flex items-center gap-1.5">
+        {!mobile && <div className={cn("absolute bottom-2 left-2 z-20 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-2 rounded-md border bg-background/90 px-2 py-1 text-xs",
+          // Clear of the zoom controls: a long name takes a second line instead.
+          view === "plan" && "max-w-[calc(100%-14.5rem)]")} data-testid="guided-selection-bar">
+          <p role="status" className="flex min-w-0 flex-[1_1_10rem] items-center gap-1.5">
             {object ? (<>
               <span className="text-muted-foreground">Selected</span>{" "}
-              <span className="text-primary">{object.name}</span>{" "}
+              <span className="line-clamp-2 min-w-0 break-words text-primary" title={object.name}>{object.name}</span>{" "}
               <StatusDot status={object.status} decorative /><span className="capitalize">{object.status}</span>
             </>) : selected.length > 1 ? `${selected.length} selected · adjust them together in Advanced`
               : objects.length ? `Nothing selected · click an object or pick it in the list` : "Empty scene · place a platform to start"}

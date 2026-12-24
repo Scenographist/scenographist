@@ -50,10 +50,11 @@ export function GuidedReturnNotice({ scene, selected, tool, back, canUndo, onDis
   const kept = ["Camera", tool !== "select" && `${tool[0].toUpperCase()}${tool.slice(1)} tool`, canUndo && "undo"].filter(Boolean) as string[];
   return (
     <ReturnNotice testId="guided-return-notice" onDismiss={onDismiss}
-      className="absolute inset-x-2 bottom-2 z-20 rounded-md border bg-card lg:bottom-auto lg:left-auto lg:top-14 lg:max-w-[21rem]">
+      // Under the scene controls, clear of the Plan zoom and the selection bar below and the list or size panel on the left.
+      className="absolute inset-x-2 top-14 z-20 rounded-md border bg-card md:left-auto md:max-w-[min(21rem,calc(100%-19.5rem))]">
       <p><span aria-hidden>✓ </span>Back in Guided{object ? ` · ${object.name} still selected` : selected.length > 1 ? ` · ${selected.length} objects still selected` : ""}</p>
       <p className="text-muted-foreground">{kept.length > 1 ? `${kept.slice(0, -1).join(", ")} and ${kept.at(-1)}` : kept[0]} kept</p>
-      {back.edits.length > 0 && <p>Advanced {back.edits.length > 1 ? "edits" : "edit"} kept: {back.edits.join(", ")}{canUndo ? " · Undo reverts" : ""}</p>}
+      {back.edits.length > 0 && <p>Changed while in Advanced: {back.edits.join(", ")}{canUndo ? " · Undo reverts your last edit" : ""}</p>}
     </ReturnNotice>
   );
 }

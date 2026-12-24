@@ -106,6 +106,53 @@ test('3D lost on a 390 × 844 phone: a compact notice, the list in the freed roo
   } finally { await context.close(); }
 });
 
+test('3D lost at 320 × 568: Restart stays in reach with the size sheet open, and no label is left over the paused view', async ({ browser }, info) => {
+  const context = await browser.newContext({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  try {
+    const page = await context.newPage();
+    const scene = await harbour(context, 'kept-lost-320');
+    await page.goto(`/studio/${scene.id}`);
+    await plan(page).tap();
+    await row(page, 'Bench 2').tap();
+    const sheet = page.getByRole('complementary', { name: 'Bench 2 size and position' }), restart = page.getByTestId('button-restart-viewport');
+    await expect(sheet).toBeVisible();
+    await loseContext(page);await settled(sheet);
+    await info.attach('lost-320-sheet', { body: await page.screenshot(), contentType: 'image/png' });
+    expect((await restart.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await uncovered(restart)).toBe(true);
+    await sheet.getByLabel('Length', { exact: true }).fill('2.4');await page.keyboard.press('Enter');
+    await expect.poll(async () => (await size(context, scene.id, 'bench-2')).width).toBe(2.4);
+    await expect(page.getByRole('group', { name: 'Scale bar' })).toHaveCount(0);
+    for (const label of await page.getByRole('group', { name: /^Selection (width|depth|height)$/, includeHidden: true }).all()) await expect(label).toBeHidden();
+    await restart.tap();
+    await expect(page.getByTestId('viewport-context-lost')).toHaveCount(0);
+    await expect(page.getByRole('group', { name: 'Scale bar' })).toBeVisible();
+  } finally { await context.close(); }
+});
+
+for (const touch of [false, true]) test(`a long name in the selection bar leaves the Plan zoom free at 1024 × 768 (${touch ? 'touch' : 'mouse'})`, async ({ browser }, info) => {
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, hasTouch: touch, isMobile: touch, reducedMotion: 'reduce' });
+  try {
+    const page = await context.newPage();
+    const scene = await harbour(context, `kept-long-name-${touch}`);
+    const name = 'Harbour entrance bench, north side, by the ticket desk window';
+    expect(name).toHaveLength(61);
+    expect((await context.request.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops: [{ type: 'rename', id: 'bench-2', name }] } })).status()).toBe(200);
+    await page.goto(`/studio/${scene.id}`);await plan(page).click();
+    await row(page, name).click();
+    const panel = page.getByRole('complementary', { name: `${name} size and position` }), bar = page.getByTestId('guided-selection-bar');
+    for (const open of [true, false]) {
+      if (!open) { await panel.getByRole('button', { name: 'Close' }).click();await expect(bar.getByRole('button', { name: 'Adjust' })).toBeVisible(); }
+      else await expect(panel).toBeVisible();
+      await expect(bar).toContainText(name);
+      await info.attach(`long-name-${touch}-${open}`, { body: await page.screenshot(), contentType: 'image/png' });
+      for (const button of ['Zoom out', 'Zoom in', 'Fit']) expect(await uncovered(page.getByRole('button', { name: button, exact: true })), button).toBe(true);
+      const scale = (await page.getByRole('group', { name: 'Scale bar' }).boundingBox())!;
+      expect(scale.y + scale.height, 'the bar stays under the scale').toBeLessThanOrEqual((await bar.boundingBox())!.y);
+    }
+  } finally { await context.close(); }
+});
+
 test('Plan zoom: buttons, readout, keys and Fit, kept through 3D, Field, Back and Advanced', async ({ page, context }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const scene = await harbour(context, 'kept-zoom');
@@ -210,6 +257,26 @@ test('Field at 844 × 390 closes the rail and reads the selection in full; leavi
     for (const name of ['Select', 'Measure', 'Note', 'More']) expect(await uncovered(page.getByRole('navigation', { name: 'Field actions' }).getByRole('button', { name: new RegExp(`^${name}`) }))).toBe(true);
     expect(await uncovered(strip.getByRole('button', { name: 'Dimensions' }))).toBe(true);
     await info.attach('field-844x390', { body: await page.screenshot(), contentType: 'image/png' });
+    // Larger text grows the strip; the column scrolls and nothing covers Dimensions.
+    for (const text of ['150%', '175%', '200%']) {
+      await page.evaluate(value => { document.documentElement.style.fontSize = value; }, text);
+      const dimensions = strip.getByRole('button', { name: 'Dimensions' });
+      await dimensions.scrollIntoViewIfNeeded();
+      expect(await uncovered(dimensions), text).toBe(true);
+    }
+    await info.attach('field-844x390-200', { body: await page.screenshot(), contentType: 'image/png' });
+    await strip.getByRole('button', { name: 'Dimensions' }).tap();
+    const sizes = page.getByRole('dialog', { name: 'Dimensions of Projector 1' });
+    await expect(sizes).toBeVisible();
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+    // A size the scene refuses says why on the sheet, where it was typed.
+    await sizes.getByLabel('Width', { exact: true }).fill('99999');await page.keyboard.press('Enter');
+    await expect(sizes.getByRole('alert')).toContainText('Change not saved');
+    await expect(sizes.getByLabel('Width', { exact: true })).toHaveValue('1.8');
+    // The browser's Back closes the sheet and saves the size being typed, as Close does.
+    await sizes.getByLabel('Width', { exact: true }).fill('2.1');
+    await page.goBack();await expect(sizes).toHaveCount(0);
+    await expect.poll(async () => (await size(context, scene.id, 'projector-1')).width).toBe(2.1);
     // Leaving Field brings the rail back.
     await page.getByRole('button', { name: 'Back to Studio', exact: true }).tap();
     await expect(rail).toBeInViewport();
@@ -319,12 +386,17 @@ for (const phone of [false, true]) test(`back from Advanced, Guided says what wa
     await expect(notice).toHaveAttribute('role', 'status');
     await expect(notice).toContainText('Back in Guided · Bench 2 still selected');
     await expect(notice).toContainText('Camera, Move tool and undo kept');
-    await expect(notice).toContainText('Advanced edit kept: Length 1.80 m → 2.40 m · Undo reverts');
+    await expect(notice).toContainText('Changed while in Advanced: Length 1.80 m → 2.40 m · Undo reverts your last edit');
     await expect(workspace(page, 'Guided')).toBeFocused();
     await info.attach(`back-in-guided-${phone}`, { body: await page.screenshot(), contentType: 'image/png' });
     // On the phone the scene stays in view: Adjust opens the sheet. The desktop panel is beside it.
     await expect(panel).toHaveCount(phone ? 0 : 1);
     expect(await uncovered(notice.getByRole('button', { name: 'Dismiss' }))).toBe(true);
+    // It leaves the Plan zoom free, however long it stays.
+    if (phone) {
+      await plan(page).tap();await expect(notice).toBeVisible();
+      for (const name of ['Zoom out', 'Zoom in', 'Fit']) expect(await uncovered(page.getByRole('button', { name, exact: true })), name).toBe(true);
+    }
     if (!phone) await panel.getByRole('button', { name: 'Close' }).click();
     // An edit made in Advanced is marked in the list, with the whole name on the row.
     await expect(row(page, 'Bench 2')).toContainText('edited');
@@ -339,7 +411,7 @@ for (const phone of [false, true]) test(`back from Advanced, Guided says what wa
     await expect(notice).toHaveCount(0);
     // Nothing changed this time; Dismiss returns focus.
     await workspace(page, 'Advanced').click();await workspace(page, 'Guided').click();
-    await expect(notice).toContainText('Back in Guided');await expect(notice).not.toContainText('Advanced edit');
+    await expect(notice).toContainText('Back in Guided');await expect(notice).not.toContainText('Changed while');
     await notice.getByRole('button', { name: 'Dismiss' }).click();
     await expect(notice).toHaveCount(0);await expect(workspace(page, 'Guided')).toBeFocused();
   } finally { await context.close(); }
