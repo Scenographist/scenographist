@@ -4,11 +4,13 @@ import {
   runInDurableObject,
 } from "cloudflare:test";
 import { afterEach, beforeEach, expect, it, vi, type Mock } from "vitest";
-import { registerUser, resetDatabase } from "./helpers";
-import { insertJob } from "../services/jobs";
+import { registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { getJob, insertJob } from "../services/jobs";
 import { registerAdapter, type TaskState } from "../services/adapters";
-import { startJob, type GenerationMessage } from "../queue";
+import { handleGenerationBatch, startJob, type GenerationMessage } from "../queue";
+import { PROCESSING_INTERRUPTED, PROVIDER_OUTCOME_UNKNOWN } from "../lib/job-reconciliation";
 let userId: string;
+let user: TestUser;
 let restore: () => void;
 let messages: GenerationMessage[];
 let start: Mock<() => Promise<TaskState>>;
@@ -22,7 +24,8 @@ const stub = (jobId: string) =>
   env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(jobId));
 beforeEach(async () => {
   await resetDatabase();
-  userId = (await registerUser("enqueue@example.test")).id;
+  user = await registerUser("enqueue@example.test");
+  userId = user.id;
   messages = [];
   env.TRIPO_API_KEY = "mock";
   start = vi.fn(async () => ({
@@ -171,6 +174,64 @@ it("does not requeue an unknown running submission", async () => {
   await runDurableObjectAlarm(stub(job.id));
   expect(messages).toHaveLength(count);
   expect(start).toHaveBeenCalledOnce();
+  expect(await getJob(env, userId, job.id)).toMatchObject({ status: "failed", reconciliationRequired: true });
+  expect((await requestAs(user, `/api/jobs/${job.id}/retry`, { method: "POST" })).status).toBe(409);
+  expect(messages).toHaveLength(count);
+});
+
+it("preserves a historical output and charge through replay and manual retry", async () => {
+  const job = await insertJob(env, { userId, request: request() });
+  const output = `users/${userId}/historical.glb`;
+  await env.DB.prepare(`UPDATE generation_jobs SET status = 'failed', error = ?, cost_credits = 7,
+    r2_key = ?, output_keys = ?, provider_job_id = 'historical-task' WHERE id = ?`)
+    .bind(PROCESSING_INTERRUPTED, output, JSON.stringify([output]), job.id).run();
+  const ack = vi.fn(), retry = vi.fn();
+  const fetch = vi.spyOn(globalThis, "fetch");
+  await handleGenerationBatch({ messages: [{ body: messages[0], attempts: 3, ack, retry }] } as unknown as MessageBatch<GenerationMessage>, env);
+  expect(ack).toHaveBeenCalledOnce();
+  expect(retry).not.toHaveBeenCalled();
+  expect((await requestAs(user, `/api/jobs/${job.id}/retry`, { method: "POST" })).status).toBe(409);
+  const detail = await requestAs(user, `/api/generate/jobs/${job.id}/detail`);
+  expect(await detail.json()).toMatchObject({ reconciliationRequired: true, outputs: [{ key: output }] });
+  expect(await getJob(env, userId, job.id)).toMatchObject({ costCredits: 7, assetKey: output, supersededBy: null });
+  expect((await env.DB.prepare("SELECT COUNT(*) AS count FROM generation_jobs WHERE user_id = ?").bind(userId).first())?.count).toBe(1);
+  expect(messages).toHaveLength(1);
+  expect(start).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("records a late task ID after the submission watchdog without cancelling or polling it", async () => {
+  let entered!: () => void, release!: () => void;
+  const ready = new Promise<void>(resolve => { entered = resolve; });
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  start.mockImplementationOnce(async () => {
+    entered();
+    await wait;
+    return { taskId: "late-task", stage: "model", quality: null };
+  });
+  const poll = vi.fn(async () => ({ status: "running" as const, progress: 0 }));
+  const cancel = vi.fn(async () => {});
+  const restoreLate = registerAdapter({ kind: "prompt", provider: "tripo", secret: "TRIPO_API_KEY", start, poll, cancel });
+  try {
+    const job = await insertJob(env, { userId, request: request() });
+    const started = startJob(messages[0], env);
+    try {
+      await ready;
+      await runDurableObjectAlarm(stub(job.id));
+    } finally {
+      release();
+    }
+    expect(await started).toBe("skipped");
+    expect(await env.DB.prepare("SELECT status,status_reason,provider_job_id,r2_key FROM generation_jobs WHERE id = ?")
+      .bind(job.id).first()).toEqual({ status: "failed", status_reason: PROVIDER_OUTCOME_UNKNOWN, provider_job_id: "late-task", r2_key: null });
+    expect(await startJob(messages[0], env)).toBe("skipped");
+    expect(await runDurableObjectAlarm(stub(job.id))).toBe(false);
+    expect(start).toHaveBeenCalledOnce();
+    expect(poll).not.toHaveBeenCalled();
+    expect(cancel).not.toHaveBeenCalled();
+  } finally {
+    restoreLate();
+  }
 });
 it("releases a claim after local input preparation fails without calling the provider", async () => {
   const job = await insertJob(env, { userId, request: request() });

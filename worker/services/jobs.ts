@@ -5,11 +5,12 @@
  * (#11) call these functions.
  */
 import type { Env } from "../env";
-import type { Quality } from "../../shared/dress";
+import { RECONCILIATION_REQUIRED, type Quality } from "../../shared/dress";
 import type { GenerationMessage, GenerationRequest } from "../queue";
 import { toJob, type JobRow } from "../db/rows";
 import { id, now } from "../lib/ids";
 import { ApiError, notFound } from "../lib/errors";
+import { requiresReconciliation } from "../lib/job-reconciliation";
 import { assertProvider, isProviderId, type ProviderId } from "./providers";
 import { requireAdapter } from "./adapters";
 import { priceFor } from "./pricing";
@@ -153,6 +154,7 @@ async function jobRow(env: Env, userId: string, jobId: string) {
  */
 export async function retryJob(env: Env, userId: string, jobId: string) {
   const old = await jobRow(env, userId, jobId);
+  if (requiresReconciliation(old)) throw new ApiError(409, RECONCILIATION_REQUIRED);
   if (old.superseded_by) throw new ApiError(409, "Job was already retried");
   if (old.status === "queued" || old.status === "running")
     throw new ApiError(409, "Job is still running");
@@ -257,6 +259,7 @@ export async function regenerateObject(
 ) {
   const [latest] = await objectJobs(env, userId, sceneId, objectId);
   const row = latest ? await jobRow(env, userId, latest.id) : null;
+  if (row && requiresReconciliation(row)) throw new ApiError(409, RECONCILIATION_REQUIRED);
   if (!row?.request_json)
     throw new ApiError(
       409,
