@@ -1018,8 +1018,8 @@ export function Viewport({
       if (b.overlayVersion === seenVersion) return;
       seenVersion = b.overlayVersion;
       clearOverlays();
-      for (const make of Array.from(b.overlays.values())) overlayGroup.add(make(THREE));
-      for(const make of Array.from(b.managedOverlays.values())) {
+      for (const make of cameraPose ? [] : Array.from(b.overlays.values())) overlayGroup.add(make(THREE));
+      for(const make of cameraPose ? [] : Array.from(b.managedOverlays.values())) {
         const mounted=make(THREE,renderer);
         overlayGroup.add(mounted.object);overlayDisposers.set(mounted.object,mounted.dispose);
       }
@@ -1048,7 +1048,8 @@ export function Viewport({
       if (disposed) return;
       frame = requestAnimationFrame(render);
       if (!isolatedPreview) syncBridge();
-      const view = isolatedPreview ? null : viewportBridge.get().view;
+      // A picture from its own camera (take thumbnails, Compare) is of the take, not of what Studio is showing.
+      const view = isolatedPreview || cameraPose ? null : viewportBridge.get().view;
       // Lens view overrides are perspective shots. The plan camera stays orthographic.
       if (view && camera instanceof THREE.PerspectiveCamera) {
         if (view.restore) before ??= { position: camera.position.clone(), quaternion: camera.quaternion.clone() };
