@@ -152,6 +152,7 @@ it("offers a newcomer Try a sample first, then Start blank and From brief, with 
     expect.stringContaining("Handed off"),
   ]);
   expect(within(screen.getByTestId("beside-this-step")).getByTestId("beside-spend").textContent).toContain("Spend on this path · 0 credits");
+  expect(screen.getByRole("link", { name: "Studio tool guide" }).getAttribute("href")).toBe("/help");
   fireEvent.click(sample);
   fireEvent.click(within(firstRun).getByRole("button", { name: /^Start blank/ }));
   expect(opened).toEqual([{ projectId: "p1", start: "three-room" }, { projectId: "p1", start: "blank" }]);
