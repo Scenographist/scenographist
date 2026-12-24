@@ -86,6 +86,10 @@ hand. It also deletes a chat and a task, and deletes a file and uploads it again
 
 ## Known gaps
 
+- **A coordinator that lost everything looks like a scene never edited** since the release:
+  both have no number, and the backup's revision is used. A number below the backup's
+  holds the restore. That also happens to a scene edited while the Worker was rolled back,
+  until its next edit.
 - **No tool runs this against a real environment yet.** `readRestoreRecords` has to run
   in a Worker bound to the live objects, and no route calls it. A separate maintenance
   Worker with `script_name` bindings could. That needs an owner's approval.

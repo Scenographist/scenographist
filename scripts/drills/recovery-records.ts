@@ -74,8 +74,11 @@ export function fromRecords(
   for (const { id, revision } of restoredScenes) {
     const issued = records.issuedRevisions[id];
     if (issued === undefined) missing.push(`an answer from the coordinator of scene ${id}`);
-    // No number, or a lower one: no edit since the release, so the backup has the highest.
-    else sceneRevisions[id] = Math.max(issued ?? 0, revision);
+    // The number is saved before each edit, so a lower one means the coordinator lost data.
+    else if (issued !== null && issued < revision)
+      missing.push(`the highest revision of scene ${id}: its coordinator says ${issued}, below the backup's ${revision}`);
+    // No number: no edit since the release, so the backup has the highest.
+    else sceneRevisions[id] = issued ?? revision;
   }
   if (missing.length) return { state: "held" as const, missing };
   return {

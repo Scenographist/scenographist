@@ -67,6 +67,9 @@ test("an unconfirmed deletion waits for a person, and the answer is followed", (
   const media = (d: Decisions) => { const out = verified(open, d); return out.state === "verified" && out.media; };
   assert.deepEqual(media({ 4: "withdrawn" }), [file("b")]);
   assert.deepEqual(media({ 4: "kept" }), backup.media);
+  // An upload that may not have been stored is the same question.
+  const upload = [entry(4, "file", "a", { projectId: "p" }), entry(5, "file", "a", { projectId: "p", change: "returned", settledAt: null })];
+  assert.deepEqual(missing(records(upload)), ["a decision on entry 5: was file a deleted?"]);
   // A later entry already says what happened.
   assert.deepEqual(missing(records([open[0], entry(5, "file", "a", { projectId: "p", change: "returned" })])), []);
 });
@@ -78,7 +81,8 @@ test("takes the highest revision from the coordinator, or from a backup newer th
   };
   assert.deepEqual(revision({ s: 12 }), { s: 12 });
   assert.deepEqual(revision({ s: null }), { s: 9 });
-  assert.deepEqual(revision({ s: 4 }), { s: 9 });
+  assert.deepEqual(revision({ s: 9 }), { s: 9 });
+  assert.deepEqual(revision({ s: 8 }), ["the highest revision of scene s: its coordinator says 8, below the backup's 9"]);
   assert.deepEqual(revision({}), ["an answer from the coordinator of scene s"]);
   assert.deepEqual(missing(undefined, { revisionsKeptSince: day(11) }), ["a backup taken after the highest revision was kept"]);
 });
