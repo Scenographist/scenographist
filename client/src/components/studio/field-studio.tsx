@@ -258,7 +258,7 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
       </FieldSheet>
       <FieldSheet open={panel === "more" || panel === "inspect"} onClose={shut} contentRef={moreSheet} onCloseAutoFocus={restore}
           onOpenAutoFocus={event => { if (panel === "inspect") { const input = inspectorHost.current?.querySelector<HTMLInputElement>('input:not([disabled])'); if (input) { event.preventDefault(); input.focus(); } } }}
-          title="More tools" description="Studio's tools, for this scene and selection.">
+          title="More tools" description="Existing Studio tools use this scene and selection.">
           <div className={sheetBody}>
           <p className="text-xs text-muted-foreground">Scene revision {scene.revision}{draftCount ? ` · ${draftCount} draft ${draftCount === 1 ? "note" : "notes"} on this device` : ""}</p>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-xs [&_button]:min-h-11"><SceneHistoryControls shortcuts={false} history={history} /></div>
