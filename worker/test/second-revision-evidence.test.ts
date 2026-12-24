@@ -105,4 +105,21 @@ describe('counterbalanced pilot ledger rehearsal', () => {
     expect(summarizeRevisionPilot({ ...base, assignments: [{ ...row, usual: { ...task, grade: { ...grade, hardViolations: 1 } } }] }, now))
       .toMatchObject({ acceptedViolation: true, disposition: 'hold' });
   });
+  it('continues only on the planned allocation, and never on a withdrawn studio', () => {
+    // Order and brief per row, as in docs/pilot-study-procedure.md. Made-up results.
+    const plan = ['uX', 'uY', 'sX', 'uY', 'sX', 'sY', 'sX', 'sY', 'uX', 'sY', 'uX', 'uY'];
+    const rows = plan.map((cell, i) => ({ ...row, studio: 's' + i, assignment: 'p' + i, industry: ['game', 'film', 'stage', 'architecture'][Math.floor(i / 3)],
+      order: cell[0] === 'u' ? 'usual-first' : 'scenographist-first', usualBrief: cell[1], purchase: i < 4 ? 'settled' : 'none',
+      firstProject: 'first-' + i, secondProject: i < 3 ? { id: 'second-' + i, createdAt: '2026-12-10T10:00:00Z' } : null }));
+    const run = (assignments: unknown[]) => summarizeRevisionPilot({ ...base, kind: 'participant', assignments }, now).disposition;
+    const change = (at: number, over: object) => rows.map((r, i) => i === at ? { ...r, ...over } : r);
+    expect(run(rows)).toBe('continue');
+    expect(run(rows.map(r => ({ ...r, industry: 'game' })))).toBe('hold');
+    expect(run(change(0, { usualBrief: 'Y' }))).toBe('hold');
+    expect(run(change(0, { usualBrief: undefined }))).toBe('hold');
+    expect(run(rows.slice(1))).toBe('hold');
+    const gone = { state: 'withdrawn', effort: null, grade: null, costMinor: null };
+    expect(() => run(change(0, { usual: gone, scenographist: gone }))).toThrow('withdrawn studio');
+    expect(run(change(0, { usual: gone, scenographist: gone, purchase: 'none', firstProject: null, secondProject: null }))).not.toBe('continue');
+  });
 });
