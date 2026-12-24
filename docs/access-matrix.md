@@ -38,6 +38,7 @@ that file; this page explains it and says what it does not prove.
 | Session end | A cached asset read after logout | 401, not 304 |
 | Review link | Expired or revoked while open | page, comments, asset, cached asset and new comments all refused |
 | Queued work | A scene deleted while its export is queued | no file written; package gone |
+| Recently deleted | The owner's project, then the scene, deleted and restored | the owner gets 404 on every route of it, its review link and API token read nothing, no list names it (the owner's token list still names a token's scene, so it can be revoked); restored, every record is as it was |
 
 "No owner data" means the answer holds none of the owner's marker text, account
 id, email, API token, review token or storage prefix.

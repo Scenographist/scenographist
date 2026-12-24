@@ -116,7 +116,7 @@ export function useScene(id: string | undefined) {
       ws.onclose = (event) => {
         if (closed) return;
         // Deleted in another tab: read it, so this one says so instead of reconnecting for ever.
-        if (event.reason === "Scene deleted") void client.invalidateQueries({ queryKey: ["/api/scenes", id], exact: true });
+        if (event?.reason === "Scene deleted") void client.invalidateQueries({ queryKey: ["/api/scenes", id], exact: true });
         setConnection("reconnecting");
         timer = setTimeout(connect, Math.min(1500 * 2 ** retries++, 15000));
       };

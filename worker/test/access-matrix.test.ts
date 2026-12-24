@@ -983,6 +983,7 @@ describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => 
     // Queued work was stopped; everything else is as it was.
     for (const table of KEPT)
       expect(back[table], table).toEqual(rows[table]);
+    expect((await send(`/api/review/${a.linkToken}`)).status).toBe(200);
   });
 });
 
