@@ -123,6 +123,20 @@ describe("collision", () => {
       expect(go(-1.5, -1.2, -0.6, 6)).toBeCloseTo(-0.6, 9);
     }
   });
+  it("a player exactly against a wall can step away and slide along it, but not go in", () => {
+    let held = 0, entered = 0;
+    for (let x = -300; x <= 300; x++) {
+      const wall = colliders([obj("wall", { position: { x: x / 100, y: 1.5, z: 0 }, size: { width: 0.1, depth: 4, height: 3 } })]);
+      for (const side of [-1, 1]) {
+        const p = { x: (x + side * (5 + m.capsuleRadius * 100)) / 100, y: 0, z: 0 };
+        if (stepCapsule(p, { x: side * 0.05, z: 0 }, wall, m) === p) held++;
+        if (stepCapsule(p, { x: 0, z: 0.05 }, wall, m) === p) held++;
+        if (stepCapsule(p, { x: -side * 0.05, z: 0 }, wall, m) !== p) entered++;
+      }
+    }
+    expect({ held, entered }).toEqual({ held: 0, entered: 0 });
+  });
+
   it("a wall tilted out of plumb still blocks", () => {
     const list = colliders([obj("lean", { rotation: { x: 0, y: 30, z: 10 }, size: { width: 6, depth: 0.2, height: 3 }, position: { x: 0, y: 1.5, z: -3 } })]);
     const start = { x: 0, y: 0, z: 0 };

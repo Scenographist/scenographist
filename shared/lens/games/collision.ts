@@ -142,7 +142,9 @@ export function stepCapsule(
     let ground = 0;
     for (let i = 0; i < list.length; i++) {
       const box = boxes[i], on = box.local(x, z);
-      if (on.x + r <= box.min.x || on.x - r >= box.max.x || on.z + r <= box.min.z || on.z - r >= box.max.z) continue;
+      // Rounding can turn touching into an overlap of about 1e-16 m, which would hold the player against the wall.
+      const reach = r - 1e-9;
+      if (on.x + reach <= box.min.x || on.x - reach >= box.max.x || on.z + reach <= box.min.z || on.z - reach >= box.max.z) continue;
       if (box.min.y >= at.y + m.capsuleHeight) continue;
       const top = list[i].shape === "wedge" ? nearestTop(list[i], x, z) : box.max.y;
       if (top - at.y > m.stepHeight + 1e-9) return p;
