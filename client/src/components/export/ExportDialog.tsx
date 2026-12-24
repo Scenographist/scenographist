@@ -23,6 +23,8 @@ import { SourcePicker, TakeSourceRows, frozenLabel, useExportSource } from "./ex
 import { EarlierPackageNote, ExportHistoryList, alreadyExported, historyKey, useExportHistory, type PastPackage } from "./export-history";
 import { keepSettings, keptSettings } from "./kept-settings";
 import { ReceivingFiles } from "./receiving-files";
+import { PackageReceipts } from "./package-receipts";
+import { recordedStates, usePackageReceipts, type ReceiptDetail } from "./receipt-data";
 import { PackageReadinessPanel, isReadiness, sourceLabel } from "./package-readiness";
 import {
   ENGINES,
@@ -203,6 +205,8 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
       return s === "succeeded" || s === "failed" || s === "cancelled" ? false : 1500;
     },
   });
+  // Receipts exist only for whole packages of a saved take, so nothing else asks for them.
+  const receipts = usePackageReceipts(packageId, open && status.data?.status === "succeeded" && !!status.data.source?.take);
   // The readiness panel fetches this report; the file list only reads it, so a
   // file the report found expired stops being a link to a bare 404 (#140).
   const readiness = useQuery<PackageReadiness>({
@@ -720,7 +724,10 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                     </Button>
                   </p>
                 )}
-                {status.data && <DeliveryStates status={status.data} scene={scene} />}
+                {status.data && <DeliveryStates status={status.data} scene={scene} receipt={receipts.detail.data} />}
+                {packageId && status.data?.status === "succeeded" && status.data.source && (
+                  <PackageReceipts key={packageId} packageId={packageId} fromTake={!!status.data.source.take} receipts={receipts} />
+                )}
                 {packageKind === "engine" && status.data?.status === "succeeded" && status.data.files.length > 0 && (
                   <p className="rounded-sm border px-3 py-2 text-xs" data-testid="export-collision-delivery">
                     {status.data.files.some((file) => file.path === ENGINE_COLLISION_PATH)
@@ -811,10 +818,11 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
 /**
  * Produced, independently validated and opened in a named receiver are three
  * states, never merged (#140). This app writes packages; it runs no separate
- * checker and hears from no receiver, so the last two stay "not yet" here
- * rather than being implied by a written package or a measurable box.
+ * checker and hears from no receiver, so the last two stay "not yet" unless
+ * the package's receipt holds a check somebody recorded; then they quote it.
  */
-export function DeliveryStates({ status, scene }: { status: PackageStatus; scene: Scene }) {
+export function DeliveryStates({ status, scene, receipt }: { status: PackageStatus; scene: Scene; receipt?: ReceiptDetail }) {
+  const recorded = recordedStates(receipt);
   const total = status.files.length;
   const written = status.files.filter((f) => f.status === "succeeded").length;
   // The box that was exported, not the live scene's as it is now.
@@ -836,13 +844,15 @@ export function DeliveryStates({ status, scene }: { status: PackageStatus; scene
           <span aria-hidden>{produced.mark} </span>
           {produced.text}
         </li>
-        <li data-testid="delivery-validated" data-state="not-yet">
+        <li data-testid="delivery-validated" data-state={recorded?.checked.state ?? "not-yet"}>
+          {recorded ? <><span aria-hidden>{recorded.checked.mark} </span>{recorded.checked.text}</> : <>
           <span aria-hidden>○ </span>Not independently validated · no separate checker has run on this package; the readiness check below is
-          this app's own
+          this app's own</>}
         </li>
-        <li data-testid="delivery-opened" data-state="not-yet">
+        <li data-testid="delivery-opened" data-state={recorded?.opened.state ?? "not-yet"}>
+          {recorded ? <><span aria-hidden>{recorded.opened.mark} </span>{recorded.opened.text}</> : <>
           <span aria-hidden>○ </span>Not opened in a named receiver · no receiving application has reported opening it; a download is not an
-          open
+          open</>}
         </li>
       </ul>
       <p className="text-muted-foreground" data-testid="delivery-box">

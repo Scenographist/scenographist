@@ -136,3 +136,47 @@ test('every control in the Export sheet is a 44 px target on a phone (#140, #148
   await expect(dialog.getByTestId('readiness')).toBeVisible({ timeout: 40_000 });
   expect(await small()).toEqual([]);
 });
+
+/** #559: exported from a take, a package gets a receipt that states what people recorded. */
+for (const viewport of [{ name: 'desktop', width: 1440, height: 900 }, { name: 'phone', width: 390, height: 844 }]) {
+  test(`a package made from a take says whether receipts exist, and keeps one at ${viewport.name} (#543, #559)`, async ({ page, context }, info) => {
+    test.setTimeout(150_000);
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    const { live, take } = await sceneWithTake(context, `export-receipt-${viewport.name}`);
+    const made = await (await context.request.post(`/api/scenes/${live.id}/exports`, { data: { kind: 'stage', options: { takeId: take.id } } })).json() as { id: string };
+    await expect.poll(async () => (await (await context.request.get(`/api/exports/${made.id}`)).json()).status, { timeout: 60_000 }).toBe('succeeded');
+    const served = (await context.request.get(`/api/exports/${made.id}/receipts`)).ok();
+    await page.goto(`/studio/${live.id}`);
+    const dialog = await openExport(page);
+    await dialog.getByRole('button', { name: `Open package ${made.id}`, exact: true }).click();
+    const section = dialog.getByRole('region', { name: 'Receipt', exact: true });
+    await expect(dialog.getByTestId('delivery-validated')).toHaveAttribute('data-state', 'not-yet');
+    if (!served) {
+      await expect(section).toContainText('Receipts are not available on this server yet.');
+      await expect(section.getByRole('button')).toHaveCount(0);
+      return;
+    }
+    await section.getByLabel('Recipient', { exact: true }).fill('Synthetic rigging house');
+    await section.getByLabel('Purpose', { exact: true }).fill('Load check');
+    await section.getByRole('button', { name: 'Issue receipt', exact: true }).click();
+    await expect(section.getByTestId('receipt-digest')).toHaveText(/^sha256 [0-9a-f]{64}$/);
+    await expect(section.getByTestId('receipt-disposition')).toHaveText('Receiver result not recorded · production approval not given');
+    await section.getByText('Record a check', { exact: true }).click();
+    const form = section.getByRole('form', { name: 'Record a check' });
+    for (const [label, value] of [['Program it was opened in', 'Synthetic viewer'], ['Program version', '1.0'], ['Operating system or device', 'Test bench'], ['Checked by', 'Synthetic reviewer'], ['Test', 'Opened and measured'], ['Differences or losses seen (write None if none)', 'None']])
+      await form.getByLabel(label, { exact: true }).fill(value);
+    await form.getByRole('checkbox').first().check();
+    await form.getByRole('button', { name: 'Record check', exact: true }).click();
+    await expect(dialog.getByTestId('delivery-validated')).toContainText('Check recorded · geometry passed in Synthetic viewer 1.0');
+    await expect(dialog.getByTestId('delivery-opened')).toHaveAttribute('data-state', 'recorded');
+    await section.scrollIntoViewIfNeeded();
+    await info.attach(`export-receipt-${viewport.name}`, { body: await page.screenshot({ path: process.env.SHOT ? `${process.env.SHOT}-${viewport.name}.png` : undefined }), contentType: 'image/png' });
+    // It is still there after a reload, read from the server.
+    await page.reload();
+    await openExport(page);
+    await dialog.getByRole('button', { name: `Open package ${made.id}`, exact: true }).click();
+    await expect(section.getByTestId('receipt-recipient')).toHaveText('Synthetic rigging house');
+    await expect(section.getByRole('list', { name: 'Recorded checks' })).toContainText('geometry passed');
+    expect(await dialog.evaluate(root => root.scrollWidth <= root.clientWidth)).toBe(true);
+  });
+}

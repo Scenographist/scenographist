@@ -166,3 +166,13 @@ valid**. **Open** shows that package again, labelled as an earlier one, with its
 files, readiness and ZIP. **Export again with these settings** takes its
 destination, options and source back to the sheet, where planning and exclusions
 are checked as for any new export.
+
+## Receipts
+
+A finished package made from a saved take can have a receipt (#559, #543): who
+it is for, its digest, the files, what the writers do not support, and the
+checks people recorded. "Independently validated" and "opened in a named
+receiver" stay "not yet" until such a check is recorded and still holds, and
+then they quote it. The app verifies nothing by itself, and issuing a receipt
+sends nothing. On a server without the receipts route the sheet says that
+receipts are not available. A package made from the live scene cannot have one.
