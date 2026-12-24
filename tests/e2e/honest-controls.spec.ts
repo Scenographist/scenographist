@@ -53,13 +53,18 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
 
     for (const title of ['First ideas', 'Ring truss']) expect((await context.request.post(`/api/projects/${project.id}/chats`, { data: { title } })).status()).toBe(201);
     const chats = async () => ((await (await context.request.get(`/api/projects/${project.id}/chats`)).json()) as { title: string }[]).map(c => c.title).sort();
+    await page.route('**/api/chats/*/messages', r => r.fulfill({ json: [{ id: 'm1', projectId: project.id, chatId: r.request().url().split('/').at(-2), role: 'user', content: 'Fly the ring truss at six metres', createdAt: '2026-12-01T10:00:00.000Z' }] }));
     await page.reload();
+    await expect(page.getByText('Fly the ring truss at six metres')).toBeVisible();
     await options.click();
     await expect(page.getByRole('menuitem')).toHaveText(['Manage review links', 'Project estimates', 'Delete conversation…']);
+    await settled(page.getByRole('menu'));
+    if (phone) expect(await small(page.getByRole('menu'))).toEqual([]);
     await page.getByTestId('menu-delete').click();
     const dialog = page.getByRole('alertdialog');
     await settled(dialog);
     await expect(dialog).toContainText('cannot be restored');
+    await expect(dialog).toContainText(/Last used .*20\d\d.*It begins: “Fly the ring truss at six metres”/);
     if (phone) expect(await small(dialog)).toEqual([]);
     expect(await violations(page, '[role="alertdialog"]')).toEqual([]);
     // Keeping it sends nothing and gives the focus back.
@@ -77,6 +82,8 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
       await expect(dialog).toHaveCount(0);
       await expect(options).toBeFocused();
       expect(await chats()).toHaveLength(left);
+      // The list is closed, so the page says what is open instead.
+      await expect(page.getByText(left ? /^Now open: “(First ideas|Ring truss)”, last used/ : 'This project has no other conversation.', { exact: true })).toBeVisible();
     }
     await page.keyboard.press('Enter');
     await expect(page.getByRole('menuitem')).toHaveText(['Manage review links', 'Project estimates']);
@@ -84,6 +91,8 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
 
     await page.getByRole('button', { name: 'Add attachment' }).click();
     await expect(page.getByRole('menuitem')).toHaveCount(3);
+    await settled(page.getByRole('menu'));
+    if (phone) expect(await small(page.getByRole('menu'))).toEqual([]);
     await expect(page.getByRole('menu')).not.toContainText(/Recent|Shared with me|All Projects/);
     await page.getByRole('menuitem', { name: /Draw a sketch/ }).click();
     await expect(page).toHaveURL(/\/draw$/);
@@ -144,3 +153,28 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     expect(await violations(page, 'main')).toEqual([]);
   });
 }
+
+// Between a phone and a laptop the type, size and date stay under the name, so
+// an ordinary name is whole and only a long one is cut.
+test('Files list keeps ordinary names whole from tablet to laptop width', async ({ page, context }) => {
+  await fixtureOwner(context, 'honest-controls');
+  const { id } = await createProject(page, 'Files widths');
+  const names = ['Archive section.dxf', 'Site plan.pdf', 'Vitrine elevation.pdf'];
+  await page.route(`**/api/projects/${id}/files`, r => r.fulfill({ json: names.map((name, n) => (
+    { id: String(n).repeat(64), projectId: id, name, contentType: 'application/pdf', size: 4096, createdAt: '2026-12-01T10:00:00.000Z', url: `/api/projects/${id}/files/${n}` })) }));
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await page.goto(`/files?project=${id}`);
+  await page.getByRole('button', { name: 'List view' }).click();
+  const rows = page.getByTestId(/^file-row-/);
+  await expect(rows).toHaveCount(3);
+  for (const [width, height] of [[390, 844], [640, 900], [768, 1024], [820, 1180], [844, 390], [1023, 768], [1024, 768], [1440, 900]] as const) {
+    await page.setViewportSize({ width, height });
+    const cut = () => rows.locator('[title]:not(time)').evaluateAll(list => list.filter(el => el.tagName === 'BUTTON' || el.scrollWidth > el.clientWidth).map(el => el.textContent));
+    await expect.poll(cut, `${width}`).toEqual([]);
+    await expect(page.getByTestId(/^file-meta-/).first(), `${width}`).toBeVisible({ visible: width < 1024 });
+    // Without a visible header the first row's line would cross the round corners.
+    const lines = await rows.evaluateAll(list => list.map(row => [...new Set([...row.children].filter(c => (c as HTMLElement).offsetParent).map(c => getComputedStyle(c).borderTopWidth))].join()));
+    expect(lines, `${width}`).toEqual([width < 1024 ? '0px' : '1px', '1px', '1px']);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width}`).toBe(true);
+  }
+});

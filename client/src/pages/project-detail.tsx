@@ -95,7 +95,7 @@ import {
   DialogFooter,
   DialogDescription,
 } from "@/components/ui/dialog";
-import { DeleteConversation } from "@/components/project/delete-conversation";
+import { DeleteConversation, lastUsed, type OpenConversation } from "@/components/project/delete-conversation";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
@@ -175,7 +175,7 @@ export default function ProjectDetail() {
   const [editInstructions, setEditInstructions] = useState("");
   
   // The conversation a person is asked about before it is deleted
-  const [deleting, setDeleting] = useState<ProjectChat | null>(null);
+  const [deleting, setDeleting] = useState<OpenConversation | null>(null);
   
   // Share dialog state
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
@@ -680,6 +680,7 @@ export default function ProjectDetail() {
   };
 
   const openChat = projectChats.find((chat) => chat.id === selectedChatId);
+  const openChatBegins = messages.find((m) => m.role === "user")?.content;
   // Deleted: leave it first, so nothing asks the server for its messages again.
   const conversationDeleted = async (chat: ProjectChat) => {
     const key = ["/api/projects", projectId, "chats"];
@@ -688,6 +689,11 @@ export default function ProjectDetail() {
     queryClient.setQueryData(key, rest);
     setSelectedChatId((current) => (current === chat.id ? rest[0]?.id ?? null : current));
     setDeleting(null);
+    // The list is often closed, and another conversation opens in its place.
+    toast({
+      title: "Conversation deleted",
+      description: rest[0] ? `Now open: “${rest[0].title}”, last used ${lastUsed(rest[0])}.` : "This project has no other conversation.",
+    });
     void queryClient.invalidateQueries({ queryKey: key });
   };
 
@@ -709,21 +715,21 @@ export default function ProjectDetail() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-48">
-                <DropdownMenuItem className="gap-3 cursor-pointer" data-testid="menu-review-links" onClick={openShare}>
+                <DropdownMenuItem className="gap-3 cursor-pointer min-h-11 sm:min-h-0" data-testid="menu-review-links" onClick={openShare}>
                   <UserMinus className="h-4 w-4" />
                   <span>Manage review links</span>
                 </DropdownMenuItem>
-                <DropdownMenuItem asChild>
+                <DropdownMenuItem asChild className="min-h-11 sm:min-h-0">
                   <Link href={`/projects/${project.id}/estimates`}>Project estimates</Link>
                 </DropdownMenuItem>
                 {openChat && (
                   <>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
-                      className="gap-3 cursor-pointer text-destructive"
+                      className="gap-3 cursor-pointer min-h-11 text-destructive sm:min-h-0"
                       data-testid="menu-delete"
                       disabled={sending}
-                      onSelect={() => setDeleting(openChat)}
+                      onSelect={() => setDeleting({ ...openChat, begins: openChatBegins })}
                     >
                       <Trash2 className="h-4 w-4" />
                       <span>Delete conversation…</span>
@@ -746,7 +752,7 @@ export default function ProjectDetail() {
       });
     }
     return () => setHeaderActions({});
-  }, [project, setHeaderActions, resourcesSidebarOpen, openChat, sending]);
+  }, [project, setHeaderActions, resourcesSidebarOpen, openChat, openChatBegins, sending]);
 
   if (projectLoading) {
     return (
@@ -1158,7 +1164,7 @@ export default function ProjectDetail() {
                       onCloseAutoFocus={(event) => { if (connectOpen) event.preventDefault(); }}
                     >
                       <DropdownMenuItem 
-                        className="gap-3 cursor-pointer" 
+                        className="gap-3 cursor-pointer min-h-11 sm:min-h-0"
                         data-testid="menu-upload-file"
                         onClick={() => fileInputRef.current?.click()}
                       >
@@ -1175,7 +1181,7 @@ export default function ProjectDetail() {
                         </Link>
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
-                      <DropdownMenuItem className="gap-3 cursor-pointer" onSelect={() => setConnectOpen(true)}>
+                      <DropdownMenuItem className="gap-3 cursor-pointer min-h-11 sm:min-h-0" onSelect={() => setConnectOpen(true)}>
                         <Plug className="h-4 w-4" />
                         <span>Connectors</span>
                       </DropdownMenuItem>

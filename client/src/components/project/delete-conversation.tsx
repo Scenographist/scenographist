@@ -13,36 +13,42 @@ import { buttonVariants } from "@/components/ui/button";
 import { ApiResponseError, apiRequest } from "@/lib/queryClient";
 import type { ProjectChat } from "@shared/schema";
 
+/** `begins`: the first words a person wrote in it, when they are loaded. */
+export type OpenConversation = ProjectChat & { begins?: string };
+
+/** Most conversations have the same title, so the time tells them apart. */
+export const lastUsed = (chat: ProjectChat) => new Date(chat.updatedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
 /**
  * The confirmation before a conversation is deleted. The server deletes it and
  * its messages at once and keeps no copy, so nothing is sent before Delete.
  */
 export function DeleteConversation({ chat, onClose, onDeleted, returnFocus }: {
   /** null while closed. */
-  chat: ProjectChat | null;
+  chat: OpenConversation | null;
   onClose: () => void;
   onDeleted: (chat: ProjectChat) => void;
   returnFocus: () => void;
 }) {
   const detail = useId();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   // The title stays while the dialog closes.
   const [last, setLast] = useState(chat);
   if (chat && chat !== last) {
     setLast(chat);
-    setFailed(false);
+    setFailed(null);
   }
   const remove = async () => {
     if (!chat || busy) return;
     setBusy(true);
-    setFailed(false);
+    setFailed(null);
     try {
       await apiRequest("DELETE", `/api/chats/${encodeURIComponent(chat.id)}`);
     } catch (error) {
       // Not found: it was already deleted, for example in another tab.
       if (!(error instanceof ApiResponseError && error.status === 404)) {
-        setFailed(true);
+        setFailed(error instanceof ApiResponseError && error.status === 401 ? "Your session has ended. Sign in again, then delete it." : "Try again.");
         return;
       }
     } finally {
@@ -51,15 +57,16 @@ export function DeleteConversation({ chat, onClose, onDeleted, returnFocus }: {
     onDeleted(chat);
   };
   return (
-    <AlertDialog open={chat !== null} onOpenChange={(open) => { if (!open && !busy) { setFailed(false); onClose(); } }}>
+    <AlertDialog open={chat !== null} onOpenChange={(open) => { if (!open && !busy) { setFailed(null); onClose(); } }}>
       <AlertDialogContent aria-describedby={detail} onCloseAutoFocus={(event) => { event.preventDefault(); returnFocus(); }}>
         <AlertDialogHeader>
           <AlertDialogTitle className="break-words">Delete “{last?.title}”?</AlertDialogTitle>
           <AlertDialogDescription id={detail}>
+            {last && <span className="mb-2 line-clamp-3 break-words">Last used {lastUsed(last)}.{last.begins && ` It begins: “${last.begins.slice(0, 200)}”`}</span>}
             Its messages are deleted at once and cannot be restored. The project, its scenes and its files stay.
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {failed && <p role="alert" className="text-sm text-destructive">The conversation could not be deleted. It is still here. Try again.</p>}
+        {failed && <p role="alert" className="text-sm text-destructive">The conversation could not be deleted. It is still here. {failed}</p>}
         <AlertDialogFooter className="gap-2 sm:gap-0">
           <AlertDialogCancel className="min-h-11 sm:min-h-9" disabled={busy}>Keep it</AlertDialogCancel>
           <AlertDialogAction

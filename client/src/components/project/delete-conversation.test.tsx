@@ -4,7 +4,7 @@ import { DeleteConversation } from "./delete-conversation";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-const chat = { id: "chat-1", projectId: "p1", title: "Ring truss", createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" };
+const chat = { begins: "Fly the ring truss at six metres", id: "chat-1", projectId: "p1", title: "Ring truss", createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" };
 function mount(answer: () => Response | Promise<Response>) {
   const fetch = vi.fn(async (_url: string, _init?: RequestInit) => answer());
   vi.stubGlobal("fetch", fetch);
@@ -17,6 +17,7 @@ const remove = () => fireEvent.click(screen.getByRole("button", { name: "Delete"
 it("names the conversation, and sends nothing when it is kept", () => {
   const { fetch, onClose } = mount(() => new Response(null, { status: 204 }));
   expect(screen.getByRole("alertdialog", { name: "Delete “Ring truss”?" }).textContent).toContain("cannot be restored");
+  expect(screen.getByRole("alertdialog").textContent).toMatch(/Last used .*2026.*It begins: “Fly the ring truss/);
   fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
   expect(onClose).toHaveBeenCalledOnce();
   expect(fetch).not.toHaveBeenCalled();
@@ -38,6 +39,11 @@ it("says a refusal left it in place and can be tried again; one already gone cou
   remove();
   expect((await screen.findByRole("alert")).textContent).toContain("still here");
   expect(onDeleted).not.toHaveBeenCalled();
+  // Trying again cannot help once the session has ended, so it says what does.
+  status = 401;
+  remove();
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Sign in again"));
+  expect(screen.getByRole("alert").textContent).not.toContain("Try again");
   status = 404;
   remove();
   await waitFor(() => expect(onDeleted).toHaveBeenCalledWith(chat));

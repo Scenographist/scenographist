@@ -687,21 +687,22 @@ export default function FilesPage() {
                 })}
               </div>
             ) : (
-              // One table: on phones the type, size and date sit under the name.
+              // One table: below 1024 px the type, size and date sit under the name,
+              // because the columns would leave a tablet no room for the name.
               <table className="w-full table-fixed border rounded-2xl border-separate border-spacing-0 text-left text-xs">
                 <colgroup>
                   <col />
-                  <col className="hidden w-24 sm:table-column" />
-                  <col className="hidden w-24 sm:table-column" />
-                  <col className="hidden w-40 sm:table-column" />
+                  <col className="hidden w-24 lg:table-column" />
+                  <col className="hidden w-24 lg:table-column" />
+                  <col className="hidden w-40 lg:table-column" />
                   <col className="w-16" />
                 </colgroup>
-                <thead className="sr-only sm:not-sr-only sm:table-header-group">
+                <thead className="sr-only lg:not-sr-only lg:table-header-group">
                   <tr className="text-muted-foreground [&>th]:p-3 [&>th]:font-normal">
                     <th scope="col">Name</th>
-                    <th scope="col" className="hidden sm:table-cell">Type</th>
-                    <th scope="col" className="hidden sm:table-cell">Size</th>
-                    <th scope="col" className="hidden sm:table-cell">Modified</th>
+                    <th scope="col" className="hidden lg:table-cell">Type</th>
+                    <th scope="col" className="hidden lg:table-cell">Size</th>
+                    <th scope="col" className="hidden lg:table-cell">Modified</th>
                     <th scope="col"><span className="sr-only">Actions</span></th>
                   </tr>
                 </thead>
@@ -710,7 +711,7 @@ export default function FilesPage() {
                     const kind = kindOf(file.contentType);
                     const Icon = kindIcons[kind];
                     return (
-                      <tr key={file.id} className="[&>td]:border-t [&>td]:p-3 [&>td]:align-middle [&>td]:text-muted-foreground" data-testid={`file-row-${file.id}`}>
+                      <tr key={file.id} className="[&>td]:border-t max-lg:[&:first-child>td]:border-t-0 [&>td]:p-3 [&>td]:align-middle [&>td]:text-muted-foreground" data-testid={`file-row-${file.id}`}>
                         <td>
                           <div className="flex items-center gap-3">
                             <div className="w-10 h-10 rounded-xl bg-muted flex items-center justify-center shrink-0">
@@ -718,15 +719,15 @@ export default function FilesPage() {
                             </div>
                             <div className="flex-1 min-w-0">
                               <FileName name={file.name} />
-                              <p className="sm:hidden" data-testid={`file-meta-${file.id}`}>
+                              <p className="lg:hidden" data-testid={`file-meta-${file.id}`}>
                                 {kindNames[kind]} · {formatBytes(file.size)} · {modified(file)}
                               </p>
                             </div>
                           </div>
                         </td>
-                        <td className="hidden sm:table-cell">{kindNames[kind]}</td>
-                        <td className="hidden sm:table-cell">{formatBytes(file.size)}</td>
-                        <td className="hidden sm:table-cell">
+                        <td className="hidden lg:table-cell">{kindNames[kind]}</td>
+                        <td className="hidden lg:table-cell">{formatBytes(file.size)}</td>
+                        <td className="hidden lg:table-cell">
                           <time dateTime={file.createdAt} title={file.createdAt}>{modified(file)}</time>
                         </td>
                         <td className="!pl-0 text-right">{actions(file)}</td>
