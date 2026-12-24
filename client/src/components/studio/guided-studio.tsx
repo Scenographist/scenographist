@@ -288,6 +288,8 @@ export function GuidedStudio({
     if (object) announce(`Inspector closed. ${object.name}, selected.`);
     requestAnimationFrame(() => {
       if (!focusIsFree()) return;
+      // The phone's list is away while the path is open: its button takes the focus.
+      if (mobile && pathShown) return void pathNav?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
       if (fromList && object && list.current?.focusRow(object.id)) return;
       (adjustButton.current ?? toolsButton.current)?.focus({ preventScroll: true });
     });
@@ -512,7 +514,7 @@ export function GuidedStudio({
         {/* Focus order (#137): the object list, then Plan/3D and the scene controls. */}
         {walking && <SceneWalk scene={scene} mobile={mobile} onStop={stopWalking} onStart={startedWalking} announce={announce} stopRef={stopButton} />}
         {!mobile && <GuidedObjectList ref={list} scene={scene} objects={objects} selected={selected} edited={edited} mobile={false}
-          hidden={walking || (panelOpen && !!object)} noted={noted} visitSlot={visitSlot} visitCovered={walking}
+          hidden={walking || (panelOpen && !!object)} noted={noted} visitSlot={visitSlot} visitCovered={walking || (panelOpen && !!object && !(pathShown && pathStep === "visit"))}
           onSelect={selectFromList} onOpen={openFromList} announce={announce} />}
         {!walking && <div role="toolbar" aria-label="Scene controls" className="absolute left-2 top-2 z-20 flex flex-wrap items-center gap-1">
           {!mobile && viewSwitch}
@@ -656,9 +658,9 @@ export function GuidedStudio({
             </Button>
           </aside>
         )}
-        {routed && <GuidedPath key={scene.id} scene={scene} mobile={mobile} step={pathStep} onStep={showStep} done={pathDone} onDone={finishStep}
+        {routed && <GuidedPath key={scene.id} scene={scene} mobile={mobile} sideways={sideways} step={pathStep} onStep={showStep} done={pathDone} onDone={finishStep}
           covered={walking || (mobile && (toolsOpen || (panelOpen && !!object)))} navSlot={walking ? null : pathNav} onVisitSlot={setVisitSlot}
-          hasVisit={hasVisit} saving={!!history.pending || !!history.unsaved || !!disabled} onOpenObject={(id) => { openFromList(id, "key"); if (object?.id !== id) onSelect(id, false); }}
+          hasVisit={hasVisit} saving={!!history.pending || !!history.unsaved || !!history.conflict || !!disabled} onOpenObject={(id) => { openFromList(id, "key"); if (object?.id !== id) onSelect(id, false); }}
           onExport={tools.onExport} onTakes={tools.onTakes} announce={announce} onChanges={setPathReady} />}
         {placeKeyAvailable && <PlaceShortcut run={startPlacing} enabled={canPlace} />}
         {!mobile && !walking && <div className={cn("absolute bottom-2 left-2 z-20 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-2 rounded-md border bg-background/90 px-2 py-1 text-xs",
@@ -681,7 +683,7 @@ export function GuidedStudio({
           </span>
         </div>}
       </div>
-      {mobile && <GuidedObjectList ref={list} hidden={walking || (pathShown && !(panelOpen && !!object))} visitSlot={visitSlot} visitCovered={walking || toolsOpen || (panelOpen && !!object)} scene={scene} objects={objects} selected={selected} edited={edited} mobile
+      {mobile && <GuidedObjectList ref={list} hidden={walking || (pathShown && !(panelOpen && !!object))} visitSlot={visitSlot} visitCovered={walking || (pathShown && (pathStep !== "visit" || toolsOpen || (panelOpen && !!object)))} scene={scene} objects={objects} selected={selected} edited={edited} mobile
         roomy={lost && !sideways && !(panelOpen && !!object) && !toolsOpen} noted={noted}
         onSelect={selectFromList} onOpen={openFromList} announce={announce} />}
       </div>

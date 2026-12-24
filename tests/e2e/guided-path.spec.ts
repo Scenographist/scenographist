@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type BrowserContext } from '@playwright/test';
+import { expect, test, type BrowserContext, type Locator } from '@playwright/test';
 import type { Scene } from '../../shared/scene';
 import type { Take } from '../../shared/takes';
 import { exhibitionBounds, exhibitionTitle, seedExhibition } from '../fixtures/experience/second-revision';
@@ -65,7 +65,8 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
     await expect(path.getByRole('button', { name: /Compare/ })).toBeFocused();
     expect(writes).toEqual([]);
     await page.keyboard.press('Enter');
-    await panel.getByRole('button', { name: 'Keep B, go to the visit' }).click();
+    // A double press keeps one take.
+    await panel.getByRole('button', { name: 'Keep B, go to the visit' }).dblclick();
     await expect(panel.getByRole('heading', { name: 'Visit' })).toBeVisible();
     expect(writes).toEqual([`POST /api/scenes/${id}/takes`]);
     const takes = (await (await context.request.get(`/api/scenes/${id}/takes`)).json() as { takes: Take[] }).takes;
@@ -124,4 +125,55 @@ test('a scene with no earlier take to compare has no path', async ({ page, conte
     await page.waitForTimeout(500);
     await expect(page.getByRole('navigation', { name: 'Guided path' })).toHaveCount(0);
   }
+});
+
+for (const size of [{ width: 320, height: 568 }, { width: 667, height: 375 }, { width: 844, height: 390 }]) test(`every step can be read and used at ${size.width}x${size.height}`, async ({ browser, baseURL }, info) => {
+  test.setTimeout(90_000);
+  const context = await browser.newContext({ baseURL, viewport: size, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+  try {
+    const page = await context.newPage();
+    await fixtureOwner(context, 'guided-path-small');
+    const id = await revised(context);
+    await page.goto(`/studio/${id}?workspace=guided`);
+    const path = page.getByRole('navigation', { name: 'Guided path' }), panel = page.getByTestId('guided-path');
+    const inside = async (what: Locator, name: string) => {
+      await what.scrollIntoViewIfNeeded();
+      const a = (await what.boundingBox())!, b = (await panel.boundingBox())!;
+      expect(a.y, `${name} top`).toBeGreaterThanOrEqual(b.y - 1);
+      expect(a.y + Math.min(a.height, 44), `${name} bottom`).toBeLessThanOrEqual(b.y + b.height + 1);
+      expect(await what.evaluate((el) => { const r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + Math.min(r.height, 44) / 2); return !!hit && (el.contains(hit) || hit.contains(el)); }), `${name} is on top`).toBe(true);
+    };
+    await path.getByRole('button').tap();
+    await inside(panel.getByRole('rowheader', { name: 'Display aperture · size' }), 'first row');
+    await inside(panel.getByRole('rowheader', { name: 'Approval' }), 'last row');
+    await info.attach(`small-${size.width}`, { body: await page.screenshot(), contentType: 'image/png' });
+    await panel.getByRole('button', { name: 'Back' }).tap();
+    await inside(panel.getByRole('button', { name: 'Open Display aperture' }), 'open');
+    // Closing the object opened from here gives the focus back to the path's button.
+    await panel.getByRole('button', { name: 'Open Display aperture' }).tap();
+    await page.keyboard.press('Escape');
+    await expect(path.getByRole('button')).toBeFocused();
+    await panel.getByRole('button', { name: 'Go to Compare' }).tap();
+    await inside(panel.getByRole('button', { name: 'Keep B, go to the visit' }), 'keep');
+    await panel.getByRole('button', { name: 'Keep B, go to the visit' }).tap();
+    await inside(panel.getByRole('button', { name: 'Play visit' }), 'play');
+    await inside(panel.getByRole('button', { name: 'Continue to hand off' }), 'continue');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width);
+  } finally { await context.close(); }
+});
+
+test('the visit keeps its place between the list and the path', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await fixtureOwner(context, 'guided-path-visit');
+  await page.goto(`/studio/${await revised(context)}?workspace=guided`);
+  const path = page.getByRole('navigation', { name: 'Guided path' }), panel = page.getByTestId('guided-path'), time = page.getByTestId('guided-visit-time');
+  const slider = page.getByRole('slider', { name: 'Place in the visit' });
+  await expect(path).toBeVisible();
+  await slider.focus(); await page.keyboard.press('End');
+  const at = await time.textContent();
+  expect(at).not.toMatch(/^00:00/);
+  await path.getByRole('button', { name: /Visit/ }).click();
+  await expect(panel.getByTestId('guided-visit-time')).toHaveText(at!);
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByTestId('guided-object-list').getByTestId('guided-visit-time')).toHaveText(at!);
 });

@@ -16,26 +16,38 @@ const scene = (width: number, current: string | null = "t2", route = true) => ({
   settings: { ...(route ? { [EXPERIENCE_KEY]: plan } : {}), ...(current ? { takes: { currentTakeId: current, approvedTakeId: null, camera: { position: [1, 1, 1], target: [0, 0, 0] } } } : {}) } }) as unknown as Scene;
 const take = (number: number, snapshot: Scene, over: Partial<Take> = {}) => ({ id: `t${number}`, sceneId: "s", number, name: `T${number}`, parentTakeId: null, approved: false, snapshot, ...over }) as Take;
 
+/** The path over a small server: `takes` can grow, and a Keep adds what is open. */
 function show(live: Scene, takes: Take[], over: { covered?: boolean; saving?: boolean } = {}) {
-  const asked: string[] = [];
+  const asked: string[] = [], done: PathStep[] = [], state = { live, takes, posts: 0, gate: Promise.resolve() as Promise<void> };
   const queryFn = async ({ queryKey: [key] }: { queryKey: readonly unknown[] }) => {
     asked.push(String(key));
-    return key === "/api/scenes/s/takes" ? { takes: takes.map(({ snapshot: _s, ...t }) => t) } : takes.find((t) => key === `/api/takes/${t.id}`);
+    return key === "/api/scenes/s/takes" ? { takes: state.takes.map(({ snapshot: _s, ...t }) => t) } : state.takes.find((t) => key === `/api/takes/${t.id}`) ?? null;
   };
+  vi.stubGlobal("fetch", vi.fn(async () => {
+    state.posts++;
+    const kept = state.live;
+    await state.gate;
+    const made = take(state.takes.length + 5, kept, { parentTakeId: "t2" });
+    state.takes = [...state.takes, made];
+    return new Response(JSON.stringify(made), { status: 201 });
+  }));
   const client = new QueryClient({ defaultOptions: { queries: { queryFn, retry: false } } });
-  const nav = document.body.appendChild(document.createElement("div")), done: PathStep[] = [];
-  function Host({ covered = false, saving = false }) {
+  const nav = document.body.appendChild(document.createElement("div"));
+  function Host({ covered = false, saving = false, scene }: { covered?: boolean; saving?: boolean; scene: Scene }) {
     const [step, setStep] = useState<PathStep | null>(null);
-    return <GuidedPath scene={live} mobile={false} step={step} onStep={setStep} done={[]} onDone={(s) => done.push(s)} covered={covered} navSlot={nav} onVisitSlot={() => {}} hasVisit={false} saving={saving}
-      onOpenObject={() => {}} onExport={() => {}} onTakes={() => {}} announce={() => {}} />;
+    return <><input aria-label="Length" /><GuidedPath scene={scene} mobile={false} step={step} onStep={setStep} done={[]} onDone={(s) => done.push(s)} covered={covered} navSlot={nav} onVisitSlot={() => {}} hasVisit={false} saving={saving}
+      onOpenObject={() => {}} onExport={() => {}} onTakes={() => {}} announce={() => {}} /></>;
   }
-  const view = render(<QueryClientProvider client={client}><Host {...over} /></QueryClientProvider>);
-  return { asked, done, cover: () => view.rerender(<QueryClientProvider client={client}><Host covered /></QueryClientProvider>) };
+  const tree = (props = over) => <QueryClientProvider client={client}><Host {...props} scene={state.live} /></QueryClientProvider>;
+  const view = render(tree());
+  return { asked, done, state, set: (scene: Scene, props = over) => { state.live = scene; view.rerender(tree(props)); }, cover: () => view.rerender(tree({ covered: true })) };
 }
+const approve = (s: Scene) => ({ ...s, settings: { ...s.settings, takes: { ...(s.settings.takes as object), approvedTakeId: "t2" } } }) as Scene;
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 60)); });
 afterEach(() => { cleanup(); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
 
 it("draws A and B in the scene only while Compare is open and in view", async () => {
-  const { cover } = show(scene(2.5), [take(2, scene(2), { approved: true })]);
+  const { cover } = show(approve(scene(2.5)), [take(2, scene(2))]);
   fireEvent.click(await screen.findByRole("button", { name: /Compare/ }));
   expect(screen.getByRole("table", { name: "A and B" }).textContent).toContain("Not approved · stays on Take 2");
   expect(viewportBridge.get().overlays.has("guided-path")).toBe(true);
@@ -61,13 +73,82 @@ it("keeps no version while an edit is saving, and says why; a refused take stays
   show(scene(2.5), [take(2, scene(2))], { saving: true });
   fireEvent.click(await screen.findByRole("button", { name: /Compare/ }));
   expect((screen.getByRole("button", { name: "Keep B, go to the visit" }) as HTMLButtonElement).disabled).toBe(true);
-  expect(screen.getByText("Saving your last edit first.")).toBeTruthy();
+  expect(screen.getByText("Your last edit is not saved yet. This waits for it.")).toBeTruthy();
   cleanup(); document.body.innerHTML = "";
-  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "The scene is too large for a take" }), { status: 422 })));
   const { done } = show(scene(2.5), [take(2, scene(2))]);
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "The scene is too large for a take" }), { status: 422 })));
   fireEvent.click(await screen.findByRole("button", { name: /Compare/ }));
   fireEvent.click(screen.getByRole("button", { name: "Keep B, go to the visit" }));
   expect((await screen.findByRole("alert")).textContent).toContain("The scene is too large for a take");
   expect(screen.getByRole("heading", { name: "Compare A and B" })).toBeTruthy();
   expect(done).toEqual([]);
+});
+
+it("keeps one take for a double press", async () => {
+  const { state } = show(scene(2.5), [take(2, scene(2))]);
+  fireEvent.click(await screen.findByRole("button", { name: /Compare/ }));
+  const keep = screen.getByRole("button", { name: "Keep B, go to the visit" });
+  act(() => { keep.click(); keep.click(); });
+  await screen.findByRole("heading", { name: "Visit" });
+  expect(state.posts).toBe(1);
+});
+
+it("takes nobody anywhere, and ticks nothing, when the panel was closed or the scene edited during a Keep", async () => {
+  for (const meanwhile of ["close", "edit"]) {
+    const { state, done, set } = show(scene(2.5), [take(2, scene(2))]);
+    let release = () => {};
+    state.gate = new Promise((r) => { release = r; });
+    fireEvent.click(await screen.findByRole("button", { name: /Compare/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep B, go to the visit" }));
+    if (meanwhile === "close") fireEvent.click(screen.getByRole("button", { name: "Close" })); else set(scene(2.7));
+    release();
+    await settle();
+    expect(state.posts).toBe(1);
+    expect(done, meanwhile).toEqual([]);
+    expect(screen.queryByRole("heading", { name: "Visit" })).toBeNull();
+    cleanup(); document.body.innerHTML = "";
+  }
+});
+
+it("finds a take made in another tab instead of comparing with an older one, without closing or taking the focus", async () => {
+  const { state, set } = show(scene(2.5), [take(2, scene(2))]);
+  fireEvent.click(await screen.findByRole("button", { name: /Compare/ }));
+  const field = screen.getByLabelText("Length");
+  field.focus();
+  state.takes = [...state.takes, take(3, scene(2.5), { parentTakeId: "t2" })];
+  set(scene(2.5, "t3"));
+  // Until it is read, the panel stays and its action rests.
+  expect((screen.getByRole("button", { name: "Keep B, go to the visit" }) as HTMLButtonElement).disabled).toBe(true);
+  await screen.findByRole("button", { name: "Go to the visit" });
+  expect(screen.getByRole("table").textContent).toContain("B · Take 3");
+  expect(document.activeElement).toBe(field);
+  expect(state.posts).toBe(0);
+});
+
+it("goes on from a change of the route or the scene's size alone, and lists it", async () => {
+  const live = scene(2), moved = { ...plan, routes: [{ ...plan.routes[0], points: [{ x: -8, z: 3 }, { x: 4, z: 3 }] }] };
+  show({ ...live, bounds: { ...bounds, width: 24 }, settings: { ...live.settings, [EXPERIENCE_KEY]: moved } } as Scene, [take(2, scene(2))]);
+  fireEvent.click(await screen.findByRole("button", { name: /Resume/ }));
+  expect(screen.getByText(/No object changed since Take 2, but the scene's size, the route did/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Go to Compare" }));
+  const table = screen.getByRole("table").textContent;
+  expect(table).toContain("Scene size20.00 m × 12.00 m × 6.00 m24.00 m × 12.00 m × 6.00 m");
+  expect(table).toContain("Changed · 1 route");
+});
+
+it("opens no Export for a version that is not saved yet", async () => {
+  show(scene(2.5, "t3"), [take(2, scene(2)), take(3, scene(2.5), { parentTakeId: "t2" })], { saving: true });
+  fireEvent.click(await screen.findByRole("button", { name: /Hand off/ }));
+  expect((screen.getByRole("button", { name: "Open Export" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("tells objects with one name apart, and shows a change of a few millimetres", async () => {
+  const chairs = (xs: number[]) => ({ ...scene(2), objects: xs.map((x, i) => ({ ...box(1), id: `c${i}`, name: "Chair", position: { x, y: 0, z: 0 } })) }) as Scene;
+  const { set } = show(chairs([1, 2, 3.003]), [take(2, chairs([0, 1, 3]))]);
+  fireEvent.click(await screen.findByRole("button", { name: /Compare/ }));
+  const rows = () => screen.getAllByRole("rowheader", { name: "Chair · place" }).map((r) => r.parentElement!.textContent);
+  expect(rows()).toHaveLength(3);
+  expect(rows()[2]).toContain("3.0030 m");
+  set(chairs([0, 1, 3.003]));
+  expect(rows()).toHaveLength(1);
 });

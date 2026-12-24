@@ -5,7 +5,7 @@
  * non-drag alternatives (Measure to…, cue navigation) and what Studio does
  * about motion and sound. It keeps working while the 3D view is paused.
  */
-import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Scene, SceneObject } from "@shared/scene";
 import { Button } from "@/components/ui/button";
@@ -36,7 +36,12 @@ function useReducedMotion() {
   return reduced;
 }
 
-const InSlot = ({ slot, children }: { slot: HTMLElement | null; children: ReactNode }) => <>{slot ? createPortal(children, slot) : children}</>;
+/** Draws into one element that moves between here and the slot, so what plays inside keeps its place. */
+function InSlot({ slot, children }: { slot: HTMLElement | null; children: ReactNode }) {
+  const here = useRef<HTMLDivElement>(null), [host] = useState(() => document.createElement("div"));
+  useLayoutEffect(() => { (slot ?? here.current)?.appendChild(host); }, [slot, host]);
+  return <><div ref={here} />{createPortal(children, host)}</>;
+}
 
 export const GuidedObjectList = forwardRef<ObjectListHandle, {
   scene: Scene;
@@ -58,7 +63,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   /** The guided path plays the visit in its own panel (#543). */
   visitSlot?: HTMLElement | null;
   visitCovered?: boolean;
-}>(function GuidedObjectList({ scene, objects, selected, edited, mobile, onSelect, onOpen, announce, hidden = false, roomy = false, noted, visitSlot = null, visitCovered = false }, ref) {
+}>(function GuidedObjectList({ scene, objects, selected, edited, mobile, onSelect, onOpen, announce, hidden = false, roomy = false, noted, visitSlot = null, visitCovered }, ref) {
   useDisplayUnits();
   const ids = useId();
   const [filter, setFilter] = useState("");
@@ -246,7 +251,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
       )}
       {captions.length > 0 && (
         <InSlot slot={visitSlot}><VisitPlayer key={scene.id} ref={visit} scene={scene} captions={captions} selected={selected} onSelect={(id) => onSelect(id, false)}
-          announce={announce} onEdges={setEdges} mobile={mobile} hidden={visitSlot ? visitCovered : hidden} /></InSlot>
+          announce={announce} onEdges={setEdges} mobile={mobile} hidden={visitCovered ?? hidden} /></InSlot>
       )}
     </section>
   );
