@@ -19,6 +19,10 @@ import { omittedObjects } from "@shared/export/omitted";
 import { SupportSummary } from "@/components/support-summary";
 import { apiRequest } from "@/lib/queryClient";
 import { LiveLinkTab } from "./live-link-tab";
+import { SourcePicker, TakeSourceRows, frozenLabel, useExportSource } from "./export-source";
+import { EarlierPackageNote, ExportHistoryList, alreadyExported, historyKey, useExportHistory, type PastPackage } from "./export-history";
+import { keepSettings, keptSettings } from "./kept-settings";
+import { ReceivingFiles } from "./receiving-files";
 import { PackageReadinessPanel, isReadiness, sourceLabel } from "./package-readiness";
 import {
   ENGINES,
@@ -136,33 +140,47 @@ type LastValid = { id: string; kind: PackKind };
 
 function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogProps & { returnFocus: ReturnType<typeof useDialogReturnFocus> }) {
   const recommended = recommendedPack(scene.discipline);
+  const queryClient = useQueryClient();
   const [view, setView] = useState<"setup" | "package">("setup");
-  const [kind, setKind] = useState<PackKind>(recommended);
-  const [target, setTarget] = useState<(typeof ENGINES)[number]["value"]>("godot4");
-  const [packOptions, setPackOptions] = useState<PackOptions>({});
+  // Settings outlive the sheet; its packages and its source do not (#140).
+  const [{ settings: kept, nextTake }] = useState(() => ({ ...keptSettings(queryClient, scene.id) }));
+  const [kind, setKind] = useState<PackKind>(kept?.kind ?? recommended);
+  const [target, setTarget] = useState<(typeof ENGINES)[number]["value"]>(kept?.target ?? "godot4");
+  const [packOptions, setPackOptions] = useState<PackOptions>(kept?.packOptions ?? {});
+  const [takeId, setTakeId] = useState<string | null>(open ? nextTake : null);
+  const source = useExportSource(scene, takeId, open);
+  const history = useExportHistory(scene.id, open);
+  // The package on screen when it was opened from the scene's history.
+  const [past, setPast] = useState<PastPackage | null>(null);
   const [packageId, setPackageId] = useState<string | null>(null);
   const [packageKind, setPackageKind] = useState<PackKind>(recommended);
   // The last package of this sheet that was written whole. A later failed,
   // cancelled or interrupted package never replaces it (#140).
   const [lastValid, setLastValid] = useState<LastValid | null>(null);
-  const [confirmedExclusion, setConfirmedExclusion] = useState<string | null>(null);
-  const queryClient = useQueryClient();
+  const [confirmedExclusion, setConfirmedExclusion] = useState<string | null>(kept?.confirmedExclusion ?? null);
+  useEffect(() => {
+    if (open) keepSettings(queryClient, scene.id, { kind, target, packOptions, confirmedExclusion });
+  }, [open, queryClient, scene.id, kind, target, packOptions, confirmedExclusion]);
   const [copiedCommand, setCopiedCommand] = useState<string | null>(null);
   const [failedCommand, setFailedCommand] = useState<string | null>(null);
   const destinationRefs = useRef<Partial<Record<PackKind, HTMLButtonElement | null>>>({});
   const retryRef = useRef<HTMLButtonElement>(null);
-  const units = displayUnitsFor(scene);
+  const units = displayUnitsFor(source.scene ?? scene);
   const body = useMemo(
     // Options join the plan's query key, so changing one re-plans (#160).
-    () => ({ kind, options: { ...(kind === "engine" ? { target } : {}), ...optionsFor(kind, packOptions) } }),
-    [kind, target, packOptions],
+    () => ({ kind, options: { ...(kind === "engine" ? { target } : {}), ...optionsFor(kind, packOptions), ...(takeId ? { takeId } : {}) } }),
+    [kind, target, packOptions, takeId],
   );
-  const omitted = useMemo(() => omittedObjects(scene, optionsFor(kind, packOptions)), [scene, kind, packOptions]);
+  // Worked out from the objects of the scene that is exported: a take's own, not the live ones.
+  const omitted = useMemo(
+    () => (source.scene ? omittedObjects(source.scene, optionsFor(kind, packOptions)) : []),
+    [source.scene, kind, packOptions],
+  );
   // A confirmation covers exactly these objects; a different set asks again.
   const exclusionKey = omitted.length ? omitted.map((o) => o.id).join("\n") : null;
   const exclusionConfirmed = !!exclusionKey && confirmedExclusion === exclusionKey;
   const plan = useQuery<PackagePlan>({
-    queryKey: ["export-plan", scene.id, scene.revision, body],
+    queryKey: ["export-plan", scene.id, takeId ? "frozen take" : scene.revision, body],
     enabled: open,
     queryFn: async () =>
       (await apiRequest("POST", `/api/scenes/${scene.id}/exports/plan`, body)).json(),
@@ -173,6 +191,7 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
     onSuccess: (r) => {
       setPackageId(r.id);
       setPackageKind(body.kind);
+      setPast(null);
       setView("package");
     },
   });
@@ -209,6 +228,10 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
   const copied = copiedCommand === curl;
   const copyError = failedCommand === curl;
   const failed = status.data?.status === "failed";
+  const settled = status.data && !running ? packageId : null;
+  useEffect(() => {
+    if (settled) void queryClient.invalidateQueries({ queryKey: historyKey(scene.id) });
+  }, [settled, queryClient, scene.id]);
   const cancelled = status.data?.status === "cancelled";
   const failedFiles = status.data?.files.filter((f) => f.status === "failed") ?? [];
   // A cancelled package carries a stored error too; the cancel note below says it, not an alert.
@@ -257,7 +280,7 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
       const expired = readiness.files.filter((f) => f.state === "expired").map((f) => f.path);
       if (expired.length)
         throw new ExpiredFilesError(
-          `${expired.length === 1 ? "1 written file is" : `${expired.length} written files are`} no longer stored (link expired) in package ${id}: ${expired.join(", ")}. This package cannot be downloaded whole; use Back, then Export, to write a new package from the current scene.`,
+          `${expired.length === 1 ? "1 written file is" : `${expired.length} written files are`} no longer stored (link expired) in package ${id}: ${expired.join(", ")}. This package cannot be downloaded whole; use Back, then Export, to write a new package.`,
         );
       const a = document.createElement("a");
       a.href = url;
@@ -288,22 +311,40 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
   const zipError = zip.error instanceof StaleZipError ? null : zip.error;
 
   const pack = PACKS.find((p) => p.kind === kind)!;
-  const planFiles = plan.data?.files ?? null;
+  // A take's plan counts only once its own objects are read, so an exclusion is never missed.
+  const planFiles = source.scene ? (plan.data?.files ?? null) : null;
+  const planFailure = plan.isError ? (plan.error as Error).message : source.error;
   const collisionPlanned = planFiles?.some((file) => file.path === ENGINE_COLLISION_PATH);
   const engineName = ENGINES.find((engine) => engine.value === target)!.label;
   const blocking = blockingReason({
-    planError: plan.isError ? (plan.error as Error).message : null,
-    files: plan.isError ? null : planFiles ? planFiles.length : null,
+    planError: planFailure,
+    files: planFailure ? null : planFiles ? planFiles.length : null,
     excluded: omitted.length,
     exclusionConfirmed,
   });
   const exactFiles = planFiles?.filter((f) => f.fidelity === "exact").length ?? 0;
-  const objectCount = scene.objects.length - omitted.length;
+  const objectCount = (source.scene ?? scene).objects.length - omitted.length;
   const showLastValid = (v: LastValid) => {
     setPackageId(v.id);
     setPackageKind(v.kind);
+    setPast(null);
     setView("package");
   };
+  const openPast = (p: PastPackage) => {
+    showLastValid(p);
+    setPast(p);
+  };
+  // An earlier package is exported again through the same checks as a new one.
+  const reuse = ({ kind: k, options, source: from }: PastPackage) => {
+    const { target: engine, takeId: _take, ...rest } = options;
+    setKind(k);
+    if (engine) setTarget(engine as typeof target);
+    setPackOptions(rest as PackOptions);
+    setConfirmedExclusion(null);
+    setTakeId(from.take?.id ?? null);
+    setView("setup");
+  };
+  const exported = alreadyExported(history.packages, { takeId, revision: scene.revision });
   const moveDestination = (event: KeyboardEvent, from: PackKind) => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
     const index = DESTINATIONS.indexOf(from);
@@ -323,13 +364,13 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
         <DialogHeader>
           <DialogTitle>Export</DialogTitle>
           <DialogDescription>
-            {scene.title} · revision {scene.revision}
+            {scene.title} · {view === "setup" ? source.label : status.data?.source ? frozenLabel(status.data.source) : `package ${packageId}`}
           </DialogDescription>
         </DialogHeader>
         <Tabs defaultValue="packages">
-          <TabsList>
-            <TabsTrigger value="packages">Packages</TabsTrigger>
-            <TabsTrigger value="live">Live link</TabsTrigger>
+          <TabsList className="h-auto sm:h-10">
+            <TabsTrigger value="packages" className="min-h-11 sm:min-h-0">Packages</TabsTrigger>
+            <TabsTrigger value="live" className="min-h-11 sm:min-h-0">Live link</TabsTrigger>
           </TabsList>
           <TabsContent value="packages" className="space-y-4">
             {view === "setup" && (
@@ -373,20 +414,29 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                   </p>
                 </fieldset>
 
+                <SourcePicker source={source} live={scene} value={takeId} disabled={create.isPending} onChange={setTakeId} />
+                {exported.length > 0 && (
+                  <p className="text-xs text-muted-foreground" data-testid="export-already">
+                    <span aria-hidden>✓ </span>Already exported from this {takeId ? "take" : "revision"}: {exported.join(", ")}
+                  </p>
+                )}
+
                 <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs" data-testid="export-summary">
                   <dt className="text-muted-foreground">Recipient</dt>
                   <dd data-testid="export-recipient">Not named · the package downloads to you; nothing is sent</dd>
+                  {takeId ? <TakeSourceRows source={source} /> : <>
                   <dt className="text-muted-foreground">Take</dt>
                   <dd data-testid="export-take">Live scene · revision {scene.revision} · frozen when you export</dd>
                   <dt className="text-muted-foreground">Box</dt>
                   <dd data-testid="export-box">
                     {formatLengthIn(scene.bounds.width, units)} × {formatLengthIn(scene.bounds.depth, units)} × {formatLengthIn(scene.bounds.height, units)} · box volume {formatVolume(scene.bounds.width * scene.bounds.depth * scene.bounds.height, units)} · exchange files keep their declared units
                   </dd>
+                  </>}
                   <dt className="text-muted-foreground">Count</dt>
                   <dd data-testid="export-count">
                     {planFiles
                       ? `${planFiles.length} ${planFiles.length === 1 ? "file" : "files"} · ${exactFiles} exact · ${planFiles.length - exactFiles} visual only · ${objectCount} ${objectCount === 1 ? "object" : "objects"}`
-                      : plan.isError
+                      : planFailure
                         ? "Not counted"
                         : "Counting files…"}
                     {omitted.length > 0 ? ` · ${omitted.length} excluded` : ""}
@@ -396,12 +446,13 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                     {blocking ? (
                       <>
                         <span aria-hidden>! </span>1 · {blocking}
-                        {plan.isError && (
+                        {planFailure && (
                           <div className="mt-2 space-y-2">
-                            <Button variant="outline" size="sm" className="min-h-11 sm:min-h-8" disabled={plan.isFetching} onClick={() => void plan.refetch()}>
+                            <Button variant="outline" size="sm" className="min-h-11 sm:min-h-8" disabled={plan.isFetching || source.busy}
+                              onClick={() => { if (source.error) source.retry(); if (plan.isError) void plan.refetch(); }}>
                               Retry planning
                             </Button>
-                            <SupportSummary step="export-plan" error={plan.error} />
+                            {plan.isError && <SupportSummary step="export-plan" error={plan.error} />}
                           </div>
                         )}
                       </>
@@ -511,6 +562,7 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                         </ul>
                       </>
                     )}
+                    <ReceivingFiles kind={kind} />
                   </div>
                 </details>
 
@@ -565,7 +617,7 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                       <label className="flex items-center gap-2 text-sm">
                         Engine
                         <select
-                          className="rounded border bg-background px-2 py-1"
+                          className="min-h-11 rounded border bg-background px-2 py-1 sm:min-h-0"
                           value={target}
                           disabled={create.isPending}
                           onChange={(e) => setTarget(e.target.value as typeof target)}
@@ -580,7 +632,7 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                     )}
                     <PackOptionsFields keys={optionKeysFor(kind)} kind={kind} value={packOptions} disabled={create.isPending} onChange={setOption} />
                     <details>
-                      <summary className="cursor-pointer text-muted-foreground">Copy as curl</summary>
+                      <summary className="flex min-h-11 cursor-pointer items-center text-muted-foreground sm:min-h-0">Copy as curl</summary>
                       <textarea aria-label="Export curl command" readOnly value={curl} rows={5} className="mt-2 w-full rounded border bg-muted p-2 font-mono" />
                       <Button
                         size="sm"
@@ -608,7 +660,7 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
                     className="min-h-11 sm:min-h-9"
-                    disabled={!planFiles?.length || plan.isError || create.isPending || !!blocking}
+                    disabled={!planFiles?.length || !!planFailure || create.isPending || !!blocking}
                     onClick={() => create.mutate()}
                   >
                     {create.isPending ? "Starting…" : "Export"}
@@ -624,6 +676,7 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                     Export is held at 1 blocking.{lastValid ? ` Package ${lastValid.id} (${lastValidPack}) stays the last valid package.` : ""}
                   </p>
                 )}
+                <ExportHistoryList history={history} onOpen={openPast} />
               </div>
             )}
 
@@ -633,6 +686,10 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                   Package {packageId}:{" "}
                   <span className="font-mono">{status.data?.status ?? (status.isError ? "unavailable" : "loading…")}</span>
                 </p>
+                {status.data?.source && (
+                  <p className="text-xs" data-testid="export-frozen-source">Source: {frozenLabel(status.data.source)}</p>
+                )}
+                {past && <EarlierPackageNote past={past} liveRevision={scene.revision} disabled={create.isPending} onReuse={() => reuse(past)} />}
                 {status.isError && (
                   <p role="alert" className="text-sm text-destructive">
                     Could not read export progress. {status.data ? "Showing the last known result. " : ""}
@@ -677,7 +734,7 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                     return (
                     <li key={f.path} className="flex justify-between gap-2" data-state={expired ? "expired" : f.status}>
                       {f.url && !expired ? (
-                        <a className="underline" href={f.url}>
+                        <a className="inline-flex min-h-11 min-w-0 items-center break-all underline sm:min-h-0" href={f.url}>
                           {f.path}
                         </a>
                       ) : (
@@ -725,12 +782,12 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                       {zip.isPending ? "Preparing ZIP…" : zipError && !(zipError instanceof ExpiredFilesError) ? "Retry ZIP" : "Download ZIP"}
                     </Button>
                   )}
-                  {cancelled && (
+                  {cancelled && !past && (
                     <Button className="min-h-11 sm:min-h-9" disabled={create.isPending} onClick={() => create.mutate()}>
                       {create.isPending ? "Starting…" : "Export again"}
                     </Button>
                   )}
-                  {status.data?.status === "failed" && (
+                  {status.data?.status === "failed" && !past && (
                     <Button ref={retryRef} className="min-h-11 sm:min-h-9" disabled={create.isPending} onClick={() => create.mutate()}>
                       {create.isPending ? "Starting…" : "Retry export"}
                     </Button>
@@ -760,7 +817,9 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
 export function DeliveryStates({ status, scene }: { status: PackageStatus; scene: Scene }) {
   const total = status.files.length;
   const written = status.files.filter((f) => f.status === "succeeded").length;
-  const units = displayUnitsFor(scene);
+  // The box that was exported, not the live scene's as it is now.
+  const units = status.source?.units ?? displayUnitsFor(scene);
+  const bounds = status.source?.bounds ?? scene.bounds;
   const produced =
     status.status === "succeeded"
       ? { mark: "✓", state: "produced", text: `Produced · ${written} of ${total} files written` }
@@ -787,7 +846,7 @@ export function DeliveryStates({ status, scene }: { status: PackageStatus; scene
         </li>
       </ul>
       <p className="text-muted-foreground" data-testid="delivery-box">
-        Scene box {formatLengthIn(scene.bounds.width, units)} × {formatLengthIn(scene.bounds.depth, units)} × {formatLengthIn(scene.bounds.height, units)}, box volume {formatVolume(scene.bounds.width * scene.bounds.depth * scene.bounds.height, units)}: a measurable box, not verified fabrication
+        Scene box {formatLengthIn(bounds.width, units)} × {formatLengthIn(bounds.depth, units)} × {formatLengthIn(bounds.height, units)}, box volume {formatVolume(bounds.width * bounds.depth * bounds.height, units)}: a measurable box, not verified fabrication
         geometry. No state here claims it.
       </p>
     </section>
@@ -836,7 +895,7 @@ function PackOptionsFields({
           <label key={key} className="flex items-center gap-2">
             {OPTION_LABELS[key].label}
             <select
-              className="rounded border bg-background px-2 py-1"
+              className="min-h-11 rounded border bg-background px-2 py-1 sm:min-h-0"
               value={value[key] === undefined ? "" : String(value[key])}
               disabled={disabled}
               onChange={(e) => {

@@ -6,6 +6,7 @@ import { Link, useLocation, useRoute, useSearch } from "wouter";
 import { useAppContext } from "@/App";
 import { TakesPanel } from "@/components/takes/takes-panel";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { exportTakeNext } from "@/components/export/kept-settings";
 import { useScene } from "@/hooks/use-scene";
 import { SceneHistoryControls } from "@/components/studio/scene-history-controls";
 import { Button } from "@/components/ui/button";
@@ -1057,6 +1058,10 @@ export default function Studio() {
           if (!next) setRailTake(null);
         }}
         initialTakeId={railTake ?? linkedTake}
+        onExport={(takeId) => {
+          exportTakeNext(client, scene.id, takeId);
+          openExport();
+        }}
       />
       <ShareSheet
         open={shareOpen}

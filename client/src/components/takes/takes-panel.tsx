@@ -198,6 +198,18 @@ function ThumbnailRenderer({ take, scene, onDone }: { take: Take; scene: Scene; 
   );
 }
 
+/**
+ * Runs once the panel has left the page. Radix returns focus in a timeout set
+ * while it unmounts, so this waits one more: a dialog opened here then
+ * remembers the control that opened the panel, not one that has gone.
+ */
+function AfterClose({ run }: { run: () => void }) {
+  const latest = useRef(run);
+  latest.current = run;
+  useEffect(() => () => void setTimeout(() => setTimeout(() => latest.current())), []);
+  return null;
+}
+
 function Tile({ take, selected, onToggle }: { take: Take; selected?: boolean; onToggle?: () => void }) {
   return (
     <button
@@ -479,11 +491,14 @@ export function TakesPanel({
   scene,
   open,
   onOpenChange,
+  onExport,
   initialTakeId,
 }: {
   scene: Scene;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Opens the Export sheet on a take, once this panel has closed and returned focus. */
+  onExport?: (takeId: string) => void;
   initialTakeId?: string | null;
 }) {
   const returnFocus = useDialogReturnFocus();
@@ -609,6 +624,11 @@ export function TakesPanel({
     if (!name) return setRenameError("A take needs a name.");
     send({ kind: "rename", method: "PATCH", path: `/api/takes/${take.id}`, body: { name }, take });
   };
+  const exporting = useRef<string | null>(null);
+  const exportTake = (take: Take) => {
+    exporting.current = take.id;
+    onOpenChange(false);
+  };
   const copyLink = async (take: Take) => {
     const url = takeLink(scene.id, take.id);
     try {
@@ -662,6 +682,7 @@ export function TakesPanel({
           run: () => takeAction("approve", focused),
           enabled: () => idle() && !why("approve", focused),
         }),
+        ...(onExport ? [registerShortcut({ id: "takes-export", label: `Takes: export Take ${focused.number}`, key: "", run: () => exportTake(focused), enabled: idle })] : []),
         registerShortcut({ id: "takes-rename", label: `Takes: rename Take ${focused.number}`, key: "f2", run: () => startRename(focused), enabled: idle }),
         registerShortcut({ id: "takes-link", label: `Takes: copy link to Take ${focused.number}`, key: "l", run: () => void copyLink(focused) }),
         registerShortcut({ id: "takes-previous", label: "Takes: previous take", key: "arrowup", run: () => moveFocus(-1) }),
@@ -700,6 +721,13 @@ export function TakesPanel({
           if ((e.target as Partial<HTMLElement> | null)?.closest?.("[data-rename-field]")) e.preventDefault();
         }}
       >
+        <AfterClose
+          run={() => {
+            const id = exporting.current;
+            exporting.current = null;
+            if (id) onExport?.(id);
+          }}
+        />
         <SheetHeader>
           <SheetTitle>Takes</SheetTitle>
         </SheetHeader>
@@ -898,6 +926,11 @@ export function TakesPanel({
                         >
                           Approve <kbd className="ml-1 text-muted-foreground">A</kbd>
                         </Button>
+                        {onExport && (
+                          <Button size="sm" variant="ghost" className="min-h-11 sm:min-h-9" disabled={pending} onClick={() => exportTake(take)}>
+                            Export…
+                          </Button>
+                        )}
                         <Button size="sm" variant="ghost" onClick={() => void copyLink(take)}>
                           Copy link <kbd className="ml-1 text-muted-foreground">L</kbd>
                         </Button>

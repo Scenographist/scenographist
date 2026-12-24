@@ -1,4 +1,6 @@
 /** Client mirror of the export API (#20); see worker/routes/exports.ts. */
+import type { Scene } from "@shared/scene";
+
 export type PackKind = "previs" | "stage" | "engine" | "bim";
 export type Fidelity = "exact" | "visual_only";
 export type TargetStatus = "Built in" | "Add-on" | "Soon" | "Desktop only";
@@ -22,8 +24,17 @@ export interface PackagePlan {
   targets: ExportTarget[];
   totalBytes: number;
 }
+/** What a package was frozen from, as the server recorded it. */
+export interface PackageSource {
+  revision: number;
+  bounds: Scene["bounds"];
+  units: "metric" | "imperial";
+  take: { id: string; number: number | null; name: string | null; revision: number; available: boolean } | null;
+}
 export interface PackageStatus {
   id: string;
+  /** Absent from an older Worker. */
+  source?: PackageSource | null;
   status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
   error: string | null;
   files: (Omit<PlannedFile, "estimatedBytes"> & {
