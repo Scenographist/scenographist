@@ -80,3 +80,9 @@ it("ignores late speech callbacks after offering the typed fallback", async () =
   }));
   expect(brief.value).toBe("A typed scene after refusal");
 });
+
+it("sends a person to the plans, where one can be bought, instead of a dead Upgrade", () => {
+  renderVoice();
+  fireEvent.click(screen.getByTestId("button-tier-selector"));
+  expect(screen.getByRole("link", { name: "See plans" }).getAttribute("href")).toBe("/settings");
+});
