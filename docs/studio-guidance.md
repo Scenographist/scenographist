@@ -26,6 +26,17 @@ score UI/joined acceptance; C1 owns admission/runtime capabilities. Saved scores
 admitted assets and last-valid takes are untouched. No complete joined score
 or render acceptance is claimed.
 
+## The path for a second revision (#543)
+
+A scene with a visitor route, and an earlier take that had one, shows five steps
+in Guided: Resume, the change, Compare, Visit and Hand off. On a phone one button
+opens the current step in a sheet. A is the take the open scene came from; B is
+the scene as it is open. Compare outlines what changed in the scene, A dashed and
+B solid, and lists it. The only thing the path saves is a take, when asked to keep
+B. Which steps were done is kept in this browser for that exact version; an edit
+starts it again. It does not ask for takes when the scene names none, because
+asking makes a first one. Sightlines and side by side stay in Takes.
+
 ## Fresh evidence
 
 Base `9da55ea1624662706e2ef9ff31fec7003d32af68`; macOS arm64, Node22.23.4,

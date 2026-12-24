@@ -5,7 +5,7 @@
  * Nothing here owns scene, selection, camera, tool, take or history state:
  * the Studio page passes them in, so a switch keeps all of them.
  */
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { blockoutSettings, type Scene, type SceneObject, type SceneOp } from "@shared/scene";
 import { Button } from "@/components/ui/button";
 import { LengthInput } from "@/components/ui/length-input";
@@ -20,6 +20,9 @@ import { cn } from "@/lib/utils";
 import { drawToOp } from "./blockout";
 import { SceneHistoryControls } from "./scene-history-controls";
 import { SceneWalk } from "./scene-walk";
+import { cueCaptions } from "./object-list-model";
+import { GuidedPath } from "./guided-path";
+import { contentKey, hasRoute, readPath, writePath, type PathStep } from "./guided-path-model";
 import { hasNativeGeometry } from "./native-starters";
 import { Viewport, type CameraPose, type ViewportTool } from "./viewport";
 import { deferredControls, editable, guidedNextAction, nudge, type GuidedNextAction, type StudioWorkspace } from "./guided-model";
@@ -52,6 +55,7 @@ type Direction = (typeof directions)[number]["id"];
 /** Focus fell to the page (its control closed): return it, but never take it
  * from a control the person has moved to in the meantime. */
 const NOTHING: string[] = [];
+const pathStorage = () => { try { return window.localStorage; } catch { return undefined; } };
 /** Scenes walked since the page was opened: the handoff is their next action, also after a visit to Advanced or Field. */
 export const walkedScenes = new Set<string>();
 const focusIsFree = () => !document.activeElement || document.activeElement === document.body;
@@ -143,6 +147,21 @@ export function GuidedStudio({
   const walkingNow = useRef(false);
   walkingNow.current = walking;
   const walkFromPlan = useRef(false);
+  // The guided path (#543): its open step, and what was gone through for this content.
+  const routed = useMemo(() => hasRoute(scene), [scene.settings]);
+  const content = useMemo(() => (routed ? contentKey(scene) : ""), [routed, scene.objects, scene.bounds, scene.settings]);
+  const [pathStep, setPathStep] = useState<PathStep | null>(null);
+  const [pathDone, setPathDone] = useState<PathStep[]>([]);
+  const [pathReady, setPathReady] = useState(false);
+  const [pathNav, setPathNav] = useState<HTMLElement | null>(null);
+  const [visitSlot, setVisitSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => { setPathDone(routed ? readPath(scene.id, content, pathStorage())?.done ?? [] : []); }, [routed, scene.id, content]);
+  useEffect(() => { setPathStep(null); }, [scene.id]);
+  const finishStep = (step: PathStep) => {
+    const done = pathDone.includes(step) ? pathDone : [...pathDone, step];
+    setPathDone(done);
+    writePath(scene.id, { content, done, last: step }, pathStorage());
+  };
   const [viewportNotice, setViewportNotice] = useState(false);
   // A phone held sideways: the scene is about 140 px high, with width to spare.
   const sideways = useMedia("(min-width: 560px) and (max-height: 500px)") && mobile;
@@ -274,10 +293,24 @@ export function GuidedStudio({
     });
   };
   // Esc steps back one layer: placing, then Scene tools, then the panel.
+  const pathShown = !!pathStep && pathReady;
+  const showStep = (step: PathStep | null) => {
+    if (!step) return closePath();
+    // One sheet at a time on a phone.
+    if (mobile) setPanelOpen(false);
+    setToolsOpen(false);
+    setPathStep(step);
+  };
+  const closePath = () => {
+    const from = pathStep;
+    setPathStep(null);
+    requestAnimationFrame(() => focusIsFree() && (pathNav?.querySelector<HTMLElement>(`[data-path-step="${from}"]`) ?? pathNav?.querySelector<HTMLElement>("button"))?.focus({ preventScroll: true }));
+  };
   const stepBack = () => {
     if (placing) setPlacing(false);
     else if (toolsOpen) closeTools();
     else if (panelOpen && object) closePanel();
+    else if (pathShown) closePath();
     else return false;
     return true;
   };
@@ -285,7 +318,7 @@ export function GuidedStudio({
   liveStepBack.current = stepBack;
   // Enter applies a length by leaving the field, so focus can rest on the
   // page; Esc from there still steps back and returns focus to the row (#137).
-  const layered = placing || toolsOpen || (panelOpen && !!object);
+  const layered = placing || toolsOpen || (panelOpen && !!object) || pathShown;
   useEffect(() => {
     if (!layered) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -385,6 +418,7 @@ export function GuidedStudio({
   useShortcut({ id: "studio-guided-nudge-right", label: "Guided: move the selection right 0.1 m", key: "", run: nudgeRight, enabled: canPlace });
   useShortcut({ id: "studio-guided-nudge-back", label: "Guided: move the selection back 0.1 m", key: "", run: nudgeBack, enabled: canPlace });
   useShortcut({ id: "studio-guided-nudge-forward", label: "Guided: move the selection forward 0.1 m", key: "", run: nudgeForward, enabled: canPlace });
+  const hasVisit = useMemo(() => routed && cueCaptions(scene).length > 0, [routed, scene.settings, scene.objects]);
   const details = `${scene.discipline} · ${objects.length} ${objects.length === 1 ? "object" : "objects"} · revision ${scene.revision}${edited.size ? ` · ${edited.size} edited this visit` : ""}`;
   const viewSwitch = (
     <div role="group" aria-label="View" className="inline-flex shrink-0 rounded-md border bg-background/90">
@@ -435,6 +469,7 @@ export function GuidedStudio({
         <header className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1.5">
           <h1 className="min-w-0 truncate font-serif text-xl leading-tight">{scene.title}</h1>
           <span className="text-[11px] text-muted-foreground">{details}</span>
+          <div ref={setPathNav} className="contents" />
           <span className="ml-auto"><GuidedSaveState pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} /></span>
         </header>
       )}
@@ -477,12 +512,13 @@ export function GuidedStudio({
         {/* Focus order (#137): the object list, then Plan/3D and the scene controls. */}
         {walking && <SceneWalk scene={scene} mobile={mobile} onStop={stopWalking} onStart={startedWalking} announce={announce} stopRef={stopButton} />}
         {!mobile && <GuidedObjectList ref={list} scene={scene} objects={objects} selected={selected} edited={edited} mobile={false}
-          hidden={walking || (panelOpen && !!object)} noted={noted}
+          hidden={walking || (panelOpen && !!object)} noted={noted} visitSlot={visitSlot} visitCovered={walking}
           onSelect={selectFromList} onOpen={openFromList} announce={announce} />}
         {!walking && <div role="toolbar" aria-label="Scene controls" className="absolute left-2 top-2 z-20 flex flex-wrap items-center gap-1">
           {!mobile && viewSwitch}
           {!mobile && <span className="inline-flex rounded-md border bg-background/90"><SceneHistoryControls history={history} /></span>}
           <WorkspaceSwitch value="guided" onChange={onWorkspace} guidedRef={guidedRef} className={mobile ? "[&>button]:min-h-11" : undefined} />
+          {mobile && <div ref={setPathNav} className="contents" />}
           {!mobile && (
             <Button ref={toolsButton} size="sm" type="button" variant="outline" className="bg-background/90" aria-expanded={toolsOpen}
               aria-controls={`${ids}-tools`} aria-keyshortcuts="Shift+K" onClick={toggleTools}>
@@ -620,6 +656,10 @@ export function GuidedStudio({
             </Button>
           </aside>
         )}
+        {routed && <GuidedPath key={scene.id} scene={scene} mobile={mobile} step={pathStep} onStep={showStep} done={pathDone} onDone={finishStep}
+          covered={walking || (mobile && (toolsOpen || (panelOpen && !!object)))} navSlot={walking ? null : pathNav} onVisitSlot={setVisitSlot}
+          hasVisit={hasVisit} saving={!!history.pending || !!history.unsaved || !!disabled} onOpenObject={(id) => { openFromList(id, "key"); if (object?.id !== id) onSelect(id, false); }}
+          onExport={tools.onExport} onTakes={tools.onTakes} announce={announce} onChanges={setPathReady} />}
         {placeKeyAvailable && <PlaceShortcut run={startPlacing} enabled={canPlace} />}
         {!mobile && !walking && <div className={cn("absolute bottom-2 left-2 z-20 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-2 rounded-md border bg-background/90 px-2 py-1 text-xs",
           // Clear of the zoom controls: a long name takes a second line instead.
@@ -641,7 +681,7 @@ export function GuidedStudio({
           </span>
         </div>}
       </div>
-      {mobile && <GuidedObjectList ref={list} hidden={walking} scene={scene} objects={objects} selected={selected} edited={edited} mobile
+      {mobile && <GuidedObjectList ref={list} hidden={walking || (pathShown && !(panelOpen && !!object))} visitSlot={visitSlot} visitCovered={walking || toolsOpen || (panelOpen && !!object)} scene={scene} objects={objects} selected={selected} edited={edited} mobile
         roomy={lost && !sideways && !(panelOpen && !!object) && !toolsOpen} noted={noted}
         onSelect={selectFromList} onOpen={openFromList} announce={announce} />}
       </div>
