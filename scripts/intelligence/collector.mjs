@@ -464,7 +464,7 @@ async function collectArtifact(transport, req, run, trust, raw) {
   const paths = new Set(entries.map((e) => e.path));
   const redactedName = (n) => {
     let name = `redacted-name-${n}`;
-    while (paths.has(name)) name += '-'; // the artifact may hold a member of that very name
+    for (let k = 2; paths.has(name); k++) name = `redacted-name-${n}-${k}`; // the artifact may hold a member of that very name
     paths.add(name);
     return name;
   };

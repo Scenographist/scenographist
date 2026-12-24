@@ -710,6 +710,9 @@ test('the stored records follow the closed schema, and an invalid one stores not
     (r) => (r.run.startedAt = '2026-99-99T99:99:99Z'),
     (r) => ((r.outcome = 'unbound'), (r.problems = ['zip-digest-mismatch'])),
     (r) => ((r.outcome = 'untrusted'), (r.problems = ['fork'])),
+    (r) => ((r.outcome = 'untrusted'), (r.problems = ['no-manifest'])),
+    (r) => delete r.artifact.id,
+    (r) => ((r.outcome = 'missing'), (r.problems = ['member-mismatch']), (r.members = []), delete r.manifestDigest),
     (r) => ((r.outcome = 'missing'), (r.problems = ['expired'])),
     (r) => (r.artifact.expired = true),
     (r) => (r.artifact.zipSha256 = null),
@@ -725,6 +728,13 @@ test('the stored records follow the closed schema, and an invalid one stores not
     (r) => delete r.members.find((m) => m.stored).storedSha256,
     (r) => (r.members[0].note = 'x'),
   ]) bad('artifact', record, change);
+  // On a fork's run, unbound is not the outcome.
+  const fork = structuredClone(record);
+  fork.run.headRepository = fork.trust.headRepository = 'someone/fork';
+  Object.assign(fork.trust, { trusted: false, pullRequestCode: true, reasons: ['fork'] });
+  Object.assign(fork, { outcome: 'untrusted', problems: ['fork'] });
+  assert.deepEqual(validateCollectionRecord('artifact', fork), []);
+  bad('artifact', fork, (r) => ((r.outcome = 'unbound'), (r.problems = ['no-manifest'])));
   for (const change of [
     (r) => (r.artifacts[0].id = `col_${'0'.repeat(40)}`),
     (r) => (r.artifacts[0].name = null),
@@ -752,7 +762,7 @@ test('a member named like a redacted name, and a managed user\'s fork, do not co
   const members = [{ path: 'redacted-name-1', data: Buffer.from('x') }, { path: GH_TOKEN, data: Buffer.from('y') }];
   const { bytes } = artifactZip({ members });
   const c = await collectRun(transportFor(fakeApi({ meta: runMeta({ head_repository: { full_name: 'octo_acme/repo' } }), artifacts: [{ bytes }] })), request());
-  assert.ok(c.artifacts[0].members.some((m) => m.path === 'redacted-name-1-' && m.refused === 'secret-in-name'), JSON.stringify(c.artifacts[0].members));
+  assert.ok(c.artifacts[0].members.some((m) => m.path === 'redacted-name-1-2' && m.refused === 'secret-in-name'), JSON.stringify(c.artifacts[0].members));
   const dir = tmp();
   try {
     writeCollection(dir, c);

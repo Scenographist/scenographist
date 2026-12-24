@@ -31,11 +31,12 @@ const hidesSecret = (x) => x !== null && x !== '' && !(typeof x === 'string' && 
 // A cookie header's pairs: to the closing quote when the value is quoted, and
 // to the end of the line when it is not (a cookie value may hold quotes). The
 // value must start with a "name=" or a "name;", so prose after "cookie:" stays;
-// one that starts with a mark is read on, so a mark cannot hide a pair.
+// one that starts with a mark, or an e-mail address that becomes one, is read
+// on, so a mark cannot hide a pair.
 const COOKIES = (() => {
-  const pairs = (char) => `(?=(?:\\[REDACTED:|${char('\\s=;')}{0,512};)${char('=')}{0,512}=|${char('\\s=;')}{1,512}=)`;
+  const pairs = (char) => `(?=(?:\\[REDACTED:|${char('\\s=;')}{0,512};|${char('\\s=;@')}{1,64}@)${char('=')}{0,512}=|${char('\\s=;')}{1,512}=)`;
   const body = (stop) => pairs((not) => `(?:(?!${stop})[^\\r\\n${not}])`) + `(?:(?!${stop})[^\\r\\n])+`;
-  const quoted = [['\\\\"', '\\\\"'], ["\\\\'", "\\\\'"], ['(?<!\\\\)"', '"'], ["(?<!\\\\)'", "'"]].map(([open, close]) => `(?<=${open})${body(close)}`);
+  const quoted = [['\\\\"', '\\\\"'], ["\\\\'", "\\\\'"], ['(?<!\\\\)"', '(?<!\\\\)"'], ["(?<!\\\\)'", "(?<!\\\\)'"]].map(([open, close]) => `(?<=${open})${body(close)}`);
   const bare = `(?![\\s\\\\"'])(?<!["'])${body('[\\r\\n]')}`;
   return new RegExp(`((?:\\bcookie(?:\\\\?["'])?[ \\t]{0,8}:|HTTP_COOKIE[ \\t]{0,8}[:=])[ \\t]{0,64}(?:\\\\?["'])?)(?:${[...quoted, bare].join('|')})`, 'gi');
 })();
@@ -66,7 +67,7 @@ export const PATTERNS = Object.freeze([
     keep: 1,
   },
   // The signature of a signed storage URL is the credential.
-  { kind: 'url-signature', re: new RegExp(`((?:[?&;]|\\\\u0026|%3F|%26)(?:sig|signature|x-(?:amz|goog)-signature)(?:=|%3D))${NOT_MARK}[^\\s"'&]{8,}`, 'gi'), keep: 1 },
+  { kind: 'url-signature', re: new RegExp(`((?:[?&;]|\\\\u0026|%3F|%26)(?:sig|signature|x-(?:amz|goog)-signature)(?:=|%3D))${NOT_MARK}[^\\s"'&]{4,}`, 'gi'), keep: 1 },
   {
     kind: 'authorization-header',
     re: new RegExp(`\\b((?:proxy-)?authorization["']?\\s{0,8}[:=]\\s{0,8}["']?(?:bearer|basic|token|digest)\\s{1,8})${NOT_MARK}[^\\s"',;]+`, 'gi'),
