@@ -120,12 +120,12 @@ The kinds, in the order they are applied:
 | `stripe-key` | `sk_live_ sk_test_ rk_… pk_…` |
 | `webhook-secret` | `whsec_` + 16 or more |
 | `gitlab-token` | `glpat-` + 16 or more |
-| `cloudflare-token` | `cfut_ cfat_ cfk_` + 20 or more |
+| `cloudflare-token` | `cfut_ cfat_ cfk_` + 20 or more with a digit among them |
 | `google-api-key` | `AIza` + 35 |
 | `npm-token` | `npm_` + 36 |
 | `jwt` | three base64url parts, the first two starting `eyJ` |
-| `cookie-header` | the `name=value` pairs after `Cookie:` or `Set-Cookie:`, to the closing quote if quoted, otherwise to the end of the line |
-| `url-signature` | the value of `sig`, `signature`, `X-Amz-Signature` or `X-Goog-Signature` in a URL query |
+| `cookie-header` | the `name=value` pairs after `Cookie:`, `Set-Cookie:` or `HTTP_COOKIE=`, to the closing quote if quoted, otherwise to the end of the line |
+| `url-signature` | the value of `sig`, `signature`, `X-Amz-Signature` or `X-Goog-Signature` in a URL query, also where the `&`, `?` or `=` is written `\u0026`, `%26`, `%3F` or `%3D` |
 | `authorization-header` | the value after `Authorization:` / `Proxy-Authorization:` with `Bearer`, `Basic`, `Token` or `Digest` (the header name is kept) |
 | `bearer-token` | the value after a bare `Bearer`: 20 characters or more with a digit among them |
 | `url-credentials` | the `user:password` before `@` in a URL (the scheme and host are kept) |

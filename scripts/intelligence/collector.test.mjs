@@ -707,6 +707,15 @@ test('the stored records follow the closed schema, and an invalid one stores not
     (r) => (r.run.note = 'x'),
     (r) => (r.run.repository = 'other/repo'),
     (r) => (r.run.event = 'pull_request_target'),
+    (r) => (r.run.startedAt = '2026-99-99T99:99:99Z'),
+    (r) => ((r.outcome = 'unbound'), (r.problems = ['zip-digest-mismatch'])),
+    (r) => ((r.outcome = 'untrusted'), (r.problems = ['fork'])),
+    (r) => ((r.outcome = 'missing'), (r.problems = ['expired'])),
+    (r) => (r.artifact.expired = true),
+    (r) => (r.artifact.zipSha256 = null),
+    (r) => (r.artifact = { name: r.artifact.name }),
+    (r) => (r.members[0].path = '../../etc/x'),
+    (r) => (r.members[0].path = GH_TOKEN),
     (r) => (r.trust.pullRequestCode = !r.trust.pullRequestCode),
     (r) => (r.outcome = 'refused'),
     (r) => (r.outcome = 'unbound'),
@@ -724,11 +733,30 @@ test('the stored records follow the closed schema, and an invalid one stores not
     (r) => (r.otherAttempts = -1),
   ]) bad('run', run, change);
 
+  // The run and artifact repository both follow the request, so only the check says they agree.
+  bad('run', run, (r) => (r.run.repository = r.run.headRepository = r.trust.headRepository = 'other/repo'));
+
   const dir = tmp();
   try {
-    collection.artifacts[0].problems = ['identity-mismatch'];
-    assert.throws(() => writeCollection(dir, collection), { code: 'invalid-record' });
-    assert.deepEqual(allFiles(dir), []);
+    // One fault only _run.json shows, one only record.json shows.
+    for (const fault of [{ ...collection, otherAttempts: -1 }, { ...collection, artifacts: [{ ...collection.artifacts[0], manifestDigest: null }] }]) {
+      assert.throws(() => writeCollection(dir, fault), { code: 'invalid-record' });
+      assert.deepEqual(allFiles(dir), []);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a member named like a redacted name, and a managed user\'s fork, do not cost the attempt', async () => {
+  const members = [{ path: 'redacted-name-1', data: Buffer.from('x') }, { path: GH_TOKEN, data: Buffer.from('y') }];
+  const { bytes } = artifactZip({ members });
+  const c = await collectRun(transportFor(fakeApi({ meta: runMeta({ head_repository: { full_name: 'octo_acme/repo' } }), artifacts: [{ bytes }] })), request());
+  assert.ok(c.artifacts[0].members.some((m) => m.path === 'redacted-name-1-' && m.refused === 'secret-in-name'), JSON.stringify(c.artifacts[0].members));
+  const dir = tmp();
+  try {
+    writeCollection(dir, c);
+    assert.ok(!allFiles(dir).join().includes(GH_TOKEN));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -661,7 +661,7 @@ async function collectAttempt({ transport, repository, outDir, runId, attempt, e
       const stored = storedRunRecord(outDir, repository, runId, attempt);
       return stored ? { state: 'collected', artifacts: stored.artifacts.length, recovered: true } : { state: 'failed', code: 'store-mismatch' };
     }
-    return { state: 'failed', code: 'store-error' };
+    return { state: 'failed', code: e?.code === 'invalid-record' ? 'invalid-record' : 'store-error' };
   }
 }
 

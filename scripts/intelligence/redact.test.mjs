@@ -117,14 +117,33 @@ test('cookie headers and signed URLs lose the credential and nothing outside it'
     [`Cookie: [REDACTED:x] session=${a}`, 'Cookie: [REDACTED:cookie-header]'],
     [`https://h.test/z?sp=r&sig=${a}%3D&se=1 ok`, 'https://h.test/z?sp=r&sig=[REDACTED:url-signature]&se=1 ok'],
     [`https://h.test/z?X-Amz-Signature=${a}`, 'https://h.test/z?X-Amz-Signature=[REDACTED:url-signature]'],
+    [`https://h.test/z?a=1\\u0026sig=${a}`, 'https://h.test/z?a=1\\u0026sig=[REDACTED:url-signature]'],
+    [`next=https%3A%2F%2Fh.test%3Fsig%3D${a} ok`, 'next=https%3A%2F%2Fh.test%3Fsig%3D[REDACTED:url-signature] ok'],
+    [`https://h.test/z?signature=${a}&X-Goog-Signature=${b}`, 'https://h.test/z?signature=[REDACTED:url-signature]&X-Goog-Signature=[REDACTED:url-signature]'],
+    [`HTTP_COOKIE=sid=${a}; t=${b}`, 'HTTP_COOKIE=[REDACTED:cookie-header]'],
+    [`Cookie: "sid=it's${a}" kept`, 'Cookie: "[REDACTED:cookie-header]" kept'],
+    [`{\\"cookie\\": \\"sid=${a}\\", \\"x\\": 1}`, '{\\"cookie\\": \\"[REDACTED:cookie-header]\\", \\"x\\": 1}'],
+    [`Cookie: plain; sid=${a}`, 'Cookie: [REDACTED:cookie-header]'],
+    // Longer than any cap: nothing of it stays, and nothing is left to find.
+    [`Cookie: ${'k=v; '.repeat(3000)}\nok`, 'Cookie: [REDACTED:cookie-header]\nok'],
+    [`Cookie: sid=${'q'.repeat(9000)}`, 'Cookie: [REDACTED:cookie-header]'],
+    [`https://h.test/z?sig=${'q'.repeat(9000)}&a=1`, 'https://h.test/z?sig=[REDACTED:url-signature]&a=1'],
+    [`password=${'q'.repeat(9000)} ok`, 'password=[REDACTED:assignment] ok'],
+    [`Authorization: Basic ${'q'.repeat(9000)}`, 'Authorization: Basic [REDACTED:authorization-header]'],
+    [`Bearer 1${'q'.repeat(9000)}`, 'Bearer [REDACTED:bearer-token]'],
+    [['cf', 'at_', a, b].join(''), '[REDACTED:cloudflare-token]'],
+    [['cf', 'k_', a, b].join(''), '[REDACTED:cloudflare-token]'],
     [slackApp, '[REDACTED:slack-token]'],
     // Not credentials.
     ['cookie: consent banner', 'cookie: consent banner'],
+    ['cookie: banner is hidden when consent=true', 'cookie: banner is hidden when consent=true'],
+    ['Cookie:\nPATH=/usr/bin', 'Cookie:\nPATH=/usr/bin'],
+    ['cfat_configuration_settings_default_value', 'cfat_configuration_settings_default_value'],
     ['a signature = b, design=1', 'a signature = b, design=1'],
   ]) {
     const { text: out } = redactString(text);
     assert.equal(out, want);
-    assert.equal(redactString(out).text, out, 'a second pass changes nothing');
+    assert.deepEqual(redactString(out), { text: out, redactions: {} }, 'a second pass finds nothing');
   }
 });
 
@@ -211,6 +230,8 @@ test('worst-case strings at the 256 KiB string limit are scanned in linear time'
     'x'.repeat(n),
     'cookie:'.repeat(Math.floor(n / 7)),
     `cookie:${' a'.repeat((n - 8) / 2)}`,
+    'cookie: [REDACTED:'.repeat(Math.floor(n / 18)),
+    'cookie:a;'.repeat(Math.floor(n / 9)),
     '?sig='.repeat(Math.floor(n / 5)),
     '&signature=aaaaaaa'.repeat(Math.floor(n / 18)),
   ];

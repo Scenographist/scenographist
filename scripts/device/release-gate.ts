@@ -19,14 +19,19 @@ const avClaim=z.object({schema:z.literal('scenographist.device-release-claim/v1'
 const claimSchema=z.discriminatedUnion('kind',[deviceClaim,avClaim]);
 const nonphysical=/fixture|mock|synthetic|headless|emulat|swiftshader|offlineaudiocontext/i;
 /** What emulators, simulators and browser device modes call themselves. A person can still write a false record: the owner reviews it. */
-const software=/emulat|simulat|devtools|headless|sdk_g?phone|goldfish|ranchu|swiftshader|llvmpipe|softpipe|software (?:rasteri[sz]er|render)|virtualbox|vmware|parallels|virgl|paravirtual|sdk built for|google_sdk|generic_x86|genymotion|bluestacks|ldplayer|nox ?player|\bmemu\b|waydroid|qemu|virtual (?:phone|tablet|device)|browserstack|sauce ?labs|lambdatest|\bavd(?:\b|_)/i;
-/** The role a person states. Some words name a tool wherever they stand; the others also occur in real jobs ("rigging harness technician"). */
-const tool=/mock|synthetic|headless|playwright|puppeteer|selenium|\b(?:emulat|simulat)(?:ed|or)\b|\bautomated (?:operator|technician|engineer|tester)\b/i;
-const automation=/automat|harness|fixture|bot\b|\bci\b|emulat|simulat/i;
-const person=/\b(?:technician|tech|operator|engineer|designer|programmer|electrician|rigger|manager|director|producer|supervisor|specialist|assistant|artist|stagehand|owner)\b/i;
-const automated=(role:string)=>tool.test(role)||(automation.test(role)&&!person.test(role));
+const software=/emulat|simulat|devtools|headless|sdk_g?phone|goldfish|ranchu|swiftshader|llvmpipe|softpipe|software (?:rasteri[sz]er|render)|virtualbox|vmware|parallels|virgl|paravirtual|sdk built for|google_sdk|generic_x86|genymotion|bluestacks|ldplayer|nox ?player|\bmemu\b|waydroid|qemu|virtual (?:phone|tablet|device)|mumu ?player|gameloop|gdi generic|browserstack|device farm|test lab|sauce ?labs|lambdatest|\bavd(?:\b|_)/i;
+/**
+ * The role a person states. A tool's name is refused wherever it stands. "Automated", "harness" and "bot" also occur
+ * in stage work ("rigging harness technician"), so they pass only for a person in it, and never beside a word for testing.
+ * "Automation", "fixture", "simulation" and "CI" are departments too: they pass when the role names a person.
+ */
+const tool=/mock|synthetic|headless|playwright|puppeteer|selenium|github actions|\bai\b|\b(?:emulat|simulat)(?:ed|or)\b/i;
+const scripted=/\bautomated\b|harness|\b(?:ro)?bots?\b/i,department=/automation|fixture|simulation|emulation|\bci\b/i;
+const stage=/lighting|moving.?light|rigging|stage|scenic|scenery|flying|theat(?:re|er)/i,testing=/\b(?:tests?|testing|validation|desktop|scripts?|ci)\b/i;
+const person=/\b(?:technician|tech|operator|engineer|designer|programmer|electrician|rigger|manager|director|producer|supervisor|specialist|assistant|artist|stagehand|owner|head|lead|crew|chief)\b/i;
+const automated=(role:string)=>tool.test(role)||(scripted.test(role)&&!(stage.test(role)&&person.test(role)&&!testing.test(role)))||(department.test(role)&&!person.test(role));
 /** What a browser that hides its GPU, or a hand-filled row, gives instead of one. */
-const noGpu=/^(?:unknown|none|null|undefined|n\/?a|tbd|masked|hidden|redacted|webkit webgl|[^a-z0-9]*)$/i;
+const noGpu=/^(?:unknown|none|null|undefined|n\/?a|tbd|not available|masked|hidden|redacted|(?:webkit )?webgl(?: [\d.]+)?|[^a-z0-9]*)$/i;
 const named=(value:unknown)=>typeof value==='string'&&value.trim().length>1&&!/^(?:unknown|none|n\/?a|tbd|todo|example|test)$/i.test(value.trim());
 const valueText=(value:unknown)=>typeof value==='string'&&value.trim().length>0;
 export interface ClaimVerdict {eligibleForOwnerReview:boolean;component:string;reasonCodes:string[];releaseAuthorized:false;listeningPassInferred:false}
@@ -51,7 +56,7 @@ export function checkReleaseClaim(raw:unknown,now=Date.now()):ClaimVerdict {
     // The collector reads both from the page. Without them nothing says which hardware drew it.
     if(!env.length||env.some(e=>[e.renderer,e.vendor].some(v=>!valueText(v)||noGpu.test(v.trim()))))reasonCodes.push('unidentified-graphics-hardware');
     // A Windows tablet may have a desktop GPU; an Android or iPad one does not.
-    if(c.deviceClass==='tablet'&&/android|ipad|\bios\b|fire os|harmony/i.test(String(r.device?.os??''))&&env.some(e=>DESKTOP_GPU.test(`${e.renderer??''} ${e.vendor??''}`)))reasonCodes.push('emulated-or-software-device');
+    if(c.deviceClass==='tablet'&&/android|ipad|\bios\b|fire ?os|harmony|lineage|hyperos/i.test(String(r.device?.os??''))&&env.some(e=>DESKTOP_GPU.test(`${e.renderer??''} ${e.vendor??''}`)))reasonCodes.push('emulated-or-software-device');
     if([r.recordedAt,...rows.map(x=>x.recordedAt)].some(future))reasonCodes.push('record-in-the-future');
     if(rows.some(x=>!realTimestamp(x.recordedAt)||Date.parse(x.recordedAt)<Date.parse(c.releasedAt)))reasonCodes.push('rows-predate-release');
     try{if(validate(r,{draft:false}).errors.length)reasonCodes.push('device-record-invalid-or-incomplete');}catch{reasonCodes.push('device-record-invalid-or-incomplete');}

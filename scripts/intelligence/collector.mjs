@@ -26,7 +26,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, openSync, readFileSync, writeFileSync, fsyncSync, closeSync, renameSync, rmSync, existsSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BoundedInputError, readBounded, decodeUtf8, parseJson, parseJsonl, readZip } from './bounded-input.mjs';
+import { BoundedInputError, safePath, readBounded, decodeUtf8, parseJson, parseJsonl, readZip } from './bounded-input.mjs';
 import { redactValue, redactString, assertNoSecrets, prepareJsonl } from './redact.mjs';
 import { validate as validateSchema } from './json-schema.mjs';
 import { MANIFEST_FILE, validateManifest, manifestDigest } from './manifest.mjs';
@@ -461,11 +461,18 @@ async function collectArtifact(transport, req, run, trust, raw) {
 
   const members = [];
   const files = [];
+  const paths = new Set(entries.map((e) => e.path));
+  const redactedName = (n) => {
+    let name = `redacted-name-${n}`;
+    while (paths.has(name)) name += '-'; // the artifact may hold a member of that very name
+    paths.add(name);
+    return name;
+  };
   for (const [i, e] of entries.entries()) {
     const kept = nameHoldsSecret(e.path) ? { refused: 'secret-in-name' } : storable(e.path, e.data);
     const stored = kept?.text !== undefined;
     members.push({
-      path: kept?.refused === 'secret-in-name' ? `redacted-name-${i + 1}` : e.path,
+      path: kept?.refused === 'secret-in-name' ? redactedName(i + 1) : e.path,
       size: e.data.length,
       sha256: sha256(e.data),
       stored,
@@ -577,7 +584,12 @@ export function validateCollectionRecord(kind, record) {
   if (record.run.repository !== record.repository) problems.push('/run/repository is another repository');
   const { trusted, pullRequestCode, reasons } = trustOf(record.run);
   if (record.trust.trusted !== trusted || record.trust.pullRequestCode !== pullRequestCode || record.trust.event !== record.run.event || record.trust.headRepository !== record.run.headRepository || record.trust.reasons.join() !== reasons.join()) problems.push('/trust does not follow from /run');
+  for (const t of [record.run.startedAt, record.run.updatedAt]) if (t !== null && !isTime(t)) problems.push('/run has an impossible time');
   const outcome = (o, at) => {
+    const only = (...codes) => o.problems.every((p) => codes.includes(p));
+    if (o.outcome === 'missing' && !only('expired', 'download-failed', 'not-listed')) problems.push(`${at} is missing for a reason that refuses it`);
+    if (o.outcome === 'unbound' && (!trusted || !only('no-manifest', 'no-trusted-manifest'))) problems.push(`${at} is unbound for another reason`);
+    if (o.outcome === 'untrusted' && (trusted || !reasons.every((p) => o.problems.includes(p)) || !only(...reasons, 'no-manifest', 'no-trusted-manifest'))) problems.push(`${at} is untrusted for another reason`);
     if (o.outcome === 'verified' && (o.problems.length || !trusted)) problems.push(`${at} is verified with problems or an untrusted run`);
     if (o.outcome !== 'verified' && !o.problems.length) problems.push(`${at} gives no reason for its outcome`);
   };
@@ -593,8 +605,10 @@ export function validateCollectionRecord(kind, record) {
   outcome(record, '/');
   if (record.id !== idOf(record.artifact.name)) problems.push('/id does not match');
   if (record.outcome === 'verified' && !record.manifestDigest) problems.push('/manifestDigest is missing');
+  if (record.outcome === 'missing' ? record.members.length || record.manifestDigest : record.artifact.expired !== false || !record.artifact.zipSha256 || record.artifact.id === undefined) problems.push('/artifact does not fit the outcome');
   if (new Set(record.members.map((m) => m.path)).size !== record.members.length) problems.push('/members names one path twice');
   record.members.forEach((m, i) => {
+    if (!safePath(m.path) || nameHoldsSecret(m.path)) problems.push(`/members/${i}/path is not one to store`);
     if (m.stored !== (m.storedSha256 !== undefined) || (m.stored && m.refused !== undefined)) problems.push(`/members/${i} is stored and not stored`);
   });
   return problems;

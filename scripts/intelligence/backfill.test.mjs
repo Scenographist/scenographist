@@ -1261,6 +1261,21 @@ test('the CLI does not report success while attempts are given up', () =>
     writeCheckpoint(out, c);
     assert.equal(go().status, 0);
   }));
+test('a collection that breaks the record schema fails under its own code and stores nothing', () =>
+  withStore(async (out) => {
+    // An event name no schema version knows how to write down.
+    const run = makeRun(953);
+    const api = fakeApi([run]);
+    const getJson = api.transport.getJson;
+    api.transport = { ...api.transport, getJson: async (path) => {
+      const body = await getJson(path);
+      return /\/attempts\/\d+$/.test(path) ? { ...body, event: 'Not An Event' } : body;
+    } };
+    const s = await backfill({ transport: api.transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    assert.deepEqual([s.collected, s.failed.map((f) => f.code)], [[], ['invalid-record']]);
+    assert.equal(readCheckpoint(out, REPO).attempts['953/1'].code, 'invalid-record');
+  }));
+
 test('the CLI does not report success when a run has more attempts than are collected', () =>
   withStore(async (out) => {
     const c = emptyCheckpoint(REPO);
