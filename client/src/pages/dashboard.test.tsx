@@ -252,9 +252,14 @@ it("restores the kept brief on opening, and an untouched empty brief never drops
   renderDashboard();
   await waitFor(() => expect((screen.getByTestId("input-brief") as HTMLTextAreaElement).value).toBe(longBrief));
   expect(screen.getByRole("region", { name: "Brief" })).toBeTruthy();
+  // Not kept today, so its time comes with its date; an edit now is today's.
+  expect(screen.getByTestId("brief-kept").textContent).toContain("2026");
   // Folding it keeps the text and its time.
   fireEvent.click(await screen.findByTestId("button-from-brief"));
   expect(JSON.parse(localStorage.getItem("scenographist:brief:kept:account-a")!)).toMatchObject({ brief: longBrief, open: false, savedAt: other.savedAt });
+  fireEvent.change(screen.getByTestId("input-brief"), { target: { value: `${longBrief} More.` } });
+  await waitFor(() => expect(screen.getByTestId("brief-kept").textContent).toMatch(/^Draft kept \D{0,3}\d{1,2}\D\d{2}\D/));
+  expect(screen.getByTestId("brief-kept").textContent).not.toContain(String(new Date().getFullYear()));
   localStorage.clear();
 });
 

@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, expect, it } from 'vitest';
 import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from './helpers';
-import type { Scene } from '../../shared/scene';
+import { sceneSchema, type Scene } from '../../shared/scene';
 import { NO_BRIEF_TEXT, sampleObjects } from '../../shared/scene-creation';
 let user: TestUser;
 beforeEach(async () => { await resetDatabase(); user = await registerUser('free-creation@example.test'); });
@@ -131,7 +131,21 @@ it('keeps the whole brief with a free scene for its owner only, outside the scen
   // The same request again is the same scene; another brief is another request.
   expect((await (await create(body)).json() as Scene).id).toBe(scene.id);
   expect((await create({ ...body, brief: 'Another brief' })).status).toBe(409);
+  // Its owner's own read of the scene says there is one, outside the document (#362).
+  const named = await requestAs(user, `/api/scenes/${scene.id}`);
+  expect(named.headers.get('x-scene-has-brief')).toBe('1');
+  const document = await named.text();
+  expect(document).not.toMatch(/brief/i);
+  expect(() => sceneSchema.parse(JSON.parse(document))).not.toThrow();
+  const takes = await requestAs(user, `/api/scenes/${scene.id}/takes`), { takes: [take] } = await takes.clone().json() as { takes: { id: string }[] };
+  for (const copy of [takes, await requestAs(user, `/api/takes/${take.id}`), await requestAs(user, `/api/projects/${scene.projectId}/scenes`)]) {
+    expect(copy.status).toBe(200);
+    expect(copy.headers.has('x-scene-has-brief')).toBe(false);
+    expect(await copy.text()).not.toMatch(/brief/i);
+  }
   const other = await registerUser('other-brief@example.test');
+  const unnamed = await requestAs(other, `/api/scenes/${scene.id}`);
+  expect([unnamed.status, unnamed.headers.has('x-scene-has-brief')]).toEqual([404, false]);
   const refused = await readBrief(scene.id, other);
   expect(refused.status).toBe(404);
   expect(await refused.text()).not.toContain('Last words');
@@ -140,6 +154,7 @@ it('keeps the whole brief with a free scene for its owner only, outside the scen
 it('answers no brief for a scene without one, and refuses an empty or an oversized brief without writing', async () => {
   const scene = await (await create(input())).json() as Scene;
   expect(await (await readBrief(scene.id)).json()).toEqual({ brief: null });
+  expect((await requestAs(user, `/api/scenes/${scene.id}`)).headers.has('x-scene-has-brief')).toBe(false);
   expect((await readBrief('missing')).status).toBe(404);
   const before = await count('scene_creations');
   expect((await create({ ...input(), brief: '  ' })).status).toBe(400);

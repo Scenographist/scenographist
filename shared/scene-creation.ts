@@ -40,6 +40,10 @@ export type SceneCreation = z.infer<typeof sceneCreationSchema>;
 
 /** GET /api/scenes/:id/brief: the text the scene was started from, for its owner only. */
 export interface SceneBrief { brief: string | null }
+/** Set to "1" on GET /api/scenes/:id when that scene has a brief, so opening Studio
+ * asks nothing more. A header, not a field: the scene document is what takes, reviews
+ * and exports copy, and it must not mention the brief. */
+export const SCENE_HAS_BRIEF_HEADER = 'X-Scene-Has-Brief';
 
 /** What the server knows of a creation request whose reply was lost (#543):
  * GET /api/scene-creations/:requestId. */

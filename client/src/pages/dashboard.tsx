@@ -65,6 +65,13 @@ const stageDescriptions: Record<SceneStage, string> = {
   lit: "Lights, cameras or sightlines for the discipline.",
   handed_off: "Files written for the next tool your department opens.",
 };
+/** When a draft was kept: the time today, with the date on any other day. */
+const keptTime = (iso: string) => {
+  const at = new Date(iso);
+  return at.toDateString() === new Date().toDateString()
+    ? at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : at.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+};
 /** Letter shortcuts stay off while a dialog or sheet is open over the page. */
 const noDialogOpen = () => !document.querySelector('[role="dialog"]');
 
@@ -245,7 +252,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
         <span className="flex flex-wrap items-center gap-x-3 text-xs font-mono text-muted-foreground">
           {written ? <>
             <span data-testid="brief-kept">
-              {replaced ? "Draft not kept · changed in another tab" : keptAt ? `Draft kept ${new Date(keptAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · this device` : "Draft not kept · this browser blocks storage"}
+              {replaced ? "Draft not kept · changed in another tab" : keptAt ? `Draft kept ${keptTime(keptAt)} · this device` : "Draft not kept · this browser blocks storage"}
             </span>
             <button type="button" className="underline underline-offset-4 min-h-11 sm:min-h-0" disabled={uploading} onClick={clearDraft}>Clear draft</button>
           </> : cleared && (

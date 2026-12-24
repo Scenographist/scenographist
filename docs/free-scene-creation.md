@@ -48,8 +48,10 @@ lives in the owner's creation receipt and nowhere else, so there is no migration
 and the scene, its takes, review links and exports do not carry it.
 `GET /api/scenes/:id/brief` answers `{ brief }` to the scene's owner only: the
 receipt's text, or the brief of the breakdown the scene was confirmed from, or
-null. Studio shows it behind Brief in the top bar, and on phones behind Scene
-brief in More. Deleting the scene removes the
+null. Studio shows it behind Brief in the top bar, and below 900 px behind Scene
+brief in More. It asks for the text only when the person opens it: `GET
+/api/scenes/:id` says there is one with the header `X-Scene-Has-Brief: 1`, never
+in the scene itself. Deleting the scene removes the
 text from the receipt; the receipt itself stays, so a replay is still refused.
 
 The sheet proposes a scene name the destination does not already hold (#353).

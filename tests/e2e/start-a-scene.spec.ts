@@ -111,6 +111,7 @@ test('a scene with a brief leaves the top bar its workspace chooser at every wid
   const { id } = await project(context, 'Synthetic pavilion');
   const plain = await emptyScene(context, id, 'Without'), briefed = await emptyScene(context, id, 'With', BRIEF);
   const chooser = page.getByTestId('button-workspace-chooser');
+  const button = page.getByTestId('button-scene-brief');
   const widths: Record<string, number[]> = {};
   for (const made of [plain, briefed]) {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -118,17 +119,56 @@ test('a scene with a brief leaves the top bar its workspace chooser at every wid
     await expect(page.getByRole('button', { name: /^Takes/ }).first()).toBeVisible();
     await expect(page.getByTestId('button-more')).toHaveText(made === briefed ? /scene brief/ : /^(?!.*scene brief)/);
     widths[made.id] = [];
-    for (const width of [320, 360, 390, 640, 768, 1024]) {
+    for (const width of [320, 360, 390, 640, 768, 834, 899, 900, 1024]) {
       await page.setViewportSize({ width, height: 844 });
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
       const box = (await chooser.boundingBox())!;
       widths[made.id].push(Math.round(box.width));
       expect(box.width, `${width}`).toBeGreaterThanOrEqual(44);
       await chooser.click({ trial: true });
+      await expect(button).toBeVisible({ visible: made === briefed && width >= 900 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width}`).toBe(true);
     }
   }
-  expect(widths[briefed.id].slice(0, 4)).toEqual(widths[plain.id].slice(0, 4));
+  // Below 900 px the brief is in More, so the workspace name keeps all of its room.
+  expect(widths[briefed.id].slice(0, 7)).toEqual(widths[plain.id].slice(0, 7));
+  await page.setViewportSize({ width: 834, height: 1112 });
+  const more = page.getByTestId('button-more');
+  await expect(more).toHaveAccessibleName('More: scene brief, apps, draw, voice, jobs, account');
+  await more.click();
+  await expect(page.getByTestId('menu-scene-brief')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('scene-brief-text')).toHaveText(BRIEF);
+  await page.keyboard.press('Escape');
+  await expect(more).toBeFocused();
+});
+
+test('opening a scene, with or without a brief, asks nothing about a brief until it is opened', async ({ page, context }) => {
+  await fixtureOwner(context, 'start-brief-requests');
+  const { id } = await project(context, 'Synthetic pavilion');
+  const asked: string[] = [];
+  page.on('request', request => { const { pathname } = new URL(request.url()); if (pathname.startsWith('/api/')) asked.push(pathname); });
+  const briefReads = () => asked.filter(path => path.endsWith('/brief'));
+  for (const text of [undefined, BRIEF]) {
+    const made = await emptyScene(context, id, text ? 'With' : 'Without', text);
+    asked.length = 0;
+    await page.goto(`/studio/${made.id}`);
+    await expect(page.getByRole('button', { name: /^Takes/ }).first()).toBeVisible();
+    const button = page.getByTestId('button-scene-brief');
+    if (text) await expect(button).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    await expect(button).toHaveCount(text ? 1 : 0);
+    expect(asked).toContain(`/api/scenes/${made.id}`);
+    expect(briefReads()).toEqual([]);
+    if (!text) continue;
+    for (let opened = 0; opened < 2; opened++) {
+      await button.click();
+      await expect(page.getByTestId('scene-brief-text')).toHaveText(BRIEF);
+      await page.keyboard.press('Escape');
+      await expect(button).toBeFocused();
+    }
+    expect(briefReads()).toEqual([`/api/scenes/${made.id}/brief`]);
+  }
 });
 
 test('no control of the brief takes focus behind the row that stays in view', async ({ page, context }) => {
