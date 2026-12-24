@@ -6,6 +6,7 @@ Golden world transforms use trigonometric matrices computed from source scenes.
 This is parser interoperability evidence, not a professional application import.
 """
 import argparse
+import copy
 import io
 import json
 import math
@@ -73,6 +74,93 @@ def read_zip(source, root):
         assert not info.flag_bits & 1, 'encrypted'
     return archive
 
+# Every element the exporter writes, by parent, with its exact attributes and whether it holds text. Anything else is an
+# addition: a receiving application would show or trust something the designer never made.
+SCENE_ELEMENTS = {
+    'GeneralSceneDescription': ({'verMajor', 'verMinor', 'provider', 'providerVersion'}, {'UserData', 'Scene'}),
+    'UserData': (set(), {'Data'}),
+    'Data': ({'provider', 'ver'}, {'Scene', 'SourceObject', 'Aim', 'Warning'}),
+    'Data/Scene': ({'id', 'provenance', 'sourceProvenance'}, set()),
+    'SourceObject': ({'uuid', 'id', 'kind', 'provenance'}, set()),
+    'Aim': ({'object', 'reference', 'pan', 'tilt'}, set()),
+    'Scene': (set(), {'AUXData', 'Layers'}),
+    'AUXData': (set(), {'Position'}),
+    'AUXData/Position': ({'name', 'uuid'}, set()),
+    'Layers': (set(), {'Layer'}),
+    'Layer': ({'name', 'uuid'}, {'ChildList'}),
+    'ChildList': (set(), {'FocusPoint', 'GroupObject', 'Fixture'}),
+    'FocusPoint': ({'name', 'uuid'}, {'Matrix', 'Geometries'}),
+    'Geometries': (set(), set()),
+    'GroupObject': ({'name', 'uuid'}, {'Matrix', 'ChildList'}),
+    'Fixture': ({'name', 'uuid'}, {'Matrix', 'GDTFSpec', 'GDTFMode', 'Focus', 'Position', 'Function', 'FixtureID',
+        'FixtureIDNumeric', 'UnitNumber', 'Addresses', 'Alignments', 'Color', 'CustomId', 'ChildList'}),
+    'Addresses': (set(), {'Address'}),
+    'Alignments': (set(), {'Alignment'}),
+    'Alignment': ({'geometry', 'direction', 'up'}, set()),
+}
+# These hold text and nothing else.
+SCENE_TEXT = {'Warning': set(), 'Matrix': set(), 'GDTFSpec': set(), 'GDTFMode': set(), 'Focus': set(), 'Position': set(),
+    'Function': set(), 'FixtureID': set(), 'FixtureIDNumeric': set(), 'UnitNumber': set(), 'Address': {'break'}, 'Color': set(), 'CustomId': set()}
+# The attributes of the fixture type, channels, geometry and beam are compared value by value in check_profile().
+PROFILE_ELEMENTS = {
+    'GDTF': ({'DataVersion'}, {'FixtureType'}),
+    'FixtureType': (None, {'AttributeDefinitions', 'Wheels', 'PhysicalDescriptions', 'Models', 'Geometries', 'DMXModes', 'Revisions'}),
+    'AttributeDefinitions': (set(), {'FeatureGroups', 'Attributes'}),
+    'FeatureGroups': (set(), {'FeatureGroup'}),
+    'FeatureGroup': ({'Name', 'Pretty'}, {'Feature'}),
+    'Feature': ({'Name'}, set()),
+    'Attributes': (set(), {'Attribute'}),
+    'Attribute': ({'Name', 'Pretty', 'Feature', 'PhysicalUnit'}, set()),
+    'Wheels': (set(), set()),
+    'PhysicalDescriptions': (set(), set()),
+    'Models': (set(), {'Model'}),
+    'Model': ({'Name', 'Length', 'Width', 'Height', 'PrimitiveType'}, set()),
+    'Geometries': (set(), {'Geometry'}),
+    'Geometry': (None, {'Axis', 'Beam'}),
+    'Axis': (None, {'Axis', 'Beam'}),
+    'Beam': (None, set()),
+    'DMXModes': (set(), {'DMXMode'}),
+    'DMXMode': ({'Name', 'Geometry'}, {'DMXChannels', 'Relations', 'FTMacros'}),
+    'DMXChannels': (set(), {'DMXChannel'}),
+    'DMXChannel': (None, {'LogicalChannel'}),
+    'LogicalChannel': (None, {'ChannelFunction'}),
+    'ChannelFunction': (None, set()),
+    'Relations': (set(), set()),
+    'FTMacros': (set(), set()),
+    'Revisions': (set(), set()),
+}
+# Elements that may appear more than once under one parent.
+REPEATED = {'SourceObject', 'Aim', 'Warning', 'Position', 'FocusPoint', 'GroupObject', 'Fixture', 'FeatureGroup', 'Attribute', 'DMXChannel'}
+
+def check_elements(root, elements, text=()):
+    """Nothing in the file beyond what the exporter writes."""
+    def visit(node, parent):
+        where = parent+'/'+node.tag
+        assert not (node.tail or '').strip(), ('unexpected text', where)
+        if where in elements or (node.tag in elements and node.tag not in text):
+            attributes, children = elements.get(where, elements.get(node.tag))
+            assert not (node.text or '').strip(), ('unexpected text', where)
+        else:
+            assert node.tag in text, ('unexpected element', where)
+            attributes, children = text[node.tag], set()
+        assert attributes is None or set(node.attrib) == attributes, ('unexpected attribute', where, sorted(set(node.attrib) ^ attributes))
+        tags = [n.tag for n in node]
+        for tag in tags:
+            assert tag in children, ('unexpected element', where+'/'+tag)
+            assert tag in REPEATED or tags.count(tag) == 1, ('unexpected element', where+'/'+tag, 'more than one')
+        for child in node:
+            visit(child, node.tag)
+    visit(root, '')
+
+WARNINGS = [
+    'MVR uses generic visual-only GDTF bodies and synthetic dimmer/pan/tilt modes, not manufacturer-verified profiles or hardware patch definitions.',
+    'MVR preserves mounting rotation and a separate focus target; importer focus/fixture replacement behaviour needs application verification.',
+    'MVR rig export omits scenery, truss geometry, photometric calibration, cues, protocols and rigging certification. Source provenance in UserData may be discarded by other applications.',
+]
+HIDDEN_WARNING = 'Hidden fixtures are omitted from the MVR rig.'
+FEATURES = {'Dimmer': ('Dimmer', 'Dimmer', 'Dimmer'), 'Position': ('Position', 'Position', 'PanTilt')}
+ATTRIBUTES = {'Dimmer': ('Dim', 'Dimmer.Dimmer', 'None'), 'Pan': ('P', 'Position.PanTilt', 'Angle'), 'Tilt': ('T', 'Position.PanTilt', 'Angle')}
+
 # Written out here rather than read from the exporter: every attribute a profile's behaviour or claims depend on.
 CHANNEL = {'DMXBreak': '1', 'Highlight': 'None'}
 LOGICAL = {'Snap': 'No', 'Master': 'None', 'MibFade': '0', 'DMXChangeTimeLimit': '0'}
@@ -89,8 +177,12 @@ def check_profile(description, kind, beam_angle):
     expected = {'Name': PROFILES[kind][0], 'ShortName': label, 'LongName': label, 'Manufacturer': 'Scenographist',
         'Description': f'Generic {kind} profile written by Scenographist', 'Thumbnail': '', 'RefFT': '', 'CanHaveChildren': 'No'}
     assert {k: v for k, v in fixture.attrib.items() if k != 'FixtureTypeID'} == expected, ('profile text', dict(fixture.attrib))
-    physical = fixture.find('PhysicalDescriptions')
-    assert physical is not None and len(physical) == 0, ('physical description', 'a generic profile has none')
+    groups = [(n.get('Name'), n.get('Pretty'), *(f.get('Name') for f in n)) for n in description.iter('FeatureGroup')]
+    assert groups == [FEATURES['Dimmer'], *([FEATURES['Position']] if moving else [])], ('attribute definitions', groups)
+    attributes = [(n.get('Name'), n.get('Pretty'), n.get('Feature'), n.get('PhysicalUnit')) for n in description.iter('Attribute')]
+    assert attributes == [(name, *ATTRIBUTES[name]) for name, _, _ in PROFILES[kind][2]], ('attribute definitions', attributes)
+    model = description.find('.//Model')
+    assert (model.get('Name'), model.get('PrimitiveType')) == ('Body', 'Cube'), ('model', dict(model.attrib))
     for channel in description.iter('DMXChannel'):
         assert {k: v for k, v in channel.attrib.items() if k not in ('Offset', 'Geometry', 'InitialFunction')} == CHANNEL, ('channel settings', dict(channel.attrib))
         assert [n.tag for n in channel] == ['LogicalChannel'], ('channel settings', 'one logical channel')
@@ -124,10 +216,11 @@ def verify(path, rig):
     mappings = {n.get('uuid'): n for n in root.findall('./UserData/Data/SourceObject')}
     assert root.find('./UserData/Data/Scene').get('provenance') == 'visual only'
     assert root.find('./UserData/Data/Scene').get('id') == scene['id'], 'another scene'
-    warnings = ' '.join(n.text or '' for n in root.findall('./UserData/Data/Warning'))
-    for phrase in ('not manufacturer-verified', 'needs application verification', 'photometric calibration', 'rigging certification'):
-        assert phrase in warnings, ('warning missing', phrase)
+    hidden = any(o['kind'] == 'fixture' and not o['visible'] for o in scene['objects'])
+    warnings = [n.text for n in root.findall('./UserData/Data/Warning')]
+    assert warnings == WARNINGS+([HIDDEN_WARNING] if hidden else []), ('warnings', warnings)
     # The walk below starts at the layer, so a layer transform would move the whole rig unseen.
+    assert len(root.findall('./Scene/Layers/Layer')) == 1, 'layer count'
     assert all(n.find('Matrix') is None for n in root.findall('./Scene/Layers/Layer')), 'layer transform'
     # Use the common prose/XSD representation even for position-reference-only
     # groups, whose fixtures need not be their scene-graph children.
@@ -221,6 +314,7 @@ def verify(path, rig):
                 assert beam.get('BeamType') == beam_type, ('beam type', sid)
                 assert beam.get('LuminousFlux') is None, 'photometric value on a generic profile'
                 check_profile(description, p['type'], p['beamAngle'])
+                check_elements(description, PROFILE_ELEMENTS)
                 assert [(m.length, m.width, m.height) for m in profile.models] == [(0.3,0.3,0.4)] # metres, not MVR mm
                 checked_profiles.add(node.gdtf_spec)
             if node.child_list:
@@ -229,6 +323,13 @@ def verify(path, rig):
         walk(layer.child_list, IDENTITY)
     assert fixture_ids == {o['id'] for o in scene['objects'] if o['kind'] == 'fixture' and o['visible']}
     assert seen == set(source)
+    # Nothing beside the objects walked: one focus point per fixture, one source record per object, and no unused position.
+    assert sorted(focuses) == sorted(n.text for n in root.findall('.//Fixture/Focus')), 'focus points'
+    assert sorted(n.get('id') for n in root.findall('./UserData/Data/SourceObject')) == sorted(seen), 'source records'
+    assert set(positions) == {n.text for n in root.findall('.//Fixture/Position')}, 'unused position'
+    assert root.find('./Scene/Layers/Layer').get('name') == scene['title']+' rig', 'layer name'
+    assert all(n.text == '0' for n in root.iter('CustomId')), 'custom id'
+    check_elements(root, SCENE_ELEMENTS, SCENE_TEXT)
     return {'rig': rig['id'], 'objects': len(seen), 'fixtures': len(fixture_ids), 'gdtf_profiles': len(checked_profiles), 'result': 'passed'}
 
 def other(values, current):
@@ -285,9 +386,23 @@ def edit_every(tag, name, value):
             node.set(name, value)
     return edit
 
-def physical_description(root):
-    ET.SubElement(root.find('.//PhysicalDescriptions'), 'Emitters')
+def add(path, tag, attributes=None, text=None):
+    def edit(root):
+        ET.SubElement(root.find(path), tag, attributes or {}).text = text
+    return edit
 
+def second_mode(root):
+    modes = root.find('.//DMXModes')
+    extra = copy.deepcopy(modes[0])
+    extra.set('Name', 'Other mode')
+    modes.append(extra)
+
+def second_model(root):
+    models = root.find('.//Models')
+    models.append(copy.deepcopy(models[0]))
+    models[1].set('Name', 'Other')
+
+NEW_ID = '11111111-2222-4333-8444-555555555555'
 BEAM = './/Beam'
 # Edits to the scene file, and to every GDTF profile that has what they change. verify() must refuse each one.
 SCENE_EDITS = {
@@ -300,7 +415,16 @@ SCENE_EDITS = {
     'wrong-dmx-break': ('concert', edit_attribute('.//Fixture/Addresses/Address', 'break', '3'), 'addresses'),
     'wrong-function': ('concert', edit_text('.//Fixture/Function', lambda _: 'other'), 'function'),
     'another-scene': ('concert', edit_attribute('./UserData/Data/Scene', 'id', 'other'), 'another scene'),
-    'warning-removed': ('concert', edit_text('./UserData/Data/Warning', lambda _: 'Certified.'), 'warning missing'),
+    'warning-removed': ('concert', edit_text('./UserData/Data/Warning', lambda _: 'Certified.'), 'warnings'),
+    'added-certification': ('concert', add('./UserData/Data', 'Warning', text='Certified by manufacturer'), 'warnings'),
+    'added-truss': ('concert', add('.//Layer/ChildList', 'Truss', {'name': 'Extra', 'uuid': NEW_ID}), 'unexpected element'),
+    'added-scene-object': ('concert', add('.//Layer/ChildList', 'SceneObject', {'name': 'Extra', 'uuid': NEW_ID}), 'unexpected element'),
+    'added-layer': ('concert', add('.//Layers', 'Layer', {'name': 'Extra', 'uuid': NEW_ID}), 'layer count'),
+    'added-position': ('concert', add('.//AUXData', 'Position', {'name': 'Extra', 'uuid': NEW_ID}), 'unused position'),
+    'inverted-pan': ('concert', add('.//Fixture', 'DMXInvertPan', text='true'), 'unexpected element'),
+    'added-gobo': ('concert', add('.//Fixture', 'Gobo', {'rotation': '0'}, 'gobo.png'), 'unexpected element'),
+    'custom-command': ('concert', add('.//Fixture', 'CustomCommands'), 'unexpected element'),
+    'added-attribute': ('concert', edit_attribute('.//Fixture', 'multipatch', NEW_ID), 'unexpected attribute'),
 }
 PROFILE_EDITS = {
     'pan-tilt-swapped': ('concert', pan_tilt, 'channels'),
@@ -319,7 +443,15 @@ PROFILE_EDITS = {
     'invented-power': ('concert', edit_attribute(BEAM, 'PowerConsumption', '1000'), 'beam values'),
     'wrong-lamp-type': ('concert', edit_attribute(BEAM, 'LampType', 'Tungsten'), 'beam values'),
     'certified-description': ('concert', edit_attribute('./FixtureType', 'Description', 'Certified fixture'), 'profile text'),
-    'physical-description': ('concert', physical_description, 'physical description'),
+    'physical-description': ('concert', add('.//PhysicalDescriptions', 'Emitters'), 'unexpected element'),
+    'second-mode': ('concert', second_mode, 'unexpected element'),
+    'second-model': ('concert', second_model, 'unexpected element'),
+    'colour-wheel': ('concert', add('.//Wheels', 'Wheel', {'Name': 'Colours'}), 'unexpected element'),
+    'rdm-protocol': ('concert', add('./FixtureType', 'Protocols'), 'unexpected element'),
+    'mode-relation': ('concert', add('.//Relations', 'Relation', {'Name': 'Extra'}), 'unexpected element'),
+    'false-revision': ('concert', add('.//Revisions', 'Revision', {'Text': 'Verified by manufacturer'}), 'unexpected element'),
+    'wrong-model-shape': ('concert', edit_attribute('.//Model', 'PrimitiveType', 'Cylinder'), 'model'),
+    'wrong-attribute-unit': ('concert', edit_every('Attribute', 'PhysicalUnit', 'Speed'), 'attribute definitions'),
 }
 
 def edited_file_check(path, rig, kind):
