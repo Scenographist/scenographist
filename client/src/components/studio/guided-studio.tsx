@@ -88,7 +88,7 @@ export function WorkspaceSwitch({ value, onChange, guidedRef, advancedRef, class
 export function GuidedStudio({
   scene, selected, tool, mobile, onSelect, setSelected, onEdit, disabled, assetUrl, history,
   connection, refusedMessage, refusedBanner, view, onViewChange, goTo, onCamera, onWorkspace, onNext,
-  tools, placeKeyAvailable, guidedRef, walkAvailable, edited = new Set<string>(),
+  tools, placeKeyAvailable, guidedRef, walkAvailable, edited = new Set<string>(), noted, fieldDrafts,
 }: {
   scene: Scene;
   selected: string[];
@@ -116,6 +116,10 @@ export function GuidedStudio({
   walkAvailable: boolean;
   /** #137: objects edited during this visit, marked "edited" in the list. */
   edited?: ReadonlySet<string>;
+  /** #156: objects with a draft note from Field. */
+  noted?: ReadonlySet<string>;
+  /** #156: what Field left in this browser, for one object or for the scene. */
+  fieldDrafts?: (objectId?: string) => ReactNode;
 }) {
   const units = useDisplayUnits();
   const ids = useId();
@@ -408,6 +412,7 @@ export function GuidedStudio({
             contextLostHint="Scene objects stay in the object list and the size panel still edits. Your scene is safe."
             restartFocus={() => list.current?.focusRow() ?? false}
             minimalReadouts
+            planZoom="controls"
             onUnavailable={setLost}
             // Clear of the scene controls, the list or size panel, and the selection bar.
             noticeInset={mobile ? "inset-x-1 bottom-1 top-14" : "bottom-14 left-[21rem] right-2 top-14"}
@@ -415,7 +420,7 @@ export function GuidedStudio({
         </div>
         {/* Focus order (#137): the object list, then Plan/3D and the scene controls. */}
         {!mobile && <GuidedObjectList ref={list} scene={scene} objects={objects} selected={selected} edited={edited} mobile={false}
-          hidden={panelOpen && !!object}
+          hidden={panelOpen && !!object} noted={noted}
           onSelect={selectFromList} onOpen={openFromList} announce={announce} />}
         <div role="toolbar" aria-label="Scene controls" className="absolute left-2 top-2 z-20 flex flex-wrap items-center gap-1">
           {!mobile && viewSwitch}
@@ -459,6 +464,7 @@ export function GuidedStudio({
               <p id={`${ids}-rehearse`} className="text-muted-foreground">Rehearse opens the score dock in Advanced. Opening it saves nothing and starts no job.</p>
               <p id={`${ids}-render`} className="text-muted-foreground">Render needs an admitted render recipe and an approved quote. No render submission is connected here.</p>
             </section>
+            {fieldDrafts?.()}
             <section aria-labelledby={`${ids}-left`} className="space-y-1">
               <h3 id={`${ids}-left`} className="uppercase tracking-wider text-muted-foreground">Left the default view</h3>
               <ul className="space-y-0.5">
@@ -547,6 +553,7 @@ export function GuidedStudio({
                 {mobile ? "Place, then tap the plan. No drag needed." : "Arrow keys nudge · Shift for 1.0 m · Place, then click the plan, no drag."}
               </p>
             </div>
+            {fieldDrafts?.(object.id)}
             <Button size="sm" variant="ghost" type="button" className={cn("px-0", mobile && "min-h-11")} onClick={() => onWorkspace("advanced")}>
               Rotation, material and history · Advanced
             </Button>
@@ -572,7 +579,7 @@ export function GuidedStudio({
         </div>}
       </div>
       {mobile && <GuidedObjectList ref={list} scene={scene} objects={objects} selected={selected} edited={edited} mobile
-        roomy={lost && !(panelOpen && !!object) && !toolsOpen}
+        roomy={lost && !(panelOpen && !!object) && !toolsOpen} noted={noted}
         onSelect={selectFromList} onOpen={openFromList} announce={announce} />}
       </div>
       {mobile && (

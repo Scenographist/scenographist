@@ -49,7 +49,9 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   announce: (text: string) => void;
   /** Phone: the 3D view is lost, so the list takes most of its room (#137). */
   roomy?: boolean;
-}>(function GuidedObjectList({ scene, objects, selected, edited, mobile, onSelect, onOpen, announce, hidden = false, roomy = false }, ref) {
+  /** Objects with a Field draft note, marked "note" (#156). */
+  noted?: ReadonlySet<string>;
+}>(function GuidedObjectList({ scene, objects, selected, edited, mobile, onSelect, onOpen, announce, hidden = false, roomy = false, noted }, ref) {
   useDisplayUnits();
   const ids = useId();
   const [filter, setFilter] = useState("");
@@ -227,6 +229,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
                   {/* Status in words too: the dot alone is colour. */}
                   <span className="mr-1">{object.status}</span>
                   {changed && <span className="mr-1 text-foreground">edited</span>}
+                  {noted?.has(object.id) && <span className="mr-1">note</span>}
                   {on && <span className="mr-1 text-primary">selected</span>}
                   {formatLength(object.size.width)}
                 </span>

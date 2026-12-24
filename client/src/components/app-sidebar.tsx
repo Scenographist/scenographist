@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { Activity, Box, Clapperboard, FileCheck2, Plug, PenLine } from "lucide-react";
 import { Link } from "wouter";
 import logoImage from "@assets/logo-light@2x_1768752514901.webp";
@@ -11,6 +12,7 @@ import {
   SidebarMenuItem,
   SidebarHeader,
   SidebarFooter,
+  useSidebar,
 } from "@/components/ui/sidebar";
 import { useAuth } from "@/hooks/use-auth";
 import { isSuperAdmin } from "@/components/admin/api";
@@ -25,13 +27,37 @@ const icons: Record<WorkspaceId, React.ComponentType<{ className?: string }>> = 
   operations: Activity,
 };
 
+const SHORT_LANDSCAPE = "(max-height: 500px) and (orientation: landscape)";
+
+/** #156: Field on a phone on its side needs the rail's width for the scene. The
+ * rail closes on entry and comes back on rotation or on leaving Field; its
+ * button and shortcut still open it meanwhile. */
+function useFieldRail(field: boolean) {
+  const { open, setOpen } = useSidebar();
+  const now = useRef({ open, setOpen });
+  now.current = { open, setOpen };
+  const closed = useRef(false);
+  useEffect(() => {
+    const query = window.matchMedia(SHORT_LANDSCAPE);
+    const apply = () => {
+      if (field && query.matches) {
+        if (now.current.open) { closed.current = true; now.current.setOpen(false); }
+      } else if (closed.current) { closed.current = false; now.current.setOpen(true); }
+    };
+    apply();
+    query.addEventListener("change", apply);
+    return () => query.removeEventListener("change", apply);
+  }, [field]);
+}
+
 /**
  * The rail (#149) keeps only Scenes and the active workspace: the open one, or
  * the returning user's last one. Apps, Draw, Voice, Jobs and Account are in
  * More; other workspaces are in the breadcrumb chooser and Commands.
  */
 export function AppSidebar() {
-  const { location, current, sceneId } = useShellLocation();
+  const { location, search, current, sceneId } = useShellLocation();
+  useFieldRail(current === "studio" && new URLSearchParams(search).get("field") === "1");
   const last = useLastWorkspace();
   const { user } = useAuth();
   const operator = isSuperAdmin(user);

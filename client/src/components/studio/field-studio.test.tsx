@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Scene, SceneObject } from "@shared/scene";
 import { handleShortcut } from "@/lib/shortcuts";
 import { FieldStudio, type FieldPanel, type FieldView } from "./field-studio";
-import { FIELD_NOTES_KEY, attachToNote, readFieldNotes, storeFieldNotes, useFieldNotes, withFieldNote } from "./field-notes";
+import { FIELD_NOTES_KEY, attachToNote, readFieldNotes, storeFieldNotes, useFieldMeasurement, useFieldNotes, withFieldNote } from "./field-notes";
 
 // WebGL is not available here; the stand-in records what Field hands it.
 const viewports: { view?: string; goTo?: unknown; onCamera?: unknown; onDistanceMeasured?: (metres: number | null) => void }[] = [];
@@ -52,11 +52,11 @@ it("useFieldNotes stores as the person types and follows the scene", () => {
   expect(result.current[0]).toEqual({ "Vitrine 4": "Draft" });
 });
 
-function renderField(options: { selected?: string[]; panel?: FieldPanel; history?: Partial<Parameters<typeof FieldStudio>[0]["history"]>; notes?: Record<string, string>; measurement?: number | null; view?: FieldView } = {}) {
-  const calls = { panels: [] as FieldPanel[], views: [] as FieldView[], notes: [] as [string, string][], comments: [] as string[], exits: 0, measurements: [] as (number | null)[] };
+function renderField(options: { scene?: Scene; selected?: string[]; panel?: FieldPanel; history?: Partial<Parameters<typeof FieldStudio>[0]["history"]>; notes?: Record<string, string>; measurement?: number | null; view?: FieldView } = {}) {
+  const calls = { panels: [] as FieldPanel[], views: [] as FieldView[], notes: [] as [string, string][], comments: [] as string[], edits: [] as unknown[], exits: 0, measurements: [] as (number | null)[] };
   const props = {
-    scene, selected: options.selected ?? [], tool: "select" as const, panel: options.panel ?? null,
-    onPanelChange: (p: FieldPanel) => calls.panels.push(p), onSelect: () => {}, onEdit: () => {}, onTool: () => {},
+    scene: options.scene ?? scene, selected: options.selected ?? [], tool: "select" as const, panel: options.panel ?? null,
+    onPanelChange: (p: FieldPanel) => calls.panels.push(p), onSelect: () => {}, onEdit: (ops: unknown[]) => void calls.edits.push(ops), onTool: () => {},
     onComment: (id: string) => calls.comments.push(id), onExit: () => { calls.exits++; },
     onTakes: () => {}, onShare: () => {}, onExport: () => {}, inspector: null, jobs: [], disabled: false, assetUrl: (k: string) => k,
     history: { pending: false, canUndo: false, canRedo: false, undo: async () => {}, redo: async () => {}, ...options.history }, connection: "live",
@@ -83,7 +83,7 @@ it("has a slim Back and saved header, one Plan/3D switch and the thumb actions S
   // Nothing selected: Note is unavailable, and nothing is offered for Dimensions.
   expect((screen.getByRole("button", { name: "Note N" }) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.queryByRole("button", { name: "Dimensions" })).toBeNull();
-  // Plan opens north-up on the scene; only 3D carries the camera.
+  // Plan stays north-up; only 3D carries the camera.
   expect(viewports.at(-1)).toMatchObject({ view: "plan", goTo: undefined, onCamera: undefined });
   fireEvent.click(screen.getByRole("button", { name: /Back\s*to Studio/ }));
   expect(calls.exits).toBe(1);
@@ -103,9 +103,32 @@ it("names the selection with its size and opens Dimensions", () => {
   expect(strip.textContent).toContain("Vitrine 4 · selected");
   expect(strip.textContent).toContain("1.2 m × 0.6 m × 1.1 m · draft note");
   fireEvent.click(screen.getByRole("button", { name: "Dimensions" }));
-  expect(calls.panels).toEqual(["inspect"]);
+  expect(calls.panels).toEqual(["dimensions"]);
   fireEvent.click(screen.getByRole("button", { name: "Note N" }));
-  expect(calls.panels).toEqual(["inspect", "note"]);
+  expect(calls.panels).toEqual(["dimensions", "note"]);
+});
+
+it("Dimensions is a short sheet with the three sizes; the full inspector is one step on", () => {
+  const calls = renderField({ selected: ["Vitrine 4"], panel: "dimensions" });
+  const sheet = screen.getByRole("dialog", { name: "Dimensions of Vitrine 4" });
+  expect(Array.from(sheet.querySelectorAll("input"), i => [i.getAttribute("aria-label"), i.value])).toEqual([["Width", "1.2"], ["Depth", "0.6"], ["Height", "1.1"]]);
+  const width = screen.getByLabelText("Width");
+  expect(document.activeElement).toBe(width);
+  fireEvent.change(width, { target: { value: "1.4" } });
+  fireEvent.blur(width);
+  expect(calls.edits).toEqual([[{ type: "resize", id: "Vitrine 4", size: { width: 1.4, height: 1.1, depth: 0.6 } }]]);
+  fireEvent.click(screen.getByRole("button", { name: "All properties" }));
+  expect(calls.panels).toEqual(["inspect"]);
+});
+
+it("does not offer an edit of fixed sizes, and opens the inspector for a part, whose size is its mesh's", () => {
+  renderField({ selected: ["Vitrine 4"], panel: "dimensions", scene: { ...scene, objects: [object("Vitrine 4", { locked: true })] } });
+  expect((screen.getByLabelText("Width") as HTMLInputElement).matches(":disabled")).toBe(true);
+  expect(screen.getByText(/These sizes are fixed/)).toBeTruthy();
+  cleanup();
+  const calls = renderField({ selected: ["Leg"], scene: { ...scene, objects: [object("Leg", { kind: "part", params: { name: "Leg" } })] } });
+  fireEvent.click(screen.getByRole("button", { name: "Dimensions" }));
+  expect(calls.panels).toEqual(["inspect"]);
 });
 
 it("drafts a note as the person types, attaches the measurement and posts only through review", () => {
@@ -144,4 +167,13 @@ it("undoes and redoes by key and button with every sheet closed, and registers t
   handleShortcut(new KeyboardEvent("keydown", { key: "z", ctrlKey: true }));
   expect(undo).toHaveBeenCalledTimes(3);
   expect(screen.getByTestId("guided-save-state").textContent).toBe("!Not saved yet");
+});
+
+it("keeps the measurement until the geometry changes, wherever that happens", () => {
+  const { result, rerender } = renderHook(({ scene }) => useFieldMeasurement(scene), { initialProps: { scene: scene as Scene | undefined } });
+  act(() => result.current[1](5));
+  rerender({ scene: { ...scene, revision: 3, objects: scene.objects.map(o => ({ ...o, name: `${o.name} renamed` })) } });
+  expect(result.current[0]).toBe(5);
+  rerender({ scene: { ...scene, revision: 4, objects: scene.objects.map(o => ({ ...o, position: { ...o.position, x: 1 } })) } });
+  expect(result.current[0]).toBeNull();
 });

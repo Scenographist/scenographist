@@ -8,6 +8,9 @@ import type { Scene, SceneObjectInput } from '../../shared/scene';
 // #156 Session 1 design pass: Field is one canvas with a Plan/3D switch, a
 // slim Back and saved header, thumb actions Select, Measure, Note and More,
 // and temporary sheets. Synthetic scene only.
+// Frames are being drawn: the viewport's own frame count over the last 0.75 s.
+// Field shows no frame rate (#156), so it is read from the element.
+const drawing = (page: Page) => expect(page.getByLabel('Scene viewport').first()).toHaveAttribute('data-render-stats', /^[1-9]\d* fps/);
 let group = 0;
 async function fixture(context: BrowserContext) {
   await fixtureOwner(context, `field-design-${group++}`);
@@ -53,7 +56,7 @@ test('with the dock expanded before, Field keeps 55% of 390×844 for the model; 
     await expect(page.getByRole('button', { name: 'Back to Studio', exact: true })).toBeVisible();
     await expect(page.getByTestId('studio-field-mode').getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
     const viewport = page.getByTestId('field-viewport'), canvas = viewport.locator('canvas');
-    await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();
+    await drawing(page);
     await expect.poll(async () => {
       const [rendered, area] = await Promise.all([canvas.boundingBox(), viewport.boundingBox()]);
       return !!rendered && !!area && Math.abs(rendered.height - area.height) < 1 && rendered.y >= 0 && rendered.y + rendered.height <= 844;
@@ -140,7 +143,7 @@ test('320×568 and landscape keep the model and the four thumb actions; More hol
     for (const [width, height] of [[320, 568], [844, 390]] as const) {
       await page.setViewportSize({ width, height });
       const canvas = page.getByTestId('field-viewport').locator('canvas');
-      await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();
+      await drawing(page);
       await expect.poll(async () => { const b = await canvas.boundingBox();return !!b && b.y + b.height <= height + .5 && b.height / height >= .55; }).toBe(true);
       for (const name of ['Select', 'Measure', 'Note', 'More']) {
         const button = action(page, name);await expect(button).toBeInViewport({ ratio: 1 });
@@ -157,9 +160,20 @@ test('320×568 and landscape keep the model and the four thumb actions; More hol
     await more.getByRole('button', { name: /^Find object/ }).tap();
     await expect(page.getByRole('dialog', { name: 'Choose an object' })).toBeVisible();
     await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).tap();await expect(action(page, 'Select')).toBeFocused();
-    // Dimensions opens the inspector; closing returns focus to Dimensions.
+    // Dimensions opens on the sizes; All properties goes on to the inspector,
+    // and closing either returns focus to Dimensions.
     const dimensions = page.getByTestId('field-selection').getByRole('button', { name: 'Dimensions', exact: true });
-    await dimensions.tap();await expect(page.getByRole('dialog', { name: 'More tools' }).getByLabel('Name', { exact: true })).toHaveValue('Vitrine 4');
+    await dimensions.tap();
+    const sizes = page.getByRole('dialog', { name: 'Dimensions of Vitrine 4' });
+    await expect(sizes.getByLabel('Width', { exact: true })).toBeFocused();
+    await expect(sizes.getByLabel('Name', { exact: true })).toHaveCount(0);
+    for (const [label, value] of [['Width', '1.2'], ['Depth', '0.6'], ['Height', '1.1']]) {
+      await expect(sizes.getByLabel(label, { exact: true })).toHaveValue(value);
+      await expect(sizes.getByLabel(label, { exact: true })).toBeInViewport({ ratio: 1 });
+    }
+    await sizes.getByRole('button', { name: 'Close', exact: true }).tap();await expect(dimensions).toBeFocused();
+    await dimensions.tap();await sizes.getByRole('button', { name: 'All properties', exact: true }).tap();
+    await expect(page.getByRole('dialog', { name: 'More tools' }).getByLabel('Name', { exact: true })).toHaveValue('Vitrine 4');
     await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).tap();await expect(dimensions).toBeFocused();
     expect((await f.read()).objects).toEqual(f.scene.objects);
   } finally { await context.close(); }

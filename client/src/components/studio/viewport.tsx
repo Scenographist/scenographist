@@ -28,6 +28,7 @@ import "./primitives";
 import { WorldGeneratingStatus } from "./world-status";
 import { modelLoaded, stillWanted, useModelFailureNotice, withFailure, withoutFailure, type ModelFailure } from "./model-failures";
 import { OutlinePlan } from "./outline-plan";
+import { MAX_PLAN_ZOOM, MIN_PLAN_ZOOM, PlanZoomControls, fitZoom, planViews, usePlanZoom, zoomStep } from "./plan-zoom";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Button } from "@/components/ui/button";
 import { canonicalRotation, rotationAngle } from "@/lib/rotation";
@@ -144,11 +145,15 @@ interface Props {
    * its object list). Returns false to fall back to the viewport itself. */
   restartFocus?: () => boolean;
   /** Guided (#5): no fps/tris or caption lines, and readouts sit clear of the
-   * selection bar along the bottom edge. */
-  minimalReadouts?: boolean;
+   * selection bar along the bottom edge. "scale" (Field, #156) keeps only the
+   * scale bar: its strip already names the selection and its size. */
+  minimalReadouts?: boolean | "scale";
   /** Where the "3D paused" notice goes, clear of what the page draws over the
    * canvas, as inset classes (#137). */
   noticeInset?: string;
+  /** #156: Plan opens at the zoom and centre it was left at, with its keys.
+   * "controls" also draws the zoom buttons, readout and Fit on the canvas. */
+  planZoom?: "keys" | "controls";
   /** Cap the backing buffer without changing the CSS layout or picking coordinates. */
   maxPixelRatio?: number;
 }
@@ -189,6 +194,7 @@ export function Viewport({
   restartFocus,
   minimalReadouts = false,
   noticeInset,
+  planZoom,
   maxPixelRatio = 2,
 }: Props) {
   useDisplayUnits();
@@ -341,6 +347,17 @@ export function Viewport({
       orbit.target.copy(
         savedPose?.target ?? new THREE.Vector3(0, scene.bounds.height / 4, 0),
       );
+    const kept = plan && planZoom && !cameraState.current ? planViews.get(scene.id) : undefined;
+    if (kept) {
+      camera.position.set(kept.x, camera.position.y, kept.z);
+      orbit.target.set(kept.x, 0, kept.z);
+      camera.zoom = kept.zoom;
+    }
+    if (plan && planZoom) {
+      orbit.minZoom = MIN_PLAN_ZOOM;
+      orbit.maxZoom = MAX_PLAN_ZOOM;
+      orbit.addEventListener("change", () => planViews.set(scene.id, { zoom: camera.zoom, x: orbit.target.x, z: orbit.target.z }));
+    }
     if (cameraPose) orbit.enabled = false;
     camera.updateProjectionMatrix();
     orbit.update();
@@ -1198,12 +1215,27 @@ export function Viewport({
   }, [goTo?.key]);
   const unavailable = !!error || contextLost;
   useEffect(() => onUnavailable?.(unavailable), [unavailable, onUnavailable]);
+  const zoomPercent = usePlanZoom(scene.id);
+  /** Zoom the Plan about its centre; `fit` also brings the scene back to it. */
+  const zoomPlan = (zoom: (current: number, camera: THREE.OrthographicCamera) => number, fit = false) => {
+    const three = live.current;
+    if (!three || !(three.camera instanceof THREE.OrthographicCamera)) return;
+    const { camera, orbit } = three;
+    camera.zoom = zoom(camera.zoom, camera);
+    if (fit) {
+      camera.position.set(0, camera.position.y, 0);
+      orbit.target.set(0, 0, 0);
+    }
+    camera.updateProjectionMatrix();
+    orbit.update();
+    planViews.set(scene.id, { zoom: camera.zoom, x: orbit.target.x, z: orbit.target.z });
+  };
   const settings = blockoutSettings(scene);
   const bar = metrePixels > 0 ? scaleBarLength(metrePixels) : 0;
   const box = combinedBox(scene.objects.filter((o) => selected.includes(o.id)));
   const bridge = useViewportBridge();
   return (
-    <div className="relative h-full min-h-[160px] overflow-hidden" role="group" aria-label="Scene viewport" tabIndex={-1}>
+    <div className="relative h-full min-h-[160px] overflow-hidden" role="group" aria-label="Scene viewport" tabIndex={-1} data-render-stats={stats || undefined}>
       {/* A canvas without its context is painted white by some browsers. */}
       <div ref={host} className={`absolute inset-0 ${contextLost ? "invisible" : ""}`} />
       <div ref={dimensions} className="absolute inset-0 pointer-events-none overflow-hidden">
@@ -1290,11 +1322,11 @@ export function Viewport({
         <RestoredNotice revision={scene.revision} selection={scene.objects.filter((o) => selected.includes(o.id)).map((o) => o.name)}
           below={!!noticeInset} onDismiss={() => setRestored(false)} />
       )}
-      <div className={`absolute ${minimalReadouts ? "bottom-16" : "bottom-3"} left-3 pointer-events-none text-[11px] font-mono text-gray-300 space-y-1`}>
+      <div className={`absolute ${minimalReadouts === true ? "bottom-16" : "bottom-3"} left-3 pointer-events-none text-[11px] font-mono text-gray-300 space-y-1`}>
         {!minimalReadouts && <p>{stats}</p>}
         {!minimalReadouts && <p>
           {plan
-            ? "Plan · 1 m grid, 5 m majors"
+            ? `Plan · 1 m grid, 5 m majors${planZoom ? ` · ${zoomPercent}%` : ""}`
             : `Y up · grid spacing ${formatLength(1)} · scale figure ${formatLength(1.75)}`}
         </p>}
         {plan && bar > 0 && (
@@ -1308,7 +1340,7 @@ export function Viewport({
             <span>{formatLength(bar)}</span>
           </div>
         )}
-        {box && (
+        {box && minimalReadouts !== "scale" && (
           <p>
             Selection · W {formatLength(box.max.x - box.min.x)} · D{" "}
             {formatLength(box.max.z - box.min.z)} · H{" "}
@@ -1324,6 +1356,11 @@ export function Viewport({
           </p>
         )}
       </div>
+      {plan && planZoom && !unavailable && (
+        <PlanZoomControls sceneId={scene.id} hidden={planZoom === "keys"} className="absolute bottom-2 right-2"
+          onStep={(direction) => zoomPlan((zoom) => zoomStep(zoom, direction))}
+          onFit={() => zoomPlan((_, camera) => fitZoom(scene.bounds, { width: camera.right - camera.left, height: camera.top - camera.bottom }), true)} />
+      )}
 
       {plan && scene.discipline === "architecture" && (
         <div

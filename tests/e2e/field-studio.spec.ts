@@ -6,6 +6,9 @@ import { rendererInfo } from './renderer-info';
 import { checkedScene } from './scene-read';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 
+// Frames are being drawn: the viewport's own frame count over the last 0.75 s.
+// Field shows no frame rate (#156), so it is read from the element.
+const drawing = (page: Page) => expect(page.getByLabel('Scene viewport').first()).toHaveAttribute('data-render-stats', /^[1-9]\d* fps/);
 let group = 0;
 async function fixture(context: BrowserContext, saved = true) {
   await fixtureOwner(context, `field-studio-${group++}`);
@@ -143,7 +146,7 @@ test('real opt-in Studio gives the canvas 60% of screen height and keeps primary
     for (const [width, height] of [[390, 844], [844, 390], [320, 568], [1440, 900]] as const) {
       await page.setViewportSize({ width, height });
       const canvas = page.getByTestId('field-viewport').locator('canvas');
-      await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();
+      await drawing(page);
       // ResizeObserver follows CSS layout. An old, oversized canvas can pass a
       // height-only assertion before it shrinks, so require the actual fit too.
       await expect.poll(async () => {
@@ -242,7 +245,7 @@ test('field measurement follows imperial display and the inspector stays editabl
   for(const[label,value]of[['Point A x','0 m'],['Point A y','0 m'],['Point A z','0 m'],['Point B x','3 ft'],['Point B y','4 ft'],['Point B z','0 m']]){await measure.getByLabel(label,{exact:true}).fill(value);await measure.getByLabel(label,{exact:true}).press('Tab');}
   await key(measure.getByRole('button',{name:'Measure coordinates',exact:true}));await expect(page.getByTestId('field-measurement')).toHaveText(`Scene distance 5' 0"`);
   expect((await f.read()).objects).toEqual(f.scene.objects);
-  const canvas=page.getByTestId('field-viewport').locator('canvas');await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();
+  const canvas=page.getByTestId('field-viewport').locator('canvas');await drawing(page);
   expect(await canvas.evaluate((el:HTMLCanvasElement)=>{const gl=el.getContext('webgl2')??el.getContext('webgl');const ext=gl?.getExtension('WEBGL_lose_context');ext?.loseContext();return!!ext;})).toBe(true);
   const notice=page.getByTestId('viewport-context-lost');await expect(notice).toBeVisible();
   await page.locator('body').press('i');await expect(page.getByLabel('Name',{exact:true})).toBeFocused();
@@ -262,7 +265,7 @@ test('touch Plan picking mirrors selection and measures actual points without ed
     const page=await context.newPage();const f=await fixture(context);await page.goto(`/studio/${f.scene.id}?field=1`);
     // One canvas with a Plan/3D switch on it (#156), in place of the view menu in More.
     const plan=page.getByRole('group',{name:'Field view'}).getByRole('button',{name:'Plan',exact:true});await plan.tap();await expect(plan).toHaveAttribute('aria-pressed','true');
-    const canvas=page.getByTestId('field-viewport').locator('canvas');await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();
+    const canvas=page.getByTestId('field-viewport').locator('canvas');await drawing(page);
     const box=(await canvas.boundingBox())!,px=box.height/(24*1.3);
     await canvas.tap({position:{x:box.width/2+3*px,y:box.height/2}});await expect(page.getByTestId('field-selection')).toContainText('Screen');
     await action(page,'Measure').tap();await page.getByRole('button',{name:'Pick in viewport',exact:true}).tap();
@@ -290,7 +293,7 @@ test('unsaved or missing comment targets fail closed, and DOM generation-state n
 
 // Session 09 extension (#156): the secondary sheet across rotation, large text,
 // and the full Studio round trip. Chromium emulation only; no spoken AT claim.
-const tris = async (page: Page) => Number((await page.getByLabel('Scene viewport').getByText(/fps · [\d,]+ tris/).first().textContent())?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? -1);
+const tris = async (page: Page) => Number((await page.locator('[aria-label="Scene viewport"][data-render-stats*=" tris"]').first().getAttribute('data-render-stats'))?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? -1);
 async function fits(page: Page, width: number, height: number, minimum = .6) {
   const canvas = page.getByTestId('field-viewport').locator('canvas');
   await expect.poll(async () => {
@@ -380,7 +383,7 @@ test('enlarged text in 844×390 keeps the field canvas at least half the field w
     const record = [];
     for (const [width, height] of [[390, 844], [844, 390], [390, 844]] as const) {
       await page.setViewportSize({ width, height });
-      await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();
+      await drawing(page);
       const canvas = page.getByTestId('field-viewport').locator('canvas'), field = page.getByTestId('studio-field-mode');
       await expect.poll(async () => {
         const [rendered, area, section] = await Promise.all([canvas.boundingBox(), page.getByTestId('field-viewport').boundingBox(), field.boundingBox()]);
@@ -413,7 +416,7 @@ test('field ↔ full Studio round trip keeps the selection, and the free viewpor
   await page.locator('body').press('Shift+B');await expect(page.getByTestId('studio-field-mode')).toBeVisible();
   await page.locator('body').press('q');await key(page.getByRole('dialog', { name: 'Choose an object' }).getByRole('button', { name: 'Screen', exact: true }));
   await expect(page.getByTestId('field-selection')).toContainText('Screen');
-  await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();
+  await drawing(page);
   // The field canvas is read-only: no transform gizmo with a selection.
   await page.locator('body').press('m');await close(page);await expect.poll(() => tris(page)).toBeGreaterThan(0);const plain = await tris(page);
   await page.locator('body').press('q');await close(page);await expect.poll(() => tris(page)).toBe(plain);
@@ -462,7 +465,7 @@ test('a sheet keeps the scene inert, scopes an abandoned draft to its object, an
   expect(await page.evaluate(() => ({ pointer: document.body.style.pointerEvents, hidden: document.querySelectorAll('[data-aria-hidden]').length }))).toEqual({ pointer: '', hidden: 0 });
   // A restarted WebGL view keeps the field selection.
   await page.locator('body').press('Shift+B');await expect(page.getByTestId('field-selection')).toContainText('Plinth');
-  const canvas = page.getByTestId('field-viewport').locator('canvas');await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();
+  const canvas = page.getByTestId('field-viewport').locator('canvas');await drawing(page);
   await canvas.evaluate((el: HTMLCanvasElement) => { (el.getContext('webgl2') ?? el.getContext('webgl'))?.getExtension('WEBGL_lose_context')?.loseContext(); });
   await expect(page.getByTestId('viewport-context-lost')).toBeVisible();await key(page.getByTestId('button-restart-viewport'));
   await expect(page.getByTestId('viewport-context-lost')).toHaveCount(0);await expect(page.getByTestId('field-selection')).toContainText('Plinth');

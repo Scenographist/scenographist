@@ -24,6 +24,23 @@ The view (shared with Guided's Plan/3D), measurement, draft notes, selection and
 keeps them. Back shows a dismissible "Back from Field" notice naming what was
 kept, and focus returns to the control that opened Field.
 
+Plan has a zoom readout with minus, plus and Fit in its lower right corner, in
+Field and in Guided. 100% is the size a scene's Plan first opens at; Fit shows
+the whole scene. The zoom and centre are kept per scene until the page is
+reloaded, through 3D, Field, Back and Guided / Advanced. Advanced's Blockout Plan
+opens there too: it has the keys and shows the percentage in its caption, but no
+buttons, because that pane can be too small for them. Field draws no frame rate,
+grid note or selection size on the canvas; the scale bar stays.
+
+The last measurement and the draft notes can be read outside Field: in Guided in
+the object's size panel (and all of them in Scene tools; the object list marks
+their rows "note"), in Advanced above the inspector. **Open in Field** goes to
+the note or the measurement. They are still only in this browser.
+
+On a phone on its side Field closes the app's rail and brings it back on
+rotation or on leaving. Above a phone's keyboard the Note sheet keeps its title,
+Save draft and the field in view, and the rest scrolls.
+
 | Action | Keyboard alternative | Closing / focus |
 | --- | --- | --- |
 | Select in the canvas | Q or O opens the real outliner; Tab and Enter select a row | Escape or selecting a row returns to Select |
@@ -31,7 +48,8 @@ kept, and focus returns to the control that opened Field.
 | Note on the selected object | N opens the Note sheet; the draft is kept on this device as you type; Attach adds the last measurement | Escape, Save draft or swipe down returns to Note; the draft stays |
 | Post a note / comment on a saved take | Shift+J, or Post to review in Note, opens the saved-take handoff | Escape returns to Note |
 | Plan or 3D | V, the switch on the canvas, or the palette | Focus stays on the switch |
-| Dimensions of the selection | Dimensions in the selection strip, or I | Escape returns to Dimensions (I: to More) |
+| Dimensions of the selection (width, depth, height) | Dimensions in the selection strip, or Shift+I; All properties goes on to the inspector | Escape returns to Dimensions |
+| Zoom the Plan | + and _ step, 0 fits; or the buttons on the canvas | Focus stays on the button |
 | More tools (Undo/Redo, Find object, saved-take comment, Takes, Share, Export, Full Studio, inspector) | Shift+M; Tab through the tools | Escape returns to More |
 | Inspect selection | I opens More with the first inspector input focused | Escape returns to More; an in-flight edit keeps a focus target in the sheet |
 | Takes, sharing and export | Tab/Enter in More; existing Studio shortcuts remain available | Closing returns to the captured opener; More handoffs return to More |
@@ -47,8 +65,8 @@ Losing WebGL does not prevent choosing an object or editing it in More.
 Measurements are scene-space distances in canonical metres. The shared formatter
 and `LengthInput` accept the same explicit/mixed units as full Studio, following
 the scene's display preference. Measuring, switching layouts or changing display
-preferences does not write object geometry. A geometry change clears the local
-measurement. These distances are not certified site measurements.
+preferences does not write object geometry. A geometry change, in Field or in
+Studio, clears the local measurement. These distances are not certified site measurements.
 
 A Field **draft note** is text in this browser only (`localStorage`, per scene
 and object), marked "Draft · not posted · kept on this device". It is not a

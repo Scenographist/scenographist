@@ -242,6 +242,7 @@ export function BlockoutWorkspace({
     assetUrl,
     transformLocked: settings.structureLocked,
     extras: planExtras,
+    planZoom: "keys" as const,
   };
   const objectTools = (
         <div

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { distance, type Scene, type SceneOp } from "@shared/scene";
+import { blockoutSettings, distance, type Scene, type SceneOp } from "@shared/scene";
+import { CAD_KIND } from "@shared/native-cad/saved";
 import type { GenerationJob } from "@shared/dress";
 import { Button } from "@/components/ui/button";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -22,7 +23,7 @@ import { attachToNote, type FieldNotes } from "./field-notes";
 export type FieldView = "perspective" | "plan";
 type History = { pending: boolean; canUndo: boolean; canRedo: boolean; undo: () => Promise<void>; redo: () => Promise<void>; unsaved?: string | null };
 
-export type FieldPanel = "select" | "measure" | "note" | "more" | "inspect" | null;
+export type FieldPanel = "select" | "measure" | "note" | "more" | "inspect" | "dimensions" | null;
 type Point = { x: number; y: number; z: number };
 const origin: Point = { x: 0, y: 0, z: 0 };
 // The sheet itself does not scroll: its title and Close stay on screen in
@@ -54,10 +55,6 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
   useDisplayUnits();
   const [a, setA] = useState<Point>(origin), [b, setB] = useState<Point>(origin);
   const setMeasurement = onMeasurement;
-  // A geometry change clears the measurement; entering Field again does not.
-  const geometry = JSON.stringify(scene.objects.map(o => [o.id, o.parentId, o.kind, o.params, o.position, o.rotation, o.size, o.asset, o.visible]));
-  const measuredGeometry = useRef(geometry);
-  useEffect(() => { if (measuredGeometry.current !== geometry) { measuredGeometry.current = geometry; setMeasurement(null); } }, [geometry, setMeasurement]);
   const primary = selected.length === 1 ? scene.objects.find(o => o.id === selected[0]) : undefined;
   // A failed or generating object says so here too, not only in the chooser.
   const dress = primary && { generating: "generating", failed: "generation failed", candidates: "candidates ready" }[objectDressState(primary, jobs).kind as string];
@@ -67,6 +64,7 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
   const noteField = useRef<HTMLTextAreaElement>(null);
   const draftCount = Object.keys(notes).length;
   const exit = useRef<HTMLButtonElement>(null);
+  const sizeFields = useRef<HTMLFieldSetElement>(null);
   const inspectorHost = useRef<HTMLDivElement>(null);
   const moreSheet = useRef<HTMLDivElement>(null);
   // An in-flight scene operation disables inspector inputs. If the browser
@@ -85,13 +83,21 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
     addEventListener("resize", reveal);
     return () => removeEventListener("resize", reveal);
   }, []);
-  const lastPanel = useRef<Exclude<FieldPanel, null>>("select");
+  const panelNow = useRef(panel);
+  panelNow.current = panel;
+  const lastPanel = useRef<Exclude<FieldPanel, "dimensions" | null>>("select");
   const afterClose = useRef<(() => void) | null>(null);
-  // I opens the inspector from More (Escape returns to More); Dimensions returns to itself.
+  // I opens the inspector from More (Escape returns to More); Dimensions, and
+  // the inspector opened from it, return to Dimensions.
   const inspectFromStrip = useRef(false);
-  if (panel) lastPanel.current = panel === "inspect" && !inspectFromStrip.current ? "more" : panel;
+  if (panel) lastPanel.current = panel === "inspect" && !inspectFromStrip.current ? "more" : panel === "dimensions" ? "inspect" : panel;
   if (panel !== "inspect") inspectFromStrip.current = false;
-  useEffect(() => { exit.current?.focus({ preventScroll: true }); }, []);
+  const inspectAll = () => { inspectFromStrip.current = true; onPanelChange("inspect"); };
+  // A split part takes its size from its mesh and a world from its scan: those open the inspector.
+  const openDimensions = () => { if (!primary) return; if (primary.kind === "part" || primary.kind === "world") inspectAll(); else onPanelChange("dimensions"); };
+  const sizeFixed = !primary || primary.locked || blockoutSettings(scene).structureLocked || primary.kind === CAD_KIND;
+  // Opened on a sheet from Studio (a draft note, the measurement), that sheet has the focus.
+  useEffect(() => { if (!panelNow.current) exit.current?.focus({ preventScroll: true }); }, []);
   // Each opening starts A at the current object's scene-space centre. Typed B
   // remains an explicit draft; closing a sheet does not discard it.
   useLayoutEffect(() => { if (panel === "measure") setA(primary ? { ...primary.position } : origin); }, [panel]);
@@ -101,8 +107,6 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
   // Back closes an open sheet: each open sheet owns one same-URL history entry.
   const open_ = !!panel;
   useEffect(() => { if (open_) openSheetEntry(); else void closeSheetEntry(); }, [open_]);
-  const panelNow = useRef(panel);
-  panelNow.current = panel;
   const close = useRef(onPanelChange);
   close.current = onPanelChange;
   useEffect(() => {
@@ -121,6 +125,7 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
   };
   useShortcut({ id: "studio-field-comment", label: "Field: comment on a saved take", key: "shift+j", run: comment, enabled: () => !!primary?.visible });
   useShortcut({ id: "studio-field-more", label: "Field: more tools", key: "shift+m", run: () => open("more") });
+  useShortcut({ id: "studio-field-dimensions", label: "Field: dimensions of the selected object", key: "shift+i", run: openDimensions, enabled: () => !!primary });
   useShortcut({ id: "studio-field-plan", label: "Field: Plan view", key: "", run: () => { onViewChange("plan"); onPanelChange(null); } });
   useShortcut({ id: "studio-field-perspective", label: "Field: 3D view", key: "", run: () => { onViewChange("perspective"); onPanelChange(null); } });
   const size = primary && `${formatLength(primary.size.width)} × ${formatLength(primary.size.depth)} × ${formatLength(primary.size.height)}`;
@@ -142,8 +147,8 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
         <div className="relative min-h-0 flex-1" data-testid="field-viewport">
           <Viewport scene={scene} assetUrl={assetUrl} readOnly selected={selected} onShowObject={id => onSelect(id, false)} view={view} tool={tool === "measure" ? "measure" : "select"}
             onPick={hit => onSelect(hit.objectId, false)} onDistanceMeasured={setMeasurement} worldLayout="phone" maxPixelRatio={1.5}
-            noticeInset="inset-x-1 bottom-1 top-14"
-            // The 3D camera carries across layouts; Plan always opens north-up on the scene.
+            minimalReadouts="scale" planZoom="controls" noticeInset="inset-x-1 bottom-1 top-14"
+            // The 3D camera carries across layouts; Plan stays north-up and keeps its own zoom.
             goTo={view === "perspective" ? goTo : undefined} onCamera={view === "perspective" ? onCamera : undefined} contextLostHint="Choose objects by name in Select, and edit sizes in Dimensions. Your selection, measurement and drafts are kept." />
           {measurement !== null && <p role="status" className="absolute left-2 right-[7.5rem] top-2 pointer-events-none bg-background/95 border px-2 py-1 text-xs" data-testid="field-measurement">Scene distance {formatLength(measurement)}</p>}
           {measurement === null && tool === "measure" && <p className="absolute left-2 right-[7.5rem] top-2 pointer-events-none bg-background/95 border px-2 py-1 text-xs">Measure · pick two points</p>}
@@ -154,18 +159,19 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
                 className="h-11 min-w-11 px-3 text-xs" onClick={() => onViewChange(value)}>{value === "plan" ? "Plan" : "3D"}</Button>
             ))}
           </div>
-          {refused && <p role="alert" className="absolute left-2 right-2 bottom-2 border bg-background px-2 py-1 text-xs">Change not saved: {refused}</p>}
+          {refused && <p role="alert" className="absolute left-2 right-2 bottom-2 z-20 border bg-background px-2 py-1 text-xs">Change not saved: {refused}</p>}
         </div>
       </div>
       <div className="shrink-0 border-t bg-card [@media(max-height:500px)_and_(orientation:landscape)]:flex [@media(max-height:500px)_and_(orientation:landscape)]:w-52 [@media(max-height:500px)_and_(orientation:landscape)]:max-w-[50%] [@media(max-height:500px)_and_(orientation:landscape)]:flex-col [@media(max-height:500px)_and_(orientation:landscape)]:overflow-y-auto [@media(max-height:500px)_and_(orientation:landscape)]:border-l [@media(max-height:500px)_and_(orientation:landscape)]:border-t-0">
-        <section aria-label="Field selection" aria-live="polite" className="flex min-h-11 min-w-0 items-center gap-2 px-3 text-xs" data-testid="field-selection">
-          <span className="min-w-0 flex-1">
+        <section aria-label="Field selection" aria-live="polite" className="flex min-h-11 min-w-0 items-center gap-2 px-3 text-xs [@media(max-height:500px)_and_(orientation:landscape)]:flex-wrap [@media(max-height:500px)_and_(orientation:landscape)]:py-1" data-testid="field-selection">
+          {/* On its side the column is narrow: the name and size take its full width, on as many lines as they need. */}
+          <span className="min-w-0 flex-1 [@media(max-height:500px)_and_(orientation:landscape)]:basis-full [@media(max-height:500px)_and_(orientation:landscape)]:[&>span]:whitespace-normal [@media(max-height:500px)_and_(orientation:landscape)]:[&>span]:break-words">
             <span className="block truncate">{primary ? `${name} · selected` : name}</span>
             {size && <span className="block truncate text-[11px] text-muted-foreground">{size}{draft && " · draft note"}</span>}
           </span>
           {dress && <span className="shrink-0 text-muted-foreground">{dress}</span>}
           {primary && <ProvenanceTag value={primary.provenance} />}
-          {primary && <Button ref={triggers.inspect} type="button" variant="outline" className="h-11 shrink-0 px-2 text-xs" aria-keyshortcuts="I" onClick={() => { inspectFromStrip.current = true; onPanelChange("inspect"); }}>Dimensions</Button>}
+          {primary && <Button ref={triggers.inspect} type="button" variant="outline" className="h-11 shrink-0 px-2 text-xs" aria-keyshortcuts="Shift+I" onClick={openDimensions}>Dimensions</Button>}
         </section>
         <nav aria-label="Field actions" className="grid grid-cols-4 gap-1 px-2 pt-1 pb-[max(.25rem,env(safe-area-inset-bottom))] [@media(max-height:500px)_and_(orientation:landscape)]:mt-auto [@media(max-height:500px)_and_(orientation:landscape)]:grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))]">
           <Button ref={triggers.select} className={cn(thumb, tool !== "measure" && current)} variant="outline" aria-pressed={tool !== "measure"} aria-keyshortcuts="Q" onClick={() => open("select")}>Select <kbd className="text-[10px]">Q</kbd></Button>
@@ -199,21 +205,45 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
         </SheetContent>
       </Sheet>
       <Sheet open={panel === "note" && !!primary?.visible} onOpenChange={open => !open && onPanelChange(null)}>
-        <SheetContent side="bottom" className={`max-h-[80dvh] ${sheetClass}`} onCloseAutoFocus={restore}
+        {/* Above a phone's keyboard there is room for the title row, with Save
+            draft in it, and the field; the rest of the sheet scrolls. */}
+        <SheetContent side="bottom" className={`max-h-[80dvh] [@media(max-height:499px)]:max-h-[60dvh] [@media(max-height:499px)]:gap-1 [@media(max-height:499px)]:py-1 ${sheetClass}`} onCloseAutoFocus={restore}
           onOpenAutoFocus={event => { event.preventDefault(); const field = noteField.current; if (field) { field.focus(); field.setSelectionRange(field.value.length, field.value.length); } }}>
-          <SheetHeader className="shrink-0 pr-8"><SheetTitle>Note on {name}</SheetTitle><SheetDescription>A draft for this object. It is kept on this device as you type and is not posted until you post it to a saved-take review.</SheetDescription></SheetHeader>
-          <form className={`${sheetBody} space-y-2 pb-1`} onSubmit={e => { e.preventDefault(); onPanelChange(null); }}>
+          <SheetHeader className="shrink-0 pr-8 [@media(max-height:499px)]:min-h-11 [@media(max-height:499px)]:flex-row [@media(max-height:499px)]:items-center [@media(max-height:499px)]:gap-2 [@media(max-height:499px)]:space-y-0">
+            <SheetTitle className="min-w-0 [@media(max-height:499px)]:flex-1 [@media(max-height:499px)]:truncate [@media(max-height:499px)]:text-base">Note on {name}</SheetTitle>
+            <Button className="hidden h-11 shrink-0 [@media(max-height:499px)]:inline-flex" type="submit" form="field-draft-note-form">Save draft</Button>
+            <SheetDescription className="[@media(max-height:499px)]:sr-only">A draft for this object. It is kept on this device as you type and is not posted until you post it to a saved-take review.</SheetDescription>
+          </SheetHeader>
+          <form id="field-draft-note-form" className={`${sheetBody} space-y-2 pb-1 [@media(max-height:499px)]:space-y-1`} onSubmit={e => { e.preventDefault(); onPanelChange(null); }}>
             <label className="block text-xs" htmlFor="field-draft-note">Draft note</label>
-            <Textarea ref={noteField} id="field-draft-note" rows={3} className="text-base" value={draft} onChange={e => primary && onNote(primary.id, e.target.value)} />
+            <Textarea ref={noteField} id="field-draft-note" rows={3} className="text-base [@media(max-height:499px)]:h-16 [@media(max-height:499px)]:min-h-0" value={draft} onChange={e => primary && onNote(primary.id, e.target.value)} />
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="field-note-state">
               {draft ? <><StatusDot status="draft" decorative />Draft · not posted · kept on this device</> : <>No draft yet</>}
             </p>
             <div className="flex flex-wrap gap-2">
               {measurement !== null && primary && <Button className="min-h-11" type="button" variant="outline" onClick={() => { onNote(primary.id, attachToNote(draft, `Measured ${formatLength(measurement)}`)); noteField.current?.focus(); }}>Attach {formatLength(measurement)}</Button>}
-              <Button className="min-h-11" type="submit">Save draft</Button>
+              <Button className="min-h-11 [@media(max-height:499px)]:hidden" type="submit">Save draft</Button>
               <Button className="min-h-11" type="button" variant="outline" aria-keyshortcuts="Shift+J" onClick={() => handoff(comment)}>Post to review <kbd className="ml-1 text-[10px]">⇧J</kbd></Button>
             </div>
           </form>
+        </SheetContent>
+      </Sheet>
+      <Sheet open={panel === "dimensions" && !!primary} onOpenChange={open => !open && onPanelChange(null)}>
+        <SheetContent side="bottom" className={`max-h-[75dvh] ${sheetClass}`} onCloseAutoFocus={restore}
+          onOpenAutoFocus={event => { const input = sizeFields.current?.querySelector<HTMLInputElement>("input:enabled"); if (input) { event.preventDefault(); input.focus(); } }}>
+          <SheetHeader className="shrink-0 pr-8"><SheetTitle>Dimensions of {name}</SheetTitle><SheetDescription>{sizeFixed ? "These sizes are fixed: the object, the structure or its CAD recipe locks them." : "Each size is saved when you leave its field."}</SheetDescription></SheetHeader>
+          {primary && <div className={`${sheetBody} space-y-3 pb-1`}>
+            <fieldset ref={sizeFields} disabled={sizeFixed} className="grid grid-cols-3 gap-2">
+              <legend className="sr-only">Size of {name}</legend>
+              {([["Width", "width"], ["Depth", "depth"], ["Height", "height"]] as const).map(([label, axis]) => (
+                <label key={axis} className="text-xs">{label}
+                  <LengthInput className="h-11 text-base" aria-label={label} value={primary.size[axis]} min={Number.MIN_VALUE} readOnly={disabled || undefined}
+                    onCommit={value => onEdit([{ type: "resize", id: primary.id, size: { ...primary.size, [axis]: value } }])} />
+                </label>
+              ))}
+            </fieldset>
+            <Button className="min-h-11" type="button" variant="outline" onClick={inspectAll}>All properties</Button>
+          </div>}
         </SheetContent>
       </Sheet>
       <Sheet open={panel === "more" || panel === "inspect"} onOpenChange={open => !open && onPanelChange(null)}>

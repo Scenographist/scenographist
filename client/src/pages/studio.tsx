@@ -75,7 +75,10 @@ import {
 import { rejectedPrimitive } from "@/components/studio/blockout";
 import { focusInspector, useStudioShortcuts } from "@/components/studio/studio-shortcuts";
 import { FieldStudio, type FieldPanel } from "@/components/studio/field-studio";
-import { useFieldNotes } from "@/components/studio/field-notes";
+import { useFieldMeasurement, useFieldNotes } from "@/components/studio/field-notes";
+import { FieldDrafts } from "@/components/studio/field-drafts";
+import { ReturnNotice } from "@/components/studio/return-notice";
+import { usePlanZoom } from "@/components/studio/plan-zoom";
 import { useFieldSelection } from "@/components/studio/field-selection";
 import { partParams } from "@/components/studio/part-view";
 import { closeSheetEntry } from "@/lib/sheet-history";
@@ -203,7 +206,7 @@ export default function Studio() {
   const [commentObjectId, setCommentObjectId] = useState<string>();
   // #156: Field's measurement and drafts live here, so closing a sheet,
   // rotating or going Back to Studio keeps them. Field shares Guided's Plan/3D.
-  const [fieldMeasurement, setFieldMeasurement] = useState<number | null>(null);
+  const [fieldMeasurement, setFieldMeasurement] = useFieldMeasurement(query.data);
   const [fieldNotes, setFieldNote] = useFieldNotes(id);
   const [fieldReturn, setFieldReturn] = useState(false);
   const fieldNoteTarget = useRef<string | null>(null);
@@ -594,6 +597,16 @@ export default function Studio() {
       .catch(() => measuredJobs.current.delete(job.id));
   };
   const selectedObject = scene.objects.find((o) => o.id === selected[0]);
+  // #156: Field's drafts, readable here and opened there.
+  const openInField = (panel: FieldPanel, objectId?: string) => {
+    if (objectId) setSelected([objectId]);
+    setFieldMode(true);
+    setFieldPanel(panel);
+  };
+  const fieldDrafts = (only?: string, className?: string) => (
+    <FieldDrafts scene={scene} notes={fieldNotes} measurement={fieldMeasurement} first={selected} only={only} className={className}
+      onOpenNote={(objectId) => openInField("note", objectId)} onOpenMeasurement={() => openInField("measure")} />
+  );
   fieldNoteTarget.current = selected.length === 1 && selectedObject?.visible ? selectedObject.id : null;
   const canIsolate =
     !isolated && !!selectedObject && selectedObject.kind !== "part" && selected.length === 1;
@@ -836,6 +849,8 @@ export default function Studio() {
         }}
         placeKeyAvailable={!buildSheetFor}
         guidedRef={guidedButton}
+        noted={new Set(Object.keys(fieldNotes))}
+        fieldDrafts={fieldDrafts}
         walkAvailable={scene.discipline === "game" && !walkRequested}
         edited={edited}
       /> : <>
@@ -926,7 +941,9 @@ export default function Studio() {
               ) : null}
               {/* A selected CAD part keeps its comparison while the phone shows the viewport. */}
               {(mobilePanel === "Inspector" || selectedObject?.kind === CAD_KIND) && (
-                <div className="h-full" hidden={mobilePanel !== "Inspector"}>
+                <div className={mobilePanel === "Inspector" ? "flex h-full flex-col" : "hidden"} hidden={mobilePanel !== "Inspector"}>
+                  {fieldDrafts(undefined, "max-h-[40%] shrink-0 overflow-y-auto border-b p-2")}
+                  <div className="min-h-0 flex-1">
                   <Inspector
                     active={mobilePanel === "Inspector"}
                     scene={scene}
@@ -939,6 +956,7 @@ export default function Studio() {
                     onEdit={(ops) => void query.edit(ops)}
                     disabled={query.pending}
                   />
+                  </div>
                 </div>
               )}
             </div>
@@ -973,6 +991,9 @@ export default function Studio() {
             </ResizablePanel>
             <ResizableHandle withHandle aria-label="Resize viewport and inspector" />
             <ResizablePanel id="studio-inspector" defaultSize={25} minSize={15}>
+              <div className="flex h-full flex-col">
+              {fieldDrafts(undefined, "max-h-[40%] shrink-0 overflow-y-auto border-b p-2")}
+              <div className="min-h-0 flex-1">
               <Inspector
                 scene={scene}
                 generate={generate}
@@ -984,6 +1005,8 @@ export default function Studio() {
                 onEdit={(ops) => void query.edit(ops)}
                 disabled={query.pending}
               />
+              </div>
+              </div>
             </ResizablePanel>
           </ResizablePanelGroup>
         )}
@@ -1108,16 +1131,15 @@ function FieldReturnNotice({ scene, selected, view, measurement, drafts, onDismi
 }) {
   const object = selected.length === 1 ? scene.objects.find((o) => o.id === selected[0]) : undefined;
   const name = object ? (object.kind === "part" ? partParams(object).name : object.name) : undefined;
+  const zoom = usePlanZoom(scene.id);
   const kept = [
     view && (view === "plan" ? "Plan" : "3D"),
+    zoom !== 100 && view !== "perspective" ? `${view ? "" : "Plan "}zoom ${zoom}%` : undefined,
     name ? `${name} selected` : selected.length > 1 ? `${selected.length} objects selected` : undefined,
     measurement !== null ? `${formatLength(measurement)} measurement` : undefined,
     drafts ? `${drafts} draft ${drafts === 1 ? "note" : "notes"}` : undefined,
   ].filter(Boolean);
   return (
-    <div role="status" data-testid="field-return-notice" className="flex flex-wrap items-center gap-2 border-b bg-card px-3 py-1 text-xs">
-      <span className="min-w-0 flex-1">Back from Field{kept.length ? ` · ${kept.join(", ")} kept` : ""}</span>
-      <Button size="sm" variant="ghost" className="min-h-9" onClick={onDismiss}>Dismiss</Button>
-    </div>
+    <ReturnNotice testId="field-return-notice" onDismiss={onDismiss}>Back from Field{kept.length ? ` · ${kept.join(", ")} kept` : ""}</ReturnNotice>
   );
 }
