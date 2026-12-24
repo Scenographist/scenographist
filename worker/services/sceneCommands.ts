@@ -575,8 +575,10 @@ export async function applyCommand(
       env, userId, sceneId, { baseRevision: scene.revision, ops }, source, "drawn", guard && commandId,
     );
     // Another delivery of this request may have committed since the read above.
-    // The revision has moved, so this call answers from what is recorded.
-    if (guard && response.status === 409) return applyCommand(env, userId, sceneId, input, source);
+    // The revision has moved, so this call answers from what is recorded. A 409
+    // at the same revision is a refusal, such as a direct edit of a CAD part.
+    if (guard && response.status === 409 && (await readScene(env, userId, sceneId)).revision !== scene.revision)
+      return applyCommand(env, userId, sceneId, input, source);
     if (!response.ok) throw await sceneError(response, "The scene refused the command");
     scene = (await response.json()) as Scene;
     batchRevision = scene.revision;

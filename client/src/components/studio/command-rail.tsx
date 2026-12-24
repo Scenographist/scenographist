@@ -184,7 +184,9 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
       });
     },
     onError: (e: Error) => {
-      if (!e.message.startsWith("409:")) return setError(e.message);
+      // Only a stale preview names the revision the scene is at now. Any other
+      // 409 is a refusal with its own reason, such as resizing a CAD part.
+      if (!/^409:.*"revision":\d/.test(e.message)) return setError(e.message);
       // The scene moved on. Retry sends the request again for a fresh preview.
       setError("The scene changed since this preview. Nothing was applied");
       setFailed(proposal?.request ?? null);
