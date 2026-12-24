@@ -533,7 +533,7 @@ function BreakdownFlow({
         if (!projectId) throw new Error("Choose a project for the draft");
         if (method === "deterministic") deterministicBreakdown(brief); // Refuse missing scale before a project write.
         const id = await ensureProject();
-        const input = { projectId: id, requestId: crypto.randomUUID(), brief: brief.trim() ? brief : NO_BRIEF_TEXT, discipline,
+        const input = { projectId: id, requestId: crypto.randomUUID(), brief: brief.trim() ? brief : "Manual scene elements", discipline,
           ...(fixed ? {fixedDimensions: dimensions} : {}) };
         request = method === "deterministic" ? { method, input } : {method, input:{...input,rows:[{
           element:"New element",type:"set",quantity:1,size:{width:1,depth:1,height:1},material:"",sourcePhrase:null,
