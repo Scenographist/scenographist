@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useSearch } from "wouter";
 import {
   ArrowLeft,
@@ -58,25 +58,36 @@ export function useShellLocation() {
   return { location, search, current, sceneId, label: locationLabel(location, search) };
 }
 
+/** Whether a scene has loaded here. One that was not found is not worth going back to. */
+function useSceneLoaded(id: string | undefined) {
+  const client = useQueryClient();
+  return useSyncExternalStore(
+    useCallback((changed) => client.getQueryCache().subscribe(changed), [client]),
+    () => !!id && client.getQueryData(["/api/scenes", id]) !== undefined,
+  );
+}
+
 /**
  * The returning user's last workspace (#149). Written whenever a workspace
  * route is open; read by the rail when the route is Scenes or a More page.
- * Connect is not written: its rail link is the way back to the scene.
+ * Connect is not written: its rail link is the way back to the scene. Nor is a
+ * scene that has not loaded.
  */
 export function useLastWorkspace(): LastWorkspace | null {
   const { location, search, current } = useShellLocation();
   const account = useAuth().user?.id;
   const open = sceneIdOf(location);
+  const loaded = useSceneLoaded(open);
   const [last, setLast] = useState<LastWorkspace | null>(() => readLastWorkspace());
   useEffect(() => {
-    if (account && open) writeOpenScene(account, open);
-  }, [account, open]);
+    if (account && open && loaded) writeOpenScene(account, open);
+  }, [account, open, loaded]);
   useEffect(() => {
-    if (!current || current === "connect") return;
+    if (!current || current === "connect" || (open && !loaded)) return;
     const value = { id: current, href: `${location}${search ? `?${search}` : ""}` };
     writeLastWorkspace(value);
     setLast(value);
-  }, [current, location, search]);
+  }, [current, location, search, open, loaded]);
   return last;
 }
 
@@ -322,24 +333,31 @@ function MoreLink({ href, testId, children, onPick, current }: { href: string; t
   );
 }
 
-/** Live notes load when More opens: these mount with its panel and nowhere else. */
+/** The jobs list holds the newest 50; older ones may be active too. */
+const JOBS_LISTED = 50;
+
+/**
+ * Live notes load when More opens: these mount with its panel and nowhere else.
+ * Offline, a read waits for the connection without an error (isPaused).
+ */
 function JobsNote() {
   const jobs = useQuery<{ status: string }[]>({ queryKey: ["/api/generate/jobs"], staleTime: 0 });
-  if (jobs.isError) return <>Count unavailable</>;
+  if (jobs.isError || (jobs.isPaused && !jobs.data)) return <>Count unavailable</>;
   const count = (status: string) => (jobs.data ?? []).filter((job) => job.status === status).length;
-  const active = [[count("running"), "running"], [count("queued"), "queued"]].filter(([n]) => n);
-  return <>{active.length ? active.map((part) => part.join(" ")).join(" · ") : "Render queue"}</>;
+  const least = (jobs.data?.length ?? 0) >= JOBS_LISTED ? "+" : "";
+  const active = ["running", "queued"].filter(count).map((status) => `${count(status)}${least} ${status}`);
+  return <>{active.join(" · ") || "Render queue"}</>;
 }
 function AppsNote() {
   const tokens = useQuery<TokenConnection[]>({ queryKey: ["/api/tokens"], staleTime: 0 });
-  if (tokens.isError) return <>Count unavailable</>;
+  if (tokens.isError || (tokens.isPaused && !tokens.data)) return <>Count unavailable</>;
   if (!tokens.data) return <>Integrations</>;
   const n = tokens.data.filter((token) => !["revoked", "expired"].includes(connectionState(token))).length;
   return <>{n ? `${n} ${n === 1 ? "connection" : "connections"}` : "No connections"}</>;
 }
 function CreditsNote() {
   const balance = useQuery<{ status: "funded" | "unfunded"; available: number | null }>({ queryKey: ["/api/billing/credits"], staleTime: 0 });
-  if (balance.isError) return <>Credit balance unavailable</>;
+  if (balance.isError || (balance.isPaused && !balance.data)) return <>Credit balance unavailable</>;
   if (!balance.data) return <>Loading credits…</>;
   return <>{balance.data.status === "funded" ? `Credits ${creditAmount(balance.data.available)}` : "No credit balance in this workspace"}</>;
 }
@@ -522,7 +540,8 @@ export function ShellCommands() {
     return registerCommandSource({
       id: "scene",
       heading: "Scenes",
-      load: () => client.fetchQuery({ queryKey, staleTime: 30_000 }),
+      // Offline the read would wait without a word; refuse it, so Commands says so.
+      load: () => onlineManager.isOnline() ? client.fetchQuery({ queryKey, staleTime: 30_000 }) : Promise.reject(new Error("Offline")),
       items: () => (client.getQueryData<DashboardScene[]>(queryKey) ?? []).map((s) => ({
         id: s.id, name: s.title, detail: "Open in Studio", run: () => navigate(`/studio/${encodeURIComponent(s.id)}`),
       })),

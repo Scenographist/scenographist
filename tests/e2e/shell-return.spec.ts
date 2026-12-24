@@ -134,6 +134,22 @@ test('an object deleted while the person was on Connect is not selected on the w
   await expect(page.getByRole('complementary', { name: / size and position$/ })).toHaveCount(0);
 });
 
+test('a scene that was not found is not remembered: Connect goes back to the one that was open', async ({ page, context }) => {
+  const { scene } = await harbour(context, 'return-missing');
+  await page.goto(`/studio/${scene.id}`);
+  await expect(page.locator('canvas')).toHaveCount(1);
+  await page.goto('/studio/scene-nope');
+  await expect(page.getByRole('heading', { name: 'Scene not found' })).toBeVisible();
+  await page.getByRole('button', { name: /^Open commands/ }).focus();
+  await page.keyboard.press('g');
+  await page.keyboard.press('c');
+  await expect(page).toHaveURL(/\/apps$/);
+  await expect(page.getByTestId('link-active-workspace')).toHaveAttribute('href', `/studio/${scene.id}`);
+  await page.locator('body').press('s');
+  await expect(page).toHaveURL(new RegExp(`/studio/${scene.id}$`));
+  await expect(page.locator('canvas')).toHaveCount(1);
+});
+
 test('phone: the workspace name is whole, Connect keeps the scene, Projects has Back, at 390x844', async ({ page, context }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -238,3 +254,73 @@ test('New scene offers the project last worked in, and More says what runs and t
   await expect(page.getByTestId('more-note-jobs')).toHaveText('Render queue');
   await expect(page.getByTestId('more-note-apps')).toHaveText('No connections');
 });
+
+test('Enter in Commands runs the name that was typed or pasted, and this scene\'s objects come before other scenes', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  const { scene, project } = await harbour(context, 'return-enter', [box('riser', 'Riser', -5, 0), box('screen', 'Screen', 0, 0), box('bench', 'Harbour bench', 5, 0)]);
+  const winter = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Winter gallery' } })).json() as Scene;
+  await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Screening room' } });
+  await page.goto(`/studio/${scene.id}`);
+  await expect(page.locator('canvas')).toHaveCount(1);
+  const row = (name: string) => palette(page).getByRole('option', { name: new RegExp(`^${name}`) });
+
+  // Pasted: "Riser" also matches Workspace: Review and installation loosely.
+  await find(page, 'Riser');
+  await expect(row('Riser')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Enter');
+  await expect(panel(page, 'Riser')).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/studio/${scene.id}$`));
+
+  // Typed, with the other scenes listed too: the object of this scene is first.
+  for (const [text, other, name] of [['Screen', 'Screening room', 'Screen'], ['harbour', 'Harbour light exhibition', 'Harbour bench']]) {
+    await find(page, '');
+    await page.keyboard.type(text, { delay: 100 });
+    await expect(row(other)).toBeVisible();
+    await expect(palette(page).getByRole('option', { disabled: false }).first()).toHaveAccessibleName(new RegExp(`^${name}`));
+    await expect(row(name).first()).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Enter');
+    await expect(panel(page, name)).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/studio/${scene.id}$`));
+  }
+
+  // The scene list arrives after the last key.
+  let release = () => {};
+  const gate = new Promise<void>((done) => { release = done; });
+  await page.route('**/api/dashboard/scenes', async (route) => { await gate; await route.continue(); });
+  await page.reload();
+  await expect(page.locator('canvas')).toHaveCount(1);
+  await page.locator('body').press('g');
+  await page.locator('body').press('c');
+  await expect(page).toHaveURL(/\/apps$/);
+  await find(page, '');
+  await page.keyboard.type('winter', { delay: 60 });
+  await expect(palette(page).getByRole('option', { selected: true })).toHaveAccessibleName(/^Workspace: Review/);
+  release();
+  await expect(row('Winter gallery')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(new RegExp(`/studio/${winter.id}$`));
+});
+
+for (const size of [{ width: 390, height: 844 }, { width: 1440, height: 900 }])
+  test(`the scene search field stays put while a name is typed at ${size.width}x${size.height}`, async ({ page, context }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize(size);
+    const { project } = await harbour(context, `return-still-${size.width}`);
+    for (let i = 1; i < 12; i++) await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: `Mirror pavilion ${i}` } });
+    await page.goto('/dashboard');
+    await expect(page.getByTestId('resume')).toBeVisible();
+    await page.locator('body').press('/');
+    const field = page.getByRole('searchbox', { name: 'Search scenes by name' });
+    await expect(field).toBeFocused();
+    const top = async () => Math.round((await field.boundingBox())!.y);
+    const start = await top();
+    for (const letter of 'mir') {
+      await page.keyboard.type(letter);
+      expect(await top(), `after ${letter}`).toBe(start);
+    }
+    await field.fill('zz-none');
+    await expect(page.getByTestId('all-scenes')).toContainText('No scenes match');
+    expect(await top(), 'no match').toBe(start);
+    await page.getByTestId('all-scenes').getByRole('button', { name: 'Clear filters' }).click();
+    await expect(field).toBeFocused();
+  });

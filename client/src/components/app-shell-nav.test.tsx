@@ -2,6 +2,7 @@
 // against synthetic users and empty fixture responses only.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { onlineManager } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient";
 import App from "@/App";
 
@@ -35,6 +36,7 @@ afterEach(() => {
   queryClient.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  onlineManager.setOnline(true);
   window.localStorage.clear();
   window.sessionStorage.clear();
   window.history.replaceState(null, "", "/");
@@ -187,6 +189,57 @@ describe("scenes in Commands", () => {
   });
 });
 
+describe("Enter in Commands", () => {
+  const scenes = [{ id: "scene-5", title: "Winter gallery" }, { id: "scene-6", title: "Winter terrace" }, { id: "scene-8", title: "Voice hall" }];
+  /** Commands with the scene list held back until release(). */
+  const held = async () => {
+    let release = () => {};
+    const gate = new Promise<void>((done) => { release = done; });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), "http://shell.test").pathname;
+      if (path === "/api/auth/user") return Response.json(user);
+      if (path === "/api/dashboard/scenes") { await gate; return Response.json(scenes); }
+      return Response.json([]);
+    }));
+    window.sessionStorage.setItem("scenographist.shell.open-scene", JSON.stringify({ account: user.id, id: "scene-7" }));
+    open("/apps");
+    fireEvent.click(await screen.findByRole("button", { name: /^Open commands/ }));
+    const input = await screen.findByPlaceholderText("Find a command");
+    fireEvent.change(input, { target: { value: "winter" } });
+    const loose = await screen.findByRole("option", { name: /^Workspace: Review/ });
+    await waitFor(() => expect(loose.getAttribute("aria-selected")).toBe("true"));
+    return { input, loose, release };
+  };
+
+  it("opens the named scene listed first, though it came after a command that matches loosely", async () => {
+    const { input, release } = await held();
+    release();
+    const row = await screen.findByRole("option", { name: /Winter gallery/ });
+    await waitFor(() => expect(row.getAttribute("aria-selected")).toBe("true"));
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(window.location.pathname).toBe("/studio/scene-5"));
+  });
+
+  it("leaves the row the person moved to alone when names arrive, until the text changes", async () => {
+    const { input, loose, release } = await held();
+    fireEvent.keyDown(input, { key: "End" });
+    fireEvent.keyDown(input, { key: "Home" });
+    release();
+    await screen.findByRole("option", { name: /Winter gallery/ });
+    expect(loose.getAttribute("aria-selected")).toBe("true");
+    fireEvent.change(input, { target: { value: "winter t" } });
+    await waitFor(() => expect(screen.getByRole("option", { name: /Winter terrace/ }).getAttribute("aria-selected")).toBe("true"));
+    // Fewer letters bring other commands back; they do not go above the names.
+    fireEvent.change(input, { target: { value: "voice h" } });
+    await screen.findByRole("option", { name: /Voice hall/ });
+    fireEvent.change(input, { target: { value: "voice" } });
+    await screen.findByRole("option", { name: /^Open Voice/ });
+    const first = screen.getAllByRole("option").find((row) => row.getAttribute("aria-disabled") !== "true")!;
+    expect(first.textContent).toMatch(/^Voice hall/);
+    expect(first.getAttribute("aria-selected")).toBe("true");
+  });
+});
+
 describe("More, live", () => {
   const live = (answers: Record<string, () => Response>) => {
     const asked: string[] = [];
@@ -212,6 +265,31 @@ describe("More, live", () => {
     await waitFor(() => expect(screen.getByTestId("more-note-jobs").textContent).toBe("1 running · 2 queued"));
     await waitFor(() => expect(screen.getByTestId("more-note-apps").textContent).toBe("1 connection"));
     await waitFor(() => expect(screen.getByTestId("more-credits").textContent).toBe("Credits 1240.5"));
+  });
+  it("does not count more than it read: the jobs list stops at 50", async () => {
+    live({ "/api/generate/jobs": () => Response.json(Array.from({ length: 50 }, (_, i) => ({ status: i < 2 ? "running" : "succeeded" }))) });
+    open("/draw");
+    fireEvent.click(await screen.findByRole("button", { name: /^More: / }));
+    await waitFor(() => expect(screen.getByTestId("more-note-jobs").textContent).toBe("2+ running"));
+  });
+  it("offline, says what is unavailable in More and in Commands instead of waiting", async () => {
+    live({
+      "/api/dashboard/scenes": () => Response.json([{ id: "scene-3", title: "Mirror pavilion" }]),
+      "/api/billing/credits": () => Response.json({ status: "unfunded", unit: "microcredits", available: null, reserved: null, spent: null }),
+    });
+    open("/draw");
+    const more = await screen.findByRole("button", { name: /^More: / });
+    act(() => onlineManager.setOnline(false));
+    fireEvent.click(more);
+    await waitFor(() => expect(screen.getByTestId("more-credits").textContent).toBe("Credit balance unavailable"));
+    for (const id of ["jobs", "apps"]) expect(screen.getByTestId(`more-note-${id}`).textContent).toBe("Count unavailable");
+    act(() => onlineManager.setOnline(true));
+    await waitFor(() => expect(screen.getByTestId("more-credits").textContent).toBe("No credit balance in this workspace"));
+    act(() => onlineManager.setOnline(false));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    fireEvent.click(await screen.findByRole("button", { name: /^Open commands/ }));
+    fireEvent.change(await screen.findByPlaceholderText("Find a command"), { target: { value: "mirror" } });
+    expect(await screen.findByText(/^Scenes could not be loaded to search/)).toBeTruthy();
   });
   it("says in words when there is no balance, and when something could not be read", async () => {
     live({

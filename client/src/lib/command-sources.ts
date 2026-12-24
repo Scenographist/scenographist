@@ -24,7 +24,10 @@ const sources = new Map<string, CommandSource>();
 const listeners = new Set<() => void>();
 let snapshot: CommandSource[] = [];
 function publish() {
-  snapshot = Array.from(sources.values());
+  // What the open page holds comes before names fetched from elsewhere: in
+  // Studio, this scene's objects before other scenes.
+  const all = Array.from(sources.values());
+  snapshot = [...all.filter((s) => !s.load), ...all.filter((s) => s.load)];
   for (const fn of Array.from(listeners)) fn();
 }
 export function registerCommandSource(source: CommandSource) {
