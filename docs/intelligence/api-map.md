@@ -27,7 +27,7 @@ A path goes to the closest route: `/api/scenes/price` to the literal route, `/ap
 
 ## Reading it
 
-**Naming is not testing.** A test that mocks a route names it too. And `unnamed` does not mean untested: a path taken from a response or built by a longer helper is not seen. `access-matrix.test.ts` must list every route, so `unnamed` should be empty here; `listedOnly` is the list to look through. A test that loops over a list, as that one does, requests routes this report cannot see it request.
+**Naming is not testing.** A test that mocks a route names it too. And `unnamed` does not mean untested: a path taken from a response or built by a longer helper is not seen. `access-matrix.test.ts` must list every route, so `unnamed` should be empty here; `listedOnly` is the list to look through. It means "not visible in the source as a request", not "not tested". A test that loops over a list, as that one does, requests routes this report cannot see it request.
 
 `catchAll` and `unmatched` are where a client or test may call something that is not there. Most entries are harmless: cache-key and URL prefixes (`/api/scenes`), regular expressions, small apps built inside a test, and deliberate wrong paths.
 
