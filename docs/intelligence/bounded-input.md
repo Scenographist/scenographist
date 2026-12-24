@@ -112,7 +112,7 @@ The kinds, in the order they are applied:
 
 | Kind | Shape |
 | --- | --- |
-| `private-key` | a PEM `-----BEGIN … PRIVATE KEY-----` block (up to 16 KiB, or to the end of the string) |
+| `private-key` | a PEM `-----BEGIN … PRIVATE KEY-----` block (up to 16 KiB; without an END line, the 16 KiB after BEGIN) |
 | `github-token` | `ghp_ gho_ ghu_ ghs_ ghr_`, `github_pat_` |
 | `aws-access-key` | `AKIA ASIA AGPA AIDA AROA ANPA ANVA AIPA` + 16 |
 | `slack-token` | `xoxa- xoxb- xoxp- xoxo- xoxs- xoxr-` |
@@ -122,10 +122,13 @@ The kinds, in the order they are applied:
 | `npm-token` | `npm_` + 36 |
 | `jwt` | three base64url parts, the first two starting `eyJ` |
 | `authorization-header` | the value after `Authorization:` / `Proxy-Authorization:` with `Bearer`, `Basic`, `Token` or `Digest` (the header name is kept) |
+| `bearer-token` | the value after a bare `Bearer`: 20 characters or more with a digit among them |
 | `url-credentials` | the `user:password` before `@` in a URL (the scheme and host are kept) |
 | `assignment` | the value in `…password=`, `…secret:`, `…token=`, `…api_key=`, `…access_key=`, `…private_key=`, `…client_secret=`, `…credential=` (4 characters or more) |
 | `email` | an e-mail address |
-| `sensitive-field` | the whole value, of any type (string, number, boolean, array or object), of a key whose last words name a credential: `password`, `passwd`, `passphrase`, `pass`, `pwd`, `secret`, `secretKey`, `token`, `auth`, `apiKey`/`api_key`, `accessKey`, `authorization`, `cookie`, `privateKey`, `credential(s)`, `sessionId`. `null` and `''` are kept. `tokenCount`, `token_count`, `passwordPolicy` and `author` are not matched |
+| `sensitive-field` | the whole value, of any type (string, number, boolean, array or object), of a key whose last words name a credential: `password`, `passwd`, `passphrase`, `pass`, `pwd`, `secret`, `secretKey`, `token`, `auth`, `apiKey`/`api_key`, `accessKey`, `authorization`, `cookie`, `privateKey`, `credential(s)`, `sessionId`, and the plurals of `password`, `passphrase`, `apiKey`, `accessKey`, `privateKey`, `secretKey` and `sessionId`. `null` and `''` are kept. `tokenCount`, `token_count`, `tokens`, `passwordPolicy` and `author` are not matched |
+
+A shape is found beside an underscore too (`PREFIX_ghp_…`), but not inside a longer word (`task-…`).
 
 Keys are redacted as well as values. A value counts as already redacted only if it is exactly one mark followed by a delimiter or the end of the string. A value that merely starts with a mark, such as `[REDACTED:x]hunter22`, is redacted again (tested; this closed a bypass found during development). Redaction is deterministic and idempotent. Every pattern has a bounded quantifier, and the worst-case strings at the 256 KiB limit run well under a second each (tested).
 
