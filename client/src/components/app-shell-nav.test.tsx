@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { onlineManager } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient";
 import App from "@/App";
+import { CommandPalette } from "@/components/command-palette";
+import { registerCommandSource } from "@/lib/command-sources";
+import { registerShortcut } from "@/lib/shortcuts";
 
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -44,7 +47,7 @@ afterEach(() => {
 
 describe("rail", () => {
   it("keeps only Scenes and the returning user's last workspace", async () => {
-    window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ id: "studio", href: "/studio/scene-7" }));
+    window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "studio", href: "/studio/scene-7" }));
     serve(user);
     open("/draw");
     const rail = await screen.findByRole("navigation", { name: "Primary" });
@@ -54,6 +57,46 @@ describe("rail", () => {
     expect(rail.textContent).toContain("Apps, Draw, Voice, Jobs and Account are in More");
     for (const gone of ["link-draw", "link-voice", "link-apps", "link-render-queue", "button-user-menu"]) expect(within(rail).queryByTestId(gone)).toBeNull();
   });
+
+  it("does not link to a scene another account had open", async () => {
+    window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: "user-other", id: "studio", href: "/studio/scene-9" }));
+    serve(user);
+    open("/draw");
+    expect((await screen.findByTestId("link-active-workspace")).getAttribute("href")).toBe("/studio");
+  });
+
+  it.each([[404, "Scene not found"], [403, "Scene could not be opened"]])("forgets the last scene once Studio is told %i for it", async (status, heading) => {
+    window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "studio", href: "/studio/scene-7" }));
+    window.sessionStorage.setItem("scenographist.shell.open-scene", JSON.stringify({ account: user.id, id: "scene-7" }));
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), "http://shell.test").pathname;
+      if (path === "/api/auth/user") return Response.json(user);
+      if (path.startsWith("/api/scenes/scene-7")) return Response.json({ error: "Not here" }, { status });
+      return Response.json([]);
+    }));
+    open("/draw");
+    fireEvent.click(await screen.findByTestId("link-active-workspace"));
+    await waitFor(() => expect(window.location.pathname).toBe("/studio/scene-7"));
+    // The Studio page is loaded on first use.
+    await screen.findByRole("heading", { name: heading }, { timeout: 15_000 });
+    await waitFor(() => expect(window.localStorage.getItem("scenographist.shell.workspace")).toBeNull());
+    expect(window.sessionStorage.getItem("scenographist.shell.open-scene")).toBeNull();
+    act(() => { fireEvent.keyDown(window, { key: "g" }); fireEvent.keyDown(window, { key: "c" }); });
+    await waitFor(() => expect(window.location.pathname).toBe("/apps"));
+    expect(screen.getByTestId("link-active-workspace").getAttribute("href")).toBe("/studio");
+  }, 20_000);
+
+  it("keeps the last scene when it only could not be read this time", async () => {
+    window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "studio", href: "/studio/scene-7" }));
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), "http://shell.test").pathname;
+      if (path === "/api/auth/user") return Response.json(user);
+      return path.startsWith("/api/scenes/scene-7") ? new Response("{}", { status: 503 }) : Response.json([]);
+    }));
+    open("/studio/scene-7");
+    await waitFor(() => expect(queryClient.getQueryState(["/api/scenes", "scene-7"])?.error).toBeTruthy(), { timeout: 15_000 });
+    expect(JSON.parse(window.localStorage.getItem("scenographist.shell.workspace")!).href).toBe("/studio/scene-7");
+  }, 20_000);
 });
 
 describe("workspace chooser", () => {
@@ -119,7 +162,7 @@ describe("workspace chooser", () => {
 
 describe("Connect", () => {
   it("is the current workspace, keeps the open scene for S and the chooser, and leaves the rail as the way back", async () => {
-    window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ id: "studio", href: "/studio/scene-7" }));
+    window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "studio", href: "/studio/scene-7" }));
     window.sessionStorage.setItem("scenographist.shell.open-scene", JSON.stringify({ account: user.id, id: "scene-7" }));
     serve(user);
     open("/apps");
@@ -229,14 +272,86 @@ describe("Enter in Commands", () => {
     expect(loose.getAttribute("aria-selected")).toBe("true");
     fireEvent.change(input, { target: { value: "winter t" } });
     await waitFor(() => expect(screen.getByRole("option", { name: /Winter terrace/ }).getAttribute("aria-selected")).toBe("true"));
-    // Fewer letters bring other commands back; they do not go above the names.
+    // Fewer letters bring back a command with a word that starts with them: it goes above the name.
     fireEvent.change(input, { target: { value: "voice h" } });
     await screen.findByRole("option", { name: /Voice hall/ });
     fireEvent.change(input, { target: { value: "voice" } });
     await screen.findByRole("option", { name: /^Open Voice/ });
     const first = screen.getAllByRole("option").find((row) => row.getAttribute("aria-disabled") !== "true")!;
-    expect(first.textContent).toMatch(/^Voice hall/);
+    expect(first.textContent).toMatch(/^Open Voice/);
     expect(first.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("option", { name: /^Voice hall/ })).toBeTruthy();
+  });
+
+  /** Commands over synthetic names: this scene's objects, then scenes. */
+  const listed = (objects: string[], titles: string[], labels: [string, boolean?][]) => {
+    const ran: string[] = [];
+    const source = (id: string, heading: string, names: string[]) =>
+      registerCommandSource({ id, heading, items: () => names.map((name, i) => ({ id: `${id}-${i}`, name, run: () => ran.push(`${id}: ${name}`) })) });
+    offs = [
+      source("object", "Objects in this scene", objects),
+      source("scene", "Scenes", titles),
+      ...labels.map(([label, enabled], i) => registerShortcut({ id: `studio-test-${i}`, label, key: "", run: () => ran.push(label), enabled: () => enabled !== false })),
+    ];
+    render(<CommandPalette />);
+    fireEvent.click(screen.getByRole("button", { name: /^Open commands/ }));
+    const input = screen.getByPlaceholderText("Find a command");
+    return {
+      ran,
+      type: (text: string) => fireEvent.change(input, { target: { value: text } }),
+      enter: () => fireEvent.keyDown(input, { key: "Enter" }),
+      rows: () => screen.getAllByRole("option").map((row) => row.textContent),
+      chosen: () => screen.getAllByRole("option").filter((row) => row.getAttribute("aria-selected") === "true").map((row) => row.textContent),
+    };
+  };
+  let offs: (() => void)[] = [];
+  afterEach(() => { offs.forEach((off) => off()); offs = []; });
+  const labels: [string, boolean?][] = [["Experience Port of call"], ["Export handoff package"], ["Export schedule", false], ["Share for review"]];
+
+  it("lists the name itself, commands with a word that starts with the text, names that contain it, then loose matches", () => {
+    const { type, rows, chosen } = listed(["Export desk", "Export"], ["Backstage export", "EXPORT"], labels);
+    // At once, as a paste does, and letter by letter.
+    for (const steps of [["export"], ["e", "ex", "exp", "expo", "expor", "export"]]) {
+      steps.forEach(type);
+      expect(rows()).toEqual(["Export", "EXPORT", "Export handoff package", "Export desk", "Backstage export", "Experience Port of call", "Export schedule"]);
+      expect(chosen()).toEqual(["Export"]);
+      type("");
+    }
+  });
+
+  it.each([["export", "Export handoff package"], ["exp hand", "Export handoff package"], ["package exp", "Export handoff package"], ["share", "Share for review"], ["backstage", "scene: Backstage export"], ["port", "Experience Port of call"], ["stage exp", "scene: Backstage export"]])("runs the row on top for %s", (text, expected) => {
+    const { type, enter, ran } = listed([], ["Backstage export", "Timeshare lounge"], labels);
+    type(text);
+    enter();
+    expect(ran).toEqual([expected]);
+  });
+
+  it("prefers an object with the typed name to a scene and to commands", () => {
+    const { type, rows, enter, ran } = listed(["Projection screen", "Screen"], ["Screening room"], [["Toggle full screen"], ["Scene: renumber"]]);
+    type("Screen");
+    expect(rows().slice(0, 4)).toEqual(["Screen", "Toggle full screen", "Projection screen", "Screening room"]);
+    enter();
+    expect(ran).toEqual(["object: Screen"]);
+  });
+
+  it("runs a command that its page turns off while a dialog is open", () => {
+    const { ran } = listed([], [], []);
+    act(() => { offs.push(registerShortcut({ id: "studio-test-page", label: "Search by name", key: "", run: () => ran.push("search"), enabled: () => !document.querySelector("[role=dialog]") })); });
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: /^Open commands/ }));
+    fireEvent.change(screen.getByPlaceholderText("Find a command"), { target: { value: "search" } });
+    fireEvent.keyDown(screen.getByPlaceholderText("Find a command"), { key: "Enter" });
+    expect(ran).toEqual(["search"]);
+  });
+
+  it("lists every command in its own order again when the text is cleared", () => {
+    const { type, rows, chosen } = listed(["Export"], [], labels);
+    const all = rows();
+    expect(all).toEqual(["Find a task", ...labels.map(([label]) => label)]);
+    type("export");
+    type("");
+    expect(rows()).toEqual(all);
+    expect(chosen()).toEqual(["Find a task"]);
   });
 });
 

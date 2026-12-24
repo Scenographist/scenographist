@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/command";
 import { Button } from "@/components/ui/button";
 import { Command as CommandIcon } from "lucide-react";
-import { CommandNames } from "@/components/command-names";
+import { CommandResults } from "@/components/command-names";
 
 const WorkflowSearch = lazy(() => import("./workflow-search"));
 
@@ -21,6 +21,8 @@ export const GLOBAL_SHORTCUTS = [
   { label: "This list", key: "?" },
   { label: "Close · cancel", key: "esc" },
 ] as const;
+/** Listed and found like a command, but it opens its own dialog in place of this one. */
+const FIND_TASK = { id: "find-task", label: "Find a task", key: "", run: () => {} };
 export function CommandPalette() {
   const commands = useShortcuts(),
     [open, setOpen] = useState(false),
@@ -60,6 +62,7 @@ export function CommandPalette() {
       <CommandDialog
         open={open || help}
         title={help ? "Keyboard shortcuts" : "Commands"}
+        shouldFilter={help}
         onOpenChange={(v) => {
           setOpen(v);
           setHelp(false);
@@ -101,10 +104,12 @@ export function CommandPalette() {
               ))}
             </>
           ) : (
-            <><CommandItem onSelect={() => { setOpen(false); setTasks(true); }}>Find a task</CommandItem>
-            {commands.map((command) => (
+            <CommandResults commands={[FIND_TASK, ...commands]} onClose={() => setOpen(false)} rows={[
+            <CommandItem key={FIND_TASK.id} value={FIND_TASK.id} onSelect={() => { setOpen(false); setTasks(true); }}>{FIND_TASK.label}</CommandItem>,
+            ...commands.map((command) => (
               <CommandItem
                 key={command.id}
+                value={command.id}
                 disabled={command.enabled?.() === false}
                 onSelect={() => {
                   command.run();
@@ -117,8 +122,7 @@ export function CommandPalette() {
                   {formatKey(command.key)}
                 </CommandShortcut>
               </CommandItem>
-            ))}
-            <CommandNames onClose={() => setOpen(false)} /></>
+            ))]} />
           )}
         </CommandList>
       </CommandDialog>

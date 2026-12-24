@@ -150,6 +150,24 @@ test('a scene that was not found is not remembered: Connect goes back to the one
   await expect(page.locator('canvas')).toHaveCount(1);
 });
 
+test('a remembered scene that was deleted is forgotten once Studio finds that out', async ({ page, context }) => {
+  const { scene } = await harbour(context, 'return-gone');
+  await page.goto(`/studio/${scene.id}`);
+  await expect(page.locator('canvas')).toHaveCount(1);
+  // Studio learns it from its own read; the answer is the one a deleted scene gets.
+  await page.route(`**/api/scenes/${scene.id}`, (route) => route.fulfill({ status: 404, json: { error: 'Scene not found' } }));
+  await page.goto('/voice');
+  await expect(page.getByTestId('link-active-workspace')).toHaveAttribute('href', `/studio/${scene.id}`);
+  await page.getByTestId('link-active-workspace').click();
+  await expect(page.getByRole('heading', { name: 'Scene not found' })).toBeVisible();
+  await page.locator('body').press('g');
+  await page.locator('body').press('c');
+  await expect(page).toHaveURL(/\/apps$/);
+  await expect(page.getByTestId('link-active-workspace')).toHaveAttribute('href', '/studio');
+  await chooser(page).click();
+  await expect(page.getByTestId('link-workspace-studio')).toHaveAttribute('href', '/studio');
+});
+
 test('phone: the workspace name is whole, Connect keeps the scene, Projects has Back, at 390x844', async ({ page, context }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -299,6 +317,37 @@ test('Enter in Commands runs the name that was typed or pasted, and this scene\'
   await expect(row('Winter gallery')).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(new RegExp(`/studio/${winter.id}$`));
+});
+
+test('a scene name that contains a command\'s word does not take Enter from the command, typed or pasted', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  const { scene, project } = await harbour(context, 'return-commands', [box('share', 'Timeshare counter', -5, 0), box('bench', 'Harbour bench', 5, 0)]);
+  const backstage = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Backstage export' } })).json() as Scene;
+  await page.goto(`/studio/${scene.id}`);
+  await expect(page.locator('canvas')).toHaveCount(1);
+  const rows = palette(page).getByRole('option', { disabled: false });
+  for (const how of ['typed', 'pasted'])
+    for (const [text, command, name, dialog] of [
+      ['export', 'Export handoff package', 'Backstage export', 'Export'],
+      ['share', 'Share for review', 'Timeshare counter', 'Share for review'],
+    ]) {
+      await find(page, '');
+      if (how === 'typed') await page.keyboard.type(text, { delay: 60 });
+      else await page.getByPlaceholder('Find a command').fill(text);
+      await expect(palette(page).getByRole('option', { name: new RegExp(`^${name}`) })).toBeVisible();
+      await expect(rows.first()).toHaveAccessibleName(new RegExp(`^${command}`));
+      await expect(rows.first()).toHaveAttribute('aria-selected', 'true');
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('dialog', { name: dialog, exact: true }), `${text} ${how}`).toBeVisible();
+      await expect(page).toHaveURL(new RegExp(`/studio/${scene.id}$`));
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+    }
+  // The scene is still one more word, or its whole name, away.
+  await find(page, 'backstage export');
+  await expect(rows.first()).toHaveAccessibleName(/^Backstage export/);
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(new RegExp(`/studio/${backstage.id}$`));
 });
 
 for (const size of [{ width: 390, height: 844 }, { width: 1440, height: 900 }])

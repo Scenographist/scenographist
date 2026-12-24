@@ -109,7 +109,7 @@ export function writeOpenScene(account: string, id: string) {
   }
 }
 
-/** The returning user's last workspace and where it was (this browser only). */
+/** The returning user's last workspace and where it was (this browser, for the account that was there). */
 export interface LastWorkspace {
   id: WorkspaceId;
   href: string;
@@ -117,10 +117,11 @@ export interface LastWorkspace {
 
 const STORAGE_KEY = "scenographist.shell.workspace";
 
-export function readLastWorkspace(): LastWorkspace | null {
+export function readLastWorkspace(account: string | undefined): LastWorkspace | null {
   try {
-    const value = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "null") as Partial<LastWorkspace> | null;
-    if (!value || typeof value.href !== "string" || !value.href.startsWith("/")) return null;
+    const value = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "null") as (Partial<LastWorkspace> & { account?: unknown }) | null;
+    if (!account || value?.account !== account) return null;
+    if (typeof value.href !== "string" || !value.href.startsWith("/")) return null;
     if (!WORKSPACES.some((w) => w.id === value.id)) return null;
     return { id: value.id as WorkspaceId, href: value.href };
   } catch {
@@ -128,10 +129,21 @@ export function readLastWorkspace(): LastWorkspace | null {
   }
 }
 
-export function writeLastWorkspace(value: LastWorkspace) {
+export function writeLastWorkspace(account: string, value: LastWorkspace) {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ account, ...value }));
   } catch {
     // Storage can be unavailable (private window); the rail falls back to Studio.
+  }
+}
+
+/** Studio could not find this scene: nothing remembered for the account leads back to it. */
+export function forgetScene(account: string, id: string) {
+  try {
+    if (readOpenScene(account) === id) window.sessionStorage.removeItem(OPEN_SCENE_KEY);
+    const last = readLastWorkspace(account);
+    if (last && sceneIdOf(last.href) === id) window.localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Blocked storage: nothing was remembered.
   }
 }

@@ -1,17 +1,17 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useCommandState } from "cmdk";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
+import { defaultFilter, useCommandState } from "cmdk";
 import { CommandGroup, CommandItem } from "@/components/ui/command";
-import { findNamed, useCommandSources, type NamedItem } from "@/lib/command-sources";
+import { findNamed, sameName, startsWords, useCommandSources, type NamedItem } from "@/lib/command-sources";
+import { formatKey, type Shortcut } from "@/lib/shortcuts";
 
 /**
- * cmdk chooses its first row as the text changes, before a row found by that
- * text is on the page, so Enter would run another command than the one listed
- * first. Returns what a name calls once it is drawn: the first row is chosen
- * (Home), unless the person has moved in the list since the text changed.
+ * Keeps the first row chosen, so Enter runs what is listed on top. cmdk does
+ * that only as the text changes; names can arrive later. Once the person has
+ * moved in the list, their row stays until the text changes.
  */
-function useFirstRow(text: string) {
-  const moved = useRef(false);
-  useLayoutEffect(() => { moved.current = false; }, [text]);
+function useFirstRow(text: string, first: string | undefined) {
+  const list = useRef<HTMLDivElement>(null);
+  const moved = useRef(false), seen = useRef(text);
   useEffect(() => {
     // Any key counts as a move; one that types resets it with the text.
     const key = () => { moved.current = true; };
@@ -23,43 +23,42 @@ function useFirstRow(text: string) {
       document.removeEventListener("pointermove", point, true);
     };
   }, []);
-  return useCallback((row: Element) => {
-    if (moved.current) return;
-    row.closest("[cmdk-root]")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
+  useLayoutEffect(() => {
+    if (seen.current !== text) moved.current = false;
+    seen.current = text;
+    if (!text.trim() || moved.current) return;
+    list.current?.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
     moved.current = false;
-  }, []);
+  }, [text, first]);
+  return list;
 }
 
-function Name({ children, onDrawn }: { children: string; onDrawn: (row: Element) => void }) {
-  const row = useRef<HTMLSpanElement>(null);
-  useEffect(() => onDrawn(row.current!), [onDrawn]);
-  return <span ref={row} className="min-w-0 truncate">{children}</span>;
-}
-
-/** One heading's matches; the rest are counted in words, not listed. */
-function Names({ id, heading, items, text, onDrawn, onPick }: { id: string; heading: string; items: readonly NamedItem[]; text: string; onDrawn: (row: Element) => void; onPick: (item: NamedItem) => void }) {
-  const { shown, more } = findNamed(items, text);
-  if (!shown.length) return null;
-  return (
-    <CommandGroup heading={more ? `${heading} · ${shown.length} of ${shown.length + more}, type more of the name` : heading}>
-      {shown.map((item) => (
-        <CommandItem key={item.id} value={`${item.name} ${id} ${item.id}`} onSelect={() => onPick(item)}>
-          <Name onDrawn={onDrawn}>{item.name}</Name>
-          {item.detail && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{item.detail}</span>}
-        </CommandItem>
-      ))}
-    </CommandGroup>
-  );
+/** Commands for the text: those with label words that start with it, then looser matches. Best first, then the shorter label; ones that cannot run go last. */
+function rankCommands(commands: readonly Shortcut[], rows: readonly ReactElement[], text: string) {
+  const typed = text.trim(), all = commands.map((command, i) => ({ command, row: rows[i] }));
+  if (!typed) return { strong: [], loose: all, off: [] };
+  const found = all
+    .map(({ command, row }) => ({ command, row, strong: startsWords(command.label, typed), score: defaultFilter!(`${command.label} ${formatKey(command.key)}`.trim(), typed) }))
+    .filter((found) => found.strong || found.score > 0)
+    .sort((a, b) => Number(b.strong) - Number(a.strong) || b.score - a.score || a.command.label.length - b.command.label.length);
+  return {
+    strong: found.filter(({ row, strong }) => strong && !row.props.disabled),
+    loose: found.filter(({ row, strong }) => !strong && !row.props.disabled),
+    off: found.filter(({ row }) => row.props.disabled),
+  };
 }
 
 /**
- * Scene objects and scenes found by name in Commands (#149, #362). Nothing is
- * listed or loaded until a name is typed.
+ * What Commands lists for the typed text, in this order: names equal to it,
+ * commands with a word that starts with it, names that contain it, looser
+ * command matches. Names are this scene's objects, then scenes (#149, #362);
+ * none is listed or loaded until one is typed. `rows` holds each command's
+ * row, made by the palette: whether it can run is settled there, because a
+ * page may turn commands off while a dialog, this one too, is open.
  */
-export function CommandNames({ onClose }: { onClose: () => void }) {
+export function CommandResults({ commands, rows, onClose }: { commands: readonly Shortcut[]; rows: readonly ReactElement[]; onClose: () => void }) {
   const text = useCommandState((state) => state.search);
   const sources = useCommandSources();
-  const onDrawn = useFirstRow(text);
   // Sources whose names had to be loaded: "loaded" draws them, "failed" says so.
   const [loads, setLoads] = useState<Record<string, "loaded" | "failed">>({});
   const typed = text.trim().length > 1;
@@ -73,17 +72,48 @@ export function CommandNames({ onClose }: { onClose: () => void }) {
       );
     return () => { open = false; };
   }, [typed, sources]);
-  if (!text.trim()) return null;
-  return (
-    <>
-      {sources.map((source) => (
-        <Fragment key={source.id}>
-          {/* Close first, so a choice that moves focus is not undone by the dialog.
-              Drawn anew for each text: cmdk sorts, and the first row is chosen, only as rows arrive. */}
-          <Names key={text} id={source.id} heading={source.heading} items={source.items()} text={text} onDrawn={onDrawn} onPick={(item) => { onClose(); item.run(); }} />
-          {loads[source.id] === "failed" && !source.items().length && <p role="status" className="px-2 py-1.5 text-xs text-muted-foreground">{source.heading} could not be loaded to search. Open Commands again to retry.</p>}
-        </Fragment>
+
+  const { strong, loose, off } = rankCommands(commands, rows, text);
+  const names = sources.map(({ id, heading, items }) => {
+    const all = items();
+    const { shown, more } = findNamed(all, text);
+    return {
+      id, heading, empty: !all.length,
+      // The rest are counted in words, not listed.
+      counted: more ? `${heading} · ${shown.length} of ${shown.length + more}, type more of the name` : heading,
+      equal: shown.filter((item) => sameName(item, text)),
+      others: shown.filter((item) => !sameName(item, text)),
+    };
+  });
+  const value = (source: string, item: NamedItem) => `${source} ${item.id}`;
+  const first = [
+    ...names.flatMap((s) => s.equal.map((item) => value(s.id, item))),
+    ...strong.map(({ command }) => command.id),
+    ...names.flatMap((s) => s.others.map((item) => value(s.id, item))),
+    ...loose.map(({ command }) => command.id),
+  ][0];
+  const list = useFirstRow(text, first);
+  // Close first, so a choice that moves focus is not undone by the dialog.
+  const group = (source: string, heading: string, items: readonly NamedItem[]) => items.length > 0 && (
+    <CommandGroup key={source} heading={heading}>
+      {items.map((item) => (
+        <CommandItem key={item.id} value={value(source, item)} onSelect={() => { onClose(); item.run(); }}>
+          <span className="min-w-0 truncate">{item.name}</span>
+          {item.detail && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{item.detail}</span>}
+        </CommandItem>
       ))}
-    </>
+    </CommandGroup>
+  );
+  return (
+    <div ref={list}>
+      {names.map((s) => group(s.id, s.others.length ? `${s.heading} · exact name` : s.counted, s.equal))}
+      {strong.map(({ row }) => row)}
+      {names.map((s) => group(s.id, s.counted, s.others))}
+      {loose.map(({ row }) => row)}
+      {off.map(({ row }) => row)}
+      {text.trim() && names.map((s) => loads[s.id] === "failed" && s.empty && (
+        <p key={s.id} role="status" className="px-2 py-1.5 text-xs text-muted-foreground">{s.heading} could not be loaded to search. Open Commands again to retry.</p>
+      ))}
+    </div>
   );
 }

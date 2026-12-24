@@ -52,16 +52,29 @@ export function useCommandSources() {
 /** How many names one source may add to the palette. */
 export const NAMED_LIMIT = 8;
 
-/** Items whose name contains the text: names that start with it first, then the source's own order. */
+const fold = (text: string) => text.trim().toLowerCase();
+/** Whether the text is the item's whole name. */
+export const sameName = (item: NamedItem, text: string) => fold(item.name) === fold(text);
+
+const NOT_WORD = new RegExp("[^\\p{L}\\p{M}\\p{N}]+", "u");
+const words = (text: string) => fold(text).split(NOT_WORD).filter(Boolean);
+/** Whether every typed word starts a word of the label: "exp hand" for "Export handoff package". */
+export function startsWords(label: string, text: string) {
+  const typed = words(text), all = words(label);
+  return typed.length > 0 && typed.every((word) => all.some((w) => w.startsWith(word)));
+}
+
+/** Items whose name contains the text: the name itself first, then names that start with it, then the source's own order. */
 export function findNamed(items: readonly NamedItem[], text: string, limit = NAMED_LIMIT) {
-  const needle = text.trim().toLowerCase();
+  const needle = fold(text);
   if (!needle) return { shown: [], more: 0 };
-  const starts: NamedItem[] = [], contains: NamedItem[] = [];
+  const equal: NamedItem[] = [], starts: NamedItem[] = [], contains: NamedItem[] = [];
   for (const item of items) {
     const at = item.name.toLowerCase().indexOf(needle);
-    if (at === 0) starts.push(item);
+    if (sameName(item, text)) equal.push(item);
+    else if (at === 0) starts.push(item);
     else if (at > 0) contains.push(item);
   }
-  const found = starts.concat(contains);
+  const found = equal.concat(starts, contains);
   return { shown: found.slice(0, limit), more: Math.max(0, found.length - limit) };
 }

@@ -29,11 +29,13 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { creditAmount } from "@/lib/credits";
 import { isSuperAdmin } from "@/components/admin/api";
 import { registerCommandSource } from "@/lib/command-sources";
+import { errorStatus } from "@/lib/request-reason";
 import { registerShortcut, useShortcut } from "@/lib/shortcuts";
 import type { DashboardScene } from "@shared/schema";
 import {
   WORKSPACES,
   currentWorkspace,
+  forgetScene,
   locationLabel,
   onScenes,
   readLastWorkspace,
@@ -58,12 +60,16 @@ export function useShellLocation() {
   return { location, search, current, sceneId, label: locationLabel(location, search) };
 }
 
-/** Whether a scene has loaded here. One that was not found is not worth going back to. */
-function useSceneLoaded(id: string | undefined) {
+/** What reading a scene here came to. "gone" is what Studio shows as not found. */
+function useSceneRead(id: string | undefined): "loaded" | "gone" | undefined {
   const client = useQueryClient();
   return useSyncExternalStore(
     useCallback((changed) => client.getQueryCache().subscribe(changed), [client]),
-    () => !!id && client.getQueryData(["/api/scenes", id]) !== undefined,
+    () => {
+      const read = id ? client.getQueryState(["/api/scenes", id]) : undefined;
+      if ([403, 404].includes(errorStatus(read?.error) ?? 0)) return "gone";
+      return read?.data !== undefined ? "loaded" : undefined;
+    },
   );
 }
 
@@ -71,24 +77,28 @@ function useSceneLoaded(id: string | undefined) {
  * The returning user's last workspace (#149). Written whenever a workspace
  * route is open; read by the rail when the route is Scenes or a More page.
  * Connect is not written: its rail link is the way back to the scene. Nor is a
- * scene that has not loaded.
+ * scene that has not loaded, and one that is gone is forgotten.
  */
 export function useLastWorkspace(): LastWorkspace | null {
   const { location, search, current } = useShellLocation();
   const account = useAuth().user?.id;
   const open = sceneIdOf(location);
-  const loaded = useSceneLoaded(open);
-  const [last, setLast] = useState<LastWorkspace | null>(() => readLastWorkspace());
+  const read = useSceneRead(open);
+  const [last, setLast] = useState(() => ({ account, value: readLastWorkspace(account) }));
   useEffect(() => {
-    if (account && open && loaded) writeOpenScene(account, open);
-  }, [account, open, loaded]);
+    if (!account || !open || !read) return;
+    if (read === "loaded") return writeOpenScene(account, open);
+    forgetScene(account, open);
+    setLast({ account, value: readLastWorkspace(account) });
+  }, [account, open, read]);
   useEffect(() => {
-    if (!current || current === "connect" || (open && !loaded)) return;
+    if (!account || !current || current === "connect" || (open && read !== "loaded")) return;
     const value = { id: current, href: `${location}${search ? `?${search}` : ""}` };
-    writeLastWorkspace(value);
-    setLast(value);
-  }, [current, location, search, open, loaded]);
-  return last;
+    writeLastWorkspace(account, value);
+    setLast({ account, value });
+  }, [account, current, location, search, open, read]);
+  // Another account signed in here: what this one remembers, not the last one's.
+  return last.account === account ? last.value : readLastWorkspace(account);
 }
 
 /** Moves focus to an element on the page that is about to render. */
