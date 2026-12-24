@@ -23,7 +23,7 @@ it("refuses in production when a limiter is not bound, and still runs without on
 
 const LIMIT = 1000;
 const stored = async (user: TestUser) =>
-  (await env.BUCKET.list({ prefix: `users/${user.id}/` })).objects.reduce((sum, o) => sum + o.size, 0);
+  (await env.BUCKET.list()).objects.filter((o) => o.key.includes(user.id)).reduce((sum, o) => sum + o.size, 0);
 const bytes = (size: number, fill: number) => new Uint8Array(size).fill(fill);
 const send = (user: TestUser, path: string, method: string, body: Uint8Array, on: Env) =>
   app.fetch(new Request(TEST_ORIGIN + path, { method, body, headers: {
@@ -64,10 +64,26 @@ it("counts past the first page of a listing", async () => {
   const alice = await registerUser("alice@example.com");
   const files = `/api/projects/${await projectOf(alice)}/files`;
   const pages = [{ objects: [{ size: 600 }], truncated: true, cursor: "next" }, { objects: [{ size: 300 }], truncated: false }];
-  const list = vi.fn(async ({ cursor }: { cursor?: string }) => pages[cursor ? 1 : 0]);
+  const list = vi.fn(async ({ prefix, cursor }: { prefix: string; cursor?: string }) =>
+    prefix.startsWith("users/") ? pages[cursor ? 1 : 0] : { objects: [], truncated: false });
   const BUCKET = { list, head: async () => null, put: vi.fn() };
   const on = withSettings({ ACCOUNT_STORAGE_LIMIT_BYTES: String(LIMIT), BUCKET });
   expect((await send(alice, files, "POST", bytes(101, 1), on)).status).toBe(413);
-  expect(list).toHaveBeenCalledTimes(2);
+  expect(list).toHaveBeenCalledTimes(3);
   expect(BUCKET.put).not.toHaveBeenCalled();
+});
+
+it("covers saved estimates, and still answers a version that is already saved", async () => {
+  const alice = await registerUser("alice@example.com");
+  const path = `/api/projects/${await projectOf(alice)}/estimates`;
+  const estimate = (label: string) => ({ version: 1, label, currency: "CAD", asOf: "2026-01-01", previousId: null, exchangeRates: [], lines: [{
+    id: "a", label: "Item", clientLabel: "Item", quantity: "1", unit: "each", quote: null, leadDays: null, internalNote: "" }] });
+  const save = (body: unknown, on: Env) => {
+    const init = json("POST", body);
+    return app.fetch(new Request(TEST_ORIGIN + path, { ...init, headers: { ...(init.headers as Record<string, string>), Cookie: alice.cookie } }), on);
+  };
+  expect((await save(estimate("First"), env as Env)).status).toBe(201);
+  const on = withSettings({ ACCOUNT_STORAGE_LIMIT_BYTES: String(await stored(alice)) });
+  expect((await save(estimate("First"), on)).status).toBe(200);
+  expect((await save(estimate("Other"), on)).status).toBe(413);
 });

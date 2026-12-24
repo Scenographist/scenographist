@@ -5,7 +5,7 @@
  * before; the size is an owner decision. A value that is not a positive whole
  * number refuses every upload, so a typing mistake cannot remove the limit.
  *
- * It counts everything under the account's prefix, but refuses only what a
+ * It counts the account's files and saved estimates, but refuses only what a
  * person uploads: a generated file the account already paid for is still kept.
  * Uploads running at the same moment do not see each other, so an account can
  * go over by the files in flight.
@@ -29,12 +29,14 @@ export async function requireStorageRoom(
   const limit = /^\d+$/.test(setting) ? Number(setting) : 0;
   if (!Number.isSafeInteger(limit) || limit <= 0) throw serviceUnavailable("Uploads are not available right now. Nothing was stored.");
   let used = incoming;
-  let cursor: string | undefined;
-  do {
-    if (used > limit) throw full(limit);
-    const page = await env.BUCKET.list({ prefix: `users/${userId}/`, cursor });
-    for (const object of page.objects) used += object.size;
-    cursor = page.truncated ? page.cursor : undefined;
-  } while (cursor);
+  for (const prefix of [`users/${userId}/`, `project-estimates/${userId}/`]) {
+    let cursor: string | undefined;
+    do {
+      if (used > limit) throw full(limit);
+      const page = await env.BUCKET.list({ prefix, cursor });
+      for (const object of page.objects) used += object.size;
+      cursor = page.truncated ? page.cursor : undefined;
+    } while (cursor);
+  }
   if (used > limit) throw full(limit);
 }
