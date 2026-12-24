@@ -189,6 +189,17 @@ Then check the audit trail (`GET /api/admin/audit`) shows exactly one
 If a granted user's Google identity changes, their grant stops matching.
 Revoke it and grant again.
 
+### Ending a person's access
+
+`POST /api/admin/users/:userId/end-access` `{"reason"}` signs a person out
+everywhere and disconnects their apps, from their next request. It is one
+transaction with its `admin.end-access` audit row, so neither happens alone.
+
+- **It is not a ban.** The account and its projects stay, and the person can
+  sign in again. Blocking sign-in is not built.
+- **It does not remove admin access.** Revoke the grant as well.
+- A scene that is already open keeps its live connection until it closes.
+
 ### Private shapes in free text
 
 Grant and revoke reasons are the only free text the admin API writes, and they
