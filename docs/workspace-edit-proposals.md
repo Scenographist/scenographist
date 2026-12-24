@@ -54,6 +54,13 @@ works out the world direction, so the sides are the ones in
 Undo on an older build still works, because it uses the saved inverse move. That
 build refuses a new preview of this kind, and refuses to apply one still open.
 
+## Changing a height
+
+A new height keeps the base in place, as the inspector does. A position is the
+centre of the box, so the edit resizes and moves the object in one step, and Undo
+restores both. An older build can't undo an edit like this if it was applied by
+this one, because it expects a single operation. The scene history still can.
+
 ## When an edit is blocked
 
 A blocked preview also says what would work (`shared/workspace-repairs.ts`).

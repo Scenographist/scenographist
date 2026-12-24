@@ -218,6 +218,27 @@ describe("owner-scoped workspace draft", () => {
     expect((await getScene(owner, scene.id)).objects).toEqual(scene.objects);
   });
 
+  it.each([["3 m", 2], ["40 cm", 0.7]])("keeps the base in place when the height becomes %s, as one step that undoes", async (text, centre) => {
+    const proposal = await preview({ kind: "resize", target: "a", axis: "height", mode: "absolute", quantity: quantity(text) });
+    expect((await send("apply", proposal)).status).toBe(200);
+    const now = await getScene(owner, scene.id), a = now.objects.find(o => o.id === "a")!;
+    expect([now.revision, a.size.height, a.size.width]).toEqual([scene.revision + 1, spatialMetres(quantity(text)), 1]);
+    expect(a.position).toEqual({ x: 0, y: expect.closeTo(centre, 9), z: 0 });
+    expect((await send("undo", proposal)).status).toBe(200);
+    expect((await getScene(owner, scene.id)).objects).toEqual(scene.objects);
+  });
+
+  it("undoes an edit whose receipt was saved with a single operation", async () => {
+    const proposal = await preview(position("a", "1 m"));
+    await runInDurableObject(env.SCENE_GRAPH.get(env.SCENE_GRAPH.idFromName(scene.id)), async (_instance, state) => {
+      const records = await state.storage.get<{ inverse: unknown[]; patch: unknown[] }[]>("workspace-edit-previews/v1");
+      await state.storage.put("workspace-edit-previews/v1", records!.map(r => ({ ...r, inverse: r.inverse[0], patch: r.patch[0] })));
+    });
+    expect((await send("apply", proposal)).status).toBe(200);
+    expect((await send("undo", proposal)).status).toBe(200);
+    expect((await getScene(owner, scene.id)).objects).toEqual(scene.objects);
+  });
+
   it("applies, records and undoes a move in a named direction, and names no alternative when one is blocked", async () => {
     const action = (text: string): WorkspaceAction =>
       ({ kind: "offset", target: "a", anchor: "b", direction: "left", observer: "audience", measure: "clear-gap", quantity: quantity(text, "fr") });
