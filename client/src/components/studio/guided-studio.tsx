@@ -88,7 +88,7 @@ export function WorkspaceSwitch({ value, onChange, guidedRef, advancedRef, class
 export function GuidedStudio({
   scene, selected, tool, mobile, onSelect, setSelected, onEdit, disabled, assetUrl, history,
   connection, refusedMessage, refusedBanner, view, onViewChange, goTo, onCamera, onWorkspace, onNext,
-  tools, placeKeyAvailable, guidedRef, walkAvailable, edited = new Set<string>(), noted, fieldDrafts,
+  tools, placeKeyAvailable, guidedRef, walkAvailable, edited = new Set<string>(), noted, fieldDrafts, notice,
 }: {
   scene: Scene;
   selected: string[];
@@ -120,13 +120,17 @@ export function GuidedStudio({
   noted?: ReadonlySet<string>;
   /** #156: what Field left in this browser, for one object or for the scene. */
   fieldDrafts?: (objectId?: string) => ReactNode;
+  /** #5: what was kept on return from Advanced. */
+  notice?: ReactNode;
 }) {
   const units = useDisplayUnits();
   const ids = useId();
   const object = selected.length === 1 ? scene.objects.find((o) => o.id === selected[0]) : undefined;
   const objects = scene.objects.filter(editable);
   const fixed = !object || object.locked || blockoutSettings(scene).structureLocked;
-  const [panelOpen, setPanelOpen] = useState(!!object);
+  // Back from Advanced or Field on a phone, the sheet stays closed: it would
+  // cover the scene and the note of what was kept (#5).
+  const [panelOpen, setPanelOpen] = useState(!!object && !mobile);
   const [lost, setLost] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [placing, setPlacing] = useState(false);
@@ -150,9 +154,9 @@ export function GuidedStudio({
   // A new selection opens its size and move panel; Close keeps the selection.
   // A row chosen by arrow keys leaves the panel closed until Enter (#137).
   const quietId = useRef<string | null>(null);
-  // The first add on a phone: its panel stays closed, also when Undo then Redo
+  // The first add on a phone, or a return to one: its panel stays closed, also when Undo then Redo
   // brings the object back, until something else is selected (#5).
-  const firstAdd = useRef<string | null>(null);
+  const firstAdd = useRef<string | null>(mobile && object ? object.id : null);
   useEffect(() => {
     setPanelOpen(!!object && quietId.current !== object.id && firstAdd.current !== object.id);
     quietId.current = null;
@@ -434,6 +438,7 @@ export function GuidedStudio({
           )}
         </div>
         {refusedBanner && <div className="absolute left-0 right-0 top-12 z-30">{refusedBanner}</div>}
+        {!panelOpen || !mobile ? notice : null}
         {placing && object && (
           <p role="status" className="absolute left-1/2 top-14 z-20 -translate-x-1/2 rounded-md border bg-background/95 px-3 py-1.5 text-xs">
             Placing {object.name} · click the plan where it goes · Esc cancels

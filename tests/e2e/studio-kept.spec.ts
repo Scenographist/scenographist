@@ -3,8 +3,8 @@ import { fixtureOwner } from './fixture-auth';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 
 // What a person keeps between Guided, Advanced, Field and a lost 3D view:
-// #137 (the recovery button and the list) and #156 (Plan zoom, drafts, landscape,
-// the note above a keyboard). Synthetic scene only.
+// #137 (the recovery button and the list), #156 (Plan zoom, drafts, landscape,
+// the note above a keyboard) and #5 (the note on return). Synthetic scene only.
 test.use({ storageState: { cookies: [], origins: [] } });
 
 const box = (id: string, name: string, x: number, z: number, width: number): SceneObjectInput => ({
@@ -298,5 +298,49 @@ for (const phone of [false, true]) test(`a Field draft and measurement are read 
     await page.getByRole('button', { name: 'Back to Studio', exact: true }).click();
     await expect(drafts).toContainText('Move 0.40 m west');await expect(drafts).not.toContainText('Measured in Field');
     expect(posts).toEqual([]);
+  } finally { await context.close(); }
+});
+
+for (const phone of [false, true]) test(`back from Advanced, Guided says what was kept and what changed (${phone ? 'phone' : 'desktop'})`, async ({ browser }, info) => {
+  const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' } : { viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  try {
+    const page = await context.newPage();
+    const scene = await harbour(context, `kept-return-${phone}`);
+    await page.goto(`/studio/${scene.id}`);
+    await row(page, 'Bench 2').click();
+    const panel = page.getByRole('complementary', { name: 'Bench 2 size and position' });await expect(panel).toBeVisible();
+    await workspace(page, 'Advanced').click();
+    await page.locator('body').press('w');
+    if (phone) await page.getByRole('button', { name: 'Inspector', exact: true }).click();
+    const width = page.getByLabel('size width', { exact: true });await width.fill('2.4');await width.press('Tab');
+    await expect.poll(async () => (await size(context, scene.id, 'bench-2')).width).toBe(2.4);
+    await workspace(page, 'Guided').click();
+    const notice = page.getByTestId('guided-return-notice');
+    await expect(notice).toHaveAttribute('role', 'status');
+    await expect(notice).toContainText('Back in Guided · Bench 2 still selected');
+    await expect(notice).toContainText('Camera, Move tool and undo kept');
+    await expect(notice).toContainText('Advanced edit kept: Length 1.80 m → 2.40 m · Undo reverts');
+    await expect(workspace(page, 'Guided')).toBeFocused();
+    await info.attach(`back-in-guided-${phone}`, { body: await page.screenshot(), contentType: 'image/png' });
+    // On the phone the scene stays in view: Adjust opens the sheet. The desktop panel is beside it.
+    await expect(panel).toHaveCount(phone ? 0 : 1);
+    expect(await uncovered(notice.getByRole('button', { name: 'Dismiss' }))).toBe(true);
+    if (!phone) await panel.getByRole('button', { name: 'Close' }).click();
+    // An edit made in Advanced is marked in the list, with the whole name on the row.
+    await expect(row(page, 'Bench 2')).toContainText('edited');
+    expect(await row(page, 'Bench 2').locator('span').filter({ hasText: /^Bench 2$/ }).evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    if (phone) {
+      await page.getByRole('button', { name: 'Adjust', exact: true }).tap();await expect(panel).toBeVisible();
+      await panel.getByRole('button', { name: 'Close' }).tap();
+    }
+    // Undo reverts it, and the note, no longer true, goes.
+    await page.getByRole('button', { name: 'Undo scene edit' }).click();
+    await expect.poll(async () => (await size(context, scene.id, 'bench-2')).width).toBe(1.8);
+    await expect(notice).toHaveCount(0);
+    // Nothing changed this time; Dismiss returns focus.
+    await workspace(page, 'Advanced').click();await workspace(page, 'Guided').click();
+    await expect(notice).toContainText('Back in Guided');await expect(notice).not.toContainText('Advanced edit');
+    await notice.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(notice).toHaveCount(0);await expect(workspace(page, 'Guided')).toBeFocused();
   } finally { await context.close(); }
 });

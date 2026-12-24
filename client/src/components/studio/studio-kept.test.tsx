@@ -4,6 +4,7 @@ import type { Scene, SceneObject } from "@shared/scene";
 import { handleShortcut, shortcutKey } from "@/lib/shortcuts";
 import { FieldDrafts } from "./field-drafts";
 import { MAX_PLAN_ZOOM, MIN_PLAN_ZOOM, PlanZoomControls, fitZoom, planViews, zoomStep } from "./plan-zoom";
+import { describeEdits, GuidedReturnNotice } from "./return-notice";
 
 const object = (id: string, extra: Partial<SceneObject> = {}): SceneObject => ({
   id, parentId: null, name: id, group: "set", role: "", kind: "box", params: {},
@@ -62,4 +63,18 @@ it("shows Field's drafts with the selection first, says they are not posted, and
   expect(onOpenMeasurement).toHaveBeenCalledOnce();
   rerender(<FieldDrafts {...props} measurement={null} only="Bench" />);
   expect(screen.queryByTestId("field-drafts")).toBeNull();
+});
+
+it("names what Advanced changed: the selection's values, the rest as a count", () => {
+  const before = scene.objects;
+  const longer = before.map((o) => o.id === "Vitrine 4" ? object("Vitrine 4", { size: { width: 3.2, height: 1.1, depth: 0.6 } }) : o);
+  expect(describeEdits(before, before, ["Vitrine 4"])).toEqual([]);
+  expect(describeEdits(before, longer, ["Vitrine 4"])).toEqual(["Length 1.20 m → 3.20 m"]);
+  expect(describeEdits(before, longer, [])).toEqual(["1 object edited"]);
+  expect(describeEdits(before, [...longer.filter((o) => o.id !== "Bench"), object("New")], ["Hidden"])).toEqual(["1 object edited", "1 object added", "1 object removed"]);
+  expect(describeEdits(before, before.map((o) => ({ ...o, material: "oak" })), ["Bench"])).toEqual(["Bench edited", "2 other objects edited"]);
+  render(<GuidedReturnNotice scene={scene} selected={["Bench"]} tool="select" canUndo={false} onDismiss={() => {}}
+    back={{ sceneId: "scene", edits: ["Bench edited"], objects: "" }} />);
+  // No undo to offer, so none is promised.
+  expect(screen.getByRole("status").textContent).toBe("✓ Back in Guided · Bench still selectedCamera keptAdvanced edit kept: Bench editedDismiss");
 });

@@ -77,7 +77,7 @@ import { focusInspector, useStudioShortcuts } from "@/components/studio/studio-s
 import { FieldStudio, type FieldPanel } from "@/components/studio/field-studio";
 import { useFieldMeasurement, useFieldNotes } from "@/components/studio/field-notes";
 import { FieldDrafts } from "@/components/studio/field-drafts";
-import { ReturnNotice } from "@/components/studio/return-notice";
+import { describeEdits, GuidedReturnNotice, ReturnNotice, type GuidedReturn } from "@/components/studio/return-notice";
 import { usePlanZoom } from "@/components/studio/plan-zoom";
 import { useFieldSelection } from "@/components/studio/field-selection";
 import { partParams } from "@/components/studio/part-view";
@@ -211,6 +211,25 @@ export default function Studio() {
   const [fieldReturn, setFieldReturn] = useState(false);
   const fieldNoteTarget = useRef<string | null>(null);
   const [edited, setEdited] = useState<ReadonlySet<string>>(() => new Set());
+  // #5: Guided remembers the scene it was left with, so that a return from
+  // Advanced can say what was kept and what changed there.
+  const [guidedReturn, setGuidedReturn] = useState<GuidedReturn | null>(null);
+  const guidedLeft = useRef<Scene>();
+  const wasGuided = useRef(guided);
+  useEffect(() => {
+    if (wasGuided.current === guided) return;
+    wasGuided.current = guided;
+    const now = query.data, left = guidedLeft.current;
+    guidedLeft.current = guided ? undefined : now;
+    setGuidedReturn(guided && now && left?.id === now.id
+      ? { sceneId: now.id, edits: describeEdits(left.objects, now.objects, selected), objects: JSON.stringify(now.objects) } : null);
+    if (guided) setFieldReturn(false);
+  }, [guided]);
+  const sceneObjects = query.data?.objects;
+  // The next edit, or an undo, makes the note untrue.
+  useEffect(() => {
+    if (guidedReturn && (guidedReturn.sceneId !== id || JSON.stringify(sceneObjects) !== guidedReturn.objects)) setGuidedReturn(null);
+  }, [guidedReturn, sceneObjects, id]);
   useEffect(() => { setCommentObjectId(undefined); setFieldPanel(null); setFieldMeasurement(null); setFieldReturn(false); setEdited(new Set()); }, [id]);
   const fieldEntry = useRef<HTMLButtonElement>(null);
   const wasField = useRef(fieldMode);
@@ -851,6 +870,8 @@ export default function Studio() {
         guidedRef={guidedButton}
         noted={new Set(Object.keys(fieldNotes))}
         fieldDrafts={fieldDrafts}
+        notice={guidedReturn && <GuidedReturnNotice scene={scene} selected={selected} tool={tool} back={guidedReturn} canUndo={query.canUndo}
+          onDismiss={() => { setGuidedReturn(null); guidedButton.current?.focus({ preventScroll: true }); }} />}
         walkAvailable={scene.discipline === "game" && !walkRequested}
         edited={edited}
       /> : <>
@@ -922,7 +943,7 @@ export default function Studio() {
                   onAddWorld={addWorld}
                   selected={selected}
                   onSelect={choose}
-                  onEdit={(ops) => void query.edit(ops)}
+                  onEdit={edit}
                   disabled={query.pending}
                   isolated={isolated}
                   onIsolate={setIsolated}
@@ -953,7 +974,7 @@ export default function Studio() {
                     mode={mode}
                     onSelect={setSelected}
                     onIsolate={canIsolate ? setIsolated : undefined}
-                    onEdit={(ops) => void query.edit(ops)}
+                    onEdit={edit}
                     disabled={query.pending}
                   />
                   </div>
@@ -970,7 +991,7 @@ export default function Studio() {
                 onAddWorld={addWorld}
                 selected={selected}
                 onSelect={choose}
-                onEdit={(ops) => void query.edit(ops)}
+                onEdit={edit}
                 disabled={query.pending}
                 isolated={isolated}
                 onIsolate={setIsolated}
@@ -1002,7 +1023,7 @@ export default function Studio() {
                 mode={mode}
                 onSelect={setSelected}
                 onIsolate={canIsolate ? setIsolated : undefined}
-                onEdit={(ops) => void query.edit(ops)}
+                onEdit={edit}
                 disabled={query.pending}
               />
               </div>
@@ -1049,7 +1070,7 @@ export default function Studio() {
             ) : dock === "Materials" ? (
               <MaterialPalette
                 scene={scene}
-                onEdit={(ops) => void query.edit(ops)}
+                onEdit={edit}
                 onSelect={setSelected}
                 disabled={query.pending}
                 onDressMode={toDressMode}
