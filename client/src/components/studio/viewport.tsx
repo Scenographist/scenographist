@@ -214,6 +214,10 @@ export function Viewport({
     // scene or view starts from the default pose (#137).
     cameraKey = useRef("");
   const plan = view === "plan";
+  // The first measure pick, for this scene, view and use of the tool only.
+  const measureStart = useRef<{ key: string; point: THREE.Vector3 }>();
+  const measureKey = `${scene.id}:${view}`;
+  useEffect(() => { if (tool !== "measure") measureStart.current = undefined; }, [tool]);
   // Keep the WebGL context and parsed models across selection, tool and
   // document updates. Only changing scene/view tears down this viewport.
   const sceneContent = JSON.stringify([scene.bounds, scene.settings, scene.objects]);
@@ -734,7 +738,8 @@ export function Viewport({
     const ray = new THREE.Raycaster(),
       pointer = new THREE.Vector2();
     let down: { x: number; y: number } | undefined,
-      first: THREE.Vector3 | undefined;
+      // A save can rebuild this effect between the two picks: keep the first one.
+      first = tool === "measure" && measureStart.current?.key === measureKey ? measureStart.current.point : undefined;
     const ground = (e: PointerEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.set(
@@ -857,6 +862,7 @@ export function Viewport({
         if (!point) return;
         if (!first) {
           first = point.clone();
+          measureStart.current = { key: measureKey, point: first };
           setMeasurement(null);
           latest.current.onDistanceMeasured?.(null);
         } else {
@@ -868,6 +874,7 @@ export function Viewport({
           );
           world.add(line);
           first = undefined;
+          measureStart.current = undefined;
         }
         return;
       }
