@@ -232,6 +232,7 @@ const ACCESS: Record<string, Access> = {
   "POST /api/scenes/:id/objects/:objectId/build-sheet/rebuild-exact": "owner",
   "POST /api/scenes/:id/exports/plan": "owner",
   "POST /api/scenes/:id/exports": "owner",
+  "GET /api/scenes/:id/export-history": "owner",
   "GET /api/scenes/:id/worlds/estimate": "owner",
   "POST /api/scenes/:id/worlds": "owner",
   "POST /api/scenes/:id/worlds/scans": "owner",

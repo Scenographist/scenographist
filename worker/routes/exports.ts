@@ -19,7 +19,7 @@ import { inspectSiteOpenings } from "../services/export/ifc-site";
 import { inspectIfc, IfcValidationError } from "../services/export/ifc-geometry";
 import { loadExtras, planPackage } from "../services/export/manifest";
 import { markHandedOff } from "../services/export/handler";
-import { PACK_KINDS, type PackKind, type TakeSource } from "../services/export/registry";
+import { PACK_KINDS, parseTakeSource, type PackKind, type TakeSource } from "../services/export/registry";
 import { ENGINE_TARGETS } from "../services/export/contributors";
 import { contentType } from "../services/export/handler";
 import { dispatchIntent, dispatchPackage, packageForRequest, registerExportRecovery } from "../services/export/dispatch";
@@ -196,6 +196,99 @@ exportsApp.post("/api/scenes/:id/exports", rateLimit("RL_GENERATION"), async (c)
   return c.json({ id: packageId, status: files.length ? "queued" : "succeeded" }, 202);
 });
 
+/**
+ * What a package was frozen from (#140), read from its own snapshot and take
+ * record, never from the live scene. The take row is joined only to say
+ * whether the take still exists, and for packages stored before the record.
+ */
+const FROZEN = `json_extract(p.snapshot, '$.revision') AS source_revision, json_extract(p.snapshot, '$.bounds') AS source_bounds,
+  json_extract(p.snapshot, '$.settings."lens-arch".units') AS source_units,
+  json_extract(p.options, '$.takeId') AS take_id, t.number AS take_number, t.name AS take_name, t.scene_revision AS take_revision`;
+const FROZEN_TAKE = "LEFT JOIN takes t ON t.id = json_extract(p.options, '$.takeId') AND t.user_id = p.user_id";
+interface FrozenRow {
+  take_source?: string | null;
+  source_revision: number;
+  source_bounds: string;
+  source_units: string | null;
+  take_id: string | null;
+  take_number: number | null;
+  take_name: string | null;
+  take_revision: number | null;
+}
+function frozenSource(row: FrozenRow) {
+  const take = parseTakeSource(row.take_source);
+  return {
+    revision: row.source_revision,
+    bounds: JSON.parse(row.source_bounds) as Scene["bounds"],
+    units: row.source_units === "imperial" ? ("imperial" as const) : ("metric" as const),
+    take: row.take_id
+      ? {
+          id: row.take_id,
+          number: take?.number ?? row.take_number,
+          name: take?.name ?? row.take_name,
+          revision: take?.revision ?? row.take_revision ?? row.source_revision,
+          available: row.take_number !== null,
+        }
+      : null,
+  };
+}
+
+/** Packages in one page of a scene's history. Each reads its stored folder once. */
+export const HISTORY_PAGE = 10;
+async function storedKeys(bucket: R2Bucket, prefix: string) {
+  const keys = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page = await bucket.list({ prefix, cursor });
+    for (const o of page.objects) keys.add(o.key);
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return keys;
+}
+
+/**
+ * A scene's packages, newest first (#140): destination, options, frozen
+ * source, state, dates and how many written files are no longer stored.
+ * Owner only and read only. `?before=<package id>` gives the next page.
+ */
+exportsApp.get("/api/scenes/:id/export-history", async (c) => {
+  const userId = c.get("userId"),
+    sceneId = c.req.param("id"),
+    before = c.req.query("before");
+  await ownedScene(c.env.DB, sceneId, userId);
+  const { results: rows } = await c.env.DB.prepare(
+    `SELECT p.id, p.kind, p.options, p.status, p.error, p.cancelled_at, p.created_at, p.updated_at, p.r2_prefix, p.take_source, ${FROZEN}
+     FROM export_packages p ${FROZEN_TAKE} WHERE p.user_id = ? AND p.scene_id = ?${
+       before ? " AND (p.created_at, p.id) < (SELECT created_at, id FROM export_packages WHERE id = ? AND user_id = ? AND scene_id = ?)" : ""
+     } ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+  )
+    .bind(userId, sceneId, ...(before ? [before, userId, sceneId] : []), HISTORY_PAGE + 1)
+    .all<FrozenRow & { id: string; kind: string; options: string; status: string; error: string | null; cancelled_at: string | null; created_at: string; updated_at: string; r2_prefix: string }>();
+  const page = rows.slice(0, HISTORY_PAGE);
+  const packages = await Promise.all(
+    page.map(async (pkg) => {
+      const { results: files } = await c.env.DB.prepare("SELECT path, r2_key, status FROM export_files WHERE package_id = ? ORDER BY path")
+        .bind(pkg.id)
+        .all<{ path: string; r2_key: string; status: string }>();
+      const written = files.filter((f) => f.status === "succeeded");
+      const stored = written.length ? await storedKeys(c.env.BUCKET, pkg.r2_prefix) : new Set<string>();
+      const missing = written.filter((f) => !stored.has(f.r2_key)).map((f) => f.path);
+      return {
+        id: pkg.id,
+        kind: pkg.kind,
+        options: requestedOptions(pkg.options) as Record<string, unknown>,
+        status: packageStatus(pkg),
+        error: pkg.error,
+        createdAt: pkg.created_at,
+        updatedAt: pkg.updated_at,
+        source: frozenSource(pkg),
+        files: { total: files.length, written: written.length, missing: missing.length, missingPaths: missing.slice(0, 3) },
+      };
+    }),
+  );
+  return c.json({ packages, next: rows.length > HISTORY_PAGE ? page[page.length - 1].id : null });
+});
+
 async function ownedPackage(db: D1Database, packageId: string, userId: string) {
   const row = await db
     .prepare("SELECT * FROM export_packages WHERE id = ? AND user_id = ?")
@@ -298,6 +391,9 @@ exportsApp.get("/api/exports/:id", async (c) => {
   )
     .bind(pkg.id)
     .all<{ path: string; writer: string; size_bytes: number | null; fidelity: string; status: string; error: string | null }>();
+  const frozen = await c.env.DB.prepare(`SELECT p.take_source, ${FROZEN} FROM export_packages p ${FROZEN_TAKE} WHERE p.id = ?`)
+    .bind(pkg.id)
+    .first<FrozenRow>();
   return c.json({
     id: pkg.id,
     sceneId: pkg.scene_id,
@@ -307,6 +403,7 @@ exportsApp.get("/api/exports/:id", async (c) => {
     error: pkg.error,
     createdAt: pkg.created_at,
     updatedAt: pkg.updated_at,
+    source: frozen && frozenSource(frozen),
     files: results.map((f) => ({
       path: f.path,
       writer: f.writer,
