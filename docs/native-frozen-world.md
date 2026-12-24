@@ -16,9 +16,10 @@ Create a regular take, then use these owner-scoped endpoints.
 
 | Method and suffix under `/api/takes/{id}/native-world/v1` | Result |
 | --- | --- |
-| POST with an empty object | Seal the saved native composition. Stores the canonical recipe JSON and GLB files separately by SHA-256, then writes the immutable manifest conditionally. Replays read the same seal. |
+| POST with an empty object | Seal the saved native composition and its optional playback score. Stores canonical recipe, GLB and score files by SHA-256, then writes the immutable manifest conditionally. Replays read the same seal. |
 | GET | Read the manifest and its digest. |
-| GET `/files/{sha256}` | Read a listed recipe or GLB after checking its frozen length and SHA-256. |
+| GET `/files/{sha256}` | Read a listed recipe, GLB or score after checking its frozen length and SHA-256. |
+| GET `/score` | Read the verified score and its take digest. A manifest without a score returns a virtual empty v2 score with `source: "legacy"`. |
 | GET `/compiled` | Verify the canonical manifest and every input, then derive deterministic JSON with a digest ETag. |
 | GET `/cells` | Derive fixed 16 m × 16 m cells from the frozen instance bounds without reading detail files. The asset key is the mesh digest for the same take's authorized file route. |
 
@@ -27,6 +28,10 @@ The manifest identifies its source project, scene, take and scene revision, uses
 Cell summaries share one mesh digest across linked instances. Bounds use transformed box corners and half-open cell ownership. Cross-cell summaries repeat the stable object ID, and the manifest lists the asset once. Requests outside the supported cell budget fail with a reason. Actual asset fetches remain scoped to the authorized take.
 
 New seals with film cameras or stage lighting also include `cameraLighting` in the hashed manifest and compiled projection. Each definition records its stable scene object ID, visibility and authored absolute pose in `SOURCE_FRAME`. Film cameras carry the original lens and sensor settings. Stage fixtures carry their authored settings and link to a lighting position by ID when mounted. Compilation checks that every mounting reference resolves. These definitions describe the authored scene and carry no measured light output or renderer-specific exposure. Seals without camera or lighting definitions omit the field, so historical geometry-only manifests and projections remain readable byte for byte.
+
+The optional score entry records the score version, tick rate, byte length and file digest. Score v1 keeps 705,600,000 ticks per second, and v2 uses 48,000. Sealing reads the take snapshot and checks its object, zone, stop, light, camera and media references. Native instance IDs also resolve as object targets. Invalid scores and missing targets prevent a new seal. Existing manifests keep their original bytes and digest. The `/score` response gives consumers the decoded score and the manifest digest to use with the playback engine.
+
+This version covers authored native compositions, camera and lighting definitions, and the optional playback score. The existing publication ZIP and v1 receipt path remain available. Full mixed-scene assets, released textures, Studio authoring, CPU/GPU renderer adoption, live viewport cell attachment and nominated-device measurements require their own integration and verification. The analytical starter geometry is authored and unreviewed.
 
 ## Frozen cell preview in Takes
 
@@ -37,5 +42,3 @@ Tab through the disclosure to **Frozen object**. Use the arrow keys or touch to 
 - The selected Gallery panel stays available as a bounds-only proxy while its detail request has failed. [Phone, 390 × 844](evidence/frozen-cell-recovery/phone.png)
 - The same selection remains after retry restores both meshes in the cell. [Desktop, 1440 × 900](evidence/frozen-cell-recovery/desktop.png)
 - The Chromium fixture took 3,623 ms from opening the disclosure to an enabled object selector. It recorded three mesh requests and 10,568 delivered payload bytes before the injected graphics reset. This is one local run of a read-only preview. [Measurement receipt](evidence/frozen-cell-recovery/measurements.json)
-
-This version covers authored native compositions and camera and lighting definitions. The existing publication ZIP and v1 receipt path remain available. Full mixed-scene assets, released textures, scores, CPU/GPU renderer adoption, live viewport cell attachment, eager-load comparisons and nominated-device measurements require their own integration and verification. The analytical starter geometry is authored and unreviewed.

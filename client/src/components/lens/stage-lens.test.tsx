@@ -1,11 +1,11 @@
 import "@shared/registrations";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
-import type { Scene, SceneObject } from "@shared/scene";
+import { applyOps, type Scene, type SceneObject, type SceneOp } from "@shared/scene";
 import type { FixtureParams } from "@shared/lens/stage/schema";
 import { viewportBridge } from "@/components/studio/viewport-bridge";
 import { accept, base, mount, obj, stubSvgGeometry } from "./lens-test-utils";
-import { FixtureInspector, hangFixture, parsePatchAddress } from "./stage";
+import { FixtureInspector, hangFixture, LightingPositionInspector, parsePatchAddress } from "./stage";
 import { rigMvr } from "@shared/export/mvr";
 import { strFromU8, unzipSync } from "fflate";
 
@@ -266,4 +266,24 @@ it("stage: a refused channel says why, in the table and in the fixture inspector
   expect(edits).toEqual([]);
   type("Address", "512");
   expect(edits).toMatchObject([[{ type: "set params", id: "f1", params: { address: 512 } }]]);
+});
+
+it("stage: a bar says what it carries, and puts back fixtures an older edit left behind", () => {
+  const scene = rig([{ channel: 1, address: 1 }, { channel: 2, address: 2 }]);
+  const lx = (s: Scene) => s.objects.find((o) => o.id === "lx1")!;
+  const show = (s: Scene, edits: SceneOp[][] = []) => (render(<LightingPositionInspector scene={s} object={lx(s)} onEdit={(ops) => edits.push(ops)} disabled={false} />), edits);
+  show(scene);
+  expect(screen.getByTestId("lighting-position-inspector").textContent).toContain("Carries 2 fixtures.");
+  expect(screen.queryByRole("status")).toBeNull();
+  cleanup();
+  const broken = applyOps(scene, [{ type: "move", id: "lx1", position: { ...bar.position, y: 3 } }]);
+  const edits = show(broken);
+  expect(screen.getByRole("status").textContent).toContain("2 not where this bar holds them: Profile 1, Profile 2");
+  fireEvent.click(screen.getByText("Put back on the bar"));
+  const fixed = accept(broken, edits[0]);
+  expect(lx(fixed).params).toMatchObject({ height: 3 });
+  expect(fixed.objects.filter((o) => o.kind === "fixture").map((o) => o.position.y)).toEqual([2.75, 2.75]);
+  cleanup();
+  show(fixed);
+  expect(screen.queryByRole("status")).toBeNull();
 });

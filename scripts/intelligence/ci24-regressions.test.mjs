@@ -58,6 +58,8 @@ function fakeTransport(artifacts, { storage = (item) => new Response(item.zip) }
       if (route === '/runs') return respond({ total_count: entries.length, workflow_runs: entries.map(([id]) => run(id)).sort((a, b) => b.id - a.id) });
       const attempt = /^\/runs\/(\d+)\/attempts\/1$/.exec(route);
       if (attempt) return respond(metadata(Number(attempt[1])));
+      const latest = /^\/runs\/(\d+)$/.exec(route);
+      if (latest) return respond(run(Number(latest[1])));
       const list = /^\/runs\/(\d+)\/artifacts$/.exec(route);
       if (list) {
         const id = Number(list[1]);
