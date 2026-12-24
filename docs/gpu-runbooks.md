@@ -38,7 +38,10 @@ Expected: `# fail 0`. It includes these injected failures, each against the real
 | Revoked identity | The running node stops, publishes nothing and cannot return. |
 | Partial upload | Refused. A result naming a missing file releases nothing. |
 | Cancellation while running | The recipe stops. Nobody runs the job again. |
-| Budget violation | Too much device time is refused at admission. Time and disk limits stop the recipe. |
+| Budget violation | Too much device time is refused at admission. Time, disk, memory, process and processor limits stop the recipe. |
+| Full disk | The attempt fails with the reason. The agent keeps working. |
+| Lost renewal reply | The node carries on with the credential it chose. |
+| Changed bundle | The node does not start. |
 | Invalid capabilities | An unapproved install cannot enrol. A simulated GPU gets no GPU job. |
 
 If the kernel refuses user namespaces, the isolation tests show the agent refusing to start. That passes the test, but such a machine cannot be a node.
@@ -58,24 +61,24 @@ Expected: the Fleet page shows the pool as paused with no nodes.
 
 Needs D10b, D12 and D24 for the bundle, and D2b for a rented machine.
 
-1. Review the bundle on a machine that did not build it:
+1. [Build the bundle](worker-bundle.md), then review it on a machine that did not build it:
 
    ```bash
    node --import tsx native/cloud/bundle-review.ts bundle.tar signature.json
    ```
 
    Expected: `"state": "approvable"`, no findings, exit code 0. Today every bundle ends in `quarantined`, because no release key is trusted. Never add a key to `TRUSTED_KEYS` to get past this without D12.
-2. Approve the installed digest (`release.approve`). It is final once withdrawn.
-3. On the node, check the configuration, which must contain `"recipeIsolation": "required"`:
+2. Approve the `bundleSha256` the review printed (`release.approve`). Withdrawing it later is final. The service does not check that a review passed, so paste the value from that output only.
+3. On the node, [`bootstrap.sh`](../native/cloud/bootstrap.sh) unpacks the bundle; `bin/agent` in that folder starts the agent. Check the configuration, which must contain `"recipeIsolation": "required"`:
 
    ```bash
-   node --import tsx native/agent/main.ts --config /etc/scenographist/agent.json --check
+   bin/agent --config /etc/scenographist/agent.json --check
    ```
 
    Expected: `"ok":true`.
 
    ```bash
-   node --import tsx native/agent/main.ts --config /etc/scenographist/agent.json --probe
+   bin/agent --config /etc/scenographist/agent.json --probe
    ```
 
    Expected: `"isolation":{"isolated":true,"failures":[]}`, the approved `runtimeDigest`, and the GPU model and driver by name. Exit code 1 means recipes cannot be isolated. Stop.
@@ -83,11 +86,13 @@ Needs D10b, D12 and D24 for the bundle, and D2b for a rented machine.
 5. Start the agent with the code in its environment, never as an argument:
 
    ```bash
-   SCENOGRAPHIST_ENROLLMENT_CODE="$(cat /run/scenographist/code)" node --import tsx native/agent/main.ts --config /etc/scenographist/agent.json --run
+   SCENOGRAPHIST_ENROLLMENT_CODE="$(cat /run/scenographist/code)" bin/agent --config /etc/scenographist/agent.json --run
    ```
 
    Expected: `agent started` with a node ID. On a rented machine, expect a refusal until the proxy checks in `docs/fleet-boot-posture.md` are measured. Do not switch the check off.
 6. Delete the code file. Resume the pool only when the node shows as fresh and its device class is right. A software device must show as **simulated**.
+
+The agent renews its credential about half way through each day, between jobs. A node that stays off for longer than a day must be enrolled again.
 
 ## 4. Roll back
 

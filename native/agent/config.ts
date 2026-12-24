@@ -1,4 +1,6 @@
 /** Agent configuration for a NAT'd workstation, an owned dedicated host or a disposable cloud host (#388, #415). */
+import type { RecipeLimits } from './usage';
+
 export const AGENT_VERSION = '0.1.0';
 
 /**
@@ -35,7 +37,9 @@ export interface AgentConfig {
   /** Identity file, mode 0600, separate from restart state. */
   identityFile: string;
   /** Upper bounds the agent accepts from any assignment. */
-  limits: { wallClockMs: number; scratchBytes: number; inputBytes: number };
+  limits: { wallClockMs: number; scratchBytes: number; inputBytes: number;
+    /** Limits on one running recipe. Absent: three quarters of memory shared between slots, 64 processes, and all processors for its wall clock. */
+    recipe?: Partial<RecipeLimits> };
   backoff: { initialMs: number; maxMs: number };
   host?: CloudHostProfile;
   /**
@@ -67,6 +71,7 @@ export function validateConfig(raw: unknown): { ok: true; config: AgentConfig } 
   if (typeof c.scratchRoot === 'string' && ['/', '/tmp', '/home', '/root'].includes(c.scratchRoot.replace(/\/+$/, '') || '/')) errors.push('scratchRoot must be a dedicated directory');
   const l = c.limits;
   if (!l || !POSITIVE(l.wallClockMs) || !POSITIVE(l.scratchBytes) || !POSITIVE(l.inputBytes)) errors.push('limits.wallClockMs, limits.scratchBytes and limits.inputBytes must be positive integers');
+  for (const [key, value] of Object.entries(l?.recipe ?? {})) if (!['memoryBytes', 'processes', 'cpuMs'].includes(key) || !POSITIVE(value)) errors.push(`limits.recipe.${key} must be memoryBytes, processes or cpuMs, as a positive integer`);
   const b = c.backoff;
   if (!b || !POSITIVE(b.initialMs) || !POSITIVE(b.maxMs) || b.maxMs < b.initialMs) errors.push('backoff.initialMs and backoff.maxMs must be positive with max ≥ initial');
   if (c.recipeIsolation !== undefined && c.recipeIsolation !== 'required') errors.push('recipeIsolation must be "required" or absent');

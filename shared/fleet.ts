@@ -116,7 +116,7 @@ export const fleetAssignmentSchema = z.object({
 });
 export type FleetAssignment = z.infer<typeof fleetAssignmentSchema>;
 
-export const fleetFailure = z.enum(["refused", "input", "timeout", "scratch", "output", "recipe", "cancelled", "lease"]);
+export const fleetFailure = z.enum(["refused", "input", "timeout", "scratch", "memory", "processes", "cpu", "output", "recipe", "cancelled", "lease"]);
 export type FleetFailure = z.infer<typeof fleetFailure>;
 export const fleetProgressSchema = z.object({
   sequence: positive,

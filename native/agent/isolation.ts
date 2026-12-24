@@ -3,9 +3,9 @@
  * (#448), and measures that before the agent asks for work. A recipe needs no
  * network: the agent brings its inputs and takes its outputs.
  *
- * This is process isolation on a trusted kernel. It is not a VM boundary, sets
- * no memory limit, and does not cover the agent itself, whose own traffic
- * still needs the hostname-restricted proxy.
+ * This is process isolation on a trusted kernel. It is not a VM boundary and
+ * does not cover the agent itself, whose own traffic still needs the
+ * hostname-restricted proxy. usage.ts limits memory, processes and processor time.
  */
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';

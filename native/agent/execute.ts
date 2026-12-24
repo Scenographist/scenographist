@@ -16,12 +16,13 @@ import { recipeCommand, RECIPE_ENV } from './isolation';
 import type { Logger } from './log';
 import { ProtocolError, type Assignment, type ControlPlane, type FinalResult, type NodeIdentity, type ProgressEvent } from './protocol';
 import { AGENT_ROOT, RECIPES, resolveRecipe, type RecipeEntry } from './recipes';
+import { overLimit, recipeLimits, treeUsage } from './usage';
 
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
 const NAME = /^[a-z][a-z0-9-]{0,40}$/;
 
 export class ExecutionError extends Error {
-  constructor(public readonly kind: 'refused' | 'input' | 'timeout' | 'scratch' | 'output' | 'recipe' | 'cancelled' | 'lease', message: string) { super(message); }
+  constructor(public readonly kind: 'refused' | 'input' | 'timeout' | 'scratch' | 'memory' | 'processes' | 'cpu' | 'output' | 'recipe' | 'cancelled' | 'lease', message: string) { super(message); }
 }
 
 /** Everything that can be decided without touching disk or network. */
@@ -151,9 +152,15 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
         cwd: dir, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: RECIPE_ENV(dir),
       });
       const timer = setTimeout(() => stop(new ExecutionError('timeout', `Recipe exceeded ${a.limits.wallClockMs} ms`)), a.limits.wallClockMs);
+      const limits = recipeLimits(o.config.limits.recipe, o.config.slots, a.limits.wallClockMs);
+      let sampling = false;
       const budget = setInterval(async () => {
-        const used = await directoryBytes(dir);
+        if (sampling || !child?.pid) return;
+        sampling = true;
+        const [used, usage] = await Promise.all([directoryBytes(dir), treeUsage(child.pid)]), over = usage && overLimit(usage, limits);
+        sampling = false;
         if (used > a.limits.scratchBytes) stop(new ExecutionError('scratch', `Scratch use ${used} bytes exceeds ${a.limits.scratchBytes}`));
+        else if (over) stop(new ExecutionError(over.kind, over.message));
       }, o.pollMs ?? 50);
       let stderr = '';
       child.stderr!.on('data', d => { stderr = (stderr + d).slice(-2000); });
