@@ -67,6 +67,7 @@ export function workspaceHref(id: WorkspaceId, sceneId?: string): string | null 
 const ROUTE_LABELS: Record<string, string> = {
   dashboard: "Scenes",
   projects: "Projects",
+  "recently-deleted": "Recently deleted",
   queue: "Jobs",
   files: "Files",
   tasks: "Tasks",

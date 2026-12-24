@@ -1,3 +1,4 @@
+import { openDelete, openRename } from "@/components/lists/item-dialogs";
 import { ParameterChoices } from "@/components/studio/generate-controls";
 import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
 import { ConnectDirectory } from "@/components/connect/directory";
@@ -735,6 +736,8 @@ export default function ProjectDetail() {
                 <DropdownMenuItem asChild>
                   <Link href={`/projects/${project.id}/estimates`}>Project estimates</Link>
                 </DropdownMenuItem>
+                <DropdownMenuItem className="min-h-11 cursor-pointer sm:min-h-0" onSelect={() => openRename({ kind: "project", id: project.id, title: project.title })}>Rename project…</DropdownMenuItem>
+                <DropdownMenuItem className="min-h-11 cursor-pointer text-destructive sm:min-h-0" onSelect={() => openDelete({ kind: "project", id: project.id, title: project.title })}>Delete project…</DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem className="gap-3 cursor-pointer text-destructive" data-testid="menu-delete">
                   <Trash2 className="h-4 w-4" />

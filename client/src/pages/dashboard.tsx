@@ -16,6 +16,7 @@ import { CostLine } from "@/components/ui/cost-line";
 import { SavedBrief } from "@/components/dashboard/saved-brief";
 import type { BriefDraft, DraftReference } from "@shared/brief-draft";
 import { SceneCard } from "@/components/dashboard/scene-card";
+import { ItemMenu } from "@/components/lists/item-menu";
 import { openNewScene, type BreakdownPrice } from "@/components/new-scene/new-scene-sheet";
 import { SAMPLE, type CreationStart } from "@/components/new-scene/creation-panel";
 import { FREE_SAMPLES } from "@shared/scene-creation";
@@ -632,6 +633,7 @@ function ResumeCard({ scene, onNew, briefToggle, primaryRef }: { scene: Dashboar
             New scene <kbd aria-hidden className="ml-2 text-xs">N</kbd>
           </Button>
           {briefToggle}
+          <ItemMenu item={{ kind: "scene", id: scene.id, title: scene.title }} />
         </div>
       </div>
     </section>
@@ -646,8 +648,8 @@ function RecentRows({ scenes }: { scenes: DashboardScene[] }) {
       <h2 id="recent-title" className="text-xs uppercase tracking-wider text-muted-foreground">Recent · by saved time</h2>
       <ul className="divide-y border rounded-md" data-testid="recent-scenes">
         {scenes.map((s) => (
-          <li key={s.id}>
-            <Link href={`/studio/${s.id}`} className="flex flex-wrap items-center justify-between gap-2 p-3 min-h-11 hover:bg-accent">
+          <li key={s.id} className="flex items-center gap-1 pr-1 hover:bg-accent">
+            <Link href={`/studio/${s.id}`} className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 p-3 min-h-11">
               <span className="break-words">{s.title}</span>
               <span className="flex items-center gap-2 text-xs font-mono text-muted-foreground">
                 {s.stage === "handed_off" ? (
@@ -658,6 +660,7 @@ function RecentRows({ scenes }: { scenes: DashboardScene[] }) {
                 {savedLabel(s.updatedAt)}
               </span>
             </Link>
+            <ItemMenu item={{ kind: "scene", id: s.id, title: s.title }} />
           </li>
         ))}
       </ul>
@@ -1089,6 +1092,9 @@ export default function Dashboard() {
             )}
           </div>
         </details>
+        <p className="text-sm">
+          <Link href="/recently-deleted" className="inline-flex min-h-11 items-center underline underline-offset-4 sm:min-h-0">Recently deleted</Link>
+        </p>
       </div>
     </div>
   );

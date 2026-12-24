@@ -48,6 +48,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { useShortcut } from "@/lib/shortcuts";
+import { openDelete, openRename } from "@/components/lists/item-dialogs";
 import { registerCommandSource } from "@/lib/command-sources";
 import { leaveStudio, returnToStudio, type StudioVisit } from "@/lib/studio-visit";
 import { blockoutSettings, type Scene, type SceneOp } from "@shared/scene";
@@ -435,6 +436,12 @@ export default function Studio() {
           else if (fieldNoteTarget.current) setFieldPanel("note");
         },
       }),
+      ...(scene ? ([["rename", openRename], ["delete", openDelete]] as const).map(([what, show]) => registerShortcut({
+        id: `studio-${what}-scene`,
+        label: `${what === "rename" ? "Rename" : "Delete"} this scene…`,
+        key: "",
+        run: () => show({ kind: "scene", id: scene.id, title: scene.title }),
+      })) : []),
       registerShortcut({
         id: "studio-dock",
         label: "Toggle Studio dock",
@@ -443,7 +450,7 @@ export default function Studio() {
       }),
     ];
     return () => unregister.forEach((fn) => fn());
-  }, [scene?.projectId, projectId, changeMode, fieldMode, setFieldMode, guided, applyWorkspace, changeGuidedView]);
+  }, [scene?.id, scene?.title, scene?.projectId, projectId, changeMode, fieldMode, setFieldMode, guided, applyWorkspace, changeGuidedView]);
   useStudioShortcuts({
     scene,
     selected,

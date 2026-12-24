@@ -226,6 +226,10 @@ export class SceneGraph implements DurableObject {
       await this.env.DB.prepare("UPDATE scenes SET title=?,updated_at=? WHERE id=? AND user_id=?")
         .bind(title, new Date().toISOString(), scene.id, identity.userId)
         .run();
+      // Reviewers see the name frozen in their take.
+      for (const ws of this.state.getWebSockets())
+        if ((ws.deserializeAttachment() as Identity | null)?.role === "owner")
+          try { ws.send(JSON.stringify({ type: "title" })); } catch { /* A closing tab reads it when it opens again. */ }
       return Response.json({ ...scene, title });
     }
     if (identity.role === "owner" && request.method === "POST" && url.pathname.startsWith("/workspace-edit/"))
