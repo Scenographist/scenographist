@@ -25,7 +25,7 @@ The fields:
 - `recovered`: attempts found already on disk with no checkpoint entry (after a crash), checked and then marked done. Nothing is downloaded for them.
 - `skipped`: attempts the checkpoint already had as done.
 - `failed`: each attempt that failed this time, with its code. It is tried again by the next invocation, whether or not its run is still in the pages read.
-- `gaveUp`: failed attempts left alone because they have failed 5 times. They stay in the checkpoint with their last code for the owner to look at.
+- `gaveUp`: failed attempts left alone because they have failed 5 times. They stay in the checkpoint with their last code for the owner to look at. The command exits 1 while there are any, as it does for `failed` and `stopped`.
 - `tooManyAttempts`: runs with more than 20 attempts. Only the first 20 are collected.
 - `pending`: runs seen but not yet completed (queued, waiting for an approval, in progress). They are checked again by ID on every invocation, and never hold the walk back.
 - `complete`: `true` once the walk has reached the oldest run. Until then, each invocation takes up to `--pages` pages, newest runs first, then older history.
@@ -98,14 +98,16 @@ another process writes the attempt while this one downloads it,
 - **Transient failures are retried:** the request failed outright, `429`,
   `5xx`, or a `403` that is a rate limit (`x-ratelimit-remaining: 0` or a
   `retry-after` header). That applies to the run list, the run metadata and a
-  storage download. There are up to 3 extra tries.
+  storage download. A download is also tried again after a `401`, `403` or
+  `408`: a token or a signed URL ran out, which says nothing about the artifact.
+  There are up to 3 extra tries.
 - **The wait** is what the server asked for: `retry-after` seconds, or until
   `x-ratelimit-reset`. Without either it is a backoff of 1, 2 and 4 s (capped
   at 30 s, no jitter). A wait over a minute is not slept: the invocation stops
   with `stopped: "rate-limited"`, and so does a rate limit that outlasts its
   tries, whether the API or storage answered it. The attempt in hand is not marked failed, because nothing was wrong
   with it, and the anchors do not move past it.
-- **Everything else is not retried:** `401`, a plain `403`, `404`, `410`, a
+- **Everything else is not retried in the same run:** for metadata, `401`, a plain `403`, `404`, `410`, a
   metadata mismatch, a store error. The attempt is recorded as `failed`, with
   its code and a running count of `tries`.
 - **A download that keeps failing transiently**, other than a rate limit, leaves the attempt `failed`
@@ -276,18 +278,18 @@ this, and the list form fixes it.
 - **Attempt windows rest on `updated_at` for the attempt.** If GitHub returns
   the run's latest `updated_at` for an older attempt, a later attempt's
   artifacts fall inside the earlier attempt's window. A bound artifact is then
-  refused by its manifest's `runAttempt`; an unbound one is stored as unbound
-  under the earlier attempt. This is unverified.
+  refused by its manifest's `runAttempt`, an unbound one as
+  `ambiguous-attempt`. On 23 December 2026, four re-run CI runs of this
+  repository each gave two windows that did not overlap, with every artifact
+  inside exactly one. Attempts stored before this check are not re-examined.
 - **Run IDs follow creation order.** The list is ordered by creation, and
   the walk compares run IDs to decide what is newer. GitHub assigns run IDs
   in increasing order, but this is not a documented guarantee; the walk
   refuses a page whose IDs are not strictly decreasing (`runs-unreadable`).
 - **Re-runs of old runs.** A re-run does not move a run in the list. A new
   attempt of a run on page 1 is seen, and so is one of a run still pending.
-  A new attempt of an older, completed run is not seen. Its earlier attempts
-  are kept. Closing this needs an event-driven lookup by run ID (the
-  `workflow_run` event that started the re-run), which belongs to the
-  hosting work (#598–#602).
+  One of an older, completed run is found by the recheck, within one full pass
+  over the list (see [Re-runs of older runs](#re-runs-of-older-runs)).
 - **Deleted runs** change ranks. The walk finds its anchors by ID, so it
   takes the right runs. It corrects the ranks once it has found the newest
   anchor, but may read up to 5 extra pages in an invocation; past that it
