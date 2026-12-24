@@ -51,6 +51,8 @@ export function workspacePlan(scene: Scene, action: WorkspaceAction) {
     return clarify("Confirm the dimension in the inspector before proposing this edit");
   let op: SceneOp;
   let inverse: SceneOp;
+  /** A position is the centre of the box, so a new height also moves it to keep the base where it is. */
+  let base: { move: SceneOp; undo: SceneOp } | null = null;
   let before: number;
   let after: number;
   if (action.kind === "offset") {
@@ -73,6 +75,10 @@ export function workspacePlan(scene: Scene, action: WorkspaceAction) {
     if (after <= 0) return clarify("The resulting size must be positive");
     op = { type: "resize", id: target.id, size: { ...target.size, [action.axis]: after } };
     inverse = { type: "resize", id: target.id, size: target.size };
+    if (action.axis === "height") base = {
+      move: { type: "move", id: target.id, position: { ...target.position, y: target.position.y - before / 2 + after / 2 } },
+      undo: { type: "move", id: target.id, position: target.position },
+    };
   } else {
     inverse = { type: "move", id: target.id, position: target.position };
     if (action.kind === "position") {
@@ -92,9 +98,11 @@ export function workspacePlan(scene: Scene, action: WorkspaceAction) {
     }
   }
   if (Math.abs(before - after) <= 1e-9) return clarify("The value already matches the current scene");
+  /** Saved together, as one step. */
+  const ops = base ? [op, base.move] : [op];
   let next: Scene;
   try {
-    next = applyOps(scene, [op]);
+    next = applyOps(scene, ops);
   } catch (error) {
     if (error instanceof SceneValidationError)
       return { state: "blocked" as const, violations: error.violations, checks: assessAuthoringRules(scene) };
@@ -103,5 +111,5 @@ export function workspacePlan(scene: Scene, action: WorkspaceAction) {
   const violations = validateScene(next);
   const checks = assessAuthoringRules(next);
   if (violations.length) return { state: "blocked" as const, violations, checks };
-  return { state: "ready" as const, op, inverse, before, after, metres, checks };
+  return { state: "ready" as const, op, ops, inverse: base ? [inverse, base.undo] : [inverse], before, after, metres, checks };
 }

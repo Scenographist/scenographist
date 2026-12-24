@@ -19,6 +19,7 @@ import {
   validateScene,
   type Scene,
   type SceneLog,
+  type SceneOp,
   type SceneOrigin,
 } from "../../shared/scene";
 import { assertMountsCarried } from "../../shared/lens/stage/mounting";
@@ -72,8 +73,9 @@ interface WorkspaceReceipt {
   revision: number;
   expires: number;
   action: WorkspaceAction;
-  inverse: Extract<ReturnType<typeof workspacePlan>, { state: "ready" }>["inverse"];
-  patch: WorkspaceReceipt["inverse"];
+  /** One operation in receipts saved before a height change also moved the object. */
+  inverse: SceneOp | SceneOp[];
+  patch: SceneOp | SceneOp[];
 }
 
 const WORKSPACE_PREVIEWS = "workspace-edit-previews/v1";
@@ -296,9 +298,9 @@ export class SceneGraph implements DurableObject {
       const snapshot = await sha256Hex(canonicalJson(scene));
       const digest = await sha256Hex(canonicalJson({
         id, sceneId: scene.id, projectId: scene.projectId, revision: scene.revision, snapshot,
-        action, op: plan.op, expires, quotedCredits: 0, adapter: WORKSPACE_ADAPTER, validator: WORKSPACE_VALIDATOR,
+        action, ops: plan.ops, expires, quotedCredits: 0, adapter: WORKSPACE_ADAPTER, validator: WORKSPACE_VALIDATOR,
       }));
-      const receipt = { id, digest, snapshot, revision: scene.revision, expires, action, inverse: plan.inverse, patch: plan.op };
+      const receipt = { id, digest, snapshot, revision: scene.revision, expires, action, inverse: plan.inverse, patch: plan.ops };
       await this.state.storage.put(WORKSPACE_PREVIEWS, [...records.slice(-31), receipt]);
       const { inverse: _inverse, ...preview } = plan;
       return Response.json({ ...preview, id, digest, revision: scene.revision, expires, quotedCredits: 0,
@@ -326,7 +328,7 @@ export class SceneGraph implements DurableObject {
       if (scene.revision >= appliedRevision + 1 && await sourceAt(appliedRevision + 1) === undoSource)
         return Response.json({ scene, revision: appliedRevision + 1, replayed: true });
       if (scene.revision !== appliedRevision) throw new ApiError(409, "A later edit is present. Keep it and use the inspector to compensate.");
-      return this.commitWorkspace(identity, scene, record.inverse, undoSource, record, "undo");
+      return this.commitWorkspace(identity, scene, [record.inverse].flat(), undoSource, record, "undo");
     }
     if (path !== "apply") return new Response(null, { status: 404 });
     if (applied) return Response.json({ scene, revision: appliedRevision, replayed: true });
@@ -335,17 +337,17 @@ export class SceneGraph implements DurableObject {
       throw new ApiError(409, "Scene changed. Recheck the draft against the current revision.");
     const plan = workspacePlan(scene, record.action);
     if (plan.state !== "ready") throw new ApiError(422, "The edit no longer passes validation", plan);
-    if (canonicalJson(plan.op) !== canonicalJson(record.patch))
+    if (canonicalJson(plan.ops) !== canonicalJson([record.patch].flat()))
       throw new ApiError(409, "Preview changed. Recheck before applying.");
-    return this.commitWorkspace(identity, scene, plan.op, appliedSource, record, "apply");
+    return this.commitWorkspace(identity, scene, plan.ops, appliedSource, record, "apply");
   }
   private async commitWorkspace(
-    identity: Identity, scene: Scene, op: WorkspaceReceipt["inverse"], source: string,
+    identity: Identity, scene: Scene, ops: SceneOp[], source: string,
     record: WorkspaceReceipt, phase: "apply" | "undo",
   ) {
     const evidence = { approvalId: record.id, digest: record.digest, action: record.action,
       adapter: WORKSPACE_ADAPTER, validator: WORKSPACE_VALIDATOR, phase };
-    const response = await this.commit(identity, scene, { baseRevision: scene.revision, ops: [op] }, "drawn", source, undefined, evidence);
+    const response = await this.commit(identity, scene, { baseRevision: scene.revision, ops }, "drawn", source, undefined, evidence);
     return Response.json({ scene: await response.json(), revision: scene.revision + 1, replayed: false });
   }
   private async commit(

@@ -33,7 +33,9 @@ const BUDGET = 4_000;
 const LIMIT = 10_000_000_000;
 const um = (metres: number) => Math.round(metres * 1e6);
 
-type Target = { before: number; after: number; field: "x" | "y" | "z" | "width" | "height" | "depth"; min: number; max: number; write: (after: number) => number };
+type Target = { before: number; after: number; field: "x" | "y" | "z" | "width" | "depth"; min: number; max: number; write: (after: number) => number;
+  /** A height is searched as the centre it gives, `base + height / 2`, because the base stays where it is. */
+  base?: number };
 
 /** The one number this action changes, its allowed range in micrometres, and how to say a new result in the action's own terms. */
 function targetOf(scene: Scene, action: WorkspaceAction): Target | null {
@@ -45,12 +47,15 @@ function targetOf(scene: Scene, action: WorkspaceAction): Target | null {
   if (action.kind === "resize") {
     const before = o.size[action.axis], delta = action.mode === "delta";
     const turned = Object.values(o.rotation).some(r => r % 360 !== 0);
-    const room = action.axis === "width" ? bounds.width / 2 - Math.abs(o.position.x)
-      : action.axis === "depth" ? bounds.depth / 2 - Math.abs(o.position.z)
-        : Math.min(o.position.y, bounds.height - o.position.y);
-    return { before, after: delta ? before + metres : metres, field: action.axis,
-      min: 1, max: bounded && !turned ? Math.floor(2 * room * 1e6 + 1e-3) : LIMIT,
-      write: after => delta ? after - before : after };
+    const after = delta ? before + metres : metres, write = (value: number) => delta ? value - before : value;
+    if (action.axis === "height") {
+      const base = o.position.y - before / 2;
+      // Below the floor, no height helps.
+      const room = base < -1e-9 ? 0 : bounds.height - base;
+      return { before, after, field: "y", base: um(base), min: 1, max: bounded && !turned ? Math.floor(room * 1e6 + 1e-3) : LIMIT, write };
+    }
+    const room = action.axis === "width" ? bounds.width / 2 - Math.abs(o.position.x) : bounds.depth / 2 - Math.abs(o.position.z);
+    return { before, after, field: action.axis, min: 1, max: bounded && !turned ? Math.floor(2 * room * 1e6 + 1e-3) : LIMIT, write };
   }
   const axis = action.kind === "position" ? action.axis : "x";
   const before = o.position[axis], box = objectBox(o);
@@ -74,7 +79,8 @@ export function workspaceHelp(scene: Scene, action: WorkspaceAction): WorkspaceH
   if (plan.violations.some(v => v.code === "object-locked" || v.code === "structure-locked")) return { state: "locked" };
   const target = targetOf(scene, action);
   if (!target) return null;
-  const { before, after: requested, field, min, max } = target;
+  const { before, after: requested, field, min, max, base } = target;
+  const placed = (value: number) => base === undefined ? value : base + value / 2;
 
   const parsed = authoringRules.safeParse(scene.settings[AUTHORING_REQUIREMENTS] ?? []);
   if (!parsed.success) return { state: "unknown", requirements: [] };
@@ -90,15 +96,19 @@ export function workspaceHelp(scene: Scene, action: WorkspaceAction): WorkspaceH
   });
   const search = (from: number, to: number) => {
     if (!rules.length) return { state: "feasible" as const, value: start };
+    const low = Math.ceil(placed(from)), high = Math.floor(placed(to));
+    if (low > high) return { state: "inconclusive" as const };
+    const near = Math.min(high, Math.max(low, Math.round(placed(start))));
     const problem: Problem = {
-      rules, freedoms: [{ object: action.target, field, min: from, max: to }],
+      rules, freedoms: [{ object: action.target, field, min: low, max: high }],
       objects: scene.objects.map(o => ({ id: o.id, locked: false, values: {
         x: um(o.position.x), y: um(o.position.y), z: um(o.position.z), width: um(o.size.width), height: um(o.size.height), depth: um(o.size.depth),
-        ...(o.id === action.target ? { [field]: start } : {}),
+        ...(o.id === action.target ? { [field]: near } : {}),
       } })),
     };
     const result = diagnose(problem, BUDGET);
-    return result.state === "feasible" ? { state: result.state, value: result.repairs[0]?.changes[0].to ?? start }
+    const found = result.state === "feasible" ? result.repairs[0]?.changes[0].to ?? near : near;
+    return result.state === "feasible" ? { state: result.state, value: base === undefined ? found : Math.min(to, Math.max(from, 2 * (found - base))) }
       : result.state === "infeasible" ? { state: result.state, conflict: result.conflict } : { state: "inconclusive" as const };
   };
 
