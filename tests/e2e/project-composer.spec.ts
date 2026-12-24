@@ -1,0 +1,173 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { fixtureOwner } from './fixture-auth';
+
+// #837 and #838 (production QA, 23 December 2026): the project list and the
+// composer had unnamed buttons, two outputs could look selected at once, and a
+// message asked for a hosted image with no price or confirmation. Every message
+// request is stubbed or counted here; none reaches a model.
+const violations = async (page: Page) => (await new AxeBuilder({ page }).analyze()).violations.map(v => `${v.id}: ${v.nodes.map(n => n.target).join(' ')}`);
+const unnamed = (page: Page) => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('main button, header button')]
+  .filter(b => b.offsetParent && !(b.getAttribute('aria-label') ?? b.textContent ?? '').trim() && !b.getAttribute('aria-labelledby')).map(b => b.outerHTML.slice(0, 120)));
+
+async function open(page: Page, stored?: string) {
+  await fixtureOwner(page.context(), 'composer');
+  const project = await (await page.context().request.post('/api/projects', { data: { title: 'Composer check', category: 'stage-design', chatType: 'concept' } })).json();
+  const sent: string[] = [];
+  await page.route('**/api/chats/*/messages', route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    sent.push(route.request().postData() ?? '');
+    return route.fulfill({ status: 201, json: { userMessage: {}, assistantMessage: {} } });
+  });
+  page.on('request', r => { if (r.method() === 'POST' && /\/api\/(iterate|generate)/.test(r.url())) sent.push(r.url()); });
+  if (stored) await page.addInitScript(([key, text]) => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); sessionStorage.setItem(key, text); } }, [`project_${project.id}_initial_prompt`, stored]);
+  return { project, sent };
+}
+/** A synthetic price for the stub only; the product declares none. */
+async function declareImage(page: Page, credits: () => number | undefined) {
+  await page.route('**/api/capabilities', route => route.fulfill({ json: { contract: 'scenographist.capabilities/v1', environment: 'test', checkedAt: new Date().toISOString(),
+    capabilities: [{ id: 'generation.image', area: 'generation', label: 'Image', state: 'available', reason: 'ok', message: 'Image is available.', since: null, credits: credits() }] } }));
+}
+
+for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+  test(`the project list and composer are named and work from the keyboard at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const { project, sent } = await open(page);
+    await page.goto('/projects');
+    const layout = page.getByRole('group', { name: 'Project layout' }), grid = layout.getByRole('button', { name: 'Grid view' }), list = layout.getByRole('button', { name: 'List view' });
+    await expect(grid).toHaveAttribute('aria-pressed', 'true');
+    await list.focus();
+    await page.keyboard.press('Enter');
+    await expect(list).toHaveAttribute('aria-pressed', 'true');
+    await expect(grid).toHaveAttribute('aria-pressed', 'false');
+    expect(await unnamed(page)).toEqual([]);
+
+    await page.goto(`/projects/${project.id}`);
+    const message = page.getByRole('textbox', { name: 'Message' }), send = page.getByRole('button', { name: 'Send message' });
+    for (const name of ['Add attachment', 'Send message', 'Dictate the message', 'Parameters', 'Project options']) await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
+    expect(await unnamed(page)).toEqual([]);
+
+    const outputs = page.getByRole('radiogroup', { name: 'Output' });
+    await outputs.getByRole('radio', { name: 'Image' }).focus();
+    for (const name of ['Video', '3D', 'CAD']) { await page.keyboard.press('ArrowRight'); await expect(outputs.getByRole('radio', { name })).toBeChecked(); }
+    await expect(outputs.getByRole('radio', { checked: true })).toHaveCount(1);
+    await expect(page.getByTestId('composer-output-status')).toContainText("1 output · CAD · can't be sent.");
+
+    // Without an approved price neither the button nor Enter sends anything.
+    await outputs.getByRole('radio', { name: 'Image' }).click();
+    await message.fill('A temporary 8 × 6 m stage with a ring truss and two stairs');
+    await expect(page.getByTestId('composer-output-status')).toContainText('no approved price');
+    await expect(send).toBeDisabled();
+    await message.press('Enter');
+    await expect(message).toHaveValue(/ring truss/);
+    expect(await violations(page)).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+    // The free way on carries the same text and project.
+    await page.getByRole('button', { name: 'Build it as a free scene' }).click();
+    const sheet = page.getByRole('dialog', { name: /New scene/ });
+    await expect(sheet).toBeVisible();
+    await expect(sheet.locator('textarea').first()).toHaveValue(/ring truss/);
+    await page.keyboard.press('Escape');
+
+    const parameters = page.getByRole('button', { name: 'Parameters', exact: true });
+    await parameters.press('Enter');
+    const panel = page.getByRole('dialog', { name: 'Parameters' });
+    for (const section of ['section-spatial', 'section-materials', 'section-lighting']) await panel.getByTestId(section).click();
+    const type = panel.getByRole('group', { name: 'Type' }).getByRole('button').first();
+    await type.press('Enter');
+    await expect(type).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => panel.evaluate(el => el.getAnimations({ subtree: true }).every(a => a.playState === 'finished'))).toBe(true);
+    expect(await violations(page)).toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(parameters).toBeFocused();
+    expect(sent).toEqual([]);
+  });
+}
+
+test('a priced image is confirmed once, can be declined, and a changed price asks again', async ({ page }) => {
+  const { project, sent } = await open(page);
+  let price: number | undefined = 3;
+  await declareImage(page, () => price);
+  await page.goto(`/projects/${project.id}`);
+  const message = page.getByRole('textbox', { name: 'Message' }), confirm = page.getByRole('alertdialog', { name: 'Make 1 image?' });
+  await expect(page.getByTestId('composer-output-status')).toHaveText('1 output · Image · 3 credits, asked before it runs');
+  await message.fill('A ring truss over an empty stage');
+  await message.press('Enter');
+  await expect(confirm).toContainText('This uses 3 credits.');
+  await confirm.getByRole('button', { name: 'Cancel' }).press('Enter');
+  await expect(confirm).toHaveCount(0);
+  await expect(message).toBeFocused();
+  await expect(message).toHaveValue('A ring truss over an empty stage');
+  expect(sent).toEqual([]);
+
+  // The price rises while the dialog is open: nothing is sent at the old one.
+  await message.press('Enter');
+  price = 5;
+  await confirm.getByRole('button', { name: 'Use 3 credits' }).click();
+  await expect(confirm.getByRole('button', { name: 'Use 5 credits' })).toBeVisible();
+  expect(sent).toEqual([]);
+  await confirm.getByRole('button', { name: 'Use 5 credits' }).dblclick();
+  await expect.poll(() => sent.length).toBe(1);
+  await page.waitForTimeout(500);
+  expect(sent).toHaveLength(1);
+
+  // Withdrawn while the dialog is open: closed, with the reason, and not sent.
+  await message.fill('Second picture');
+  await message.press('Enter');
+  price = undefined;
+  await confirm.getByRole('button', { name: 'Use 5 credits' }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(page.getByTestId('composer-output-status')).toContainText('no approved price');
+  expect(sent).toHaveLength(1);
+});
+
+test('Cancel stops a send whose price check is still running', async ({ page }) => {
+  const { project, sent } = await open(page);
+  await declareImage(page, () => 3);
+  await page.goto(`/projects/${project.id}`);
+  const message = page.getByRole('textbox', { name: 'Message' }), confirm = page.getByRole('alertdialog', { name: 'Make 1 image?' });
+  await message.fill('A ring truss over an empty stage');
+  await message.press('Enter');
+  await expect(confirm).toBeVisible();
+  let release = () => {}, asked = 0;
+  const held = new Promise<void>(done => { release = done; });
+  await page.route('**/api/capabilities', async route => { asked++; await held; await route.fallback(); });
+  await confirm.getByRole('button', { name: 'Use 3 credits' }).click();
+  await expect.poll(() => asked).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect(confirm).toHaveCount(0);
+  const answered = page.waitForResponse('**/api/capabilities');
+  release();
+  await answered;
+  await page.waitForTimeout(500);
+  expect(sent).toEqual([]);
+  await expect(confirm).toHaveCount(0);
+  await expect(message).toHaveValue('A ring truss over an empty stage');
+
+  // The next confirmation still works, once.
+  await message.press('Enter');
+  await confirm.getByRole('button', { name: 'Use 3 credits' }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  await expect(message).toHaveValue('');
+  await page.reload();
+  await expect(message).toHaveValue('');
+});
+
+test('text handed over from Draw or Voice waits in the composer and survives a reload', async ({ page }) => {
+  const { project, sent } = await open(page, 'Generate a CAD file based on my attached sketch.');
+  await page.addInitScript(key => { if (!sessionStorage.getItem('asked')) { sessionStorage.setItem('asked', '1'); sessionStorage.setItem(key, 'cad'); } }, `project_${project.id}_initial_output`);
+  await page.goto(`/projects/${project.id}`);
+  const message = page.getByRole('textbox', { name: 'Message' }), cad = page.getByRole('radiogroup', { name: 'Output' }).getByRole('radio', { name: 'CAD' });
+  await expect(message).toHaveValue('Generate a CAD file based on my attached sketch.');
+  await expect(cad).toBeChecked();
+  await message.press('End');
+  await message.pressSequentially(' With two stairs.');
+  await page.reload();
+  await expect(message).toHaveValue('Generate a CAD file based on my attached sketch. With two stairs.');
+  await expect(cad).toBeChecked();
+  await message.fill('');
+  await page.reload();
+  await expect(message).toHaveValue('');
+  expect(sent).toEqual([]);
+});
