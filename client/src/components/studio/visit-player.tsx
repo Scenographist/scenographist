@@ -2,14 +2,15 @@
  * Plays the scene's stored score in Guided as written captions (#543, #137).
  * It reads the same score with the same engine as Rehearse, changes nothing,
  * and makes no sound. Its own component, so a moving playhead does not draw
- * the object list again.
+ * the object list again. The caption is always worked out from the place in
+ * the visit, never kept beside it, so the two cannot disagree.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { Scene } from "@shared/scene";
 import { Playback } from "@shared/playback/engine";
-import { cueTick } from "@shared/playback/authoring";
+import { cueTick, orderedCues } from "@shared/playback/authoring";
 import { disableDangling } from "@shared/playback/persist";
-import { PLAYBACK_SETTINGS_KEY, readScore, type Score } from "@shared/playback/score";
+import { PLAYBACK_SETTINGS_KEY, readScore, type Cue, type Score } from "@shared/playback/score";
 import { resolveTargets, snapshotTargets } from "@shared/playback/targets";
 import { TICKS_PER_SECOND } from "@shared/playback/ticks";
 import { Button } from "@/components/ui/button";
@@ -24,125 +25,201 @@ export const minutes = (ticks: number) => {
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 };
 
-/** The stored cues that can play on this scene; the rest are skipped, as in Rehearse. */
-function playable(scene: Pick<Scene, "settings" | "objects">): { score: Score; skipped: number } | null {
+/** What can be played on this scene, and why the rest cannot. */
+function readVisit(scene: Pick<Scene, "settings" | "objects">): { score: Score; cues: Cue[]; skipped: { id: string; why: string }[] } | null {
   const read = readScore(scene.settings[PLAYBACK_SETTINGS_KEY]);
   if (read.status !== "ok") return null;
   const { targets, zones } = snapshotTargets(scene as Scene);
   const split = disableDangling(read.score, resolveTargets(read.score, { takeId: "live", digest: "", targets, assetDigests: {}, zones, source: "double" }));
-  // Nobody walks here, so a cue that waits for a visitor to enter a zone does not fire.
-  return { score: split.playable, skipped: split.disabled.length + split.playable.cues.filter((c) => c.trigger.type === "zone-entry").length };
+  const skipped = split.disabled.map((d) => ({ id: d.cueId, why: "something it uses is missing" }));
+  const cues = orderedCues(split.playable).filter((cue) => {
+    const why = cue.trigger.type === "zone-entry" ? "it waits for a visitor to enter a room"
+      // The engine plays up to the end, not onto it.
+      : cueTick(cue) >= split.playable.durationTicks ? "it comes at or after the end" : null;
+    if (why) skipped.push({ id: cue.id, why });
+    return !why;
+  });
+  return { score: { ...split.playable, cues }, cues, skipped };
 }
 
-export function VisitPlayer({ scene, captions, cue, onCue, mobile, clock = browserClock }: {
+/** Cues at one time are one step: their captions show together. */
+function stepsOf(cues: Cue[]) {
+  const steps: { at: number; ids: string[] }[] = [];
+  for (const cue of cues) {
+    const at = cueTick(cue), last = steps[steps.length - 1];
+    if (last?.at === at) last.ids.push(cue.id); else steps.push({ at, ids: [cue.id] });
+  }
+  return steps;
+}
+
+export interface VisitHandle { step: (delta: number) => void }
+const EDITED = "Paused, because the scene changed.", AWAY = "Paused, because this page was left or fell behind.";
+
+export const VisitPlayer = forwardRef<VisitHandle, {
   scene: Pick<Scene, "settings" | "objects">;
   captions: CueCaption[];
-  /** The caption shown now, as an index in `captions`. */
-  cue: number;
-  /** A cue was reached while playing or by moving along the visit. */
-  onCue: (index: number) => void;
+  selected: string[];
+  onSelect: (id: string) => void;
+  announce: (text: string) => void;
+  /** Whether Previous and Next can go anywhere, for the same controls in Options. */
+  onEdges?: (edges: { previous: boolean; next: boolean }) => void;
   mobile: boolean;
+  /** Covered by another panel: a visit nobody can see or pause does not play. */
+  hidden?: boolean;
   clock?: Clock;
-}) {
-  const visit = useMemo(() => playable(scene), [scene.settings, scene.objects]);
-  const score = visit?.score;
+}>(function VisitPlayer({ scene, captions, selected, onSelect, announce, onEdges, mobile, hidden = false, clock = browserClock }, ref) {
+  const visit = useMemo(() => readVisit(scene), [scene.settings, scene.objects]);
+  const cues = visit?.cues ?? [], duration = visit?.score.durationTicks ?? 0;
+  const steps = useMemo(() => stepsOf(visit?.cues ?? []), [visit]);
   const playback = useRef<Playback>(null!);
-  playback.current ??= new Playback(score!);
-  const [shown, setShown] = useState({ tick: 0, playing: false, held: null as string | null });
-  const [left, setLeft] = useState(false);
-  const cueShown = useRef(cue);
-  const sync = useCallback(() => {
-    const { tick, playing, held } = playback.current;
-    // Four times a second is enough for a slider and a clock in seconds.
-    const step = (t: number) => Math.floor((t * 4) / TICKS_PER_SECOND);
-    setShown((was) => was.playing === playing && was.held === held && step(was.tick) === step(tick) ? was : { tick, playing, held });
-  }, []);
-  const reach = (id: string | undefined) => {
-    const index = captions.findIndex((c) => c.id === id);
-    if (index < 0) return;
-    cueShown.current = index;
-    onCue(index);
+  playback.current ??= new Playback(visit!.score);
+  const [paused, setPaused] = useState("");
+
+  /** The last step reached, with those of its cues that have been: a cue held for Go has not. */
+  const place = () => {
+    const pb = playback.current, fired = new Set(pb.fires.map((f) => f.cueId));
+    const heldAt = pb.held ? cues.findIndex((c) => c.id === pb.held) : -1;
+    const reached = new Set(cues.filter((c, i) => cueTick(c) <= pb.tick && (heldAt < 0 || i < heldAt) && (c.trigger.type !== "manual" || fired.has(c.id))).map((c) => c.id));
+    for (let step = steps.length - 1; step >= 0; step--) {
+      const ids = steps[step].ids.filter((id) => reached.has(id));
+      if (ids.length) return { step, ids };
+    }
+    return { step: -1, ids: [] as string[] };
   };
-  const seek = (to: number) => {
-    const wasPlaying = playback.current.playing;
-    playback.current.apply({ kind: "seek", to });
-    if (wasPlaying) playback.current.apply({ kind: "play" });
-    setShown({ tick: to, playing: playback.current.playing, held: null });
+  const look = () => ({ tick: playback.current.tick, playing: playback.current.playing, held: playback.current.held, ...place() });
+  const [shown, setShown] = useState(look);
+  const spoken = useRef(shown.ids.join());
+  const sync = () => {
+    const now = look();
+    // Four times a second is enough for a slider and a clock in seconds.
+    const quarter = (t: number) => Math.floor((t * 4) / TICKS_PER_SECOND);
+    setShown((was) => was.playing === now.playing && was.held === now.held && was.ids.join() === now.ids.join() && quarter(was.tick) === quarter(now.tick) ? was : now);
+    if (now.ids.join() === spoken.current) return;
+    spoken.current = now.ids.join();
+    if (now.ids.length) announce(now.ids.map(speak).join(" "));
+  };
+  const caption = (id: string) => captions.find((c) => c.id === id);
+  const number = (id: string) => cues.findIndex((c) => c.id === id) + 1;
+  const speak = (id: string) => {
+    const c = caption(id);
+    return c ? `Cue ${number(id)} of ${cues.length}, ${c.label}${c.line ? `. ${c.line}` : ""}${c.objects.length ? `: ${c.objects.map((o) => o.name).join(", ")}` : ""}.` : "";
+  };
+  /** Moving there passes the holds on the way, as somebody pressing Go at each would have. */
+  const move = (to: number, hold = false) => {
+    const pb = playback.current;
+    pb.apply({ kind: "seek", to });
+    const fired = new Set(pb.fires.map((f) => f.cueId));
+    const holds = cues.filter((c) => c.trigger.type === "manual" && !fired.has(c.id) && (hold ? cueTick(c) < to : cueTick(c) <= to)).length;
+    for (let i = 0; i < holds; i++) pb.apply({ kind: "go" });
+  };
+  const goTo = (to: number) => { move(to); setPaused(""); sync(); };
+  const step = (delta: number) => {
+    const target = steps[shown.step + delta];
+    if (target) goTo(target.at);
   };
 
-  // An edit to the scene makes a new score: stay where the visit was, paused.
-  const first = useRef(true);
+  // An edit to the scene: stay at the same time, paused.
+  const read = useRef(visit);
   useEffect(() => {
-    if (first.current) { first.current = false; return; }
-    if (!score) return;
-    const at = Math.min(playback.current.tick, score.durationTicks);
-    playback.current = new Playback(score);
-    if (at) playback.current.apply({ kind: "seek", to: at });
+    if (read.current === visit || !visit) return;
+    const pb = playback.current, same = JSON.stringify(read.current?.score) === JSON.stringify(visit.score);
+    read.current = visit;
+    if (same) return;
+    const wasPlaying = pb.playing;
+    playback.current = new Playback(visit.score);
+    if (pb.tick) move(Math.min(pb.tick, duration), !!pb.held);
+    if (wasPlaying) setPaused(EDITED);
     sync();
-  }, [score, sync]);
-  // Previous, Next and their keys move the visit to that cue.
+  }, [visit]);
   useEffect(() => {
-    if (cue === cueShown.current) return;
-    cueShown.current = cue;
-    const target = score?.cues.find((c) => c.id === captions[cue]?.id);
-    if (target) seek(Math.min(cueTick(target), score!.durationTicks));
-  }, [cue]);
+    if (!hidden || !playback.current.playing) return;
+    playback.current.apply({ kind: "pause" });
+    sync();
+  }, [hidden]);
 
   useTransportClock({
     playback, playing: shown.playing, clock,
-    onAdvance: (from) => {
-      const fired = playback.current.events.slice(from).filter((e) => e.type === "cue");
-      if (fired.length) reach(fired[fired.length - 1].cueId);
-      sync();
-    },
-    onSuspend: () => { setLeft(true); sync(); },
+    onAdvance: () => { playback.current.events.length = 0; sync(); },
+    onSuspend: () => { setPaused(AWAY); sync(); },
   });
 
-  const ready = !!score?.cues.some((c) => c.trigger.type !== "zone-entry");
+  const ready = steps.length > 0;
   const toggle = () => {
-    if (!ready || !score) return;
-    setLeft(false);
+    if (!ready || hidden) return;
+    setPaused("");
     const pb = playback.current;
-    if (pb.held) {
-      const from = pb.events.length;
-      pb.apply({ kind: "go" });
-      reach(pb.events.slice(from).find((e) => e.type === "cue")?.cueId);
-      pb.apply({ kind: "play" });
-    } else if (pb.playing) pb.apply({ kind: "pause" });
+    if (pb.held) { pb.apply({ kind: "go" }); pb.apply({ kind: "play" }); }
+    else if (pb.playing) pb.apply({ kind: "pause" });
     else {
-      if (pb.tick >= score.durationTicks) pb.apply({ kind: "seek", to: 0 });
+      if (pb.tick >= duration) pb.apply({ kind: "seek", to: 0 });
       pb.apply({ kind: "play" });
     }
     sync();
   };
-  const live = useRef(toggle);
-  live.current = toggle;
-  useShortcut({ id: "studio-guided-visit", label: "Guided: play or pause the visit, with captions", key: "", run: useCallback(() => live.current(), []), enabled: useCallback(() => ready, [ready]) });
-  if (!visit || !score) return null;
+  const live = useRef({ toggle, step });
+  live.current = { toggle, step };
+  useImperativeHandle(ref, () => ({ step: (delta) => live.current.step(delta) }), []);
+  const can = useCallback(() => ready && !hidden, [ready, hidden]);
+  useShortcut({ id: "studio-guided-visit", label: "Guided: play or pause the visit, with captions", key: "", run: useCallback(() => live.current.toggle(), []), enabled: can });
+  useShortcut({ id: "studio-guided-cue-previous", label: "Guided: previous cue caption", key: "[", run: useCallback(() => live.current.step(-1), []), enabled: can });
+  useShortcut({ id: "studio-guided-cue-next", label: "Guided: next cue caption", key: "]", run: useCallback(() => live.current.step(1), []), enabled: can });
+  const previous = shown.step > 0, next = shown.step < steps.length - 1;
+  useEffect(() => onEdges?.({ previous, next }), [previous, next]);
+  if (!visit) return null;
 
-  const duration = score.durationTicks;
-  const held = shown.held ? captions.find((c) => c.id === shown.held)?.label : null;
+  const touch = mobile ? "min-h-11" : undefined;
+  const held = shown.held ? caption(shown.held)?.label : null;
+  const now = shown.ids.map(caption).filter((c): c is CueCaption => !!c);
+  const objects = Array.from(new Map(now.flatMap((c) => c.objects).map((o) => [o.id, o])).values());
+  const first = steps[0];
   return (
-    <div className="space-y-1" data-testid="guided-visit">
+    <div role="group" aria-label="Cue captions" className="shrink-0 space-y-1 rounded-md border p-2" data-testid="guided-captions">
+      {now.length > 0 ? now.map((c, i) => {
+        const again = i > 0 && now[i - 1].stop === c.stop && now[i - 1].line === c.line;
+        return (
+          <div key={c.id} className="space-y-0.5 [overflow-wrap:anywhere]" data-testid="guided-caption-text">
+            <p>Cue {number(c.id)} of {cues.length} · {c.label}</p>
+            {!again && c.stop && <p className="text-muted-foreground">{c.stop}</p>}
+            {!again && c.line && <p className="text-sm text-foreground">{c.line}</p>}
+            {!again && c.viewpoint && <p>{c.viewpoint}</p>}
+          </div>
+        );
+      }) : first && <p data-testid="guided-caption-text">Before the first cue · {caption(first.ids[0])?.label} at {minutes(first.at)}</p>}
       {/* The desktop list is narrow: the slider takes a row of its own there. */}
-      <div className={cn("flex items-center gap-x-2", !mobile && "flex-wrap gap-y-1")}>
-        <Button size="sm" variant="outline" type="button" className={cn("shrink-0", mobile && "min-h-11")} disabled={!ready} onClick={toggle}>
-          {held ? "Go" : shown.playing ? "Pause visit" : shown.tick >= duration ? "Play again" : "Play visit"}
+      <div className={cn("flex items-center gap-x-2", !mobile && "flex-wrap gap-y-1")} data-testid="guided-visit">
+        <Button size="sm" variant="outline" type="button" className={cn("shrink-0", touch)} disabled={!ready} onClick={toggle}>
+          {held ? "Go" : shown.playing ? "Pause visit" : ready && shown.tick >= duration ? "Play again" : "Play visit"}
         </Button>
         <input type="range" aria-label="Place in the visit" className={cn("min-w-0 accent-primary", mobile ? "h-11 flex-1" : "order-last basis-full")} disabled={!ready}
-          min={0} max={Math.floor(duration / TICKS_PER_SECOND)} step={1} value={Math.floor(shown.tick / TICKS_PER_SECOND)}
+          min={0} max={Math.max(1, Math.ceil(duration / TICKS_PER_SECOND))} step={1}
+          value={shown.tick >= duration ? Math.ceil(duration / TICKS_PER_SECOND) : Math.floor(shown.tick / TICKS_PER_SECOND)}
           aria-valuetext={`${minutes(shown.tick)} of ${minutes(duration)}`}
-          onChange={(event) => {
-            const to = Math.min(Number(event.target.value) * TICKS_PER_SECOND, duration);
-            seek(to);
-            reach(captions.filter((c) => { const at = score.cues.find((s) => s.id === c.id); return at && at.trigger.type !== "zone-entry" && cueTick(at) <= to; }).at(-1)?.id);
-          }} />
+          onChange={(event) => goTo(Math.min(Number(event.target.value) * TICKS_PER_SECOND, duration))} />
         <span className="ml-auto shrink-0 tabular-nums" data-testid="guided-visit-time">{minutes(shown.tick)} / {minutes(duration)}</span>
       </div>
-      {held && <p role="status">Waiting at {held}. Go starts it.</p>}
-      {left && !shown.playing && <p role="status" className="text-muted-foreground">Paused when this page was left.</p>}
-      {!ready && <p className="text-muted-foreground">No cue in this score can play here. Rehearse, in Scene tools, says why.</p>}
-      {ready && visit.skipped > 0 && <p className="text-muted-foreground">{visit.skipped} {visit.skipped === 1 ? "cue is" : "cues are"} not played here. Rehearse, in Scene tools, says why.</p>}
+      {held ? <p role="status">Waiting at {held}. Go starts it.</p> : paused && !shown.playing ? <p role="status" className="text-muted-foreground">{paused}</p> : null}
+      {now.length > 0 && (
+        <p>
+          {objects.length ? objects.map((o, i) => (
+            <span key={o.id}>{i > 0 && ", "}
+              <button type="button" className={cn("underline", touch, selected.includes(o.id) && "text-primary")} aria-pressed={selected.includes(o.id)} onClick={() => onSelect(o.id)}>
+                {o.name}{selected.includes(o.id) && " · selected"}
+              </button>
+            </span>
+          )) : <span className="text-muted-foreground">{now.length > 1 ? "These cues change" : "This cue changes"} no scene object.</span>}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-1">
+        <Button size="sm" variant="ghost" type="button" className={touch} aria-label="Previous cue caption" disabled={!previous} onClick={() => step(-1)}>‹ Previous</Button>
+        <Button size="sm" variant="ghost" type="button" className={touch} aria-label="Next cue caption" disabled={!next} onClick={() => step(1)}>Next ›</Button>
+        <span className="text-muted-foreground">Captions only · no sound</span>
+      </div>
+      {visit.skipped.length > 0 && (
+        <details className="text-muted-foreground" data-testid="guided-visit-skipped">
+          <summary className={cn("cursor-pointer", mobile && "flex min-h-11 items-center")}>{visit.skipped.length} {visit.skipped.length === 1 ? "cue does" : "cues do"} not play here</summary>
+          <ul className="[overflow-wrap:anywhere]">{visit.skipped.map((s) => <li key={s.id}>{caption(s.id)?.label ?? s.id}: {s.why}</li>)}</ul>
+        </details>
+      )}
     </div>
   );
-}
+});

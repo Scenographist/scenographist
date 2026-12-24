@@ -11,10 +11,10 @@ import { Button } from "@/components/ui/button";
 import { StatusDot } from "@/components/ui/status-dot";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { useShortcut } from "@/lib/shortcuts";
-import { VisitPlayer } from "./visit-player";
+import { VisitPlayer, type VisitHandle } from "./visit-player";
 import { cn } from "@/lib/utils";
 import { MODEL_FAILED, useFailedModels } from "./model-failures";
-import { clearGap, cueCaptions, type CueCaption } from "./object-list-model";
+import { clearGap, cueCaptions } from "./object-list-model";
 
 export interface ObjectListHandle {
   /** Focus the row of this object (or the selected row); false when there is none. */
@@ -34,9 +34,6 @@ function useReducedMotion() {
   }, [query]);
   return reduced;
 }
-
-const spokenCue = (caption: CueCaption, index: number, of: number) =>
-  `Cue ${index + 1} of ${of}, ${caption.label}${caption.line ? `. ${caption.line}` : ""}${caption.objects.length ? `: ${caption.objects.map((o) => o.name).join(", ")}` : ""}.`;
 
 export const GuidedObjectList = forwardRef<ObjectListHandle, {
   scene: Scene;
@@ -61,7 +58,8 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   const [filter, setFilter] = useState("");
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [measureTo, setMeasureTo] = useState("");
-  const [cue, setCue] = useState(0);
+  const visit = useRef<VisitHandle>(null);
+  const [edges, setEdges] = useState({ previous: false, next: false });
   const rows = useRef(new Map<string, HTMLLIElement>());
   const optionsButton = useRef<HTMLButtonElement>(null),
     measureSelect = useRef<HTMLSelectElement>(null),
@@ -73,7 +71,6 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   const single = selected.length === 1 ? objects.find((o) => o.id === selected[0]) : undefined;
   const activeIndex = Math.max(0, shown.findIndex((o) => selected.includes(o.id)));
   const captions = useMemo(() => cueCaptions(scene), [scene.settings, scene.objects]);
-  const currentCue: CueCaption | undefined = captions[Math.min(cue, captions.length - 1)];
 
   // A pick on the plan or in a caption brings its row into view without
   // taking focus from wherever the person is working.
@@ -124,21 +121,8 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
     event.stopPropagation();
   };
 
-  const goCue = useCallback((delta: number) => {
-    if (!captions.length) return;
-    setCue((current) => {
-      const next = Math.min(Math.max(current + delta, 0), captions.length - 1);
-      const caption = captions[next];
-      announce(spokenCue(caption, next, captions.length));
-      return next;
-    });
-  }, [captions, announce]);
-  const previousCue = useCallback(() => goCue(-1), [goCue]),
-    nextCue = useCallback(() => goCue(1), [goCue]);
-  const hasCues = useCallback(() => captions.length > 0, [captions.length]);
+  const previousCue = () => visit.current?.step(-1), nextCue = () => visit.current?.step(1);
   const canMeasure = useCallback(() => !!single, [single]);
-  useShortcut({ id: "studio-guided-cue-previous", label: "Guided: previous cue caption", key: "[", run: previousCue, enabled: hasCues });
-  useShortcut({ id: "studio-guided-cue-next", label: "Guided: next cue caption", key: "]", run: nextCue, enabled: hasCues });
   useShortcut({ id: "studio-guided-measure-to", label: "Guided: measure from the selection to another object", key: "", run: measure, enabled: canMeasure });
 
   const target = single && measureTo ? objects.find((o) => o.id === measureTo && o.id !== single.id) : undefined;
@@ -157,7 +141,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
       // Desktop: a compact panel over the scene's left edge, so the scene keeps
       // most of the screen (#5); phone: a short strip under the canvas.
       className={cn("flex min-h-0 flex-col text-xs", hidden && "hidden",
-        mobile ? "max-h-[calc(20vh-0.75rem)] shrink-0 gap-1 overflow-y-auto border-t bg-background px-2 py-1" : "gap-1.5 p-2 absolute left-2 top-12 z-20 max-h-[calc(100%-7.5rem)] w-60 rounded-md border bg-background/90")}>
+        mobile ? "max-h-[calc(20vh-0.75rem)] shrink-0 gap-1 overflow-y-auto border-t bg-background px-2 py-1" : "gap-1.5 overflow-y-auto p-2 absolute left-2 top-12 z-20 max-h-[calc(100%-7.5rem)] w-60 rounded-md border bg-background/90")}>
       <div className="flex items-center gap-2">
         <h2 id={`${ids}-heading`} className="font-serif text-lg leading-none">Objects</h2>
         <span className="text-muted-foreground">{objects.length}{mobile ? "" : " · scene order"}</span>
@@ -195,8 +179,8 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
             <p>Cues{captions.length ? ` · ${captions.length}` : ""}</p>
             {captions.length ? (
               <div className="flex gap-1">
-                <Button size="sm" variant="outline" type="button" className={touch} aria-keyshortcuts="[" disabled={cue <= 0} onClick={previousCue}>Previous cue</Button>
-                <Button size="sm" variant="outline" type="button" className={touch} aria-keyshortcuts="]" disabled={cue >= captions.length - 1} onClick={nextCue}>Next cue</Button>
+                <Button size="sm" variant="outline" type="button" className={touch} aria-keyshortcuts="[" disabled={!edges.previous} onClick={previousCue}>Previous cue</Button>
+                <Button size="sm" variant="outline" type="button" className={touch} aria-keyshortcuts="]" disabled={!edges.next} onClick={nextCue}>Next cue</Button>
               </div>
             ) : <p className="text-muted-foreground">No cues in this scene's score yet. Rehearse, in Scene tools, authors them.</p>}
           </div>
@@ -210,7 +194,9 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
       {!mobile && find}
       {needle && !shown.length && <p role="status" className="text-muted-foreground">No objects match “{filter.trim()}”.</p>}
       {shown.length > 0 && (
-        <ul role="listbox" aria-label="Scene objects" aria-multiselectable="true" className={mobile ? undefined : "min-h-0 flex-1 overflow-y-auto"}>
+        <ul role="listbox" aria-label="Scene objects" aria-multiselectable="true" className={mobile ? undefined : "flex-1 overflow-y-auto"}
+          // Three rows stay in view beside long captions; the panel itself scrolls then.
+          style={mobile ? undefined : { minHeight: `${Math.min(shown.length, 3) * 1.75}rem` }}>
           {shown.map((object, index) => {
             const on = selected.includes(object.id);
             const changed = edited.has(object.id);
@@ -252,36 +238,9 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
               : objects.length ? "Nothing selected · ↑ ↓ to choose" : "No objects yet"}
         </p>
       )}
-      {currentCue && (
-        <div role="group" aria-label="Cue captions" className="space-y-1 rounded-md border p-2" data-testid="guided-captions">
-          <p className="flex flex-wrap items-center gap-x-2">
-            <span>Cue {Math.min(cue, captions.length - 1) + 1} of {captions.length} · {currentCue.label}</span>
-            <span className="text-muted-foreground">Captions only · no sound</span>
-          </p>
-          {(currentCue.stop || currentCue.line || currentCue.viewpoint) && (
-            <div className="space-y-0.5 [overflow-wrap:anywhere]" data-testid="guided-caption-text">
-              {currentCue.stop && <p className="text-muted-foreground">{currentCue.stop}</p>}
-              {currentCue.line && <p className="text-sm text-foreground">{currentCue.line}</p>}
-              {currentCue.viewpoint && <p>{currentCue.viewpoint}</p>}
-            </div>
-          )}
-          <VisitPlayer key={scene.id} scene={scene} captions={captions} cue={Math.min(cue, captions.length - 1)} mobile={mobile}
-            onCue={(index) => { setCue(index); announce(spokenCue(captions[index], index, captions.length)); }} />
-          <p>
-            {currentCue.objects.length ? currentCue.objects.map((o, i) => (
-              <span key={o.id}>{i > 0 && ", "}
-                <button type="button" className={cn("underline", touch, selected.includes(o.id) && "text-primary")}
-                  aria-pressed={selected.includes(o.id)} onClick={() => onSelect(o.id, false)}>
-                  {o.name}{selected.includes(o.id) && " · selected"}
-                </button>
-              </span>
-            )) : <span className="text-muted-foreground">This cue changes no scene object.</span>}
-          </p>
-          <div className="flex gap-1">
-            <Button size="sm" variant="ghost" type="button" className={touch} aria-label="Previous cue caption" disabled={cue <= 0} onClick={previousCue}>‹ Previous</Button>
-            <Button size="sm" variant="ghost" type="button" className={touch} aria-label="Next cue caption" disabled={cue >= captions.length - 1} onClick={nextCue}>Next ›</Button>
-          </div>
-        </div>
+      {captions.length > 0 && (
+        <VisitPlayer key={scene.id} ref={visit} scene={scene} captions={captions} selected={selected} onSelect={(id) => onSelect(id, false)}
+          announce={announce} onEdges={setEdges} mobile={mobile} hidden={hidden} />
       )}
     </section>
   );

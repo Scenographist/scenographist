@@ -168,8 +168,11 @@ Under the object list, Guided plays the scene's stored score as written captions
 same engine and clock as Rehearse (`client/src/components/rehearsal/transport-clock.ts`)
 and only reads: it saves nothing, makes no sound, and leaves the view and lights as they are.
 
-The caption is what the visitor route already says about the cue's stop: the stop's number
-and room, then the beat's `intent` and `viewpoint`. A cue without a stop shows its label.
-A manual cue waits for **Go**. Cues that cannot play on this scene, and cues that wait for
-a visitor to enter a zone, are counted as not played. Leaving the page, or a gap in frames
-of over a second, pauses the visit. An edit to the scene keeps the place, paused.
+The caption always follows from the time shown. It is what the visitor route already says
+about the stop of the last cue reached: the stop's number and room, then the beat's
+`intent` and `viewpoint`. A cue without a stop shows its label. Cues at one time show
+together. A manual cue waits for **Go**; moving past one with the slider or Next counts as Go.
+Cues that do not play here are listed with the reason. The visit pauses when the page is
+left, falls more than a second behind, or is covered by the size panel, and when an edit
+changes the score; it keeps its time. Changing between Guided and Advanced, or between
+the phone and desktop layouts, starts it again.

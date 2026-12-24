@@ -65,8 +65,8 @@ export function cueCaptions(scene: Pick<Scene, "settings" | "objects">): CueCapt
         const track = tracks.get(change.trackId);
         return track?.target.kind === "object" ? [track.target.id] : [];
       }));
-      // The beat that names this cue, else the one of its stop when that names none.
-      const beat = beats.find((b) => b.cueId === cue.id) ?? beats.find((b) => b.stopId === cue.stopId && !b.cueId);
+      // What was written for the stop the visitor is at, whichever of its cues this is.
+      const beat = beats.find((b) => cue.stopId ? b.stopId === cue.stopId : b.cueId === cue.id);
       const stop = stops.get(cue.stopId ?? beat?.stopId ?? "");
       return {
         id: cue.id,
