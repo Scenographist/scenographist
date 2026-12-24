@@ -69,7 +69,7 @@ it("counts past the first page of a listing", async () => {
   const BUCKET = { list, head: async () => null, put: vi.fn() };
   const on = withSettings({ ACCOUNT_STORAGE_LIMIT_BYTES: String(LIMIT), BUCKET });
   expect((await send(alice, files, "POST", bytes(101, 1), on)).status).toBe(413);
-  expect(list).toHaveBeenCalledTimes(3);
+  expect(list).toHaveBeenCalledTimes(2);
   expect(BUCKET.put).not.toHaveBeenCalled();
 });
 
