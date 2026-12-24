@@ -870,15 +870,15 @@ export default function Dashboard() {
     run: useCallback(() => primaryLink.current?.click(), []),
     enabled: useCallback(() => !!latestRef.current, []),
   });
-  // The field is folded in Scene options: open that, then type.
+  // The field is folded in All scenes: open that, then type.
   const searchField = useRef<HTMLInputElement>(null);
   useShortcut({
     id: "dashboard-search-scenes",
     label: "Scenes: search by name",
     key: "/",
     run: useCallback(() => {
-      const options = searchField.current?.closest("details");
-      if (options) options.open = true;
+      const list = searchField.current?.closest("details");
+      if (list) list.open = true;
       // At once from the page, so the next key is text and not a shortcut.
       if (noDialogOpen()) return searchField.current?.focus();
       // From Commands: only once that dialog has gone and given focus back.
@@ -993,7 +993,19 @@ export default function Dashboard() {
                     All scenes ({scenes.data?.length ?? 0})
                     {filtersOn && <span className="ml-2 text-xs text-muted-foreground">· filtered, {visible.length} shown</span>}
                   </summary>
-                  <div className="p-3 pt-0">
+                  {/* Above the list it narrows, so it stays put while the person types. The
+                      floor stops a short result from pulling the page down with it. */}
+                  <div className={`p-3 pt-0 space-y-3 ${needle ? "min-h-[60vh]" : ""}`}>
+                    <input
+                      ref={searchField}
+                      type="search"
+                      aria-label="Search scenes by name"
+                      aria-keyshortcuts="/"
+                      placeholder="Search by name  /"
+                      className={`border bg-background rounded p-2 text-sm w-full sm:w-56 ${touch}`}
+                      value={search}
+                      onChange={(e) => filter(setSearch)(e.target.value)}
+                    />
                     {visible.length ? (
                       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
                         {visible.map((s) => <SceneCard key={s.id} scene={s} />)}
@@ -1001,7 +1013,7 @@ export default function Dashboard() {
                     ) : (
                       <p className="text-sm text-muted-foreground flex flex-wrap items-center gap-2">
                         {needle ? <>No scenes match “{search.trim()}”{discipline !== "all" || stage !== "all" || format !== "all" ? " and these filters" : ""}.</> : "No scenes match these filters."}
-                        <Button variant="outline" size="sm" onClick={clearFilters}>Clear filters</Button>
+                        <Button variant="outline" size="sm" onClick={() => { clearFilters(); searchField.current?.focus(); }}>Clear filters</Button>
                       </p>
                     )}
                   </div>
@@ -1015,7 +1027,7 @@ export default function Dashboard() {
           <summary className="cursor-pointer p-3 min-h-11 flex flex-wrap items-center gap-2 font-mono text-sm">
             Scene options
             <span className="text-xs text-muted-foreground">
-              {firstRun ? "filters, usage, activity · folded while empty" : "search, filters, needs you, usage"}
+              {firstRun ? "filters, usage, activity · folded while empty" : "filters, needs you, usage"}
               {filtersOn ? " · filters on" : ""}
             </span>
           </summary>
@@ -1025,16 +1037,6 @@ export default function Dashboard() {
             ) : (
               <>
                 <div className="flex flex-wrap gap-2 items-center text-sm">
-                  <input
-                    ref={searchField}
-                    type="search"
-                    aria-label="Search scenes by name"
-                    aria-keyshortcuts="/"
-                    placeholder="Search by name  /"
-                    className={`border bg-background rounded p-2 w-full sm:w-56 ${touch}`}
-                    value={search}
-                    onChange={(e) => filter(setSearch)(e.target.value)}
-                  />
                   <select aria-label="Filter by discipline" className={`border bg-background rounded p-2 capitalize ${touch}`} value={discipline} onChange={(e) => filter(setDiscipline)(e.target.value as Discipline | "all")}>
                     <option value="all">All disciplines</option>
                     {disciplineSchema.options.map((d) => <option key={d} value={d}>{d}</option>)}
