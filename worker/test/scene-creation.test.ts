@@ -2,6 +2,7 @@ import { env } from 'cloudflare:test';
 import { beforeEach, expect, it } from 'vitest';
 import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from './helpers';
 import type { Scene } from '../../shared/scene';
+import { sampleObjects } from '../../shared/scene-creation';
 let user: TestUser;
 beforeEach(async () => { await resetDatabase(); user = await registerUser('free-creation@example.test'); });
 const input = () => ({ requestId: crypto.randomUUID(), project: { kind: 'new', title: 'First production', category: 'stage-design' },
@@ -110,4 +111,30 @@ it('does not call an interrupted, uncommitted creation saved', async () => {
   expect((await lookUp(body.requestId)).status).toBe(404);
   const scene = await (await create(body)).json() as Scene;
   expect(await (await lookUp(body.requestId)).json()).toMatchObject({ state: 'saved', scene: { id: scene.id } });
+});
+it('leaves every sample room room to grow, so the suggested first edit saves', async () => {
+  const scene = await (await create({ ...input(), sample: 'three-room', bounds: { width: 24, depth: 18, height: 12 } })).json() as Scene;
+  expect(scene.objects.map(o => [o.size.width, o.size.depth, o.size.height])).toEqual([[4, 3, 3], [6, 4, 3], [4, 3, 3]]);
+  for (const room of scene.objects) for (const axis of ['width', 'depth'] as const) {
+    const current = await (await requestAs(user, `/api/scenes/${scene.id}`)).json() as Scene;
+    const edit = (size: number) => requestAs(user, `/api/scenes/${scene.id}/ops`, json('POST', { baseRevision: revision, ops: [{ type: 'resize', id: room.id, size: { ...room.size, [axis]: size } }] }));
+    let revision = current.revision;
+    const grown = await edit(room.size[axis] * 1.25);
+    expect(grown.status).toBe(200);
+    revision = (await (await requestAs(user, `/api/scenes/${scene.id}`)).json() as Scene).revision;
+    expect((await edit(room.size[axis])).status).toBe(200);
+  }
+});
+it('still lays the sample out where the rooms only just fit', () => {
+  expect(sampleObjects('three-room', { width: 14, depth: 4, height: 3 }).map(o => o.position.x)).toEqual([-5, 0, 5]);
+  expect(sampleObjects('three-room', { width: 10, depth: 7, height: 3 })).toHaveLength(3);
+});
+it('says one broken rule once, however many objects it is broken against', async () => {
+  const scene = await (await create({ ...input(), sample: 'three-room', bounds: { width: 24, depth: 18, height: 12 } })).json() as Scene;
+  const projection = scene.objects.find(o => o.name === 'Projection')!;
+  const refused = await requestAs(user, `/api/scenes/${scene.id}/ops`, json('POST', { baseRevision: scene.revision, ops: [{ type: 'resize', id: projection.id, size: { ...projection.size, width: 10 } }] }));
+  expect(refused.status).toBe(422);
+  const answer = await refused.json() as { error: string; details: unknown[] };
+  expect(answer.error).toBe('Sibling objects in the same group overlap');
+  expect(answer.details).toHaveLength(2);
 });

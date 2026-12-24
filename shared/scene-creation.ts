@@ -42,12 +42,32 @@ export type CreationOutcome = z.infer<typeof creationOutcomeSchema>;
  * may still show another one than the browser is now signed in to. */
 export const absentCreationSchema = z.object({ details: z.object({ account: z.string() }) });
 
+const SAMPLE_GAP = 1;
+/** Every room keeps a clear metre on all sides where the scene has it, so the
+ * first edit a newcomer is asked to make, a longer room, is one that saves
+ * (#362). A size grows both ways from a room's centre, and rooms packed into the
+ * scene's corner had nowhere to grow. */
+function spaced(objects: SceneObject[], bounds: Scene['bounds']): SceneObject[] {
+  const back = (o: SceneObject) => o.position.z - o.size.depth / 2;
+  // A narrow scene wraps the rooms into rows: leave that packing alone.
+  if (objects.some(o => Math.abs(back(o) - back(objects[0])) > 1e-7)) return objects;
+  const total = objects.reduce((sum, o) => sum + o.size.width, 0);
+  const depth = Math.max(...objects.map(o => o.size.depth));
+  const gap = Math.max(0, Math.min(SAMPLE_GAP, (bounds.width - total) / (objects.length + 1)));
+  let x = -(total + gap * (objects.length - 1)) / 2;
+  return objects.map(o => {
+    const position = { ...o.position, x: x + o.size.width / 2, z: (o.size.depth - depth) / 2 };
+    x += o.size.width + gap;
+    return { ...o, position };
+  });
+}
+
 /** The sample's objects laid out inside the requested bounds, or an error
  * naming why they do not fit. Deterministic, so a replay builds the same scene. */
 export function sampleObjects(sample: FreeSample, bounds: Scene['bounds']): SceneObject[] {
   const { brief } = FREE_SAMPLES[sample];
   const rows = normalizeBreakdownRows(deterministicBreakdown(brief).rows, brief, bounds);
-  const objects: SceneObject[] = layoutBreakdown(rows, bounds).objects.map(o => ({ ...o, provenance: 'exact' as const }));
+  const objects = spaced(layoutBreakdown(rows, bounds).objects.map(o => ({ ...o, provenance: 'exact' as const })), bounds);
   const violations = validateScene({ id: 'sample', projectId: 'sample', title: 'Sample', discipline: 'stage', revision: 0, settings: {}, bounds, objects });
   if (violations.length) throw new Error('The sample does not fit these scene dimensions; enlarge the scene or start blank');
   return objects;

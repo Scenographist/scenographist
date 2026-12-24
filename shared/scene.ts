@@ -430,7 +430,8 @@ export function sceneAssetKeys(scene: Pick<Scene, "settings">) {
 }
 export class SceneValidationError extends Error {
   constructor(readonly violations: SceneViolation[]) {
-    super(violations.map((v) => v.message).join("; "));
+    // One rule can be broken against several objects: say its sentence once.
+    super(Array.from(new Set(violations.map((v) => v.message))).join("; "));
   }
 }
 export function bytes(value: unknown) {
