@@ -26,7 +26,15 @@ const keptBriefSchema = z.object({
 export type KeptBrief = z.infer<typeof keptBriefSchema>;
 
 const keyFor = (accountId: string) => `scenographist:brief:kept:${accountId}`;
-const USED = "scenographist:kept-brief-used";
+const CHANGED = "scenographist:kept-brief-changed";
+interface KeptBriefChange {
+  /** The text it was. */
+  from: string;
+  /** The text it is now; empty once a scene holds it. */
+  to: string;
+  /** The reference images that went with it. */
+  referenceKeys: string[];
+}
 
 export function readKeptBrief(accountId: string | null | undefined): KeptBrief | null {
   if (!accountId) return null;
@@ -49,22 +57,43 @@ export function keepBrief(accountId: string | null | undefined, kept: KeptBrief)
   }
 }
 
-/** A scene now holds these texts: a kept brief that is one of them is done with; any other stays. */
-export function keptBriefUsed(accountId: string | null | undefined, ...texts: (string | undefined)[]) {
-  const used = texts.filter((text): text is string => !!text?.trim());
-  if (!accountId || !used.length) return;
-  try {
-    if (used.includes(readKeptBrief(accountId)?.brief ?? "")) localStorage.removeItem(keyFor(accountId));
-  } catch { /* nothing was kept */ }
-  window.dispatchEvent(new CustomEvent(USED, { detail: { accountId, used } }));
+/** The references a change leaves behind: an image no scene received is not dropped with the text. */
+const left = <T extends { key: string | null }>(references: T[], change: KeptBriefChange) =>
+  change.to ? references : references.filter(({ key }) => key && !change.referenceKeys.includes(key));
+
+function changeKept(accountId: string | null | undefined, change: KeptBriefChange) {
+  if (!accountId || !change.from.trim()) return;
+  const kept = readKeptBrief(accountId);
+  if (kept && kept.brief === change.from) keepBrief(accountId, { ...kept, brief: change.to, references: left(kept.references, change) });
+  window.dispatchEvent(new CustomEvent(CHANGED, { detail: { accountId, change } }));
 }
 
-/** The composer still on the page empties when its text was used. */
-export function onKeptBriefUsed(accountId: string | null | undefined, run: (used: string[]) => void) {
+/** The sheet sends an edited text: the kept brief follows it, so both name one
+ * text also after a reload, and a refusal does not lose the edit. */
+export function keptBriefSent(accountId: string | null | undefined, from: string | undefined, to: string) {
+  if (from !== undefined && to.trim() && from !== to) changeKept(accountId, { from, to, referenceKeys: [] });
+}
+
+/** A scene now holds this text, and these references: a kept brief of that text is done with; any other stays. */
+export function keptBriefUsed(accountId: string | null | undefined, text: string | undefined, referenceKeys: string[] = []) {
+  changeKept(accountId, { from: text ?? "", to: "", referenceKeys });
+}
+
+/** The composer still on the page follows what became of its text. */
+export function onKeptBriefChanged(accountId: string | null | undefined, run: (matches: (text: string) => boolean, to: string, left: <T extends { key: string | null }>(references: T[]) => T[]) => void) {
   const listener = (event: Event) => {
-    const detail = (event as CustomEvent<{ accountId: string; used: string[] }>).detail;
-    if (detail.accountId === accountId) run(detail.used);
+    const detail = (event as CustomEvent<{ accountId: string; change: KeptBriefChange }>).detail;
+    if (detail.accountId === accountId) run((text) => text === detail.change.from, detail.change.to, (references) => left(references, detail.change));
   };
-  window.addEventListener(USED, listener);
-  return () => window.removeEventListener(USED, listener);
+  window.addEventListener(CHANGED, listener);
+  return () => window.removeEventListener(CHANGED, listener);
+}
+
+/** Another tab of this browser wrote or dropped this account's draft. */
+export function onKeptBriefElsewhere(accountId: string | null | undefined, run: () => void) {
+  const listener = (event: StorageEvent) => {
+    if (accountId && (event.key === null || event.key === keyFor(accountId))) run();
+  };
+  window.addEventListener("storage", listener);
+  return () => window.removeEventListener("storage", listener);
 }

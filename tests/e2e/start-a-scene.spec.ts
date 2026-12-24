@@ -81,12 +81,14 @@ for (const size of sizes) {
     await expect(page).toHaveURL(/\/studio\//);
     const id = sceneId(page);
     expect(JSON.stringify(await scene(context, id))).not.toContain('Last words');
-    await page.getByTestId('button-scene-brief').click();
+    const more = page.getByTestId('button-more');
+    if (size.width < 768) { await more.click(); await page.getByTestId('menu-scene-brief').click(); }
+    else await page.getByTestId('button-scene-brief').click();
     const reading = page.getByRole('dialog', { name: 'Scene brief' });
     await expect(reading.getByTestId('scene-brief-text')).toHaveText(BRIEF);
     await page.keyboard.press('Escape');
     await expect(reading).toHaveCount(0);
-    await expect(page.getByTestId('button-scene-brief')).toBeFocused();
+    await expect(size.width < 768 ? more : page.getByTestId('button-scene-brief')).toBeFocused();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     // #353: with nothing in it yet, it opens in Plan; 3D is still one press away.
     const view = page.getByRole('group', { name: 'View' });
@@ -100,6 +102,188 @@ for (const size of sizes) {
   });
 }
 
+const emptyScene = async (context: BrowserContext, projectId: string, title: string, brief?: string) =>
+  await (await context.request.post('/api/scenes/create', { data: { requestId: crypto.randomUUID(), project: { kind: 'existing', id: projectId }, title, discipline: 'stage', bounds: { width: 12, depth: 8, height: 4 }, ...(brief ? { brief } : {}) } })).json() as { id: string };
+
+test('a scene with a brief leaves the top bar its workspace chooser at every width', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await fixtureOwner(context, 'start-top-bar');
+  const { id } = await project(context, 'Synthetic pavilion');
+  const plain = await emptyScene(context, id, 'Without'), briefed = await emptyScene(context, id, 'With', BRIEF);
+  const chooser = page.getByTestId('button-workspace-chooser');
+  const widths: Record<string, number[]> = {};
+  for (const made of [plain, briefed]) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/studio/${made.id}`);
+    await expect(page.getByRole('button', { name: /^Takes/ }).first()).toBeVisible();
+    await expect(page.getByTestId('button-more')).toHaveText(made === briefed ? /scene brief/ : /^(?!.*scene brief)/);
+    widths[made.id] = [];
+    for (const width of [320, 360, 390, 640, 768, 1024]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const box = (await chooser.boundingBox())!;
+      widths[made.id].push(Math.round(box.width));
+      expect(box.width, `${width}`).toBeGreaterThanOrEqual(44);
+      await chooser.click({ trial: true });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width}`).toBe(true);
+    }
+  }
+  expect(widths[briefed.id].slice(0, 4)).toEqual(widths[plain.id].slice(0, 4));
+});
+
+test('no control of the brief takes focus behind the row that stays in view', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await fixtureOwner(context, 'start-focus');
+  await project(context, 'Synthetic pavilion');
+  await page.goto('/dashboard');
+  await openBrief(page);
+  await briefOf(page).getByTestId('input-brief').fill(BRIEF);
+  for (const [width, height, text] of [[390, 664, 16], [360, 640, 16], [320, 844, 16], [390, 844, 16], [640, 520, 16], [1440, 900, 16], [390, 664, 20]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.reload();
+    await page.addStyleTag({ content: `html { font-size: ${text}px }` });
+    await page.getByRole('heading', { name: 'Scenes', exact: true }).scrollIntoViewIfNeeded();
+    const start = briefOf(page).getByTestId('button-start-breakdown');
+    await expect(start).toBeEnabled();
+    await expect(page.getByTestId('first-run')).toBeVisible();
+    await briefOf(page).getByRole('button', { name: 'Clear draft' }).focus();
+    let stops = 0;
+    for (; stops < 20; stops++) {
+      const covered = await page.evaluate(() => {
+        const at = document.activeElement!, row = document.querySelector('[data-testid="brief-actions"]')!;
+        if (row.contains(at)) return null;
+        const a = at.getBoundingClientRect(), r = row.getBoundingClientRect();
+        return a.bottom > r.top + 1 ? `${at.textContent || at.tagName} ends at ${a.bottom}, the row starts at ${r.top}` : '';
+      });
+      if (covered === null) break;
+      expect(covered, `${width}x${height} at ${text}px`).toBe('');
+      await page.keyboard.press('Tab');
+    }
+    expect(stops).toBeGreaterThan(5);
+    // Focus went on into the row, and the row did not take the page with it.
+    await expect(start).toBeInViewport({ ratio: 1 });
+  }
+});
+
+test('a scene made without writing a brief has none to show', async ({ page, context }) => {
+  await fixtureOwner(context, 'start-no-brief');
+  const { id } = await project(context, 'Synthetic pavilion');
+  await page.goto('/projects/new');
+  const sheet = sheetOf(page);
+  await sheet.getByText('More options').click();
+  await sheet.getByRole('button', { name: 'Write a brief instead' }).click();
+  await sheet.getByRole('combobox', { name: 'Project', exact: true }).selectOption(id);
+  await sheet.getByRole('button', { name: 'Write rows manually' }).click();
+  await expect(sheet.getByText('Draft breakdown · every cell is editable')).toBeVisible();
+  await expect(sheet.getByText('Manual scene elements')).toHaveCount(0);
+  await expect(sheet.getByText('No model call for an empty scene', { exact: true })).toBeVisible();
+  await sheet.getByRole('button', { name: 'Create empty scene' }).click();
+  await expect(page).toHaveURL(/\/studio\//);
+  expect(await (await context.request.get(`/api/scenes/${sceneId(page)}/brief`)).json()).toEqual({ brief: null });
+  await expect(page.getByTestId('button-scene-brief')).toHaveCount(0);
+});
+
+const PLAN = { name: 'plan.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') };
+
+test('an empty scene says it leaves the reference image, which stays in the composer', async ({ page, context }) => {
+  await fixtureOwner(context, 'start-reference');
+  await project(context, 'Synthetic pavilion');
+  await page.goto('/dashboard');
+  await openBrief(page);
+  await briefOf(page).getByTestId('input-brief').fill(BRIEF);
+  await briefOf(page).getByTestId('input-reference').setInputFiles(PLAN);
+  await expect(briefOf(page).getByText('plan.png')).toBeVisible();
+  await briefOf(page).getByTestId('button-start-breakdown').click();
+  await expect(sheetOf(page).getByText('No model call for an empty scene · the brief is kept with it · its reference image is not attached')).toBeVisible();
+  await sheetOf(page).getByRole('button', { name: 'Create empty scene' }).click();
+  await expect(page).toHaveURL(/\/studio\//);
+  await page.goto('/dashboard');
+  await expect(briefOf(page).getByText('plan.png')).toBeVisible();
+  await expect(briefOf(page).getByTestId('input-brief')).toHaveValue('');
+});
+
+test('a brief edited in the sheet and saved after a lost reply and a reload is not offered again', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await fixtureOwner(context, 'start-edited');
+  await project(context, 'Synthetic pavilion');
+  await page.goto('/dashboard');
+  await openBrief(page);
+  await briefOf(page).getByTestId('input-brief').fill(BRIEF);
+  await briefOf(page).getByTestId('button-start-breakdown').click();
+  const edited = `${BRIEF} And one more stair.`;
+  await sheetOf(page).getByLabel('Design brief or script page').fill(edited);
+  await page.route('**/api/scenes/create', route => route.abort());
+  await sheetOf(page).getByRole('button', { name: 'Create empty scene' }).click();
+  await expect(sheetOf(page).getByRole('alert')).toContainText('not acknowledged');
+  await page.unroute('**/api/scenes/create');
+  await page.reload();
+  // Until the scene exists the composer still has it, as it was last written.
+  await expect(briefOf(page).getByTestId('input-brief')).toHaveValue(edited);
+  await page.getByRole('button', { name: 'Continue scene' }).click();
+  await sheetOf(page).getByRole('button', { name: /^Retry/ }).click();
+  await expect(page).toHaveURL(/\/studio\//);
+  expect(await (await context.request.get(`/api/scenes/${sceneId(page)}/brief`)).json()).toEqual({ brief: edited });
+  await page.goto('/dashboard');
+  await openBrief(page);
+  await expect(briefOf(page).getByTestId('input-brief')).toHaveValue('');
+});
+
+test('a brief whose place another tab took says so, until it is edited again', async ({ page, context }) => {
+  await fixtureOwner(context, 'start-tabs');
+  await project(context, 'Synthetic pavilion');
+  await page.goto('/dashboard');
+  await openBrief(page);
+  const kept = briefOf(page).getByTestId('brief-kept');
+  await briefOf(page).getByTestId('input-brief').fill(BRIEF);
+  await expect(kept).toHaveText(/^Draft kept/);
+  const other = await context.newPage();
+  await other.goto('/dashboard');
+  await expect(briefOf(other).getByTestId('input-brief')).toHaveValue(BRIEF);
+  await expect(kept).toHaveText(/^Draft kept/);
+  await briefOf(other).getByTestId('input-brief').fill('Another hall.');
+  await expect(kept).toHaveText('Draft not kept · changed in another tab');
+  // Hiding the brief here is no edit: it does not take the draft back.
+  await page.getByTestId('button-from-brief').click();
+  await expect(briefOf(other).getByTestId('brief-kept')).toHaveText(/^Draft kept/);
+  await openBrief(page);
+  await briefOf(page).getByTestId('input-brief').fill(`${BRIEF} Edited here.`);
+  await expect(kept).toHaveText(/^Draft kept/);
+  await expect(briefOf(other).getByTestId('brief-kept')).toHaveText('Draft not kept · changed in another tab');
+  // Clearing the text there is not a clear of the one kept here.
+  await briefOf(other).getByRole('button', { name: 'Clear draft' }).click();
+  await expect(briefOf(other).getByTestId('input-brief')).toHaveValue('');
+  await page.reload();
+  await expect(briefOf(page).getByTestId('input-brief')).toHaveValue(`${BRIEF} Edited here.`);
+});
+
+test('the proposed name waits for the names in use, and a list that fails is said', async ({ page, context }) => {
+  await fixtureOwner(context, 'start-name-slow');
+  const { id } = await project(context, 'Synthetic pavilion');
+  await emptyScene(context, id, 'Scene 1');
+  let answer = () => {};
+  const held = new Promise<void>(resolve => { answer = resolve; });
+  await page.route('**/api/dashboard/scenes', async route => { await held; await route.continue(); });
+  await page.goto('/projects/new');
+  const sheet = sheetOf(page), name = sheet.getByLabel('Scene name'), create = sheet.getByRole('button', { name: /^Create scene/ });
+  await expect(sheet.getByTestId('creation-destination')).toHaveText('Synthetic pavilion');
+  await expect(name).toHaveValue('');
+  await expect(sheet.getByText('Reading the names in use')).toBeVisible();
+  await expect(create).toBeDisabled();
+  // A typed name does not wait for the list.
+  await name.fill('Entry court');
+  await expect(create).toBeEnabled();
+  await page.goto('/projects/new');
+  await expect(name).toHaveValue('');
+  answer();
+  await expect(name).toHaveValue('Scene 2');
+  await expect(create).toBeEnabled();
+  await page.unroute('**/api/dashboard/scenes');
+  await page.route('**/api/dashboard/scenes', route => route.fulfill({ status: 503, json: { error: 'down' } }));
+  await page.goto('/projects/new');
+  await expect(sheet.getByText('this one may already be taken')).toBeVisible();
+  await expect(create).toBeEnabled();
+});
+
 test('a typed brief survives a reload, is cleared by the person, and never reaches another account', async ({ page, context }) => {
   test.setTimeout(120_000);
   await fixtureOwner(context, 'start-draft-a');
@@ -111,7 +295,7 @@ test('a typed brief survives a reload, is cleared by the person, and never reach
   const box = briefOf(page).getByTestId('input-brief');
   await box.fill(BRIEF);
   await briefOf(page).getByRole('combobox', { name: 'Project', exact: true }).selectOption(older.id);
-  await briefOf(page).getByTestId('input-reference').setInputFiles({ name: 'plan.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
+  await briefOf(page).getByTestId('input-reference').setInputFiles(PLAN);
   await expect(briefOf(page).getByText('plan.png')).toBeVisible();
   await expect(briefOf(page).getByTestId('brief-kept')).toHaveText(/^Draft kept .+ · this device$/);
   await page.reload();

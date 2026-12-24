@@ -32,11 +32,11 @@ import { formatLength, useDisplayUnits } from "@/lib/units";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { lookUpCreation, useCreationCheck, useCreationSheetOpen, useFreeSceneRecovery } from "@/lib/free-scene-recovery";
 import { errorStatus, serverReason } from "@/lib/request-reason";
-import { keptBriefUsed } from "@/lib/kept-brief";
+import { keptBriefSent, keptBriefUsed } from "@/lib/kept-brief";
 import { proposedSceneName } from "@/lib/scene-name";
 import { RecoveredCreationRow } from "./creation-notice";
 import type { CreationFailure } from "./creation-panel";
-import { FREE_SAMPLES, MAX_BRIEF_LENGTH, sceneCreationSchema, type SceneCreation } from "@shared/scene-creation";
+import { FREE_SAMPLES, MAX_BRIEF_LENGTH, NO_BRIEF_TEXT, sceneCreationSchema, type SceneCreation } from "@shared/scene-creation";
 import {
   breakdownSummary,
   REFERENCE_IMAGE_TYPES, MAX_REFERENCE_IMAGE_BYTES, MAX_REFERENCE_TOTAL_BYTES,
@@ -91,6 +91,8 @@ export function failedBreakdownId(message: string): string | null {
 }
 /** The readable part of an API error ("502: {json}" → its error text). */
 export const errorText = serverReason;
+/** A breakdown's brief as the person wrote it: nothing where a placeholder stands in for none. */
+const written = (brief: string) => brief === NO_BRIEF_TEXT ? "" : brief;
 /** Answers that may pass later with the same request: signed out, too many requests. */
 const waits = (status?: number) => status === 401 || status === 429;
 /** The server answered no, and the same request would get the same answer. 408
@@ -257,8 +259,13 @@ function BreakdownFlow({
   const [typedName, setTypedName] = useState<string | null>(null);
   // The brief that came with a refused request's choices (#362).
   const [choicesBrief, setChoicesBrief] = useState<string>();
-  // The text this sheet was opened with: used once its scene exists (#514).
-  const openedWith = useRef(initial.brief);
+  // The brief kept on this device that this sheet was opened with; it follows
+  // an edit made here once that text is sent (#514).
+  const keptText = useRef(initial.brief);
+  const sendBrief = (text: string) => {
+    keptBriefSent(user?.id, keptText.current, text);
+    if (keptText.current !== undefined && text.trim()) keptText.current = text;
+  };
   // What this sheet's own attempts of one request came to. It is read only
   // while that request is the stored one, so whatever settles the request,
   // here or behind the sheet, also ends what was said about it (#543).
@@ -347,10 +354,18 @@ function BreakdownFlow({
   const destinationId = mode === "create" && projectsQuery.data?.length === 0 ? NEW_PROJECT : projectId;
   const storageKey = `breakdown-draft:${projectId}`;
   const scenesQuery = useQuery<DashboardScene[]>({ queryKey: ["/api/dashboard/scenes"], enabled: mode === "create", staleTime: 0 });
-  const sceneName = typedName ?? proposedSceneName(
+  // The proposed name waits for the names in use, so it is not one of them and
+  // does not change under the person. A typed name never waits.
+  const readingNames = typedName === null && scenesQuery.isFetching && projectsQuery.data?.length !== 0;
+  const sceneName = typedName ?? (readingNames ? "" : proposedSceneName(
     (scenesQuery.data ?? []).filter(scene => scene.projectId === destinationId).map(scene => scene.title),
     creationStart === "blank" ? undefined : FREE_SAMPLES[creationStart].label,
-  );
+  ));
+  const nameNote = readingNames
+    ? "Reading the names in use… Create waits for a name; type one to go on."
+    : typedName === null && scenesQuery.isError && !scenesQuery.data && destinationId !== NEW_PROJECT
+      ? "The names in use could not be read, so this one may already be taken."
+      : undefined;
   /** The chosen project is gone (#514): say so and ask again, instead of offering it a second time. */
   const chooseAgain = () => {
     setError(refusal(404, ""));
@@ -459,6 +474,7 @@ function BreakdownFlow({
       setBusy(false);
       return;
     }
+    sendBrief(brief);
     try {
       const res = await apiRequest("POST", "/api/breakdowns", {
         projectId: id,
@@ -517,7 +533,7 @@ function BreakdownFlow({
         if (!projectId) throw new Error("Choose a project for the draft");
         if (method === "deterministic") deterministicBreakdown(brief); // Refuse missing scale before a project write.
         const id = await ensureProject();
-        const input = { projectId: id, requestId: crypto.randomUUID(), brief: brief.trim() ? brief : "Manual scene elements", discipline,
+        const input = { projectId: id, requestId: crypto.randomUUID(), brief: brief.trim() ? brief : NO_BRIEF_TEXT, discipline,
           ...(fixed ? {fixedDimensions: dimensions} : {}) };
         request = method === "deterministic" ? { method, input } : {method, input:{...input,rows:[{
           element:"New element",type:"set",quantity:1,size:{width:1,depth:1,height:1},material:"",sourcePhrase:null,
@@ -525,13 +541,14 @@ function BreakdownFlow({
         sessionStorage.setItem(freeRequestKey,JSON.stringify(request));
         setFreeRequest(request);
       }
-      if (request.input.brief !== brief) openedWith.current = undefined; // An earlier draft, not this text.
+      if (request.input.brief === brief) sendBrief(brief);
+      else keptText.current = undefined; // An earlier draft, not this text.
       const draft = await createFreeBreakdown(request);
       sessionStorage.removeItem(freeRequestKey); setFreeRequest(null);
       remember(`breakdown-draft:${draft.projectId}`,draft.id);
       if (!mounted.current || !isCurrent()) return;
       if (draft.status === "confirmed" && draft.sceneId) { navigate(`/studio/${draft.sceneId}`); onClose(); return; }
-      setBrief(draft.brief); setDiscipline(draft.discipline);
+      setBrief(written(draft.brief)); setDiscipline(draft.discipline);
       setBreakdown(draft); setStep(1); setProjectId(draft.projectId);
     } catch (error) {
       if (error instanceof FreeDraftError && !error.uncertain) { sessionStorage.removeItem(freeRequestKey); setFreeRequest(null); }
@@ -568,8 +585,8 @@ function BreakdownFlow({
           // even from the creation view: it is never charged twice.
           setMode("brief");
           setBreakdown(b);
-          setBrief(b.brief);
-          openedWith.current = undefined;
+          setBrief(written(b.brief));
+          keptText.current = undefined;
           setDiscipline(b.discipline);
           setReferences(b.referenceKeys);
           setStep(1);
@@ -605,7 +622,7 @@ function BreakdownFlow({
         { expectedUpdatedAt: latest.current.updatedAt },
       );
       const scene = (await res.json()) as Scene;
-      keptBriefUsed(user?.id, latest.current?.brief, openedWith.current);
+      keptBriefUsed(user?.id, latest.current?.brief, latest.current?.referenceKeys);
       if (!mounted.current || !isCurrent()) return;
       sessionStorage.removeItem(storageKey);
       navigate(`/studio/${scene.id}`);
@@ -719,6 +736,7 @@ function BreakdownFlow({
       // Persist before dispatch. Closing the sheet or losing its acknowledgement
       // must retry the same operation, including its original inputs.
       if (!pendingCreation) {
+        if (mode === "brief") sendBrief(brief);
         setPendingCreation(request, held.current[mode]);
         held.current[mode] = request.requestId;
       }
@@ -766,7 +784,7 @@ function BreakdownFlow({
       }
       const scene = (await res.json()) as Scene;
       ended(true);
-      keptBriefUsed(user?.id, request.brief, holds(request.requestId) && request.brief ? openedWith.current : undefined);
+      keptBriefUsed(user?.id, request.brief);
       if (!isCreationOwner()) clearCreation(request.requestId);
       else if (mounted.current && isCurrent()) openedCreation(request.requestId);
       // The sheet was closed before the reply: the page behind it says so.
@@ -942,6 +960,7 @@ function BreakdownFlow({
         onProjectNameChange={setNewProjectTitle}
         sceneName={sceneName}
         onSceneNameChange={setTypedName}
+        nameNote={nameNote}
         start={creationStart}
         onStartChange={setCreationStart}
         brief={choicesBrief}
@@ -1510,7 +1529,7 @@ function BreakdownFlow({
       )}
       <footer className="border-t pt-4 flex flex-col sm:flex-row gap-3 sm:justify-between sm:items-center">
         <span className="text-muted-foreground">
-          No model call for an empty scene{brief.trim() ? " · the brief is kept with it" : ""}
+          No model call for an empty scene{brief.trim() ? " · the brief is kept with it" : ""}{references.length ? ` · its ${references.length === 1 ? "reference image is" : `${references.length} reference images are`} not attached` : ""}
         </span>
         <Button variant="outline" disabled={busy} onClick={() => void empty()}>
           Create empty scene

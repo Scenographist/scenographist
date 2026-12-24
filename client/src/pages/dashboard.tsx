@@ -29,7 +29,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
 import { useShortcut } from "@/lib/shortcuts";
 import { relativeTime } from "@/lib/relative-time";
-import { keepBrief, onKeptBriefUsed, readKeptBrief } from "@/lib/kept-brief";
+import { keepBrief, onKeptBriefChanged, onKeptBriefElsewhere, readKeptBrief } from "@/lib/kept-brief";
 import { briefDestination, destinationKnown, destinationReason, type BriefDestination } from "@/lib/brief-destination";
 import { disciplineSchema, type Discipline } from "@shared/scene";
 import {
@@ -83,17 +83,21 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
     [newName, setNewName] = useState<string | null>(kept?.newName ?? null);
   const written = !!brief.trim() || references.length > 0;
   const [keptAt, setKeptAt] = useState<string | null>(kept?.savedAt ?? null);
+  // Another tab of this account holds one draft with this one: its text took this one's place.
+  const [replaced, setReplaced] = useState(false);
   const content = JSON.stringify({ brief, discipline, references, projectId, newName, dimensions: savedDimensions });
   const last = useRef({ content, open, written, savedAt: kept?.savedAt ?? new Date().toISOString() });
   useEffect(() => {
-    if (content === last.current.content && open === last.current.open) return;
-    // An empty brief that stays empty is not a clear: another tab may keep one.
-    if (!written && !last.current.written) { last.current = { ...last.current, content, open }; return; }
+    // Only an edit takes the draft back from another tab, not showing or hiding the brief.
+    if (content === last.current.content && (open === last.current.open || replaced)) return;
+    // An empty brief that stays empty is not a clear, and a clear here is not one of another tab's text.
+    if (!written && (replaced || !last.current.written)) { last.current = { ...last.current, content, open }; return; }
     // Showing or hiding the brief does not make its text any newer.
     const savedAt = content === last.current.content ? last.current.savedAt : new Date().toISOString();
     last.current = { content, open, written, savedAt };
     setKeptAt(keepBrief(user?.id, { ...JSON.parse(content), open, savedAt }) ? savedAt : null);
-  }, [content, open, written, user?.id]);
+    setReplaced(false);
+  }, [content, open, written, replaced, user?.id]);
   // Clear is one press from losing a long text, so it can be taken back until something new is written.
   const [cleared, setCleared] = useState<(() => void) | null>(null);
   useEffect(() => { if (written) setCleared(null); }, [written]);
@@ -106,10 +110,30 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
   };
   const clearRef = useRef(clearDraft);
   clearRef.current = clearDraft;
-  // A scene was made from this text while the page stayed (a recovered reply).
-  const briefNow = useRef(brief);
-  briefNow.current = brief;
-  useEffect(() => onKeptBriefUsed(user?.id, (used) => { if (used.includes(briefNow.current)) empty(); }), [user?.id, empty]);
+  // The New scene sheet sent this text edited, or a scene now holds it (also by a recovered reply).
+  const now = useRef({ brief, references });
+  now.current = { brief, references };
+  useEffect(() => onKeptBriefChanged(user?.id, (matches, to, left) => {
+    if (!matches(now.current.brief)) return;
+    const stay = left(now.current.references);
+    if (!to && !stay.length) return empty();
+    setBrief(to);
+    setReferences(stay);
+  }), [user?.id, empty]);
+  useEffect(() => onKeptBriefElsewhere(user?.id, () => {
+    const there = readKeptBrief(user?.id), refs = (list: { ref: DraftReference }[]) => JSON.stringify(list.map(({ ref }) => ref));
+    setReplaced(there?.brief !== now.current.brief || refs(there.references) !== refs(now.current.references));
+  }), [user?.id]);
+  // The row that stays in view must not cover what the keyboard reaches: index.css
+  // scrolls each control clear of it by its height, which changes with its state.
+  const actions = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = actions.current;
+    if (!row || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => row.parentElement?.style.setProperty("--brief-actions", `${row.offsetHeight}px`));
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, []);
   const file = useRef<HTMLInputElement>(null);
   const projectControl = useRef<HTMLSelectElement | HTMLInputElement | HTMLButtonElement | null>(null);
   const destination = briefDestination(
@@ -221,7 +245,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
         <span className="flex flex-wrap items-center gap-x-3 text-xs font-mono text-muted-foreground">
           {written ? <>
             <span data-testid="brief-kept">
-              {keptAt ? `Draft kept ${new Date(keptAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · this device` : "Draft not kept · this browser blocks storage"}
+              {replaced ? "Draft not kept · changed in another tab" : keptAt ? `Draft kept ${new Date(keptAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · this device` : "Draft not kept · this browser blocks storage"}
             </span>
             <button type="button" className="underline underline-offset-4 min-h-11 sm:min-h-0" disabled={uploading} onClick={clearDraft}>Clear draft</button>
           </> : cleared && (
@@ -236,6 +260,9 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
         ref={briefRef}
         value={brief}
         onChange={(e) => setBrief(e.target.value)}
+        // A field that is partly in view is not scrolled on focus or while typing, so its
+        // last lines could stay behind the row below. By key only: a press must not move the page.
+        onKeyUp={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest" })}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
             e.preventDefault();
@@ -292,7 +319,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
       {/* #514: where the brief goes, why Start waits and Start itself stay in
           view while the text above scrolls. A very short window has no room
           for both, so there the row stays in place. */}
-      <div data-testid="brief-actions" className="-mx-4 !-mb-4 space-y-2 rounded-b-md border-t bg-background px-4 py-3 [@media(min-height:500px)]:sticky [@media(min-height:500px)]:bottom-0 [@media(min-height:500px)]:z-10">
+      <div ref={actions} data-testid="brief-actions" className="brief-actions -mx-4 !-mb-4 space-y-2 rounded-b-md border-t bg-background px-4 py-3">
         <BriefProjectLine
           destination={destination}
           projects={projects.data ?? []}
