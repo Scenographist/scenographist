@@ -84,6 +84,8 @@ export function ShareSheet({
   const takes = useQuery<{ takes: Take[] }>({
     queryKey: [`/api/scenes/${target}/takes`],
     enabled: open && !!target,
+    // Takes and Export read this list too; a kept copy can miss the newest take.
+    staleTime: 0,
   });
   const takeList = [...(takes.data?.takes ?? [])].sort((a, b) => b.number - a.number);
   const [takeId, setTakeId] = useState<string | undefined>();
@@ -93,6 +95,8 @@ export function ShareSheet({
     queryKey: [`/api/takes/${encodeURIComponent(pickedTake ?? "")}`],
     enabled: open && !!commentObjectId && !!pickedTake,
   });
+  // "Latest" is known only once this opening has read the list.
+  const latestUnknown = !takeId && takes.isFetching;
   const commentTarget = commentTake.data?.snapshot?.objects.find(o => o.id === commentObjectId && o.visible);
   const commentBlocked = !!commentObjectId && (!commentTarget || commentTake.isFetching || !!commentTake.error);
   const links = useQuery<ReviewLinkSummary[]>({
@@ -127,7 +131,7 @@ export function ShareSheet({
   }, [open, target, commentObjectId, commentObjectId ? pickedTake : undefined]);
 
   async function create() {
-    if (!target || pending.current || commentBlocked) return;
+    if (!target || pending.current || commentBlocked || latestUnknown) return;
     pending.current = true;
     const requestScope = scope.current;
     setState("working");
@@ -299,7 +303,7 @@ export function ShareSheet({
             // Busy stays focusable: disabling the focused button would drop
             // focus out of the sheet. The pending guard ignores a second press.
             aria-disabled={state === "working" || undefined}
-            disabled={!target || takes.isLoading || !!takes.error || commentBlocked || (password.length > 0 && password.length < 4)}
+            disabled={!target || takes.isLoading || latestUnknown || !!takes.error || commentBlocked || (password.length > 0 && password.length < 4)}
             onClick={create}
             data-testid="share-create"
           >

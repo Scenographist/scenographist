@@ -505,7 +505,7 @@ export function TakesPanel({
   const restoreFocus = useDialogReturnFocus();
   const client = useQueryClient();
   const key = [`/api/scenes/${scene.id}/takes`];
-  const list = useQuery<TakeList>({ queryKey: key, enabled: open });
+  const list = useQuery<TakeList>({ queryKey: key, enabled: open, staleTime: 0 });
   const [view, setView] = useState<"tree" | "sheet">("tree"),
     [focus, setFocus] = useState<string | null>(initialTakeId ?? null),
     [picked, setPicked] = useState<string[]>([]),
