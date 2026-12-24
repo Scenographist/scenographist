@@ -5,7 +5,7 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {evaluateTarget,type Q1Expectation,type EvidenceRecord} from '../../shared/acceptance/q1';
 // @ts-expect-error Existing ESM evidence validator has no declaration file.
-import {validate,realTimestamp} from './evidence.mjs';
+import {validate,realTimestamp,isVoid,DESKTOP_GPU} from './evidence.mjs';
 
 const text=z.string().trim().min(1).max(2000),sha=z.string().regex(/^[a-f0-9]{40}$/),digest=z.string().regex(/^(?:sha256:)?[a-f0-9]{64}$/);
 const date=z.string().refine(realTimestamp,'A real zoned timestamp is required');
@@ -18,12 +18,18 @@ const avClaim=z.object({schema:z.literal('scenographist.device-release-claim/v1'
   record:z.unknown(),listening:z.unknown()}).strict();
 const claimSchema=z.discriminatedUnion('kind',[deviceClaim,avClaim]);
 const nonphysical=/fixture|mock|synthetic|headless|emulat|swiftshader|offlineaudiocontext/i;
+/** What emulators, simulators and browser device modes call themselves. A person can still write a false record: the owner reviews it. */
+const software=/emulat|simulat|devtools|headless|sdk_g?phone|goldfish|ranchu|swiftshader|llvmpipe|softpipe|software rasterizer|virtualbox|vmware|parallels|virgl|paravirtual|sdk built for|google_sdk|generic_x86|genymotion|bluestacks|\bavd\b/i;
+/** For the role a person states: a "lighting fixture technician" is one. */
+const automated=/\bautomated\b|harness|\bbot\b|mock|synthetic|headless|emulat|simulat/i;
+/** What a browser that hides its GPU, or a hand-filled row, gives instead of one. */
+const noGpu=/^(?:unknown|none|null|undefined|n\/?a|tbd|webkit webgl)$/i;
 const named=(value:unknown)=>typeof value==='string'&&value.trim().length>1&&!/^(?:unknown|none|n\/?a|tbd|todo|example|test)$/i.test(value.trim());
 const valueText=(value:unknown)=>typeof value==='string'&&value.trim().length>0;
 export interface ClaimVerdict {eligibleForOwnerReview:boolean;component:string;reasonCodes:string[];releaseAuthorized:false;listeningPassInferred:false}
 export function checkReleaseClaim(raw:unknown):ClaimVerdict {
   const parsed=claimSchema.safeParse(raw),reasonCodes:string[]=[];
-  const result=(component:string):ClaimVerdict=>({eligibleForOwnerReview:reasonCodes.length===0,component,reasonCodes,releaseAuthorized:false,listeningPassInferred:false});
+  const result=(component:string):ClaimVerdict=>({eligibleForOwnerReview:reasonCodes.length===0,component,reasonCodes:[...new Set(reasonCodes)],releaseAuthorized:false,listeningPassInferred:false});
   if(!parsed.success){reasonCodes.push('invalid-or-missing-claim');return result('unknown');}
   const c=parsed.data;
   if(c.kind==='device'){
@@ -33,7 +39,14 @@ export function checkReleaseClaim(raw:unknown):ClaimVerdict {
     if(r.device?.class!==c.deviceClass)reasonCodes.push('wrong-device-class');
     if(r.build?.commit!==c.commit)reasonCodes.push('wrong-build-commit');
     if(!realTimestamp(r.recordedAt)||Date.parse(r.recordedAt)<Date.parse(c.releasedAt))reasonCodes.push('record-predates-release');
-    if(nonphysical.test(String(r.operatorRole??'')))reasonCodes.push('synthetic-or-automated-record');
+    if(!named(r.operatorRole)||automated.test(r.operatorRole))reasonCodes.push('synthetic-or-automated-record');
+    const rows=(Array.isArray(r.collected)?r.collected:[]).filter((x:any)=>x&&typeof x==='object'&&!isVoid(x)) as Record<string,any>[],env=rows.map(x=>x.environment??{});
+    if([r.device?.model,r.device?.os,r.device?.osVersion,r.device?.browser,r.device?.browserVersion,r.device?.renderer,r.network?.kind,...env.flatMap(e=>[e.renderer,e.vendor,e.userAgent])].some(v=>software.test(String(v??''))))reasonCodes.push('emulated-or-software-device');
+    // The collector reads both from the page. Without them nothing says which hardware drew it.
+    if(!env.length||env.some(e=>[e.renderer,e.vendor].some(v=>!valueText(v)||noGpu.test(v.trim()))))reasonCodes.push('unidentified-graphics-hardware');
+    // A Windows tablet may have a desktop GPU; an Android or iPad one does not.
+    if(c.deviceClass==='tablet'&&/android|ipados|\bios\b|fire os/i.test(String(r.device?.os??''))&&env.some(e=>DESKTOP_GPU.test(`${e.renderer??''} ${e.vendor??''}`)))reasonCodes.push('emulated-or-software-device');
+    if(rows.some(x=>!realTimestamp(x.recordedAt)||Date.parse(x.recordedAt)<Date.parse(c.releasedAt)))reasonCodes.push('rows-predate-release');
     try{if(validate(r,{draft:false}).errors.length)reasonCodes.push('device-record-invalid-or-incomplete');}catch{reasonCodes.push('device-record-invalid-or-incomplete');}
     if(!Array.isArray(r.briefToReview)||r.briefToReview.length===0||r.briefToReview.some((s:any)=>!s||s.status!=='done')||!Array.isArray(r.blocked)||r.blocked.length)reasonCodes.push('device-workflow-not-complete');
     return result(c.deviceClass);
