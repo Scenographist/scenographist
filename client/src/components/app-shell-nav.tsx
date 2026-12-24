@@ -6,6 +6,7 @@ import {
   Check,
   CircleHelp,
   ChevronDown,
+  FileText,
   FolderOpen,
   LayoutGrid,
   ListTodo,
@@ -24,7 +25,7 @@ import { Button } from "@/components/ui/button";
 import { AppClock } from "@/components/app-chrome";
 import { useAuth } from "@/hooks/use-auth";
 import { isSuperAdmin } from "@/components/admin/api";
-import { registerShortcut, useShortcut } from "@/lib/shortcuts";
+import { SCENE_BRIEF_COMMAND, registerShortcut, useShortcut, useShortcuts } from "@/lib/shortcuts";
 import {
   WORKSPACES,
   currentWorkspace,
@@ -303,12 +304,14 @@ function MoreLink({ href, testId, children, onPick, current }: { href: string; t
 /**
  * More (#149): the one disclosure for Apps, Draw, Voice, Jobs, Files, Tasks
  * and the account (settings, local clock, sign out). On phones it also starts
- * with New scene, because a page's own actions take its place in the top bar.
+ * with New scene, because a page's own actions take its place in the top bar,
+ * and with the open scene's brief when it has one.
  */
 export function MoreMenu() {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const toNewScene = useRef(false);
+  const toSheet = useRef(false);
+  const sceneBrief = useShortcuts().find((c) => c.id === SCENE_BRIEF_COMMAND && c.enabled?.() !== false);
   const [location, navigate] = useLocation();
   const { user } = useAuth();
   useShortcut({ id: "shell-more", label: "Open More: apps, draw, voice, jobs, account", key: "", run: useCallback(() => setOpen(true), []), group: "Shell" });
@@ -330,11 +333,11 @@ export function MoreMenu() {
     return () => offs.forEach((off) => off());
   }, [navigate]);
   const close = () => setOpen(false);
-  // The sheet returns focus to whatever had it when it opened. This row is
+  // A sheet returns focus to whatever had it when it opened. Its row is
   // gone by then, so hand focus to More first, and do not let the closing
   // panel take it back from the sheet.
-  const pickNewScene = () => {
-    toNewScene.current = true;
+  const pickSheet = () => {
+    toSheet.current = true;
     trigger.current?.focus();
     close();
   };
@@ -353,7 +356,7 @@ export function MoreMenu() {
           <MoreHorizontal className="h-4 w-4" aria-hidden />
           {/* The name lists what the panel holds at this width. */}
           <span className="sr-only">
-            More: <span className="md:hidden">new scene, </span>apps, draw, voice, jobs, account
+            More: <span className="md:hidden">new scene, {sceneBrief && "scene brief, "}</span>apps, draw, voice, jobs, account
           </span>
         </Button>
       </PopoverTrigger>
@@ -375,15 +378,15 @@ export function MoreMenu() {
           }
         }}
         onCloseAutoFocus={(e) => {
-          if (toNewScene.current) e.preventDefault();
-          toNewScene.current = false;
+          if (toSheet.current) e.preventDefault();
+          toSheet.current = false;
         }}
       >
         <nav aria-label="More">
           <ul className="flex flex-col gap-0.5">
             {/* Phones only: from md up New scene is always in the top bar. */}
             <li className="md:hidden">
-              <MoreLink href="/projects/new" testId="menu-new-scene" onPick={pickNewScene}>
+              <MoreLink href="/projects/new" testId="menu-new-scene" onPick={pickSheet}>
                 <span className="flex items-center gap-2">
                   <PenLine className="h-4 w-4 text-muted-foreground" aria-hidden />
                   New scene
@@ -391,6 +394,17 @@ export function MoreMenu() {
                 <span className="text-[11px] text-muted-foreground">Blank, sample or brief</span>
               </MoreLink>
             </li>
+            {sceneBrief && (
+              <li className="md:hidden">
+                <button type="button" className={`${rowClass} text-foreground`} data-testid="menu-scene-brief" onClick={() => { pickSheet(); sceneBrief.run(); }}>
+                  <span className="flex items-center gap-2">
+                    <FileText className="h-4 w-4 text-muted-foreground" aria-hidden />
+                    Scene brief
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">What this scene started from</span>
+                </button>
+              </li>
+            )}
             {MORE_ITEMS.map((item) => (
               <li key={item.id}>
                 <MoreLink href={item.href} testId={item.testId} onPick={close} current={location === item.href}>

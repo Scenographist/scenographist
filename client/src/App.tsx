@@ -54,7 +54,7 @@ interface HeaderActions {
   title?: string;
   onTitleClick?: () => void;
   rightElement?: ReactNode;
-  /** Shown before rightElement, on phones too. */
+  /** Shown before rightElement; hidden on phones, where the workspace chooser needs the room. */
   leadingElement?: ReactNode;
 }
 
