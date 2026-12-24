@@ -352,6 +352,19 @@ it("apply: a stale preview says nothing was applied and Retry asks for a fresh o
   expect(calls[2].body).toEqual(calls[0].body);
 });
 
+it("apply: a refusal that is not a stale preview keeps its own reason", async () => {
+  const { calls, answer, submit } = controlled();
+  await submit("lower the truss");
+  await answer(proposal);
+  await screen.findByLabelText("Proposed operations");
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(2));
+  await answer({ error: "Use CAD Apply to edit an authored CAD recipe or its geometry" }, 409);
+  const alert = screen.getByRole("alert");
+  expect(alert.textContent).toContain("Use CAD Apply");
+  expect(alert.textContent).not.toContain("The scene changed");
+});
+
 it("ambiguous: choosing a candidate re-proposes with that object's id", async () => {
   const { calls, answer, submit } = controlled();
   await submit("raise the platform");
