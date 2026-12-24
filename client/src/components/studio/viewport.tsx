@@ -17,6 +17,7 @@ import {
   type SceneOp,
 } from "@shared/scene";
 import { surfaceMaterial } from "@shared/materials";
+import { freePlaces, type CanvasName, type Rect } from "./canvas-names";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { blockoutSettings } from "@shared/scene";
 import { planEdges, snapCoordinate } from "@shared/blockout-geometry";
@@ -150,6 +151,10 @@ interface Props {
    * selection bar along the bottom edge. "scale" (Field, #156) keeps only the
    * scale bar: its strip already names the selection and its size. */
   minimalReadouts?: boolean | "scale";
+  /** Names written on the canvas (#5, #543), in the order they are given a place. Already in the lists beside it, so not read out twice. */
+  names?: CanvasName[];
+  /** One line over the scale bar, such as the rooms, routes and stops in plan. */
+  caption?: string;
   /** Where the "3D paused" notice goes, clear of what the page draws over the
    * canvas, as inset classes (#137). */
   noticeInset?: string;
@@ -196,6 +201,8 @@ export function Viewport({
   restartFocus,
   onNotice,
   minimalReadouts = false,
+  names,
+  caption,
   noticeInset,
   planZoom,
   maxPixelRatio = 2,
@@ -204,6 +211,8 @@ export function Viewport({
   const host = useRef<HTMLDivElement>(null),
     overlay = useRef<HTMLDivElement>(null),
     dimensions = useRef<HTMLDivElement>(null),
+    nameLayer = useRef<HTMLDivElement>(null),
+    nameRef = useRef<CanvasName[] | undefined>(names),
     rendererRef = useRef<THREE.WebGLRenderer>(),
     modelCache = useRef<ReturnType<typeof createModelCache>>(),
     live = useRef<{
@@ -216,6 +225,7 @@ export function Viewport({
     cameraState = useRef<{ position: THREE.Vector3; target: THREE.Vector3 }>();
   latest.current = { onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onDistanceMeasured, onPick, onCamera, onDoubleSelect };
   markerRef.current = markers ?? [];
+  nameRef.current = names;
   const [error, setError] = useState(""),
     [stats, setStats] = useState(""),
     [measurement, setMeasurement] = useState<number | null>(null),
@@ -1091,6 +1101,7 @@ export function Viewport({
       renderer.render(world, camera);
       placeMarkers();
       placeDimensions();
+      placeNames();
       if (frames === 0 && last === started) latest.current.onReady?.(renderer.domElement);
       frames++;
       const now = performance.now();
@@ -1154,6 +1165,62 @@ export function Viewport({
         const size = axis === "width" ? max.x - min.x : axis === "depth" ? max.z - min.z : max.y - min.y;
         element.textContent = formatLength(size);
       }
+    }
+    // Placed again only when the view, the names or the selected object moved.
+    let placed = "", placedNames: CanvasName[] | undefined;
+    const widths = new Map<string, { w: number; h: number }>();
+    function placeNames() {
+      const layer = nameLayer.current, list = nameRef.current;
+      if (!layer || !list) return;
+      const width = renderer!.domElement.clientWidth, height = renderer!.domElement.clientHeight, box = selectionHelper?.box;
+      const look = [...camera.matrixWorldInverse.elements, ...camera.projectionMatrix.elements, width, height, ...(box && !box.isEmpty() ? [...box.min.toArray(), ...box.max.toArray()] : [])].map((n) => n.toFixed(4)).join();
+      if (look === placed && list === placedNames) return;
+      const elements = new Map(Array.from(layer.children, (el) => [(el as HTMLElement).dataset.name, el as HTMLElement]));
+      if (list.some((name) => !elements.has(name.id))) return; // React has not drawn them yet.
+      placed = look; placedNames = list;
+      const onScreen = (p: { x: number; y: number; z: number }) => {
+        projected.set(p.x, p.y, p.z).project(camera);
+        return projected.z > -1 && projected.z < 1 ? { x: ((projected.x + 1) / 2) * width, y: ((1 - projected.y) / 2) * height } : null;
+      };
+      const measure = (el: HTMLElement, text: string) => {
+        if (el.textContent !== text) el.textContent = text;
+        const key = `${el.dataset.kind} ${text}`;
+        let size = widths.get(key);
+        if (!size) { el.style.display = ""; widths.set(key, size = { w: el.offsetWidth, h: el.offsetHeight }); }
+        return size;
+      };
+      const places = (name: CanvasName, { w, h }: { w: number; h: number }): Rect[] => {
+        const at = onScreen(name.at), low = name.below && onScreen(name.below);
+        if (name.kind === "stop") return at ? [{ x: at.x - w / 2, y: at.y - h / 2, w, h }] : [];
+        if (name.kind === "room") return at && low ? [{ x: Math.max(0, at.x + 4), y: Math.max(0, at.y + 4), w, h }, { x: Math.max(0, at.x + 4), y: Math.max(0, at.y + 8 + h), w, h }, { x: Math.max(0, low.x + 4), y: Math.min(height, low.y) - h - 4, w, h }] : [];
+        if (name.kind === "route") return at ? [{ x: at.x - w / 2, y: at.y + 4, w, h }, { x: at.x - w / 2, y: at.y - h - 4, w, h }] : [];
+        const above = at && { x: at.x - w / 2, y: at.y - h - 4, w, h }, under = low && { x: low.x - w / 2, y: low.y + 4, w, h };
+        return (plan ? [under, above] : [above, under]).filter((p): p is Rect => !!p);
+      };
+      const show = (el: HTMLElement, place: Rect | null) => {
+        el.style.display = place ? "" : "none";
+        if (place) el.style.transform = `translate(${place.x}px, ${place.y}px)`;
+      };
+      const taken: Rect[] = [], chosen = list.filter((n) => n.kind === "selected"), rest = list.filter((n) => n.kind !== "selected");
+      for (const name of chosen) {
+        const el = elements.get(name.id)!, place = freePlaces([places(name, measure(el, name.text))], width, height, taken)[0];
+        show(el, place);
+        if (place) taken.push(place);
+      }
+      // The three measurements, when they can be read apart from each other and the name; otherwise in one line with it.
+      const sides = Array.from(dimensions.current?.querySelectorAll<HTMLElement>("[data-dimension]") ?? []).filter((el) => el.style.display !== "none");
+      for (const el of sides) el.style.visibility = "visible";
+      const origin = layer.getBoundingClientRect();
+      const rects = sides.map((el): Rect => { const r = el.getBoundingClientRect(); return { x: r.x - origin.x, y: r.y - origin.y, w: r.width, h: r.height }; });
+      const clear = freePlaces(rects.map((r) => [r]), width, height, taken).every(Boolean);
+      if (clear) taken.push(...rects);
+      else if (chosen.length === 1) {
+        for (const el of sides) el.style.visibility = "hidden";
+        const name = chosen[0], el = elements.get(name.id)!, place = freePlaces([places(name, measure(el, `${name.text} · ${name.size}`))], width, height, [])[0];
+        if (place) { show(el, place); taken.splice(0, taken.length, place); }
+        else measure(el, name.text);
+      }
+      freePlaces(rest.map((name) => places(name, measure(elements.get(name.id)!, name.text))), width, height, taken).forEach((place, i) => show(elements.get(rest[i].id)!, place));
     }
     render();
     return () => {
@@ -1258,6 +1325,16 @@ export function Viewport({
             style={{ display: "none" }} />
         ))}
       </div>
+      {names && (
+        <div ref={nameLayer} aria-hidden data-testid="canvas-names" className={`absolute inset-0 pointer-events-none overflow-hidden font-mono text-[11px] leading-4 ${unavailable ? "invisible" : ""}`}>
+          {names.map((name) => (
+            <span key={name.id} data-name={name.id} data-kind={name.kind} style={{ display: "none" }}
+              className={`absolute left-0 top-0 ${name.kind === "selected" ? "whitespace-nowrap" : "max-w-[14rem] truncate"} ${name.kind === "selected" ? "bg-background/80 px-1 text-primary" : name.kind === "stop" ? "min-w-[1.25rem] rounded-full border border-[#e9c97c] bg-background px-1 text-center text-foreground" : name.kind === "object" ? "bg-background/60 px-1 text-muted-foreground" : "bg-background/60 px-1 text-foreground"}`}>
+              {name.text}
+            </span>
+          ))}
+        </div>
+      )}
       {markers && markers.length > 0 && (
         <div ref={overlay} className="absolute inset-0 pointer-events-none overflow-hidden">
           {markers.map((m) => (
@@ -1335,6 +1412,7 @@ export function Viewport({
           below={!!noticeInset} onDismiss={() => setRestored(false)} />
       )}
       <div className={`absolute ${minimalReadouts === true ? "bottom-16" : "bottom-3"} left-3 pointer-events-none text-[11px] font-mono text-gray-300 space-y-1`}>
+        {caption && !unavailable && <p data-testid="canvas-caption">{caption}</p>}
         {!minimalReadouts && <p>{stats}</p>}
         {!minimalReadouts && <p>
           {plan

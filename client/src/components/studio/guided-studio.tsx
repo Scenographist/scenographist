@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { drawToOp } from "./blockout";
 import { SceneHistoryControls } from "./scene-history-controls";
 import { SceneWalk } from "./scene-walk";
+import { useCanvasNames } from "./canvas-names";
 import { cueCaptions } from "./object-list-model";
 import { GuidedPath } from "./guided-path";
 import { contentKey, hasRoute, readPath, writePath, type PathStep } from "./guided-path-model";
@@ -420,6 +421,7 @@ export function GuidedStudio({
   useShortcut({ id: "studio-guided-nudge-right", label: "Guided: move the selection right 0.1 m", key: "", run: nudgeRight, enabled: canPlace });
   useShortcut({ id: "studio-guided-nudge-back", label: "Guided: move the selection back 0.1 m", key: "", run: nudgeBack, enabled: canPlace });
   useShortcut({ id: "studio-guided-nudge-forward", label: "Guided: move the selection forward 0.1 m", key: "", run: nudgeForward, enabled: canPlace });
+  const written = useCanvasNames(scene, selected, view, { active: !walking, few: mobile });
   const hasVisit = useMemo(() => routed && cueCaptions(scene).length > 0, [routed, scene.settings, scene.objects]);
   const details = `${scene.discipline} · ${objects.length} ${objects.length === 1 ? "object" : "objects"} · revision ${scene.revision}${edited.size ? ` · ${edited.size} edited this visit` : ""}`;
   const viewSwitch = (
@@ -504,6 +506,8 @@ export function GuidedStudio({
             contextLostHint="Scene objects stay in the object list and the size panel still edits. Your scene is safe."
             restartFocus={() => list.current?.focusRow() ?? false}
             minimalReadouts
+            names={written.names}
+            caption={written.caption}
             planZoom="controls"
             onUnavailable={setLost}
             onNotice={setViewportNotice}
