@@ -60,7 +60,7 @@ Record the commit as `build.commit` and `main` or `pull/<n>` as `build.ref`. **D
 
 **Sample scene.** Each person starts from the free sample the app offers, **Harbour light exhibition**: three rooms (Arrival, Archive and Reveal), a measured opening between each pair, one visitor route and three stops. It is synthetic, costs nothing and is the same for everyone. Record `sampleFixture: "harbour-light/1"`, the version named in `shared/harbour-light.ts`. A change to the sample's content gets a new version there.
 
-**Change of fixture, 24 December 2026.** Before this date the protocol started from an empty scene (`sampleFixture: "empty-scene"`), and the app's sample was a different one, "Three-room exhibition". Records made then, including the committed dry run, used the earlier fixture and the earlier wording of T1 to T3. They are never compared or pooled with `harbour-light/1` sessions: `compare` lists each as excluded (section 6), and all five cohort sessions must use the same fixture.
+**Change of fixture, 24 December 2026.** Before this date the protocol started from an empty scene (`sampleFixture: "empty-scene"`), and the app's sample was a different one, "Three-room exhibition". Records made then, including the committed dry run, used the earlier fixture and the earlier wording of T1 to T3. They are never compared or pooled with `harbour-light/1` sessions: `compare` lists each as excluded (section 6), and `validate` refuses a record whose first sessions used different fixtures.
 
 **Device.** Each session records `device.class` (`phone`, `tablet` or `desktop`) and an anonymous `device.label` (`D1`, `D2`…). The operator keeps the label list, which notes the model, OS and browser for each label, in the #147 packet's builds table. Personal devices are not used.
 
@@ -94,7 +94,7 @@ Read each task card as written. Do not name menus, buttons, icons or shortcuts. 
 | --- | --- | --- |
 | T1-first-scene | "This is a new account with nothing in it. Open an example exhibition to work on, without paying anything." | Studio opens on the person's own copy of the sample: Arrival, Archive and Reveal show in the scene. |
 | T2-place | "Put one block in the scene where a plinth for a sculpture could go." | The scene has one more object than the sample, and it shows in the outliner. |
-| T3-undo | "The opening into the last room is too narrow. Make it 2.20 metres wide, then take the change back." | Opening B has been 2.20 m wide and is 2.00 m again, by any route, and the block from T2 is still there. Record each route the person tries. |
+| T3-undo | "The opening into the last room is too narrow. Make it 2.20 metres wide, then take the change back." | Opening B has been 2.20 m wide and is 2.00 m again, by any route, and the block from T2 is still there. The clear width is **Length** in Guided and **Width** in Advanced; either counts. Record each route the person tries. |
 | T4-save-reopen | "Make sure this is kept. Go back to the start, then come back to this scene." | After a fresh load, the scene shows the object with its name. |
 | T5-find-tool | "A colleague needs the distance between two points in the scene. Find the tool for that." *(round 1)* / "…find where you would send this scene to someone else." *(alternate)* | The person opens the tool, or says where it is and opens it. In the dry run, Commands found "Studio: measure (m)". |
 | T6-format | "Your colleague builds the scene in Unreal Engine 5. Choose the files they need." | The Export dialog shows the Engine pack with the UE5 target chosen. |

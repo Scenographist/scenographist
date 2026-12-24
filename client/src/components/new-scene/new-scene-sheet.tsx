@@ -37,6 +37,7 @@ import { proposedSceneName } from "@/lib/scene-name";
 import { RecoveredCreationRow } from "./creation-notice";
 import type { CreationFailure } from "./creation-panel";
 import { FREE_SAMPLES, MAX_BRIEF_LENGTH, NO_BRIEF_TEXT, sceneCreationSchema, type SceneCreation } from "@shared/scene-creation";
+import { HARBOUR_LIGHT_SIZE } from "@shared/harbour-light";
 import {
   breakdownSummary,
   REFERENCE_IMAGE_TYPES, MAX_REFERENCE_IMAGE_BYTES, MAX_REFERENCE_TOTAL_BYTES,
@@ -668,14 +669,18 @@ function BreakdownFlow({
       setMode("create");
       setStep(breakdown ? step : 0);
       destinationRestored.current = true;
-      setTypedName(request.title);
+      // The form offers one sample: an earlier one starts from it instead, under its name and at a size it fits.
+      const replaced = !!request.sample && request.sample !== SAMPLE;
+      setTypedName(replaced && request.title === FREE_SAMPLES[request.sample!].label ? FREE_SAMPLES[SAMPLE].label : request.title);
       setChoicesBrief(request.brief);
       if (request.brief && !brief.trim()) setBrief(request.brief);
       setDiscipline(request.discipline);
-      // The form offers one sample: an earlier one starts from it instead.
       setCreationStart(request.sample ? SAMPLE : "blank");
       setFixed(true);
-      setDimensions(request.bounds);
+      const { bounds } = request;
+      setDimensions(replaced ? {
+        width: Math.max(bounds.width, HARBOUR_LIGHT_SIZE.width), depth: Math.max(bounds.depth, HARBOUR_LIGHT_SIZE.depth), height: Math.max(bounds.height, HARBOUR_LIGHT_SIZE.height),
+      } : bounds);
       destinationTouched.current = true;
       setProjectId(request.project.kind === "new" ? NEW_PROJECT : request.project.id);
       if (request.project.kind === "new") { setNewProjectTitle(request.project.title); setNewProjectCategory(request.project.category); }

@@ -49,6 +49,41 @@ describe('Harbour light, the free sample (#362, #353)', () => {
     expect(journey.visits.map(v => v.zoneId)).toEqual(['zone-arrival', 'zone-archive', 'zone-reveal']);
     expect(() => previewSavedAlternatives(scene, plan.routes[0].id)).not.toThrow();
   });
+  it('leaves the wall whole for an opening nobody can walk through', () => {
+    const clearance = (over: Partial<Scene['objects'][number]>, wall: Partial<Scene['objects'][number]> = {}) => {
+      const scene = sample(), plan = experienceOf(scene)!;
+      scene.objects = scene.objects.map(o => o.id === 'opening-b' ? { ...o, ...over } : o.id === 'wall-b' ? { ...o, ...wall } : o);
+      return analyzeExperience(plan, scene).routes[0].clearanceM;
+    };
+    const b = sample().objects.find(o => o.id === 'opening-b')!, wall = sample().objects.find(o => o.id === 'wall-b')!;
+    expect(clearance({})).toBeGreaterThan(0.6);
+    expect(clearance({ size: { ...b.size, height: 2 }, position: { ...b.position, y: 1 } })).toBeGreaterThan(0.6);
+    const whole: [string, Partial<typeof b>, Partial<typeof b>?][] = [
+      ['a window', { params: { type: 'window' } }],
+      ['a vent', { size: { ...b.size, height: 0.1 }, position: { ...b.position, y: 0.05 } }],
+      ['a hatch', { size: { ...b.size, height: 1.9 }, position: { ...b.position, y: 0.95 } }],
+      ['raised', { position: { ...b.position, y: 1.3 } }],
+      ['taller than the wall', { size: { ...b.size, height: 3.2 }, position: { ...b.position, y: 1.6 } }],
+      ['wider than the wall', { size: { ...b.size, width: 9 }, position: { ...b.position, z: 0 } }],
+      ['past its end', { position: { ...b.position, z: 3.5 }, size: { ...b.size, width: 6 } }],
+      ['skewed', { rotation: { x: 0, y: 80, z: 0 } }],
+      ['off the centre line', { position: { ...b.position, x: b.position.x + 0.01 } }],
+      ['thinner than the wall', {}, { size: { ...wall.size, depth: 0.25 } }],
+      ['not exact', { provenance: 'visual only' }],
+      ['hidden', { visible: false }],
+      ['in no wall', { parentId: null }],
+    ];
+    for (const [name, over, on] of whole) expect(clearance(over, on), name).toBe(0);
+  });
+  it('still analyses a large plan once its walls have doors', () => {
+    const scene = sample(), plan = experienceOf(scene)!;
+    const wall = scene.objects.find(o => o.id === 'wall-b')!, door = scene.objects.find(o => o.id === 'opening-b')!;
+    scene.objects = [...scene.objects.filter(o => o.kind === 'volume'), ...Array.from({ length: 300 }, (_, i) => [
+      { ...wall, id: `w${i}` }, { ...door, id: `d${i}`, parentId: `w${i}` }]).flat()];
+    const route = plan.routes[0], points = Array.from({ length: 150 }, (_, i) => ({ x: -8 + i * 0.05, z: 3 }));
+    const large = { ...plan, routes: [{ ...route, points, waypointIds: points.map((_, i) => `p${i}`), segmentIds: points.slice(1).map((_, i) => `s${i}`), zoneIds: [], stopIds: [], beats: [] }] };
+    expect(() => analyzeExperience(large, scene)).not.toThrow();
+  });
   it('has a silent score that plays: every cue names a stop and a light in the scene', () => {
     const scene = sample(), read = scoreOf(scene);
     if (read.status !== 'ok') throw new Error(read.status);

@@ -76,9 +76,14 @@ request sent or stored before the change completes as it was asked. Scenes made
 from it are not touched. The three-room *recipe* for briefs is a separate thing
 and stays (`docs/free-breakdown-authoring.md`).
 
-A route's clearance counts a door in a wall as a way through: it is measured to
-the jambs. A window, or an opening that is raised, skewed or not exact, leaves the
-wall whole (`shared/lens/experience/passages.ts`).
+A route's clearance counts a door in a wall as a way through, in every scene: it
+is measured to the jambs. The door's **Parent** in the Inspector must be that
+wall; a door drawn in Studio starts without one. It must also stand on the wall's
+foot, be at least 2 m high, lie inside the wall's length and height, sit on its
+centre line at the same angle and be at least as thick. A window, or an opening
+that misses any of these or is not exact, leaves the wall whole
+(`shared/lens/experience/passages.ts`). It is a plan check, not an accessibility
+or egress assessment.
 
 Closing before the Create action does not send a write. Closing after dispatch
 cannot revoke an already committed creation; its outcome is recovered instead.

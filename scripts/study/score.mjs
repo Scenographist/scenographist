@@ -112,6 +112,9 @@ export function validate(record) {
     else if (typeof v === 'string' && EMAIL.test(v)) errors.push(`privacy: ${path} contains an email address`);
   };
   walk(record, 'record');
+  // Different starting content is a different study: such sessions are never pooled into one cohort.
+  const fixtures = [...new Set(firstAttempts(record).map((s) => s.sampleFixture).filter(Boolean))];
+  need(fixtures.length <= 1, `first sessions used different samples (${fixtures.join(', ')}): record each sample as its own cohort`);
   const n = new Set(firstAttempts(record).map((s) => s.slot)).size;
   if (n < COHORT_SIZE) warnings.push(`${n} of ${COHORT_SIZE} first sessions recorded: the cohort cannot pass until all five are in`);
   return { errors, warnings };

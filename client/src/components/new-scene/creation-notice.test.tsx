@@ -184,7 +184,7 @@ it("a refused retry stays not confirmed while the first attempt cannot be checke
 });
 
 it("a request stored before the sample changed is retried as it was; refused, its form offers the sample there is now", async () => {
-  const earlier: SceneCreation = { ...request, sample: "three-room" };
+  const earlier: SceneCreation = { ...request, sample: "three-room", title: "Three-room exhibition", bounds: { width: 12, depth: 9, height: 4 } };
   store("earlier-sample", earlier);
   const sent: SceneCreation[] = [];
   setup({ account: "earlier-sample", lookup: absent, create: (body) => { sent.push(body); return refusal(403); }, page: false });
@@ -196,7 +196,7 @@ it("a request stored before the sample changed is retried as it was; refused, it
   expect(within(panel).getByRole("radio", { name: /Try a sample/ })).toHaveProperty("checked", true);
   fireEvent.click(within(panel).getByRole("button", { name: /^Create/ }));
   await waitFor(() => expect(sent).toHaveLength(2));
-  expect(sent[1].sample).toBe("harbour-light");
+  expect(sent[1]).toMatchObject({ sample: "harbour-light", title: "Harbour light exhibition", bounds: { width: 18, depth: 9, height: 4 } });
 });
 
 it("a stored request refused after reopening puts its own choices back in the form", async () => {

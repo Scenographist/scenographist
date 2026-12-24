@@ -31,11 +31,15 @@ export function wallFrame(wall: SceneObject) {
 
 export const horizontal = (o: SceneObject) => Math.abs(o.rotation.x) <= PLAN_EPSILON_M && Math.abs(o.rotation.z) <= PLAN_EPSILON_M;
 
+/** The lowest opening counted as a way through, in metres. A vent or a hatch is not one; this is no code or egress figure. */
+export const MIN_PASSAGE_HEIGHT_M = 2;
+
 /** Where a door cuts its wall from face to face at floor level, as distances along the wall, or null when it does not. */
 function doorSpan(door: SceneObject, wall: SceneObject, w: ReturnType<typeof wallFrame>): [number, number] | null {
   if (!horizontal(door) || door.provenance !== "exact") return null;
   const d = boxOf(door), host = boxOf(wall);
   if (Math.abs(d.min.y - host.min.y) > FIT || d.max.y > host.max.y + FIT) return null;
+  if (d.max.y - d.min.y < MIN_PASSAGE_HEIGHT_M - FIT) return null;
   const longX = door.size.width >= door.size.depth;
   const axis = rotate({ x: Number(longX), y: 0, z: Number(!longX) }, { x: 0, y: door.rotation.y, z: 0 });
   const { along, across } = w.local(door.position);
@@ -43,14 +47,16 @@ function doorSpan(door: SceneObject, wall: SceneObject, w: ReturnType<typeof wal
   if (Math.abs(turned) > PLAN_EPSILON_M || Math.abs(across) > PLAN_EPSILON_M) return null;
   if (Math.min(door.size.width, door.size.depth) + PLAN_EPSILON_M < w.thickness) return null;
   const half = Math.max(door.size.width, door.size.depth) / 2;
-  return along + half <= -w.length / 2 || along - half >= w.length / 2 ? null : [along - half, along + half];
+  // Past the wall's end it is not an opening in this wall, as the openings schedule says too.
+  return Math.abs(along) + half > w.length / 2 + FIT ? null : [along - half, along + half];
 }
 
 /**
  * The plan outlines of an object that stand in a visitor's way. One outline for
  * most objects; a wall with authored doors gives the pieces either side of
- * them. A window, a raised or a skewed opening, or one whose size is not exact,
- * leaves the wall whole. `doors` are the visible openings whose parent it is.
+ * them. A window, or an opening that is raised, skewed, off the wall's centre
+ * line, thinner than it, past its end, under 2 m high or not exact, leaves the
+ * wall whole. `doors` are the visible openings whose parent it is.
  */
 export function standingOutlines(object: SceneObject, doors: SceneObject[]): Vec2[][] {
   const whole = [objectFootprint(object).outline];
