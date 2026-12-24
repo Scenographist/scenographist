@@ -6,7 +6,7 @@
  * worker/routes/fleet.ts, which answer only in the test environment.
  */
 
-import type { FleetDeviceClass, FleetFailure } from '../../shared/fleet';
+import type { FleetDeviceClass, FleetFailure, FleetAttemptLog } from '../../shared/fleet';
 import type { ReceiptKey } from './receipt';
 
 /** What a result is about: the exact assignment and the bundle that ran it. Part of the signed receipt. */
@@ -117,5 +117,7 @@ export interface ControlPlane {
   progress(identity: NodeIdentity, event: ProgressEvent): Promise<void>;
   download(identity: NodeIdentity, ref: ArtifactRef, signal: AbortSignal): Promise<AsyncIterable<Uint8Array>>;
   upload(identity: NodeIdentity, assignment: Assignment, name: string, bytes: Uint8Array): Promise<void>;
+  /** Optional and best effort: a lost log never changes a result. */
+  attemptLog?(identity: NodeIdentity, attempt: Pick<Assignment, 'jobId' | 'attemptId'>, log: FleetAttemptLog): Promise<void>;
   complete(identity: NodeIdentity, result: FinalResult): Promise<void>;
 }

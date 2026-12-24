@@ -5,8 +5,9 @@ import { generateToken, hashToken } from "../auth/session";
 import { authenticateFleetNode, enrollFleetNode, fleetOverview, heartbeatFleetNode, rotateFleetNode, type FleetIdentity } from "../services/fleet/registry";
 import { cancelFixtureJob, claimFixtureLease } from "../services/fleet/leases";
 import { runFleetOperation } from "../services/fleet/operations";
+import { attemptLogKey, fillAttemptLogs, storeAttemptLog, traceRequest } from "../services/fleet/attempt-log";
 import { admitRenderJob, finishAttempt, readAssignment, readInput, storeOutput } from "../services/fleet/transfer";
-import { fleetRecipeDigest, sha256Hex, type FleetAssignment } from "../../shared/fleet";
+import { fleetAttemptLogSchema, fleetRecipeDigest, sha256Hex, type FleetAssignment } from "../../shared/fleet";
 
 const at = Date.now(), MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const runtime = "a".repeat(64), bytes = new TextEncoder().encode("{}");
@@ -101,4 +102,36 @@ it("renews a credential the node chose, and repeats the answer when the reply wa
   const again = await authenticateFleetNode(env, `Bearer ${next}`, at + HOUR);
   await expect(rotateFleetNode(env, again, at + HOUR + 1, digest)).resolves.toMatchObject({ nodeId: node.id });
   await expect(authenticateFleetNode(env, `Bearer ${next}`, at + DAY)).resolves.toMatchObject({ id: node.id });
+});
+
+it("keeps one log for every ended attempt, found from the request ID alone", async () => {
+  const { node: first } = await rig(), { node: second } = await rig();
+  await admit("logged", at, 3);
+  const log = { entries: [{ atMs: at, event: "step" as const, step: "running" as const }], peak: { memoryBytes: 1, processes: 1, cpuMs: 1 } };
+  const one = (await claimFixtureLease(env, first, at))!;
+  await expect(storeAttemptLog(env, second, one.jobId, one.attemptId, log, at)).rejects.toMatchObject({ status: 409 });
+  await storeAttemptLog(env, first, one.jobId, one.attemptId, log, at);
+  // A repeat, or a different log for the same attempt, leaves the first in place.
+  await storeAttemptLog(env, first, one.jobId, one.attemptId, { entries: [] }, at);
+  await finishAttempt(env, first, one.jobId, one.attemptId, { status: "failed", outputs: [], failure: "recipe" }, at + 1);
+  await expect(storeAttemptLog(env, first, one.jobId, one.attemptId, log, at + 2)).rejects.toMatchObject({ status: 409 });
+  // The next node is revoked while it works and sends nothing.
+  const two = (await claimFixtureLease(env, second, at + 2))!;
+  await runFleetOperation(env, "operator", { operationId: `op-${crypto.randomUUID()}`, action: "node.revoke", target: second.id, reason: "Fixture drill" }, at + 3);
+  await claimFixtureLease(env, first, at + 4);
+  expect(await fillAttemptLogs(env)).toBe(1);
+  expect(await fillAttemptLogs(env)).toBe(0);
+  const trace = await traceRequest(env, "tenant-a", "request-logged");
+  expect(trace.slice(0, 2).map(a => [a.attemptId, a.nodeId, a.outcome, a.log?.received, (a.log?.entries as unknown[]).length])).toEqual([
+    [one.attemptId, first.id, "failed", true, 1], [two.attemptId, second.id, "expired", false, 0]]);
+  expect(trace[2]?.log ?? null).toBeNull();
+  expect(await traceRequest(env, "tenant-b", "request-logged")).toEqual([]);
+  expect(attemptLogKey(env, { id: "a", job_id: "j", tenant_id: "t" })).toBe("fleet-fixture/test/t/logs/j/a.json");
+});
+
+it("has no field for text in an attempt log", () => {
+  const entry = { atMs: 1, event: "stopped" };
+  expect(fleetAttemptLogSchema.safeParse({ entries: [entry] }).success).toBe(true);
+  for (const extra of [{ message: "x" }, { failure: "https://example.test/?X-Amz-Signature=1" }, { step: "Client plan.pdf" }, { event: "token" }])
+    expect(fleetAttemptLogSchema.safeParse({ entries: [{ ...entry, ...extra }] }).success).toBe(false);
 });

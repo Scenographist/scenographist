@@ -7,6 +7,7 @@ import app from '../../index';
 import type { Env } from '../../env';
 import { hashToken } from '../../auth/session';
 import { ApiError } from '../../lib/errors';
+import { fillAttemptLogs, traceRequest } from '../../services/fleet/attempt-log';
 import { deadLetters, runFleetOperation } from '../../services/fleet/operations';
 import { admitRenderJob, attemptReceipt, openRenderOutput } from '../../services/fleet/transfer';
 
@@ -44,6 +45,9 @@ export default {
         return answer(runFleetOperation(env, 'fixture-operator', args as unknown as Parameters<typeof runFleetOperation>[2]));
       case 'receipt':
         return Response.json(await attemptReceipt(env, args.attemptId));
+      case 'trace':
+        await fillAttemptLogs(env);
+        return Response.json(await traceRequest(env, args.tenant, args.requestId));
       case 'dead':
         return Response.json(await deadLetters(env));
     }

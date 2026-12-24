@@ -7,6 +7,7 @@
  * attempt's own directory, are uploaded; a lost lease or cancellation stops
  * publication; one attempt yields at most one final result.
  */
+import type { FleetAttemptLog } from '../../shared/fleet';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, open, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -110,17 +111,21 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
     const reason = e instanceof ExecutionError ? `${e.kind}: ${e.message}` : `preflight: ${(e as Error).message}`;
     o.log('warn', 'assignment refused', { jobId: a.jobId, attemptId: a.attemptId, reason });
     const refused: FinalResult = { jobId: a.jobId, attemptId: a.attemptId, status: 'failed', outputs: [], failure: 'refused', reason, ...bindingOf(a) };
+    await sendLog(a, { entries: [{ atMs: Date.now(), event: 'stopped', failure: 'refused' }] }, o);
     await o.onFinal?.(refused);
     return sendFinal(refused, o);
   }
   const dir = attemptDir(o.config.scratchRoot, a);
   let sequence = o.startSequence ?? 0, child: ChildProcess | null = null, stopReason: ExecutionError | null = null, publishable = true;
+  const record: FleetAttemptLog = { entries: [] };
+  const note = (entry: Omit<FleetAttemptLog['entries'][number], 'atMs'>) => { if (record.entries.length < 200) record.entries.push({ atMs: Date.now(), ...entry }); };
   const abort = new AbortController();
   const stop = (reason: ExecutionError) => { if (!stopReason) stopReason = reason; abort.abort(); if (child?.pid) try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ } };
   const onCancel = () => stop(new ExecutionError('cancelled', 'Cancelled'));
   if (o.signal.aborted) onCancel(); else o.signal.addEventListener('abort', onCancel, { once: true });
   const progress = async (checkpoint: ProgressEvent['checkpoint'], detail?: string) => {
     sequence += 1;
+    note({ event: 'step', step: checkpoint });
     await o.onCheckpoint?.({ jobId: a.jobId, attemptId: a.attemptId, sequence, phase: checkpoint });
     try { await o.control.progress(o.identity(), { jobId: a.jobId, attemptId: a.attemptId, sequence, checkpoint, ...(detail ? { detail } : {}) }); }
     catch (e) { if (e instanceof ProtocolError && (e.code === 'not-current' || e.code === 'lease-lost' || e.code === 'revoked')) { publishable = false; stop(new ExecutionError('lease', e.message)); } }
@@ -140,7 +145,7 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
     await mkdir(path.join(dir, 'in'), { recursive: true, mode: 0o700 });
     await mkdir(path.join(dir, 'out'), { recursive: true, mode: 0o700 });
     await progress('accepted');
-    for (const input of a.inputs) await retryTransient(() => fetchInput(a, input, dir, o, abort.signal, () => stopReason), o, `download ${input.name}`, TRANSFER_TRIES, () => stopReason);
+    for (const input of a.inputs) await retryTransient(() => fetchInput(a, input, dir, o, abort.signal, () => stopReason), o, `download ${input.name}`, TRANSFER_TRIES, () => stopReason, () => note({ event: 'retry', transfer: 'download' }));
     if (stopReason) throw stopReason;
     await progress('inputs-verified');
     await writeFile(path.join(dir, 'job.json'), JSON.stringify({ recipe: a.recipe, params: a.params, inputs: a.inputs.map(i => ({ name: i.name, path: `in/${i.name}` })), outputs: a.outputs.map(x => ({ name: x.name, path: `out/${x.name}` })) }), { mode: 0o600 });
@@ -159,6 +164,7 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
         sampling = true;
         const [used, usage] = await Promise.all([directoryBytes(dir), treeUsage(child.pid)]), over = usage && overLimit(usage, limits);
         sampling = false;
+        if (usage) record.peak = { memoryBytes: Math.max(usage.memoryBytes, record.peak?.memoryBytes ?? 0), processes: Math.max(usage.processes, record.peak?.processes ?? 0), cpuMs: Math.max(usage.cpuMs, record.peak?.cpuMs ?? 0) };
         if (used > a.limits.scratchBytes) stop(new ExecutionError('scratch', `Scratch use ${used} bytes exceeds ${a.limits.scratchBytes}`));
         else if (over) stop(new ExecutionError(over.kind, over.message));
       }, o.pollMs ?? 50);
@@ -185,7 +191,7 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
     for (const slot of a.outputs) {
       if (stopReason) throw stopReason;
       const body = await readFile(path.join(dir, 'out', slot.name));
-      await retryTransient(() => o.control.upload(o.identity(), a, slot.name, body), o, `upload ${slot.name}`, TRANSFER_TRIES, () => stopReason);
+      await retryTransient(() => o.control.upload(o.identity(), a, slot.name, body), o, `upload ${slot.name}`, TRANSFER_TRIES, () => stopReason, () => note({ event: 'retry', transfer: 'upload' }));
     }
     await progress('uploaded');
     if (stopReason) throw stopReason;
@@ -193,6 +199,7 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
   } catch (e) {
     const error = stopReason ?? (e instanceof ExecutionError ? e : new ExecutionError('recipe', (e as Error).message));
     if (error.kind === 'lease') publishable = false;
+    note({ event: 'stopped', failure: error.kind });
     result = { jobId: a.jobId, attemptId: a.attemptId, status: error.kind === 'cancelled' ? 'cancelled' : 'failed', outputs: [], failure: error.kind, reason: `${error.kind}: ${error.message}`, ...bindingOf(a) };
     o.log('warn', 'attempt stopped', { jobId: a.jobId, attemptId: a.attemptId, reason: result.reason });
   } finally {
@@ -202,6 +209,7 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
     await rm(dir, { recursive: true, force: true });
   }
   if (!publishable) return null;
+  await sendLog(a, record, o);
   await o.onFinal?.(result);
   return sendFinal(result, o);
 }
@@ -222,16 +230,22 @@ export async function sendFinal(result: FinalResult, o: Pick<RunOptions, 'contro
   return result;
 }
 
+/** Sent once, before the result: afterwards the lease is gone. */
+async function sendLog(a: Assignment, log: FleetAttemptLog, o: RunOptions) {
+  await o.control.attemptLog?.(o.identity(), a, log).catch(e => o.log('warn', 'attempt log not sent', { jobId: a.jobId, attemptId: a.attemptId, error: (e as Error).message }));
+}
+
 /** About 20 seconds of trying. The lease is renewed meanwhile, and losing it stops the attempt. */
 const TRANSFER_TRIES = 8;
 /** The agent keeps an unanswered result and sends it again before its next claim. */
 const FINAL_TRIES = 4;
 /** Retries only ProtocolError 'transient' (disconnects, 5xx, 429), with doubling delay; anything else is final. */
-export async function retryTransient<T>(op: () => Promise<T>, o: Pick<RunOptions, 'log' | 'retryMs'>, what: string, tries: number, stopped: () => Error | null = () => null): Promise<T> {
+export async function retryTransient<T>(op: () => Promise<T>, o: Pick<RunOptions, 'log' | 'retryMs'>, what: string, tries: number, stopped: () => Error | null = () => null, onRetry?: () => void): Promise<T> {
   for (let attempt = 1; ; attempt += 1) {
     try { return await op(); }
     catch (e) {
       if (!(e instanceof ProtocolError && e.code === 'transient') || attempt >= tries) throw e;
+      onRetry?.();
       o.log('warn', 'transient failure, retrying', { what, attempt, error: e.message });
       await new Promise(r => setTimeout(r, Math.min(5000, (o.retryMs ?? 250) * 2 ** (attempt - 1))));
       const reason = stopped();

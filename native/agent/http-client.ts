@@ -11,7 +11,7 @@
 import { deviceNameKind } from '../../shared/device-class';
 import { createReceiptKey, signReceipt } from './receipt';
 import { ProtocolError, type Assignment, type ArtifactRef, type Capabilities, type ControlPlane, type EnrollmentRequest, type FinalResult, type NodeIdentity, type ProgressEvent } from './protocol';
-import { fleetAssignmentSchema, fleetRecipeDigest, sha256Hex, type FleetDeviceClass, type FleetSlot } from '../../shared/fleet';
+import { fleetAssignmentSchema, fleetRecipeDigest, sha256Hex, type FleetDeviceClass, type FleetSlot, type FleetAttemptLog } from '../../shared/fleet';
 
 type Fetch = (input: string, init: RequestInit) => Promise<Response>;
 const MAX_REDIRECTS = 3;
@@ -159,6 +159,9 @@ export class HttpControlPlane implements ControlPlane {
     await this.request(`${this.attempt(assignment)}/outputs/${encodeURIComponent(name)}`, {
       method: 'PUT', headers: { 'content-type': 'application/octet-stream', 'x-content-sha256': await sha256Hex(bytes) }, body: Uint8Array.from(bytes),
     }, identity.credential);
+  }
+  async attemptLog(identity: NodeIdentity, attempt: Pick<Assignment, 'jobId' | 'attemptId'>, log: FleetAttemptLog) {
+    await this.request(`${this.attempt(attempt)}/log`, this.json(log), identity.credential);
   }
   /** The reason stays in the node's own log: it can quote recipe output. */
   async complete(identity: NodeIdentity, { jobId, attemptId, status, outputs, failure, binding }: FinalResult) {

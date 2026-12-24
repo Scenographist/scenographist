@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { stringify } from 'smol-toml';
 import { unstable_dev } from 'wrangler';
-import type { FleetAction, FleetAssignment, FleetReceipt } from '../../../shared/fleet';
+import type { FleetAction, FleetAssignment, FleetAttemptLog, FleetReceipt } from '../../../shared/fleet';
 import { Agent, type AgentOptions } from '../agent';
 import { installedDigest } from '../capabilities';
 import type { AgentConfig } from '../config';
@@ -82,6 +82,8 @@ export async function startFleetService(approved?: string) {
     attempts: async (jobId: string) => await (await step('attempts', { jobId })).json() as AttemptRow[],
     operate: (action: FleetAction, target: string) => step('operate', { operationId: randomBytes(16).toString('hex'), action, target, reason: 'Failure test' }),
     receipt: async (attemptId: string) => await (await step('receipt', { attemptId })).json() as { receipt: FleetReceipt; publicKey: string; signature: string } | null,
+    /** Every attempt of one request with its files and its log, found by ID. */
+    trace: async (requestId: string, tenant = 'tenant-a') => await (await step('trace', { tenant, requestId })).json() as { jobId: string; attemptId: string; nodeId: string; outcome: string; transfers: { name: string }[]; log: { requestId: string; attemptId: string; nodeId: string; received: boolean } & FleetAttemptLog }[],
     deadLetters: async () => await (await step('dead', {})).json() as { jobId: string; attempts: { outcome: string; failure: string | null; lastStep: string | null }[] }[],
     stop: async () => { await worker.stop(); await rm(directory, { recursive: true, force: true }); },
   };

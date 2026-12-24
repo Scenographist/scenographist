@@ -11,7 +11,7 @@ Only [#443](https://github.com/Scenographist/scenographist/issues/443) appears t
 | #375 data and evaluation | Evaluation examples and split checks | More examples per discipline, blind professional ratings |
 | #376 machine registry | Enrolment, automatic credential renewal, revocation, device classes, receipt keys | D17a, then one local and one dedicated machine enrolled |
 | #381 scheduling | Leases, retries, dead letters, limits, one tenant per node | D17a, D19. Queue and Durable Object wake-up in a deployed environment. |
-| #388 outbound agent | Isolation, receipts, restart, crash and full-disk recovery, and finished work kept through an outage | D13. One real outbound run from an owner-operated workstation. Resumable upload of large files. |
+| #388 outbound agent | Isolation, receipts, restart, crash and full-disk recovery, and finished work kept through an outage | D13. One real outbound run from an owner-operated workstation. Resumable upload, once outputs may pass today's 32 MiB (D17b). |
 | #390 farm operations | Audited actions in the service, without a route or buttons | The approved action list and separate operate permission (#130), then the keyboard flow in a browser |
 | #391 reference still | CPU still through the real service | D5, D14, #446, then part 5 of the runbooks |
 | #392 film sequence | 24 CPU frames, with only frame 12 repeated | D26, a GPU run, and an import into a named film tool |
@@ -28,7 +28,7 @@ Only [#443](https://github.com/Scenographist/scenographist/issues/443) appears t
 | #447 worker bundle | A real CPU bundle: repeatable, measured, reviewed, booted and enrolled in local emulation | D10b, D24, D12, D17b, D5. A signature, a store, Node in the #441 register, and a boot on a rented machine. |
 | #448 node security | Recipes with no network, no privileges and no view of the agent. Memory, process, processor, time and disk limits stop a recipe with the reason. | The proxy and metadata checks on a local VM, then on the first rented one. Scratch on a volume keyed only in memory. The limits are sampled, not set in the kernel. |
 | #449 sweeps and caps | Fake-provider drills. The admin page lists what a sweep removed or could not remove. | D28, D19 and the cap values. Alert records on the admin page. |
-| #450 IDs and logs | Request, job, attempt and node IDs line up; failure kind and last step are stored. [The cost of losing a node](gpu-interruption-cost.md) is measured on the CPU fixture. | D20 for a log store. The agent count and threshold for a load test. |
+| #450 IDs and logs | Request, job, attempt and node IDs line up; failure kind and last step are stored. Each attempt has one log without free text. [Losing a node and claim times](gpu-fleet-measurements.md) are measured on the CPU fixture. | D20 for how long logs are kept, and the lifecycle rule. The node count and limit for the load test. A CI check against hosted observability services. |
 | #451 automatic nodes | Fake-provider provisioning | D27, D28. Off by default. |
 | #452 tenant isolation | Cross-tenant refusals, quotas, one tenant per node | D15, regions, quota values, and deletion evidence |
 | #453 remove old adapters | Nothing deleted. Stored drafts now open without a current model price. | D16, D29, after #31 and #442 |

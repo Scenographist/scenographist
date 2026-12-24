@@ -91,6 +91,7 @@ const attemptRoutes: Record<string, (node: Node, lease: Lease) => Promise<Respon
   "GET /api/fleet/v1/attempts/:jobId/:attemptId/inputs/:name": (n, l) => call(n, `${at(l)}/inputs/take`),
   "PUT /api/fleet/v1/attempts/:jobId/:attemptId/outputs/:name": async (n, l) => put(n, l, "still", image, (await still()).sha256),
   "POST /api/fleet/v1/attempts/:jobId/:attemptId/result": async (n, l) => finish(n, l, [await still()]),
+  "POST /api/fleet/v1/attempts/:jobId/:attemptId/log": (n, l) => post(n, `${at(l)}/log`, { entries: [] }),
   "POST /api/fleet/v1/attempts/:jobId/:attemptId/progress": (n, l) => post(n, `${at(l)}/progress`, { sequence: 1, checkpoint: "running" }),
   "POST /api/fleet/v1/renew": (n, l) => post(n, "/renew", { jobId: l.jobId, attemptId: l.attemptId }),
   "POST /api/fleet/v1/complete": (n, l) => post(n, "/complete", { jobId: l.jobId, attemptId: l.attemptId, resultSha256: "c".repeat(64) }),

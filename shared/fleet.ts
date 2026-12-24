@@ -122,6 +122,19 @@ export const fleetProgressSchema = z.object({
   sequence: positive,
   checkpoint: z.enum(["accepted", "inputs-verified", "running", "outputs-written", "uploaded", "cancelled", "failed"]),
 }).strict();
+/** What a node may say about one attempt: fixed names and numbers. There is no field for text. */
+export const fleetAttemptLogSchema = z.object({
+  entries: z.array(z.object({
+    atMs: z.number().int().nonnegative(),
+    event: z.enum(["step", "retry", "stopped"]),
+    step: fleetProgressSchema.shape.checkpoint.optional(),
+    transfer: z.enum(["download", "upload"]).optional(),
+    failure: fleetFailure.optional(),
+  }).strict()).max(200),
+  /** The most the recipe was seen to use. */
+  peak: z.object({ memoryBytes: z.number().int().nonnegative(), processes: z.number().int().nonnegative(), cpuMs: z.number().int().nonnegative() }).strict().optional(),
+}).strict();
+export type FleetAttemptLog = z.infer<typeof fleetAttemptLogSchema>;
 export const fleetResultSchema = z.object({
   status: z.enum(["succeeded", "failed", "cancelled"]),
   /** The kind of failure only: the reason text can quote recipe output, so it stays on the node. */

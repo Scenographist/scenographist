@@ -2,9 +2,10 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppEnv } from "../env";
 import { ApiError } from "../lib/errors";
-import { fleetEnrollmentSchema, fleetHeartbeatSchema, fleetDigest, fleetLeaseKey, fleetFixtureCompletion, fleetProgressSchema, fleetRotationSchema, fleetSignedResultSchema } from "../../shared/fleet";
+import { fleetAttemptLogSchema, fleetEnrollmentSchema, fleetHeartbeatSchema, fleetDigest, fleetLeaseKey, fleetFixtureCompletion, fleetProgressSchema, fleetRotationSchema, fleetSignedResultSchema } from "../../shared/fleet";
 import { authenticateFleetNode, enrollFleetNode, fleetOverview, heartbeatFleetNode, requireLocalFleet, rotateFleetNode } from "../services/fleet/registry";
 import { claimFixtureLease, renewFixtureLease, completeFixtureLease, fixtureQueueSummary } from "../services/fleet/leases";
+import { storeAttemptLog } from "../services/fleet/attempt-log";
 import { sweepHistory } from "../services/fleet/sweeps";
 import { finishAttempt, readAssignment, readInput, recordProgress, requireLeaseOnlyJob, storeOutput } from "../services/fleet/transfer";
 import { parseBody } from "./projects";
@@ -72,6 +73,12 @@ routes.post(`${attempt}/progress`, async c => {
   const node = await authenticateFleetNode(c.env, c.req.header("Authorization"));
   await recordProgress(c.env, node, c.req.param("jobId"), c.req.param("attemptId"),
     await parseBody(await c.req.json().catch(() => null), fleetProgressSchema));
+  return c.body(null, 204);
+});
+routes.post(`${attempt}/log`, async c => {
+  const node = await authenticateFleetNode(c.env, c.req.header("Authorization"));
+  await storeAttemptLog(c.env, node, c.req.param("jobId"), c.req.param("attemptId"),
+    await parseBody(await c.req.json().catch(() => null), fleetAttemptLogSchema));
   return c.body(null, 204);
 });
 routes.post(`${attempt}/result`, async c => {

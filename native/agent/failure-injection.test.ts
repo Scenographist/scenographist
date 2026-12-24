@@ -225,3 +225,20 @@ test('a saved result the service refuses is dropped, so the node can start again
   await other.agent.run(1);
   assert.deepEqual(await outcomes('unsigned'), ['expired', 'succeeded']);
 });
+
+test('attempt logs: a request ID finds every attempt, its node, files and log, and no log repeats what a recipe printed', async () => {
+  const secrets = ['ghp_' + 'A'.repeat(36), 'https://files.example.test/x?X-Amz-Signature=' + 'a'.repeat(64), 'Client opening night.pdf'];
+  const { agent } = await fleet.agent();
+  await admitCopy('logged-fail', { fail: secrets.join(' ') }, { maxAttempts: 1 });
+  await agent.run(1);
+  await admitCopy('logged-good');
+  await agent.run(1);
+  const [failed] = await fleet.trace('request-logged-fail'), [good, ...more] = await fleet.trace('request-logged-good');
+  assert.match(agent.results[0].reason!, /Client opening night/, 'the node itself saw the text');
+  for (const secret of secrets) assert.ok(!JSON.stringify([failed, good]).includes(secret));
+  assert.deepEqual([failed.outcome, failed.log.received, failed.log.entries.at(-1)?.failure], ['failed', true, 'recipe']);
+  assert.deepEqual([good.outcome, good.log.requestId, good.log.attemptId, good.log.nodeId, more.length], ['succeeded', 'request-logged-good', good.attemptId, agent.identity!.nodeId, 0]);
+  assert.deepEqual(good.log.entries.map(e => e.step), ['accepted', 'inputs-verified', 'running', 'outputs-written', 'uploaded']);
+  assert.ok(good.log.peak!.memoryBytes > 0);
+  assert.deepEqual(good.transfers.map(t => t.name).sort(), ['copy', 'result']);
+});
