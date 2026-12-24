@@ -23,6 +23,7 @@ on:
       - vite.config.ts
       # Draw specs, their selection and the scalar-only diagnostics.
       - tests/e2e/draw-control-names.spec.ts
+      - tests/e2e/draw-fit.spec.ts
       - tests/e2e/draw-pointers.spec.ts
       - tests/e2e/draw-targets.spec.ts
       # Accessible names for the Draw rail (#358).
@@ -67,6 +68,7 @@ on:
       - vite.config.ts
       # Draw specs, their selection and the scalar-only diagnostics.
       - tests/e2e/draw-control-names.spec.ts
+      - tests/e2e/draw-fit.spec.ts
       - tests/e2e/draw-pointers.spec.ts
       - tests/e2e/draw-targets.spec.ts
       # Accessible names for the Draw rail (#358).
