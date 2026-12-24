@@ -12,6 +12,8 @@ import { resolveTargets, snapshotTargets } from "@shared/playback/targets";
 import { disableDangling, saveScore, type ScoreDraft, type ScoreIo } from "@shared/playback/persist";
 import { RehearsalPanel, type Clock, type ReviewBoundary } from "./rehearsal-panel";
 
+class StoredScoreVersionChanged extends Error {}
+
 /** The scene ops API, without the shared apiRequest wrapper so a 409 stays a value. */
 export function sceneScoreIo(sceneId: string): ScoreIo {
   return {
@@ -26,6 +28,9 @@ export function sceneScoreIo(sceneId: string): ScoreIo {
       if (!r.ok) throw new Error(`${r.status}: ${await r.text()}`);
       const s = (await r.json()) as Scene;
       const read = readScore(s.settings[PLAYBACK_SETTINGS_KEY]);
+      if (read.status === "unsupported") {
+        throw new StoredScoreVersionChanged(`The saved score now uses version ${String(read.version ?? "unknown")}. Your changes are kept here as a draft.`);
+      }
       return { revision: s.revision, score: read.status === "ok" ? read.score : null };
     },
   };
@@ -72,7 +77,11 @@ export function RehearsalDock({ scene, take = null, io, storage = typeof session
   const save = async () => {
     if (blocked || !draft || saving) return;
     setSaving(true);
-    const out = await saveScore(io ?? sceneScoreIo(scene.id), draft, scene.id).catch((e: unknown) => ({ ok: false as const, error: `Not saved: ${e instanceof Error ? e.message : "network error"}. Your changes are kept here.`, draft }));
+    const out = await saveScore(io ?? sceneScoreIo(scene.id), draft, scene.id).catch((e: unknown) => ({
+      ok: false as const,
+      error: e instanceof StoredScoreVersionChanged ? e.message : `Not saved: ${e instanceof Error ? e.message : "network error"}. Your changes are kept here.`,
+      draft,
+    }));
     setSaving(false);
     if (out.ok) { setDraft(null); setMessage({ text: out.how === "merged" ? "Saved, with another tab's changes to other cues kept" : "Score saved", kind: "status" }); }
     else { setDraft(out.draft); setMessage({ text: out.error, kind: "alert" }); saveRef.current?.focus(); }
