@@ -35,7 +35,9 @@ test('lowering a bar takes its height and fixtures along, everywhere, and a lock
   await page.getByRole('button', { name: 'fresnel', exact: true }).click();
   await expect.poll(async () => (await rig()).fixtures.length).toBe(2);
   const start = await rig();
-  expect(start.fixtures.map(f => f.position.y)).toEqual([5.75, 5.75]);
+  // A new bar hangs just under the top of this 4 m playing area (#849).
+  expect(start.bar).toMatchObject({ position: { y: 3.95 }, params: { height: 3.95 } });
+  expect(start.fixtures.map(f => f.position.y)).toEqual([3.7, 3.7]);
 
   const section = page.getByTestId('lighting-position-inspector');
   await expect(section).toContainText('Carries 2 fixtures.');
@@ -57,8 +59,8 @@ test('lowering a bar takes its height and fixtures along, everywhere, and a lock
   }
 
   await page.getByRole('button', { name: /^Undo/ }).first().click();
-  await expect.poll(async () => (await rig()).fixtures.map(f => f.position.y)).toEqual([5.75, 5.75]);
-  expect((await rig()).bar.params.height).toBe(6);
+  await expect.poll(async () => (await rig()).fixtures.map(f => f.position.y)).toEqual([3.7, 3.7]);
+  expect((await rig()).bar.params.height).toBe(3.95);
 
   // Reload, lock one fixture, and try again: nothing moves and the reason is on screen.
   const now = await read();
