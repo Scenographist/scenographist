@@ -10,6 +10,7 @@
     { "file": "worker/durable/GenerationJob.ts", "writes": 1, "source": "outside", "entry": "inline provider output", "owner": "job owner", "types": ["provider output text"], "limit": { "file": "worker/lib/providerHttp.ts", "name": "MAX_PROVIDER_JSON_BYTES", "bytes": 1048576 }, "content": "text and length only", "scanned": false },
     { "file": "worker/services/project-quarantine.ts", "writes": 1, "source": "outside", "entry": "none yet: private quarantine port, no route", "owner": "project owner", "types": ["any, held as private bytes"], "limit": "set by each caller", "content": "held until an approved verifier returns a verdict", "scanned": false },
     { "file": "worker/routes/briefDrafts.ts", "writes": 3, "source": "app", "what": "brief draft JSON after schema validation" },
+    { "file": "worker/routes/project-estimates.ts", "writes": 1, "source": "app", "what": "project estimate version JSON after schema validation, content-addressed" },
     { "file": "worker/services/billing-checkout.ts", "writes": 2, "source": "app", "what": "checkout attempt record" },
     { "file": "worker/services/cad-design.ts", "writes": 1, "source": "app", "what": "mesh built from a validated recipe" },
     { "file": "worker/services/native-takes.ts", "writes": 3, "source": "app", "what": "frozen take files, content-addressed" },
