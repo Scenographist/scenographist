@@ -105,7 +105,8 @@ repeated in the problem.
 
 Titles are limited to 300 characters and 20 levels, with control characters and
 lone UTF-16 surrogates refused. The writer redacts recognized sensitive text
-(#587) before computing assertion identities or writing titles. If sensitive text
+(#587), and the markers of `scripts/ci/artifact-check.mjs`, before computing
+assertion identities or writing titles. If sensitive text
 remains in a required identity field, the writer refuses the document.
 
 The reader caps the raw report at 64 MiB and requires valid UTF-8. Reporter-only
@@ -159,7 +160,6 @@ Negative cases:
   occurrence of its parent's title path. The closed check refuses the
   resulting duplicate ID; the writer does not yet avoid it.
 - A real skip in a file whose setup failed is reported `setup-blocked`.
-- Test titles are not redacted (#587).
 - `testedSha` is whatever the caller passes. In a pull request run, `GITHUB_SHA` is the merge commit that was actually tested, not the head of the branch.
 - Playwright is out of scope: browser receipts are SCENO-INT-05 (#585).
 
