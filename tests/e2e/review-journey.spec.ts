@@ -1,26 +1,29 @@
-import {expect,test,type BrowserContext} from '@playwright/test';
+import {expect,test,type BrowserContext,type WebSocketRoute} from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import {PerspectiveCamera,Vector3} from 'three';
 import {fixtureOwner} from './fixture-auth';
 import {savedPreset} from '../fixtures/experience/saved-preset';
 import {avObjects} from '../fixtures/experience/av';
 import {experienceOp,reorderExperienceStops} from '../../shared/lens/experience/saved';
+import { emptyScore, PLAYBACK_SETTINGS_KEY, type Score } from '../../shared/playback/score';
+import { framesToTicks } from '../../shared/playback/ticks';
 import type {Scene} from '../../shared/scene';
 
-async function fixture(context:BrowserContext, key:string, expiresInHours?:number,reordered=true,password?:string) {
+async function fixture(context:BrowserContext, key:string, expiresInHours?:number,reordered=true,password?:string,scores?:{source:Score;revised:Score}) {
  await fixtureOwner(context,key);const api=context.request;
  const project=await(await api.post('/api/projects',{data:{title:'Synthetic three-stop review',category:'stage-design',chatType:'concept'}})).json();
  const scene=await(await api.post(`/api/projects/${project.id}/scenes`,{data:{title:'Three-room review',bounds:{width:20,depth:20,height:8}}})).json() as Scene;
  const plan=savedPreset(scene);
- expect((await api.post(`/api/scenes/${scene.id}/ops`,{data:{baseRevision:scene.revision,ops:[...avObjects().map(({provenance,...object})=>({type:'add',object})),experienceOp(plan)]}})).status()).toBe(200);
+ const scoreOp = (value: Score) => ({ type: 'set scene setting', key: PLAYBACK_SETTINGS_KEY, value });
+ expect((await api.post(`/api/scenes/${scene.id}/ops`,{data:{baseRevision:scene.revision,ops:[...avObjects().map(({provenance,...object})=>({type:'add',object})),experienceOp(plan),...(scores ? [scoreOp(scores.source)] : [])]}})).status()).toBe(200);
  const sourceTake=await(await api.post(`/api/scenes/${scene.id}/takes`,{data:{name:'Source three-stop take'}})).json();
  const source=await(await api.post(`/api/scenes/${scene.id}/review-links`,{data:{access:'comment',takeId:sourceTake.id,...(expiresInHours?{expiresInHours}:{})}})).json();
  const current=await(await api.get(`/api/scenes/${scene.id}`)).json() as Scene;
  const revisedPlan=reordered?reorderExperienceStops(plan,'route-journey',['stop-arrival','stop-return','stop-immersive']):structuredClone(plan);
  revisedPlan.zones[1].outline=revisedPlan.zones[1].outline.map(p=>({x:p.x+2,z:p.z}));
- expect((await api.post(`/api/scenes/${scene.id}/ops`,{data:{baseRevision:current.revision,ops:[experienceOp(revisedPlan)]}})).status()).toBe(200);
+ expect((await api.post(`/api/scenes/${scene.id}/ops`,{data:{baseRevision:current.revision,ops:[experienceOp(revisedPlan),...(scores ? [scoreOp(scores.revised)] : [])]}})).status()).toBe(200);
  const revisedTake=await(await api.post(`/api/scenes/${scene.id}/takes`,{data:{name:'Revised three-stop take'}})).json();
- const revised=await(await api.post(`/api/scenes/${scene.id}/review-links`,{data:{access:'view',takeId:revisedTake.id,...(password?{password}:{})}})).json();
+ const revised=await(await api.post(`/api/scenes/${scene.id}/review-links`,{data:{access:scores ? 'comment' : 'view',takeId:revisedTake.id,...(password?{password}:{})}})).json();
  return {api,scene,source,sourceTake,revised,revisedTake};
 }
 const stop=(page:any,id:string)=>page.locator(`[data-review-stop="${id}"]`);
@@ -90,4 +93,93 @@ test('expiry closes the already-open phone including a separately authorized rev
  await expect(page.getByRole('alert')).toContainText(/expired/i,{timeout:25000});await expect(page.getByLabel('Scene viewport')).toHaveCount(0);await expect(page.getByRole('region',{name:'Take comparison'})).toHaveCount(0);expect(navigations).toBe(0);
  expect((await reviewer.request.get(`/api/review/${f.source.token}`)).status()).toBe(410);
  }finally{await reviewer.close();}
+});
+
+test('a cue-only comment survives retry and reconnect and compares the saved instant at a new rate', async ({ browser, context, baseURL }) => {
+  test.setTimeout(120_000);
+  const source = emptyScore();
+  const tick = framesToTicks(37, source.frameRate);
+  source.cues = [{ id: 'opening-bell', label: 'Opening bell', order: 0, trigger: { type: 'time', at: tick }, changes: [] }];
+  const revisedRate = { num: 30, den: 1 };
+  const revised: Score = {
+    ...source, frameRate: revisedRate,
+    cues: [{ ...source.cues[0], trigger: { type: 'time', at: framesToTicks(50, revisedRate) } }],
+  };
+  const f = await fixture(context, 'journey-review-cue', undefined, true, undefined, { source, revised });
+  const reviewer = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+  try {
+    const page = await reviewer.newPage();
+    const loseAcknowledgement = () => page.route(new RegExp(`/api/review/${f.source.token}/comments$`), async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      expect((await route.fetch()).status()).toBe(201);
+      await route.abort('failed');
+    }, { times: 1 });
+    const sockets: WebSocketRoute[] = [];
+    await page.routeWebSocket(new RegExp(`/api/review/${f.source.token}/live`), (socket) => {
+      const server = socket.connectToServer();
+      server.onMessage((message) => {
+        if (typeof message === 'string' && JSON.parse(message).type === 'presence-state') sockets.push(socket);
+        socket.send(message);
+      });
+    });
+    const beforeB = await reviewer.request.post(`/api/review/${f.revised.token}/decision`, {
+      data: { decision: 'changes_requested', note: 'Keep the later fade for review', reviewerName: 'Revised take reviewer' },
+    });
+    expect(beforeB.status()).toBe(201);
+    const decisionB = await beforeB.json();
+
+    await page.goto(f.source.path);
+    await page.getByLabel('Your name').fill('Cue reviewer');
+    await expect.poll(() => sockets.length).toBe(1);
+    await stop(page, 'stop-immersive').click();
+    await page.getByRole('button', { name: /^Comments \(/ }).click();
+    await page.getByText('Comment on a cue', { exact: true }).click();
+    await page.getByLabel('Cue to comment on').selectOption('opening-bell');
+    await page.getByLabel('Comment on cue', { exact: true }).fill('Opening bell timing');
+    await loseAcknowledgement();
+    await page.getByRole('button', { name: 'Post cue comment' }).click();
+    const retry = page.getByRole('button', { name: 'Retry cue comment' });
+    await expect(retry).toBeVisible();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await sockets[attempt].close({ code: 1012 });
+      await expect.poll(() => sockets.length).toBe(attempt + 2);
+      await expect(page.getByLabel('Comment on cue', { exact: true })).toHaveValue('Opening bell timing');
+    }
+    const replay = page.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith('/comments'));
+    await retry.click();
+    expect(await (await replay).json()).toMatchObject({ replayed: true });
+    await expect(page.getByTestId('cue-comment-position')).toContainText('Opening bell · 00:00:01:12 at 25 fps');
+    const reply = page.getByLabel('Reply to comment');
+    await reply.fill('Keep this timing');
+    await loseAcknowledgement();
+    await page.getByRole('button', { name: 'Reply', exact: true }).click();
+    await expect(reply).toHaveValue('Keep this timing');
+    await page.getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(reply).toHaveValue('');
+    const before = await (await reviewer.request.get(`/api/review/${f.source.token}/comments`)).json();
+    expect(before.threads).toHaveLength(1);
+    expect(before.threads[0]).toMatchObject({
+      stopId: null,
+      playback: { takeId: f.sourceTake.id, sceneRevision: f.sourceTake.sceneRevision, cueId: 'opening-bell', tick, frameRate: source.frameRate },
+      replies: [{ body: 'Keep this timing' }],
+    });
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await compare(page, f.revised.path);
+    await expect(stop(page, 'stop-immersive')).toHaveText('3. Immersive room / Exit · Selected');
+    await expect(page.getByRole('region', { name: 'Decision' })).toContainText('Comparison is read only.');
+    await page.getByRole('button', { name: /^Comments \(/ }).click();
+    await expect(page.getByTestId('compared-cue-time')).toHaveText('Compared time 00:00:01:14 at 30 fps.');
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Return to source take' }).click();
+    await page.getByRole('button', { name: 'Approve', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Decision' })).toContainText('Approved by Cue reviewer');
+    const afterB = await (await reviewer.request.get(`/api/review/${f.revised.token}/comments`)).json();
+    expect(afterB.decisions).toEqual([decisionB]);
+    const afterA = await (await reviewer.request.get(`/api/review/${f.source.token}/comments`)).json();
+    expect(afterA.threads).toEqual(before.threads);
+  } finally {
+    await reviewer.close();
+  }
 });

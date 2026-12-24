@@ -127,6 +127,14 @@ For `lod-core.ts` the same tests execute 56 of 61 statement lines, by the
 source coverage count, and still miss 25 of 38 changes. Execution is not checking.
 Some survivors may be equivalent; they were not sorted by hand. One killed and
 one surviving mutant were repeated by editing the file, with the same results.
+
+An independent review sorted the 25 `lod-core.ts` survivors: 22 are real gaps
+and 3 change nothing observable. #945 adds tests for them.
+
+The `collision.ts` row is for the version at `6a23bf2d`. #867 made that file
+longer; the same review measured 11 of 29 killed and 18 survived afterwards.
+A survivor here does not mean that nothing notices the change: the collision
+oracle runs under `node --test`, which this tool does not start.
 Each mutant takes two to eight seconds, so this is not a CI step.
 
 ## Use

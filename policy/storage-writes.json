@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "about": "Every place the Worker writes a file to R2 (#363). scripts/ci/storage-writes.test.mjs fails when a write is added, moved or removed without a change here. See docs/file-intake.md.",
+  "writes": [
+    { "file": "worker/routes/assets.ts", "writes": 1, "source": "outside", "entry": "PUT /api/worlds/scans/upload", "owner": "signed-in user", "types": ["ply", "splat", "spz", "ksplat", "sog"], "limit": { "file": "shared/world.ts", "name": "MAX_SPLAT_BYTES", "bytes": 104857600 }, "content": "extension and exact length at upload; header read when the scan is used", "scanned": false },
+    { "file": "worker/services/generation.ts", "writes": 1, "source": "outside", "entry": "POST /api/assets", "owner": "signed-in user", "types": "worker/lib/uploadContent.ts", "limit": { "file": "shared/files.ts", "name": "MAX_PROJECT_FILE_BYTES", "bytes": 26214400 }, "content": "type header at upload; also stores images this Worker generated", "scanned": false },
+    { "file": "worker/services/projectFiles.ts", "writes": 1, "source": "outside", "entry": "POST /api/projects/:id/files; Drive import (disabled)", "owner": "project owner", "types": "worker/lib/uploadContent.ts", "limit": { "file": "shared/files.ts", "name": "MAX_PROJECT_FILE_BYTES", "bytes": 26214400 }, "content": "type header at upload", "scanned": false },
+    { "file": "worker/routes/hostFiles.ts", "writes": 1, "source": "outside", "entry": "PUT /api/host-files/:token/:name", "owner": "job owner, through a signed upload link", "types": ["glb", "ply"], "limit": { "file": "worker/routes/hostFiles.ts", "name": "MAX_HOST_UPLOAD_BYTES", "bytes": 104857600 }, "content": "structure checked while streaming; SHA-256 must match", "scanned": false },
+    { "file": "worker/lib/providerAsset.ts", "writes": 1, "source": "outside", "entry": "generation provider download", "owner": "job owner", "types": ["provider output format"], "limit": { "file": "worker/lib/providerAsset.ts", "name": "MAX_PROVIDER_FILE_BYTES", "bytes": 104857600 }, "content": "GLB and PLY structure checked while streaming; other formats by the job's checks", "scanned": false },
+    { "file": "worker/durable/GenerationJob.ts", "writes": 1, "source": "outside", "entry": "inline provider output", "owner": "job owner", "types": ["provider output text"], "limit": { "file": "worker/lib/providerHttp.ts", "name": "MAX_PROVIDER_JSON_BYTES", "bytes": 1048576 }, "content": "text and length only", "scanned": false },
+    { "file": "worker/services/project-quarantine.ts", "writes": 1, "source": "outside", "entry": "none yet: private quarantine port, no route", "owner": "project owner", "types": ["any, held as private bytes"], "limit": "set by each caller", "content": "held until an approved verifier returns a verdict", "scanned": false },
+    { "file": "worker/routes/briefDrafts.ts", "writes": 3, "source": "app", "what": "brief draft JSON after schema validation" },
+    { "file": "worker/routes/project-estimates.ts", "writes": 1, "source": "app", "what": "project estimate version JSON after schema validation, content-addressed" },
+    { "file": "worker/services/billing-checkout.ts", "writes": 2, "source": "app", "what": "checkout attempt record" },
+    { "file": "worker/services/cad-design.ts", "writes": 1, "source": "app", "what": "mesh built from a validated recipe" },
+    { "file": "worker/services/native-takes.ts", "writes": 3, "source": "app", "what": "frozen take files, content-addressed" },
+    { "file": "worker/services/export/handler.ts", "writes": 1, "source": "app", "what": "export package files" },
+    { "file": "worker/services/take-publish.ts", "writes": 2, "source": "app", "what": "published take files" }
+  ]
+}

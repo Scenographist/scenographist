@@ -58,6 +58,10 @@ reachable, and it has no API, so pages that need data show their empty state.
 
 The full client run takes about three minutes on four cores. It is not a CI step.
 
+The executed counts vary slightly between runs. An independent run at `1a89255b`
+gave 4,532 functions and 12,447 lines. The cause is not known, so do not set an
+exact threshold on them.
+
 **Worker** (main at `eb3f3115`; all 212 Worker test files, all passed with the
 counters in place, 10 min 44 s with three Vitest workers):
 
