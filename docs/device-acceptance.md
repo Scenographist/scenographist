@@ -124,7 +124,8 @@ No genuine device/listening record was supplied or fabricated here; the tests
 prove missing/automated/relabeled/stale records refuse. A record also refuses when
 its model, browser or any row names an emulator, simulator or software renderer,
 when a row has no graphics renderer and vendor, or when a row predates the
-release. These catch records that say what they are. They cannot detect a false
+release or is dated in the future. A device farm's streamed phone is refused too:
+nobody touched or listened to it. These catch records that say what they are. They cannot detect a false
 statement, so the owner still checks who ran it and on which device. Retain physical records
 privately and publish only the agreed sanitized result. Phone/tablet/headset,
 OS permission UI, spoken AT and listening remain unobserved in this session.

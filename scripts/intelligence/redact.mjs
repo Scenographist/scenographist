@@ -38,12 +38,24 @@ export const PATTERNS = Object.freeze([
   { kind: 'private-key', re: /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----(?:[\s\S]{0,16384}?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|[\s\S]{0,16384})/g },
   { kind: 'github-token', re: /(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})/g },
   { kind: 'aws-access-key', re: /(?<![A-Za-z0-9])(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|AIPA)[A-Z0-9]{16}(?![A-Za-z0-9])/g },
-  { kind: 'slack-token', re: /(?<![A-Za-z0-9])xox[abposr]-[A-Za-z0-9-]{10,255}/g },
+  { kind: 'slack-token', re: /(?<![A-Za-z0-9])(?:xox[abposr]|xapp)-[A-Za-z0-9-]{10,255}/g },
   { kind: 'api-key', re: /(?<![A-Za-z0-9])sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,255}\b/g },
   { kind: 'stripe-key', re: /(?<![A-Za-z0-9])(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,255}/g },
+  { kind: 'webhook-secret', re: /(?<![A-Za-z0-9])whsec_[A-Za-z0-9+/=_-]{16,255}/g },
+  { kind: 'gitlab-token', re: /(?<![A-Za-z0-9])glpat-[A-Za-z0-9_.-]{16,255}/g },
+  { kind: 'cloudflare-token', re: /(?<![A-Za-z0-9])cf(?:ut|at|k)_[A-Za-z0-9_-]{20,255}/g },
   { kind: 'google-api-key', re: /(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}/g },
   { kind: 'npm-token', re: /(?<![A-Za-z0-9])npm_[A-Za-z0-9]{36}/g },
   { kind: 'jwt', re: /(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{8,4096}\.eyJ[A-Za-z0-9_-]{8,8192}\.[A-Za-z0-9_-]{8,4096}/g },
+  // A cookie header's pairs, to the closing quote when the value is quoted and
+  // to the end of the line when it is not (a cookie value may hold quotes).
+  {
+    kind: 'cookie-header',
+    re: /\b(cookie(?:\\?["'])?\s{0,8}:\s{0,8}(?:\\?["'])?)(?:(?<=["'])(?=[^\r\n"'=]{1,512}=)[^\r\n"']{1,8192}|(?![\s\\"'])(?<!["'])(?=[^\r\n=]{1,512}=)[^\r\n]{1,8192})/gi,
+    keep: 1,
+  },
+  // The signature of a signed storage URL is the credential.
+  { kind: 'url-signature', re: new RegExp(`([?&;](?:sig|signature|x-(?:amz|goog)-signature)=)${NOT_MARK}[^\\s"'&]{8,4096}`, 'gi'), keep: 1 },
   {
     kind: 'authorization-header',
     re: new RegExp(`\\b((?:proxy-)?authorization["']?\\s{0,8}[:=]\\s{0,8}["']?(?:bearer|basic|token|digest)\\s{1,8})${NOT_MARK}[^\\s"',;]{1,4096}`, 'gi'),

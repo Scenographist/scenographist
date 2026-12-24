@@ -24,14 +24,15 @@ test('a complete record passes the preflight without authorizing anything, and e
   const claim=(change:(r:any)=>void=()=>{},over={})=>{const record=physical();record.build.commit=commit;record.recordedAt='2026-12-16T00:00:00Z';for(const row of record.collected)row.recordedAt=row.recordedAt.replace('2026-12-10','2026-12-16');change(record);return {...device(record),...over};};
   assert.deepEqual(checkReleaseClaim(claim()),{eligibleForOwnerReview:true,component:'phone',reasonCodes:[],releaseAuthorized:false,listeningPassInferred:false});
   // Real roles and systems that only resemble a refused word.
-  assert.deepEqual(checkReleaseClaim(claim(r=>{r.operatorRole='Lighting fixture technician';})).reasonCodes,[]);
+  for(const role of ['Lighting fixture technician','Rigging harness technician','Automated lighting operator','Moving-light bot tech','Simulation engineer'])
+    assert.deepEqual(checkReleaseClaim(claim(r=>{r.operatorRole=role;})).reasonCodes,[],role);
   assert.equal(checkReleaseClaim(claim(r=>{r.device.class='tablet';r.device.os='Windows 11 (BIOS 14.1)';for(const row of r.collected)row.environment.renderer='Intel(R) Iris(R) Xe Graphics';},{deviceClass:'tablet'})).reasonCodes.includes('emulated-or-software-device'),false);
   const refused:[any,string][]=[
-    ...['automated desktop validation (S11)','automated desktop harness','CI bot'].map(role=>[claim(r=>{r.operatorRole=role;}),'synthetic-or-automated-record'] as [any,string]),
-    ...['Android SDK built for x86','google_sdk','generic_x86_64','Genymotion Phone','BlueStacks 5','Pixel 8 AVD'].map(model=>[claim(r=>{r.device.model=model;}),'emulated-or-software-device'] as [any,string]),
+    ...['automated desktop validation (S11)','automated desktop harness','CI bot','CI','automation','robot','Playwright','fixture','test fixture','automated operator','headless operator'].map(role=>[claim(r=>{r.operatorRole=role;}),'synthetic-or-automated-record'] as [any,string]),
+    ...['Android SDK built for x86','google_sdk','generic_x86_64','Genymotion Phone','BlueStacks 5','Pixel 8 AVD','x86_64 AVD_1','LDPlayer 9','NoxPlayer','MEmu','Waydroid','QEMU virtual phone','BrowserStack iPhone 17'].map(model=>[claim(r=>{r.device.model=model;}),'emulated-or-software-device'] as [any,string]),
     [claim(r=>{r.device.osVersion='16 (emulator)';}),'emulated-or-software-device'],
     [claim(r=>{r.network={kind:'emulated'};}),'emulated-or-software-device'],
-    ...['unknown','n/a','WebKit WebGL'].map(gpu=>[claim(r=>{r.collected[3].environment.renderer=gpu;}),'unidentified-graphics-hardware'] as [any,string]),
+    ...['unknown','n/a','WebKit WebGL','masked','hidden','-'].map(gpu=>[claim(r=>{r.collected[3].environment.renderer=gpu;}),'unidentified-graphics-hardware'] as [any,string]),
     [claim(r=>{r.device.physical=false;}),'not-physical-device-evidence'],
     [claim(()=>{},{deviceClass:'tablet'}),'wrong-device-class'],
     [claim(()=>{},{commit:'b'.repeat(40)}),'wrong-build-commit'],
@@ -45,6 +46,10 @@ test('a complete record passes the preflight without authorizing anything, and e
     [claim(r=>{r.collected[3].environment.renderer='Android Emulator OpenGL ES Translator';}),'emulated-or-software-device'],
     [claim(r=>{r.collected[3].environment.vendor='Google (Emulator)';}),'emulated-or-software-device'],
     [claim(r=>{r.device.class='tablet';for(const row of r.collected)row.environment.renderer='NVIDIA GeForce RTX 4070';},{deviceClass:'tablet'}),'emulated-or-software-device'],
+    [claim(r=>{r.collected[3].environment.renderer='Apple Software Renderer';}),'emulated-or-software-device'],
+    ...['iPad','iPad OS 18','HarmonyOS'].map(os=>[claim(r=>{r.device.class='tablet';r.device.os=os;for(const row of r.collected)row.environment.renderer='NVIDIA GeForce RTX 4070';},{deviceClass:'tablet'}),'emulated-or-software-device'] as [any,string]),
+    [claim(r=>{r.recordedAt='2099-01-01T00:00:00Z';}),'record-in-the-future'],
+    [claim(r=>{r.collected[3].recordedAt='2099-01-01T00:00:00Z';}),'record-in-the-future'],
     [claim(r=>{r.collected[3].environment.renderer=null;}),'unidentified-graphics-hardware'],
     [claim(r=>{r.collected[3].environment.vendor='';}),'unidentified-graphics-hardware'],
     [claim(r=>{r.collected[3].recordedAt='2026-12-14T00:00:00Z';}),'rows-predate-release'],
@@ -58,6 +63,8 @@ test('an absent A/V device or listening observation refuses even a labelled rece
   const takeId='synthetic-take',takeDigest='b'.repeat(64),claim={schema:'scenographist.device-release-claim/v1',kind:'av',
     expectation:{release:'synthetic-release',worldRevision:7,releasedAt,take:{label:'A',takeId,digest:takeDigest},identities:{sound:{emitters:['emitter'],cues:['cue']}}},
     record:{target:'sound',takeId,takeDigest,build:{release:'synthetic-release',worldRevision:7},source:{kind:'receiver',name:'OfflineAudioContext fixture',version:'test'},identities:{emitters:['emitter'],cues:['cue']},checks:[],evidenceLink:`sha256:${'c'.repeat(64)}`},listening:null};
+  const later=checkReleaseClaim({...claim,record:{...claim.record,device:{kind:'physical',id:'desk-1',requirementRef:'req-1',observedAt:'2099-01-01T00:00:00Z'}}});
+  assert.ok(later.reasonCodes.includes('record-in-the-future'));
   const v=checkReleaseClaim(claim);assert.equal(v.eligibleForOwnerReview,false);
   for(const code of ['not-named-av-receiver','missing-physical-av-device','av-checks-not-complete','missing-matching-listening-observation'])assert.ok(v.reasonCodes.includes(code));
   assert.equal(v.releaseAuthorized,false);assert.equal(v.listeningPassInferred,false);

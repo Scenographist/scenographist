@@ -21,6 +21,9 @@ import {
   collectRun,
   writeCollection,
   recordOf,
+  runRecordOf,
+  SCHEMA_PATH,
+  validateCollectionRecord,
   storable,
   trustOf,
   eventId,
@@ -681,6 +684,56 @@ test('outcomes and problem codes are closed', async () => {
   assert.ok(new CollectorError('x') instanceof Error);
 });
 
+test('the stored records follow the closed schema, and an invalid one stores nothing', async () => {
+  const schema = JSON.parse(readFileSync(new URL(`../../${SCHEMA_PATH}`, import.meta.url), 'utf8'));
+  assert.deepEqual(schema.$defs.problems.items.enum, [...PROBLEMS]);
+  assert.deepEqual(schema.$defs.outcome.enum, [...OUTCOMES]);
+
+  const { bytes, manifest } = artifactZip({ members: MEMBERS });
+  const collection = await collectRun(transportFor(fakeApi({ artifacts: [{ bytes }] })), request(expectFor(manifest)));
+  const run = JSON.parse(JSON.stringify(runRecordOf(collection)));
+  const record = JSON.parse(JSON.stringify(recordOf(collection, collection.artifacts[0])));
+  assert.equal(record.outcome, 'verified');
+  assert.deepEqual([validateCollectionRecord('run', run), validateCollectionRecord('artifact', record)], [[], []]);
+  const bad = (kind, base, change) => {
+    const r = structuredClone(base);
+    change(r);
+    assert.notDeepEqual(validateCollectionRecord(kind, r), [], change.toString());
+  };
+  for (const change of [
+    (r) => (r.extra = 1),
+    (r) => (r.schema = 'sceno.intelligence.collection/v2'),
+    (r) => (r.id = `col_${'0'.repeat(40)}`),
+    (r) => (r.run.note = 'x'),
+    (r) => (r.run.repository = 'other/repo'),
+    (r) => (r.run.event = 'pull_request_target'),
+    (r) => (r.trust.pullRequestCode = !r.trust.pullRequestCode),
+    (r) => (r.outcome = 'refused'),
+    (r) => (r.outcome = 'unbound'),
+    (r) => r.problems.push('identity-mismatch'),
+    (r) => delete r.manifestDigest,
+    (r) => r.members.push(r.members[0]),
+    (r) => delete r.members.find((m) => m.stored).storedSha256,
+    (r) => (r.members[0].note = 'x'),
+  ]) bad('artifact', record, change);
+  for (const change of [
+    (r) => (r.artifacts[0].id = `col_${'0'.repeat(40)}`),
+    (r) => (r.artifacts[0].name = null),
+    (r) => (r.artifacts[0].problems = ['made-up']),
+    (r) => r.artifacts.push(r.artifacts[0]),
+    (r) => (r.otherAttempts = -1),
+  ]) bad('run', run, change);
+
+  const dir = tmp();
+  try {
+    collection.artifacts[0].problems = ['identity-mismatch'];
+    assert.throws(() => writeCollection(dir, collection), { code: 'invalid-record' });
+    assert.deepEqual(allFiles(dir), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the CLI stores nothing while a download may still succeed', () => {
   const dir = tmp();
   try {
@@ -695,7 +748,7 @@ test('the CLI stores nothing while a download may still succeed', () => {
     };
     for (const status of [401, 503]) {
       const r = go(status);
-      assert.deepEqual([r.status, r.stderr], [2, 'collector: download-failed\n'], String(status));
+      assert.deepEqual([r.status, r.stderr], [2, 'collector: download-failed\treport\ncollector: download-failed\n'], String(status));
       assert.deepEqual(readdirSync(dir), []);
     }
     // One that is really gone is stored, as missing.

@@ -1,0 +1,402 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scenographist.invalid/intelligence/collection-v1",
+  "title": "What the CI evidence collector stores for one run attempt",
+  "description": "_run.json is a runRecord; record.json of each artifact that was not refused is an artifactRecord.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/runRecord"
+    },
+    {
+      "$ref": "#/$defs/artifactRecord"
+    }
+  ],
+  "$defs": {
+    "repository": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "eventId": {
+      "type": "string",
+      "pattern": "^col_[0-9a-f]{40}$"
+    },
+    "outcome": {
+      "enum": [
+        "verified",
+        "unbound",
+        "untrusted",
+        "refused",
+        "missing"
+      ]
+    },
+    "problems": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 28,
+      "items": {
+        "enum": [
+          "bad-request",
+          "metadata-unreadable",
+          "metadata-mismatch",
+          "too-many-artifacts",
+          "not-listed",
+          "duplicate-artifact",
+          "ambiguous-attempt",
+          "secret-in-name",
+          "expired",
+          "no-artifact-digest",
+          "too-large",
+          "download-failed",
+          "redirect-refused",
+          "size-mismatch",
+          "zip-digest-mismatch",
+          "zip-refused",
+          "no-manifest",
+          "invalid-manifest",
+          "no-trusted-manifest",
+          "manifest-digest-mismatch",
+          "identity-mismatch",
+          "missing-member",
+          "member-mismatch",
+          "extra-member",
+          "fork",
+          "untrusted-event",
+          "already-collected",
+          "invalid-record"
+        ]
+      }
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "attempt",
+        "workflowPath",
+        "headSha",
+        "event",
+        "status",
+        "conclusion",
+        "repository",
+        "headRepository",
+        "startedAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "workflowPath": {
+          "type": "string",
+          "pattern": "^\\.github/workflows/[A-Za-z0-9_.-]{1,100}\\.ya?ml$"
+        },
+        "headSha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "event": {
+          "type": "string",
+          "pattern": "^[a-z][a-z_]*$",
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "pattern": "^[a-z][a-z_]*$",
+          "maxLength": 64
+        },
+        "conclusion": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z_]*$",
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "repository": {
+          "$ref": "#/$defs/repository"
+        },
+        "headRepository": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/repository"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "startedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?Z$",
+              "maxLength": 40
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updatedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?Z$",
+              "maxLength": 40
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "trust": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "trusted",
+        "event",
+        "headRepository",
+        "pullRequestCode",
+        "reasons"
+      ],
+      "properties": {
+        "trusted": {
+          "type": "boolean"
+        },
+        "event": {
+          "type": "string",
+          "pattern": "^[a-z][a-z_]*$",
+          "maxLength": 64
+        },
+        "headRepository": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/repository"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pullRequestCode": {
+          "type": "boolean"
+        },
+        "reasons": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 2,
+          "items": {
+            "enum": [
+              "fork",
+              "untrusted-event"
+            ]
+          }
+        }
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "expired": {
+          "type": "boolean"
+        },
+        "zipSha256": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "member": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "size",
+        "sha256",
+        "stored"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "stored": {
+          "type": "boolean"
+        },
+        "storedSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "refused": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 64
+        }
+      }
+    },
+    "runRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "repository",
+        "run",
+        "trust",
+        "otherAttempts",
+        "artifacts"
+      ],
+      "properties": {
+        "schema": {
+          "const": "sceno.intelligence.collection/v1"
+        },
+        "repository": {
+          "$ref": "#/$defs/repository"
+        },
+        "run": {
+          "$ref": "#/$defs/run"
+        },
+        "trust": {
+          "$ref": "#/$defs/trust"
+        },
+        "otherAttempts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "outcome",
+              "problems"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/eventId"
+              },
+              "name": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "outcome": {
+                "$ref": "#/$defs/outcome"
+              },
+              "problems": {
+                "$ref": "#/$defs/problems"
+              }
+            }
+          }
+        }
+      }
+    },
+    "artifactRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "repository",
+        "run",
+        "trust",
+        "id",
+        "artifact",
+        "outcome",
+        "problems",
+        "members"
+      ],
+      "properties": {
+        "schema": {
+          "const": "sceno.intelligence.collection/v1"
+        },
+        "repository": {
+          "$ref": "#/$defs/repository"
+        },
+        "run": {
+          "$ref": "#/$defs/run"
+        },
+        "trust": {
+          "$ref": "#/$defs/trust"
+        },
+        "id": {
+          "$ref": "#/$defs/eventId"
+        },
+        "artifact": {
+          "$ref": "#/$defs/artifact"
+        },
+        "outcome": {
+          "enum": [
+            "verified",
+            "unbound",
+            "untrusted",
+            "missing"
+          ]
+        },
+        "problems": {
+          "$ref": "#/$defs/problems"
+        },
+        "manifestDigest": {
+          "$ref": "#/$defs/digest"
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/member"
+          }
+        }
+      }
+    }
+  }
+}

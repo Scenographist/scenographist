@@ -115,12 +115,17 @@ The kinds, in the order they are applied:
 | `private-key` | a PEM `-----BEGIN … PRIVATE KEY-----` block (up to 16 KiB; without an END line, the 16 KiB after BEGIN) |
 | `github-token` | `ghp_ gho_ ghu_ ghs_ ghr_`, `github_pat_` |
 | `aws-access-key` | `AKIA ASIA AGPA AIDA AROA ANPA ANVA AIPA` + 16 |
-| `slack-token` | `xoxa- xoxb- xoxp- xoxo- xoxs- xoxr-` |
+| `slack-token` | `xoxa- xoxb- xoxp- xoxo- xoxs- xoxr- xapp-` |
 | `api-key` | `sk-`, `sk-ant-`, `sk-proj-` + 20 or more |
 | `stripe-key` | `sk_live_ sk_test_ rk_… pk_…` |
+| `webhook-secret` | `whsec_` + 16 or more |
+| `gitlab-token` | `glpat-` + 16 or more |
+| `cloudflare-token` | `cfut_ cfat_ cfk_` + 20 or more |
 | `google-api-key` | `AIza` + 35 |
 | `npm-token` | `npm_` + 36 |
 | `jwt` | three base64url parts, the first two starting `eyJ` |
+| `cookie-header` | the `name=value` pairs after `Cookie:` or `Set-Cookie:`, to the closing quote if quoted, otherwise to the end of the line |
+| `url-signature` | the value of `sig`, `signature`, `X-Amz-Signature` or `X-Goog-Signature` in a URL query |
 | `authorization-header` | the value after `Authorization:` / `Proxy-Authorization:` with `Bearer`, `Basic`, `Token` or `Digest` (the header name is kept) |
 | `bearer-token` | the value after a bare `Bearer`: 20 characters or more with a digit among them |
 | `url-credentials` | the `user:password` before `@` in a URL (the scheme and host are kept) |

@@ -107,6 +107,27 @@ test('assertNoSecrets fails closed with the kind and JSON path, never the secret
   assert.doesNotThrow(() => assertNoSecrets({ a: MARK('github-token'), password: MARK('sensitive-field') }));
 });
 
+test('cookie headers and signed URLs lose the credential and nothing outside it', () => {
+  const [a, b] = [filler('c1', 20), filler('c2', 20)];
+  const slackApp = ['xa', 'pp-1-', filler('xapp', 30)].join('');
+  for (const [text, want] of [
+    [`Cookie: session=${a}; id="${b}"\nnext line`, 'Cookie: [REDACTED:cookie-header]\nnext line'],
+    [`set-cookie: sid=${a}; Path=/; HttpOnly`, 'set-cookie: [REDACTED:cookie-header]'],
+    [`{"cookie": "sid=${a}", "x": "a=b"}`, '{"cookie": "[REDACTED:cookie-header]", "x": "a=b"}'],
+    [`Cookie: [REDACTED:x] session=${a}`, 'Cookie: [REDACTED:cookie-header]'],
+    [`https://h.test/z?sp=r&sig=${a}%3D&se=1 ok`, 'https://h.test/z?sp=r&sig=[REDACTED:url-signature]&se=1 ok'],
+    [`https://h.test/z?X-Amz-Signature=${a}`, 'https://h.test/z?X-Amz-Signature=[REDACTED:url-signature]'],
+    [slackApp, '[REDACTED:slack-token]'],
+    // Not credentials.
+    ['cookie: consent banner', 'cookie: consent banner'],
+    ['a signature = b, design=1', 'a signature = b, design=1'],
+  ]) {
+    const { text: out } = redactString(text);
+    assert.equal(out, want);
+    assert.equal(redactString(out).text, out, 'a second pass changes nothing');
+  }
+});
+
 test('every pattern has a positive case in the fixture or here, and each kind is named once', () => {
   const kinds = PATTERNS.map((p) => p.kind);
   assert.equal(new Set(kinds).size, kinds.length);
@@ -115,6 +136,11 @@ test('every pattern has a positive case in the fixture or here, and each kind is
     'slack-token': ['xo', 'xb-', filler('sl', 24)].join(''),
     'stripe-key': ['sk', '_live_', filler('st', 24)].join(''),
     'google-api-key': ['AI', 'za', filler('g', 35)].join(''),
+    'webhook-secret': ['wh', 'sec_', filler('wh', 32)].join(''),
+    'gitlab-token': ['gl', 'pat-', filler('gl', 20)].join(''),
+    'cloudflare-token': ['cf', 'ut_', filler('cf', 40)].join(''),
+    'cookie-header': `Cookie: session=${filler('ck', 24)}; theme=dark`,
+    'url-signature': `https://x.blob.core.windows.net/a.zip?se=2026&sig=${filler('sig', 40)}&sp=r`,
     'npm-token': ['np', 'm_', filler('n', 36)].join(''),
     'bearer-token': `Bearer ${SECRETS.BEARER}`,
     assignment: `DB_PASSWORD=${filler('db', 12)}`,
@@ -183,6 +209,10 @@ test('worst-case strings at the 256 KiB string limit are scanned in linear time'
     'eyJ' + 'a'.repeat(n - 10) + '.',
     'https://' + 'u:'.repeat((n - 8) / 2),
     'x'.repeat(n),
+    'cookie:'.repeat(Math.floor(n / 7)),
+    `cookie:${' a'.repeat((n - 8) / 2)}`,
+    '?sig='.repeat(Math.floor(n / 5)),
+    '&signature=aaaaaaa'.repeat(Math.floor(n / 18)),
   ];
   for (const s of inputs) {
     const started = performance.now();
