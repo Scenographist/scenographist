@@ -40,12 +40,14 @@ asking makes a first one. Sightlines and side by side stay in Takes.
 ## Names on the canvas (#5, #156, #543)
 
 Guided and Field write object names on the scene, the selected one first. In Plan
-they also draw the rooms, the visitor route and its numbered stops, and count them
-over the scale bar. A name that would lie over another is left out until the view
+they also draw the rooms, the visitor route and its numbered stops, and say how
+many there are. A name that would lie over another is left out until the view
 moves. The selection's three measurements join its name when they would overlap.
-The names are hidden from screen readers, because the lists beside the scene have
-them all. Commands has "hide names on the canvas", kept in this browser. Advanced
-is as it was, with its planning view.
+On a phone, Guided writes only the selected name, rooms and stops, so that 55% of
+the screen stays clear. The names are hidden from screen readers, because the lists
+beside the scene have the objects. Commands has "hide names on the canvas", kept in
+this browser. Advanced is as it was, with its planning view. Take thumbnails and
+Compare have their own camera and draw none of this.
 
 ## Fresh evidence
 

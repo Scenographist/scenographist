@@ -6,30 +6,48 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Scene, SceneObject } from "@shared/scene";
+import { rotate } from "@shared/lens/geometry";
 import { segmentZones } from "@shared/lens/experience/planar";
 import { experienceOf, type SavedExperiencePlan } from "@shared/lens/experience/saved";
 import { useShortcut } from "@/lib/shortcuts";
-import { formatLength, useDisplayUnits } from "@/lib/units";
-import { footprint } from "./object-list-model";
+import { useDisplayUnits } from "@/lib/units";
 import { viewportBridge } from "./viewport-bridge";
+
+/** A long name still leaves room for its measurements. */
+export const shortName = (text: string) => (text.length > 32 ? `${text.slice(0, 31).trimEnd()}…` : text);
+/** Kept apart from what follows it, so a name read from the right does not turn the measurements round. */
+export const nameAndSize = (text: string, size: string) => `\u2068${shortName(text)}\u2069 · ${size}`;
 
 export interface CanvasName {
   id: string;
   kind: "selected" | "object" | "room" | "stop" | "route";
   text: string;
-  /** Written after the name when its measurements have no room of their own. */
-  size?: string;
+  /** The object it names: a selected one is followed while it is dragged. */
+  objectId?: string;
   /** Where it belongs, in scene metres. An object's name goes above it, or below; a room's in its first corner, or the one below. */
   at: { x: number; y: number; z: number };
   below?: { x: number; y: number; z: number };
+  /** A room's other side: off the canvas altogether, it is not named at its edge. */
+  far?: { x: number; y: number; z: number };
 }
 /** More names than this say nothing at any zoom; the largest objects keep theirs. */
 export const MAX_NAMES = 60;
+/** Rooms, and stops, written at most. */
+const MAX_PLAN = 100;
 const UNNAMED = new Set(["world", "part"]);
 
 const planOf = (scene: Pick<Scene, "settings">): SavedExperiencePlan | null => { try { return experienceOf(scene); } catch { return null; } };
 type Point = { x: number; z: number };
 
+/** A point well inside an outline, also a concave one: the middle of its widest stretch, halfway down. */
+function middleOf(outline: Point[]): Point {
+  const xs = outline.map((p) => p.x), zs = outline.map((p) => p.z), left = Math.min(...xs) - 1, width = Math.max(...xs) + 1 - left, top = Math.min(...zs), depth = Math.max(...zs) - top;
+  for (const part of [0.5, 0.37, 0.63, 0.21, 0.79]) {
+    const z = top + depth * part, widest = segmentZones({ x: left, z }, { x: left + width, z }, outline).reduce((best, s) => (s.end - s.start > best.end - best.start ? s : best), { start: 0, end: 0 });
+    if (widest.end > widest.start) return { x: left + (width * (widest.start + widest.end)) / 2, z };
+  }
+  return outline[0];
+}
 /** Each stop where the route is halfway through its room, visit after visit; the room's middle when the route misses it. */
 export function stopPoints(plan: SavedExperiencePlan, route: SavedExperiencePlan["routes"][number]): Point[] {
   const lengths = route.points.slice(1).map((b, i) => Math.hypot(b.x - route.points[i].x, b.z - route.points[i].z));
@@ -45,7 +63,7 @@ export function stopPoints(plan: SavedExperiencePlan, route: SavedExperiencePlan
     return route.points[0];
   };
   let from = -1;
-  return route.zoneIds.map((id) => {
+  return route.zoneIds.map((id, visit) => {
     const outline = plan.zones.find((z) => z.id === id)?.outline ?? [];
     const spans: { start: number; end: number }[] = [];
     let before = 0;
@@ -58,7 +76,11 @@ export function stopPoints(plan: SavedExperiencePlan, route: SavedExperiencePlan
     });
     const next = spans.map((s) => (s.start + s.end) / 2).find((middle) => middle > from + 1e-6);
     if (next !== undefined) { from = next; return pointAt(next); }
-    return outline.length ? { x: outline.reduce((n, p) => n + p.x, 0) / outline.length, z: outline.reduce((n, p) => n + p.z, 0) / outline.length } : route.points[0];
+    // A room inside another, already passed on the way: where the route crosses it.
+    // One that is visited again without being passed again has its own middle, not the first visit's place.
+    const passed = spans[spans.length - 1];
+    if (passed && !route.zoneIds.slice(0, visit).includes(id)) return pointAt((passed.start + passed.end) / 2);
+    return outline.length > 2 ? middleOf(outline) : route.points[0];
   });
 }
 
@@ -71,29 +93,33 @@ export function planCaption(scene: Pick<Scene, "settings">) {
 }
 
 function objectName(o: SceneObject, selected: boolean): CanvasName {
-  const box = footprint(o), top = o.position.y + o.size.height / 2, y = o.position.y - o.size.height / 2;
-  const size = [o.size.width, o.size.depth, o.size.height].map((v) => formatLength(v)).join(" × ");
-  return { id: `object-${o.id}`, kind: selected ? "selected" : "object", text: o.name, ...(selected ? { size } : {}),
-    at: { x: o.position.x, y: top, z: o.position.z }, below: { x: o.position.x, y, z: box.maxZ } };
+  const { width: w, height: h, depth: d } = o.size;
+  const edges = [{ x: w / 2, y: 0, z: 0 }, { x: 0, y: h / 2, z: 0 }, { x: 0, y: 0, z: d / 2 }].map((e) => rotate(e, o.rotation));
+  const up = edges.reduce((n, e) => n + Math.abs(e.y), 0), front = edges.reduce((n, e) => n + Math.abs(e.z), 0), { x, y, z } = o.position;
+  return { id: `object-${o.id}`, objectId: o.id, kind: selected ? "selected" : "object", text: o.name.trim(), at: { x, y: y + up, z }, below: { x, y: y - up, z: z + front } };
 }
-/** In the order they are given a place: the selection, the rooms and stops, then objects from the largest. */
+/** The outline's own corner nearest the top left, or the bottom left: a concave room's box has corners outside it. */
+const corner = (outline: Point[], way: 1 | -1) => outline.reduce((best, p) => ((p.z - best.z) * way < 0 || (p.z === best.z && p.x < best.x) ? p : best));
+/** In the order they are given a place: the selection, the stops, the rooms, then objects from the largest. */
 export function canvasNames(scene: Pick<Scene, "objects" | "settings">, selected: string[], plan: boolean, few = false): CanvasName[] {
   const named = scene.objects.filter((o) => o.visible && !UNNAMED.has(o.kind) && o.name.trim());
   const chosen = named.filter((o) => selected.includes(o.id));
   const area = (o: SceneObject) => o.size.width * o.size.depth + o.size.height * Math.max(o.size.width, o.size.depth);
   const rest = named.filter((o) => !selected.includes(o.id)).sort((a, b) => area(b) - area(a));
-  const saved = plan ? planOf(scene) : null, many = (saved?.routes.length ?? 0) > 1;
+  const saved = plan ? planOf(scene) : null, many = (saved?.routes.length ?? 0) > 1, letter = (r: number) => (r < 26 ? String.fromCharCode(65 + r) : `${r + 1}-`);
+  // Rooms that carry their own number keep it, and the others are not given one beside it.
+  const numbered = saved?.zones.some((zone) => /^room\s*\d/i.test(zone.name));
+  let stops = 0;
   return [
     ...chosen.slice(0, MAX_NAMES).map((o) => objectName(o, true)),
-    ...(saved?.zones ?? []).map((zone, i): CanvasName => ({ id: `room-${zone.id}`, kind: "room", text: /^room\b/i.test(zone.name) ? zone.name : `Room ${i + 1} · ${zone.name}`,
-      at: { x: Math.min(...zone.outline.map((p) => p.x)), y: 0, z: Math.min(...zone.outline.map((p) => p.z)) },
-      below: { x: Math.min(...zone.outline.map((p) => p.x)), y: 0, z: Math.max(...zone.outline.map((p) => p.z)) } })),
-    ...(saved?.routes ?? []).flatMap((route, r) => stopPoints(saved!, route).map((p, i): CanvasName => ({ id: `stop-${route.stopIds[i]}`, kind: "stop", text: `${many ? String.fromCharCode(65 + (r % 26)) : ""}${i + 1}`, at: { x: p.x, y: 0, z: p.z } }))),
+    ...(saved?.routes ?? []).flatMap((route, r) => (stops >= MAX_PLAN ? [] : stopPoints(saved!, route).slice(0, MAX_PLAN - stops)).map((p, i): CanvasName => ({ id: `stop-${route.stopIds[i]}`, kind: "stop", text: `${many ? letter(r) : ""}${(stops++, i + 1)}`, at: { x: p.x, y: 0, z: p.z } }))),
+    ...(saved?.zones ?? []).slice(0, MAX_PLAN).map((zone, i): CanvasName => ({ id: `room-${zone.id}`, kind: "room", text: numbered || /^room\b/i.test(zone.name) ? zone.name : `Room ${i + 1} · ${zone.name}`,
+      at: { ...corner(zone.outline, 1), y: 0 }, below: { ...corner(zone.outline, -1), y: 0 }, far: { x: Math.max(...zone.outline.map((p) => p.x)), y: 0, z: Math.max(...zone.outline.map((p) => p.z)) } })),
     // A phone keeps 55% of its screen clear for the scene (#5): there the list below has the other names.
     ...(few ? [] : rest).slice(0, Math.max(0, MAX_NAMES - chosen.length)).map((o) => objectName(o, false)),
     ...(saved?.routes ?? []).filter((r) => r.points.length > 1).map((route, r): CanvasName => {
       const legs = route.points.slice(1).map((b, i) => ({ a: route.points[i], b })), long = legs.reduce((m, l) => (Math.hypot(l.b.x - l.a.x, l.b.z - l.a.z) > Math.hypot(m.b.x - m.a.x, m.b.z - m.a.z) ? l : m));
-      return { id: `route-${route.id}`, kind: "route", text: many ? `${String.fromCharCode(65 + (r % 26))} · ${route.name}` : route.name, at: { x: long.a.x * 0.7 + long.b.x * 0.3, y: 0, z: long.a.z * 0.7 + long.b.z * 0.3 } };
+      return { id: `route-${route.id}`, kind: "route", text: many ? `${letter(r)} · ${route.name}` : route.name, at: { x: long.a.x * 0.7 + long.b.x * 0.3, y: 0, z: long.a.z * 0.7 + long.b.z * 0.3 } };
     }),
   ];
 }
@@ -130,6 +156,7 @@ export const NAMES_KEY = "scenographist.canvas-names";
 const stored = () => { try { return window.localStorage.getItem(NAMES_KEY) !== "off"; } catch { return true; } };
 /** The names, the plan's lines and its caption for one Studio view, with the command that hides them. */
 export function useCanvasNames(scene: Scene, selected: string[], view: "plan" | "perspective", { active = true, few = false } = {}) {
+  // The viewport writes lengths itself: it is told to draw again when the units change.
   const units = useDisplayUnits(), [shown, setShown] = useState(stored);
   const toggle = useCallback(() => setShown((was) => {
     try { window.localStorage.setItem(NAMES_KEY, was ? "off" : "on"); } catch { /* This visit only. */ }
@@ -144,5 +171,6 @@ export function useCanvasNames(scene: Scene, selected: string[], view: "plan" | 
     return () => viewportBridge.setOverlay("canvas-plan", null);
   }, [saved]);
   const names = useMemo(() => (on ? canvasNames(scene, selected, plan, few) : undefined), [scene.objects, scene.settings, selected.join(), plan, few, on, units]);
-  return { names, caption: saved ? planCaption(scene) : "" };
+  const caption = useMemo(() => (saved ? planCaption(scene) : ""), [saved]);
+  return { names, caption };
 }
