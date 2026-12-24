@@ -10,6 +10,7 @@ import {
   type CommandModelRequest,
   type PlanRow,
 } from "../services/sceneCommands";
+import { proposeCadPart } from "../../shared/cad-part";
 import { findTool, sceneTools } from "../../shared/scene-tools";
 import { defaultBlockoutSettings, operationSchema, type Scene, type SceneLog } from "../../shared/scene";
 
@@ -379,6 +380,20 @@ describe("one command per operation id, and no undo over later edits (#552)", ()
     expect((await guarded([lower], { operationId: "x", baseRevision: 1 })).status).toBe(400);
     expect((await guarded([lower], { operationId: crypto.randomUUID() })).status).toBe(400);
   });
+
+  it("answers once when the scene refuses a CAD part, instead of retrying without end", async () => {
+    const spec = proposeCadPart("panel width 2000mm depth 10cm height 1m");
+    const made = await call(`/api/scenes/${scene.id}/cad-parts/apply`, json("POST", { operationId: "panel", baseRevision: scene.revision, spec }));
+    expect(made.status).toBe(200);
+    const { objectId } = (await made.json()) as { objectId: string };
+    const before = await getScene(user, scene.id);
+    const resize = { tool: "resize", input: { id: objectId, size: { width: 1, depth: 0.1, height: 1 } } };
+    const res = await guarded([resize], guard(before.revision));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: expect.stringContaining("Use CAD Apply") });
+    expect(await getScene(user, scene.id)).toEqual(before);
+    expect(await commandRows()).toHaveLength(0);
+  }, 10_000);
 
   it.each([
     ["moved again", [{ type: "move", id: "truss", position: { x: 1, y: 8, z: 0 } }]],
