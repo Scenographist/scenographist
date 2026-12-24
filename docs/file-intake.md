@@ -14,6 +14,10 @@
 
 `application/octet-stream` accepts any bytes.
 
+## Storage limit per account (#580)
+
+`ACCOUNT_STORAGE_LIMIT_BYTES` sets the most bytes one account may store. It is unset, so there is no limit until the owner chooses one. With it set, the three upload routes and the Drive import answer 413 when a file does not fit. A value that is not a positive whole number refuses all uploads. Generated files count towards the total but are never refused. Uploads running at the same moment do not see each other, so an account can go over by the files in flight.
+
 ## What this does not do
 
 - **No malware scan.** Every entry says `"scanned": false`. The quarantine code in `worker/services/project-quarantine.ts` can hold a file until a scanner answers, but no route uses it and no scanner is approved.
