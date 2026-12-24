@@ -1,43 +1,83 @@
 /**
- * Walking any scene at eye height (#5, #543). The solids a person meets: walls
- * with their openings cut out, stairs as steps, ramps as thin slabs, and turned
- * objects in small pieces, so a wall at 30° does not block the square around it.
- * Rooms drawn as volumes are space, not solids. A generated model is its box.
+ * Walking any scene at eye height (#5, #543). The person is an upright
+ * cylinder; what they meet are boxes turned the way they stand: walls with
+ * their doors cut out, stairs as steps, ramps and raked floors as slopes, and
+ * native assets. Rooms drawn as volumes are space, not solids. A generated
+ * model is its box. Game's own Blockout walk keeps collision.ts, which matches
+ * the colliders it exports.
  * A look at the scene from inside, not an accessibility or egress check.
  */
+import { composeNativeWorld, NATIVE_COMPOSITION_KEY } from "../../native/composition";
+import { compileNativeRecipe } from "../../native/recipe";
 import { partVisible } from "../../part-tree";
 import { stairSteps, type Scene, type SceneObject } from "../../scene";
 import { experienceOf } from "../experience/saved";
-import { rotate, unrotate, type Vec3 } from "../geometry";
-import { stepCapsule, type Collider } from "./collision";
+import { openingType, rotate, unrotate, type Vec3 } from "../geometry";
 import { gamesSettings } from "./schema";
 
 /** A standing adult, unhurried; a game scene uses its own player metrics. */
-export const WALKER = { capsuleHeight: 1.8, capsuleRadius: 0.25, stepHeight: 0.25, eyeHeight: 1.6, speed: 1.4, fast: 3 };
+export const WALKER = { capsuleHeight: 1.8, capsuleRadius: 0.25, stepHeight: 0.25, eyeHeight: 1.6, slopeLimit: 45, speed: 1.4, fast: 3 };
 export type Walker = typeof WALKER;
 export function walkerFor(scene: Pick<Scene, "discipline" | "settings">): Walker {
   if (scene.discipline !== "game") return WALKER;
-  const { capsuleHeight, capsuleRadius, stepHeight, eyeHeight, runSpeed } = gamesSettings(scene);
-  return { capsuleHeight, capsuleRadius, stepHeight, eyeHeight, speed: runSpeed / 2, fast: runSpeed };
+  const { capsuleHeight, capsuleRadius, stepHeight, eyeHeight, slopeLimit, runSpeed } = gamesSettings(scene);
+  return { capsuleHeight, capsuleRadius, stepHeight, eyeHeight, slopeLimit, speed: runSpeed / 2, fast: runSpeed };
 }
 
-const PIECE = 0.25, MAX_PIECES = 400, EPS = 1e-6;
-interface LocalBox { min: Vec3; max: Vec3 }
-const centre = (b: LocalBox): Vec3 => ({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, z: (b.min.z + b.max.z) / 2 });
-const extent = (b: LocalBox) => ({ width: b.max.x - b.min.x, height: b.max.y - b.min.y, depth: b.max.z - b.min.z });
-const whole = ({ width: w, height: h, depth: d }: SceneObject["size"]): LocalBox => ({ min: { x: -w / 2, y: -h / 2, z: -d / 2 }, max: { x: w / 2, y: h / 2, z: d / 2 } });
-const level = (o: SceneObject) => Math.abs(o.rotation.x) < 0.01 && Math.abs(o.rotation.z) < 0.01;
-const NOT_SOLID = new Set(["world", "opening", "figure", "camera", "fixture", "lighting_position", "seating_block", "volume"]);
+/** An upright box, turned in plan: `u` and `v` are its two directions there. Its top may slope. */
+export interface WalkSolid {
+  x: number; z: number;
+  u: { x: number; z: number }; v: { x: number; z: number };
+  halfU: number; halfV: number;
+  low: number;
+  /** Top height at the middle, and how much it rises for each metre of x and z. */
+  top: number; riseX: number; riseZ: number;
+  /** Somewhere a walk can begin when the floor itself is covered. */
+  deck: boolean;
+}
 
-/** The openings that lie in a wall: its children, and those drawn into it that have no parent yet. */
-function holesIn(wall: SceneObject, openings: SceneObject[]): LocalBox[] {
+const EPS = 1e-6, STRAIGHT = Math.cos((2 * Math.PI) / 180);
+const add = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z });
+const size = (a: Vec3) => Math.hypot(a.x, a.y, a.z);
+
+/** The solid for a box given by its centre and three half edges, however it is turned. */
+function solidOf(centre: Vec3, edges: [Vec3, Vec3, Vec3], deck = false): WalkSolid | null {
+  const lengths = edges.map(size);
+  if (lengths.some((l) => !(l > EPS))) return null;
+  const steep = edges.map((e, i) => Math.abs(e.y) / lengths[i]);
+  const up = steep.indexOf(Math.max(...steep)), [a, b] = [0, 1, 2].filter((i) => i !== up);
+  const flat = (i: number) => { const l = Math.hypot(edges[i].x, edges[i].z) || 1; return { x: edges[i].x / l, z: edges[i].z / l }; };
+  const wide = lengths[up] < 0.25 && Math.min(lengths[a], lengths[b]) > 1;
+  if (steep[up] >= STRAIGHT)
+    return { x: centre.x, z: centre.z, u: flat(a), v: flat(b), halfU: lengths[a], halfV: lengths[b], low: centre.y - lengths[up], top: centre.y + lengths[up], riseX: 0, riseZ: 0, deck: deck || wide };
+  // A raked floor or a leaning board: thin, and nearer flat than upright.
+  const sign = Math.sign(edges[up].y) || 1, normal = { x: (edges[up].x * sign) / lengths[up], y: steep[up], z: (edges[up].z * sign) / lengths[up] };
+  const half = { x: edges.reduce((n, e) => n + Math.abs(e.x), 0), y: edges.reduce((n, e) => n + Math.abs(e.y), 0), z: edges.reduce((n, e) => n + Math.abs(e.z), 0) };
+  if (steep[up] > Math.SQRT1_2 && lengths[up] * 4 < Math.min(lengths[a], lengths[b])) {
+    const u = flat(a), v = flat(b), square = Math.abs(u.x * v.x + u.z * v.z) < 0.02;
+    return { x: centre.x, z: centre.z, u: square ? u : { x: 1, z: 0 }, v: square ? v : { x: 0, z: 1 },
+      halfU: square ? Math.hypot(edges[a].x, edges[a].z) : half.x, halfV: square ? Math.hypot(edges[b].x, edges[b].z) : half.z,
+      low: centre.y - half.y, top: centre.y + lengths[up] / normal.y, riseX: -normal.x / normal.y, riseZ: -normal.z / normal.y, deck: deck || wide };
+  }
+  // Anything else that leans is the box round it.
+  return { x: centre.x, z: centre.z, u: { x: 1, z: 0 }, v: { x: 0, z: 1 }, halfU: half.x, halfV: half.z, low: centre.y - half.y, top: centre.y + half.y, riseX: 0, riseZ: 0, deck: false };
+}
+
+interface LocalBox { min: Vec3; max: Vec3 }
+const whole = ({ width: w, height: h, depth: d }: SceneObject["size"]): LocalBox => ({ min: { x: -w / 2, y: -h / 2, z: -d / 2 }, max: { x: w / 2, y: h / 2, z: d / 2 } });
+const NOT_SOLID = new Set(["world", "opening", "figure", "camera", "fixture", "lighting_position", "seating_block", "volume"]);
+const DECKS = new Set(["platform", "stepped_platform"]);
+
+/** The doorways that lie in a wall: its children, and those drawn into it that have no parent yet. */
+function holesIn(wall: SceneObject, doors: SceneObject[]): LocalBox[] {
   const along = wall.size.width >= wall.size.depth ? "x" : "z", across = along === "x" ? "z" : "x", own = whole(wall.size);
-  return openings.flatMap((o) => {
+  return doors.flatMap((o) => {
     if (o.parentId && o.parentId !== wall.id) return [];
     const at = unrotate({ x: o.position.x - wall.position.x, y: o.position.y - wall.position.y, z: o.position.z - wall.position.z }, wall.rotation);
-    const axis = unrotate(rotate({ x: o.size.width >= o.size.depth ? 1 : 0, y: 0, z: o.size.width >= o.size.depth ? 0 : 1 }, o.rotation), wall.rotation);
-    if (Math.abs(axis[across]) > 0.02 || Math.abs(at[across]) > (own.max[across] - own.min[across]) / 2 + EPS) return [];
-    const half = Math.max(o.size.width, o.size.depth) / 2;
+    const wide = unrotate(rotate({ x: o.size.width / 2, y: 0, z: 0 }, o.rotation), wall.rotation), deep = unrotate(rotate({ x: 0, y: 0, z: o.size.depth / 2 }, o.rotation), wall.rotation);
+    const half = Math.abs(wide[along]) + Math.abs(deep[along]), through = Math.abs(wide[across]) + Math.abs(deep[across]), away = Math.abs(at[across]) - own.max[across];
+    // Its own wall's door may sit a little proud of it; a loose one must be in the wall and square to it.
+    if (o.parentId ? away >= through : away > EPS || Math.min(Math.abs(wide[along]), Math.abs(wide[across])) > 0.03 * (o.size.width / 2)) return [];
     const hole = { min: { ...own.min }, max: { ...own.max } };
     hole.min[along] = Math.max(own.min[along], at[along] - half);
     hole.max[along] = Math.min(own.max[along], at[along] + half);
@@ -56,12 +96,12 @@ function cut(box: LocalBox, hole: LocalBox, along: "x" | "z"): LocalBox[] {
     .filter((b) => b.max[along] - b.min[along] > EPS && b.max.y - b.min.y > EPS);
 }
 
-function localBoxes(o: SceneObject, openings: SceneObject[]): LocalBox[] {
+function localBoxes(o: SceneObject, doors: SceneObject[]): LocalBox[] {
   const box = whole(o.size), { width, depth, height } = o.size;
-  if (!level(o) || o.asset) return [box];
+  if (o.asset) return [box];
   if (o.kind === "wall") {
     const along = width >= depth ? "x" : "z";
-    return holesIn(o, openings).reduce((left, hole) => left.flatMap((b) => cut(b, hole, along)), [box]);
+    return holesIn(o, doors).reduce((left, hole) => left.flatMap((b) => cut(b, hole, along)), [box]);
   }
   if (o.kind === "stair") {
     // As primitives.ts draws it: solid blocks from the floor, low at -Z.
@@ -70,74 +110,129 @@ function localBoxes(o: SceneObject, openings: SceneObject[]): LocalBox[] {
     return Array.from({ length: steps }, (_, i) => ({ min: { x: -width / 2, y: -height / 2, z: -depth / 2 + going * i },
       max: { x: width / 2, y: -height / 2 + rise * (i + 1), z: i === steps - 1 ? depth / 2 : -depth / 2 + going * (i + 1) } }));
   }
-  if (o.kind === "ramp") {
-    const n = Math.min(MAX_PIECES, Math.max(1, Math.ceil(Math.max(depth, height) / 0.1)));
-    return Array.from({ length: n }, (_, i) => ({ min: { x: -width / 2, y: -height / 2, z: -depth / 2 + (depth * i) / n },
-      max: { x: width / 2, y: -height / 2 + (height * (i + 0.5)) / n, z: -depth / 2 + (depth * (i + 1)) / n } }));
-  }
   return [box];
 }
-/** Square to the scene as it is; otherwise in pieces small enough to follow the turn. */
-function pieces(b: LocalBox, o: SceneObject): LocalBox[] {
-  const turn = ((o.rotation.y % 90) + 90) % 90;
-  if (!level(o) || turn < 0.01 || turn > 89.99) return [b];
-  const { width, depth } = extent(b), side = Math.max(PIECE, Math.sqrt((width * depth) / MAX_PIECES));
-  const nx = Math.ceil(width / side), nz = Math.ceil(depth / side);
-  return Array.from({ length: nx * nz }, (_, i) => {
-    const x = i % nx, z = Math.floor(i / nx);
-    return { min: { x: b.min.x + (width * x) / nx, y: b.min.y, z: b.min.z + (depth * z) / nz }, max: { x: b.min.x + (width * (x + 1)) / nx, y: b.max.y, z: b.min.z + (depth * (z + 1)) / nz } };
+
+function objectSolids(o: SceneObject, doors: SceneObject[]): WalkSolid[] {
+  const solids = localBoxes(o, doors).flatMap((b) => {
+    const middle = rotate({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, z: (b.min.z + b.max.z) / 2 }, o.rotation);
+    return solidOf(add(o.position, middle), [rotate({ x: (b.max.x - b.min.x) / 2, y: 0, z: 0 }, o.rotation), rotate({ x: 0, y: (b.max.y - b.min.y) / 2, z: 0 }, o.rotation),
+      rotate({ x: 0, y: 0, z: (b.max.z - b.min.z) / 2 }, o.rotation)], DECKS.has(o.kind) && !o.asset) ?? [];
   });
+  // A ramp rises along its local +Z, from its foot to its full height.
+  if (o.kind === "ramp" && !o.asset && rotate({ x: 0, y: 1, z: 0 }, o.rotation).y >= STRAIGHT) {
+    const up = rotate({ x: 0, y: 0, z: 1 }, o.rotation), rise = o.size.height / o.size.depth;
+    return solids.map((s) => ({ ...s, top: o.position.y, riseX: up.x * rise, riseZ: up.z * rise }));
+  }
+  return solids;
+}
+/** Native assets are drawn from the same analytic boxes (native-starters.tsx). */
+function nativeSolids(settings: Scene["settings"]): WalkSolid[] {
+  if (!settings[NATIVE_COMPOSITION_KEY]) return [];
+  try {
+    const { world, instances } = composeNativeWorld(settings[NATIVE_COMPOSITION_KEY]);
+    const features = new Map(world.definitions.map((recipe) => [recipe.id, compileNativeRecipe(recipe).features]));
+    return instances.flatMap((instance) => {
+      const m = instance.worldMatrix, column = (i: number, by: number): Vec3 => ({ x: m[i] * by, y: m[i + 1] * by, z: m[i + 2] * by });
+      return (instance.definitionId === null ? [] : features.get(instance.definitionId) ?? []).flatMap(({ size: [w, h, d], center: [x, y, z] }) =>
+        solidOf([column(0, x), column(4, y), column(8, z)].reduce(add, { x: m[12], y: m[13], z: m[14] }), [column(0, w / 2), column(4, h / 2), column(8, d / 2)]) ?? []);
+    });
+  } catch { return []; } // What cannot be composed is not drawn either.
 }
 
-export function walkSolids(objects: SceneObject[]): Collider[] {
-  const byId = new Map(objects.map((o) => [o.id, o]));
+export function walkSolids(scene: Pick<Scene, "objects" | "settings">): WalkSolid[] {
+  const { objects } = scene, byId = new Map(objects.map((o) => [o.id, o]));
   const visible = objects.filter((o) => partVisible(objects, o, byId));
-  const openings = visible.filter((o) => o.kind === "opening" && level(o));
-  return visible.filter((o) => !NOT_SOLID.has(o.kind)).flatMap((o) => localBoxes(o, openings).flatMap((b) => pieces(b, o)).map((b): Collider => {
-    const c = rotate(centre(b), o.rotation);
-    return { objectId: o.id, shape: "box", position: { x: o.position.x + c.x, y: o.position.y + c.y, z: o.position.z + c.z }, rotation: o.rotation, size: extent(b), visualOnly: o.provenance === "visual only" || o.asset !== null };
-  }));
+  // A window is glass, also when it reaches the floor.
+  const doors = visible.filter((o) => o.kind === "opening" && openingType(o) === "door");
+  return [...visible.filter((o) => !NOT_SOLID.has(o.kind)).flatMap((o) => objectSolids(o, doors)), ...nativeSolids(scene.settings)];
 }
 
-/** Only what is close enough to matter to one step. */
-const near = (list: Collider[], p: Vec3, reach: number) =>
-  list.filter((c) => Math.hypot(c.position.x - p.x, c.position.z - p.z) <= Math.hypot(c.size.width, c.size.depth, c.size.height) / 2 + reach);
-const inside = (bounds: Scene["bounds"], p: { x: number; z: number }) => ({
+/** The nearest point of a solid's plan to somebody, and how far they are from it (negative inside). */
+function nearest(s: WalkSolid, x: number, z: number) {
+  const dx = x - s.x, dz = z - s.z, a = dx * s.u.x + dz * s.u.z, b = dx * s.v.x + dz * s.v.z;
+  const na = Math.min(s.halfU, Math.max(-s.halfU, a)), nb = Math.min(s.halfV, Math.max(-s.halfV, b));
+  const inside = na === a && nb === b;
+  const rx = na * s.u.x + nb * s.v.x, rz = na * s.u.z + nb * s.v.z;
+  return { away: inside ? -Math.min(s.halfU - Math.abs(a), s.halfV - Math.abs(b)) : Math.hypot(a - na, b - nb), outX: dx - rx, outZ: dz - rz, top: s.top + s.riseX * rx + s.riseZ * rz };
+}
+const tooSteep = (s: WalkSolid, who: Walker) => Math.hypot(s.riseX, s.riseZ) > Math.tan((who.slopeLimit * Math.PI) / 180) + EPS;
+const highest = (s: WalkSolid) => s.top + Math.abs(s.riseX * s.u.x + s.riseZ * s.u.z) * s.halfU + Math.abs(s.riseX * s.v.x + s.riseZ * s.v.z) * s.halfV;
+
+/** Standing at a place with the feet at about `y`: the height of the ground there, or what is in the way. */
+function stand(x: number, y: number, z: number, list: WalkSolid[], who: Walker, from?: { x: number; z: number }): { y: number } | { by: WalkSolid } {
+  let ground = 0;
+  const over: WalkSolid[] = [];
+  for (const s of list) {
+    const at = nearest(s, x, z);
+    if (at.away >= who.capsuleRadius - EPS) continue;
+    if (s.low >= y + who.capsuleHeight - EPS) { over.push(s); continue; }
+    const top = tooSteep(s, who) ? highest(s) : at.top;
+    if (top - y > who.stepHeight + EPS) {
+      // Something put on top of somebody lets them out, not further in.
+      if (from) { const was = nearest(s, from.x, from.z).away; if (was < who.capsuleRadius - EPS && at.away > was + EPS) continue; }
+      return { by: s };
+    }
+    ground = Math.max(ground, top);
+  }
+  const head = over.find((s) => s.low < ground + who.capsuleHeight - EPS);
+  return head ? { by: head } : { y: ground };
+}
+
+const within = (bounds: Scene["bounds"], p: { x: number; z: number }) => ({
   x: Math.min(bounds.width / 2, Math.max(-bounds.width / 2, p.x)), z: Math.min(bounds.depth / 2, Math.max(-bounds.depth / 2, p.z)) });
 
-/** One step, sliding along what is in the way instead of stopping dead. */
-export function walkStep(p: Vec3, move: { x: number; z: number }, list: Collider[], who: Walker, bounds: Scene["bounds"]): Vec3 {
-  const to = inside(bounds, { x: p.x + move.x, z: p.z + move.z }), dx = to.x - p.x, dz = to.z - p.z;
-  if (!dx && !dz) return p;
-  const close = near(list, p, Math.hypot(dx, dz) + who.capsuleRadius + 0.1);
-  for (const part of [{ x: dx, z: dz }, { x: dx, z: 0 }, { x: 0, z: dz }]) {
-    if (!part.x && !part.z) continue;
-    const next = stepCapsule(p, part, close, who);
-    if (next !== p) return next;
+/** One move, sliding along what is in the way instead of stopping dead. The same `p` when nothing moved. */
+export function walkStep(p: Vec3, move: { x: number; z: number }, list: WalkSolid[], who: Walker, bounds: Scene["bounds"]): Vec3 {
+  const far = Math.hypot(move.x, move.z);
+  if (!far) return p;
+  const reach = far + who.capsuleRadius, close = list.filter((s) => Math.hypot(s.x - p.x, s.z - p.z) <= s.halfU + s.halfV + reach);
+  // Short enough that no wall is thin enough to be stepped over.
+  const n = Math.ceil(far / Math.max(0.01, Math.min(0.05, who.capsuleRadius / 2)));
+  let at = p;
+  for (let i = 0; i < n; i++) {
+    let dx = move.x / n, dz = move.z / n, next: Vec3 | null = null;
+    for (let tries = 0; tries < 3 && !next; tries++) {
+      const to = within(bounds, { x: at.x + dx, z: at.z + dz });
+      if (Math.hypot(to.x - at.x, to.z - at.z) < EPS) break;
+      const ground = stand(to.x, at.y, to.z, close, who, at);
+      if ("y" in ground) { next = { ...to, y: ground.y }; break; }
+      // What is left of the move along the face, or round the corner, that was met.
+      const { outX, outZ } = nearest(ground.by, at.x, at.z), out = Math.hypot(outX, outZ);
+      if (out < EPS) break;
+      const into = (dx * outX + dz * outZ) / out;
+      if (into >= 0) break;
+      dx -= (into * outX) / out;
+      dz -= (into * outZ) / out;
+    }
+    if (!next) break;
+    at = next;
   }
-  return p;
-}
-/** Whether somebody can stand on the floor there, or on something they could step onto. */
-function standing(at: { x: number; z: number }, list: Collider[], who: Walker): Vec3 | null {
-  const p = { x: at.x, y: 0, z: at.z };
-  // A step to the same place: refused when a solid is there.
-  const next = stepCapsule(p, { x: 0, z: 0 }, near(list, p, who.capsuleRadius + 0.1), who);
-  return next === p ? null : next;
+  return at;
 }
 
 export interface WalkStart extends Vec3 { yaw: number }
 const facing = (from: { x: number; z: number }, to: { x: number; z: number }) => (Math.atan2(from.x - to.x, from.z - to.z) * 180) / Math.PI;
 /**
  * Where a walk begins: at the start of the visitor route, looking along it;
- * without a route at the middle of the front edge, looking in. When something
- * stands there, the nearest free place; null when there is none.
+ * without a route at the middle of the front edge, looking in. On the floor,
+ * or on the deck that covers it. When something stands there, the nearest free
+ * place; null when there is none.
  */
-export function walkStart(scene: Pick<Scene, "objects" | "bounds" | "settings">, list: Collider[], who: Walker): WalkStart | null {
+export function walkStart(scene: Pick<Scene, "objects" | "bounds" | "settings">, list: WalkSolid[], who: Walker): WalkStart | null {
   const { bounds } = scene;
   const route = (() => { try { return experienceOf(scene)?.routes.find((r) => r.points.length > 1)?.points; } catch { return undefined; } })();
-  const first = inside(bounds, route?.[0] ?? { x: 0, z: Math.max(0, bounds.depth / 2 - 1) });
+  const first = within(bounds, route?.[0] ?? { x: 0, z: Math.max(0, bounds.depth / 2 - 1) });
   const ahead = route?.find((q) => Math.hypot(q.x - first.x, q.z - first.z) > 0.01) ?? { x: first.x, z: first.z - 1 };
   const reach = Math.hypot(bounds.width, bounds.depth), ring = Math.max(0.5, reach / 60);
+  const standing = (x: number, z: number): Vec3 | null => {
+    const decks = list.flatMap((s) => { const at = nearest(s, x, z); return s.deck && !tooSteep(s, who) && at.away < 0 ? [at.top] : []; });
+    for (const y of [0, ...decks.sort((a, b) => a - b)]) {
+      const ground = stand(x, y, z, list, who);
+      if ("y" in ground) return { x, y: ground.y, z };
+    }
+    return null;
+  };
   // Each ring is tried from straight ahead, so a block is passed rather than stood behind.
   const heading = Math.atan2(ahead.z - first.z, ahead.x - first.x);
   for (let r = 0; r <= reach; r += ring) {
@@ -145,7 +240,7 @@ export function walkStart(scene: Pick<Scene, "objects" | "bounds" | "settings">,
     for (let i = 0; i < n; i++) {
       const at = { x: first.x + Math.cos(heading + (2 * Math.PI * i) / n) * r, z: first.z + Math.sin(heading + (2 * Math.PI * i) / n) * r };
       if (Math.abs(at.x) > bounds.width / 2 || Math.abs(at.z) > bounds.depth / 2) continue;
-      const p = standing(at, list, who);
+      const p = standing(at.x, at.z);
       if (p) return { ...p, yaw: facing(p, r ? { x: p.x + ahead.x - first.x, z: p.z + ahead.z - first.z } : ahead) };
     }
   }

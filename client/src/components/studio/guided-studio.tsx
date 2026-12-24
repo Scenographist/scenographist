@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { drawToOp } from "./blockout";
 import { SceneHistoryControls } from "./scene-history-controls";
 import { SceneWalk } from "./scene-walk";
+import { hasNativeGeometry } from "./native-starters";
 import { Viewport, type CameraPose, type ViewportTool } from "./viewport";
 import { deferredControls, editable, guidedNextAction, nudge, type GuidedNextAction, type StudioWorkspace } from "./guided-model";
 import { GuidedName } from "./guided-name";
@@ -50,6 +51,9 @@ type Direction = (typeof directions)[number]["id"];
 
 /** Focus fell to the page (its control closed): return it, but never take it
  * from a control the person has moved to in the meantime. */
+const NOTHING: string[] = [];
+/** Scenes walked since the page was opened: the handoff is their next action, also after a visit to Advanced or Field. */
+export const walkedScenes = new Set<string>();
 const focusIsFree = () => !document.activeElement || document.activeElement === document.body;
 
 export function GuidedSaveState({ pending, connection, refused, unsaved, compact = false, inline = false }: { pending: boolean; connection: string; refused?: string; unsaved?: string | null; compact?: boolean; inline?: boolean }) {
@@ -134,7 +138,11 @@ export function GuidedStudio({
   const [panelOpen, setPanelOpen] = useState(!!object && !mobile);
   const [lost, setLost] = useState(false);
   const [walking, setWalking] = useState(false);
-  const [walked, setWalked] = useState(false);
+  const [walked, setWalked] = useState(() => walkedScenes.has(scene.id));
+  // Read by the shortcuts of controls that are away during a walk.
+  const walkingNow = useRef(false);
+  walkingNow.current = walking;
+  const walkFromPlan = useRef(false);
   const [viewportNotice, setViewportNotice] = useState(false);
   // A phone held sideways: the scene is about 140 px high, with width to spare.
   const sideways = useMedia("(min-width: 560px) and (max-height: 500px)") && mobile;
@@ -305,27 +313,35 @@ export function GuidedStudio({
     if (view !== "plan") onViewChange("plan");
   }, [object, fixed, disabled, view, onViewChange]);
   // Walking is a look from inside: it needs the 3D view, and somewhere to walk.
-  const canWalk = !lost && objects.length > 0;
+  const canWalk = !lost && (objects.length > 0 || hasNativeGeometry(scene));
   const walk = () => {
-    if (!canWalk) return;
+    if (!canWalk || walking) return;
     setToolsOpen(false);
     setPlacing(false);
+    walkFromPlan.current = view === "plan";
     if (view !== "perspective") onViewChange("perspective");
     setWalking(true);
+  };
+  const startedWalking = () => {
+    walkedScenes.add(scene.id);
     setWalked(true);
   };
   const stopWalking = () => {
     setWalking(false);
-    announce("Stopped walking. The view is as you left it.");
+    if (walkFromPlan.current) onViewChange("plan");
+    announce(`Stopped walking. ${walkFromPlan.current ? "Plan" : "The view"} is as you left it.`);
     requestAnimationFrame(() => focusIsFree() && nextButton.current?.focus({ preventScroll: true }));
   };
   // Losing the 3D view, or going from it to Plan, ends the walk; arriving from Plan does not.
   const viewBefore = useRef(view);
   useEffect(() => {
-    if (lost || (view === "plan" && viewBefore.current !== "plan")) setWalking(false);
+    if (lost || (view === "plan" && viewBefore.current !== "plan")) {
+      if (walkingNow.current) announce(lost ? "Stopped walking: the 3D view was lost." : "Stopped walking. Plan is open.");
+      setWalking(false);
+    }
     viewBefore.current = view;
   }, [lost, view]);
-  useEffect(() => { setWalking(false); setWalked(false); }, [scene.id]);
+  useEffect(() => { setWalking(false); setWalked(walkedScenes.has(scene.id)); }, [scene.id]);
   useEffect(() => { if (walking) stopButton.current?.focus({ preventScroll: true }); }, [walking]);
   const next = guidedNextAction(scene, { walked, canWalk });
   const nextRun = useRef(() => {});
@@ -348,14 +364,14 @@ export function GuidedStudio({
   };
   const runNext = useCallback(() => nextRun.current(), []);
   const switchView = useCallback(() => onViewChange(view === "plan" ? "perspective" : "plan"), [view, onViewChange]);
-  const toggleTools = useCallback(() => setToolsOpen((open) => !open), []);
-  const single = useCallback(() => !!object, [object]);
+  const toggleTools = useCallback(() => { if (!walkingNow.current) setToolsOpen((open) => !open); }, []);
+  const single = useCallback(() => !!object && !walkingNow.current, [object]);
   const startRename = useCallback(() => {
     if (!object) return;
     setPanelOpen(true);
     setRenaming(true);
   }, [object]);
-  const canPlace = useCallback(() => !!object && !fixed && !disabled, [object, fixed, disabled]);
+  const canPlace = useCallback(() => !!object && !fixed && !disabled && !walkingNow.current, [object, fixed, disabled]);
   useShortcut({ id: "studio-guided-view", label: "Guided: switch Plan / 3D", key: "shift+x", run: switchView });
   useShortcut({ id: "studio-guided-tools", label: "Guided: open Scene tools", key: "shift+k", run: toggleTools });
   useShortcut({ id: "studio-guided-next", label: `Guided: next action · ${next.label}`, key: "shift+n", run: runNext });
@@ -431,10 +447,11 @@ export function GuidedStudio({
             key={view}
             scene={scene}
             view={view}
-            selected={selected}
-            tool={tool}
-            onSelect={onSelect}
-            onEdit={onEdit}
+            // A walk only looks: no selection to drag, and a tap picks nothing.
+            selected={walking ? NOTHING : selected}
+            tool={walking ? "select" : tool}
+            onSelect={walking ? undefined : onSelect}
+            onEdit={walking ? undefined : onEdit}
             disabled={disabled}
             assetUrl={assetUrl}
             transformLocked={blockoutSettings(scene).structureLocked}
@@ -458,7 +475,7 @@ export function GuidedStudio({
           />
         </div>
         {/* Focus order (#137): the object list, then Plan/3D and the scene controls. */}
-        {walking && <SceneWalk scene={scene} mobile={mobile} onStop={stopWalking} announce={announce} stopRef={stopButton} />}
+        {walking && <SceneWalk scene={scene} mobile={mobile} onStop={stopWalking} onStart={startedWalking} announce={announce} stopRef={stopButton} />}
         {!mobile && <GuidedObjectList ref={list} scene={scene} objects={objects} selected={selected} edited={edited} mobile={false}
           hidden={walking || (panelOpen && !!object)} noted={noted}
           onSelect={selectFromList} onOpen={openFromList} announce={announce} />}

@@ -44,6 +44,9 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
     await expect(walk).toContainText('eye height 1.6 m');
     const inside = await shot(page);
     expect(inside.equals(before)).toBe(false);
+    // Looking only: a tap on an object picks nothing (checked again after the walk).
+    const area = (await page.getByTestId('guided-scene').boundingBox())!, middle = [area.x + area.width / 2 - 60, area.y + area.height * .5] as const;
+    if (phone) await page.touchscreen.tap(...middle); else await page.mouse.click(...middle);
     const forward = walk.getByRole('button', { name: 'Walk forward' });
     const box = (await forward.boundingBox())!;
     if (phone) for (const control of await walk.getByRole('button').all()) { const b = (await control.boundingBox())!; expect(Math.min(b.width, b.height)).toBeGreaterThanOrEqual(44); }
@@ -62,6 +65,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
     const after = await shot(page);
     expect(after.equals(before)).toBe(true);
     await expect(page.getByRole('button', { name: 'Export handoff' })).toBeFocused();
+    await expect(page.getByTestId('guided-selection-bar')).toContainText('Nothing selected');
     expect(writes).toEqual([]);
   } finally { await context.close(); }
 });
@@ -93,7 +97,11 @@ test('keys walk, turn and stop; letters keep their use in a field and after the 
   await page.keyboard.press('Escape');
   await expect(find).toHaveCount(0);
   await expect(walk).toBeVisible();
+  // P would place the selection and Shift+X would open Plan: both controls are away.
+  await page.keyboard.press('p'); await page.keyboard.press('Shift+X');
+  await expect(walk).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(walk).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Plan', exact: true })).toHaveAttribute('aria-pressed', 'true');
   expect((await (await context.request.get(`/api/scenes/${scene.id}`)).json()).revision).toBe(scene.revision);
 });

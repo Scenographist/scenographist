@@ -12,7 +12,10 @@ keeps its existing separate opt-in layout and does not mount this guidance.
 Place opens the actual Blockout controls. Walk looks at any
 scene from inside at eye height without leaving Guided: walls, stairs and ramps
 stop or lift you, doors let you through, and Esc or Stop walking puts the camera
-back. It saves nothing and is not an access or egress check. Game's Blockout
+back. While walking, the scene cannot be selected or edited. Windows, native assets
+and anything steeper than 45° (a game's own slope limit) stop you; generated models
+and stepped platforms are solid boxes. It saves nothing and is not an access or
+egress check. Game's Blockout
 keeps its own walk controls, with player metrics and markers. Export opens the existing frozen-revision dialog and returns
 focus to its opener. No generation or
 quote is fabricated. Rehearse opens the existing score dock and focuses its
