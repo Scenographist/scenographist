@@ -53,8 +53,7 @@ import { useShortcut } from "@/lib/shortcuts";
 import { blockoutSettings, type Scene, type SceneOp } from "@shared/scene";
 import { CAD_KIND } from "@shared/native-cad/saved";
 import { BlockoutWorkspace } from "@/components/studio/blockout";
-import { experienceOf } from "@shared/lens/experience/saved";
-import { usePlanFirstDock } from "@/components/experience/plan-first-dock";
+import { useStudioDock } from "@/components/studio/dock-preference";
 import {
   BudgetBar,
   chosenJob,
@@ -105,7 +104,7 @@ export default function Studio() {
     [mode, setMode] = useState<StudioMode>("Blockout"),
     [tool, setTool] = useState<ViewportTool>("select"),
     [dock, setDock] = useState("Scene"),
-    [dockOpen, setDockOpen] = usePlanFirstDock(mode === "Blockout" && !!query.data && !!experienceOf(query.data)),
+    [dockOpen, setDockOpen, showDock] = useStudioDock(id),
     [projectId, setProjectId] = useState(""),
     [isolated, setIsolated] = useState<string | null>(null),
     [hovered, setHovered] = useState<string | null>(null),
@@ -162,13 +161,13 @@ export default function Studio() {
   guidedViewRef.current=guidedView;
   const [walkRequested,setWalkRequested]=useState<string|null>(null);
   const walkDone=useCallback(()=>setWalkRequested(null),[]);
-  const dockContents = useRef<HTMLDivElement>(null);
+  const dockBar = useRef<HTMLDivElement>(null), dockContents = useRef<HTMLDivElement>(null);
   const [rehearsalRequested, setRehearsalRequested] = useState(false);
   const openRehearsal = useCallback(() => {
     setDock("Rehearsal");
-    setDockOpen(true);
+    showDock();
     setRehearsalRequested(true);
-  }, [setDockOpen]);
+  }, [showDock]);
   useEffect(() => {
     if (rehearsalRequested && dock === "Rehearsal" && dockOpen) {
       dockContents.current?.focus();
@@ -424,6 +423,8 @@ export default function Studio() {
         label: "Toggle Studio dock",
         key: "`",
         run: () => setDockOpen((v) => !v),
+        // Guided, Field and the scene list draw no dock to toggle.
+        enabled: () => !!dockBar.current,
       }),
     ];
     return () => unregister.forEach((fn) => fn());
@@ -573,7 +574,7 @@ export default function Studio() {
     mode === "Blockout" && !isolated && !!rejectedPrimitive(query.refused);
   const openConsole = () => {
     setDock("Console");
-    setDockOpen(true);
+    showDock();
   };
   const toDressMode = () => {
     if (isolated) setSelected([isolated]);
@@ -582,7 +583,7 @@ export default function Studio() {
   };
   const openMaterials = () => {
     setDock("Materials");
-    setDockOpen(true);
+    showDock();
   };
   const selection = scene.objects.filter((o) => selected.includes(o.id));
   const edit = (ops: SceneOp[]) => {
@@ -1008,7 +1009,7 @@ export default function Studio() {
           </ResizablePanelGroup>
         )}
       </div>
-      <div className="border-t">
+      <div ref={dockBar} className="border-t">
         <div className="flex items-center gap-1 p-1 overflow-x-auto [&>button]:shrink-0">
           {["Console", "Outputs", "Materials", "Viewpoints", "Rehearsal", "Scene"].map((name) => (
             <Button
