@@ -153,8 +153,8 @@ construction, and 11 altered outputs. They and the review of #923 found faults
 in the earlier rule, which used the `polygon-clipping` library: an item flush
 with its zone edge could be reported outside it, reported inside it when 1 mm
 over, or stop the whole analysis with an error. `polygonWithin` no longer uses
-the library. Stand areas and overlaps still do, so an unusual stand outline can
-still stop the analysis.
+the library, and neither do stand areas and overlaps: see
+`docs/experience-geometry.md`.
 
 This is plan geometry of synthetic fixtures. It is not a clearance, access,
 loading or safety assessment.
