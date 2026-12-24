@@ -48,15 +48,37 @@ lives in the owner's creation receipt and nowhere else, so there is no migration
 and the scene, its takes, review links and exports do not carry it.
 `GET /api/scenes/:id/brief` answers `{ brief }` to the scene's owner only: the
 receipt's text, or the brief of the breakdown the scene was confirmed from, or
-null. Studio shows it behind Brief in the top bar, and on phones behind Scene
-brief in More. Deleting the scene removes the
+null. Studio shows it behind Brief in the top bar, and below 900 px behind Scene
+brief in More. It asks for the text only when the person opens it: `GET
+/api/scenes/:id` says there is one with the header `X-Scene-Has-Brief: 1`, never
+in the scene itself. Deleting the scene removes the
 text from the receipt; the receipt itself stays, so a replay is still refused.
 
 The sheet proposes a scene name the destination does not already hold (#353).
 It waits for the scene list to do so unless a name is typed, and says when the
 list could not be read.
-Every sample room keeps a clear metre on all sides where the scene has it, so
-making a room longer saves.
+
+### The free sample
+
+The sheet offers one sample, **Harbour light exhibition** (`harbour-light`, #362,
+#353), built by `shared/harbour-light.ts`: Arrival, Archive and Reveal, Opening A
+(1.80 m) and Opening B (2.00 m) between them, one visitor route, one stop per room
+and three silent light cues. It is stored as ordinary objects, an experience plan
+and a playback score, so Plan, Rehearse, Takes, Export and Review read it like any
+other scene. It needs a scene of at least 18 × 8 × 3 m and is refused with those
+sizes in a smaller one, before anything is written.
+
+Its content has a version, `HARBOUR_LIGHT_VERSION`, which the first-time designer
+study records. Change any value and give it a new version.
+
+The earlier sample, `three-room`, is no longer offered but is still accepted, so a
+request sent or stored before the change completes as it was asked. Scenes made
+from it are not touched. The three-room *recipe* for briefs is a separate thing
+and stays (`docs/free-breakdown-authoring.md`).
+
+A route's clearance counts a door in a wall as a way through: it is measured to
+the jambs. A window, or an opening that is raised, skewed or not exact, leaves the
+wall whole (`shared/lens/experience/passages.ts`).
 
 Closing before the Create action does not send a write. Closing after dispatch
 cannot revoke an already committed creation; its outcome is recovered instead.

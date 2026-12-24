@@ -304,8 +304,8 @@ function MoreLink({ href, testId, children, onPick, current }: { href: string; t
 /**
  * More (#149): the one disclosure for Apps, Draw, Voice, Jobs, Files, Tasks
  * and the account (settings, local clock, sign out). On phones it also starts
- * with New scene, because a page's own actions take its place in the top bar,
- * and with the open scene's brief when it has one.
+ * with New scene, because a page's own actions take its place in the top bar.
+ * Below 900 px it also has the open scene's brief, when there is one.
  */
 export function MoreMenu() {
   const [open, setOpen] = useState(false);
@@ -356,7 +356,7 @@ export function MoreMenu() {
           <MoreHorizontal className="h-4 w-4" aria-hidden />
           {/* The name lists what the panel holds at this width. */}
           <span className="sr-only">
-            More: <span className="md:hidden">new scene, {sceneBrief && "scene brief, "}</span>apps, draw, voice, jobs, account
+            More: <span className="md:hidden">new scene, </span>{sceneBrief && <span className="min-[900px]:hidden">scene brief, </span>}apps, draw, voice, jobs, account
           </span>
         </Button>
       </PopoverTrigger>
@@ -371,7 +371,7 @@ export function MoreMenu() {
         // Radix skips links when it picks the first focus, which would land on
         // Sign out. Start on the first row shown at this width instead.
         onOpenAutoFocus={(e) => {
-          const rows = (e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>("nav a");
+          const rows = (e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>("nav a, nav button");
           for (const row of Array.from(rows)) {
             row.focus();
             if (document.activeElement === row) return e.preventDefault();
@@ -395,7 +395,7 @@ export function MoreMenu() {
               </MoreLink>
             </li>
             {sceneBrief && (
-              <li className="md:hidden">
+              <li className="min-[900px]:hidden">
                 <button type="button" className={`${rowClass} text-foreground`} data-testid="menu-scene-brief" onClick={() => { pickSheet(); sceneBrief.run(); }}>
                   <span className="flex items-center gap-2">
                     <FileText className="h-4 w-4 text-muted-foreground" aria-hidden />

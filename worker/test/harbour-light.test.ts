@@ -1,4 +1,6 @@
 import '../../shared/registrations';
+import protocol from '../../docs/studies/first-time-designer/protocol.md?raw';
+import template from '../../docs/studies/first-time-designer/record-template.json';
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { json, registerUser, requestAs, resetDatabase, type TestUser } from './helpers';
@@ -104,4 +106,6 @@ describe('a copy of the sample on the server', () => {
 
 it('keeps the study protocol on this version of the sample', () => {
   expect(HARBOUR_LIGHT_VERSION).toBe('harbour-light/1');
+  expect(template.sessions[0].sampleFixture).toBe(HARBOUR_LIGHT_VERSION);
+  expect(protocol).toContain(`sampleFixture: "${HARBOUR_LIGHT_VERSION}"`);
 });

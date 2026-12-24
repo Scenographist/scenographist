@@ -4,6 +4,7 @@ import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { getQueryFn } from "@/lib/queryClient";
 import type { Scene } from "@shared/scene";
+import { useScene } from "@/hooks/use-scene";
 import { SceneBrief } from "./scene-brief";
 import { useBlankOpensInPlan } from "./blank-view";
 import type { GuidedView } from "./guided-studio";
@@ -40,29 +41,55 @@ it("never undoes the person's own view", () => {
   expect(result.current.view).toBe("plan");
 });
 
-const show = (answer: () => Response) => {
-  vi.stubGlobal("fetch", vi.fn(async () => answer()));
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
-  render(<QueryClientProvider client={client}><SceneBrief sceneId="s1" /></QueryClientProvider>);
+/** Studio's own read of the scene, and the brief beside it. */
+const Opened = () => { useScene("s1"); return <SceneBrief sceneId="s1" />; };
+const show = async (briefed: boolean, answer: () => Response = () => Response.json({ error: "Not found" }, { status: 404 })) => {
+  vi.stubGlobal("WebSocket", class { close() {} });
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    asked.push(url);
+    if (url.endsWith("/brief")) return answer();
+    return Response.json({ ...scene("s1"), revision: 1 }, briefed ? { headers: { "X-Scene-Has-Brief": "1" } } : {});
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, queryFn: getQueryFn({ on401: "throw" }) } } });
+  render(<QueryClientProvider client={client}><Opened /></QueryClientProvider>);
+  await waitFor(() => expect(client.getQueryData(["/api/scenes", "s1"])).toBeTruthy());
+  // As the command rail and job news do: refresh everything this scene has read.
+  await act(() => client.invalidateQueries());
+  return { client, briefs: () => asked.filter((url) => url.endsWith("/brief")).length, others: () => asked.filter((url) => url !== "/api/scenes/s1" && !url.endsWith("/brief")) };
 };
 
-it("shows nothing for a scene without a brief, or a server that has none to give", async () => {
-  for (const answer of [() => Response.json({ brief: null }), () => Response.json({ error: "Not found" }, { status: 404 })]) {
-    show(answer);
-    await waitFor(() => expect(fetch).toHaveBeenCalled());
-    await new Promise((r) => setTimeout(r, 20));
-    expect(screen.queryByTestId("button-scene-brief")).toBeNull();
-    cleanup();
+it("shows nothing for a scene without a brief, and never asks for one", async () => {
+  const { briefs, others } = await show(false);
+  expect(screen.queryByTestId("button-scene-brief")).toBeNull();
+  expect([briefs(), others()]).toEqual([0, []]);
+});
+
+it("offers the brief the scene's own answer names, and reads it once, when opened", async () => {
+  const { client, briefs, others } = await show(true, () => Response.json({ brief: "A synthetic hall." }));
+  const button = await screen.findByRole("button", { name: "Brief" });
+  expect([briefs(), others()]).toEqual([0, []]);
+  // The scene in the cache is the document itself, with no word of the brief.
+  expect(JSON.stringify(client.getQueryData(["/api/scenes", "s1"]))).not.toMatch(/brief/i);
+  for (let opened = 0; opened < 2; opened++) {
+    fireEvent.click(button);
+    const text = within(await screen.findByRole("dialog", { name: "Scene brief" })).getByTestId("scene-brief-text");
+    await waitFor(() => expect(text.textContent).toBe("A synthetic hall."));
+    // The region was there while the text was read, so focus is on it to scroll it.
+    if (!opened) expect(document.activeElement).toBe(text);
+    fireEvent.keyDown(text, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   }
+  expect(briefs()).toBe(1);
 });
 
 it("says when the brief could not be read, and Retry shows it", async () => {
   let up = false;
-  show(() => up ? Response.json({ brief: "A synthetic hall.\nTwo towers." }) : Response.json({ error: "down" }, { status: 503 }));
+  await show(true, () => up ? Response.json({ brief: "A synthetic hall.\nTwo towers." }) : Response.json({ error: "down" }, { status: 503 }));
   fireEvent.click(await screen.findByRole("button", { name: "Brief" }));
   const sheet = await screen.findByRole("dialog", { name: "Scene brief" });
-  expect(within(sheet).getByRole("alert").textContent).toContain("could not be read");
+  expect((await within(sheet).findByRole("alert")).textContent).toContain("could not be read");
   up = true;
   fireEvent.click(within(sheet).getByRole("button", { name: "Retry" }));
-  expect((await within(sheet).findByTestId("scene-brief-text")).textContent).toBe("A synthetic hall.\nTwo towers.");
+  await waitFor(() => expect(within(sheet).getByTestId("scene-brief-text").textContent).toBe("A synthetic hall.\nTwo towers."));
 });
