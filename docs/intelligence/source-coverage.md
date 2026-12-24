@@ -66,6 +66,11 @@ counters in place, 10 min 44 s with three Vitest workers):
 | `worker` and `shared` | 312/324 | 4,763/5,176 (92.0%) | 16,841/18,358 (91.7%) |
 | of which `worker` | all but 3 | 1,947/2,121 (91.8%) | 8,263/8,824 (93.6%) |
 
+The source has 5,492 functions, not 5,176, by an independent count. Functions
+with the same name on one line count as one, which is executed if any of them
+ran. This affects 316 functions in 103 files, so the percentage is slightly
+generous.
+
 The Worker counters were compared with V8's on 15 client test files. Both found
 the same 977 executed functions. V8 reported 6 more lines, never fewer. Three of
 them were read by hand: they follow a `return` that was taken, so they had not
