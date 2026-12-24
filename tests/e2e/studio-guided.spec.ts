@@ -262,6 +262,8 @@ test('the camera a person moved is kept through Plan and 3D and through Guided a
     await page.waitForTimeout(800);
     await page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Guided' }).click();
     await expect(page.getByRole('region', { name: 'Guided Studio' })).toBeVisible();
+    // The note on return is a strip above the scene; without it the scene has its size back.
+    await page.getByTestId('guided-return-notice').getByRole('button', { name: 'Dismiss' }).click();
     await same(left, `Guided, Advanced and back keeps the camera (round ${round})`);
   }
 });
