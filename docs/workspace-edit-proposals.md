@@ -69,6 +69,13 @@ no requirement is relaxed.
 | Other checks | The requirements can be met, but the closest values fail another check, such as an overlap. Values further away are not searched |
 | Locked, unknown, not decided | Kept separate, and never shown as "impossible" |
 
+A small plan (`conflict-plan.tsx`) shows the clash: the object now, as asked and
+at the closest passing value, with a line along each centre distance that falls
+short. Under it are the requirements still met at the value asked for.
+Each state has its own line style and number, so none relies on colour. Turned
+objects are drawn as the straight box around them. A change in height has no
+plan, because it would not show.
+
 `constraint-diagnosis.ts` finds each value. The planner and full scene guard then
 check it again, and refuse it if they disagree. Choosing one makes an ordinary
 preview with its own approval, and the scene log records its evidence as

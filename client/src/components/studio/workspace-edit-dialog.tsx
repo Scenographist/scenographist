@@ -6,17 +6,18 @@ import { Input } from "@/components/ui/input";
 import { apiRequest } from "@/lib/queryClient";
 import { useShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
-import type { Scene } from "@shared/scene";
+import type { Scene, SceneOp, SceneViolation } from "@shared/scene";
 import type { SpatialQuantity } from "@shared/spatial-intent";
 import type { Direction, Observer } from "@shared/spatial-meaning";
 import type { WorkspaceAction } from "@shared/workspace-edit";
 import type { WorkspaceHelp } from "@shared/workspace-repairs";
+import { ConflictPlan } from "./conflict-plan";
 
 type Approval = { id: string; digest: string; quotedCredits: 0 };
 type Preview =
   | ({ state: "ready"; before: number; after: number; revision: number; evidence: SpatialQuantity } & Approval)
   | { state: "clarify"; reason: string }
-  | { state: "blocked"; violations: { message: string }[]; help?: WorkspaceHelp | null };
+  | { state: "blocked"; revision: number; op?: SceneOp; violations: SceneViolation[]; help?: WorkspaceHelp | null };
 
 /** Why nothing is offered, in the designer's terms. */
 function noAlternative(help: Exclude<WorkspaceHelp, { state: "alternatives" }>): string {
@@ -185,6 +186,8 @@ export function WorkspaceEditDialog({ scene }: { scene: Scene }) {
           <ul aria-label="Conflicting requirements" className="list-inside list-disc text-destructive">
             {preview.violations.map((item, index) => <li key={index}>{item.message}</li>)}
           </ul>
+          {preview.op && preview.revision === scene.revision && <ConflictPlan scene={scene} asked={preview.op} violations={preview.violations}
+            closest={preview.help?.state === "alternatives" ? preview.help.alternatives[0]?.op : undefined} />}
           {preview.help?.state === "alternatives" ? (
             <section aria-label="Checked alternatives" className="space-y-2 border p-3">
               <p>You asked for {formatLength(preview.help.requested, undefined, 3)}. The closest values that pass every check:</p>

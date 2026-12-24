@@ -97,11 +97,11 @@ export function workspacePlan(scene: Scene, action: WorkspaceAction) {
     next = applyOps(scene, [op]);
   } catch (error) {
     if (error instanceof SceneValidationError)
-      return { state: "blocked" as const, violations: error.violations, checks: assessAuthoringRules(scene) };
+      return { state: "blocked" as const, op, violations: error.violations, checks: assessAuthoringRules(scene) };
     throw error;
   }
   const violations = validateScene(next);
   const checks = assessAuthoringRules(next);
-  if (violations.length) return { state: "blocked" as const, violations, checks };
+  if (violations.length) return { state: "blocked" as const, op, violations, checks };
   return { state: "ready" as const, op, inverse, before, after, metres, checks };
 }

@@ -97,6 +97,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await dialog.getByLabel("Quantity with units").fill("0 m");
     await dialog.getByRole("button", { name: "Preview change" }).press("Enter");
     await expect(dialog.getByRole("list", { name: "Conflicting requirements" })).toContainText("Keep the visitor route open");
+    await expect(dialog.getByRole("img", { name: "Plan of the conflict. Plinth A now, as asked, and at the closest value that passes. Also involved: Plinth B." })).toBeVisible();
+    await expect(dialog.getByText("Filled: Plinth B.")).toBeVisible();
     const offers = dialog.getByRole("region", { name: "Checked alternatives" });
     await expect(offers).toContainText("You asked for 0.000 m");
     const closest = offers.getByRole("button", { name: "Preview -1.000 m" });
