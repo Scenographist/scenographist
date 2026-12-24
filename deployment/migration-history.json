@@ -140,6 +140,10 @@
     {
       "name": "0035_review_comment_playback.sql",
       "sha256": "fc8430f1d3a6fac05adcecd49093a06473e300a871fa36ead2aa2ba4a94cd9fa"
+    },
+    {
+      "name": "0038_fleet_control.sql",
+      "sha256": "c28f4de40acd1fcbed91a867eb1a768a1254af86015caf0461fd9eabd220620b"
     }
   ],
   "durableObjects": [
