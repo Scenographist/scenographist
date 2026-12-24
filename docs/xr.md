@@ -28,6 +28,7 @@ Tests: `worker/test/xr-vr.test.ts`. Fixtures: `tests/fixtures/xr/landmarks.ts`, 
   - A rig group follows `VrController.rig`, and three.js reads the same reference space as the controller, so the picture and the pose agree.
   - The trigger moves to the ringed floor spot, or to a stop within 0.75 m of it. The thumbstick turns one step per push. **Exit VR** hangs low on the left of the first view.
   - The desktop view pauses during VR and catches up with the window size afterwards.
+  - If the page loses its graphics context, the session ends by itself, because there is nothing left to draw. Checked with an emulated headset only.
   - If drawing cannot start, the session ends and the desktop review stays.
 - **`client/src/lib/xr-take.ts`:** a read-only adapter. With GET requests only, it loads `/api/takes/:id` and that take's viewpoints, and returns the frozen `XrWorld`. A missing take is an error; there is no fallback to the live scene.
 - **`VrController`:**

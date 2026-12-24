@@ -107,7 +107,15 @@ test('a shared review opens in an emulated headset, moves by its own stops and r
     await vr.getByRole('button', { name: 'Exit VR' }).click();
     await expect(enter).toBeFocused();
 
-    expect(await page.evaluate(() => { const h = (window as unknown as { emulatedHeadset: EmulatedHeadset }).emulatedHeadset; return [h.sessions, h.ended]; })).toEqual([2, 2]);
+    // Losing the graphics context leaves nothing to draw, so the session ends by itself.
+    await enter.click();
+    await expect(vr.getByTestId('vr-message')).toHaveText('In VR');
+    await look(page);
+    await canvas.evaluate((element: HTMLCanvasElement) => element.getContext('webgl2')!.getExtension('WEBGL_lose_context')!.loseContext());
+    await expect(vr.getByTestId('vr-message')).not.toHaveText('In VR');
+    await expect(enter).toBeVisible();
+
+    expect(await page.evaluate(() => { const h = (window as unknown as { emulatedHeadset: EmulatedHeadset }).emulatedHeadset; return [h.sessions, h.ended]; })).toEqual([3, 3]);
     expect(writes).toEqual([]);
     expect(errors).toEqual([]);
   } finally {

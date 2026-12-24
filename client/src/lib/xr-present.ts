@@ -106,7 +106,10 @@ export async function presentTake(stage: () => XrStage | null, controller: VrCon
     }
     renderer.render(now.world, camera);
   };
+  // The headset would keep a picture that never changes. The way back in is on the screen, so end the session.
+  const lost = () => void controller.exit();
   const finish = () => {
+    renderer.domElement.removeEventListener("webglcontextlost", lost);
     session.removeEventListener("end", finish);
     renderer.setAnimationLoop(null);
     xr.enabled = false;
@@ -128,5 +131,7 @@ export async function presentTake(stage: () => XrStage | null, controller: VrCon
   }
   // After three's own listener, which restores the canvas size first.
   session.addEventListener("end", finish);
+  renderer.domElement.addEventListener("webglcontextlost", lost);
+  if (renderer.getContext().isContextLost()) lost();
   renderer.setAnimationLoop(draw);
 }
