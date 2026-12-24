@@ -45,6 +45,9 @@ export class WithdrawalLog extends DurableObject<Env> {
   private number(key: string) { return Number(this.read(key) ?? 0); }
   private append(t: WithdrawalTarget, change: Row["change"], at: string, settledAt: string | null): number {
     const seq = this.number("through") + 1;
+    // A newer entry decides, so an unconfirmed older one for the same target has no question left.
+    this.sql.exec("UPDATE entries SET settled_at = ? WHERE kind = ? AND id = ? AND project_id = ? AND settled_at IS NULL",
+      at, t.kind, t.id, t.projectId ?? "");
     this.sql.exec("INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?)", seq, t.kind, t.id, t.projectId ?? "", change, at, settledAt);
     this.write("through", seq);
     this.prune();
@@ -80,13 +83,12 @@ export class WithdrawalLog extends DurableObject<Env> {
       else if (!last.settled_at) this.settle(last.seq);
     }
   }
-  /** A withdrawn target is about to exist again. */
-  returned(target: WithdrawalTarget): void {
+  /** Before a withdrawn target exists again; settle it after. Null when there is nothing to record. */
+  returning(target: WithdrawalTarget): number | null {
     const last = this.latest(target);
-    if (last?.change !== "withdrawn") return;
-    const at = new Date().toISOString();
-    if (!last.settled_at) this.settle(last.seq);
-    this.append(target, "returned", at, at);
+    if (last?.change === "returned" && !last.settled_at) return last.seq;
+    if (last?.change !== "withdrawn") return null;
+    return this.append(target, "returned", new Date().toISOString(), null);
   }
   history(): WithdrawalHistory {
     const entries = this.sql.exec<Row>("SELECT * FROM entries ORDER BY seq").toArray().map((r): WithdrawalEntry => ({
