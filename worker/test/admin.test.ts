@@ -333,7 +333,7 @@ describe("super admin access", () => {
         ["grantedAt", "grantedBy", "reason", "revokedAt", "revokedBy", "userId"].sort(),
       );
 
-    // Revoke: the already-open session is refused on its very next request.
+    // Revoke: the already-open session ends, and a new sign-in is an ordinary one.
     const revoked = await requestAs(
       admin,
       `/api/admin/grants/${second.id}/revoke`,
@@ -344,8 +344,11 @@ describe("super admin access", () => {
       userId: second.id,
       revokedBy: admin.id,
     });
-    expect((await requestAs(second, "/api/admin/overview")).status).toBe(403);
-    expect((await requestAs(second, "/api/admin/grants", json("POST", { userId: second.id, reason: "back" }))).status).toBe(403);
+    expect((await requestAs(second, "/api/admin/overview")).status).toBe(401);
+    const subject = await env.DB.prepare("SELECT google_id FROM users WHERE id = ?").bind(second.id).first<string>("google_id");
+    const again = await sessionWith(second, "google", subject);
+    expect((await requestAs(again, "/api/admin/overview")).status).toBe(403);
+    expect((await requestAs(again, "/api/admin/grants", json("POST", { userId: second.id, reason: "back" }))).status).toBe(403);
     expect(await count("SELECT COUNT(*) AS n FROM admin_audit WHERE action = 'admin.revoke' AND outcome = 'success'")).toBe(1);
     const stored = await env.DB.prepare("SELECT revoke_reason FROM admin_grants WHERE user_id = ?")
       .bind(second.id)
@@ -1978,11 +1981,11 @@ describe("privileged identity redaction", () => {
 
   it("hides a privileged account's profile from account, MCP and take responses, also after revocation", async () => {
     const admin = await makeSuperAdmin(await registerUser("admin@example.test"), "sub-admin");
-    const passwordSession = await registerUser("delegate@example.test");
+    let passwordSession = await registerUser("delegate@example.test");
     await env.DB.prepare("UPDATE users SET first_name = 'Private', last_name = 'Person', profile_image_url = 'https://img.example.test/a.png' WHERE id = ?")
       .bind(passwordSession.id)
       .run();
-    const delegate = await googleSessionFor(passwordSession, "sub-delegate");
+    let delegate = await googleSessionFor(passwordSession, "sub-delegate");
     const ordinary = await registerUser("ordinary@example.test");
 
     // Before any grant the delegate's own profile is returned as usual.
@@ -1991,6 +1994,10 @@ describe("privileged identity redaction", () => {
 
     expect((await requestAs(admin, "/api/admin/grants", json("POST", { userId: delegate.id, reason: "cover" }))).status).toBe(201);
     expect((await requestAs(admin, `/api/admin/grants/${delegate.id}/revoke`, json("POST", { reason: "done" }))).status).toBe(200);
+
+    // Revoking ended both sessions, so the person signs in again each way.
+    delegate = await sessionWith(delegate, "google", "sub-delegate");
+    passwordSession = await sessionWith(passwordSession, "password", null);
 
     // Google session, password session and password login: all redacted.
     for (const session of [delegate, passwordSession]) {

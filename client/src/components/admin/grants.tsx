@@ -127,6 +127,9 @@ function RevokeCell({ userId, onDenied }: { userId: string; onDenied: () => void
       <label htmlFor={`${id}-reason`} className="text-xs">
         Reason for revoking {safeText(userId)}
       </label>
+      <p className="text-xs text-muted-foreground" data-testid="admin-revoke-effect">
+        This also signs them out everywhere and revokes all their connector and API tokens. Their account stays.
+      </p>
       <Input id={`${id}-reason`} value={reason} onChange={(e) => setReason(e.target.value)} required maxLength={500} autoComplete="off" />
       <div className="flex gap-2">
         <Button type="submit" size="sm" variant="destructive" disabled={revoke.isPending || !reason.trim()}>
