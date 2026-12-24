@@ -61,14 +61,14 @@ test('every entry opens the same free sheet; Cancel writes nothing; one Try a sa
   const sceneId = new URL(page.url()).pathname.split('/').pop()!;
   // Sample rooms are dressable, so Studio quotes a price with POST …/estimate.
   // That quote creates no job and charges nothing.
-  await expect(page.getByRole('treeitem', { name: /Arrival/ })).toBeVisible();
+  await expect(page.getByRole('treeitem', { name: /^Arrival Hide/ })).toBeVisible();
   expect(writes.filter((write) => write !== `POST /api/scenes/${sceneId}/estimate`)).toEqual(['POST /api/scenes/create']);
   const projects = await (await context.request.get('/api/projects')).json() as { id: string; title: string }[];
   expect(projects.map((p) => p.title)).toEqual(['Synthetic sample project']);
   const scenes = await (await context.request.get(`/api/projects/${projects[0].id}/scenes`)).json() as { id: string }[];
   expect(scenes.map((s) => s.id)).toEqual([sceneId]);
   await page.reload();
-  for (const room of ['Arrival', 'Archive', 'Reveal']) await expect(page.getByRole('treeitem', { name: new RegExp(room) })).toBeVisible();
+  for (const room of ['Arrival', 'Archive', 'Reveal']) await expect(page.getByRole('treeitem', { name: new RegExp(`^${room} Hide`) })).toBeVisible();
   expect(await (await context.request.get(`/api/scenes/${sceneId}/jobs`)).json()).toBeNull();
   const usage = await (await context.request.get('/api/usage/scenes')).json() as { rows: { sceneId: string; credits: number | null }[] };
   expect(usage.rows.find((r) => r.sceneId === sceneId)).toMatchObject({ credits: null });
@@ -156,5 +156,5 @@ test('phone: 44 px targets, no sideways scroll, and a keyboard-only pass from th
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/\/studio\//);
   const sceneId = new URL(page.url()).pathname.split('/').pop()!;
-  expect(((await (await context.request.get(`/api/scenes/${sceneId}`)).json()) as { objects: unknown[] }).objects).toHaveLength(3);
+  expect(((await (await context.request.get(`/api/scenes/${sceneId}`)).json()) as { objects: unknown[] }).objects).toHaveLength(10);
 });

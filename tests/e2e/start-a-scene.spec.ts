@@ -76,8 +76,8 @@ for (const size of sizes) {
     expect(route).toHaveLength(4);
     for (const [i, room] of ['Arrival', 'Archive', 'Reveal'].entries()) expect(route[i + 1]).toContain(room);
     // The openings are ways through: the route keeps its clear width.
-    const below = route[0].split(',').indexOf('Clearance below target');
-    expect(route.slice(1).map((line) => line.split(',')[below])).toEqual(['no', 'no', 'no']);
+    const below = route[0].split(',').indexOf('"Clearance below target"');
+    expect(route.slice(1).map((line) => line.split(',')[below])).toEqual(['"no"', '"no"', '"no"']);
     expect(paid).toEqual([]);
   });
 

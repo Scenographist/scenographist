@@ -74,6 +74,7 @@ test('one complete synthetic journey on the sample, scored as a dry run', async 
   // T2 · place one object, in the Advanced workspace. The clock includes finding it.
   start = await now();
   await page.goto(`/studio/${sceneId}?workspace=advanced`);
+  await page.getByText('Object drawing tools', { exact: true }).click();
   await page.getByRole('toolbar', { name: 'Blockout tools' }).getByRole('button', { name: /^volume/i }).click();
   await page.getByRole('button', { name: 'Place volume' }).click();
   await expect.poll(async () => (await objects()).length).toBe(sample.length + 1);
@@ -84,11 +85,11 @@ test('one complete synthetic journey on the sample, scored as a dry run', async 
   start = await now();
   const widthOfB = async () => (await objects()).find((o) => o.name === 'Opening B')!.size.width;
   await page.getByRole('treeitem', { name: /Opening B/ }).click();
-  const length = page.getByRole('textbox', { name: 'Length', exact: true }).first();
-  await length.fill('2.20 m');
-  await length.press('Enter');
+  const width = page.getByLabel('Width', { exact: true }).first();
+  await width.fill('2.2');
+  await width.press('Enter');
   await expect.poll(widthOfB).toBe(2.2);
-  await length.blur();
+  await width.blur();
   await page.locator('body').press('ControlOrMeta+z');
   await expect.poll(widthOfB).toBe(2);
   expect((await objects()).some((o) => o.id === placed.id)).toBe(true);
