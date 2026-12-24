@@ -76,6 +76,7 @@ const ACCESS: Record<string, Access> = {
   "PUT /api/fleet/v1/attempts/:jobId/:attemptId/outputs/:name": "node-key",
   "POST /api/fleet/v1/attempts/:jobId/:attemptId/progress": "node-key",
   "POST /api/fleet/v1/attempts/:jobId/:attemptId/result": "node-key",
+  "POST /api/fleet/v1/attempts/:jobId/:attemptId/log": "node-key",
 
   "GET /api/review/:token": "link-token",
   "POST /api/review/:token/unlock": "link-token",
