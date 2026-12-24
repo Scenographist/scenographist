@@ -34,11 +34,12 @@ export function sceneIdOf(location: string): string | undefined {
   return match ? decodeURIComponent(match[1]) : undefined;
 }
 
-/** Which workspace the current route is, or null for Scenes and More pages. */
+/** Which workspace the current route is, or null for Scenes and other pages. */
 export function currentWorkspace(location: string, search = ""): WorkspaceId | null {
   if (location === "/studio" || location.startsWith("/studio/")) {
     return sceneIdOf(location) && new URLSearchParams(search).get("review") === "1" ? "review" : "studio";
   }
+  if (location === "/apps") return "connect";
   if (location === "/admin" || location.startsWith("/admin/")) return "operations";
   return null;
 }
@@ -65,9 +66,8 @@ export function workspaceHref(id: WorkspaceId, sceneId?: string): string | null 
 /** Breadcrumb names for routes that are not workspaces. */
 const ROUTE_LABELS: Record<string, string> = {
   dashboard: "Scenes",
-  projects: "Scenes",
+  projects: "Projects",
   queue: "Jobs",
-  apps: "Apps",
   files: "Files",
   tasks: "Tasks",
   voice: "Voice",
@@ -83,7 +83,30 @@ export function locationLabel(location: string, search = ""): string {
 }
 
 export function onScenes(location: string): boolean {
-  return location === "/dashboard" || location === "/projects";
+  return location === "/dashboard";
+}
+
+const OPEN_SCENE_KEY = "scenographist.shell.open-scene";
+
+/**
+ * The scene last open in this tab, for the account it was opened with. The
+ * shell keeps offering it on Connect, which has no scene in its address (#149).
+ */
+export function readOpenScene(account: string | undefined): string | undefined {
+  try {
+    const value = JSON.parse(window.sessionStorage.getItem(OPEN_SCENE_KEY) ?? "null") as { account?: unknown; id?: unknown } | null;
+    return account && value?.account === account && typeof value.id === "string" ? value.id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeOpenScene(account: string, id: string) {
+  try {
+    window.sessionStorage.setItem(OPEN_SCENE_KEY, JSON.stringify({ account, id }));
+  } catch {
+    // Blocked storage: Connect opens without a scene, and the rail still returns to it.
+  }
 }
 
 /** The returning user's last workspace and where it was (this browser only). */

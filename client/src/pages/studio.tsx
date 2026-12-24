@@ -48,6 +48,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { useShortcut } from "@/lib/shortcuts";
+import { registerCommandSource } from "@/lib/command-sources";
+import { leaveStudio, returnToStudio, type StudioVisit } from "@/lib/studio-visit";
 import { blockoutSettings, type Scene, type SceneOp } from "@shared/scene";
 import { CAD_KIND } from "@shared/native-cad/saved";
 import { BlockoutWorkspace } from "@/components/studio/blockout";
@@ -112,6 +114,8 @@ export default function Studio() {
     [buildSheetFor, setBuildSheetFor] = useState<{ objectId: string | null } | null>(null),
     [goTo, setGoTo] = useState<(CameraPose & { key: string }) | undefined>();
   const pose = useRef<CameraPose | null>(null);
+  const visit = useRef<StudioVisit>();
+  useEffect(() => () => { if (visit.current) leaveStudio(visit.current); }, []);
   // #5: new users start in Guided; a stored choice is never reset by Studio.
   // The switch changes only which controls show: selection, tool, mode, camera,
   // take, dock and undo history all stay on this page and carry over.
@@ -176,6 +180,7 @@ export default function Studio() {
     // control. Its persistent mode button is the next keyboard destination.
     modeButtons.current[next]?.focus({ preventScroll: true });
   }, []);
+  visit.current = { account: account?.id, sceneId: id, selected, mode, view: guidedView, camera: pose };
   const openShare = useCallback(() => setShareOpen(true), []);
   const openExport = useCallback(() => setExportOpen(true), []);
   useShareShortcut(openShare);
@@ -243,9 +248,11 @@ export default function Studio() {
   const [takesOpen, setTakesOpen] = useState(!!linkedTake),
     [railTake, setRailTake] = useState<string | null>(null);
   const { setHeaderActions } = useAppContext();
+  const sceneTitle = query.data?.title;
   useEffect(() => {
     if (!id) return;
     setHeaderActions({
+      title: sceneTitle,
       rightElement: (
         <Button variant="outline" size="sm" onClick={() => setTakesOpen(true)}>
           Takes <kbd className="ml-2">T</kbd>
@@ -262,7 +269,7 @@ export default function Studio() {
       off();
       setHeaderActions({});
     };
-  }, [id, setHeaderActions]);
+  }, [id, sceneTitle, setHeaderActions]);
   // Command rail (#11): ghosts for checked rows and Console lines with undo.
   const rail = useRef<CommandRailHandle>(null),
     [ghosts, setGhosts] = useState<ViewportExtras | undefined>(undefined),
@@ -327,12 +334,15 @@ export default function Studio() {
   }, [sceneUnits]);
   useEffect(() => () => setDisplayUnits("metric"), []);
   useEffect(() => {
-    setSelected([]);
+    // Back from Connect or another page: go on where the person left (#149).
+    const kept = returnToStudio(account?.id, id, client.getQueryData<Scene>(["/api/scenes", id]));
+    setSelected(kept?.selected ?? []);
+    if (kept) { setMode(kept.mode); setGuidedView(kept.view); }
     setIsolated(null);
     setHovered(null);
     setExplode(0);
-    setGoTo(undefined);
-    pose.current = null;
+    setGoTo(kept?.pose ? { ...kept.pose, key: `return-${Date.now()}` } : undefined);
+    pose.current = kept?.pose ?? null;
     measuredJobs.current.clear();
   }, [id]);
   useEffect(() => {
@@ -343,6 +353,18 @@ export default function Studio() {
           q.queryKey[0].startsWith(`/api/scenes/${scene.id}/ops?`),
       });
   }, [scene?.revision, scene?.id, client]);
+  // Objects by name in Commands (#149): read only once a name is typed.
+  const objects = scene?.objects;
+  useEffect(() => objects && registerCommandSource({
+    id: "scene-object",
+    heading: "Objects in this scene",
+    items: () => objects.map((o) => ({
+      id: o.id,
+      name: o.kind === "part" ? partParams(o).name : o.name,
+      detail: o.kind === "part" ? `Part of ${objects.find((p) => p.id === o.parentId)?.name ?? "an object"}` : o.visible ? undefined : "Hidden",
+      run: () => { setIsolated(null); setSelected([o.id]); },
+    })),
+  }), [objects]);
   const choose = useCallback(
     (objectId: string, extend: boolean) =>
       setSelected((ids) =>

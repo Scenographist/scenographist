@@ -36,6 +36,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   window.localStorage.clear();
+  window.sessionStorage.clear();
   window.history.replaceState(null, "", "/");
 });
 
@@ -111,6 +112,117 @@ describe("workspace chooser", () => {
     expect(screen.getAllByTestId("link-operations")).toHaveLength(1);
     expect(within(screen.getByRole("navigation", { name: "Primary" })).getByTestId("link-operations")).toBeTruthy();
     expect(within(list).getByTestId("link-workspace-operations").getAttribute("href")).toBe("/admin");
+  });
+});
+
+describe("Connect", () => {
+  it("is the current workspace, keeps the open scene for S and the chooser, and leaves the rail as the way back", async () => {
+    window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ id: "studio", href: "/studio/scene-7" }));
+    window.sessionStorage.setItem("scenographist.shell.open-scene", JSON.stringify({ account: user.id, id: "scene-7" }));
+    serve(user);
+    open("/apps");
+    const trigger = await screen.findByRole("button", { name: "Workspace: Connect. Switch workspace" });
+    expect(screen.getByTestId("link-active-workspace").getAttribute("href")).toBe("/studio/scene-7");
+    fireEvent.click(trigger);
+    const list = await screen.findByRole("navigation", { name: "Workspaces" });
+    expect(within(list).getByTestId("link-workspace-connect").getAttribute("aria-current")).toBe("page");
+    expect(within(list).getByTestId("link-workspace-connect").textContent).toContain("Current");
+    expect(within(list).getByTestId("link-workspace-studio").getAttribute("href")).toBe("/studio/scene-7");
+    expect(within(list).getByTestId("link-workspace-review").getAttribute("href")).toBe("/studio/scene-7?review=1");
+    // The rail's last workspace is still the scene, not Connect.
+    expect(JSON.parse(window.localStorage.getItem("scenographist.shell.workspace")!).href).toBe("/studio/scene-7");
+  });
+
+  it("does not offer a scene another account had open", async () => {
+    window.sessionStorage.setItem("scenographist.shell.open-scene", JSON.stringify({ account: "user-other", id: "scene-9" }));
+    serve(user);
+    open("/apps");
+    fireEvent.click(await screen.findByRole("button", { name: /Switch workspace/ }));
+    const list = await screen.findByRole("navigation", { name: "Workspaces" });
+    expect(within(list).getByTestId("link-workspace-studio").getAttribute("href")).toBe("/studio");
+  });
+});
+
+describe("Projects", () => {
+  it("has its own name in the breadcrumb, a way back and a command, and no new rail or More item", async () => {
+    serve(user);
+    open("/projects");
+    expect((await screen.findByRole("button", { name: /Switch workspace/ })).textContent).toBe("Projects");
+    expect(screen.getByRole("link", { name: "Back to Scenes" }).getAttribute("href")).toBe("/dashboard");
+    expect(screen.getByTestId("link-scenes").hasAttribute("aria-current")).toBe(false);
+    expect(document.querySelector('a[href="/projects"]')).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Open commands/ }));
+    expect(within(await screen.findByRole("dialog", { name: "Commands" })).getByText("Go to Projects")).toBeTruthy();
+  });
+});
+
+describe("scenes in Commands", () => {
+  it("load once two letters are typed, and say when they could not", async () => {
+    let fail = false;
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), "http://shell.test").pathname;
+      asked.push(path);
+      if (path === "/api/auth/user") return Response.json(user);
+      if (path === "/api/dashboard/scenes") return fail ? new Response("{}", { status: 503 }) : Response.json([{ id: "scene-3", title: "Mirror pavilion" }, { id: "scene-4", title: "Orbital Opera" }]);
+      return Response.json([]);
+    }));
+    open("/draw");
+    fireEvent.click(await screen.findByRole("button", { name: /^Open commands/ }));
+    let input = await screen.findByPlaceholderText("Find a command");
+    expect(asked).not.toContain("/api/dashboard/scenes");
+    fireEvent.change(input, { target: { value: "mirror" } });
+    // The found row is chosen, so Enter opens it.
+    await waitFor(() => expect(screen.getByRole("option", { name: /Mirror pavilion/ }).getAttribute("aria-selected")).toBe("true"));
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(window.location.pathname).toBe("/studio/scene-3"));
+
+    fail = true;
+    queryClient.removeQueries({ queryKey: ["/api/dashboard/scenes"] });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Commands" })).toBeNull());
+    fireEvent.click(await screen.findByRole("button", { name: /^Open commands/ }));
+    input = await screen.findByPlaceholderText("Find a command");
+    fireEvent.change(input, { target: { value: "mirror" } });
+    expect(await screen.findByText(/^Scenes could not be loaded to search/)).toBeTruthy();
+  });
+});
+
+describe("More, live", () => {
+  const live = (answers: Record<string, () => Response>) => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), "http://shell.test").pathname;
+      asked.push(path);
+      if (path === "/api/auth/user") return Response.json(user);
+      return answers[path]?.() ?? Response.json([]);
+    }));
+    return asked;
+  };
+  const token = { id: "t", access: "write", revokedAt: null, expiresAt: null };
+  it("counts running jobs and connections and shows the balance, asking only when it opens", async () => {
+    const asked = live({
+      "/api/generate/jobs": () => Response.json([{ status: "running" }, { status: "queued" }, { status: "queued" }, { status: "failed" }]),
+      "/api/tokens": () => Response.json([token, { ...token, id: "u", revokedAt: "2026-12-01T00:00:00Z" }]),
+      "/api/billing/credits": () => Response.json({ status: "funded", unit: "microcredits", available: 1_240_500_000, reserved: 0, spent: 0 }),
+    });
+    open("/draw");
+    const more = await screen.findByRole("button", { name: /^More: / });
+    for (const path of ["/api/generate/jobs", "/api/tokens", "/api/billing/credits"]) expect(asked).not.toContain(path);
+    fireEvent.click(more);
+    await waitFor(() => expect(screen.getByTestId("more-note-jobs").textContent).toBe("1 running · 2 queued"));
+    await waitFor(() => expect(screen.getByTestId("more-note-apps").textContent).toBe("1 connection"));
+    await waitFor(() => expect(screen.getByTestId("more-credits").textContent).toBe("Credits 1240.5"));
+  });
+  it("says in words when there is no balance, and when something could not be read", async () => {
+    live({
+      "/api/generate/jobs": () => new Response("{}", { status: 503 }),
+      "/api/billing/credits": () => Response.json({ status: "unfunded", unit: "microcredits", available: null, reserved: null, spent: null }),
+    });
+    open("/draw");
+    fireEvent.click(await screen.findByRole("button", { name: /^More: / }));
+    await waitFor(() => expect(screen.getByTestId("more-credits").textContent).toBe("No credit balance in this workspace"));
+    await waitFor(() => expect(screen.getByTestId("more-note-jobs").textContent).toBe("Count unavailable"));
+    await waitFor(() => expect(screen.getByTestId("more-note-apps").textContent).toBe("No connections"));
   });
 });
 

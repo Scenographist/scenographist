@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { currentWorkspace, locationLabel, readLastWorkspace, sceneIdOf, WORKSPACES, workspaceHref, writeLastWorkspace } from "./workspaces";
+import { currentWorkspace, locationLabel, onScenes, readLastWorkspace, readOpenScene, sceneIdOf, WORKSPACES, workspaceHref, writeLastWorkspace, writeOpenScene } from "./workspaces";
 
-afterEach(() => window.localStorage.clear());
+afterEach(() => { window.localStorage.clear(); window.sessionStorage.clear(); });
 
 describe("workspaces (#149)", () => {
   it("lists the five workspaces in chooser order, with G-sequences for the three new ones", () => {
@@ -15,7 +15,8 @@ describe("workspaces (#149)", () => {
     expect(currentWorkspace("/studio/scene-1", "review=1")).toBe("review");
     expect(currentWorkspace("/studio", "review=1")).toBe("studio");
     expect(currentWorkspace("/admin/audit")).toBe("operations");
-    for (const route of ["/dashboard", "/projects", "/apps", "/draw", "/voice", "/queue", "/settings", "/tasks", "/files"]) expect(currentWorkspace(route)).toBeNull();
+    expect(currentWorkspace("/apps")).toBe("connect");
+    for (const route of ["/dashboard", "/projects", "/draw", "/voice", "/queue", "/settings", "/tasks", "/files"]) expect(currentWorkspace(route)).toBeNull();
   });
 
   it("keeps the scene when switching, and gives Review no destination without one", () => {
@@ -33,6 +34,21 @@ describe("workspaces (#149)", () => {
     expect(locationLabel("/studio/s-1", "review=1")).toBe("Review and installation");
     expect(locationLabel("/queue")).toBe("Jobs");
     expect(locationLabel("/draw")).toBe("Draw");
+    expect(locationLabel("/apps")).toBe("Connect");
+    // Projects is a page under Scenes, with its own name and a way back (#353).
+    expect(locationLabel("/projects")).toBe("Projects");
+    expect(onScenes("/projects")).toBe(false);
+    expect(onScenes("/dashboard")).toBe(true);
+  });
+
+  it("remembers this tab's open scene for the account that opened it", () => {
+    expect(readOpenScene("user-a")).toBeUndefined();
+    writeOpenScene("user-a", "s-1");
+    expect(readOpenScene("user-a")).toBe("s-1");
+    expect(readOpenScene("user-b")).toBeUndefined();
+    expect(readOpenScene(undefined)).toBeUndefined();
+    window.sessionStorage.setItem("scenographist.shell.open-scene", "{not json");
+    expect(readOpenScene("user-a")).toBeUndefined();
   });
 
   it("remembers the returning user's last workspace and ignores anything malformed", () => {

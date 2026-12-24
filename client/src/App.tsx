@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect } from "react";
 import { useLocation } from "wouter";
 import { registerShortcut } from "@/lib/shortcuts";
-import { sceneIdOf, workspaceHref } from "@/lib/workspaces";
+import { workspaceHref } from "@/lib/workspaces";
 import { WorkspaceStatus } from "@/components/app-chrome";
-import { AppBreadcrumb, BackToScenes, MoreMenu, ShellCommands } from "@/components/app-shell-nav";
+import { AppBreadcrumb, BackToScenes, MoreMenu, ShellCommands, useShellLocation } from "@/components/app-shell-nav";
 import { CommandPalette } from "@/components/command-palette";
 import { WorkspaceHelp } from "@/components/workspace-help";
 import { NewSceneSheet, openNewScene } from "@/components/new-scene/new-scene-sheet";
@@ -152,10 +152,11 @@ function Router() {
 }
 
 function AuthenticatedApp() {
-  const [location, navigate] = useLocation();
+  const [, navigate] = useLocation();
   // S is the Studio row's key in the workspace chooser, so like that row it
-  // keeps the open scene (#149): from Review on a scene it opens that scene.
-  const sceneId = sceneIdOf(location);
+  // keeps the open scene (#149): from Review on a scene, or from
+  // Connect, it opens that scene.
+  const { sceneId } = useShellLocation();
   useEffect(
     () =>
       registerShortcut({
@@ -199,7 +200,9 @@ function AuthenticatedApp() {
               <BackToScenes />
               <AppBreadcrumb
                 scene={
-                  headerActions.title ? (
+                  headerActions.title && !headerActions.onTitleClick ? (
+                    <span className="block min-w-0 max-w-48 xl:max-w-96 truncate" title={headerActions.title} data-testid="breadcrumb-scene">{headerActions.title}</span>
+                  ) : headerActions.title ? (
                     <button
                       type="button"
                       className="min-w-0 max-w-28 sm:max-w-48 truncate text-left hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-sm"

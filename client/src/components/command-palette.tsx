@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/command";
 import { Button } from "@/components/ui/button";
 import { Command as CommandIcon } from "lucide-react";
+import { CommandNames } from "@/components/command-names";
 
 const WorkflowSearch = lazy(() => import("./workflow-search"));
 
@@ -116,7 +117,8 @@ export function CommandPalette() {
                   {formatKey(command.key)}
                 </CommandShortcut>
               </CommandItem>
-            ))}</>
+            ))}
+            <CommandNames onClose={() => setOpen(false)} /></>
           )}
         </CommandList>
       </CommandDialog>
