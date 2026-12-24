@@ -346,4 +346,32 @@ describe("dashboard routes", () => {
     expect(body.rows.find((r) => r.sceneId === unpriced.id)).toMatchObject({ credits: null, objects: 1, worlds: 0 });
     expect(body.rows.some((r) => r.sceneId === b.scene.id)).toBe(false);
   });
+  it("usage tells objects in the scene from generated ones, and a known zero from an unrecorded cost (#841)", async () => {
+    const a = await sceneFor("dash-841@example.test", "stage");
+    const make = async (title: string, objects: ReturnType<typeof obj>[] = []) => {
+      const scene = (await (await requestAs(a.user, `/api/projects/${a.projectId}/scenes`, json("POST", { title }))).json()) as Scene;
+      await env.DB.prepare("UPDATE scenes SET graph=json_set(graph,'$.objects',json(?)) WHERE id=?").bind(JSON.stringify(objects), scene.id).run();
+      return scene.id;
+    };
+    const four = ["a", "b", "c", "d"].map((id) => obj(id));
+    const empty = await make("Empty"), blockout = await make("Blockout", four), generated = await make("Generated", four),
+      stopped = await make("Stopped", four), missing = await make("Missing", four);
+    const job = (id: string, sceneId: string, more: object) => insertJobRow({ id, userId: a.user.id, sceneId, ...more });
+    await job("g1", generated, { objectId: "a", status: "succeeded", cost: 2 });
+    await job("g2", generated, { objectId: "a", status: "succeeded", cost: 2 });
+    await job("g3", generated, { kind: "world", status: "succeeded", cost: 13 });
+    await job("s1", stopped, { objectId: "a", status: "failed", cost: 2 });
+    await job("s2", stopped, { objectId: "b", status: "cancelled", cost: 3 });
+    await job("m1", missing, { objectId: "a", status: "succeeded", cost: null });
+    const usage = (await (await requestAs(a.user, "/api/usage/scenes")).json()) as UsageResponse;
+    const cards = (await (await requestAs(a.user, "/api/dashboard/scenes")).json()) as DashboardScene[];
+    const row = (id: string) => usage.rows.find((r) => r.sceneId === id)!;
+    expect(row(empty)).toMatchObject({ sceneObjects: 0, generatedObjects: 0, generatedWorlds: 0, jobs: 0, unpricedJobs: 0, credits: null });
+    expect(row(blockout)).toMatchObject({ sceneObjects: 4, generatedObjects: 0, generatedWorlds: 0, jobs: 0, credits: null });
+    expect(row(generated)).toMatchObject({ sceneObjects: 4, generatedObjects: 1, generatedWorlds: 1, jobs: 3, unpricedJobs: 0, credits: 17 });
+    expect(row(stopped)).toMatchObject({ sceneObjects: 4, generatedObjects: 0, jobs: 2, credits: 5 });
+    expect(row(missing)).toMatchObject({ generatedObjects: 1, jobs: 1, unpricedJobs: 1, credits: null });
+    // The same metric agrees on the card.
+    for (const id of [empty, blockout, generated, stopped, missing]) expect(row(id).sceneObjects).toBe(cards.find((c) => c.id === id)!.objectCount);
+  });
 });
