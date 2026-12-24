@@ -32,7 +32,8 @@ const reachable = (control: Locator) => control.evaluate(el => { const r = el.ge
 async function swipe(page: Page, on: Locator, by: number) {
   const at = (await on.boundingBox())!, x = at.x + 40, y = at.y + at.height / 2, cdp = await page.context().newCDPSession(page);
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-  for (let i = 1; i <= 5; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + (by * i) / 5 }] });
+  // At a finger's speed: Chromium takes the tap after an instant swipe as stopping a fling.
+  for (let i = 1; i <= 8; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + (by * Math.min(i, 6)) / 6 }] }); await page.waitForTimeout(30); }
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await cdp.detach();
 }
