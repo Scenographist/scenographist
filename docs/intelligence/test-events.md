@@ -164,6 +164,11 @@ Negative cases:
   occurrence of its parent's title path. The closed check refuses the
   resulting duplicate ID; the writer does not yet avoid it.
 - A real skip in a file whose setup failed is reported `setup-blocked`.
+- The opposite can happen when one `describe` group's `beforeAll` throws and
+  another test in the same file fails. The file is then `failed`, not a setup
+  failure, so the group's blocked tests are reported `skipped` and
+  `setupFailures` does not count them. Vitest's JSON gives no cause per group.
+  The run still fails.
 - `testedSha` is whatever the caller passes. In a pull request run, `GITHUB_SHA` is the merge commit that was actually tested, not the head of the branch.
 - Playwright is out of scope: browser receipts are SCENO-INT-05 (#585).
 
