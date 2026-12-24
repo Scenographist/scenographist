@@ -660,9 +660,6 @@ const opTarget = (op: SceneOp) => (op.type === "add" ? op.object.id : "id" in op
 
 /** Object fields a command can change. */
 const COMMAND_FIELDS = ["position", "size", "rotation", "material"] as const;
-/** A bar's height and length go with its transform (#847). */
-const commandFields = (object: SceneObject) =>
-  object.kind === "lighting_position" ? [...COMMAND_FIELDS, "params" as const] : COMMAND_FIELDS;
 
 /**
  * The operations that undo a batch: each field it changed goes back to its
@@ -696,7 +693,9 @@ export function inverseOps(before: Scene, applied: Scene, current: Scene, batch:
       if (c) conflict();
       else adds.push({ type: "add", object: object as SceneObjectInput });
     } else {
-      const changed = commandFields(a).filter((field) => canonicalJson(a[field]) !== canonicalJson(b[field]));
+      // A bar's height and length go with its transform (#847), so they come back with it.
+      const fields = a.kind === "lighting_position" ? [...COMMAND_FIELDS, "params" as const] : COMMAND_FIELDS;
+      const changed = fields.filter((field) => canonicalJson(a[field]) !== canonicalJson(b[field]));
       if (!changed.length) continue;
       if (!c || changed.some((field) => canonicalJson(c[field]) !== canonicalJson(b[field]))) {
         conflict();
