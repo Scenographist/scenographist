@@ -13,7 +13,8 @@ import type { Env } from "../env";
 import { ApiError, serviceUnavailable } from "../lib/errors";
 import { MAX_PROJECT_FILE_BYTES } from "../../shared/files";
 import type { FileVerifier } from "./project-media-policy";
-import { stageProjectMediaVersion, verifyProjectMediaVersion, type ProjectMediaPolicy } from "./project-media-versions";
+import { deleteStagedProjectMedia } from "./project-quarantine";
+import { MAX_ATTEMPTS, stageProjectMediaVersion, verifyProjectMediaVersion, type ProjectMediaPolicy } from "./project-media-versions";
 
 type ScanEnv = Pick<Env, "DB" | "BUCKET" | "FILE_SCANNING" | "FILE_SCANNER" | "FILE_SCANNER_ID">;
 const TIMEOUT_MS = 20_000;
@@ -49,6 +50,7 @@ function scannerFrom(env: ScanEnv): FileVerifier | undefined {
       // An answer that is not a plain yes or no is an outage, not a rejection.
       if (typeof answer.contentValid !== "boolean" || typeof answer.clean !== "boolean" || typeof answer.verifier !== "string")
         throw new Error("Scanner answer was not understood");
+      if (answer.contentValid && answer.clean && typeof answer.detectedMediaType !== "string") throw new Error("Scanner did not name the type");
       return {
         contentValid: answer.contentValid,
         clean: answer.clean,
@@ -59,12 +61,15 @@ function scannerFrom(env: ScanEnv): FileVerifier | undefined {
   };
 }
 
-/** Returns only when these exact bytes may be stored in the project. */
+/**
+ * Returns only when these exact bytes may be stored in the project. Call the
+ * result once they are: it removes the private copy.
+ */
 export async function requireCleanProjectFile(
   env: ScanEnv,
   file: { userId: string; projectId: string; bytes: Uint8Array; digest: string; contentType: string },
-): Promise<void> {
-  if (!scanningRequired(env)) return;
+): Promise<() => Promise<void>> {
+  if (!scanningRequired(env)) return async () => {};
   const verifier = env.FILE_SCANNER_ID;
   const scanner = scannerFrom(env);
   if (!verifier || !scanner) throw notChecked();
@@ -79,9 +84,17 @@ export async function requireCleanProjectFile(
   // another scanner, or about another type, is never reused.
   const scope = { tenantId: file.userId, projectId: file.projectId, sourceId: `project-file:${verifier}:${file.contentType}`, revision: file.digest };
   const staged = await stageProjectMediaVersion(env, scope, file.bytes, policy, file.digest);
-  const { state } = staged.state === "released" ? staged : await verifyProjectMediaVersion(env, staged.version, policy, scanner);
-  if (state === "released") return;
+  const { state, attempts } = staged.state === "released" ? staged : await verifyProjectMediaVersion(env, staged.version, policy, scanner);
+  if (state === "released")
+    return async () => {
+      // The file is safely in the project either way; a copy left behind is only untidy.
+      await deleteStagedProjectMedia(env, staged.version).catch(() => console.error("A quarantined copy was not removed"));
+    };
   if (state === "rejected" || state === "revoked")
     throw new ApiError(422, "This file did not pass the safety check, so it was not added.", { reason: "file_rejected" });
+  if (state === "unavailable" && attempts >= MAX_ATTEMPTS)
+    throw new ApiError(503, "This file could not be checked for safety after several tries, so it was not added. Trying again will not help. Contact support.", {
+      reason: "scan_attempts_used",
+    });
   throw notChecked();
 }

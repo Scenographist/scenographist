@@ -46,6 +46,8 @@ it("adds a clean file, once, and tells the scanner nothing but the bytes", async
   expect(seen).toContain("%PDF-1.4 synthetic");
   const [file] = await listed();
   expect(new Uint8Array(await (await call(file.url, "GET")).arrayBuffer())).toEqual(PDF);
+  // The private copy is gone once the file is in the project.
+  expect((await env.BUCKET.list({ prefix: "quarantine/" })).objects).toEqual([]);
   expect((await upload()).status).toBe(200);
   expect(scan).toHaveBeenCalledOnce();
 });
@@ -55,7 +57,6 @@ describe("holds the file", () => {
     ["it is not clean", { ...clean, clean: false }],
     ["its content is not valid", { ...clean, contentValid: false }],
     ["it is another type than declared", { ...clean, detectedMediaType: "text/html" }],
-    ["the type is not reported", { ...clean, detectedMediaType: undefined }],
   ])("for good when %s", async (_name, body) => {
     scan.mockImplementation(answer(body));
     for (let i = 0; i < 2; i++) expect((await upload()).status).toBe(422);
@@ -69,6 +70,7 @@ describe("holds the file", () => {
     ["the answer is not JSON", answer("clean")],
     ["the answer is empty", answer("null")],
     ["yes is not a plain yes", answer({ ...clean, clean: "yes" })],
+    ["the type is not reported", answer({ ...clean, detectedMediaType: undefined })],
     ["another scanner answers", answer({ ...clean, verifier: "other" })],
     ["the answer is far too long", answer({ ...clean, note: "x".repeat(5000) })],
   ])("but lets it be sent again when %s", async (_name, broken) => {
@@ -91,7 +93,9 @@ describe("holds the file", () => {
 
 it("stops after three failed checks until the scanner changes", async () => {
   scan.mockImplementation(answer(clean, 500));
-  for (let i = 0; i < 4; i++) expect((await upload()).status).toBe(503);
+  const reasons = [];
+  for (let i = 0; i < 4; i++) reasons.push(((await (await upload()).json()) as { details?: { reason: string } }).details?.reason);
+  expect(reasons).toEqual([undefined, undefined, "scan_attempts_used", "scan_attempts_used"]);
   expect(scan).toHaveBeenCalledTimes(3);
   scan.mockImplementation(answer({ ...clean, verifier: "synthetic-scanner-2" }));
   expect((await upload(scanning({ FILE_SCANNER_ID: "synthetic-scanner-2" }))).status).toBe(201);

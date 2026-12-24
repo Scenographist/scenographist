@@ -62,11 +62,12 @@ export async function putProjectFile(
   const key = projectFilePrefix(input.userId, input.projectId) + digest;
   const existing = await env.BUCKET.head(key);
   if (existing) return { file: toProjectFile(input.projectId, existing), created: false };
-  await requireCleanProjectFile(env, { userId: input.userId, projectId: input.projectId, digest, contentType: input.contentType,
+  const copied = await requireCleanProjectFile(env, { userId: input.userId, projectId: input.projectId, digest, contentType: input.contentType,
     bytes: input.bytes instanceof Uint8Array ? input.bytes : new Uint8Array(input.bytes) });
   const stored = await env.BUCKET.put(key, input.bytes, {
     httpMetadata: { contentType: input.contentType, cacheControl: "private, no-store" },
     customMetadata: { userId: input.userId, projectId: input.projectId, filename: cleanFileName(input.name), createdAt: now() },
   });
+  await copied();
   return { file: toProjectFile(input.projectId, stored!), created: true };
 }

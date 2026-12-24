@@ -27,15 +27,16 @@ Built and **switched off**. No scanner is approved, and nothing here chooses one
 With scanning on, `POST /api/projects/:id/files` and the Drive import keep the file in private quarantine, send its bytes to the scanner, and copy it to the project only after a clean answer for those exact bytes. The scanner gets the bytes alone: no name, project or account.
 
 - **Rejected:** 422, and the file is never listed or served. Sending it again does not scan it again.
-- **No scanner, an outage, a timeout or an unclear answer:** 503, and nothing is added. Sending the same file again retries, up to three times. After that a new `FILE_SCANNER_ID` is needed.
+- **No scanner, an outage, a timeout or an unclear answer:** 503, and nothing is added. Sending the same file again retries, up to three times in all. After that it stays refused, even if the cause was a short outage, until `FILE_SCANNER_ID` changes.
 - **Other upload routes** (`POST /api/assets`, splat scans) have no quarantine yet, so they answer 503 while scanning is on.
-- **Not covered:** files stored earlier, generated files and files from rendering hosts are not scanned. Quarantined copies are not deleted; how long to keep them is an owner decision.
+- **Not covered:** files stored earlier, generated files and files from rendering hosts are not scanned. The private copy is removed once the file is in the project. Copies of rejected and unchecked files stay, are not counted in anyone's storage, and outlive the project; how long to keep them is an owner decision, needed before scanning is turned on.
+- **Not measured:** memory. An upload is held in several copies while it is checked. Try a 25 MB file on staging first; a Worker has 128 MB.
 
 The scanner receives `POST /v1/scan` and answers `{ "contentValid": true, "clean": true, "verifier": "<FILE_SCANNER_ID>", "detectedMediaType": "image/png" }`. The detected type must equal the declared one.
 
 ## What this does not do
 
-- **No malware scan.** Every entry says `"scanned": false`. The quarantine code in `worker/services/project-quarantine.ts` can hold a file until a scanner answers, but no route uses it and no scanner is approved.
+- **No malware scan.** Every entry says `"scanned": false`. Project files can be held until a scanner answers (above), but that is switched off and no scanner is approved.
 - **No full decoding.** The upload check reads headers only. A file that passes can still be damaged or harmful.
 - **No unpacking.** None of these entry points opens an uploaded archive.
 - Files stored before this check are not checked again.

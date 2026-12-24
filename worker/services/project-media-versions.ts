@@ -36,7 +36,7 @@ interface VersionRow {
 const identity = "project_id = ? AND tenant_id = ? AND source_id = ? AND revision = ?";
 const ownership = "EXISTS (SELECT 1 FROM projects p WHERE p.id = project_media_versions.project_id AND p.user_id = project_media_versions.tenant_id)";
 const keys = (scope: MediaIntake) => [scope.projectId, scope.tenantId, scope.sourceId, scope.revision] as const;
-const MAX_ATTEMPTS = 3;
+export const MAX_ATTEMPTS = 3;
 const LEASE_GRACE_MS = 30_000;
 
 function validatePolicy(policy: ProjectMediaPolicy) {
