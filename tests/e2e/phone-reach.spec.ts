@@ -28,6 +28,8 @@ async function makeScene(context: BrowserContext) {
 }
 /** Inside the window (half a pixel may round away), and the point at its centre hits it. */
 async function inView(control: Locator, name: string) {
+  // A panel or dialog opens from 95% of its size: measure it once it is still.
+  await expect.poll(() => control.evaluate((el) => (el.closest('[role=dialog]')?.getAnimations() ?? []).every((a) => a.playState === 'finished')), { message: `${name} has settled` }).toBe(true);
   await expect(control, name).toBeInViewport({ ratio: .98 });
   expect(await control.evaluate((el) => {
     const r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
