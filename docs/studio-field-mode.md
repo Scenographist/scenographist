@@ -63,13 +63,15 @@ Losing WebGL does not prevent choosing an object or editing it in More.
 ## Measurement and comments
 
 A pick goes to the edge or corner it is near, 12 px for a mouse and 24 px for a
-finger; an opening's edge comes before its wall's. The result names the objects
+finger; a corner only near the end of
+a side, and an opening's edge before its wall's when both are about as near. Split
+parts do not snap, and an object with a model snaps to its box. The result names the objects
 it is between and is written to two decimals. In Plan it is the distance seen
 from above, without heights; in 3D it is along the line. The sheet also gives the
 selected object's width, depth and height, and the clear gap in plan to an object
 chosen by name, as both are turned. The line and its length stay drawn in Field
 and Guided until the geometry changes or Measure again. A save between the two
-picks keeps the first. Advanced's own Measure tool is as it was.
+picks keeps the first, unless it changed the geometry. Advanced's own Measure tool is as it was.
 
 Measurements are scene-space distances in canonical metres. The shared formatter
 and `LengthInput` accept the same explicit/mixed units as full Studio, following

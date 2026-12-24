@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
@@ -17,6 +17,7 @@ import {
   type SceneOp,
 } from "@shared/scene";
 import { surfaceMaterial } from "@shared/materials";
+import { geometryOf } from "./field-notes";
 import { measureEnds, snapPick, type Measured, type MeasuredEnd } from "./measure-model";
 import { freePlaces, nameAndSize, overlaps, shortName, type CanvasName, type Rect } from "./canvas-names";
 import { formatLength, useDisplayUnits } from "@/lib/units";
@@ -139,6 +140,10 @@ interface Props {
   ) => void;
   /** Field (#156): what two picks measured, on which objects; null while a new one is begun. The owner draws it. */
   onDistanceMeasured?: (measured: Measured | null) => void;
+  /** Another value drops a first pick that has no second yet. */
+  measureRound?: number;
+  /** The owner's line about measuring, in place of this view's own. */
+  measureReadout?: string;
   /** The canvas has no picture: its own alert (no WebGL, or a lost context) shows instead. */
   onUnavailable?: (unavailable: boolean) => void;
   /** Where editing continues while the 3D view is lost (#137, #5 Guided). */
@@ -188,6 +193,8 @@ export function Viewport({
   onReady,
   onMeasured,
   onDistanceMeasured,
+  measureRound = 0,
+  measureReadout,
   onUnavailable,
   onPick,
   goTo,
@@ -251,10 +258,12 @@ export function Viewport({
     // scene or view starts from the default pose (#137).
     cameraKey = useRef("");
   const plan = view === "plan";
-  // The first measure pick, for this scene, view and use of the tool only (#915).
-  const measureStart = useRef<{ key: string; point: MeasuredEnd }>();
-  const measureKey = `${scene.id}:${view}`;
-  useEffect(() => { if (tool !== "measure") measureStart.current = undefined; }, [tool]);
+  // Field's first measure pick (#156). It outlives a rebuild of this view, but
+  // not the geometry it was taken on: that would give a wrong distance.
+  const measureStart = useRef<{ key: string; point: MeasuredEnd }>(), measureMark = useRef<THREE.Points>();
+  const measured = !!onDistanceMeasured && tool === "measure";
+  const measureKey = useMemo(() => (measured ? JSON.stringify([scene.id, view, geometryOf(scene)]) : ""), [measured, scene.id, view, scene.objects]);
+  useEffect(() => { measureStart.current = undefined; if (measureMark.current) measureMark.current.visible = false; }, [measured, measureRound]);
   const showsFailures = useModelFailureNotice(assetErrors, isolatedPreview || !onShowObject);
   // Keep the WebGL context and parsed models across selection, tool and
   // document updates. Only changing scene/view tears down this viewport.
@@ -793,13 +802,16 @@ export function Viewport({
     const ray = new THREE.Raycaster(),
       pointer = new THREE.Vector2();
     let down: { x: number; y: number } | undefined,
-      // A save can rebuild this effect between the two picks: keep the first one.
-      first = tool === "measure" && measureStart.current?.key === measureKey ? measureStart.current.point : undefined;
+      // Advanced's own Measure. Field's first pick is in measureStart.
+      first: MeasuredEnd | undefined;
+    if (measureStart.current?.key !== measureKey) measureStart.current = undefined;
+    const begun = measureStart.current?.point;
     // Where the first pick landed, so a snap can be seen before the second.
     const firstMark = new THREE.Points(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3()]), new THREE.PointsMaterial({ color: 0xe9c97c, size: 9, sizeAttenuation: false, depthTest: false }));
     firstMark.renderOrder = 12;
-    firstMark.visible = !!first;
-    if (first) firstMark.position.set(first.x, first.y, first.z);
+    firstMark.visible = !!begun;
+    if (begun) firstMark.position.set(begun.x, begun.y, begun.z);
+    measureMark.current = firstMark;
     world.add(firstMark);
     const ground = (e: PointerEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -931,25 +943,22 @@ export function Viewport({
             : (2 * camera.position.distanceTo(point) * Math.tan((camera.fov * Math.PI) / 360)) / rect.height;
           end = snapPick(scene, end, on?.userData.objectId, pixel * (e.pointerType === "touch" ? 24 : 12), plan);
         }
-        if (!first) {
-          first = end;
-          measureStart.current = { key: measureKey, point: end };
+        if (report) {
+          const from = measureStart.current?.point;
+          measureStart.current = from ? undefined : { key: measureKey, point: end };
+          firstMark.visible = !from;
           firstMark.position.set(end.x, end.y, end.z);
-          firstMark.visible = true;
+          report(from ? measureEnds(from, end, plan) : null);
+        } else if (!first) {
+          first = end;
           setMeasurement(null);
-          report?.(null);
         } else {
-          if (report) report(measureEnds(first, end, plan));
-          else {
-            setMeasurement(distance(first, end));
-            world.add(new THREE.Line(
-              new THREE.BufferGeometry().setFromPoints([first, end].map((p) => new THREE.Vector3(p.x, p.y, p.z))),
-              new THREE.LineBasicMaterial({ color: 0xe9c97c }),
-            ));
-          }
+          setMeasurement(distance(first, end));
+          world.add(new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints([first, end].map((p) => new THREE.Vector3(p.x, p.y, p.z))),
+            new THREE.LineBasicMaterial({ color: 0xe9c97c }),
+          ));
           first = undefined;
-          measureStart.current = undefined;
-          firstMark.visible = false;
         }
         return;
       }
@@ -1508,9 +1517,9 @@ export function Viewport({
           </p>
         )}
         {tool === "scale" && selected.length > 1 && <p>Uniform group scale</p>}
-        {tool === "measure" && !onDistanceMeasured && (
+        {tool === "measure" && (!onDistanceMeasured || measureReadout) && (
           <p>
-            {measurement === null
+            {measureReadout ? measureReadout : measurement === null
               ? "Measure · pick two points"
               : `Distance · ${formatLength(measurement)}`}
           </p>

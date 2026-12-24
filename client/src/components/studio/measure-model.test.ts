@@ -21,6 +21,20 @@ describe("Field measurements", () => {
     // 2 m long in z now.
     expect(snapPick({ objects: [turned] }, { x: 0.5, y: 0.5, z: 0.95 }, "Turned", 0.1, false)).toMatchObject(close(0.5, 0.5, 1));
   });
+  it("keeps the middle of a short side an edge, however far a finger reaches", () => {
+    const scene = { objects: [object("Plinth", { size: { width: 2, height: 1, depth: 2 } })] };
+    expect(snapPick(scene, { x: 0.7, y: 1, z: 0.1 }, "Plinth", 1.2, true)).toMatchObject({ ...close(1, 1, 0.1), snapped: "edge" });
+    expect(snapPick(scene, { x: 0.9, y: 1, z: 0.8 }, "Plinth", 1.2, true)).toMatchObject({ ...close(1, 1, 1), snapped: "corner" });
+  });
+  it("takes the wall's end when it is clearly nearer than a door", () => {
+    const wall = object("Wall", { kind: "wall", size: { width: 6, height: 3, depth: 0.2 }, position: { x: 0, y: 1.5, z: 0 } });
+    const door = object("Door", { kind: "opening", parentId: "Wall", size: { width: 1, height: 2, depth: 0.2 }, position: { x: 2.15, y: 1, z: 0 } });
+    expect(snapPick({ objects: [wall, door] }, { x: 2.97, y: 3, z: 0 }, "Wall", 0.5, true)).toMatchObject({ objectId: "Wall", x: expect.closeTo(3, 6) });
+  });
+  it("finds an object standing on a slab from the slab beside it, not one under it", () => {
+    const slab = object("Slab", { size: { width: 20, height: 0.2, depth: 20 }, position: { x: 0, y: 0.1, z: 0 } }), low = object("Pit", { position: { x: 1.2, y: -2, z: 0 } }), on = object("Vitrine 4", { position: { x: 0, y: 0.7, z: 0 } });
+    expect(snapPick({ objects: [slab, low, on] }, { x: 1.1, y: 0.2, z: 0 }, "Slab", 0.3, true)).toMatchObject({ objectId: "Vitrine 4", x: expect.closeTo(1, 6) });
+  });
   it("leaves heights out from above, and finds an edge from the floor beside it", () => {
     const low = object("Low"), high = object("High", { position: { x: 4, y: 1.5, z: 0 }, size: { width: 2, height: 3, depth: 1 } }), scene = { objects: [low, high] };
     const a = snapPick(scene, { x: 1.03, y: 0, z: 0 }, undefined, 0.1, true), b = snapPick(scene, { x: 3.04, y: 3, z: 0 }, "High", 0.1, true);
@@ -44,6 +58,13 @@ describe("Field measurements", () => {
     const diagonal = gapBetween(square, object("T", { size: { width: 2, height: 1, depth: 2 }, rotation: { x: 0, y: 45, z: 0 }, position: { x: 2, y: 0.5, z: 2 } }));
     expect(diagonal.metres).toBeCloseTo(Math.hypot(2, 2) - 2, 6);
   });
+  it("measures a tilted object by its outline from above", () => {
+    const post = object("Post", { size: { width: 0.2, height: 3, depth: 0.2 }, rotation: { x: 0, y: 0, z: 90 } });
+    expect(gapBetween(post, object("B", { size: { width: 2, height: 1, depth: 2 }, position: { x: 4, y: 0.5, z: 0 } })).metres).toBeCloseTo(1.5, 6);
+    // Turned over twice about the other axes, 30° reads as 150°.
+    const turn = (rotation: { x: number; y: number; z: number }) => gapBetween(object("A", { size: { width: 4, height: 1, depth: 1 }, rotation }), object("B", { position: { x: 5, y: 0.5, z: 2 } })).metres;
+    expect(turn({ x: 180, y: 30, z: 180 })).toBeCloseTo(turn({ x: 0, y: 150, z: 0 }), 6);
+  });
   it("draws what was measured from above as a level line", () => {
     const a = { x: 0, y: 0, z: 0 }, b = { x: 3, y: 2, z: 0 };
     expect(measuredEnds(measureEnds(a, b, true)).map((p) => p.y)).toEqual([2, 2]);
@@ -56,6 +77,8 @@ describe("Field measurements", () => {
     expect(measuredHow(m)).toBe("Along the line · edge to corner, snapped");
     expect(measuredBetween(scene, { ...m, b: { x: 1, y: 0, z: 0 } })).toBe("Vitrine 4 → a point");
     expect(measuredBetween(scene, { ...m, b: { ...m.b, objectId: "v" } })).toBe("On Vitrine 4");
+    const hebrew = { objects: [object("v", { name: "ויטרינה" }), object("o", { name: "A".repeat(200) })] };
+    expect(measuredText(hebrew, m)).toBe(`\u2068ויטרינה\u2069 → ${"A".repeat(31)}… · 1.85 m`);
     expect(measuredText({ objects: [] }, m)).toBe("1.85 m");
   });
 });

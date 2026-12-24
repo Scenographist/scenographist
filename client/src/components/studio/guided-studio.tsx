@@ -20,7 +20,7 @@ import { cn } from "@/lib/utils";
 import { drawToOp } from "./blockout";
 import { SceneHistoryControls } from "./scene-history-controls";
 import { SceneWalk } from "./scene-walk";
-import type { Measured } from "./measure-model";
+import { measuredText, type Measured } from "./measure-model";
 import { useCanvasNames } from "./canvas-names";
 import { FirstStepsStrip, type FirstStepsState } from "./first-steps";
 import { cueCaptions } from "./object-list-model";
@@ -101,7 +101,7 @@ export function WorkspaceSwitch({ value, onChange, guidedRef, advancedRef, class
 export function GuidedStudio({
   scene, selected, tool, mobile, onSelect, setSelected, onEdit, disabled, assetUrl, history,
   connection, refusedMessage, refusedBanner, view, onViewChange, goTo, onCamera, onWorkspace, onNext,
-  tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, notice, first, measured = null,
+  tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, notice, first, measured = null, onMeasured,
 }: {
   scene: Scene;
   selected: string[];
@@ -136,6 +136,7 @@ export function GuidedStudio({
   notice?: ReactNode;
   /** Measured in Field, and still drawn here (#156). */
   measured?: Measured | null;
+  onMeasured?: (measured: Measured | null) => void;
   /** The first scene's steps (#362). */
   first?: FirstStepsState;
 }) {
@@ -504,6 +505,9 @@ export function GuidedStudio({
             selected={walking ? NOTHING : selected}
             tool={walking ? "select" : tool}
             onSelect={walking ? undefined : onSelect}
+            // The Measure tool stays on after Back: one answer, not a second line beside it.
+            onDistanceMeasured={onMeasured}
+            measureReadout={onMeasured && (measured ? `Measured · ${measuredText(scene, measured)}` : "Measure · pick two points")}
             onEdit={walking ? undefined : onEdit}
             disabled={disabled}
             assetUrl={assetUrl}
