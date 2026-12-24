@@ -261,3 +261,23 @@ Synthetic application captures from the same source show the
 [desktop Guided workspace](studio-field/guided-1440.png) and
 [390 px Field workspace](studio-field/field-390.png). Generated using
 `studio-guided.spec.ts` and `field-studio-design.spec.ts`.
+
+## 2026-12-23 · Field venue on main, and with nine open pull requests
+
+The same fixture and command as the 21 December entry. "Main" is `6a23bf2d`. "Combined" is a local merge of the heads of #876, #877, #891, #898, #901, #902, #903, #909 and #910 onto it, measured to see whether they cost anything together. Headless Chromium 158.0.8127.88 with SwiftShader, 390 × 844, DPR 3, unthrottled loopback, medians of three loads. **This is not phone evidence.**
+
+| Field venue metric | Main | Combined |
+| --- | ---: | ---: |
+| Cold wire, first sample | 1,085,788 B | 1,092,616 B |
+| Warm wire | 7.9 kB | 7.9 kB |
+| Cold JavaScript transfer, first sample | 965,939 B | 968,971 B |
+| Cold first editable | 5,137 ms | 4,824 ms |
+| Warm first editable | 5,135 ms | 4,670 ms |
+| Cold peak JS heap | 30.06 MB | 30.57 MB |
+| Warm peak JS heap | 58.06 MB | 58.65 MB |
+| Orbit p50 / p95 | 83 / 100 ms | 67 / 100 ms |
+| Frozen-tab update visible after resume | 1,381 ms | 1,136 ms |
+
+- The nine pull requests add about 7 kB cold (0.6%) and leave p95 unchanged. The time differences are within what separate runs on a shared machine vary by, so no speed-up is claimed.
+- Main's cold wire is over the 1.05 MB threshold suggested on 21 December. It was 1,026,049 B then, so main has grown by about 60 kB in between. That needs its own look.
+- Times are not comparable with the 21 December table: the machine and the browser version differ.
