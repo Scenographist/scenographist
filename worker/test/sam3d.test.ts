@@ -63,7 +63,7 @@ beforeEach(async () => {
   const up = await requestAs(user, "/api/assets", {
     method: "POST",
     headers: { "Content-Type": "image/png" },
-    body: new Uint8Array([137, 80, 78, 71, 9, 9]),
+    body: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 9, 9]),
   });
   imageKey = ((await up.json()) as { key: string }).key;
   sent = [];
@@ -313,7 +313,7 @@ describe("signed host file URLs", () => {
     const got = await request(new URL(access.imageUrl).pathname);
     expect(got.status).toBe(200);
     expect(new Uint8Array(await got.arrayBuffer())).toEqual(
-      new Uint8Array([137, 80, 78, 71, 9, 9]),
+      new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 9, 9]),
     );
     // The upload token cannot read, the read token cannot upload.
     expect((await request(new URL(access.uploadUrl).pathname)).status).toBe(
