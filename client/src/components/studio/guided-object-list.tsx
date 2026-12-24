@@ -47,7 +47,9 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   /** Desktop: the inspector takes this place while it is open. */
   hidden?: boolean;
   announce: (text: string) => void;
-}>(function GuidedObjectList({ scene, objects, selected, edited, mobile, onSelect, onOpen, announce, hidden = false }, ref) {
+  /** Phone: the 3D view is lost, so the list takes most of its room (#137). */
+  roomy?: boolean;
+}>(function GuidedObjectList({ scene, objects, selected, edited, mobile, onSelect, onOpen, announce, hidden = false, roomy = false }, ref) {
   useDisplayUnits();
   const ids = useId();
   const [filter, setFilter] = useState("");
@@ -145,6 +147,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   );
   return (
     <section aria-labelledby={`${ids}-heading`} data-testid="guided-object-list"
+      style={roomy ? { flex: "1.8 1 0%", maxHeight: "none" } : undefined}
       // Desktop: a compact panel over the scene's left edge, so the scene keeps
       // most of the screen (#5); phone: a short strip under the canvas.
       className={cn("flex min-h-0 flex-col text-xs", hidden && "hidden",
@@ -218,8 +221,9 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
                 }}
                 onKeyDown={(event) => onKey(event, index, object)}>
                 <StatusDot status={object.status} decorative />
-                <span className={cn("min-w-0 flex-1 truncate", on && "text-primary")}>{object.name}</span>
-                <span id={`${ids}-${object.id}`} className="shrink-0 text-right text-muted-foreground">
+                {/* The name keeps its own width: what does not fit beside it wraps below. */}
+                <span className={cn("min-w-0 max-w-[calc(100%-1rem)] flex-auto truncate", on && "text-primary")} title={object.name}>{object.name}</span>
+                <span id={`${ids}-${object.id}`} className="ml-auto shrink-0 text-right text-muted-foreground">
                   {/* Status in words too: the dot alone is colour. */}
                   <span className="mr-1">{object.status}</span>
                   {changed && <span className="mr-1 text-foreground">edited</span>}

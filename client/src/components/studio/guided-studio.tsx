@@ -123,6 +123,7 @@ export function GuidedStudio({
   const objects = scene.objects.filter(editable);
   const fixed = !object || object.locked || blockoutSettings(scene).structureLocked;
   const [panelOpen, setPanelOpen] = useState(!!object);
+  const [lost, setLost] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [placing, setPlacing] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -407,6 +408,9 @@ export function GuidedStudio({
             contextLostHint="Scene objects stay in the object list and the size panel still edits. Your scene is safe."
             restartFocus={() => list.current?.focusRow() ?? false}
             minimalReadouts
+            onUnavailable={setLost}
+            // Clear of the scene controls, the list or size panel, and the selection bar.
+            noticeInset={mobile ? "inset-x-1 bottom-1 top-14" : "bottom-14 left-[21rem] right-2 top-14"}
           />
         </div>
         {/* Focus order (#137): the object list, then Plan/3D and the scene controls. */}
@@ -568,6 +572,7 @@ export function GuidedStudio({
         </div>}
       </div>
       {mobile && <GuidedObjectList ref={list} scene={scene} objects={objects} selected={selected} edited={edited} mobile
+        roomy={lost && !(panelOpen && !!object) && !toolsOpen}
         onSelect={selectFromList} onOpen={openFromList} announce={announce} />}
       </div>
       {mobile && (

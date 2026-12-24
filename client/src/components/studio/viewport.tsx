@@ -136,6 +136,8 @@ interface Props {
   ) => void;
   /** Point-to-point measurement in canonical scene metres. */
   onDistanceMeasured?: (metres: number | null) => void;
+  /** The canvas has no picture: its own alert (no WebGL, or a lost context) shows instead. */
+  onUnavailable?: (unavailable: boolean) => void;
   /** Where editing continues while the 3D view is lost (#137, #5 Guided). */
   contextLostHint?: string;
   /** #137: where focus goes after Restart 3D view (Guided: the selected row in
@@ -144,6 +146,9 @@ interface Props {
   /** Guided (#5): no fps/tris or caption lines, and readouts sit clear of the
    * selection bar along the bottom edge. */
   minimalReadouts?: boolean;
+  /** Where the "3D paused" notice goes, clear of what the page draws over the
+   * canvas, as inset classes (#137). */
+  noticeInset?: string;
   /** Cap the backing buffer without changing the CSS layout or picking coordinates. */
   maxPixelRatio?: number;
 }
@@ -170,6 +175,7 @@ export function Viewport({
   onReady,
   onMeasured,
   onDistanceMeasured,
+  onUnavailable,
   onPick,
   goTo,
   onCamera,
@@ -182,6 +188,7 @@ export function Viewport({
   contextLostHint = "The outliner and inspector still edit the scene. Your scene is safe.",
   restartFocus,
   minimalReadouts = false,
+  noticeInset,
   maxPixelRatio = 2,
 }: Props) {
   useDisplayUnits();
@@ -1189,13 +1196,16 @@ export function Viewport({
     three.orbit.target.set(goTo.target.x, goTo.target.y, goTo.target.z);
     three.orbit.update();
   }, [goTo?.key]);
+  const unavailable = !!error || contextLost;
+  useEffect(() => onUnavailable?.(unavailable), [unavailable, onUnavailable]);
   const settings = blockoutSettings(scene);
   const bar = metrePixels > 0 ? scaleBarLength(metrePixels) : 0;
   const box = combinedBox(scene.objects.filter((o) => selected.includes(o.id)));
   const bridge = useViewportBridge();
   return (
     <div className="relative h-full min-h-[160px] overflow-hidden" role="group" aria-label="Scene viewport" tabIndex={-1}>
-      <div ref={host} className="absolute inset-0" />
+      {/* A canvas without its context is painted white by some browsers. */}
+      <div ref={host} className={`absolute inset-0 ${contextLost ? "invisible" : ""}`} />
       <div ref={dimensions} className="absolute inset-0 pointer-events-none overflow-hidden">
         {(["width", "depth", "height"] as const).map((axis) => (
           <span key={axis} data-dimension={axis} role="group" aria-label={`Selection ${axis}`}
@@ -1239,7 +1249,7 @@ export function Viewport({
       {error && (
         <p
           role="alert"
-          className="absolute top-4 left-4 right-4 bg-background p-4 border"
+          className={`absolute bg-background p-4 border ${noticeInset ? `h-fit max-h-full overflow-y-auto ${noticeInset}` : "top-4 left-4 right-4"}`}
         >
           {error}
         </p>
@@ -1247,18 +1257,17 @@ export function Viewport({
       {contextLost && !error && (
         <div
           role="alert"
-          className="absolute inset-1 z-10 space-y-2 overflow-y-auto bg-background p-2 border text-xs sm:inset-4 sm:p-4 sm:text-sm"
+          className={`absolute z-10 space-y-2 overflow-y-auto bg-background p-2 border text-xs sm:p-4 sm:text-sm ${noticeInset ?? "inset-1 sm:inset-4"}`}
           data-testid="viewport-context-lost"
         >
           <p className="flex flex-wrap items-center gap-2">
             <StatusLabel intent="warning"><span aria-hidden>⏸</span>3D paused</StatusLabel>
             <span className="text-muted-foreground">Graphics context lost</span>
           </p>
-          <p>The 3D view stopped after a graphics reset.</p>
-          <p>{contextLostHint}</p>
+          {/* First, so a sheet over the lower half leaves it in reach (#137). */}
           <button
             type="button"
-            className="inline-flex min-h-9 max-w-full items-center justify-center rounded-sm border px-2 py-1 text-xs font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
+            className="inline-flex min-h-9 max-lg:min-h-11 [@media(pointer:coarse)]:min-h-11 max-w-full items-center justify-center rounded-sm border px-2 py-1 text-xs font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
             onClick={(event) => {
               // The recovery control disappears on restart; keep a stable focus
               // destination so Tab continues through this viewport's controls.
@@ -1271,13 +1280,15 @@ export function Viewport({
           >
             Restart 3D view
           </button>
+          <p>The 3D view stopped after a graphics reset.</p>
+          <p>{contextLostHint}</p>
           <p className="text-muted-foreground">Or wait: 3D returns by itself when the browser allows.</p>
           <OutlinePlan scene={scene} selected={selected} />
         </div>
       )}
       {restored && !contextLost && !error && (
         <RestoredNotice revision={scene.revision} selection={scene.objects.filter((o) => selected.includes(o.id)).map((o) => o.name)}
-          onDismiss={() => setRestored(false)} />
+          below={!!noticeInset} onDismiss={() => setRestored(false)} />
       )}
       <div className={`absolute ${minimalReadouts ? "bottom-16" : "bottom-3"} left-3 pointer-events-none text-[11px] font-mono text-gray-300 space-y-1`}>
         {!minimalReadouts && <p>{stats}</p>}
@@ -1473,7 +1484,7 @@ function FrameGuides({ aspect, label }: { aspect: number; label?: string }) {
 }
 
 /** #137: after the 3D view comes back, say once (politely) what was kept. */
-function RestoredNotice({ revision, selection, onDismiss }: { revision: number; selection: string[]; onDismiss: () => void }) {
+function RestoredNotice({ revision, selection, below, onDismiss }: { revision: number; selection: string[]; below: boolean; onDismiss: () => void }) {
   const dismiss = useRef(onDismiss);
   dismiss.current = onDismiss;
   useEffect(() => {
@@ -1482,12 +1493,12 @@ function RestoredNotice({ revision, selection, onDismiss }: { revision: number; 
   }, []);
   return (
     <div role="status" data-testid="viewport-restored"
-      className="absolute right-3 top-3 z-10 max-w-[calc(100%-1.5rem)] space-y-1 rounded-sm border bg-background/95 p-2 text-xs">
+      className={`absolute right-3 ${below ? "top-14" : "top-3"} z-10 max-w-[calc(100%-1.5rem)] space-y-1 rounded-sm border bg-background/95 p-2 text-xs`}>
       <p><span aria-hidden>✓ </span>3D restored. Nothing lost.</p>
       <p className="text-muted-foreground">
         Kept: revision {revision}{selection.length ? ` · selection ${selection.join(", ")}` : ""} · camera · focus
       </p>
-      <button type="button" className="min-h-6 underline" onClick={onDismiss}>Dismiss</button>
+      <button type="button" className="min-h-6 underline max-lg:min-h-11 max-lg:min-w-11 [@media(pointer:coarse)]:min-h-11" onClick={onDismiss}>Dismiss</button>
     </div>
   );
 }
