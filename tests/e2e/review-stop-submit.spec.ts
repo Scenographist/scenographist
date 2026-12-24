@@ -102,6 +102,9 @@ test('after a lost acknowledgement the open page lists exactly what the Worker s
       await route.abort('connectionreset');
     }, { times: 1 });
     await r.submit.click();
+    // The click returns before the save does. The form unlocks only once the
+    // reply is lost, and the route drops it only after the Worker has committed.
+    await expect(r.submit).toHaveText('Retry');
     const [thread, ...rest] = await stored(second, f.token);
     expect(rest).toEqual([]);
     expect(thread).toMatchObject({ stopId: 'stop-immersive', takeId: f.take.id, body: 'Acknowledgement lost', stop: { number: 2 } });
