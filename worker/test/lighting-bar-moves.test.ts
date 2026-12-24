@@ -157,6 +157,16 @@ describe("through the API", () => {
     const back = await getScene(user, scene.id);
     for (const o of scene.objects) expect(find(back, o.id)).toMatchObject({ position: o.position, rotation: o.rotation, params: o.params });
   });
+  it("undo of a bar move is refused once the bar's own settings were edited since (#552)", async () => {
+    const calls = [{ tool: "move", input: { id: "lx1", position: { x: 0, y: 3, z: -2.5 } } }];
+    const res = await requestAs(user, `/api/scenes/${scene.id}/commands/apply`, json("POST", { instruction: "lower LX1 to 3 m", calls }));
+    const { command } = (await res.json()) as { command: { id: string } };
+    const params = { ...find(await getScene(user, scene.id), "lx1").params, label: "FOH" };
+    expect((await edit(user, scene.id, [{ type: "set params", id: "lx1", params }])).status).toBe(200);
+    const later = await getScene(user, scene.id);
+    expect((await requestAs(user, `/api/commands/${command.id}/undo`, json("POST", {}))).status).toBe(409);
+    expect(await getScene(user, scene.id)).toEqual(later);
+  });
   it("a command is refused with the locked fixture's name before anything is written", async () => {
     expect((await edit(user, scene.id, [{ type: "set locked", id: "fresnel", locked: true }])).status).toBe(200);
     const before = await getScene(user, scene.id);
