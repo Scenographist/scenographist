@@ -192,7 +192,7 @@ export function ResetPassword({ token, onDone, onRequestAgain, onBack }: {
               data-testid="input-new-password"
             />
             <p id="new-password-help" className="text-xs text-muted-foreground">
-              Minimum 8 characters. This signs you out on every device. Connected apps keep their access.
+              Minimum 8 characters. This signs you out on every device and disconnects your apps.
             </p>
           </div>
           <ErrorText id="reset-error">{error}</ErrorText>

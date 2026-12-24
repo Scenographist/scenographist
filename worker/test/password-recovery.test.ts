@@ -6,7 +6,7 @@ import { hashToken } from "../auth/session";
 import type { Env } from "../env";
 import { RESET_LIMIT_PER_HOUR, RESET_TTL_SECONDS } from "../services/password-recovery";
 import { signInReturn } from "../../shared/sign-in-return";
-import { TEST_ORIGIN, json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { TEST_ORIGIN, json, registerUser, requestAs, requestWithBearer, resetDatabase, type TestUser } from "./helpers";
 
 /** What registerUser signs up with; each use below is first shown to work. */
 const OLD = "test-password-123";
@@ -174,6 +174,24 @@ describe("using a link", () => {
     for (const token of [first, second]) expect((await reset(token, "third-password-here")).status).toBe(410);
     expect((await login("alice@example.com", NEW)).status).toBe(200);
     expect((await reset(bobs)).status).toBe(200);
+  });
+
+  it("ends the account's connected apps too, and nobody else's", async () => {
+    const alice = await registerUser("alice@example.com"), bob = await registerUser("bob@example.com");
+    const connect = async (user: TestUser) =>
+      ((await (await requestAs(user, "/api/tokens", json("POST", { label: "tool", clientKind: "blender" }))).json()) as { token: string }).token;
+    const works = async (token: string) =>
+      (await requestWithBearer(token, "/api/mcp", json("POST", { jsonrpc: "2.0", id: 1, method: "tools/list" }))).status;
+    const [hers, his] = [await connect(alice), await connect(bob)];
+    expect([await works(hers), await works(his)]).toEqual([200, 200]);
+    await env.DB.prepare("INSERT INTO oauth_refresh_tokens (token_hash, token_id, expires_at, created_at) SELECT 'r-' || user_id, id, '2099-01-01', '2026-01-01' FROM api_tokens").run();
+    await env.DB.prepare(`INSERT INTO oauth_codes (code_hash, user_id, client_id, client_name, redirect_uri, code_challenge, resource, access, expires_at)
+      SELECT 'c-' || id, id, 'x', 'x', 'x', 'x', 'x', 'read', '2099-01-01' FROM users`).run();
+    await forgot("alice@example.com");
+    expect((await reset(tokenOf(outbox[0]))).status).toBe(200);
+    expect([await works(hers), await works(his)]).toEqual([401, 200]);
+    expect(await env.DB.prepare("SELECT token_hash FROM oauth_refresh_tokens WHERE used_at IS NULL").all().then((r) => r.results)).toEqual([{ token_hash: `r-${bob.id}` }]);
+    expect(await env.DB.prepare("SELECT code_hash FROM oauth_codes").all().then((r) => r.results)).toEqual([{ code_hash: `c-${bob.id}` }]);
   });
 
   it("lets exactly one of two simultaneous uses win", async () => {

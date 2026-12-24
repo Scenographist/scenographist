@@ -13,7 +13,7 @@ and the API answers 503 to everyone.
    so it is not sent to a server or in a Referer header. The page removes it from the
    address bar.
 3. **The new password** goes to `POST /api/auth/password/reset`. It signs the account
-   out everywhere and cancels its other links. The person then signs in as usual.
+   out everywhere, disconnects its connected apps and cancels its other links. The person then signs in as usual.
 
 ## Rules
 
@@ -42,9 +42,9 @@ The admin overview lists this as "not configured" until then.
 
 ## Limits to know about
 
-- **Connected apps keep their access.** A reset ends sign-in sessions, not API tokens
-  or MCP connections. Someone who had the old password could have created one, so
-  revoke unknown ones in the connector directory.
+- **Connected apps must be connected again.** A reset ends every API token and MCP
+  connection, because someone who had the old password could have created one. This
+  is the owner's decision of 24 December 2026.
 - **Registration does not verify email.** That is existing behaviour, not changed here.
 - **After a database restore**, all recovery links are deleted and everyone signs in
   again, but a password changed after the backup goes back to the old one. Affected

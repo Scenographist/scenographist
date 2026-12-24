@@ -7,6 +7,7 @@
  * the account. Only accounts that already have a password get a link: an account
  * made with Google or X is never given a second way in.
  */
+import { endAccessStatements } from "./access-end";
 import type { Env } from "../env";
 import { generateToken, hashToken } from "../auth/session";
 import { hashPassword } from "../lib/password";
@@ -90,7 +91,7 @@ export async function resetPassword(env: Env, token: string, password: string): 
     env.DB.prepare(
       `UPDATE users SET password_hash = ?, updated_at = ? WHERE password_hash IS NOT NULL AND id = (${usable})`,
     ).bind(passwordHash, now(), id, at),
-    env.DB.prepare(`DELETE FROM sessions WHERE user_id = (${usable})`).bind(id, at),
+    ...endAccessStatements(env.DB, usable, [id, at]),
     env.DB.prepare(`UPDATE password_resets SET used_at = ? WHERE used_at IS NULL AND user_id = (${usable})`).bind(at, id, at),
   ]);
   return updated.meta.changes === 1;
