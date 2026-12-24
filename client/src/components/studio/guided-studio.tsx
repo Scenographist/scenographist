@@ -19,6 +19,7 @@ import { drawToOp } from "./blockout";
 import { SceneHistoryControls } from "./scene-history-controls";
 import { Viewport, type CameraPose, type ViewportTool } from "./viewport";
 import { deferredControls, editable, guidedNextAction, nudge, type GuidedNextAction, type StudioWorkspace } from "./guided-model";
+import { resizeOps } from "./resize-ops";
 import { GuidedObjectList, type ObjectListHandle } from "./guided-object-list";
 
 export type GuidedView = "perspective" | "plan";
@@ -439,7 +440,7 @@ export function GuidedStudio({
                     className={mobile ? "min-h-11" : undefined} readOnly={disabled || undefined}
                     onCommit={(value) => {
                       const was = object.size[axis];
-                      onEdit([{ type: "resize", id: object.id, size: { ...object.size, [axis]: value } }]);
+                      onEdit(resizeOps(object, axis, value));
                       if (value !== was) {
                         setApplied({ id: object.id, name, was, value, revision: scene.revision });
                         announce(`${name} ${formatLength(value, undefined, 2)} applied.`);
