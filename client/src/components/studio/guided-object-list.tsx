@@ -15,7 +15,7 @@ import { useShortcut } from "@/lib/shortcuts";
 import { VisitPlayer, type VisitHandle } from "./visit-player";
 import { cn } from "@/lib/utils";
 import { MODEL_FAILED, useFailedModels } from "./model-failures";
-import { clearGap, cueCaptions } from "./object-list-model";
+import { clearGap, cueCaptions, objectsByRoom, roomLine } from "./object-list-model";
 
 export interface ObjectListHandle {
   /** Focus the row of this object (or the selected row); false when there is none. */
@@ -67,7 +67,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   lead?: ReactNode;
   /** On a short screen it comes after the rows, which would have no room under it. */
   leadLast?: boolean;
-}>(function GuidedObjectList({ scene, objects, selected, edited, mobile, onSelect, onOpen, announce, hidden = false, roomy = false, noted, visitSlot = null, visitCovered, lead, leadLast = false }, ref) {
+}>(function GuidedObjectList({ scene, objects: inScene, selected, edited, mobile, onSelect, onOpen, announce, hidden = false, roomy = false, noted, visitSlot = null, visitCovered, lead, leadLast = false }, ref) {
   useDisplayUnits();
   const ids = useId();
   const [filter, setFilter] = useState("");
@@ -82,7 +82,15 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   const reducedMotion = useReducedMotion();
   const modelFailed = useFailedModels();
   const needle = filter.trim().toLowerCase();
-  const shown = needle ? objects.filter((o) => o.name.toLowerCase().includes(needle)) : objects;
+  // By room in the order of the visit where there are rooms, in scene order where there are none.
+  const rooms = useMemo(() => objectsByRoom(scene, inScene), [scene.settings, inScene]);
+  const objects = useMemo(() => rooms?.groups.flatMap((group) => group.objects) ?? inScene, [rooms, inScene]);
+  const groups = (rooms?.groups ?? [{ id: "", label: "", stops: "", objects }]).map((group) => ({ ...group,
+    objects: needle && !group.label.toLowerCase().includes(needle) ? group.objects.filter((o) => o.name.toLowerCase().includes(needle)) : group.objects })).filter((group) => group.objects.length);
+  const shown = groups.flatMap((group) => group.objects), place = new Map(shown.map((o, i) => [o.id, i]));
+  const Box = rooms ? "div" : "ul";
+  const roomOf = (id?: string) => roomLine(rooms?.groups.find((group) => group.objects.some((o) => o.id === id)));
+  const order = !rooms ? "scene order" : rooms.routed ? "by route" : "by room";
   const single = selected.length === 1 ? objects.find((o) => o.id === selected[0]) : undefined;
   const activeIndex = Math.max(0, shown.findIndex((o) => selected.includes(o.id)));
   const captions = useMemo(() => cueCaptions(scene), [scene.settings, scene.objects]);
@@ -118,7 +126,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
     if (!object) return;
     onSelect(object.id, false, true);
     rows.current.get(object.id)?.focus();
-    announce(`${object.name}, ${formatLength(object.size.width)}, ${objects.indexOf(object) + 1} of ${objects.length}${edited.has(object.id) ? ", edited" : ""}.`);
+    announce(`${object.name}, ${roomOf(object.id) ? `${roomOf(object.id)}, ` : ""}${formatLength(object.size.width)}, ${objects.indexOf(object) + 1} of ${objects.length}${edited.has(object.id) ? ", edited" : ""}.`);
   };
   const onKey = (event: KeyboardEvent<HTMLElement>, index: number, object: SceneObject) => {
     if (event.altKey) return;
@@ -146,10 +154,42 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   const touch = mobile ? "min-h-11" : undefined;
 
   const find = (
-    <input type="search" aria-label="Find objects by name" placeholder="Find by name" value={filter}
+    <input type="search" aria-label={rooms ? "Find objects by name or room" : "Find objects by name"} placeholder={!rooms ? "Find by name" : mobile ? "Name or room" : "Find by name or room"} value={filter}
       onChange={(event) => setFilter(event.target.value)}
       className={cn("min-w-0 rounded-[3px] border bg-background px-2 py-1", mobile ? "min-h-11 flex-1" : "w-full")} />
   );
+  const row = (object: SceneObject) => {
+            const index = place.get(object.id)!;
+            const on = selected.includes(object.id);
+            const changed = edited.has(object.id);
+            return (
+              <li key={object.id} ref={(element) => { if (element) rows.current.set(object.id, element); else rows.current.delete(object.id); }}
+                role="option" aria-selected={on} aria-label={object.name} aria-describedby={`${ids}-${object.id}${modelFailed(object) ? ` ${ids}-${object.id}-model` : ""}`}
+                data-object-list-row={object.id} tabIndex={index === activeIndex ? 0 : -1}
+                className={cn("flex cursor-pointer flex-wrap content-center items-center gap-x-2 border-l-2 px-2 outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                  mobile ? "min-h-12" : "min-h-7", on ? "border-primary bg-primary/10" : "border-transparent hover:bg-accent")}
+                onClick={(event) => {
+                  const extend = event.shiftKey || event.metaKey || event.ctrlKey;
+                  onSelect(object.id, extend, extend);
+                  if (!extend) onOpen(object.id, "pointer");
+                }}
+                onKeyDown={(event) => onKey(event, index, object)}>
+                <StatusDot status={object.status} decorative />
+                {/* The name keeps its own width: what does not fit beside it wraps below. */}
+                <span className={cn("min-w-0 max-w-[calc(100%-1rem)] flex-auto truncate", on && "text-primary")} title={object.name}>{object.name}</span>
+                <span id={`${ids}-${object.id}`} className="ml-auto shrink-0 text-right text-muted-foreground">
+                  {/* Status in words too: the dot alone is colour. */}
+                  <span className="mr-1">{object.status}</span>
+                  {changed && <span className="mr-1 text-foreground">edited</span>}
+                  {noted?.has(object.id) && <span className="mr-1">note</span>}
+                  {on && <span className="mr-1 text-primary">selected</span>}
+                  {formatLength(object.size.width)}
+                </span>
+                {/* Its own line: beside the status it leaves the name no room. */}
+                {modelFailed(object) && <span id={`${ids}-${object.id}-model`} className="basis-full pl-4 text-[10px] leading-tight text-amber-700 dark:text-amber-400">{MODEL_FAILED}</span>}
+              </li>
+            );
+  };
   return (
     <section aria-labelledby={`${ids}-heading`} data-testid="guided-object-list"
       style={roomy ? { flex: "1.8 1 0%", maxHeight: "none" } : undefined}
@@ -159,7 +199,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
         mobile ? "max-h-[calc(20vh-0.75rem)] shrink-0 gap-1 overflow-y-auto border-t bg-background px-2 py-1" : "gap-1.5 overflow-y-auto p-2 absolute left-2 top-12 z-20 max-h-[calc(100%-7.5rem)] w-60 rounded-md border bg-background/90")}>
       <div className="flex items-center gap-2">
         <h2 id={`${ids}-heading`} className="font-serif text-lg leading-none">Objects</h2>
-        <span className="text-muted-foreground">{objects.length}{mobile ? "" : " · scene order"}</span>
+        <span className="text-muted-foreground">{objects.length}{mobile && !rooms ? "" : ` · ${order}`}</span>
         {mobile && find}
         <Button ref={optionsButton} size="sm" variant="outline" type="button" className={cn("ml-auto", touch)}
           aria-expanded={optionsOpen} aria-controls={`${ids}-options`} onClick={() => setOptionsOpen((open) => !open)}>
@@ -203,53 +243,31 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
           <ul className="space-y-0.5 text-muted-foreground">
             <li>Reduced motion · {reducedMotion ? "on" : "off"} (system setting) · Studio camera changes cut, never fly</li>
             <li>Sound · Studio plays none · Play visit shows the cues as captions; the view and lights stay as they are</li>
-            <li>Order · the list follows the scene; nothing here needs a drag</li>
+            <li>Order · {rooms ? `rooms ${rooms.routed ? "in the order they are visited" : "as they are in the plan"}` : "the list follows the scene"}; nothing here needs a drag</li>
           </ul>
         </div>
       )}
       {!mobile && find}
-      {needle && !shown.length && <p role="status" className="text-muted-foreground">No objects match “{filter.trim()}”.</p>}
+      {needle && !shown.length && <p role="status" className="text-muted-foreground">No objects{rooms ? " or rooms" : ""} match “{filter.trim()}”.</p>}
       {shown.length > 0 && (
-        <ul role="listbox" aria-label="Scene objects" aria-multiselectable="true" className={mobile ? undefined : "flex-1 overflow-y-auto"}
+        <Box role="listbox" aria-label="Scene objects" aria-multiselectable="true" className={mobile ? undefined : "flex-1 overflow-y-auto"}
           // Three rows stay in view beside long captions; the panel itself scrolls then.
           style={mobile ? undefined : { minHeight: `${Math.min(shown.length, 3) * 1.75}rem` }}>
-          {shown.map((object, index) => {
-            const on = selected.includes(object.id);
-            const changed = edited.has(object.id);
-            return (
-              <li key={object.id} ref={(element) => { if (element) rows.current.set(object.id, element); else rows.current.delete(object.id); }}
-                role="option" aria-selected={on} aria-label={object.name} aria-describedby={`${ids}-${object.id}${modelFailed(object) ? ` ${ids}-${object.id}-model` : ""}`}
-                data-object-list-row={object.id} tabIndex={index === activeIndex ? 0 : -1}
-                className={cn("flex cursor-pointer flex-wrap content-center items-center gap-x-2 border-l-2 px-2 outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                  mobile ? "min-h-12" : "min-h-7", on ? "border-primary bg-primary/10" : "border-transparent hover:bg-accent")}
-                onClick={(event) => {
-                  const extend = event.shiftKey || event.metaKey || event.ctrlKey;
-                  onSelect(object.id, extend, extend);
-                  if (!extend) onOpen(object.id, "pointer");
-                }}
-                onKeyDown={(event) => onKey(event, index, object)}>
-                <StatusDot status={object.status} decorative />
-                {/* The name keeps its own width: what does not fit beside it wraps below. */}
-                <span className={cn("min-w-0 max-w-[calc(100%-1rem)] flex-auto truncate", on && "text-primary")} title={object.name}>{object.name}</span>
-                <span id={`${ids}-${object.id}`} className="ml-auto shrink-0 text-right text-muted-foreground">
-                  {/* Status in words too: the dot alone is colour. */}
-                  <span className="mr-1">{object.status}</span>
-                  {changed && <span className="mr-1 text-foreground">edited</span>}
-                  {noted?.has(object.id) && <span className="mr-1">note</span>}
-                  {on && <span className="mr-1 text-primary">selected</span>}
-                  {formatLength(object.size.width)}
-                </span>
-                {/* Its own line: beside the status it leaves the name no room. */}
-                {modelFailed(object) && <span id={`${ids}-${object.id}-model`} className="basis-full pl-4 text-[10px] leading-tight text-amber-700 dark:text-amber-400">{MODEL_FAILED}</span>}
-              </li>
-            );
-          })}
-        </ul>
+          {!rooms ? shown.map(row) : groups.map((group) => (
+            <div key={group.id} role="group" aria-label={[group.label, group.stops].filter(Boolean).join(" · ")}>
+              <p aria-hidden className="flex items-baseline gap-2 px-2 pb-0.5 pt-1.5 text-muted-foreground">
+                <span className="min-w-0 truncate text-foreground" title={group.label}>{group.label}</span>
+                {group.stops && <span className="shrink-0">{group.stops}</span>}
+              </p>
+              <ul role="presentation">{group.objects.map(row)}</ul>
+            </div>
+          ))}
+        </Box>
       )}
       {/* The phone's selection bar already says this; the desktop list says it with the position. */}
       {!mobile && (
         <p className="text-muted-foreground" data-testid="guided-list-status">
-          {single ? <><span className="text-foreground">{single.name}</span> selected · {position} of {objects.length}{edited.has(single.id) ? " · edited" : ""}</>
+          {single ? <><span className="text-foreground">{single.name}</span> selected · {position} of {objects.length}{roomOf(single.id) && ` · ${roomOf(single.id)}`}{edited.has(single.id) ? " · edited" : ""}</>
             : selected.length > 1 ? `${selected.length} selected`
               : objects.length ? "Nothing selected · ↑ ↓ to choose" : "No objects yet"}
         </p>

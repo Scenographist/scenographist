@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { blockoutSettings, distance, type Scene, type SceneOp } from "@shared/scene";
 import { CAD_KIND } from "@shared/native-cad/saved";
 import type { GenerationJob } from "@shared/dress";
@@ -19,6 +19,7 @@ import { useCanvasNames } from "./canvas-names";
 import { Viewport, type CameraPose, type ViewportTool } from "./viewport";
 import { GuidedSaveState } from "./guided-studio";
 import { SceneHistoryControls } from "./scene-history-controls";
+import { objectsByRoom, roomLine } from "./object-list-model";
 import { attachToNote, COMMENT_LIMIT, type FieldNotes } from "./field-notes";
 import { gapBetween, measuredBetween, measuredHow, measuredLength, measuredText, objectName, type Measured, type Point } from "./measure-model";
 
@@ -152,6 +153,7 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
   useShortcut({ id: "studio-field-plan", label: "Field: Plan view", key: "", run: () => { onViewChange("plan"); onPanelChange(null); } });
   useShortcut({ id: "studio-field-perspective", label: "Field: 3D view", key: "", run: () => { onViewChange("perspective"); onPanelChange(null); } });
   const others = primary ? scene.objects.filter(o => o.visible && o.id !== primary.id && o.kind !== "world" && o.kind !== "part") : [];
+  const room = useMemo(() => (primary ? roomLine(objectsByRoom(scene, [primary])?.groups[0]) : ""), [scene.settings, primary]);
   const size = primary && `${formatLength(primary.size.width)} × ${formatLength(primary.size.depth)} × ${formatLength(primary.size.height)}`;
   // #156 board: with every sheet closed mint marks the current tool; the one
   // mint action belongs to the open sheet (Measure, Save draft).
@@ -278,6 +280,7 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
           <span className="min-w-0 flex-1 [@media(max-height:500px)_and_(orientation:landscape)]:basis-full [@media(max-height:500px)_and_(orientation:landscape)]:[&>span]:whitespace-normal [@media(max-height:500px)_and_(orientation:landscape)]:[&>span]:break-words">
             <span className="block truncate">{primary ? `${name} · selected` : name}</span>
             {size && <span className="block truncate text-[11px] text-muted-foreground">{size}{draft && " · draft note"}</span>}
+            {room && <span className="block truncate text-[11px] text-muted-foreground" title={room}>{room}</span>}
           </span>
           {dress && <span className="shrink-0 text-muted-foreground">{dress}</span>}
           {primary && <ProvenanceTag value={primary.provenance} />}
