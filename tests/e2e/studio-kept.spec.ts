@@ -416,3 +416,94 @@ for (const phone of [false, true]) test(`back from Advanced, Guided says what wa
     await expect(notice).toHaveCount(0);await expect(workspace(page, 'Guided')).toBeFocused();
   } finally { await context.close(); }
 });
+
+/** Guided in Plan with Bench 2 selected, just back from Advanced, so the note is up. */
+async function backInGuided(page: Page, scene: Scene) {
+  await page.goto(`/studio/${scene.id}`);
+  await plan(page).click();await row(page, 'Bench 2').click();
+  await workspace(page, 'Advanced').click();await workspace(page, 'Guided').click();
+  await expect(page.getByTestId('plan-zoom')).toBeVisible();
+  const note = page.getByTestId('guided-return-notice');
+  await expect(note).toContainText('Back in Guided · Bench 2 still selected');
+  return note;
+}
+const press = (target: Locator, touch: boolean) => touch ? target.tap() : target.click();
+
+for (const [width, height] of [[390, 844], [320, 568]] as const) for (const touch of [true, false]) test(`3D lost at ${width} × ${height} with the return note up: Restart is free, and the note comes back after it (${touch ? 'touch' : 'mouse'})`, async ({ browser }, info) => {
+  const context = await browser.newContext({ viewport: { width, height }, isMobile: touch, hasTouch: touch, reducedMotion: 'reduce' });
+  try {
+    const page = await context.newPage();
+    const note = await backInGuided(page, await harbour(context, `kept-both-${width}-${touch}`));
+    await loseContext(page);
+    const restart = page.getByTestId('button-restart-viewport');
+    await expect(note).toHaveCount(0);
+    await info.attach(`lost-with-note-${width}`, { body: await page.screenshot(), contentType: 'image/png' });
+    expect(await uncovered(page.getByText('3D paused', { exact: false }).first())).toBe(true);
+    expect(await uncovered(restart)).toBe(true);
+    await press(restart, touch);
+    await expect(page.getByTestId('viewport-context-lost')).toHaveCount(0);
+    // One note at a time: first that 3D is back, then what Guided kept.
+    const restored = page.getByTestId('viewport-restored').getByRole('button', { name: 'Dismiss' });
+    await expect(restored).toBeVisible();expect(await uncovered(restored)).toBe(true);
+    await press(restored, touch);
+    await expect(note).toContainText('Back in Guided · Bench 2 still selected');
+    await press(note.getByRole('button', { name: 'Dismiss' }), touch);await expect(note).toHaveCount(0);
+  } finally { await context.close(); }
+});
+
+for (const [width, height, touch] of [[768, 1024, true], [1024, 768, false]] as const) test(`the return note stays readable and covers no control with enlarged text at ${width} × ${height}`, async ({ browser }, info) => {
+  const context = await browser.newContext({ viewport: { width, height }, isMobile: touch, hasTouch: touch, reducedMotion: 'reduce' });
+  try {
+    const page = await context.newPage();
+    const note = await backInGuided(page, await harbour(context, `kept-large-text-${width}`));
+    for (const text of ['100%', '150%', '200%']) {
+      await page.evaluate(value => { document.documentElement.style.fontSize = value; }, text);
+      await info.attach(`return-note-${width}-${text}`, { body: await page.screenshot(), contentType: 'image/png' });
+      expect((await note.locator('p').first().boundingBox())!.width, text).toBeGreaterThanOrEqual(200);
+      const free = [note.getByRole('button', { name: 'Dismiss' }), workspace(page, 'Guided'), workspace(page, 'Advanced'), ...['Zoom out', 'Zoom in', 'Fit'].map(name => page.getByRole('button', { name, exact: true }))];
+      if (!touch) free.push(page.getByRole('complementary', { name: 'Bench 2 size and position' }).getByRole('button', { name: 'Close' }));
+      for (const control of free) expect(await uncovered(control), `${text} ${control}`).toBe(true);
+    }
+  } finally { await context.close(); }
+});
+
+for (const [width, height, touch] of [[844, 390, true], [844, 390, false], [667, 375, true]] as const) {
+  const how = `a phone held sideways, ${width} × ${height} (${touch ? 'touch' : 'mouse'})`;
+  const options = { viewport: { width, height }, isMobile: touch, hasTouch: touch, reducedMotion: 'reduce' } as const;
+  test(`${how}: the return note leaves the zoom and the workspace switch free`, async ({ browser }, info) => {
+    const context = await browser.newContext(options);
+    try {
+      const page = await context.newPage();
+      const note = await backInGuided(page, await harbour(context, `kept-sideways-${width}-${touch}`));
+      await info.attach(`return-note-${width}x${height}`, { body: await page.screenshot(), contentType: 'image/png' });
+      const over = (await note.boundingBox())!, zoom = (await page.getByTestId('plan-zoom').boundingBox())!;
+      expect(over.y + over.height, 'the note ends above the zoom').toBeLessThanOrEqual(zoom.y);
+      for (const name of ['Guided', 'Advanced'] as const) expect(await uncovered(workspace(page, name)), name).toBe(true);
+    } finally { await context.close(); }
+  });
+  test(`${how}: with 3D lost the size sheet still edits, and Restart is free with it open or closed`, async ({ browser }, info) => {
+    const context = await browser.newContext(options);
+    try {
+      const page = await context.newPage();
+      const scene = await harbour(context, `kept-sideways-lost-${width}-${touch}`);
+      await page.goto(`/studio/${scene.id}`);
+      await press(row(page, 'Bench 2'), touch);
+      const sheet = page.getByRole('complementary', { name: 'Bench 2 size and position' }), length = sheet.getByLabel('Length', { exact: true });
+      const restart = page.getByTestId('button-restart-viewport');
+      await expect(sheet).toBeVisible();await loseContext(page);await settled(sheet);
+      await expect(page.getByTestId('viewport-context-lost')).toContainText('the size panel still edits');
+      await length.scrollIntoViewIfNeeded();
+      await info.attach(`lost-sheet-${width}x${height}`, { body: await page.screenshot(), contentType: 'image/png' });
+      await expect(length).toBeInViewport({ ratio: 1 });expect(await uncovered(length)).toBe(true);
+      await length.fill('2.4');await page.keyboard.press('Enter');
+      await expect.poll(async () => (await size(context, scene.id, 'bench-2')).width).toBe(2.4);
+      expect(await uncovered(restart), 'sheet open').toBe(true);
+      await press(sheet.getByRole('button', { name: 'Close' }), touch);await expect(sheet).toHaveCount(0);
+      // The list takes the freed room, but not Restart's.
+      await expect.poll(() => uncovered(restart), 'sheet closed').toBe(true);
+      await info.attach(`lost-list-${width}x${height}`, { body: await page.screenshot(), contentType: 'image/png' });
+      await press(restart, touch);
+      await expect(page.getByTestId('viewport-context-lost')).toHaveCount(0);
+    } finally { await context.close(); }
+  });
+}

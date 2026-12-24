@@ -50,8 +50,11 @@ export function GuidedReturnNotice({ scene, selected, tool, back, canUndo, onDis
   const kept = ["Camera", tool !== "select" && `${tool[0].toUpperCase()}${tool.slice(1)} tool`, canUndo && "undo"].filter(Boolean) as string[];
   return (
     <ReturnNotice testId="guided-return-notice" onDismiss={onDismiss}
-      // Under the scene controls, clear of the Plan zoom and the selection bar below and the list or size panel on the left.
-      className="absolute inset-x-2 top-14 z-20 rounded-md border bg-card md:left-auto md:max-w-[min(21rem,calc(100%-19.5rem))]">
+      // On a desktop, a strip above the scene: with large text no corner of the scene is free. Below 1024 px it lies on the
+      // scene, under the scene controls; on a phone held sideways beside them, clear of the Plan zoom.
+      className={cn("absolute inset-x-2 top-14 z-20 rounded-md border md:left-auto md:max-w-[min(21rem,calc(100%-1rem))]",
+        "lg:static lg:max-w-none lg:rounded-none lg:border-x-0 lg:border-t-0",
+        "[@media(min-width:560px)_and_(max-width:1023px)_and_(max-height:500px)]:left-auto [@media(min-width:560px)_and_(max-width:1023px)_and_(max-height:500px)]:top-2 [@media(min-width:560px)_and_(max-width:1023px)_and_(max-height:500px)]:max-w-[min(21rem,calc(100%-112px-4rem))]")}>
       <p><span aria-hidden>✓ </span>Back in Guided{object ? ` · ${object.name} still selected` : selected.length > 1 ? ` · ${selected.length} objects still selected` : ""}</p>
       <p className="text-muted-foreground">{kept.length > 1 ? `${kept.slice(0, -1).join(", ")} and ${kept.at(-1)}` : kept[0]} kept</p>
       {back.edits.length > 0 && <p>Changed while in Advanced: {back.edits.join(", ")}{canUndo ? " · Undo reverts your last edit" : ""}</p>}

@@ -144,6 +144,8 @@ interface Props {
   /** #137: where focus goes after Restart 3D view (Guided: the selected row in
    * its object list). Returns false to fall back to the viewport itself. */
   restartFocus?: () => boolean;
+  /** The lost or unavailable alert, or the note that 3D is back, is on the canvas: the page keeps its own notes off it (#5). */
+  onNotice?: (showing: boolean) => void;
   /** Guided (#5): no fps/tris or caption lines, and readouts sit clear of the
    * selection bar along the bottom edge. "scale" (Field, #156) keeps only the
    * scale bar: its strip already names the selection and its size. */
@@ -192,6 +194,7 @@ export function Viewport({
   worldLayout,
   contextLostHint = "The outliner and inspector still edit the scene. Your scene is safe.",
   restartFocus,
+  onNotice,
   minimalReadouts = false,
   noticeInset,
   planZoom,
@@ -1234,6 +1237,7 @@ export function Viewport({
   const bar = metrePixels > 0 ? scaleBarLength(metrePixels) : 0;
   const box = combinedBox(scene.objects.filter((o) => selected.includes(o.id)));
   const bridge = useViewportBridge();
+  useEffect(() => onNotice?.(unavailable || restored), [unavailable, restored, onNotice]);
   return (
     <div className="relative h-full min-h-[160px] overflow-hidden" role="group" aria-label="Scene viewport" tabIndex={-1} data-render-stats={stats || undefined}>
       {/* A canvas without its context is painted white by some browsers. */}

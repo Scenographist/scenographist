@@ -12,6 +12,7 @@ import { LengthInput } from "@/components/ui/length-input";
 import { StatusDot } from "@/components/ui/status-dot";
 import { StatusLabel } from "@/components/ui/status-label";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
+import { useMedia } from "@/hooks/use-media";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { lengthInput } from "@shared/units";
 import { useShortcut } from "@/lib/shortcuts";
@@ -132,6 +133,9 @@ export function GuidedStudio({
   // cover the scene and the note of what was kept (#5).
   const [panelOpen, setPanelOpen] = useState(!!object && !mobile);
   const [lost, setLost] = useState(false);
+  const [viewportNotice, setViewportNotice] = useState(false);
+  // A phone held sideways: the scene is about 140 px high, with width to spare.
+  const sideways = useMedia("(min-width: 560px) and (max-height: 500px)") && mobile;
   const [toolsOpen, setToolsOpen] = useState(false);
   const [placing, setPlacing] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -389,6 +393,7 @@ export function GuidedStudio({
           <span className="ml-auto"><GuidedSaveState pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} /></span>
         </header>
       )}
+      {!mobile && notice}
       <p className="sr-only" role="status" aria-live="polite" data-testid="guided-announcer" key={announcement.key}>{announcement.text}</p>
       <div className="flex min-h-0 flex-1 flex-col">
       <div className="relative min-h-0 flex-1" data-testid="guided-scene">
@@ -418,8 +423,9 @@ export function GuidedStudio({
             minimalReadouts
             planZoom="controls"
             onUnavailable={setLost}
+            onNotice={setViewportNotice}
             // Clear of the scene controls, the list or size panel, and the selection bar.
-            noticeInset={mobile ? "inset-x-1 bottom-1 top-14" : "bottom-14 left-[21rem] right-2 top-14"}
+            noticeInset={mobile ? cn("inset-x-1 bottom-1 top-14", sideways && panelShown && "right-[calc(50%+0.25rem)]") : "bottom-14 left-[21rem] right-2 top-14"}
           />
         </div>
         {/* Focus order (#137): the object list, then Plan/3D and the scene controls. */}
@@ -438,7 +444,8 @@ export function GuidedStudio({
           )}
         </div>
         {refusedBanner && <div className="absolute left-0 right-0 top-12 z-30">{refusedBanner}</div>}
-        {!panelOpen || !mobile ? notice : null}
+        {/* On a phone it lies on the scene, and gives way to the sheet and to what the viewport itself has to say. */}
+        {mobile && !panelOpen && !viewportNotice && notice}
         {placing && object && (
           <p role="status" className="absolute left-1/2 top-14 z-20 -translate-x-1/2 rounded-md border bg-background/95 px-3 py-1.5 text-xs">
             Placing {object.name} · click the plan where it goes · Esc cancels
@@ -486,8 +493,9 @@ export function GuidedStudio({
           <aside
             // Opaque (#543). The .999 is invisible, and keeps Chromium's software
             // compositor from blanking the canvas beside a fully opaque layer.
-            // While 3D is lost, the phone's sheet leaves the notice's Restart in reach (#137).
-            style={{ backgroundColor: "hsl(var(--card))", opacity: 0.999, maxHeight: mobile && lost ? "min(60%, calc(100% - 7.5rem))" : undefined }}
+            // While 3D is lost, the phone's sheet leaves the notice's Restart in reach (#137): under it, or beside it on a
+            // phone held sideways, where the room under it holds no field.
+            style={{ backgroundColor: "hsl(var(--card))", opacity: 0.999, ...(!mobile || !lost ? {} : sideways ? { left: "50%", maxHeight: "100%" } : { maxHeight: "min(60%, calc(100% - 7.5rem))" }) }}
             aria-label={`${object.name} size and position`}
             className={cn("absolute z-20 space-y-3 overflow-y-auto border bg-background/95 p-3 text-xs shadow-lg",
               mobile ? "inset-x-0 bottom-0 max-h-[60%] rounded-t-md" : "left-2 top-12 max-h-[calc(100%-7.5rem)] w-72 rounded-md")}
@@ -587,7 +595,7 @@ export function GuidedStudio({
         </div>}
       </div>
       {mobile && <GuidedObjectList ref={list} scene={scene} objects={objects} selected={selected} edited={edited} mobile
-        roomy={lost && !(panelOpen && !!object) && !toolsOpen} noted={noted}
+        roomy={lost && !sideways && !(panelOpen && !!object) && !toolsOpen} noted={noted}
         onSelect={selectFromList} onOpen={openFromList} announce={announce} />}
       </div>
       {mobile && (
