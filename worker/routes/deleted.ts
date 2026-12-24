@@ -10,7 +10,7 @@ import type { AppEnv } from "../env";
 import { DELETED_DAYS } from "../../shared/schema";
 import { liveJob, liveProject, liveScene } from "../db/deleted";
 import { badRequest, notFound } from "../lib/errors";
-import { deleteProject, deleteScene, deletedAsset, listDeleted, restoreProject, restoreScene } from "../services/deletions";
+import { deleteProject, deleteScene, listDeleted, restoreProject, restoreScene } from "../services/deletions";
 import { sceneRequest } from "../services/scene";
 
 const deleted = new Hono<AppEnv>();
@@ -33,13 +33,6 @@ for (const [path, table, live, message] of GATES) {
     await next();
   });
 }
-deleted.use("/api/assets/*", async (c, next) => {
-  const key = new URL(c.req.url).pathname.replace(/^\/api\/assets\/?/, "");
-  const userId = c.get("userId");
-  if (key.startsWith(`users/${userId}/`) && (await deletedAsset(c.env.DB, userId, key))) throw notFound("Asset not found");
-  await next();
-});
-
 deleted.delete("/api/projects/:id", async (c) => {
   await deleteProject(c.env, c.get("userId"), c.req.param("id"));
   return c.body(null, 204);

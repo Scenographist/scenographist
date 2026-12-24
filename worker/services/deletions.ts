@@ -140,32 +140,6 @@ export async function restoreProject(env: Env, userId: string, id: string, now =
 }
 
 /**
- * Whether a stored file is known only through deleted items. A file a live
- * scene, take, job or message still names stays readable.
- */
-export async function deletedAsset(db: D1Database, userId: string, key: string): Promise<boolean> {
-  const named = (state: "IS NULL" | "IS NOT NULL") => {
-    const job = (where: string) => `EXISTS (SELECT 1 FROM generation_jobs j WHERE ${where}
-      AND (j.r2_key = ?2 OR j.thumbnail_key = ?2 OR instr(j.output_keys, ?2) OR instr(j.request_json, ?2)))`;
-    return `(EXISTS (SELECT 1 FROM scenes s WHERE s.user_id = ?1 AND s.deleted_at ${state} AND (instr(s.graph, ?2)
-        OR EXISTS (SELECT 1 FROM takes t WHERE t.scene_id = s.id AND (t.thumbnail_r2_key = ?2 OR instr(t.snapshot, ?2)))
-        OR ${job("j.scene_id = s.id")}))
-      OR EXISTS (SELECT 1 FROM projects p WHERE p.user_id = ?1 AND p.deleted_at ${state} AND (
-        EXISTS (SELECT 1 FROM chat_messages m WHERE m.project_id = p.id AND (instr(m.attachments, ?2) OR instr(m.outputs, ?2)))
-        OR EXISTS (SELECT 1 FROM breakdowns b WHERE b.project_id = p.id AND instr(b.reference_keys, ?2))
-        OR ${job("j.project_id = p.id AND j.scene_id IS NULL")})))`;
-  };
-  return migrated(async () => !!(await db.prepare(
-    // The first test ends the search for anyone with nothing deleted.
-    `SELECT CASE
-       WHEN NOT EXISTS (SELECT 1 FROM scenes WHERE user_id = ?1 AND deleted_at IS NOT NULL)
-         AND NOT EXISTS (SELECT 1 FROM projects WHERE user_id = ?1 AND deleted_at IS NOT NULL) THEN 0
-       WHEN NOT ${named("IS NOT NULL")} THEN 0
-       ELSE NOT ${named("IS NULL")} END AS gone`,
-  ).bind(userId, key).first<number>("gone")), () => false);
-}
-
-/**
  * The deletion that cannot be undone is the DELETE handler in routes/projects.ts
  * and routes/scenes.ts, with its file clean-up and whatever record it keeps.
  * People reach routes/deleted.ts first, so only the sweep runs those handlers.
@@ -181,17 +155,35 @@ final.onError(onError);
 
 /** Items one sweep deletes. The rest wait an hour. */
 const SWEEP_LIMIT = 25;
+
+/**
+ * A Worker from before migration 0040 shows deleted items as live and does not
+ * clear their marks. If one ran in between, what was worked on then is live and
+ * must not be deleted: nothing in this Worker writes to a deleted item, so a
+ * later save, or a scene made in a deleted project, can only be that. The minute
+ * allows for an edit that was being saved as the item was deleted.
+ */
+async function reviveWorkedOn(env: Env) {
+  const later = (at: string, than: string) => `julianday(${at}) > julianday(${than}) + 1.0 / 1440`;
+  await env.DB.batch([
+    `UPDATE projects SET deleted_at = NULL WHERE deleted_at IS NOT NULL AND (${later("updated_at", "deleted_at")}
+       OR EXISTS (SELECT 1 FROM scenes s WHERE s.project_id = projects.id AND ${later("s.updated_at", "projects.deleted_at")}))`,
+    `UPDATE scenes SET deleted_at = NULL, deleted_with_project = 0 WHERE deleted_with_project = 1
+       AND (SELECT p.deleted_at FROM projects p WHERE p.id = scenes.project_id) IS NULL`,
+    `UPDATE scenes SET deleted_at = NULL WHERE deleted_with_project = 0 AND deleted_at IS NOT NULL AND ${later("updated_at", "deleted_at")}`,
+  ].map((query) => env.DB.prepare(query)));
+}
 /**
  * Hourly. Safe to run twice or to stop half way: a finished item has no row to
- * find, and an unfinished one is still due. One that fails does not hold up
- * the others.
+ * find, and an unfinished one is still due. Which are due is picked at random,
+ * so that some that keep failing do not hold up the others for ever.
  */
 export async function sweepDeleted(env: Env, now: number): Promise<{ deleted: number; failed: number }> {
+  await migrated(() => reviveWorkedOn(env), () => undefined);
   const due = await migrated(async () => (await env.DB.prepare(
-    // Projects first: a scene that went with one is deleted by it.
-    `SELECT 'projects' AS kind, id, user_id, deleted_at FROM projects WHERE deleted_at <= ?1
-     UNION ALL SELECT 'scenes', id, user_id, deleted_at FROM scenes WHERE deleted_at <= ?1 AND deleted_with_project = 0
-     ORDER BY kind, deleted_at LIMIT ${SWEEP_LIMIT}`,
+    `SELECT * FROM (SELECT 'projects' AS kind, id, user_id FROM projects WHERE deleted_at <= ?1
+     UNION ALL SELECT 'scenes', id, user_id FROM scenes WHERE deleted_at <= ?1 AND deleted_with_project = 0)
+     ORDER BY RANDOM() LIMIT ${SWEEP_LIMIT}`,
   ).bind(cutoff(now)).all<{ kind: string; id: string; user_id: string }>()).results, () => []);
   const outcome = { deleted: 0, failed: 0 };
   for (const item of due) {
@@ -200,7 +192,7 @@ export async function sweepDeleted(env: Env, now: number): Promise<{ deleted: nu
       { ...env, DB: includingDeleted(env.DB) },
     );
     // 404: another run finished it first, or its project took it along.
-    if (res.ok || res.status === 404) outcome.deleted += 1;
+    if (res.ok || res.status === 404 || !(await env.DB.prepare(`SELECT 1 FROM ${item.kind} WHERE id = ?`).bind(item.id).first())) outcome.deleted += 1;
     else {
       outcome.failed += 1;
       console.error(`Final deletion of one of the ${item.kind} failed: ${res.status}`);

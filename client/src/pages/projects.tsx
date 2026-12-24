@@ -277,7 +277,7 @@ export default function Projects() {
                     </CardContent>
                   </Card>
                 </Link>
-                <ItemMenu item={{ kind: "project", id: project.id, title: project.title, scenes: project.sceneCount }} className="absolute right-1 top-1" />
+                <div className="absolute right-1 top-1"><ItemMenu item={{ kind: "project", id: project.id, title: project.title, scenes: project.sceneCount }} /></div>
                 </div>
               );
             })}
@@ -316,7 +316,7 @@ export default function Projects() {
                     </CardContent>
                   </Card>
                 </Link>
-                <ItemMenu item={{ kind: "project", id: project.id, title: project.title, scenes: project.sceneCount }} className="absolute right-1 top-1" />
+                <div className="absolute right-1 top-1"><ItemMenu item={{ kind: "project", id: project.id, title: project.title, scenes: project.sceneCount }} /></div>
                 </div>
               );
             })}

@@ -13,7 +13,9 @@ import { useAuth } from "@/hooks/use-auth";
 import { toast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { errorStatus, serverReason } from "@/lib/request-reason";
+import { sceneOutboxes, type SceneOutbox } from "@/lib/scene-outbox";
 import { forgetScene } from "@/lib/workspaces";
+import type { Scene } from "@shared/scene";
 import { DELETED_DAYS } from "@shared/schema";
 
 export interface ListedItem {
@@ -46,6 +48,20 @@ export const itemPath = (item: Pick<ListedItem, "kind" | "id">) => `/api/${item.
 const reason = (error: unknown) =>
   errorStatus(error) === 401 ? "Your session has ended. Sign in again, then retry." : serverReason((error as Error).message);
 
+/** How long Delete waits for an edit that is being saved. */
+const SETTLE_MS = 8000;
+const unsavedCount = (boxes: SceneOutbox[]) => boxes.reduce((n, box) => n + box.snapshot().count + (box.snapshot().conflict?.batches.length ?? 0), 0);
+/** Edits on their way are saved first, so that restoring brings them back. */
+function settled(boxes: SceneOutbox[]) {
+  const moving = () => boxes.some((box) => box.snapshot().saving);
+  return new Promise<void>((done) => {
+    if (!moving()) return done();
+    const finish = () => { clearTimeout(timer); offs.forEach((off) => off()); done(); };
+    const timer = setTimeout(finish, SETTLE_MS);
+    const offs = boxes.map((box) => box.subscribe(() => { if (!moving()) finish(); }));
+  });
+}
+
 export function ItemDialogs() {
   const [request, setRequest] = useState<Request | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -58,16 +74,25 @@ export function ItemDialogs() {
     return () => window.removeEventListener(EVENT, show);
   }, []);
   const close = () => setRequest(null);
-  // The control that opened it may have gone with its item; the page then takes focus.
+  // The control that opened it may have gone with its item; the page's heading then takes
+  // focus, again if the page is still being drawn, and never from something a person chose.
   const returnFocus = (event: Event) => {
     event.preventDefault();
-    const back = opener.current?.isConnected && opener.current !== document.body ? opener.current : document.querySelector<HTMLElement>("main h1, main");
-    if (back && back !== opener.current && !back.hasAttribute("tabindex")) back.tabIndex = -1;
-    back?.focus();
+    if (opener.current?.isConnected && opener.current !== document.body) return opener.current.focus();
+    let tries = 15;
+    const settle = () => {
+      if (!document.activeElement || document.activeElement === document.body) {
+        const heading = document.querySelector<HTMLElement>("main h1");
+        if (heading) heading.tabIndex = -1;
+        heading?.focus({ preventScroll: true });
+      }
+      if (--tries > 0) setTimeout(settle, 100);
+    };
+    settle();
   };
   if (!request) return null;
   const props = { key: `${request.item.kind}:${request.item.id}`, item: request.item, onClose: close, returnFocus };
-  return request.what === "rename" ? <Rename {...props} /> : <Delete {...props} />;
+  return request.what === "rename" ? <Rename {...props} /> : <Delete {...props} onDeleted={() => { opener.current = null; close(); }} />;
 }
 
 interface Props {
@@ -130,8 +155,12 @@ function Rename({ item, onClose, returnFocus }: Props) {
   );
 }
 
-function Delete({ item, onClose, returnFocus }: Props) {
+function Delete({ item, onClose, returnFocus, onDeleted }: Props & { onDeleted: () => void }) {
   const client = useQueryClient();
+  const unsaved = () => sceneOutboxes(client).unsaved((id) =>
+    item.kind === "scene" ? id === item.id : client.getQueryData<Scene>(["/api/scenes", id])?.projectId === item.id);
+  /** Edits that will be lost, once the person has been told. */
+  const [losing, setLosing] = useState(0);
   const { user } = useAuth();
   const [path, navigate] = useLocation();
   const [busy, setBusy] = useState(false);
@@ -142,6 +171,15 @@ function Delete({ item, onClose, returnFocus }: Props) {
     sending.current = true;
     setBusy(true);
     setFailed("");
+    await settled(unsaved());
+    const waiting = unsavedCount(unsaved());
+    if (waiting > losing) {
+      // Restoring brings back what the server has, so say what it does not have before going on.
+      setLosing(waiting);
+      sending.current = false;
+      setBusy(false);
+      return;
+    }
     try {
       await apiRequest("DELETE", itemPath(item));
     } catch (error) {
@@ -157,8 +195,16 @@ function Delete({ item, onClose, returnFocus }: Props) {
     // Leave the page of what is gone before its data is dropped, so it never shows "not found".
     if (item.kind === "scene" && path === `/studio/${item.id}`) navigate("/dashboard");
     if (item.kind === "project" && path.startsWith(`/projects/${item.id}`)) navigate("/projects");
-    onClose();
+    // The control that opened this goes with its item.
+    onDeleted();
+    const boxes = unsaved();
     if (item.kind === "scene") client.removeQueries({ queryKey: ["/api/scenes", item.id] });
+    // Nothing keeps trying to save into it, or reports it from another page.
+    for (const box of boxes) void box.discard().then(() => {
+      box.dismissConflict();
+      box.dismissRefused();
+      client.removeQueries({ queryKey: ["/api/scenes", box.id] });
+    });
     void refreshLists(client);
     toast({
       title: `${item.kind === "scene" ? "Scene" : "Project"} deleted`,
@@ -183,12 +229,17 @@ function Delete({ item, onClose, returnFocus }: Props) {
             </div>
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {losing > 0 && !failed && (
+          <p role="alert" className="text-sm text-destructive">
+            {losing} {losing === 1 ? "change is" : "changes are"} not saved yet and will be lost: restoring does not bring {losing === 1 ? "it" : "them"} back. Keep the {item.kind} to save {losing === 1 ? "it" : "them"} first.
+          </p>
+        )}
         {failed && <p role="alert" className="text-sm text-destructive">{failed}</p>}
         <AlertDialogFooter className="gap-2 sm:gap-0">
           <AlertDialogCancel className="min-h-11 sm:min-h-9" disabled={busy}>Keep it</AlertDialogCancel>
           <AlertDialogAction className={buttonVariants({ variant: "destructive", className: "min-h-11 sm:min-h-9" })} aria-disabled={busy || undefined}
             onClick={(event) => { event.preventDefault(); void remove(); }}>
-            {busy ? "Deleting…" : `Delete ${item.kind}`}
+            {busy ? "Deleting…" : losing ? `Delete without ${losing === 1 ? "it" : "them"}` : `Delete ${item.kind}`}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

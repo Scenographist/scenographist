@@ -7,6 +7,7 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { DELETED_DAYS, type DeletedItem } from "../../shared/schema";
 import type { Scene } from "../../shared/scene";
+import { recoverBreakdown } from "../services/breakdown";
 import { sweepDeleted } from "../services/deletions";
 import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene } from "./scene-fixtures";
@@ -105,6 +106,54 @@ it("keeps two scenes of one name apart when the deleted one returns", async () =
   expect((await restore("scenes", scene.id)).status).toBe(204);
   const list = (await (await call(`/api/projects/${scene.projectId}/scenes`)).json()) as Scene[];
   expect(list.map((s) => s.id).sort()).toEqual([scene.id, again.id].sort());
+});
+
+it("counts no failure when several sweeps meet on one project", async () => {
+  const scene = await createScene(user);
+  await remove("projects", scene.projectId);
+  const runs = await Promise.all([1, 2, 3].map(() => sweepDeleted(env, days(DELETED_DAYS + 1))));
+  expect(runs.map((r) => r.failed)).toEqual([0, 0, 0]);
+  expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM projects").first("n")).toBe(0);
+});
+
+it("gives back what an earlier Worker, which shows deleted items as live, let people work on", async () => {
+  const project = async (title: string) => createScene(user, { title });
+  const [edited, added, untouched, alone] = [await project("Edited"), await project("Added"), await project("Untouched"), await project("Alone")];
+  const other = await second(edited.projectId, "Beside the edited one"), before = await second(edited.projectId, "Deleted by itself");
+  await remove("scenes", before.id);
+  for (const s of [edited, added, untouched]) await remove("projects", s.projectId);
+  await remove("scenes", alone.id);
+  // Long ago, as if the earlier Worker had run since.
+  const ago = (n: number) => new Date(days(-n)).toISOString();
+  await env.DB.batch(["projects", "scenes"].map((t) => env.DB.prepare(`UPDATE ${t} SET updated_at = ?, deleted_at = CASE WHEN deleted_at IS NULL THEN NULL ELSE ? END`).bind(ago(50), ago(40))));
+  // What that Worker's own statements do: save a scene, and make one in a project.
+  await env.DB.prepare("UPDATE scenes SET updated_at = ? WHERE id IN (?, ?)").bind(ago(1), edited.id, alone.id).run();
+  await env.DB.prepare(`INSERT INTO scenes (id, project_id, user_id, title, discipline, bounds, graph, revision, created_at, updated_at)
+    SELECT 'scene-new', project_id, user_id, 'New', discipline, bounds, graph, 0, ?1, ?1 FROM scenes WHERE id = ?2`).bind(ago(1), added.id).run();
+  expect(await sweepDeleted(env, Date.now())).toEqual({ deleted: 2, failed: 0 });
+  for (const id of [edited.id, other.id, added.id, "scene-new", alone.id]) expect(await status(id), id).toBe(200);
+  const left = (await env.DB.prepare("SELECT id FROM scenes").all<{ id: string }>()).results.map((r) => r.id);
+  expect(left).not.toContain(untouched.id);
+  expect(left).not.toContain(before.id);
+});
+
+it("does not take an edit that was being saved as the scene was deleted for later work", async () => {
+  const scene = await createScene(user);
+  await remove("scenes", scene.id);
+  await env.DB.prepare("UPDATE scenes SET updated_at = ? WHERE id = ?").bind(new Date(Date.now() + 5000).toISOString(), scene.id).run();
+  await sweepDeleted(env, Date.now());
+  expect(await status(scene.id)).toBe(404);
+  expect(await held()).toHaveLength(1);
+});
+
+it("keeps a breakdown's scene when an interrupted confirmation is looked at while the scene is deleted", async () => {
+  const scene = await createScene(user), at = new Date(days(-1)).toISOString();
+  await env.DB.prepare(`INSERT INTO breakdowns (id, user_id, project_id, scene_id, status, brief, discipline, header, model_id, rows, created_at, updated_at)
+    VALUES ('bd-1', ?, ?, ?, 'working', 'x', 'stage', '{}', 'none', '[{}]', ?, ?)`).bind(user.id, scene.projectId, scene.id, at, at).run();
+  const record = (await env.DB.prepare("SELECT * FROM breakdowns").first())! as unknown as Parameters<typeof recoverBreakdown>[1];
+  await remove("scenes", scene.id);
+  expect(await recoverBreakdown(env, record)).toBe(false);
+  expect(await env.DB.prepare("SELECT scene_id FROM breakdowns").first("scene_id")).toBe(scene.id);
 });
 
 const COLUMNS = (env.TEST_MIGRATIONS ?? []).find((m) => m.name.includes("recently_deleted"))!.queries;

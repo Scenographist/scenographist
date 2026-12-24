@@ -2,7 +2,7 @@ import type { Env } from "../env";
 import type { Scene } from "../../shared/scene";
 import { ApiError } from "../lib/errors";
 import { sceneRequest } from "./scene";
-import { liveScene } from "../db/deleted";
+import { liveProject, liveScene } from "../db/deleted";
 
 /** Repeat before submission and polling, which may initiate a paid next stage. */
 export async function assertJobSource(
@@ -16,7 +16,12 @@ export async function assertJobSource(
     request?: Record<string, unknown>;
   },
 ) {
-  if (!job.sceneId) return;
+  if (!job.sceneId) {
+    // A job of a project alone stops with its project.
+    if (await env.DB.prepare(`SELECT 1 FROM generation_jobs j WHERE j.id = ? AND j.user_id = ? AND NOT (${liveProject("j.project_id")})`).bind(job.jobId, job.userId).first())
+      throw new ApiError(409, "The source project was removed");
+    return;
+  }
   if (
     !(await env.DB.prepare(`SELECT id FROM scenes WHERE id = ? AND user_id = ? AND ${liveScene("scenes.id")}`)
       .bind(job.sceneId, job.userId)

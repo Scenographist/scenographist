@@ -167,9 +167,8 @@ it('keeps project CAD meshes for history and clears them on owner project deleti
   expect((await requestAs(other, `/api/assets/${key}`)).status).toBe(403);
   const removed = await requestAs(owner, `/api/projects/${scene.projectId}`, { method: 'DELETE' });
   expect(removed.status).toBe(204);
-  // Kept while the project can be restored, and not readable.
+  // Kept while the project can be restored.
   expect(await env.BUCKET.head(key)).not.toBeNull();
-  expect((await requestAs(owner, `/api/assets/${key}`)).status).toBe(404);
   await expireDeleted();
   expect(await env.BUCKET.head(key)).toBeNull();
 });

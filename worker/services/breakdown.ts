@@ -1,3 +1,4 @@
+import { liveScene } from "../db/deleted";
 import {
   modelBreakdownSchema,
   normalizeBreakdownRows,
@@ -394,6 +395,9 @@ export async function recoverBreakdown(
     return !!r.meta.changes;
   }
   if (record.scene_id) {
+    // In Recently deleted: its objects may be complete. It is looked at again once restored or gone.
+    if (await env.DB.prepare(`SELECT 1 FROM scenes s WHERE s.id = ? AND s.user_id = ? AND NOT (${liveScene("s.id")})`).bind(record.scene_id, record.user_id).first())
+      return false;
     // A scene row that is already gone reads as not found: roll back to draft.
     const read = await sceneRequest(env, record.user_id, record.scene_id, "/snapshot").catch(() => null);
     const scene = read?.ok ? ((await read.json()) as { objects: unknown[] }) : null;

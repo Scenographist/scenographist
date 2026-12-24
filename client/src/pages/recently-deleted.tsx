@@ -46,7 +46,7 @@ export default function RecentlyDeleted() {
         </div>
         {restored && (
           <p role="status" className="rounded-md border p-3 text-sm [overflow-wrap:anywhere]">
-            “{restored.title}” is restored. Its review links and connected apps work again.{" "}
+            “{restored.title}” is restored. Review links and connected apps it had work again, unless they expired meanwhile.{" "}
             <Link href={restored.kind === "scene" ? `/studio/${restored.id}` : `/projects/${restored.id}`} className="underline underline-offset-4">Open {restored.kind}</Link>
           </p>
         )}

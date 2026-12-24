@@ -87,6 +87,76 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   });
 }
 
+for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) test(`every project's actions sit on its own card at ${size.width}`, async ({ page, context }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize(size);
+  await fixtureOwner(context, 'deleted-cards');
+  const titles = ['Synthetic one', 'Synthetic two', 'Synthetic three', 'Synthetic four'];
+  const have = (await (await context.request.get('/api/projects')).json()) as unknown[];
+  if (!have.length) for (const title of titles) await make(context, title, []);
+  await page.goto('/projects');
+  for (const view of ['Grid view', 'List view']) {
+    await page.getByRole('button', { name: view }).click();
+    for (const title of titles) {
+      const button = page.getByRole('button', { name: `Actions for ${title}` });
+      await button.scrollIntoViewIfNeeded();
+      const card = page.locator('[data-testid^="card-project-"]').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+      const [b, c] = [(await button.boundingBox())!, (await card.boundingBox())!];
+      expect(b.x >= c.x && b.y >= c.y && b.x + b.width <= c.x + c.width && b.y + b.height <= c.y + c.height, `${title} in ${view}`).toBe(true);
+      expect(await button.evaluate((e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), `${title} on top in ${view}`).toBe(true);
+    }
+  }
+  await page.getByRole('button', { name: 'Actions for Synthetic two' }).click();
+  await page.getByRole('menuitem', { name: 'Rename…' }).click();
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Synthetic two');
+});
+
+test('deleting the open scene saves an edit on its way, and warns of one that cannot be saved', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await fixtureOwner(context, 'deleted-unsaved');
+  const { scenes: [id] } = await make(context, 'Synthetic workshop', ['Bench room']);
+  const { revision } = await (await context.request.get(`/api/scenes/${id}`)).json() as { revision: number };
+  const added = await context.request.post(`/api/scenes/${id}/ops`, { data: { baseRevision: revision, ops: [{ type: 'add', object: {
+    id: 'bench', name: 'Bench', parentId: null, kind: 'box', group: 'set', role: '', params: {}, position: { x: 0, y: .5, z: 0 }, size: { width: 1, height: 1, depth: 1 },
+    rotation: { x: 0, y: 0, z: 0 }, status: 'blockout', asset: null, material: null, notes: null, visible: true, locked: false } }] } });
+  expect(added.status()).toBe(200);
+  const width = async () => (await (await context.request.get(`/api/scenes/${id}`)).json()).objects[0].size.width as number;
+  let mode: 'slow' | 'down' | 'ok' = 'slow';
+  await page.route(`**/api/scenes/${id}/ops`, async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    if (mode === 'down') return route.fulfill({ status: 503, json: { error: 'Unavailable' } });
+    if (mode === 'slow') await new Promise((r) => setTimeout(r, 2500));
+    await route.continue();
+  });
+  const widen = async (value: string) => {
+    await page.goto(`/studio/${id}?workspace=advanced`);
+    await page.getByRole('treeitem', { name: /^Bench/ }).click();
+    const field = page.getByLabel(/^(size width|Width)$/i).first();
+    await field.fill(value); await field.press('Enter');
+    await page.getByRole('button', { name: /^Open commands/ }).click();
+    await page.getByPlaceholder('Find a command').fill('Delete this scene');
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Delete scene' }).click();
+  };
+  const restore = async () => expect((await context.request.post(`/api/deleted/scenes/${id}/restore`, { data: {} })).status()).toBe(204);
+  await widen('3');
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await restore();
+  expect(await width()).toBe(3);
+
+  mode = 'down';
+  await widen('5');
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm.getByRole('alert')).toContainText('1 change is not saved yet and will be lost');
+  expect(await width()).toBe(3); // Nothing deleted yet.
+  await confirm.getByRole('button', { name: 'Delete without it' }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page.getByText(/not saved/)).toHaveCount(0);
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+  await restore();
+  expect(await width()).toBe(3);
+});
+
 test('a project goes with its scenes and comes back with them; the list counts both', async ({ page, context }) => {
   test.setTimeout(90_000);
   await fixtureOwner(context, 'deleted-project');
@@ -99,6 +169,7 @@ test('a project goes with its scenes and comes back with them; the list counts b
   await expect(page.getByRole('alertdialog')).toContainText('goes to Recently deleted with its 2 scenes, its files and its conversations');
   await page.getByRole('button', { name: 'Delete project' }).click();
   await expect(page.getByTestId('projects-total')).toHaveText('1 project · 0 scenes');
+  await expect(page.getByRole('heading', { name: 'Projects', level: 1 })).toBeFocused();
   await page.locator('main').getByRole('link', { name: 'Recently deleted' }).click();
   await expect(page.getByRole('listitem').filter({ hasText: 'Synthetic opera' })).toContainText('Project with 2 scenes');
   await page.getByRole('button', { name: 'Restore Synthetic opera' }).click();

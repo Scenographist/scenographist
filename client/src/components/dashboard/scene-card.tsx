@@ -75,7 +75,7 @@ export function SceneCard({ scene }: { scene: DashboardScene }) {
             {body}
           </article>
         </Link>
-        <ItemMenu item={item} className="absolute right-1 top-1" />
+        <div className="absolute right-1 top-1"><ItemMenu item={item} /></div>
       </div>
     );
   // With actions, links cannot nest, so the title is the Studio link.
