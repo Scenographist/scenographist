@@ -338,8 +338,11 @@ test('a scene name that contains a command\'s word does not take Enter from the 
       await expect(rows.first()).toHaveAccessibleName(new RegExp(`^${command}`));
       await expect(rows.first()).toHaveAttribute('aria-selected', 'true');
       await page.keyboard.press('Enter');
-      await expect(page.getByRole('dialog', { name: dialog, exact: true }), `${text} ${how}`).toBeVisible();
+      const opened = page.getByRole('dialog', { name: dialog, exact: true });
+      await expect(opened, `${text} ${how}`).toBeVisible();
       await expect(page).toHaveURL(new RegExp(`/studio/${scene.id}$`));
+      // It is on screen a moment before it listens for keys; once it has the focus, it does.
+      await expect.poll(() => opened.evaluate((el) => el.contains(document.activeElement)), `${text} ${how} has the focus`).toBe(true);
       await page.keyboard.press('Escape');
       await expect(page.getByRole('dialog')).toHaveCount(0);
     }
