@@ -1,12 +1,12 @@
 /**
- * Recently deleted (migration 0038): a deleted project or scene keeps its rows
+ * Recently deleted (migration 0040): a deleted project or scene keeps its rows
  * for 30 days and nothing outside services/deletions.ts may read them. Every
  * query that lists or loads one adds one of these conditions.
  */
 
 /**
  * True while the row `ref` names is not deleted, and when there is no such row.
- * `ref` is a qualified column ("s.id"). Before migration 0038 the inner
+ * `ref` is a qualified column ("s.id"). Before migration 0040 the inner
  * `deleted_at` is not a column of the table, so SQLite takes the outer NULL
  * and every row is live: one text works on both schemas.
  */

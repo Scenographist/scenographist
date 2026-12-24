@@ -351,6 +351,29 @@ test('a scene name that contains a command\'s word does not take Enter from the 
 });
 
 for (const size of [{ width: 390, height: 844 }, { width: 1440, height: 900 }])
+  test(`the row that Enter would run is in view while text is typed and cleared at ${size.width}x${size.height}`, async ({ page, context }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize(size);
+    const { scene } = await harbour(context, `return-view-${size.width}`, [box('share', 'Timeshare counter', -5, 0)]);
+    await page.goto(`/studio/${scene.id}`);
+    await expect(page.locator('canvas')).toHaveCount(1);
+    await find(page, '');
+    const chosen = palette(page).locator('[cmdk-item][aria-selected="true"]'), list = palette(page).locator('[cmdk-list]');
+    for (const text of ['s', 'share', 'studio']) {
+      await page.keyboard.type(text, { delay: 60 });
+      await expect.poll(() => list.evaluate(e => e.scrollTop), text).toBe(0);
+      await expect(chosen).toBeInViewport({ ratio: 1 });
+      for (const _ of text) await page.keyboard.press('Backspace');
+      await expect.poll(() => list.evaluate(e => e.scrollTop), `${text} cleared`).toBe(0);
+    }
+    // Moving down still scrolls to the row the person is on.
+    await page.keyboard.type('s', { delay: 60 });
+    for (let i = 0; i < 25; i++) await page.keyboard.press('ArrowDown');
+    await expect(chosen).toBeInViewport({ ratio: 1 });
+    expect(await list.evaluate(e => e.scrollTop)).toBeGreaterThan(0);
+  });
+
+for (const size of [{ width: 390, height: 844 }, { width: 1440, height: 900 }])
   test(`the scene search field stays put while a name is typed at ${size.width}x${size.height}`, async ({ page, context }) => {
     test.setTimeout(90_000);
     await page.setViewportSize(size);

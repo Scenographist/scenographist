@@ -21,7 +21,7 @@ import { ownedScene } from "./scene";
 const PERIOD = DELETED_DAYS * 86_400_000;
 const cutoff = (now: number) => new Date(now - PERIOD).toISOString();
 
-/** Before migration 0038 nothing can be recoverable, so nothing is deleted either. */
+/** Before migration 0040 nothing can be recoverable, so nothing is deleted either. */
 async function migrated<T>(run: () => Promise<T>, before: () => T): Promise<T> {
   try {
     return await run();

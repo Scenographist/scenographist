@@ -142,7 +142,7 @@
       "sha256": "fc8430f1d3a6fac05adcecd49093a06473e300a871fa36ead2aa2ba4a94cd9fa"
     },
     {
-      "name": "0038_recently_deleted.sql",
+      "name": "0040_recently_deleted.sql",
       "sha256": "05135d58112fe2279fd557e99b8cbea714271390ad64bf420012a9a9eed49cb6"
     }
   ],
