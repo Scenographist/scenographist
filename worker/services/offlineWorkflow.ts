@@ -84,6 +84,8 @@ const ASKED: Record<RequestQuestion, string> = {
   "unknown-observer": "Whose left or right? Say stage left, stage right, house left or house right.",
   "unknown-measure": "Between centres, or the clear space between them? Add “centre to centre”, or set the gap directly.",
   "unknown-turn": "Which way round? Say clockwise or anticlockwise, or give the heading to turn to.",
+  "unknown-material": "That is not a material this can read. Use a plain name such as brushed steel or birch plywood, or set it in the inspector.",
+  "height-and-base": "A new height also has to move the object to keep its base in place, and this cannot do both. Set the height in the inspector.",
   protected: "These objects are locked. Unlock one to move it.",
   "no-line-between": "These objects cannot be set that far apart by sliding one along the floor. Move one directly.",
 };
@@ -186,7 +188,7 @@ export async function runWorkflow(scene: Scene, rawInput: WorkflowInput, adapter
  * the scene and never the evidence.
  */
 export const rulesAdapter: WorkflowAdapter = {
-  capability: "rules", version: "2",
+  capability: "rules", version: "3",
   next({ request, selection, results }) {
     if (!results.length) return { kind: "read", tool: "read scene" };
     const reading = readRequest(request, results[0] as ReturnType<typeof sceneListing>, selection);

@@ -15,7 +15,6 @@ const input = (request: string, selection: string[] = [], list = objects) => {
 describe("edits", () => {
   it.each([
     ["Make the stage 1.8 m wide.", { size: { width: 1.8, depth: 1, height: 1 } }],
-    ["Make the stage 1.8 m tall", { size: { width: 1.5, depth: 1, height: 1.8 } }],
     ["Set the depth of the stage to 90 cm", { size: { width: 1.5, depth: 0.9, height: 1 } }],
     ["Please make the stage 6 ft 6 in wide", { size: { width: 1.9812, depth: 1, height: 1 } }],
     ["Move the stage 750 mm upstage", { position: { x: -2, y: 0.5, z: 0.25 } }],
@@ -62,6 +61,10 @@ describe("names", () => {
   });
   it("reads a number in a name", () => {
     expect(input("Make wall 2 3 m wide")).toMatchObject({ id: "w2", size: { width: 3 } });
+    const walls = [object("w", "Wall", 0), object("w2", "Wall 2", 3)];
+    expect(input("make wall 2 2 m wide", [], walls)).toMatchObject({ id: "w2", size: { width: 2 } });
+    expect(input("make wall 2 m wide", [], walls)).toMatchObject({ id: "w", size: { width: 2 } });
+    expect(input("Put wall and wall 2 5 m apart, centre to centre", [], walls)).toMatchObject({ id: "w" });
     expect(input("Make throne 3 m wide")).toMatchObject({ id: "the" });
   });
   it("uses the selection for this and it, and asks when it disagrees with the name", () => {
@@ -88,7 +91,21 @@ describe("questions", () => {
     ["Put the stage and the stage door 5 m apart", "unknown-measure"],
     ["Rotate the stage by 45 degrees", "unknown-turn"],
     ["Make the ghost 2 m wide", "unknown-object"],
+    ["Make the stage 1.8 m tall", "height-and-base"],
+    ["Set the height of the stage to 0.4 m", "height-and-base"],
+    ["Finish the stage in no paint", "unknown-material"],
+    ["Finish the stage in red instead", "unknown-material"],
+    ["Finish the stage in oak please", "unknown-material"],
+    ["Finish the stage in steel tomorrow", "unknown-material"],
+    ["Finish the stage in never steel", "unknown-material"],
+    ["Set the material of the stage to unpainted", "unknown-material"],
   ])("%s → %s", (request, about) => { expect(read(request)).toEqual({ kind: "ask", about }); });
+
+  it("reads a material the scene already uses, whatever it is called", () => {
+    const list = [...objects, object("s", "Screen", 9, { material: "Shark tooth" })];
+    expect(input("Finish the stage in shark tooth", [], list)).toMatchObject({ id: "stage", material: "shark tooth" });
+    expect(read("Finish the stage in shark tooth")).toEqual({ kind: "ask", about: "unknown-material" });
+  });
 
   it("asks when both objects are locked, or no line joins them", () => {
     const request = "Put the stage and the stage door 5 m apart, centre to centre";
