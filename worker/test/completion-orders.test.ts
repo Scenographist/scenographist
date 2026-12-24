@@ -1,9 +1,10 @@
 /**
  * #576: a door changes between take A and take B while both packages are still
  * being written. Their queue messages finish in 100 seeded orders, some twice,
- * some overlapping, some after A was cancelled. The real export routes, queue
- * handler, D1 and R2 decide what is stored. Each file must match the same file
- * of the same take written alone, in order. Synthetic scene, local bindings.
+ * some overlapping, some with A cancelled while a file is being stored. The real
+ * export routes, queue handler, D1 and R2 decide what is stored. Each file must
+ * match the same file of the same take written alone, in order. Synthetic scene,
+ * local bindings.
  */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { env } from "cloudflare:test";
@@ -123,15 +124,23 @@ async function run(seed: number) {
   queue = shuffle([...queue, ...queue.filter(() => next() < 0.25)], next);
   const cancelAt = Math.floor(next() * queue.length);
   let delivered = 0, cancelled = false;
-  while (queue.length) {
-    if (cancels && !cancelled && delivered >= cancelAt) {
-      cancelled = true;
-      for (const pkg of packages.filter((p) => p.take === "A")) {
-        const res = await requestAs(user, `/api/exports/${pkg.id}/cancel`, { method: "POST" });
-        // 409: every file was already written, so A had finished before the cancel.
-        expect([200, 409], await res.clone().text()).toContain(res.status);
-      }
+  async function cancelA() {
+    cancelled = true;
+    for (const pkg of packages.filter((p) => p.take === "A")) {
+      const res = await requestAs(user, `/api/exports/${pkg.id}/cancel`, { method: "POST" });
+      // 409: every file was already written, so A had finished before the cancel.
+      expect([200, 409], await res.clone().text()).toContain(res.status);
     }
+  }
+  // The cancel lands just after one of A's files is stored and before it is listed as written,
+  // the moment that can leave a late file behind.
+  const put = env.BUCKET.put.bind(env.BUCKET);
+  const stores = vi.spyOn(env.BUCKET, "put").mockImplementation((async (...args: Parameters<R2Bucket["put"]>) => {
+    const saved = await put(...args);
+    if (cancels && !cancelled && delivered >= cancelAt && packages.some((p) => p.take === "A" && args[0].includes(`/${p.id}/`))) await cancelA();
+    return saved;
+  }) as R2Bucket["put"]);
+  while (queue.length) {
     const group = queue.splice(0, 1 + Math.floor(next() * 4));
     const again = await Promise.all(group.map(deliver));
     delivered += group.length;
@@ -139,6 +148,7 @@ async function run(seed: number) {
     // A package's last message waits for its files, as a retried message does.
     queue.push(...group.filter((_, i) => again[i]));
   }
+  stores.mockRestore();
 
   let stoppedEarly = 0;
   for (const pkg of packages) {
