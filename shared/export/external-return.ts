@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { surfaceMaterial } from "../materials";
+import { rotate } from "../lens/geometry";
 import { carryMounted } from "../lens/stage/mounting";
 import { applyOps, paletteOf, vectorSchema, type Scene, type SceneOp } from "../scene";
 import { canonicalJson, publicationManifestSchema, sealPublication, sha256Hex, SOURCE_FRAME } from "./take-publication";
@@ -53,15 +54,22 @@ function edit(o: Scene["objects"][number], field: Field, value: NonNullable<z.in
 }
 const equal = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b);
 
+/** One orientation has several XYZ triples: (0, 180, 0) returns from a quaternion as (180, 0, 180). Compare where the axes point. */
+const SAME_TURN = 1e-4 * Math.PI / 180;
+const sameTurn = (a: Vector, b: Vector) => [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }].every((axis) => {
+  const p = rotate(axis, a), q = rotate(axis, b);
+  return Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) <= SAME_TURN;
+});
 /**
  * The returned value, with each axis that only carries 32-bit float noise put back to the scene's own number.
  * glTF and Blender store poses in 32 bits: 0.45 m returns as 0.44999998807907104. Reading that as an edit
  * would write noise and hold untouched objects as conflicts. Positions match within 1 µm, or 4 parts in
- * 10 million if larger; angles within 0.0001°.
+ * 10 million if larger; angles within 0.0001°, however the same turn is written.
  */
 function settle<T>(field: Field, value: T, scene: unknown): T {
   if ((field !== "position_m" && field !== "rotation_deg") || !value || !scene) return value;
   const a = value as unknown as Vector, b = scene as Vector;
+  if (field === "rotation_deg" && sameTurn(a, b)) return { x: b.x, y: b.y, z: b.z } as unknown as T;
   const axis = (k: keyof Vector) => Math.abs(a[k] - b[k]) <= (field === "position_m" ? Math.max(1e-6, Math.abs(b[k]) * 4e-7) : 1e-4) ? b[k] : a[k];
   return { x: axis("x"), y: axis("y"), z: axis("z") } as unknown as T;
 }

@@ -78,6 +78,30 @@ describe("offline external return", () => {
   const row = (id: string | null, properties = {}) => ({ action: "observe", sourceId: id, occurrenceId: id, properties });
   const float32 = (v: { x: number; y: number; z: number }) => ({ x: Math.fround(v.x), y: Math.fround(v.y), z: Math.fround(v.z) });
 
+  // Blender 5.3.1 hands these back for the sent turn on the left: glTF keeps a quaternion, not the triple.
+  it.each([
+    [{ x: 0, y: 180, z: 0 }, { x: 180, y: 7.0167096047110005e-15, z: 180 }],
+    [{ x: 0, y: -120, z: 0 }, { x: 180, y: -60.0000050490214, z: 180 }],
+    [{ x: 0, y: 270, z: 0 }, { x: 0, y: -90, z: 0 }],
+    [{ x: 66.74563419387937, y: 143.34746375835846, z: 23.278913592583933 }, { x: -113.25436218756555, y: 36.652534201670875, z: -156.72108704000277 }],
+  ])("reads one turn written two ways as unchanged, and still sees a real turn (%o)", async (sentTurn, back) => {
+    const { publication, original, returned } = await externalReturnFixture();
+    const manifest = structuredClone(publication.manifest), scene = structuredClone(original);
+    for (const list of [manifest.objects, scene.objects] as { id: string; rotation?: unknown; rotation_deg?: unknown }[][]) {
+      const chair = list.find(o => o.id === "obj_chair")!;
+      if (list === manifest.objects) chair.rotation_deg = sentTurn; else chair.rotation = sentTurn;
+    }
+    const sealed = await sealPublication(manifest);
+    const compare = async (now: Scene, rotation_deg: { x: number; y: number; z: number }) => (await compareExternalReturn(sealed.manifest, sealed.digest, now,
+      { ...returned, sentDigest: sealed.digest, objects: [row("obj_chair", { rotation_deg })] })).findings.find(f => f.occurrenceId === "obj_chair")!.state;
+    expect(await compare(scene, back)).toBe("unchanged");
+    expect(await compare(scene, { ...back, y: back.y + 0.001 })).toBe("ready");
+    // Turned here, untouched there: this scene's turn stays, and it is not a conflict.
+    const local = structuredClone(scene);
+    local.objects.find(o => o.id === "obj_chair")!.rotation = { x: 0, y: 10, z: 0 };
+    expect(await compare(local, back)).toBe("keep_local");
+  });
+
   it("does not read 32-bit float noise as an edit, or as a conflict with a local move", async () => {
     const { current, original, publication, returned } = await externalReturnFixture();
     const chair = original.objects[0];
