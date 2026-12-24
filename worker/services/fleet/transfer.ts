@@ -14,7 +14,7 @@ import {
   FLEET_EVIDENCE, fleetAssignmentSchema, fleetRecipeDigest, sha256Hex, verifyFleetReceipt,
   type FleetAssignment, type FleetFailure, type FleetReceipt, type FleetResult, type fleetProgressSchema,
 } from "../../../shared/fleet";
-import { admitFixtureJob, completeFixtureLease, credential, validCredential } from "./leases";
+import { admitFixtureJob, approvedRelease, completeFixtureLease, credential, validCredential } from "./leases";
 import { requireLocalFleet, type FleetIdentity } from "./registry";
 
 const tenantRoot = (env: Env, tenant: string) => `fleet-fixture/${env.ENVIRONMENT}/${tenant}`;
@@ -31,7 +31,7 @@ interface Attempt {
   runtime_digest: string;
   receipt_key: string | null;
   deadline_ms: number | null;
-  /** 1 while this attempt holds the lease. */
+  /** 1 while this attempt holds the lease and its bundle is still approved. */
   live: number;
   /** 1 once this attempt's result was accepted. */
   accepted: number;
@@ -42,7 +42,7 @@ async function ownAttempt(env: Env, node: FleetIdentity, jobId: string, attemptI
   requireLocalFleet(env);
   const row = await env.DB.prepare(
     `SELECT j.id AS job_id, a.id AS attempt_id, j.tenant_id, j.manifest_digest, j.runtime_digest, n.receipt_key, j.deadline_ms,
-            (j.status='leased' AND j.attempt_id=a.id AND j.node_id=n.id AND j.deadline_ms > ?) AS live,
+            (j.status='leased' AND j.attempt_id=a.id AND j.node_id=n.id AND j.deadline_ms > ? AND ${approvedRelease("j")}) AS live,
             (j.status='succeeded' AND j.attempt_id=a.id) AS accepted
        FROM fleet_fixture_attempts a JOIN fleet_fixture_jobs j ON j.id=a.job_id JOIN fleet_nodes n ON n.id=a.node_id
       WHERE a.id=? AND j.id=? AND j.environment=n.environment AND ${validCredential}`,

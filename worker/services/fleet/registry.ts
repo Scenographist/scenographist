@@ -57,17 +57,21 @@ export async function authenticateFleetNode(env: Env, header: string | undefined
   return row;
 }
 
-export async function rotateFleetNode(env: Env, node: FleetIdentity, now = Date.now()) {
+/**
+ * Replaces the node's credential. A node that sends the digest of one it chose can repeat the request with that
+ * credential when the reply is lost; one the service makes would be lost with the reply, and the node with it.
+ */
+export async function rotateFleetNode(env: Env, node: FleetIdentity, now = Date.now(), chosenDigest?: string) {
   requireLocalFleet(env);
-  const credential = generateToken();
+  const credential = chosenDigest ? undefined : generateToken();
   const expires = now + CREDENTIAL_LIFETIME_MS;
   const result = await env.DB.prepare(
     `UPDATE fleet_nodes SET credential_digest = ?, credential_expires_ms = ?, credential_version = credential_version + 1
        WHERE id = ? AND environment = ? AND credential_version = ? AND credential_digest = ?
          AND credential_expires_ms > ? AND desired_state <> 'revoked'`,
-  ).bind(await hashToken(credential), expires, node.id, env.ENVIRONMENT, node.credential_version, node.credential_digest, now).run();
+  ).bind(chosenDigest ?? await hashToken(credential!), expires, node.id, env.ENVIRONMENT, node.credential_version, node.credential_digest, now).run();
   if (result.meta.changes !== 1) throw unauthorized("Node authentication refused");
-  return { nodeId: node.id, environment: node.environment, pool: node.pool_id, credential, credentialExpiresAt: new Date(expires).toISOString() };
+  return { nodeId: node.id, environment: node.environment, pool: node.pool_id, ...(credential ? { credential } : {}), credentialExpiresAt: new Date(expires).toISOString() };
 }
 
 export async function heartbeatFleetNode(env: Env, node: FleetIdentity, input: z.infer<typeof fleetHeartbeatSchema>, now = Date.now()) {

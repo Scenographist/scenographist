@@ -13,7 +13,7 @@ export const TRANSFER_MS = 300_000;
 const readyNode = `n.desired_state='active' AND n.last_seen_ms > ?
   AND (n.tenant_id IS NULL OR n.tenant_id=j.tenant_id) AND NOT ${failingNode}`;
 /** For a row of fleet_fixture_jobs named `job`. */
-const approvedRelease = (job: string) => `EXISTS (SELECT 1 FROM fleet_releases r
+export const approvedRelease = (job: string) => `EXISTS (SELECT 1 FROM fleet_releases r
   WHERE r.environment=${job}.environment AND r.digest=${job}.runtime_digest AND r.state='approved')`;
 const attemptsLeft = "attempt_number - attempt_base < max_attempts";
 /** A CPU recipe may run on any node that offers it. GPU work needs exactly its own class. */
@@ -107,10 +107,11 @@ export async function claimFixtureLease(env: Env, node: FleetIdentity, now = Dat
   requireLocalFleet(env);
   const [,, active] = await env.DB.batch<LeaseRow>([
     // Recovery runs at poll time. Every edit also independently fences by expiry.
+    // The attempt ended with its lease, not when a poll noticed, so the tenant pays for no more than that.
     env.DB.prepare(
       `UPDATE fleet_fixture_jobs
           SET status = CASE WHEN ${attemptsLeft} THEN 'queued' ELSE 'exhausted' END,
-              deadline_ms = NULL,node_id = NULL,slot_id = NULL,finished_ms = ?
+              deadline_ms = NULL,node_id = NULL,slot_id = NULL,finished_ms = min(?, deadline_ms)
         WHERE environment = ? AND pool_id = ? AND status = 'leased'
           AND (deadline_ms <= ? OR NOT ${approvedRelease("fleet_fixture_jobs")} OR EXISTS (
             SELECT 1 FROM fleet_nodes prior WHERE prior.id = node_id
@@ -185,7 +186,7 @@ export async function completeFixtureLease(env: Env, node: FleetIdentity, jobId:
 export async function cancelFixtureJob(env: Env, tenantId: string, jobId: string, now = Date.now()) {
   requireLocalFleet(env);
   const result = await env.DB.prepare(
-    `UPDATE fleet_fixture_jobs SET status='cancelled',finished_ms=?
+    `UPDATE fleet_fixture_jobs SET status='cancelled',finished_ms=min(?, coalesce(deadline_ms, 9e15))
       WHERE environment=? AND tenant_id=? AND id=? AND ${pending}`,
   ).bind(now, env.ENVIRONMENT, tenantId, jobId).run();
   // Cancelling a leased job also closes its attempt in a trigger, which D1 counts.

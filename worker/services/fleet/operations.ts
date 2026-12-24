@@ -21,7 +21,7 @@ const CHANGES: Record<FleetAction, (env: string, target: string, now: number) =>
   // Also clears a node that was stopped for failing jobs. A revoked node never returns.
   "node.resume": (e, t, now) => ["UPDATE fleet_nodes SET desired_state='active',health_reset_ms=? WHERE environment=? AND id=? AND desired_state<>'revoked'", now, e, t],
   "node.revoke": (e, t) => ["UPDATE fleet_nodes SET desired_state='revoked' WHERE environment=? AND id=? AND desired_state<>'revoked'", e, t],
-  "job.cancel": (e, t, now) => ["UPDATE fleet_fixture_jobs SET status='cancelled',finished_ms=? WHERE environment=? AND id=? AND status IN ('queued','leased')", now, e, t],
+  "job.cancel": (e, t, now) => ["UPDATE fleet_fixture_jobs SET status='cancelled',finished_ms=min(?, coalesce(deadline_ms, 9e15)) WHERE environment=? AND id=? AND status IN ('queued','leased')", now, e, t],
   // Only a job that used every attempt. It gets a new set, if its tenant has room for them.
   "job.requeue": (e, t) => [`UPDATE fleet_fixture_jobs SET status='queued',attempt_base=attempt_number,not_before_ms=0
       WHERE environment=? AND id=? AND status='exhausted' AND EXISTS (SELECT 1 FROM fleet_fixture_quotas q

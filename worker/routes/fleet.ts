@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppEnv } from "../env";
 import { ApiError } from "../lib/errors";
-import { fleetEnrollmentSchema, fleetHeartbeatSchema, fleetDigest, fleetLeaseKey, fleetFixtureCompletion, fleetProgressSchema, fleetSignedResultSchema } from "../../shared/fleet";
+import { fleetEnrollmentSchema, fleetHeartbeatSchema, fleetDigest, fleetLeaseKey, fleetFixtureCompletion, fleetProgressSchema, fleetRotationSchema, fleetSignedResultSchema } from "../../shared/fleet";
 import { authenticateFleetNode, enrollFleetNode, fleetOverview, heartbeatFleetNode, requireLocalFleet, rotateFleetNode } from "../services/fleet/registry";
 import { claimFixtureLease, renewFixtureLease, completeFixtureLease, fixtureQueueSummary } from "../services/fleet/leases";
 import { sweepHistory } from "../services/fleet/sweeps";
@@ -24,7 +24,8 @@ routes.post(`${agent}/enroll`, async c => c.json(await enrollFleetNode(c.env,
   await parseBody(await c.req.json().catch(() => null), fleetEnrollmentSchema)), 201));
 routes.post(`${agent}/rotate`, async c => {
   const node = await authenticateFleetNode(c.env, c.req.header("Authorization"));
-  return c.json(await rotateFleetNode(c.env, node));
+  const { credentialDigest } = await parseBody(await c.req.json().catch(() => ({})), fleetRotationSchema);
+  return c.json(await rotateFleetNode(c.env, node, Date.now(), credentialDigest));
 });
 routes.post(`${agent}/heartbeat`, async c => {
   const node = await authenticateFleetNode(c.env, c.req.header("Authorization"));

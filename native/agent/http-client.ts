@@ -114,10 +114,10 @@ export class HttpControlPlane implements ControlPlane {
       runtimeSha256: capabilities.runtimeDigest.value.replace(/^sha256:/, ''), receiptKey: receiptKey.publicKey }));
     return { ...this.identityOf(await response.json() as NodeIdentity, request, 'Enrollment returned an identity for another environment or pool'), receiptKey };
   }
-  async rotate(identity: NodeIdentity) {
-    const response = await this.request(`${API}/rotate`, { method: 'POST' }, identity.credential);
-    const next = this.identityOf(await response.json() as NodeIdentity, identity, 'Rotation returned an identity for another node, environment or pool');
-    return { ...next, ...(identity.receiptKey ? { receiptKey: identity.receiptKey } : {}) };
+  async rotate(identity: NodeIdentity, next: string) {
+    const response = await this.request(`${API}/rotate`, this.json({ credentialDigest: await sha256Hex(next) }), identity.credential);
+    const reply = this.identityOf(await response.json() as NodeIdentity, identity, 'Rotation returned an identity for another node, environment or pool');
+    return { ...reply, credential: next, ...(identity.receiptKey ? { receiptKey: identity.receiptKey } : {}) };
   }
   async claim(identity: NodeIdentity, capabilities: Capabilities): Promise<Assignment | null> {
     this.heartbeat = { agentBuild: capabilities.agentVersion, slots: await this.slots(capabilities) };

@@ -32,6 +32,10 @@ export interface NodeIdentity {
   /** Opaque bearer secret. Never logged, never in progress events or restart state. */
   credential: string;
   credentialExpiresAt: string;
+  /** When to replace the credential: half way through its life. */
+  renewAfter?: string;
+  /** Saved before a renewal is asked for, so a lost reply cannot lock the node out. */
+  nextCredential?: string;
   /** Signs this node's results. The private half never leaves the identity file. */
   receiptKey?: ReceiptKey;
 }
@@ -103,7 +107,8 @@ export class ProtocolError extends Error {
 /** The only surface the agent uses. Every call is outbound from the agent. */
 export interface ControlPlane {
   enroll(request: EnrollmentRequest): Promise<NodeIdentity>;
-  rotate(identity: NodeIdentity): Promise<NodeIdentity>;
+  /** Replaces the credential with `next`. Asking again with `next` as the credential repeats the answer. */
+  rotate(identity: NodeIdentity, next: string): Promise<NodeIdentity>;
   /** null: no compatible work right now. */
   claim(identity: NodeIdentity, capabilities: Capabilities): Promise<Assignment | null>;
   renew(identity: NodeIdentity, jobId: string, attemptId: string): Promise<{ leaseExpiresAt: string }>;

@@ -9,8 +9,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createWriteStream } from 'node:fs';
-import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { AgentConfig } from './config';
 import { recipeCommand, RECIPE_ENV } from './isolation';
@@ -140,7 +139,7 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
     await mkdir(path.join(dir, 'in'), { recursive: true, mode: 0o700 });
     await mkdir(path.join(dir, 'out'), { recursive: true, mode: 0o700 });
     await progress('accepted');
-    for (const input of a.inputs) await retryTransient(() => fetchInput(a, input, dir, o, abort.signal, () => stopReason), o, `download ${input.name}`);
+    for (const input of a.inputs) await retryTransient(() => fetchInput(a, input, dir, o, abort.signal, () => stopReason), o, `download ${input.name}`, TRANSFER_TRIES, () => stopReason);
     if (stopReason) throw stopReason;
     await progress('inputs-verified');
     await writeFile(path.join(dir, 'job.json'), JSON.stringify({ recipe: a.recipe, params: a.params, inputs: a.inputs.map(i => ({ name: i.name, path: `in/${i.name}` })), outputs: a.outputs.map(x => ({ name: x.name, path: `out/${x.name}` })) }), { mode: 0o600 });
@@ -179,7 +178,7 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
     for (const slot of a.outputs) {
       if (stopReason) throw stopReason;
       const body = await readFile(path.join(dir, 'out', slot.name));
-      await retryTransient(() => o.control.upload(o.identity(), a, slot.name, body), o, `upload ${slot.name}`);
+      await retryTransient(() => o.control.upload(o.identity(), a, slot.name, body), o, `upload ${slot.name}`, TRANSFER_TRIES, () => stopReason);
     }
     await progress('uploaded');
     if (stopReason) throw stopReason;
@@ -206,7 +205,7 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
  * completion operation, never a second final. Null when it is no longer ours.
  */
 export async function sendFinal(result: FinalResult, o: Pick<RunOptions, 'control' | 'identity' | 'log' | 'retryMs'>): Promise<FinalResult | null> {
-  try { await retryTransient(() => o.control.complete(o.identity(), result), o, 'complete'); }
+  try { await retryTransient(() => o.control.complete(o.identity(), result), o, 'complete', FINAL_TRIES); }
   catch (e) {
     if (e instanceof ProtocolError && (e.code === 'not-current' || e.code === 'lease-lost')) return null;
     // Sending the same body again cannot help. Keeping it would stop every later start.
@@ -216,21 +215,26 @@ export async function sendFinal(result: FinalResult, o: Pick<RunOptions, 'contro
   return result;
 }
 
-const TRANSIENT_TRIES = 4;
+/** About 20 seconds of trying. The lease is renewed meanwhile, and losing it stops the attempt. */
+const TRANSFER_TRIES = 8;
+/** The agent keeps an unanswered result and sends it again before its next claim. */
+const FINAL_TRIES = 4;
 /** Retries only ProtocolError 'transient' (disconnects, 5xx, 429), with doubling delay; anything else is final. */
-export async function retryTransient<T>(op: () => Promise<T>, o: Pick<RunOptions, 'log' | 'retryMs'>, what: string): Promise<T> {
+export async function retryTransient<T>(op: () => Promise<T>, o: Pick<RunOptions, 'log' | 'retryMs'>, what: string, tries: number, stopped: () => Error | null = () => null): Promise<T> {
   for (let attempt = 1; ; attempt += 1) {
     try { return await op(); }
     catch (e) {
-      if (!(e instanceof ProtocolError && e.code === 'transient') || attempt >= TRANSIENT_TRIES) throw e;
+      if (!(e instanceof ProtocolError && e.code === 'transient') || attempt >= tries) throw e;
       o.log('warn', 'transient failure, retrying', { what, attempt, error: e.message });
-      await new Promise(r => setTimeout(r, (o.retryMs ?? 250) * 2 ** (attempt - 1)));
+      await new Promise(r => setTimeout(r, Math.min(5000, (o.retryMs ?? 250) * 2 ** (attempt - 1))));
+      const reason = stopped();
+      if (reason) throw reason;
     }
   }
 }
 
 async function fetchInput(a: Assignment, ref: Assignment['inputs'][number], dir: string, o: RunOptions, signal: AbortSignal, stopped: () => ExecutionError | null) {
-  const target = path.join(dir, 'in', ref.name), hash = createHash('sha256'), file = createWriteStream(target, { mode: 0o600 });
+  const target = path.join(dir, 'in', ref.name), hash = createHash('sha256'), file = await open(target, 'w', 0o600);
   let received = 0;
   try {
     for await (const chunk of await o.control.download(o.identity(), ref, signal)) {
@@ -238,16 +242,17 @@ async function fetchInput(a: Assignment, ref: Assignment['inputs'][number], dir:
       received += chunk.length;
       if (received > ref.bytes) throw new ExecutionError('input', `Input ${ref.name} is longer than its declared ${ref.bytes} bytes`);
       hash.update(chunk);
-      if (!file.write(chunk)) await new Promise<void>(r => file.once('drain', () => r()));
+      await file.appendFile(chunk);
     }
   } catch (e) {
     if (stopped()) throw stopped();
     if ((e as Error).name === 'AbortError') throw new ExecutionError('cancelled', 'Cancelled during input transfer');
     // A transient break restarts this input from byte 0 with a fresh file and digest (see retryTransient).
     if (e instanceof ProtocolError && e.code === 'transient') throw e;
+    if (['ENOSPC', 'EDQUOT'].includes((e as NodeJS.ErrnoException).code ?? '')) throw new ExecutionError('scratch', 'The scratch disk is full');
     throw e instanceof ExecutionError ? e : new ExecutionError('input', `Input ${ref.name}: ${(e as Error).message}`);
   } finally {
-    await new Promise<void>(r => file.end(() => r()));
+    await file.close();
   }
   if (received !== ref.bytes) throw new ExecutionError('input', `Input ${ref.name} is ${received} bytes, declared ${ref.bytes}`);
   if (hash.digest('hex') !== ref.sha256) throw new ExecutionError('input', `Input ${ref.name} does not match its sha256 digest`);

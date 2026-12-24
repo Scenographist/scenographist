@@ -38,6 +38,8 @@ export const fleetEnrollmentSchema = z.object({
   /** Once registered, every result from this node must be signed with it. */
   receiptKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
 }).strict();
+/** The digest of a credential the node made and saved before asking. Absent: the service makes one. */
+export const fleetRotationSchema = z.object({ credentialDigest: fleetDigest.optional() }).strict();
 export const fleetHeartbeatSchema = z.object({
   sequence: boundedTime,
   agentBuild: build,
