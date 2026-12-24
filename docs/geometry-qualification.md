@@ -91,7 +91,7 @@ The [record](receiving/2026-12-23-geometry-qualification.json) holds the exact c
 
 ## Known omissions
 
-- IFC: overlapping doors, doors above the wall top, doors that do not pass through and doors turned out of the wall are not cut. Each is named in the export notes.
+- IFC: the second of two overlapping doors, doors above the wall top, doors that do not pass through and doors turned out of the wall are not cut. Each is named in the export notes.
 - Engine files: a shallow recess drawn as a door is cut through the whole wall. IFC refuses the same door.
 - USD layout and DXF draw doors as boxes and do not cut walls.
 - USD keeps nine significant digits in centimetres: about 0.1 mm at 10 km from the origin.

@@ -36,7 +36,8 @@ for r in json.load(open(sys.argv[1])):
             want_in=0<p[2]<float(d) and inside(p,ls[0]) and not any(inside(p,h["loop"]) for h in s["profile"]["holes"]) and not any(inside(p,q["loop"]) and p[2]>float(d)-q["depth"] for q in s["pockets"])
             if (round(winding(t,o+u*p[0]+v*p[1]+w*p[2]))==1)!=want_in: bad+=1; print("sample",r["name"])
     if r["name"]=="issue-378": print("issue-378",vol)
-    if not r["name"].startswith(("rand","issue")): bad+=1; print("accepted an invalid part",r["name"])
 print("solids",n,"bad",bad); [print(k,len(v),v[:3]) for k,v in errs.items()]
-refused=[n for k,v in errs.items() for n in v if "triangulat" in k or "bridge" in k]
-print("valid parts refused",refused or 0); sys.exit(bool(bad or refused))
+# rand143: its pocket crosses the outline. Any other refusal, or one of these accepted, is a failure.
+invalid={"rand143","crossing","open","deep-pocket","hole-on-edge","hole-outside","touching-holes","nested-holes"}
+refused={x for v in errs.values() for x in v}
+print("valid parts refused",sorted(refused-invalid) or 0,"invalid parts accepted",sorted(invalid-refused) or 0); sys.exit(bool(bad or refused!=invalid or n!=800))
