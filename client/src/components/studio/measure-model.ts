@@ -3,9 +3,10 @@
  * how they were found. Pure: a measurement is never written to the scene.
  */
 import { distance, type Scene, type SceneObject } from "@shared/scene";
-import { footprint, pointInPolygon, rotate, unrotate, type Vec2 } from "@shared/lens/geometry";
+import { pointInPolygon, rotate, unrotate, type Vec2 } from "@shared/lens/geometry";
 import { segmentGap } from "@shared/lens/experience/planar";
 import { formatLength } from "@/lib/units";
+import { shortName } from "./canvas-names";
 import { partParams } from "./part-view";
 
 export interface Point { x: number; y: number; z: number }
@@ -19,20 +20,19 @@ export interface Measured {
 }
 
 const UNSNAPPED = new Set(["world", "part", "camera", "figure"]);
-/** The nearest place on an object's twelve box edges, and whether it is one of its corners. */
-function nearestEdge(o: SceneObject, p: Point, corner: number) {
+/** The nearest of an object's twelve box edges, and the corner when the place on it is close to one. */
+function nearestEdge(o: SceneObject, p: Point, reach: number) {
   const at = unrotate({ x: p.x - o.position.x, y: p.y - o.position.y, z: p.z - o.position.z }, o.rotation);
   const half = { x: o.size.width / 2, y: o.size.height / 2, z: o.size.depth / 2 }, axes = ["x", "y", "z"] as const;
   let best: { point: Point; away: number; corner: boolean } | null = null;
   for (const along of axes) {
     const [u, v] = axes.filter((axis) => axis !== along);
+    const run = Math.max(-half[along], Math.min(half[along], at[along])), side = Math.sign(at[along] || 1) * half[along];
+    // A finger's reach can be longer than the side: its middle still means the edge.
+    const corner = Math.abs(run - side) <= Math.min(reach, half[along] * 0.4);
     for (const su of [-1, 1]) for (const sv of [-1, 1]) {
-      const run = Math.max(-half[along], Math.min(half[along], at[along]));
-      const end = Math.abs(run - Math.sign(at[along] || 1) * half[along]) <= corner;
-      const place = { x: 0, y: 0, z: 0, [along]: end ? Math.sign(at[along] || 1) * half[along] : run, [u]: su * half[u], [v]: sv * half[v] } as Point;
-      const away = distance(place, at);
-      // A corner in reach is meant more often than the edge beside it.
-      if (!best || (end && !best.corner && away <= corner * 1.5) || (end === best.corner && away < best.away) || (!end && best.corner && best.away > corner * 1.5 && away < best.away)) best = { point: place, away, corner: end };
+      const away = distance({ x: 0, y: 0, z: 0, [along]: run, [u]: su * half[u], [v]: sv * half[v] } as Point, at);
+      if (!best || away < best.away) best = { point: { x: 0, y: 0, z: 0, [along]: corner ? side : run, [u]: su * half[u], [v]: sv * half[v] } as Point, away, corner };
     }
   }
   const turned = rotate(best!.point, o.rotation);
@@ -44,26 +44,44 @@ function nearestEdge(o: SceneObject, p: Point, corner: number) {
  */
 export function snapPick(scene: Pick<Scene, "objects">, p: Point, objectId: string | undefined, reach: number, flat: boolean): MeasuredEnd {
   const picked = scene.objects.find((o) => o.id === objectId);
-  // The object under the pointer and the openings in it; on the floor, whatever is near.
-  const candidates = scene.objects.filter((o) => o.visible && !UNSNAPPED.has(o.kind) && (picked ? o.id === picked.id || o.parentId === picked.id : true));
-  let best: { end: MeasuredEnd; away: number; opening: boolean } | null = null;
+  // The object under the pointer, the openings in it and what stands on it there; on the floor, whatever is near.
+  const candidates = scene.objects.filter((o) => o.visible && !UNSNAPPED.has(o.kind) && (!picked || o.id === picked.id || o.parentId === picked.id || o.position.y - o.size.height / 2 >= p.y - 0.05));
+  let best: { end: MeasuredEnd; score: number } | null = null;
   for (const o of candidates) {
     // From above, compare at the height of the object's own top.
     const box = flat ? { ...p, y: o.position.y + o.size.height / 2 } : p;
-    const found = nearestEdge(o, box, reach), away = flat ? Math.hypot(found.point.x - p.x, found.point.z - p.z) : found.away;
-    if (away > reach * (found.corner ? 1.5 : 1)) continue;
-    const opening = o.kind === "opening";
-    // A jamb is wanted before the wall it is in.
-    if (!best || (opening && !best.opening) || (opening === best.opening && away < best.away)) best = { end: { ...found.point, objectId: o.id, snapped: found.corner ? "corner" : "edge" }, away, opening };
+    const found = nearestEdge(o, box, reach);
+    if (found.away > reach) continue;
+    // A jamb is wanted before the wall it is in, when both are about as near.
+    const score = found.away - (o.kind === "opening" ? reach / 4 : 0);
+    if (!best || score < best.score) best = { end: { ...found.point, objectId: o.id, snapped: found.corner ? "corner" : "edge" }, score };
   }
   return best?.end ?? { ...p, ...(objectId ? { objectId } : {}) };
 }
 export function measureEnds(a: MeasuredEnd, b: MeasuredEnd, flat: boolean): Measured {
   return flat ? { a, b, kind: "plan", metres: Math.hypot(a.x - b.x, a.z - b.z) } : { a, b, kind: "points", metres: distance(a, b) };
 }
+/** An object's outline from above, tilted ones too: the hull of its eight corners. */
+function outline(o: SceneObject): Vec2[] {
+  const points: Vec2[] = [];
+  for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) {
+    const r = rotate({ x: (x * o.size.width) / 2, y: (y * o.size.height) / 2, z: (z * o.size.depth) / 2 }, o.rotation);
+    points.push({ x: r.x + o.position.x, z: r.z + o.position.z });
+  }
+  points.sort((a, b) => a.x - b.x || a.z - b.z);
+  const half = (from: Vec2[]) => from.reduce<Vec2[]>((line, p) => {
+    while (line.length > 1) {
+      const a = line[line.length - 2], b = line[line.length - 1];
+      if ((b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x) > 1e-12) break;
+      line.pop();
+    }
+    return [...line, p];
+  }, []).slice(0, -1);
+  return [...half(points), ...half([...points].reverse())];
+}
 /** The clear gap in plan between two objects as they are turned, with the line that shows it. */
 export function gapBetween(from: SceneObject, to: SceneObject): Measured {
-  const p = footprint(from), q = footprint(to);
+  const p = outline(from), q = outline(to);
   const at = (pair: [Vec2, Vec2]): Measured => ({ kind: "gap", metres: Math.hypot(pair[0].x - pair[1].x, pair[0].z - pair[1].z),
     a: { x: pair[0].x, y: 0, z: pair[0].z, objectId: from.id }, b: { x: pair[1].x, y: 0, z: pair[1].z, objectId: to.id } });
   const middle = (points: Vec2[]) => ({ x: points.reduce((n, o) => n + o.x, 0) / points.length, z: points.reduce((n, o) => n + o.z, 0) / points.length });
@@ -89,9 +107,11 @@ export function measuredEnds({ a, b, kind }: Measured): [Point, Point] {
 /** Two decimals: "1.9 m" does not say whether a chair fits. */
 export const measuredLength = (metres: number) => formatLength(metres, undefined, 2);
 export const objectName = (o: SceneObject) => (o.kind === "part" ? partParams(o).name : o.name);
+/** A name read from the right is kept apart, so it does not turn the arrow or the number round. */
+const isolated = (name: string) => (/[\u0590-\u08ff\ufb1d-\ufefc]/.test(name) ? `\u2068${name}\u2069` : name);
 /** "Vitrine 4 → Opening B"; empty when neither end is on an object. */
 export function measuredBetween(scene: Pick<Scene, "objects">, m: Measured) {
-  const name = (end: MeasuredEnd) => { const o = scene.objects.find((x) => x.id === end.objectId); return o && objectName(o); };
+  const name = (end: MeasuredEnd) => { const o = scene.objects.find((x) => x.id === end.objectId); return o && isolated(shortName(objectName(o))); };
   const a = name(m.a), b = name(m.b);
   if (!a && !b) return "";
   return a === b && m.a.objectId === m.b.objectId ? `On ${a}` : `${a ?? "A point"} → ${b ?? "a point"}`;

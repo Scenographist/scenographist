@@ -868,6 +868,7 @@ export default function Studio() {
         noted={new Set(Object.keys(fieldNotes))}
         fieldDrafts={fieldDrafts}
         measured={fieldMeasurement}
+        onMeasured={setFieldMeasurement}
         notice={guidedReturn && <GuidedReturnNotice scene={scene} selected={selected} tool={tool} back={guidedReturn} canUndo={query.canUndo}
           onDismiss={() => { setGuidedReturn(null); guidedButton.current?.focus({ preventScroll: true }); }} />}
         edited={edited}

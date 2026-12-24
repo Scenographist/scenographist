@@ -107,3 +107,41 @@ for (const phone of [false, true]) test(`Field measures between objects by name,
     expect((await read()).objects.map(({ name: _, ...o }) => o)).toEqual(scene.objects.map(({ name: _, ...o }) => o));
   } finally { await context.close(); }
 });
+
+test('a pick that is not finished is dropped when it would give a wrong distance', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const context = await browser.newContext({ storageState: { cookies: [], origins: [] }, reducedMotion: 'reduce', viewport: { width: 1280, height: 800 } });
+  try {
+    const { scene, read } = await gallery(context), page = await context.newPage();
+    const result = page.getByTestId('field-measurement'), sheet = page.getByRole('dialog', { name: 'Measure scene distance' });
+    await page.goto(`/studio/${scene.id}?field=1`);
+    await page.getByRole('group', { name: 'Field view' }).getByRole('button', { name: 'Plan', exact: true }).click();
+    await drawing(page);
+    await action(page, 'Select').click();await page.getByRole('dialog').getByRole('button', { name: 'Vitrine 4', exact: true }).click();
+    await action(page, 'Measure').click();await sheet.getByRole('button', { name: 'Pick in viewport', exact: true }).click();
+    // Someone moves the object after the first pick: the next pick begins again.
+    await pick(page, false, -3.3, 0);
+    expect((await context.request.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: (await read()).revision, ops: [{ type: 'move', id: 'v', position: { x: -8, y: 0.5, z: 0 } }, { type: 'rename', id: 'v', name: 'Vitrine 5' }] } })).status()).toBe(200);
+    await expect(page.getByTestId('field-selection')).toContainText('Vitrine 5');await drawing(page);
+    await pick(page, false, 3.3, 0);
+    await expect(result).toHaveCount(0);
+    await pick(page, false, -7.3, 0);
+    await expect(result).toHaveText('Screen → Vitrine 5 · 10.00 m');
+    // So does a result from the sheet, or Measure again. The list works with the keyboard.
+    await pick(page, false, 3.3, 0);await expect(result).toHaveCount(0);
+    await action(page, 'Measure').click();
+    const list = sheet.getByRole('combobox', { name: 'From Vitrine 5 to' });
+    await list.selectOption({ label: 'Screen' });await expect(list).toHaveValue('s');
+    await sheet.getByRole('button', { name: 'Measure again', exact: true }).click();
+    await pick(page, false, -7.3, 0);
+    await expect(result).toHaveCount(0);
+    await pick(page, false, 3.3, 0);
+    await expect(result).toHaveText('Vitrine 5 → Screen · 10.00 m');
+    // With the names hidden the length stays on its line.
+    await page.keyboard.press('ControlOrMeta+k');await page.getByPlaceholder('Find a command').fill('hide names on the canvas');await page.keyboard.press('Enter');
+    await expect(page.locator('[data-testid="canvas-names"] [data-kind="object"]')).toHaveCount(0);await expect(label(page)).toHaveText('10.00 m');
+    // Guided keeps the tool: it answers in the same place.
+    await page.getByRole('button', { name: 'Back to Studio', exact: true }).click();
+    await expect(page.getByText('Measured · Vitrine 5 → Screen · 10.00 m')).toBeVisible();
+  } finally { await context.close(); }
+});

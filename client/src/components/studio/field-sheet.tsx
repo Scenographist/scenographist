@@ -53,7 +53,7 @@ export function FieldSheet({ open, onClose, title, description, action, contentR
           <span aria-hidden className="absolute left-1/2 top-1.5 h-1 w-10 -translate-x-1/2 rounded-full bg-muted-foreground/50 [@media(max-height:499px)_and_(max-width:559px)]:hidden" />
           <Dialog.Title className="min-w-0 flex-1 truncate text-base font-semibold text-foreground">{title}</Dialog.Title>
           {action}
-          <Dialog.Description className="basis-full text-xs text-muted-foreground [@media(max-height:499px)_and_(max-width:559px)]:sr-only">{description}</Dialog.Description>
+          <Dialog.Description className="basis-full text-xs text-muted-foreground [@media(max-height:640px)]:sr-only">{description}</Dialog.Description>
         </div>
         {children}
         <Dialog.Close className="absolute right-1 top-1 inline-flex h-11 w-11 items-center justify-center rounded-sm opacity-70 hover:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
