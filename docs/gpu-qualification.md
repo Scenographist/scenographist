@@ -27,7 +27,7 @@ Only [#443](https://github.com/Scenographist/scenographist/issues/443) appears t
 | #446 GPU renderer | Nothing on purpose: no GPU renderer is compiled in | D5 before any kernel work |
 | #447 worker bundle | Repeatable build, boot check, review with secret scan and signature check | D10b, D24, D12, D17b. A bundle from real inputs with its size measured. |
 | #448 node security | Recipes with no network, no privileges and no view of the agent | The proxy and metadata checks on a local VM, then on the first rented one |
-| #449 sweeps and caps | Fake-provider drills | D28, D19 and the cap values. Sweep actions on the admin page. |
+| #449 sweeps and caps | Fake-provider drills. The admin page lists what a sweep removed or could not remove. | D28, D19 and the cap values. Alert records on the admin page. |
 | #450 IDs and logs | Request, job, attempt and node IDs line up; failure kind and last step are stored | D20 for a log store. The agent count and threshold for a load test. |
 | #451 automatic nodes | Fake-provider provisioning | D27, D28. Off by default. |
 | #452 tenant isolation | Cross-tenant refusals, quotas, one tenant per node | D15, regions, quota values, and deletion evidence |

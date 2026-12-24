@@ -183,3 +183,15 @@ export async function verifyFleetReceipt(receipt: FleetReceipt, publicKey: strin
     return await crypto.subtle.verify({ name: "Ed25519" }, key, fromBase64url(signature), new TextEncoder().encode(fleetReceiptText(receipt)));
   } catch { return false; }
 }
+
+export const FLEET_SWEEP_LIMIT = 50;
+/** One line of a clean-up sweep's report (#449). The reasons are fixed, so provider text cannot reach the admin page. */
+export const fleetSweepEventSchema = z.object({
+  at: z.number().int().nonnegative(),
+  action: z.enum(["destroyed", "protected", "failed", "refused", "blocked"]),
+  resourceId: fleetId.optional(),
+  kind: z.enum(["instance", "disk", "address", "snapshot"]).optional(),
+  reason: z.enum(["no active lease or exemption", "provider resource changed", "provider request failed", "provider inventory unavailable",
+    "lease inventory unavailable", "standing resource", "active lease or boot hold"]),
+}).strict();
+export type FleetSweepEvent = z.infer<typeof fleetSweepEventSchema>;

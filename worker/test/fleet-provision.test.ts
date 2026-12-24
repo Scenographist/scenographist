@@ -11,6 +11,7 @@ import { FakeClock, FakeProvider } from "../../native/cloud/lifecycle";
 import { FixturePeriodBudget, type FixtureCaps } from "../../native/cloud/period-budget";
 import { FixtureProvisioner, type FixtureEnrolment, type FixtureProvisioning, type FleetView } from "../../native/cloud/provision";
 import { ScheduledSweep, type SweepEvent } from "../../native/cloud/sweep";
+import { recordSweepEvents, sweepHistory } from "../services/fleet/sweeps";
 import { EgressRefused, providerApi } from "../../native/cloud/egress";
 
 const HOUR = 3_600_000, GiB = 1024 ** 3;
@@ -271,6 +272,12 @@ it("the independent sweep removes a machine the provisioner lost track of, and k
   clock.advance(1000); sweep.tick();
   expect(running()).toEqual(["vm-1"]);
   expect(events.filter(e => e.action === "destroyed").map(e => e.resourceId).sort()).toEqual(["orphan", "orphan-disk"]);
+  // The admin page shows what was removed, once, however often the report arrives.
+  await recordSweepEvents(env, events);
+  await recordSweepEvents(env, events);
+  expect((await sweepHistory(env)).map(e => [e.action, e.resourceId, e.kind])).toEqual([["destroyed", "orphan", "instance"], ["destroyed", "orphan-disk", "disk"]]);
+  await expect(recordSweepEvents(env, [{ ...events[0], reason: "https://provider.invalid/?token=secret" }])).rejects.toThrow();
+  await expect(sweepHistory({ ...env, ENVIRONMENT: "production" })).rejects.toMatchObject({ status: 404 });
 });
 
 it("sends only listed method and path pairs to the provider and never repeats the token elsewhere", async () => {
