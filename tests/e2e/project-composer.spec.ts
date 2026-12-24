@@ -205,3 +205,35 @@ test('sending again after a lost answer repeats the operation; a new message sta
   await send(4);
   expect(ids[3]).not.toBe(ids[0]);
 });
+
+test('the first message of a project keeps its attachments, and repeating a lost one is the same request', async ({ page }) => {
+  const { project } = await open(page);
+  await declareImage(page, () => 3);
+  expect(await (await page.context().request.get(`/api/projects/${project.id}/chats`)).json()).toEqual([]);
+  const bodies: { content: string; attachments?: { name: string }[]; confirm: { operationId: string } }[] = [];
+  await page.route('**/api/chats/*/messages', route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    bodies.push(route.request().postDataJSON());
+    return route.abort();
+  });
+  await page.goto(`/projects/${project.id}`);
+  const message = page.getByRole('textbox', { name: 'Message' }), use = page.getByRole('button', { name: 'Use 3 credits' });
+  await page.getByTestId('input-file-upload').setInputFiles({ name: 'plan.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 synthetic') });
+  const attached = page.locator('[data-testid^="pending-attachment-"]');
+  await expect(attached).toHaveCount(1);
+  await message.fill('A ring truss');
+  const send = async (count: number) => {
+    await message.press('Enter');
+    await use.click();
+    await expect.poll(() => bodies.length).toBe(count);
+  };
+  await send(1);
+  expect(bodies[0].attachments).toMatchObject([{ name: 'plan.pdf' }]);
+  await send(2);
+  expect(bodies[1]).toEqual(bodies[0]);
+  // Without the file it is another request, so it needs an id of its own.
+  await attached.getByRole('button').click();
+  await send(3);
+  expect(bodies[2].attachments).toBeUndefined();
+  expect(bodies[2].confirm.operationId).not.toBe(bodies[0].confirm.operationId);
+});

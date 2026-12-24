@@ -147,6 +147,10 @@ import { OutputChoice, OutputConfirm, OutputStatus, outputLabel, isComposerOutpu
 
 /** The price the person agreed to, and one id for that action (docs/capabilities.md). */
 interface SendConfirmation { credits: number; operationId: string }
+interface OutgoingMessage { content: string; attachments?: FileAttachment[]; confirm: SendConfirmation }
+/** What the server compares when an operation is repeated. */
+const sameRequest = (a: Omit<OutgoingMessage, "confirm">, b: Omit<OutgoingMessage, "confirm">) =>
+  a.content === b.content && JSON.stringify(a.attachments) === JSON.stringify(b.attachments);
 
 export default function ProjectDetail() {
   const [, params] = useRoute("/projects/:id");
@@ -163,7 +167,7 @@ export default function ProjectDetail() {
   const [resourcesTab, setResourcesTab] = useState<"conversations" | "sources">("conversations");
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
-  const [pendingMessage, setPendingMessage] = useState<{ content: string; confirm: SendConfirmation } | null>(null);
+  const [pendingMessage, setPendingMessage] = useState<OutgoingMessage | null>(null);
   const [tierPopoverOpen, setTierPopoverOpen] = useState(false);
   const [output, setOutput] = useState<ComposerOutput>("image");
   const { gate, recheck } = useOutputGate(output);
@@ -263,9 +267,9 @@ export default function ProjectDetail() {
     },
   });
 
-  const unanswered = useRef<{ content: string; operationId: string } | null>(null);
+  const unanswered = useRef<OutgoingMessage | null>(null);
   const sendMessageMutation = useMutation({
-    mutationFn: async ({ content, attachments, confirm }: { content: string; attachments?: FileAttachment[]; confirm: SendConfirmation }) => {
+    mutationFn: async ({ content, attachments, confirm }: OutgoingMessage) => {
       const response = await apiRequest("POST", `/api/chats/${selectedChatId}/messages`, {
         content,
         attachments,
@@ -282,10 +286,10 @@ export default function ProjectDetail() {
       setPendingAttachments([]);
     },
     onError: (error: Error, sent) => {
-      // No answer at all: the image may exist. Sending the same text again
+      // No answer at all: the image may exist. Sending the same message again
       // repeats the operation, so the server cannot charge for it twice.
       const answered = error instanceof ApiResponseError && error.status < 504;
-      unanswered.current = !answered ? { content: sent.content, operationId: sent.confirm.operationId } : null;
+      unanswered.current = answered ? null : sent;
       queryClient.invalidateQueries({ queryKey: ["/api/chats", selectedChatId, "messages"] });
       toast({
         title: "Generation failed",
@@ -636,19 +640,16 @@ export default function ProjectDetail() {
   };
 
   const dispatch = (credits: number) => {
-    const repeat = unanswered.current?.content === message ? unanswered.current.operationId : null;
-    const confirm = { credits, operationId: repeat ?? crypto.randomUUID() };
+    const request = { content: message, attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined };
+    const repeat = unanswered.current && sameRequest(unanswered.current, request) ? unanswered.current.confirm.operationId : null;
+    const outgoing = { ...request, confirm: { credits, operationId: repeat ?? crypto.randomUUID() } };
     if (!selectedChatId) {
-      setPendingMessage({ content: message, confirm });
+      // Sent whole once the chat exists, attachments included.
+      setPendingMessage(outgoing);
       createChatMutation.mutate("New Chat");
       return;
     }
-    
-    sendMessageMutation.mutate({ 
-      content: message,
-      attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined,
-      confirm,
-    });
+    sendMessageMutation.mutate(outgoing);
   };
 
   const sending = sendMessageMutation.isPending || createChatMutation.isPending || pendingMessage !== null;
