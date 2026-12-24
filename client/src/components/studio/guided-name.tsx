@@ -90,7 +90,7 @@ export function GuidedName({ object, mobile, disabled, editing, field, onEditing
     <>
       <h2 className="sr-only">{object.name}</h2>
       <Input ref={field} aria-label="Name" value={draft} readOnly={disabled || undefined} aria-invalid={!!error} aria-describedby={error ? id : undefined}
-        className={mobile ? "mb-1 h-11" : "mb-1 h-7"}
+        className={mobile ? "-mt-2 h-11" : "mb-1 h-7"}
         onChange={(event) => { setDraft(event.target.value); setError(""); }}
         onBlur={() => commit(false)}
         onKeyDown={(event) => {

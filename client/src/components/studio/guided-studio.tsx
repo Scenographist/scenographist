@@ -18,6 +18,7 @@ import { lengthInput } from "@shared/units";
 import { useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { drawToOp } from "./blockout";
+import { GrabHandle, useSwipeDown } from "./swipe-down";
 import { SceneHistoryControls } from "./scene-history-controls";
 import { SceneWalk } from "./scene-walk";
 import { measuredText, type Measured } from "./measure-model";
@@ -30,7 +31,7 @@ import { hasNativeGeometry } from "./native-starters";
 import { Viewport, type CameraPose, type ViewportTool } from "./viewport";
 import { deferredControls, editable, guidedNextAction, nudge, type GuidedNextAction, type StudioWorkspace } from "./guided-model";
 import { GuidedName } from "./guided-name";
-import { GuidedObjectList, type ObjectListHandle } from "./guided-object-list";
+import { GuidedObjectList, InSlot, type ObjectListHandle } from "./guided-object-list";
 
 export type GuidedView = "perspective" | "plan";
 
@@ -251,6 +252,8 @@ export function GuidedStudio({
     return Array.from(sizeFields.current?.querySelectorAll("input") ?? []).some((input, index) => input.value !== lengthInput(sizes[index], units));
   };
   const panelShown = panelOpen && !!object;
+  // A phone's sheets lie over the object list, under the scene or beside it, so the scene stays whole (#137, #543).
+  const [dock, setDock] = useState<HTMLElement | null>(null);
   useEffect(() => {
     if (!panelShown) return;
     const warn = (event: BeforeUnloadEvent) => { if (unapplied.current()) { event.preventDefault(); event.returnValue = ""; } };
@@ -451,6 +454,8 @@ export function GuidedStudio({
       ))}
     </div>
   );
+  const docked = mobile && !walking && (panelShown || toolsOpen || pathShown);
+  const swipePanel = useSwipeDown(closePanel), swipeTools = useSwipeDown(closeTools);
   return (
     <section
       aria-label="Guided Studio"
@@ -497,8 +502,8 @@ export function GuidedStudio({
       {!mobile && firstSteps}
       {!mobile && notice}
       <p className="sr-only" role="status" aria-live="polite" data-testid="guided-announcer" key={announcement.key}>{announcement.text}</p>
-      <div className="flex min-h-0 flex-1 flex-col">
-      <div className="relative min-h-0 flex-1" data-testid="guided-scene">
+      <div className={cn("flex min-h-0 flex-1", docked && sideways ? "flex-row" : "flex-col")}>
+      <div className={cn("relative min-w-0 flex-1", docked && "overflow-hidden", !docked || sideways ? "min-h-0" : lost ? "min-h-[7.5rem]" : "min-h-[30%]")} data-testid="guided-scene">
         <div className="absolute inset-0">
           <Viewport
             key={view}
@@ -534,7 +539,7 @@ export function GuidedStudio({
             onUnavailable={setLost}
             onNotice={setViewportNotice}
             // Clear of the scene controls, the list or size panel, and the selection bar.
-            noticeInset={mobile ? cn("inset-x-1 bottom-1 top-14", sideways && panelShown && "right-[calc(50%+0.25rem)]") : "bottom-14 left-[21rem] right-2 top-14"}
+            noticeInset={mobile ? "inset-x-1 bottom-1 top-14" : "bottom-14 left-[21rem] right-2 top-14"}
           />
         </div>
         {/* Focus order (#137): the object list, then Plan/3D and the scene controls. */}
@@ -563,10 +568,11 @@ export function GuidedStudio({
           </p>
         )}
         {toolsOpen && (
-          <div ref={toolsPanel} id={`${ids}-tools`} role="region" aria-label="Scene tools"
-            className={cn("absolute z-30 space-y-3 overflow-y-auto rounded-md border bg-background p-3 text-xs shadow-lg",
-              mobile ? "inset-x-0 bottom-0 max-h-[70%]" : "left-2 top-12 max-h-[calc(100%-4rem)] w-80")}>
-            <div className="flex items-center justify-between">
+          <InSlot slot={mobile ? dock : null}><div ref={toolsPanel} id={`${ids}-tools`} role="region" aria-label="Scene tools" data-swipe-sheet={mobile || undefined}
+            className={cn("space-y-3 bg-background p-3 text-xs",
+              mobile ? "relative pt-4" : "absolute left-2 top-12 z-30 max-h-[calc(100%-4rem)] w-80 overflow-y-auto rounded-md border shadow-lg")}>
+            <div className={cn("flex items-center justify-between", mobile && "-mt-4 touch-none select-none pt-4")} {...(mobile ? swipeTools : {})}>
+              {mobile && <GrabHandle />}
               <h2 className="font-serif text-lg">Scene tools</h2>
               <Button size="sm" variant="ghost" type="button" className={mobile ? "min-h-11" : undefined} onClick={closeTools}>Close</Button>
             </div>
@@ -598,20 +604,19 @@ export function GuidedStudio({
               <Button size="sm" variant="outline" type="button" className={mobile ? "min-h-11" : undefined} onClick={() => onWorkspace("advanced")}>Open Advanced · same selection</Button>
             </section>
             <p className="text-muted-foreground">Esc closes and returns focus to Scene tools.</p>
-          </div>
+          </div></InSlot>
         )}
         {panelOpen && object && !walking && (
-          <aside
+          <InSlot slot={mobile ? dock : null}><aside data-swipe-sheet={mobile || undefined}
             // Opaque (#543). The .999 is invisible, and keeps Chromium's software
             // compositor from blanking the canvas beside a fully opaque layer.
-            // While 3D is lost, the phone's sheet leaves the notice's Restart in reach (#137): under it, or beside it on a
-            // phone held sideways, where the room under it holds no field.
-            style={{ backgroundColor: "hsl(var(--card))", opacity: 0.999, ...(!mobile || !lost ? {} : sideways ? { left: "50%", maxHeight: "100%" } : { maxHeight: "min(60%, calc(100% - 7.5rem))" }) }}
+            style={{ backgroundColor: "hsl(var(--card))", opacity: 0.999 }}
             aria-label={`${object.name} size and position`}
-            className={cn("absolute z-20 space-y-3 overflow-y-auto border bg-background/95 p-3 text-xs shadow-lg",
-              mobile ? "inset-x-0 bottom-0 max-h-[60%] rounded-t-md" : "left-2 top-12 max-h-[calc(100%-7.5rem)] w-72 rounded-md")}
+            className={cn("space-y-3 bg-background/95 p-3 text-xs",
+              mobile ? cn("relative pt-4", toolsOpen && "hidden") : "absolute left-2 top-12 z-20 max-h-[calc(100%-7.5rem)] w-72 overflow-y-auto rounded-md border shadow-lg")}
           >
-            <div className="flex items-start justify-between gap-2">
+            <div className={cn("flex items-start justify-between gap-2", mobile && "-mt-4 touch-none pt-4")} {...(mobile ? swipePanel : {})}>
+              {mobile && <GrabHandle />}
               <div className="min-w-0 flex-1">
                 <GuidedName key={object.id} object={object} mobile={mobile} disabled={disabled} editing={renaming} field={nameField}
                   onEditing={setRenaming} onRename={(op) => {
@@ -683,9 +688,9 @@ export function GuidedStudio({
             <Button size="sm" variant="ghost" type="button" className={cn("px-0", mobile && "min-h-11")} onClick={() => onWorkspace("advanced")}>
               Rotation, material and history · Advanced
             </Button>
-          </aside>
+          </aside></InSlot>
         )}
-        {routed && <GuidedPath key={scene.id} scene={scene} mobile={mobile} sideways={sideways} step={pathStep} onStep={showStep} done={pathDone} onDone={finishStep}
+        {routed && <GuidedPath key={scene.id} dock={mobile ? dock : null} scene={scene} mobile={mobile} sideways={sideways} step={pathStep} onStep={showStep} done={pathDone} onDone={finishStep}
           covered={walking || (mobile && (toolsOpen || (panelOpen && !!object)))} navSlot={walking ? null : pathNav} onVisitSlot={setVisitSlot}
           hasVisit={hasVisit} saving={!!history.pending || !!history.unsaved || !!history.conflict || !!disabled} onOpenObject={(id) => { openFromList(id, "key"); if (object?.id !== id) onSelect(id, false); }}
           onExport={tools.onExport} onTakes={tools.onTakes} announce={announce} onChanges={setPathReady} />}
@@ -710,8 +715,9 @@ export function GuidedStudio({
           </span>
         </div>}
       </div>
-      {mobile && <GuidedObjectList ref={list} lead={firstSteps || undefined} leadLast={sideways || tiny} hidden={walking || (pathShown && !(panelOpen && !!object))} visitSlot={visitSlot} visitCovered={walking || (pathShown && (pathStep !== "visit" || toolsOpen || (panelOpen && !!object)))} scene={scene} objects={objects} selected={selected} edited={edited} mobile
-        roomy={lost && !sideways && !(panelOpen && !!object) && !toolsOpen} noted={noted}
+      {mobile && <div ref={setDock} data-testid="guided-sheet" className={cn(!docked && "hidden", "overflow-y-auto overscroll-contain bg-card", sideways ? "w-1/2 shrink-0 border-l" : cn("min-h-0 border-t", pathShown && !panelShown && !toolsOpen ? "max-h-[max(36dvh,15rem)]" : "max-h-[45dvh]"))} />}
+      {mobile && <GuidedObjectList ref={list} lead={firstSteps || undefined} leadLast={sideways || tiny} hidden={walking || docked} visitSlot={visitSlot} visitCovered={walking || panelShown || toolsOpen || (pathShown && pathStep !== "visit")} scene={scene} objects={objects} selected={selected} edited={edited} mobile
+        roomy={lost && !sideways} noted={noted}
         onSelect={selectFromList} onOpen={openFromList} announce={announce} />}
       </div>
       {mobile && !walking && (

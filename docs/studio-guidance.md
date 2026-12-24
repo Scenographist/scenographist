@@ -58,6 +58,14 @@ is in the room it was saved with. Find takes a room's name too. The room is in t
 size panel, in what is announced, and in Field's selection line. Names and stop
 numbers are the ones on the plan. A scene without rooms keeps its scene order.
 
+## Sheets on a phone (#5, #137, #543)
+
+The size panel, Scene tools and the revision path are sheets over the object list,
+under the scene, or beside it on a phone on its side. The scene is drawn whole in
+the room that is left, and the actions at the bottom stay. Close, Esc or a swipe
+down on a sheet's top closes it, and the list is there again. A size typed and not
+left is saved by a swipe, as by Close.
+
 ## The first scene's steps (#362)
 
 The first scene an account creates carries its steps on in Guided: one edit, undo,

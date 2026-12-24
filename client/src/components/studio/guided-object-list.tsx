@@ -37,9 +37,10 @@ function useReducedMotion() {
 }
 
 /** Draws into one element that moves between here and the slot, so what plays inside keeps its place. */
-function InSlot({ slot, children }: { slot: HTMLElement | null; children: ReactNode }) {
+export function InSlot({ slot, children }: { slot: HTMLElement | null; children: ReactNode }) {
   const here = useRef<HTMLDivElement>(null), [host] = useState(() => document.createElement("div"));
   useLayoutEffect(() => { (slot ?? here.current)?.appendChild(host); }, [slot, host]);
+  useLayoutEffect(() => () => host.remove(), [host]);
   return <><div ref={here} />{createPortal(children, host)}</>;
 }
 
