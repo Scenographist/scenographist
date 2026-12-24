@@ -162,6 +162,9 @@ test('a title with invisible characters is written as visible text that the evid
   assert.deepEqual(codes(events(titled('a\u0007b'), { suite: 'worker' })), ['invalid-title']);
   // A title that already spells the escape out stays a separate test.
   assert.deepEqual(written('\u200f', '\\u200f'), ['\\u200f', '\\u200f']);
+  // Both rules apply to one title: the mark is escaped and the artifact-check marker is masked.
+  const [both] = written('ar \u200f PRIVATE-CANARY');
+  assert.ok(both.startsWith('ar \\u200f ') && !both.includes('PRIVATE-CANARY'), both);
   // The escape may not take a title past the limit.
   assert.deepEqual(codes(events(titled(`${'a'.repeat(299)}\u200f`), { suite: 'worker' })), ['invalid-title']);
 });

@@ -106,8 +106,9 @@ repeated in the problem.
 Titles are limited to 300 characters and 20 levels, with control characters and
 lone UTF-16 surrogates refused. Direction marks, zero-width spaces and U+FEFF,
 which the evidence reader (#587) refuses, are written as visible text such as
-`\u200f`, and the assertion identity uses that text. The writer redacts recognized sensitive text
-(#587) before computing assertion identities or writing titles. If sensitive text
+`\u200f`, and the assertion identity uses that text. The writer redacts recognized
+sensitive text (#587), and the markers of `scripts/ci/artifact-check.mjs`, before
+computing assertion identities or writing titles. If sensitive text
 remains in a required identity field, the writer refuses the document.
 
 The reader caps the raw report at 64 MiB and requires valid UTF-8. Reporter-only
