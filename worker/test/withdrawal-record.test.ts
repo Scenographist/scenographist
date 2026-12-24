@@ -133,6 +133,28 @@ it("the same file uploaded again is recorded as returned, in that project only",
   expect((await brief()).at(-1)).toBe(`3 withdrawn file ${id}`);
 });
 
+it("an upload that fails leaves the return unconfirmed, until a retry stores the file or it is deleted", async () => {
+  const project = (await createScene(user)).projectId, id = await upload(project), path = `/api/projects/${project}/files/${id}`;
+  await del(path);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const broken = vi.spyOn(env.BUCKET, "put").mockRejectedValue(new Error("storage"));
+  await expect(upload(project)).rejects.toThrow("500");
+  await expect(upload(project)).rejects.toThrow("500");
+  broken.mockRestore();
+  expect(await brief()).toEqual([`1 withdrawn file ${id}`, `2 returned file ${id} unconfirmed`]);
+  await upload(project);
+  expect(await brief()).toEqual([`1 withdrawn file ${id}`, `2 returned file ${id}`]);
+
+  // Stored, but the confirmation was lost: a later deletion settles what came before it.
+  await del(path);
+  await runInDurableObject(log(user.id), (_: WithdrawalLog, state) => {
+    state.storage.sql.exec("INSERT INTO entries SELECT 4, kind, id, project_id, 'returned', asked_at, NULL FROM entries WHERE seq = 3");
+    state.storage.sql.exec("UPDATE state SET value = '4' WHERE key = 'through'");
+  });
+  await log(user.id).ask({ kind: "file", id, projectId: project });
+  expect((await brief()).slice(3)).toEqual([`4 returned file ${id}`, `5 withdrawn file ${id} unconfirmed`]);
+});
+
 it("a connected app's grant is recorded wherever it is ended", async () => {
   const id = await token();
   await revokeGrant(env, id);

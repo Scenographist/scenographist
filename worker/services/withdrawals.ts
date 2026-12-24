@@ -9,6 +9,15 @@ type LogEnv = Omit<WithdrawalEnv, "DB">;
 const recording = (env: LogEnv) => env.WITHDRAWAL_RECORD === "on";
 const log = (env: LogEnv, name: string) => env.WITHDRAWAL_LOG.get(env.WITHDRAWAL_LOG.idFromName(name));
 
+/** The change happened. If this fails the entry stays unconfirmed for a person to read. */
+async function confirm(env: LogEnv, userId: string, sequence: number): Promise<void> {
+  try {
+    await log(env, userId).settle(sequence);
+  } catch (e) {
+    console.error("Withdrawal not confirmed", e);
+  }
+}
+
 /**
  * Delete something: note the request, delete, confirm. If the request cannot be
  * noted nothing is deleted. If deleting fails the entry stays unconfirmed, and
@@ -23,23 +32,15 @@ export async function withdraw<T>(env: LogEnv, userId: string, target: Withdrawa
     console.error("Withdrawal record unavailable", e);
     throw new ApiError(503, "This could not be deleted right now. Nothing was changed; try again.");
   }
-  const confirm = async () => {
-    try {
-      await log(env, userId).settle(sequence);
-    } catch (e) {
-      // The deletion happened. The entry stays unconfirmed for a person to read.
-      console.error("Withdrawal not confirmed", e);
-    }
-  };
   let result: T;
   try {
     result = await act();
   } catch (e) {
     // Another request deleted it first.
-    if (e instanceof ApiError && e.status === 404) await confirm();
+    if (e instanceof ApiError && e.status === 404) await confirm(env, userId, sequence);
     throw e;
   }
-  if (!(result instanceof Response) || result.ok) await confirm();
+  if (!(result instanceof Response) || result.ok) await confirm(env, userId, sequence);
   return result;
 }
 
@@ -53,15 +54,23 @@ export async function recordRevoked(env: LogEnv, userId: string, target: Withdra
   }
 }
 
-/** Before storing a file: the same bytes may have been deleted from this project earlier. */
-export async function recordFileReturning(env: LogEnv, userId: string, projectId: string, id: string): Promise<void> {
-  if (!recording(env)) return;
+/**
+ * Store a file. The same bytes may have been deleted from this project earlier:
+ * then note the return, store, confirm. If storing fails the entry stays
+ * unconfirmed, because the file may still be gone.
+ */
+export async function storeFile<T>(env: LogEnv, userId: string, projectId: string, id: string, store: () => Promise<T>): Promise<T> {
+  if (!recording(env)) return store();
+  let sequence: number | null;
   try {
-    await log(env, userId).returned({ kind: "file", id, projectId });
+    sequence = await log(env, userId).returning({ kind: "file", id, projectId });
   } catch (e) {
     console.error("Withdrawal record unavailable", e);
     throw new ApiError(503, "This file could not be saved right now. Try again.");
   }
+  const stored = await store();
+  if (sequence !== null) await confirm(env, userId, sequence);
+  return stored;
 }
 
 const SWEEP_LIMIT = 1000;

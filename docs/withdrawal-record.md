@@ -19,14 +19,15 @@ two times. No names, text or file bytes. A file's id is the SHA-256 of its bytes
 | `review-link`, `api-token`, `admin-grant` | Access is revoked, including a connected app's grant ended for any reason. |
 
 The **last** entry for a target decides. The same file uploaded again to the same
-project adds a `returned` entry, so a restore must not remove it.
+project adds a `returned` entry, so a restore must not remove it. It is confirmed only once
+the file is stored.
 
 ## Rules
 
 - **A deletion is noted first, then done, then confirmed.** If it cannot be noted, the
   user gets a 503 and nothing is deleted.
 - **An entry with no `settledAt` was asked for but not confirmed.** Retrying the
-  deletion confirms it. Otherwise a person decides.
+  deletion or upload confirms it. Otherwise a person decides.
 - **A revocation is never blocked.** It happens first and is recorded after. The hourly
   job records any that were missed in the last two days.
 - **Entries are kept for 90 days** (`WITHDRAWAL_RETENTION_DAYS`) and dropped from the

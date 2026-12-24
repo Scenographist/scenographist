@@ -1,4 +1,4 @@
-import { recordFileReturning } from "./withdrawals";
+import { storeFile } from "./withdrawals";
 import type { Env } from "../env";
 import type { ProjectFile } from "../../shared/files";
 import { now } from "../lib/ids";
@@ -62,10 +62,9 @@ export async function putProjectFile(
   const key = projectFilePrefix(input.userId, input.projectId) + digest;
   const existing = await env.BUCKET.head(key);
   if (existing) return { file: toProjectFile(input.projectId, existing), created: false };
-  await recordFileReturning(env, input.userId, input.projectId, digest);
-  const stored = await env.BUCKET.put(key, input.bytes, {
+  const stored = await storeFile(env, input.userId, input.projectId, digest, () => env.BUCKET.put(key, input.bytes, {
     httpMetadata: { contentType: input.contentType, cacheControl: "private, no-store" },
     customMetadata: { userId: input.userId, projectId: input.projectId, filename: cleanFileName(input.name), createdAt: now() },
-  });
+  }));
   return { file: toProjectFile(input.projectId, stored!), created: true };
 }
