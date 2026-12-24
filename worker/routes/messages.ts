@@ -138,7 +138,7 @@ messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (
   // Refused before the message is saved, so the composer still holds the text.
   const { confirm, ...request } = body;
   const { userMessage, assistantMessage } = await runConfirmedImage(
-    c.env, userId, { route: "message", chatId: chat.id, ...request }, confirm,
+    c, userId, { route: "message", chatId: chat.id, ...request }, confirm,
     () => exchange(c, chat, project, request), (saved) => !!saved.assistantMessage.outputs,
   );
 

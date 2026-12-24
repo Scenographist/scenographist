@@ -37,7 +37,8 @@ function reservation(db: D1Database, userId: string, jobId: string) {
  *
  * With `limit`, the same statement also checks both spend ceilings, so requests
  * at the same moment cannot pass them together. An unresolved reservation always
- * counts, however old it is.
+ * counts, however old it is, and so does work the provider delivered but the
+ * account was not charged for.
  */
 export async function reserveWorkspaceCredits(
   db: D1Database,
@@ -48,7 +49,7 @@ export async function reserveWorkspaceCredits(
 ): Promise<ReservationStatus> {
   if (!Number.isSafeInteger(quote.capMicrocredits) || quote.capMicrocredits <= 0) throw new RangeError('Invalid credit cap');
   if (limit && ![limit.accountMicrocredits, limit.totalMicrocredits, limit.since].every(Number.isSafeInteger)) throw new RangeError('Invalid spend limit');
-  const counted = `SELECT COALESCE(SUM(COALESCE(s.settled_microcredits, s.cap_microcredits)), 0)
+  const counted = `SELECT COALESCE(SUM(MAX(COALESCE(s.settled_microcredits, s.cap_microcredits), s.incurred_microcredits)), 0)
     FROM workspace_credit_reservations s
     WHERE (s.settlement_event_id IS NULL OR s.created_at IS NULL OR s.created_at > ?)`;
   const withinLimit = limit ? `AND (${counted} AND s.user_id = w.user_id) + ? <= ? AND (${counted}) + ? <= ?` : '';
@@ -82,24 +83,29 @@ export async function reserveWorkspaceCredits(
   return row.settlement_event_id === null ? 'unchanged' : 'finalized';
 }
 
-/** A cancellation with no usable output settles zero and frees the entire cap. */
+/**
+ * A cancellation with no usable output settles zero and frees the entire cap.
+ * `incurred` is what the provider delivered anyway; it counts towards the spend
+ * ceiling and is never charged.
+ */
 export async function settleWorkspaceCredits(
   db: D1Database,
   userId: string,
   jobId: string,
   eventId: string,
   actualMicrocredits: number,
+  incurred = actualMicrocredits,
 ): Promise<SettlementStatus> {
-  if (!Number.isSafeInteger(actualMicrocredits) || actualMicrocredits < 0) throw new RangeError('Invalid credit charge');
+  if (![actualMicrocredits, incurred].every((n) => Number.isSafeInteger(n) && n >= 0)) throw new RangeError('Invalid credit charge');
   const [updated, saved] = await db.batch<Reservation>([
     db.prepare(`
       UPDATE workspace_credit_reservations
-      SET settlement_event_id = ?, settled_microcredits = ?
+      SET settlement_event_id = ?, settled_microcredits = ?, incurred_microcredits = ?
       WHERE user_id = ? AND job_id = ? AND settlement_event_id IS NULL AND cap_microcredits >= ?
         AND NOT EXISTS (
           SELECT 1 FROM workspace_credit_reservations WHERE user_id = ? AND settlement_event_id = ?
         )
-    `).bind(eventId, actualMicrocredits, userId, jobId, actualMicrocredits, userId, eventId),
+    `).bind(eventId, actualMicrocredits, incurred, userId, jobId, actualMicrocredits, userId, eventId),
     reservation(db, userId, jobId),
   ]);
   if (updated.meta.changes === 1) return 'settled';

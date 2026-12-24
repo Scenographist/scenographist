@@ -290,6 +290,23 @@ describe("the spend ceiling (#547)", () => {
     expect((await routes.generate({ confirm: confirm() })).status).toBe(429);
   });
 
+  it.each(["message", "iterate"] as const)("counts an image that %s could not save, and does not charge for it", async (name) => {
+    offer(); await fund(100);
+    spendCeiling.approved = { accountCredits: PRICE * 2, totalCredits: 1000, days: 30 };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    // The person deletes the project while the image is being made.
+    const gone = projectId, goneChat = chatId;
+    image = async () => { await env.DB.prepare("DELETE FROM projects WHERE id = ?").bind(gone).run(); return { image: btoa("synthetic") }; };
+    const seen: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      await env.DB.prepare("INSERT OR IGNORE INTO projects (id, user_id, title, category, chat_type) VALUES (?, ?, 'S', 'stage-design', 'concept')").bind(gone, user.id).run();
+      await env.DB.prepare("INSERT OR IGNORE INTO project_chats (id, project_id, user_id, title) VALUES (?, ?, ?, 'C')").bind(goneChat, gone, user.id).run();
+      seen.push((await routes[name]({ confirm: confirm() })).status);
+    }
+    expect(seen).toEqual([500, 500, 429]);
+    expect(await balance()).toEqual({ available: 100 * MICRO, reserved: 0, spent: 0 });
+  });
+
   it("still answers a repeat as a repeat once the ceiling is reached", async () => {
     offer(); await fund(100);
     spendCeiling.approved = { accountCredits: PRICE, totalCredits: PRICE, days: 30 };

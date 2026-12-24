@@ -14,7 +14,8 @@
  */
 import { z } from "zod";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
-import type { Env } from "../env";
+import type { Context } from "hono";
+import type { AppEnv, Env } from "../env";
 import { ApiError, capabilityRefused } from "../lib/errors";
 import { evaluateCapabilities } from "./capabilities";
 import { approvedCeiling } from "./pricing";
@@ -39,17 +40,20 @@ export function requireCapability(env: Env, id: string, provider: string) {
 
 /**
  * Run `work` once under a confirmed, reserved price. No usable output releases
- * the whole reservation. If the Worker stops midway the credits stay reserved:
+ * the whole reservation, but an image the model did make still counts towards
+ * the spend ceiling: otherwise failing the save on purpose would make images
+ * without limit. If the Worker stops midway the credits stay reserved:
  * an unresolved charge must not look settled or run again.
  */
 export async function runConfirmedImage<T>(
-  env: Env,
+  c: Context<AppEnv>,
   userId: string,
   request: unknown,
   confirm: z.infer<typeof confirmationSchema> | undefined,
   work: () => Promise<T>,
   usable: (result: T) => boolean,
 ): Promise<T> {
+  const env = c.env;
   const capability = "generation.image";
   const { credits } = requireCapability(env, capability, "workersai");
   // An available capability without a price would be a mistake here; never run it.
@@ -85,7 +89,7 @@ export async function runConfirmedImage<T>(
 
   const settle = async (actual: number) => {
     try {
-      await settleWorkspaceCredits(env.DB, userId, operation, `${operation}:end`, actual);
+      await settleWorkspaceCredits(env.DB, userId, operation, `${operation}:end`, actual, c.get("imageMade") ? credits * MICRO : 0);
     } catch {
       console.error("Image credit settlement deferred; the reservation is still held");
     }
