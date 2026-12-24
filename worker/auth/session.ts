@@ -115,6 +115,12 @@ export async function getSession(
   };
 }
 
+/** The stored id of the session this request came with, or null. */
+export async function currentSessionId(c: Context<AppEnv>): Promise<string | null> {
+  const token = getCookie(c, SESSION_COOKIE);
+  return token ? hashToken(token) : null;
+}
+
 /** Resolve the current session to a user, or null. */
 export async function getSessionUser(c: Context<AppEnv>): Promise<SessionUser | null> {
   return (await getSession(c))?.user ?? null;

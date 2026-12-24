@@ -174,7 +174,6 @@ auth.post("/api/auth/password/reset", async (c) => {
   if (!email) {
     throw new ApiError(410, "This link has expired or was already used. Ask for a new one.");
   }
-  recordAuthEvent(c, "password.reset");
   c.executionCtx.waitUntil(sendPasswordChangedNotice(c.env, email));
   deleteCookie(c, SESSION_COOKIE, { path: "/" });
   return c.json({ message: "Password changed" });

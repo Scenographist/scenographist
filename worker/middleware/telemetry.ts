@@ -234,7 +234,6 @@ async function pruneIfDue(env: Env, nowMs: number): Promise<void> {
 export type AuthEventKind =
   | `signin.success.${"password" | "google" | "twitter"}`
   | `signin.failure.${"password" | "google" | "twitter"}`
-  | "password.reset"
   | `rate_limited.${string}`;
 
 /** Count one sign-in outcome or rate-limit refusal. No identifier is stored. */

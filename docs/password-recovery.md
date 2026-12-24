@@ -21,7 +21,7 @@ and the API answers 503 to everyone.
 | Rule | Value |
 | --- | --- |
 | Link lifetime | 30 minutes, one use |
-| Links per account | 3 usable at a time; more requests get the same answer and no email. A refused request therefore always means a working link is in the mailbox, so nobody else can block a recovery |
+| Links per account | 3 usable at a time; more requests get the same answer and no email. If someone else asks for all three, their links reach the mailbox too, and more can be sent once those expire, at most 30 minutes later |
 | Requests per network address | the sign-in limit, 10 a minute, shared with sign-in and registration |
 | Stored | a hash of the token, never the token |
 | Link address | `PUBLIC_ORIGIN` only, never the request's own host |

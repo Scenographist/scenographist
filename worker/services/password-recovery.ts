@@ -17,7 +17,7 @@ import { evaluateCapabilities } from "./capabilities";
 import { serverOrigin } from "./oauth";
 
 export const RESET_TTL_SECONDS = 30 * 60;
-/** Usable links an account may have at once. A refused request always means one is already in the mailbox. */
+/** Usable links an account may have at once. Expired and used links do not count, so nobody can block an account for longer than one link lasts. */
 export const RESET_LIMIT = 3;
 const HOUR = 60 * 60;
 const NO_ORIGIN = "https://unset.invalid";

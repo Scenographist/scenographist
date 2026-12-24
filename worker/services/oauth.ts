@@ -25,6 +25,7 @@
  * app-issued tokens. Bearer tokens are only accepted on /api/mcp; they never
  * reach admin or session routes (middleware/auth.ts AUTHENTICATORS).
  */
+import { unauthorized } from "../lib/errors";
 import type { Env } from "../env";
 import { hashToken } from "../auth/session";
 import { codeChallenge, randomToken } from "../auth/oauth";
@@ -365,6 +366,8 @@ export async function issueCode(
   env: Pick<Env, "DB">,
   input: {
     userId: string;
+    /** The session that approved this. If it has ended meanwhile, no code is issued. */
+    sessionId: string | null;
     clientId: string;
     clientName: string;
     redirectUri: string;
@@ -375,9 +378,9 @@ export async function issueCode(
   },
 ): Promise<string> {
   const code = randomToken();
-  await env.DB.prepare(
+  const inserted = await env.DB.prepare(
     `INSERT INTO oauth_codes (code_hash, user_id, client_id, client_name, redirect_uri, code_challenge, resource, access, project_id, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)`,
   )
     .bind(
       await hashToken(code),
@@ -390,8 +393,11 @@ export async function issueCode(
       input.access,
       input.projectId,
       iso(Date.now() + CODE_TTL_SECONDS * 1000),
+      input.sessionId,
+      input.userId,
     )
     .run();
+  if (!inserted.meta.changes) throw unauthorized();
   return code;
 }
 
@@ -473,11 +479,14 @@ export async function exchangeCode(
   const tokenId = prefixedId("tok");
   const access = `sgo_${randomToken()}`;
   const created = new Date().toISOString();
-  await env.DB.batch([
+  // Ending all of a person's access deletes their codes (admin/grants.ts), so
+  // an exchange that was already under way issues nothing.
+  const [issued] = await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, scene_id, project_id, access, allow_spending,
                                created_at, expires_at, oauth_client_id, oauth_resource)
-       VALUES (?, ?, ?, ?, 'other', NULL, ?, ?, 0, ?, ?, ?, ?)`,
+       SELECT ?, ?, ?, ?, 'other', NULL, ?, ?, 0, ?, ?, ?, ?
+        WHERE EXISTS (SELECT 1 FROM oauth_codes WHERE code_hash = ?)`,
     ).bind(
       tokenId,
       row.user_id,
@@ -489,9 +498,11 @@ export async function exchangeCode(
       iso(Date.now() + ACCESS_TOKEN_TTL_SECONDS * 1000),
       row.client_id,
       row.resource,
+      codeHash,
     ),
     env.DB.prepare("UPDATE oauth_codes SET token_id = ? WHERE code_hash = ?").bind(tokenId, codeHash),
   ]);
+  if (!issued.meta.changes) await refuse("access_ended", "Authorization code is no longer valid");
   const refresh = await newRefreshToken(env, tokenId);
   await audit(env, { event: "token", outcome: "granted", userId: row.user_id, clientId: row.client_id, tokenId });
   return {

@@ -3,7 +3,9 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../index";
 import { hashToken } from "../auth/session";
+import { codeChallenge } from "../auth/oauth";
 import type { Env } from "../env";
+import { exchangeCode, issueCode } from "../services/oauth";
 import { RESET_LIMIT, RESET_TTL_SECONDS } from "../services/password-recovery";
 import { signInReturn } from "../../shared/sign-in-return";
 import { TEST_ORIGIN, json, registerUser, requestAs, requestWithBearer, resetDatabase, type TestUser } from "./helpers";
@@ -89,7 +91,7 @@ describe("asking for a link", () => {
     expect(JSON.stringify(row)).not.toContain(token);
   });
 
-  it("sends no more than three usable links at a time, so a refusal always means one is in the mailbox", async () => {
+  it("sends no more than three usable links at a time, and more once those expire", async () => {
     await registerUser("alice@example.com");
     await registerUser("bob@example.com");
     for (let i = 0; i < RESET_LIMIT + 2; i++) expect((await forgot("alice@example.com")).status).toBe(202);
@@ -228,6 +230,50 @@ describe("using a link", () => {
     expect(res.status).toBe(401);
     expect(res.headers.get("set-cookie")).toBeNull();
     expect(await count("SELECT COUNT(*) AS n FROM sessions")).toBe(0);
+  });
+
+  // Each request has passed its sign-in or code check when the reset ends everything.
+  const during = (marker: string, token: string) => {
+    let done = false;
+    const prepare = (sql: string) => {
+      const real = env.DB.prepare(sql);
+      if (!sql.includes(marker)) return real;
+      return { bind: (...args: unknown[]) => {
+        const bound = real.bind(...args);
+        const first = async () => { if (!done) { done = true; expect((await reset(token)).status).toBe(200); } };
+        return { run: async () => { await first(); return bound.run(); }, held: bound, first };
+      } };
+    };
+    type Wrapped = { held?: D1PreparedStatement; first?: () => Promise<void> };
+    const batch = async (all: Wrapped[]) => {
+      for (const one of all) if (one.held) await one.first!();
+      return env.DB.batch(all.map((one) => one.held ?? (one as unknown as D1PreparedStatement)));
+    };
+    return { on: withSettings({ DB: { prepare, batch } }), raced: () => done };
+  };
+
+  it("leaves no API token that was being made when the reset ended everything", async () => {
+    const alice = await registerUser("alice@example.com");
+    await forgot("alice@example.com");
+    const { on, raced } = during("INSERT INTO api_tokens", tokenOf(outbox[0]));
+    const res = await call("/api/tokens", { label: "tool", clientKind: "blender", allowSpending: true }, { on, headers: { Cookie: alice.cookie } });
+    expect([raced(), res.status]).toEqual([true, 401]);
+    expect(await count("SELECT COUNT(*) AS n FROM api_tokens")).toBe(0);
+  });
+
+  it("leaves no connector code or token that was being made when the reset ended everything", async () => {
+    const alice = await registerUser("alice@example.com");
+    const input = { userId: alice.id, sessionId: await hashToken(alice.cookie.split("=")[1]), clientId: "synthetic", clientName: "x",
+      redirectUri: "https://client.example.test/cb", codeChallenge: await codeChallenge("v".repeat(43)), resource: `${TEST_ORIGIN}/api/mcp`, access: "read" as const, projectId: null };
+    const code = await issueCode(env, input);
+    await forgot("alice@example.com");
+    const exchange = during("INSERT INTO api_tokens", tokenOf(outbox[0]));
+    await expect(exchangeCode(exchange.on, { code, clientId: "synthetic", redirectUri: input.redirectUri, verifier: "v".repeat(43), resource: input.resource }))
+      .rejects.toMatchObject({ code: "invalid_grant" });
+    expect(exchange.raced()).toBe(true);
+    expect(await count("SELECT COUNT(*) AS n FROM api_tokens")).toBe(0);
+    await expect(issueCode(env, input)).rejects.toMatchObject({ status: 401 });
+    expect(await count("SELECT COUNT(*) AS n FROM oauth_codes")).toBe(0);
   });
 
   it("tells the account that its password changed, and a failed notice does not undo the reset", async () => {
