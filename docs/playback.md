@@ -160,3 +160,16 @@ proof, not browser UI, physical listening or headset evidence. The committed
 fixture is synthetic and its frozen value is unchanged. Native frozen-take
 score readback is available through the owner API. The v2 authoring and review
 interfaces require their own integration.
+
+## Playing a visit in Guided (#543, #137)
+
+Under the object list, Guided plays the scene's stored score as written captions:
+**Play visit**, a slider, the time and the total, and Previous and Next. It uses the
+same engine and clock as Rehearse (`client/src/components/rehearsal/transport-clock.ts`)
+and only reads: it saves nothing, makes no sound, and leaves the view and lights as they are.
+
+The caption is what the visitor route already says about the cue's stop: the stop's number
+and room, then the beat's `intent` and `viewpoint`. A cue without a stop shows its label.
+A manual cue waits for **Go**. Cues that cannot play on this scene, and cues that wait for
+a visitor to enter a zone, are counted as not played. Leaving the page, or a gap in frames
+of over a second, pauses the visit. An edit to the scene keeps the place, paused.

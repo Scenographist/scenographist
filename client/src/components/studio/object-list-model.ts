@@ -3,6 +3,8 @@
  * Guided object list, its Options (Measure to…, cue captions) and the outline
  * plan drawn while the 3D view is paused.
  */
+import { experienceOf } from "@shared/lens/experience/saved";
+import { reviewStops } from "@shared/review-stops";
 import type { Scene, SceneObject } from "@shared/scene";
 import { PLAYBACK_SETTINGS_KEY, readScore } from "@shared/playback/score";
 
@@ -31,13 +33,19 @@ export interface CueCaption {
   id: string;
   /** The cue's label, or "Cue n" when it has none. */
   label: string;
+  /** Where the visitor is: "Stop 2 · Archive". */
+  stop?: string;
+  /** What was written for that stop: what happens, and where the visitor stands or looks. */
+  line?: string;
+  viewpoint?: string;
   /** Scene objects this cue changes, in scene order. */
   objects: { id: string; name: string }[];
 }
 
 /**
  * The scene's stored cues in playback order, with the objects each one
- * changes. Studio plays no sound, so these are read as captions only. A
+ * changes and what the visitor route says about its stop. Studio plays no
+ * sound, so these are read as captions only. A
  * scene with no score, or one this build cannot read, has no captions.
  */
 export function cueCaptions(scene: Pick<Scene, "settings" | "objects">): CueCaption[] {
@@ -45,6 +53,10 @@ export function cueCaptions(scene: Pick<Scene, "settings" | "objects">): CueCapt
   if (read.status !== "ok") return [];
   const { score } = read;
   const tracks = new Map(score.tracks.map((track) => [track.id, track]));
+  const stops = new Map(reviewStops(scene).map((stop) => [stop.id, stop]));
+  const beats = (() => {
+    try { return experienceOf(scene)?.routes.flatMap((route) => route.beats ?? []) ?? []; } catch { return []; }
+  })();
   const at = (cue: (typeof score.cues)[number]) => ("at" in cue.trigger ? cue.trigger.at : cue.trigger.after);
   return [...score.cues]
     .sort((a, b) => at(a) - at(b) || a.order - b.order || a.id.localeCompare(b.id))
@@ -53,8 +65,14 @@ export function cueCaptions(scene: Pick<Scene, "settings" | "objects">): CueCapt
         const track = tracks.get(change.trackId);
         return track?.target.kind === "object" ? [track.target.id] : [];
       }));
+      // The beat that names this cue, else the one of its stop when that names none.
+      const beat = beats.find((b) => b.cueId === cue.id) ?? beats.find((b) => b.stopId === cue.stopId && !b.cueId);
+      const stop = stops.get(cue.stopId ?? beat?.stopId ?? "");
       return {
         id: cue.id,
+        ...(stop ? { stop: `Stop ${stop.number} · ${stop.zoneName}` } : {}),
+        ...(beat?.intent.trim() ? { line: beat.intent.trim() } : {}),
+        ...(beat?.viewpoint.trim() ? { viewpoint: beat.viewpoint.trim() } : {}),
         label: cue.label?.trim() || `Cue ${index + 1}`,
         objects: scene.objects.filter((object) => targets.has(object.id)).map((object) => ({ id: object.id, name: object.name })),
       };

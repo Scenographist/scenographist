@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { StatusDot } from "@/components/ui/status-dot";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { useShortcut } from "@/lib/shortcuts";
+import { VisitPlayer } from "./visit-player";
 import { cn } from "@/lib/utils";
 import { MODEL_FAILED, useFailedModels } from "./model-failures";
 import { clearGap, cueCaptions, type CueCaption } from "./object-list-model";
@@ -33,6 +34,9 @@ function useReducedMotion() {
   }, [query]);
   return reduced;
 }
+
+const spokenCue = (caption: CueCaption, index: number, of: number) =>
+  `Cue ${index + 1} of ${of}, ${caption.label}${caption.line ? `. ${caption.line}` : ""}${caption.objects.length ? `: ${caption.objects.map((o) => o.name).join(", ")}` : ""}.`;
 
 export const GuidedObjectList = forwardRef<ObjectListHandle, {
   scene: Scene;
@@ -125,7 +129,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
     setCue((current) => {
       const next = Math.min(Math.max(current + delta, 0), captions.length - 1);
       const caption = captions[next];
-      announce(`Cue ${next + 1} of ${captions.length}, ${caption.label}${caption.objects.length ? `: ${caption.objects.map((o) => o.name).join(", ")}` : ""}.`);
+      announce(spokenCue(caption, next, captions.length));
       return next;
     });
   }, [captions, announce]);
@@ -198,7 +202,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
           </div>
           <ul className="space-y-0.5 text-muted-foreground">
             <li>Reduced motion · {reducedMotion ? "on" : "off"} (system setting) · Studio camera changes cut, never fly</li>
-            <li>Sound · Studio plays none · cues show as captions</li>
+            <li>Sound · Studio plays none · Play visit shows the cues as captions; the view and lights stay as they are</li>
             <li>Order · the list follows the scene; nothing here needs a drag</li>
           </ul>
         </div>
@@ -254,6 +258,15 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
             <span>Cue {Math.min(cue, captions.length - 1) + 1} of {captions.length} · {currentCue.label}</span>
             <span className="text-muted-foreground">Captions only · no sound</span>
           </p>
+          {(currentCue.stop || currentCue.line || currentCue.viewpoint) && (
+            <div className="space-y-0.5 [overflow-wrap:anywhere]" data-testid="guided-caption-text">
+              {currentCue.stop && <p className="text-muted-foreground">{currentCue.stop}</p>}
+              {currentCue.line && <p className="text-sm text-foreground">{currentCue.line}</p>}
+              {currentCue.viewpoint && <p>{currentCue.viewpoint}</p>}
+            </div>
+          )}
+          <VisitPlayer key={scene.id} scene={scene} captions={captions} cue={Math.min(cue, captions.length - 1)} mobile={mobile}
+            onCue={(index) => { setCue(index); announce(spokenCue(captions[index], index, captions.length)); }} />
           <p>
             {currentCue.objects.length ? currentCue.objects.map((o, i) => (
               <span key={o.id}>{i > 0 && ", "}
