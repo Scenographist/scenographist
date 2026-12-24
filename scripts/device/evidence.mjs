@@ -80,7 +80,7 @@ export function realTimestamp(s) {
 /** Values that fill a field without naming anything. */
 const PLACEHOLDER = /^(unknown|unk|n\/?a|none|null|undefined|tbd|todo|same|other|-+|\?+|x+|\.+)$/i;
 /** A desktop GPU in a phone record means desktop emulation (DevTools device mode), not a phone. */
-const DESKTOP_GPU = /GeForce|Quadro|NVIDIA RTX|\bRTX \d|Radeon|Intel\(R\)|Iris|Apple M\d/i;
+export const DESKTOP_GPU = /GeForce|Quadro|NVIDIA RTX|\bRTX \d|Radeon|Intel\(R\)|Iris|Apple M\d/i;
 /** Local paths and LAN hostnames that name the operator's computer or account. */
 const LOCAL_DETAIL = /(\/Users\/[^/"\s]+|\/home\/[^/"\s]+|[A-Za-z]:\\\\Users\\\\|\b[\w-]+\.local\b|\b[\w-]+\.lan\b)/;
 const ISSUE_LINK = /^(#\d+|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+)$/;
@@ -106,7 +106,7 @@ const SECURE_STEPS = [3, 5];
 // A row's identity: the collector's observation id, or (rows from before ids) its time and sample.
 const sampleKey = (c) => c.id ?? `${c.kind}|${c.recordedAt}|${c.route}|${c.load ?? ''}|${c.sample ?? ''}`;
 /** A voided row stays in the record for audit but counts for nothing; it needs a reason. */
-const isVoid = (c) => !!c.void;
+export const isVoid = (c) => !!c.void;
 const MATCH = ['exact', 'equivalent', 'different', 'missing', 'not-run'];
 const STATUS = ['done', 'blocked', 'defect', 'not-run'];
 const OUTCOMES = ['live', 'notice', 'reload', 'blank'];
