@@ -954,5 +954,6 @@ describe("the owner, with the same requests", () => {
       if (got === refusals.get(route) || /^(401|403|500)/.test(got)) wrong.push(`${route}: ${got}`);
     }
     expect(wrong).toEqual([]);
-  });
+    // Two requests for every owner route. CI took 1.4 to 4.0 s, and once over 5 s: docs/ci.md ("Worker test phases").
+  }, 15_000);
 });
