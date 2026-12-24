@@ -9,6 +9,8 @@ import type { Scene } from "@shared/scene";
 import type { Measured } from "./measure-model";
 
 export const FIELD_NOTES_KEY = "scenographist.field-notes";
+/** The longest comment a review takes. */
+export const COMMENT_LIMIT = 4000;
 export type FieldNotes = Record<string, string>;
 
 type ReadStore = Pick<Storage, "getItem"> | undefined;

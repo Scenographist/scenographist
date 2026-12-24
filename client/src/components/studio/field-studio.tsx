@@ -7,7 +7,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { Textarea } from "@/components/ui/textarea";
 import { LengthInput } from "@/components/ui/length-input";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
-import { FieldSheet, sheetBody } from "./field-sheet";
+import { FieldSheet, leaveField, sheetBody } from "./field-sheet";
 import { useShortcut } from "@/lib/shortcuts";
 import { closeSheetEntry, dropSheetEntry, openSheetEntry, sheetEntryLeft, skipStaleSheetEntry } from "@/lib/sheet-history";
 import { formatLength, useDisplayUnits } from "@/lib/units";
@@ -19,7 +19,7 @@ import { useCanvasNames } from "./canvas-names";
 import { Viewport, type CameraPose, type ViewportTool } from "./viewport";
 import { GuidedSaveState } from "./guided-studio";
 import { SceneHistoryControls } from "./scene-history-controls";
-import { attachToNote, type FieldNotes } from "./field-notes";
+import { attachToNote, COMMENT_LIMIT, type FieldNotes } from "./field-notes";
 import { gapBetween, measuredBetween, measuredHow, measuredLength, measuredText, objectName, type Measured, type Point } from "./measure-model";
 
 export type FieldView = "perspective" | "plan";
@@ -101,9 +101,18 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
   const open = (next: Exclude<FieldPanel, null>) => { if (next === "select") onTool("select"); if (next === "measure") onTool("measure"); onPanelChange(next); };
   const comment = () => { if (primary?.visible) { triggers.note.current?.focus(); onComment(primary.id); } };
   const shut = () => onPanelChange(null);
+  // The object went (undone, deleted or hidden by someone): its sheet goes too.
+  const gone = (panel === "note" && !primary?.visible) || (panel === "dimensions" && !primary);
+  useLayoutEffect(() => { if (gone) onPanelChange(null); }, [gone]);
+  // Another object picked with a sheet open is said: the strip that says it is out of sight.
+  const openedOn = useRef(primary?.id);
+  if (!panel) openedOn.current = primary?.id;
+  // A thumb action closes the sheet it opened. Some screen readers press a
+  // control without moving the focus: a typed size is saved first.
+  const toggle = (next: "select" | "measure" | "note" | "more") => { leaveField(); if (panel === next || (next === "more" && panel === "inspect")) shut(); else open(next); };
   // A tap on the scene leaves a size half typed in an open sheet: save it to
   // the object it was typed for before the selection moves.
-  const pick = (id: string) => { const at = document.activeElement; if (at instanceof HTMLElement && at.closest('[role="dialog"]')) at.blur(); onSelect(id, false); };
+  const pick = (id: string) => { leaveField(); onSelect(id, false); };
   const handoff = (action: () => void) => { afterClose.current = action; onPanelChange(null); };
   // Back closes an open sheet: each open sheet owns one same-URL history entry.
   const open_ = !!panel;
@@ -127,7 +136,8 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
     // Another sheet took this one's place, and has the focus.
     if (panelNow.current) return;
     // Dimensions opens the inspector; I opens it from More when nothing is selected.
-    (triggers[lastPanel.current].current ?? triggers.more.current)?.focus({ preventScroll: true });
+    const opener = triggers[lastPanel.current].current;
+    (opener && !opener.disabled ? opener : triggers.more.current)?.focus({ preventScroll: true });
     const action = afterClose.current;
     afterClose.current = null;
     if (action) void closeSheetEntry().then(() => requestAnimationFrame(action));
@@ -148,8 +158,9 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
   const current = "bg-primary/10 text-primary";
   const thumb = "h-12 min-w-0 px-1 py-1 flex-col gap-0 whitespace-normal text-xs leading-tight";
   return (
-    <section aria-label="Viewport-first Studio" data-testid="studio-field-mode" className="flex min-h-0 flex-1 flex-col bg-background [@media(max-height:500px)_and_(orientation:landscape)]:flex-row">
-      <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", !panel && "[@media(max-height:500px)_and_(orientation:landscape)]:min-w-[50%]")}>
+    <section aria-label="Viewport-first Studio" data-testid="studio-field-mode" className={cn("relative flex min-h-0 flex-1 flex-col bg-background [@media(max-height:500px)_and_(orientation:landscape)]:flex-row", panel && "overflow-y-auto")}>
+      <p className="sr-only" aria-live="polite">{panel && primary && primary.id !== openedOn.current ? `${name} · selected` : ""}</p>
+      <div className={cn("flex min-w-0 flex-1 flex-col [@media(max-height:500px)_and_(orientation:landscape)]:min-h-0", panel ? "min-h-[calc(2.75rem+100px)]" : "min-h-0 [@media(max-height:500px)_and_(orientation:landscape)]:min-w-[50%]")}>
         <header className="flex h-11 shrink-0 items-center gap-2 border-b pr-2 text-xs">
           <Button ref={exit} variant="ghost" className="h-11 shrink-0 px-3 text-xs" aria-keyshortcuts="Shift+B" onClick={onExit}><span aria-hidden>‹ </span>Back<span className="sr-only"> to Studio</span></Button>
           <h1 className="min-w-0 flex-1 truncate" title={`${scene.title} · Field`}>{scene.title} · Field</h1>
@@ -170,7 +181,7 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
           <div role="group" aria-label="Field view" className="absolute right-2 top-2 z-20 inline-flex rounded-md border bg-background/95">
             {(["plan", "perspective"] as const).map(value => (
               <Button key={value} type="button" variant={view === value ? "secondary" : "ghost"} aria-pressed={view === value} aria-keyshortcuts="V"
-                className="h-11 min-w-11 px-3 text-xs" onClick={() => onViewChange(value)}>{value === "plan" ? "Plan" : "3D"}</Button>
+                className="h-11 min-w-11 px-3 text-xs" onClick={() => { leaveField(); onViewChange(value); }}>{value === "plan" ? "Plan" : "3D"}</Button>
             ))}
           </div>
           {refused && panel !== "dimensions" && <p role="alert" className="absolute left-2 right-2 bottom-2 z-20 border bg-background px-2 py-1 text-xs">Change not saved: {refused}</p>}
@@ -213,10 +224,10 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
         title={<>Note on {name}</>} description="Kept on this device as you type. It is posted only from a saved take's review."
         action={<Button className="hidden h-11 shrink-0 [@media(max-height:640px)]:inline-flex" type="submit" form="field-draft-note-form">Save draft</Button>}>
           <form id="field-draft-note-form" className={`${sheetBody} space-y-2 pb-1 [@media(max-height:499px)]:space-y-1`} onSubmit={e => { e.preventDefault(); onPanelChange(null); }}>
-            <label className="block text-xs" htmlFor="field-draft-note">Draft note</label>
+            <label className="block text-xs [@media(max-height:499px)]:sr-only" htmlFor="field-draft-note">Draft note</label>
             <Textarea ref={noteField} id="field-draft-note" rows={3} className="text-base [@media(max-height:499px)]:h-16 [@media(max-height:499px)]:min-h-0" value={draft} onChange={e => primary && onNote(primary.id, e.target.value)} />
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="field-note-state">
-              {draft ? <><StatusDot status="draft" decorative />Draft · not posted · kept on this device</> : <>No draft yet</>}
+              {draft ? <><StatusDot status="draft" decorative />Draft · not posted · kept on this device{draft.trim().length > COMMENT_LIMIT && ` · too long to post: ${draft.trim().length.toLocaleString("en")} of ${COMMENT_LIMIT.toLocaleString("en")} characters`}</> : <>No draft yet</>}
             </p>
             <div className="flex flex-wrap gap-2">
               {measurement !== null && primary && <Button className="min-h-11" type="button" variant="outline" onClick={() => { onNote(primary.id, attachToNote(draft, `Measured ${measuredText(scene, measurement)}`)); noteField.current?.focus(); }}>Attach {measuredLength(measurement.metres)}</Button>}
@@ -257,10 +268,10 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
             <Button className="min-h-11 flex-col gap-0 whitespace-normal px-2 text-xs" variant="outline" onClick={() => handoff(onExport)}>Export <kbd>⌘⇧E</kbd></Button>
             <Button className="min-h-11 flex-col gap-0 whitespace-normal px-2 text-xs" variant="outline" onClick={() => handoff(onExit)}>Full Studio <kbd>⇧B</kbd></Button>
           </div>
-          <div ref={inspectorHost} className="mt-3 border-t">{inspector}</div>
+          <div key={primary?.id} ref={inspectorHost} className="mt-3 border-t">{inspector}</div>
           </div>
       </FieldSheet>
-      <div className="shrink-0 border-t bg-card [@media(max-height:500px)_and_(orientation:landscape)]:flex [@media(max-height:500px)_and_(orientation:landscape)]:w-52 [@media(max-height:500px)_and_(orientation:landscape)]:max-w-[50%] [@media(max-height:500px)_and_(orientation:landscape)]:flex-col [@media(max-height:500px)_and_(orientation:landscape)]:overflow-y-auto [@media(max-height:500px)_and_(orientation:landscape)]:border-l [@media(max-height:500px)_and_(orientation:landscape)]:border-t-0">
+      <div className={cn("shrink-0 border-t bg-card [@media(max-height:500px)_and_(orientation:landscape)]:flex [@media(max-height:500px)_and_(orientation:landscape)]:w-52 [@media(max-height:500px)_and_(orientation:landscape)]:max-w-[50%] [@media(max-height:500px)_and_(orientation:landscape)]:flex-col [@media(max-height:500px)_and_(orientation:landscape)]:overflow-y-auto [@media(max-height:500px)_and_(orientation:landscape)]:border-l [@media(max-height:500px)_and_(orientation:landscape)]:border-t-0", panel && "[@media(max-height:500px)_and_(orientation:landscape)]:max-w-[30%]")}>
         <section aria-label="Field selection" aria-live="polite" className={cn("flex min-h-11 min-w-0 items-center gap-2 px-3 text-xs [@media(max-height:500px)_and_(orientation:landscape)]:shrink-0 [@media(max-height:500px)_and_(orientation:landscape)]:flex-wrap [@media(max-height:500px)_and_(orientation:landscape)]:py-1", panel && "[@media(orientation:portrait)]:hidden")} data-testid="field-selection">
           {/* On its side the column is narrow: the name and size take its full width, on as many lines as they need.
               It never shrinks, or the actions below would cover Dimensions at a larger text size; the column scrolls. */}
@@ -270,13 +281,13 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
           </span>
           {dress && <span className="shrink-0 text-muted-foreground">{dress}</span>}
           {primary && <ProvenanceTag value={primary.provenance} />}
-          {primary && <Button ref={triggers.inspect} type="button" variant="outline" className="h-11 shrink-0 px-2 text-xs" aria-keyshortcuts="Shift+I" onClick={openDimensions}>Dimensions</Button>}
+          {primary && <Button ref={triggers.inspect} type="button" variant="outline" className="h-11 shrink-0 px-2 text-xs" aria-keyshortcuts="Shift+I" aria-expanded={panel === "dimensions" || undefined} onClick={() => { leaveField(); if (panel === "dimensions" || panel === "inspect") shut(); else openDimensions(); }}>Dimensions</Button>}
         </section>
         <nav aria-label="Field actions" className="grid grid-cols-4 gap-1 px-2 pt-1 pb-[max(.25rem,env(safe-area-inset-bottom))] [@media(max-height:500px)_and_(orientation:landscape)]:mt-auto [@media(max-height:500px)_and_(orientation:landscape)]:grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))]">
-          <Button ref={triggers.select} className={cn(thumb, tool !== "measure" && current)} variant="outline" aria-pressed={tool !== "measure"} aria-keyshortcuts="Q" aria-expanded={panel === "select" || undefined} onClick={() => (panel === "select" ? shut() : open("select"))}>Select <kbd className="text-[10px]">Q</kbd></Button>
-          <Button ref={triggers.measure} className={cn(thumb, tool === "measure" && current)} variant="outline" aria-pressed={tool === "measure"} aria-keyshortcuts="M" aria-expanded={panel === "measure" || undefined} onClick={() => (panel === "measure" ? shut() : open("measure"))}>Measure <kbd className="text-[10px]">M</kbd></Button>
-          <Button ref={triggers.note} className={thumb} variant="outline" aria-keyshortcuts="N" disabled={!primary?.visible} aria-expanded={panel === "note" || undefined} onClick={() => (panel === "note" ? shut() : open("note"))}>Note <kbd className="text-[10px]">N</kbd></Button>
-          <Button ref={triggers.more} className={thumb} variant="outline" aria-keyshortcuts="Shift+M" aria-expanded={panel === "more" || panel === "inspect" || undefined} onClick={() => (panel === "more" ? shut() : open("more"))}>More <kbd className="text-[10px]">⇧M</kbd></Button>
+          <Button ref={triggers.select} className={cn(thumb, tool !== "measure" && current)} variant="outline" aria-pressed={tool !== "measure"} aria-keyshortcuts="Q" aria-expanded={panel === "select" || undefined} onClick={() => toggle("select")}>Select <kbd className="text-[10px]">Q</kbd></Button>
+          <Button ref={triggers.measure} className={cn(thumb, tool === "measure" && current)} variant="outline" aria-pressed={tool === "measure"} aria-keyshortcuts="M" aria-expanded={panel === "measure" || undefined} onClick={() => toggle("measure")}>Measure <kbd className="text-[10px]">M</kbd></Button>
+          <Button ref={triggers.note} className={thumb} variant="outline" aria-keyshortcuts="N" disabled={!primary?.visible} aria-expanded={panel === "note" || undefined} onClick={() => toggle("note")}>Note <kbd className="text-[10px]">N</kbd></Button>
+          <Button ref={triggers.more} className={thumb} variant="outline" aria-keyshortcuts="Shift+M" aria-expanded={panel === "more" || panel === "inspect" || undefined} onClick={() => toggle("more")}>More <kbd className="text-[10px]">⇧M</kbd></Button>
         </nav>
       </div>
     </section>

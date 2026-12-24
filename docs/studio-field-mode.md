@@ -105,7 +105,9 @@ reviewer chooses a real visible object. When this browser has a draft note for t
 object, the review fills it in as a new pin, ready to post once there is a name.
 The text is read from this browser and is never in the link, so nobody else who
 opens it gets it. Posting it removes the draft, unless the draft was changed
-meanwhile. Comments still use the existing pinned
+meanwhile. Picking another object in the review leaves the note with its own, and
+Cancel keeps it as a draft. A note over 4,000 characters says it is too long to
+post. Comments still use the existing pinned
 thread, take, anchor and revision contracts.
 
 ## Reproduction and acceptance limits

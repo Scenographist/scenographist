@@ -23,7 +23,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useShortcut, registerShortcut } from "@/lib/shortcuts";
 import { CommandPalette } from "@/components/command-palette";
 import { formatLength } from "@/lib/units";
-import { clearPostedNote, readFieldNotes } from "@/components/studio/field-notes";
+import { clearPostedNote, COMMENT_LIMIT, FIELD_NOTES_KEY, readFieldNotes } from "@/components/studio/field-notes";
 import { useSubmissionKey } from "@/components/review/submission-key";
 import {
   Viewport,
@@ -251,9 +251,33 @@ function ReviewView({
   const [fieldNote, setFieldNote] = useState(() => {
     const objectId = new URLSearchParams(location.search).get("object");
     const text = objectId && canComment && data.scene.objects.some((o) => o.id === objectId && o.visible) ? readFieldNotes(data.scene.id)[objectId]?.trim() : "";
-    return objectId && text ? { objectId, text } : null;
+    return objectId && text ? { objectId, text, stored: text } : null;
   });
-  const [draft, setDraft] = useState<{ objectId: string; anchor: Vec3; opened?: boolean } | null>(() => fieldNote && { objectId: fieldNote.objectId, anchor: { x: 0, y: 0, z: 0 }, opened: true });
+  const [draft, setDraft] = useState<{ objectId: string; anchor: Vec3; opened?: boolean; note?: boolean } | null>(() => fieldNote && { objectId: fieldNote.objectId, anchor: { x: 0, y: 0, z: 0 }, opened: true, note: true });
+  // Kept here, not in the form: a phone's drawer takes the form away when it closes.
+  const [pinText, setPinText] = useState(fieldNote?.text ?? "");
+  const pinSubmission = useSubmissionKey();
+  /** Typed text follows the pin to another object; a Field note stays with its own. */
+  const openPin = (objectId: string, anchor: Vec3) => {
+    if (draft?.objectId === objectId) { setDraft({ ...draft, anchor, opened: false }); return; }
+    let text = pinText;
+    if (draft?.note) { setFieldNote((note) => note && { ...note, text: pinText }); text = ""; }
+    const note = fieldNote?.objectId === objectId && !text.trim();
+    setPinText(note ? fieldNote.text : text);
+    setDraft({ objectId, anchor, note });
+  };
+  // Posted, changed or removed in another tab: this one does not offer the old text.
+  useEffect(() => {
+    const follow = (event: StorageEvent) => {
+      if (!fieldNote || (event.key !== null && !event.key.startsWith(FIELD_NOTES_KEY))) return;
+      const stored = readFieldNotes(data.scene.id)[fieldNote.objectId]?.trim() ?? "", text = draft?.note ? pinText : fieldNote.text;
+      if (stored === fieldNote.stored || text.trim() !== fieldNote.stored) return;
+      setFieldNote(stored ? { ...fieldNote, text: stored, stored } : null);
+      if (draft?.note) { setPinText(stored); if (!stored) setDraft(null); }
+    };
+    addEventListener("storage", follow);
+    return () => removeEventListener("storage", follow);
+  }, [fieldNote, draft, pinText, data.scene.id]);
   const [sheet, setSheet] = useState(() => !!fieldNote && !!name.trim());
   const [error, setError] = useState("");
   // The thread whose last write failed, so it can show the failure inline and
@@ -266,7 +290,7 @@ function ReviewView({
   const pinButton = useRef<HTMLButtonElement>(null);
   const commentsButton = useRef<HTMLButtonElement>(null), commentPane = useRef<HTMLDivElement>(null);
   // Closing a pin draft returns focus to the pin chooser instead of the page body.
-  const closeDraft = useCallback(() => setDraft(null), []);
+  const closeDraft = useCallback(() => { setDraft(null); setPinText(""); pinSubmission.release(); }, [pinSubmission]);
   const hadDraft = useRef(false);
   useEffect(() => {
     const closed = hadDraft.current && !draft;
@@ -455,7 +479,7 @@ function ReviewView({
         onChange={(e) => setName(e.target.value)}
       />
       <CommandPalette />
-      {mobile && fieldNote && draft?.opened && !sheet && (
+      {mobile && fieldNote && draft?.note && !sheet && (
         <div className="flex w-full flex-wrap items-center gap-2">
           <p className="min-w-0 flex-1 text-xs text-muted-foreground">Your note on {objects.get(fieldNote.objectId)?.name} is ready to post.{needName && " Type your name first."}</p>
           <Button size="sm" variant="outline" className="min-h-11" disabled={needName} onClick={() => setSheet(true)}>Open note</Button>
@@ -531,13 +555,20 @@ function ReviewView({
       {!canComment && <p className="text-xs text-muted-foreground font-mono">View-only link · comments are off</p>}
       {draft && (
         <PinDraft
-          initialBody={fieldNote?.objectId === draft.objectId ? fieldNote.text : ""}
+          body={pinText}
+          onBody={setPinText}
+          submission={pinSubmission}
+          fromField={draft.note}
           opened={draft.opened}
           objectName={objects.get(draft.objectId)?.name ?? draft.objectId}
           provenance={objects.get(draft.objectId)?.provenance}
           disabled={needName}
           submitter={[name.trim(), draft.objectId, draft.anchor]}
-          onCancel={closeDraft}
+          onCancel={() => {
+            // Not posted now: it stays a draft on this device, and is not put in another comment.
+            if (draft.note) setFieldNote(null);
+            closeDraft();
+          }}
           onSubmit={async (body, key) => {
             const res = await post(
               "/comments",
@@ -546,7 +577,7 @@ function ReviewView({
               key,
             );
             setThreads(res.threads);
-            if (fieldNote?.objectId === draft.objectId) { clearPostedNote(data.scene.id, fieldNote.objectId, fieldNote.text); setFieldNote(null); }
+            if (draft.note && fieldNote) { clearPostedNote(data.scene.id, fieldNote.objectId, fieldNote.stored); setFieldNote(null); }
             closeDraft();
           }}
         />
@@ -554,7 +585,7 @@ function ReviewView({
       {canComment && pinnable.length > 0 && (
         <KeyboardPin objects={pinnable} initialObjectId={new URLSearchParams(location.search).get("object") ?? undefined} disabled={!!draft} buttonRef={pinButton} onPin={(objectId) => {
           // #137: the same draft a canvas pick opens, anchored at the object's origin.
-          setDraft({ objectId, anchor: { x: 0, y: 0, z: 0 } });
+          openPin(objectId, { x: 0, y: 0, z: 0 });
         }} />
       )}
       {canComment && (
@@ -679,7 +710,7 @@ function ReviewView({
       onPick={
         canComment && !comparison.value
           ? (hit) => {
-              setDraft({ objectId: hit.objectId, anchor: hit.local });
+              openPin(hit.objectId, hit.local);
               if (mobile) setSheet(true);
             }
           : undefined
@@ -768,7 +799,10 @@ function KeyboardPin({ objects, initialObjectId, disabled, buttonRef, onPin }: {
 }
 
 function PinDraft({
-  initialBody,
+  body,
+  onBody: setBody,
+  submission,
+  fromField = false,
   opened = false,
   objectName,
   provenance,
@@ -777,8 +811,11 @@ function PinDraft({
   onSubmit,
   onCancel,
 }: {
-  /** The Field note it was opened with. */
-  initialBody: string;
+  body: string;
+  onBody: (body: string) => void;
+  submission: ReturnType<typeof useSubmissionKey>;
+  /** Filled in with the note written in Field. */
+  fromField?: boolean;
   /** There from the start: it does not take the focus as the page opens. */
   opened?: boolean;
   objectName: string;
@@ -789,10 +826,9 @@ function PinDraft({
   onSubmit: (body: string, key: string) => Promise<void>;
   onCancel: () => void;
 }) {
-  const [body, setBody] = useState(initialBody);
   const [working, setWorking] = useState(false);
   const [failed, setFailed] = useState(false);
-  const submission = useSubmissionKey();
+  const tooLong = body.trim().length > COMMENT_LIMIT;
   return (
     <form
       className="rounded border border-amber-500 p-2 space-y-2"
@@ -809,10 +845,11 @@ function PinDraft({
         New pin on <strong>{objectName}</strong> {provenance && <ProvenanceTag value={provenance} />}
       </p>
       <Textarea autoFocus={!opened} value={body} onChange={(e) => { setBody(e.target.value); if (!e.target.value.trim()) submission.release(); }} aria-label="Comment on pinned object" placeholder="What should change?" />
-      {initialBody && <p className="text-xs text-muted-foreground">Your note from Field, on this device only until you post it.</p>}
+      {tooLong && <p role="alert" className="text-xs text-destructive">Too long to post: {body.trim().length.toLocaleString("en")} of {COMMENT_LIMIT.toLocaleString("en")} characters.</p>}
+      {fromField && <p className="text-xs text-muted-foreground">Your note from Field, on this device only until you post it.</p>}
       {disabled && <p className="text-xs text-muted-foreground">Type your name in the header first.</p>}
       <div className="flex gap-2">
-        <Button size="sm" disabled={disabled || !body.trim() || working}>
+        <Button size="sm" disabled={disabled || !body.trim() || tooLong || working}>
           {working ? "Posting…" : failed ? "Retry" : "Post"}
         </Button>
         <Button size="sm" variant="ghost" type="button" onClick={onCancel}>
