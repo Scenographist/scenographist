@@ -67,6 +67,21 @@ async function errorText(res: Response) {
 
 const STATUS_INTENT = { "Built in": "neutral", "Add-on": "neutral", Soon: "warning", "Desktop only": "neutral" } as const;
 
+const IN_PACKAGE = {
+  included: { label: "Included", intent: "working" },
+  omitted: { label: "Omitted", intent: "warning" },
+  optional: { label: "Not needed", intent: "neutral" },
+  unavailable: { label: "Unavailable", intent: "neutral" },
+} as const;
+
+/** Says "complete" only when nothing in the scene that the pack can carry is left out (#842). */
+export function contentsLine(title: string, plan: Pick<PackagePlan, "targets" | "complete">): string {
+  if (plan.complete) return `Complete ${title}: everything in this scene that it can carry is included`;
+  const short = plan.targets.filter((t) => t.inPackage?.state === "omitted" || (t.inPackage?.state === "included" && t.inPackage.reason));
+  if (!short.length) return `Not a complete ${title}: some objects are left out by the package options`;
+  return `Not a complete ${title}: ${short.map((t) => `${t.label} ${t.inPackage!.state === "omitted" ? "omitted" : "partly included"}`).join("; ")}. Reasons are under Check files`;
+}
+
 /** Destination order in the sheet; ← → moves through it. */
 const DESTINATIONS: PackKind[] = ["stage", "engine", "previs", "bim"];
 
@@ -391,6 +406,12 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                         : "Counting files…"}
                     {omitted.length > 0 ? ` · ${omitted.length} excluded` : ""}
                   </dd>
+                  {plan.data?.complete !== undefined && planFiles && (
+                    <>
+                      <dt className="text-muted-foreground">Contents</dt>
+                      <dd data-testid="export-contents">{contentsLine(pack.title, plan.data)}</dd>
+                    </>
+                  )}
                   <dt className="text-muted-foreground">Blocking</dt>
                   <dd data-testid="export-blocking" className={blocking ? "text-destructive" : ""}>
                     {blocking ? (
@@ -501,10 +522,17 @@ function ExportSession({ scene, open, onOpenChange, returnFocus }: ExportDialogP
                         <ul className="space-y-1" aria-label="Targets">
                           {plan.data.targets.map((t) => (
                             <li key={t.id} className="flex gap-2 items-start">
-                              <StatusLabel intent={STATUS_INTENT[t.status]}>{t.status}</StatusLabel>
-                              <span>
+                              {t.inPackage ? (
+                                <StatusLabel intent={IN_PACKAGE[t.inPackage.state].intent}>{IN_PACKAGE[t.inPackage.state].label}</StatusLabel>
+                              ) : (
+                                <StatusLabel intent={STATUS_INTENT[t.status]}>{t.status}</StatusLabel>
+                              )}
+                              <span className="min-w-0 break-words">
                                 {t.label}
-                                {t.status !== "Built in" && t.reason && <span className="text-muted-foreground"> — {t.reason}</span>}
+                                {t.inPackage && t.inPackage.paths.length > 0 && <span className="font-mono"> · {t.inPackage.paths.join(", ")}</span>}
+                                {t.inPackage
+                                  ? t.inPackage.reason && <span className="text-muted-foreground"> — {t.inPackage.reason}</span>
+                                  : t.status !== "Built in" && t.reason && <span className="text-muted-foreground"> — {t.reason}</span>}
                               </span>
                             </li>
                           ))}
