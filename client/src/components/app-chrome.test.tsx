@@ -152,3 +152,54 @@ it("lets go of an edit that ended unsaved while its scene was closed", async () 
   expect(screen.getByTestId("unsaved-elsewhere").textContent).toBe("");
   expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
 });
+
+it("a phone has one line for the state, opening the full words and actions and staying through recovery (#543)", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width: 639px"), addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal("fetch", fetchMock);
+  const client = renderStatus();
+  await waitFor(() => expect(client.getQueryData(["/api/auth/user"])).toEqual(user));
+  // Nothing to do: the plain bar, with nothing to press.
+  expect(screen.queryByTestId("button-status-details")).toBeNull();
+  authStatus = 401;
+  await act(() => client.refetchQueries({ queryKey: ["/api/auth/user"] }));
+  const line = await screen.findByRole("button", { name: /Session expired · sign in/ });
+  // The whole sentence is still what is announced, once.
+  expect(status().textContent).toBe("Session expired · this page and your edits stay open; sign in again to save");
+  expect(screen.queryByRole("link", { name: "Sign in in a new tab" })).toBeNull();
+  fireEvent.click(line);
+  const panel = await screen.findByRole("dialog", { name: "Workspace status details" });
+  expect(panel.textContent).toContain("Session expired · this page and your edits stay open; sign in again to save");
+  expect(screen.getByRole("link", { name: "Sign in in a new tab" }).getAttribute("target")).toBe("_blank");
+  authStatus = 200;
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  await waitFor(() => expect(status().textContent).toBe("Signed in"));
+  expect(panel.isConnected).toBe(true);
+  await waitFor(() => expect(panel.contains(document.activeElement)).toBe(true));
+  fireEvent.keyDown(panel, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByTestId("button-status-details")).toBeNull());
+});
+
+it("a phone line counts every change that is not saved, whatever the state (#543)", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width: 639px"), addEventListener() {}, removeEventListener() {} }));
+  const scene: Scene = { id: "s", projectId: "p", title: "Orbital", discipline: "stage", revision: 1, bounds: { width: 24, height: 12, depth: 18 }, settings: {}, objects: [] };
+  const grid = (centreLine: number) => ({ type: "set scene setting" as const, key: "blockout", value: { structureLocked: false, centreLine, settingLine: 0, northAngle: 0 } });
+  let refuse = false;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") { if (!refuse) throw new TypeError("Failed to fetch"); return Response.json({ error: "Refused" }, { status: 422 }); }
+    return Response.json(url === "/api/auth/user" ? user : scene);
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(["/api/auth/user"], user);
+  client.setQueryData(["/api/scenes", "s"], scene);
+  render(<QueryClientProvider client={client}><WorkspaceStatus /></QueryClientProvider>);
+  const box = sceneOutboxes(client).for("s");
+  await act(() => box.edit([grid(1)]));
+  await act(() => box.edit([grid(2)]));
+  expect(screen.getByTestId("button-status-details").textContent).toMatch(/^No reply · 2 not saved/);
+  refuse = true;
+  await act(async () => { await box.retry(); });
+  await waitFor(() => expect(screen.getByTestId("button-status-details").textContent).toMatch(/^Signed in · \d not saved/));
+  fireEvent.click(screen.getByTestId("button-status-details"));
+  fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+  expect(screen.getByTestId("unsaved-elsewhere").textContent).toBe("");
+});

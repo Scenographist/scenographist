@@ -1,6 +1,6 @@
 # Constraint diagnosis (#556)
 
-`shared/constraint-diagnosis.ts` says why a layout breaks its rules and which small changes would fix it. It is pure code with no route, screen or saved data yet.
+`shared/constraint-diagnosis.ts` says why a layout breaks its rules and which small changes would fix it. It is pure code. The Studio edit proposal uses it to offer [checked alternatives to a blocked edit](workspace-edit-proposals.md#when-an-edit-is-blocked), with the saved requirements from #708.
 
 ## Outcomes
 
@@ -35,7 +35,7 @@ The caller lists which values may change and how far. Locked objects can never b
 
 `worker/test/constraint-diagnosis.test.ts` compares the result with a separately written enumerator on 3,000 small generated problems. It also commits one repair through the real scene route. All fixtures are synthetic.
 
-Not run: the plan overlay and blocked-opening screens from the issue, undo in a browser, a real project's rules, and a review by a practitioner. Connecting the rules saved by #708 is follow-up work.
+Not run: the plan overlay and blocked-opening screens from the issue, undo in a browser, a real project's rules, and a review by a practitioner.
 
 ## Rollback
 

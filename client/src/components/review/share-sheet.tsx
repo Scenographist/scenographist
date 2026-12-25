@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
+import { serverReason } from "@/lib/request-reason";
 import { useShortcut } from "@/lib/shortcuts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -153,7 +154,7 @@ export function ShareSheet({
       if (scope.current !== requestScope) return;
       setState("failed");
       setCreateFailed(true);
-      setError(e instanceof Error ? e.message : "Could not create the link");
+      setError(e instanceof Error ? serverReason(e.message) : "Could not create the link");
     } finally {
       if (scope.current === requestScope) {
         pending.current = false;
@@ -187,7 +188,7 @@ export function ShareSheet({
     } catch (e) {
       if (scope.current !== requestScope) return;
       setState("failed");
-      setError(e instanceof Error ? e.message : "Could not revoke link");
+      setError(e instanceof Error ? serverReason(e.message) : "Could not revoke link");
     } finally {
       if (scope.current === requestScope) {
         pending.current = false;

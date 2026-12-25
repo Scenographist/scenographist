@@ -1,6 +1,6 @@
 # Spatial meaning (#554)
 
-`shared/spatial-meaning.ts` records what a spatial instruction meant: the original words and their language, the parsed length in metres, the direction and whose direction it is, the uncertainty, and whether the designer confirmed it. It is pure code with no route, screen or saved data yet.
+`shared/spatial-meaning.ts` records what a spatial instruction meant: the original words and their language, the parsed length in metres, the direction and whose direction it is, the uncertainty, and whether the designer confirmed it. The Studio edit proposal uses its length reader. The rest is pure code with no route, screen or saved data yet.
 
 ## Whose left
 
@@ -34,7 +34,7 @@ An estimated length returns `confirm`. The designer agrees to an exact position,
 - Lengths are rounded to the nanometre, so 4 ft and 48 in store the same number.
 - The answer key in `evals/spatial/meaning-key.ts` was written in the same session as the code. A native reader of French, Turkish or Arabic and a stage practitioner have **not** reviewed it or the wording.
 - The record is not saved with the scene. An older build refuses a scene that holds a setting it does not know, so where to store it is an open decision.
-- #708 has its own smaller reader, `spatialMetres`. It reads `1.200 mm` in Turkish and French as 1.2 mm, which this module refuses. One reader should remain once #708 merges.
+- `readLength` is the only length reader. The Studio edit proposal calls it through `shared/spatial-intent.ts`, and its observer choices use the same audience and performer sides.
 
 ## Evidence
 

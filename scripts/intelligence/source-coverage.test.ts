@@ -1,4 +1,4 @@
-// Client source coverage (SCENO-INT-26, #606). The expected sets below are written by hand.
+// Source coverage (SCENO-INT-26, #606). The expected sets below are written by hand.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
