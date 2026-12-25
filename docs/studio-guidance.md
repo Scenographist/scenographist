@@ -66,6 +66,25 @@ the room that is left, and the actions at the bottom stay. Close, Esc or a swipe
 down on a sheet's top closes it, and the list is there again. A size typed and not
 left is saved by a swipe, as by Close.
 
+## The selection when a scene opens again (#149, #543)
+
+Guided, Field and Advanced open a scene with what was selected in it last: in this
+tab after a reload, and otherwise from this device, for the last 20 scenes of the
+account. Only object IDs are stored, in the browser; objects that are gone are left
+out. A scene that opens in Guided has it selected in the list with its panel shut,
+because nobody just chose it; choosing it opens the panel.
+
+## Large text on a phone (#137)
+
+From 1.5 times the usual text size the words need the screen. The top bar keeps
+Back, the workspace and More, which then has Commands. On a phone, Guided keeps the
+scene behind "Show plan, 3D", so the object list or an open sheet has the room; a
+tablet has room for both. A walk, a placement, or a notice from the 3D view opens it
+by itself, and the walk's buttons and what to tap are said beside the scene, not over
+it. The scene goes on behind it, so showing it again is immediate and the camera is
+where it was. On a low screen Guided scrolls as a page. Find by name is in Options,
+and Scene tools has the way to Advanced.
+
 ## When it was saved (#5, #156, #543)
 
 Guided and Field say when the scene was last saved, and Guided on a computer and

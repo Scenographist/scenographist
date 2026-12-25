@@ -81,7 +81,7 @@ import { measuredLength, type Measured } from "@/components/studio/measure-model
 import { FieldDrafts } from "@/components/studio/field-drafts";
 import { describeEdits, GuidedReturnNotice, ReturnNotice, type GuidedReturn } from "@/components/studio/return-notice";
 import { usePlanZoom } from "@/components/studio/plan-zoom";
-import { useFieldSelection } from "@/components/studio/field-selection";
+import { useKeptSelection } from "@/components/studio/kept-selection";
 import { partParams } from "@/components/studio/part-view";
 import { closeSheetEntry } from "@/lib/sheet-history";
 import { useFirstSteps } from "@/components/studio/first-steps";
@@ -278,7 +278,8 @@ export default function Studio() {
     if (!id) return;
     setHeaderActions({
       rightElement: (
-        <Button variant="outline" size="sm" onClick={() => setTakesOpen(true)}>
+        // At large text a phone's bar has no room for it: Scene tools, Field's More and Commands have it.
+        <Button variant="outline" size="sm" className="large-text:max-lg:hidden" onClick={() => setTakesOpen(true)}>
           Takes <kbd className="ml-2">T</kbd>
         </Button>
       ),
@@ -366,7 +367,8 @@ export default function Studio() {
     pose.current = null;
     measuredJobs.current.clear();
   }, [id]);
-  useFieldSelection(account?.id, scene, fieldMode, selected, setSelected);
+  const restored = useRef<string | null>(null);
+  useKeptSelection(account?.id, scene, selected, setSelected, guided && !fieldMode ? restored : undefined);
   useEffect(() => {
     if (scene)
       void client.invalidateQueries({
@@ -871,6 +873,7 @@ export default function Studio() {
         }}
         placeKeyAvailable={!buildSheetFor}
         guidedRef={guidedButton}
+        restored={restored}
         noted={new Set(Object.keys(fieldNotes))}
         fieldDrafts={fieldDrafts}
         measured={fieldMeasurement}
