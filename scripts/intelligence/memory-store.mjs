@@ -176,6 +176,7 @@ export class MemoryFile {
   promote(...args) { return this.#run((memory) => memory.promote(...args)); }
   assess(...args) { return this.#run((memory) => memory.assess(...args)); }
   compare(...args) { return this.#run((memory) => memory.compare(...args)); }
+  standing() { return this.#run((memory) => memory.standing()); }
   active() { return this.#run((memory) => memory.active()); }
   approved() { return this.#run((memory) => memory.approved()); }
   /** Supervising operator only, as VerifiedMemory.rollback. */
