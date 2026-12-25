@@ -17,6 +17,7 @@ import {
   rejectProposal,
 } from "../services/mcp/proposals";
 import { ownedScene } from "../services/scene";
+import { liveProject, liveScene } from "../db/deleted";
 import { liveLinkState } from "../services/mcp/linkState";
 import { audit, revokeGrant } from "../services/oauth";
 
@@ -84,7 +85,7 @@ tokens.post("/api/tokens", async (c) => {
   const userId = c.get("userId");
   if (body.sceneId) await ownedScene(c.env.DB, body.sceneId, userId);
   if (body.projectId) {
-    const project = await c.env.DB.prepare("SELECT 1 AS ok FROM projects WHERE id = ? AND user_id = ?")
+    const project = await c.env.DB.prepare(`SELECT 1 AS ok FROM projects WHERE id = ? AND user_id = ? AND ${liveProject("projects.id")}`)
       .bind(body.projectId, userId)
       .first();
     if (!project) throw notFound("Project not found");
@@ -154,7 +155,7 @@ tokens.get("/api/tokens", async (c) => {
                                  WHERE r.token_id = t.id AND r.used_at IS NULL), t.expires_at)
             END AS expires_at,
             (SELECT MAX(l.last_seen_at) FROM scene_links l WHERE l.token_id = t.id AND l.user_id = t.user_id) AS last_exchange_at,
-            (SELECT COUNT(*) FROM scene_links l WHERE l.token_id = t.id AND l.user_id = t.user_id AND l.conflicts <> '[]') AS conflict_scenes
+            (SELECT COUNT(*) FROM scene_links l WHERE l.token_id = t.id AND l.user_id = t.user_id AND l.conflicts <> '[]' AND ${liveScene("l.scene_id")}) AS conflict_scenes
        FROM api_tokens t WHERE t.user_id = ? ORDER BY t.created_at DESC`,
   )
     .bind(c.get("userId"))

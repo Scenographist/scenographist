@@ -13,6 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Command as CommandIcon } from "lucide-react";
+import { CommandResults } from "@/components/command-names";
 
 const WorkflowSearch = lazy(() => import("./workflow-search"));
 
@@ -26,6 +27,8 @@ export const GLOBAL_SHORTCUTS = [
 let show: (() => void) | undefined;
 export const openCommands = () => show?.();
 
+/** Listed and found like a command, but it opens its own dialog in place of this one. */
+const FIND_TASK = { id: "find-task", label: "Find a task", key: "", run: () => {} };
 /** className: where More takes over from the button at large text. */
 export function CommandPalette({ className }: { className?: string }) {
   const commands = useShortcuts(),
@@ -76,6 +79,7 @@ export function CommandPalette({ className }: { className?: string }) {
       <CommandDialog
         open={open || help}
         title={help ? "Keyboard shortcuts" : "Commands"}
+        shouldFilter={help}
         onOpenChange={(v) => {
           setOpen(v);
           setHelp(false);
@@ -117,10 +121,12 @@ export function CommandPalette({ className }: { className?: string }) {
               ))}
             </>
           ) : (
-            <><CommandItem onSelect={() => { setOpen(false); setTasks(true); }}>Find a task</CommandItem>
-            {commands.map((command) => (
+            <CommandResults commands={[FIND_TASK, ...commands]} onClose={() => setOpen(false)} rows={[
+            <CommandItem key={FIND_TASK.id} value={FIND_TASK.id} onSelect={() => { setOpen(false); setTasks(true); }}>{FIND_TASK.label}</CommandItem>,
+            ...commands.map((command) => (
               <CommandItem
                 key={command.id}
+                value={command.id}
                 disabled={command.enabled?.() === false}
                 onSelect={() => {
                   // Close first: an open dialog pulls focus back from a
@@ -134,7 +140,7 @@ export function CommandPalette({ className }: { className?: string }) {
                   {formatKey(command.key)}
                 </CommandShortcut>
               </CommandItem>
-            ))}</>
+            ))]} />
           )}
         </CommandList>
       </CommandDialog>

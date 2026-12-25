@@ -19,6 +19,7 @@ import { CostLine } from "@/components/ui/cost-line";
 import { SavedBrief } from "@/components/dashboard/saved-brief";
 import type { BriefDraft, DraftReference } from "@shared/brief-draft";
 import { SceneCard, takeLabel } from "@/components/dashboard/scene-card";
+import { ItemMenu } from "@/components/lists/item-menu";
 import { openNewScene, type BreakdownPrice } from "@/components/new-scene/new-scene-sheet";
 import { SAMPLE, type CreationStart } from "@/components/new-scene/creation-panel";
 import { CreationNotice } from "@/components/new-scene/creation-notice";
@@ -743,6 +744,7 @@ function ResumeCard({ scene, onNew, briefToggle, primaryRef }: { scene: Dashboar
             New scene <kbd aria-hidden className="ml-2 text-xs">N</kbd>
           </Button>
           {briefToggle}
+          <ItemMenu item={{ kind: "scene", id: scene.id, title: scene.title }} />
         </div>
       </div>
     </section>
@@ -757,8 +759,8 @@ function RecentRows({ scenes }: { scenes: DashboardScene[] }) {
       <h2 id="recent-title" className="text-xs uppercase tracking-wider text-muted-foreground">Recent · by saved time</h2>
       <ul className="divide-y border rounded-md" data-testid="recent-scenes">
         {scenes.map((s) => (
-          <li key={s.id}>
-            <Link href={`/studio/${s.id}`} className="flex flex-wrap items-center justify-between gap-2 p-3 min-h-11 hover:bg-accent">
+          <li key={s.id} className="flex items-center gap-1 pr-1 hover:bg-accent">
+            <Link href={`/studio/${s.id}`} className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 p-3 min-h-11">
               <span className="break-words">{s.title}</span>
               <span className="flex items-center gap-2 text-xs font-mono text-muted-foreground">
                 {s.stage === "handed_off" ? (
@@ -769,6 +771,7 @@ function RecentRows({ scenes }: { scenes: DashboardScene[] }) {
                 {savedLabel(s.updatedAt)}
               </span>
             </Link>
+            <ItemMenu item={{ kind: "scene", id: s.id, title: s.title }} />
           </li>
         ))}
       </ul>
@@ -906,16 +909,19 @@ export default function Dashboard() {
   const scenes = useQuery<DashboardScene[]>({ queryKey: ["/api/dashboard/scenes"], staleTime: 0 });
   const needs = useQuery<NeedsYou>({ queryKey: ["/api/dashboard/needs-you"], staleTime: 0 });
   const usage = useQuery<UsageResponse>({ queryKey: ["/api/usage/scenes"], staleTime: 0 });
-  const projects = useQuery<Project[]>({ queryKey: ["/api/projects"] });
+  const projects = useQuery<Project[]>({ queryKey: ["/api/projects"], staleTime: 0 });
   const assistance = useAssistanceAvailability();
+  const [search, setSearch] = useState("");
   const [discipline, setDiscipline] = useState<Discipline | "all">("all"),
     [stage, setStage] = useState<SceneStage | "all">("all"),
     [format, setFormat] = useState("all"),
     [briefOpen, setBriefOpen] = useState(() => !!readKeptBrief(accountId)?.open),
     [allOpen, setAllOpen] = useState(false);
   const formats = useMemo(() => Array.from(new Set((scenes.data ?? []).flatMap((s) => s.handoffFormats))).sort(), [scenes.data]);
+  const needle = search.trim().toLowerCase();
   const visible = (scenes.data ?? []).filter(
     (s) =>
+      s.title.toLowerCase().includes(needle) &&
       (discipline === "all" || s.discipline === discipline) &&
       (stage === "all" || s.stage === stage) &&
       (format === "all" || s.handoffFormats.includes(format)),
@@ -934,12 +940,13 @@ export default function Dashboard() {
   const lastScene = useMemo(() => (scenes.error ? readLastScene(accountId) : null), [scenes.error, accountId]);
   const firstRun = scenes.isSuccess && scenes.data.length === 0;
   const activity = !!needs.data?.items?.length || !!needs.data?.failedJobs?.count;
-  const filtersOn = discipline !== "all" || stage !== "all" || format !== "all";
+  const filtersOn = !!needle || discipline !== "all" || stage !== "all" || format !== "all";
   const filter = <T,>(set: (v: T) => void) => (v: T) => {
     set(v);
     setAllOpen(true); // the list a filter narrows comes into view
   };
   const clearFilters = useCallback(() => {
+    setSearch("");
     setDiscipline("all");
     setStage("all");
     setFormat("all");
@@ -1006,6 +1013,28 @@ export default function Dashboard() {
     key: "",
     run: useCallback(() => primaryLink.current?.click(), []),
     enabled: useCallback(() => !!latestRef.current, []),
+  });
+  // The field is folded in All scenes: open that, then type.
+  const searchField = useRef<HTMLInputElement>(null);
+  useShortcut({
+    id: "dashboard-search-scenes",
+    label: "Scenes: search by name",
+    key: "/",
+    run: useCallback(() => {
+      const list = searchField.current?.closest("details");
+      if (list) list.open = true;
+      // At once from the page, so the next key is text and not a shortcut.
+      if (noDialogOpen()) return searchField.current?.focus();
+      // From Commands: only once that dialog has gone and given focus back.
+      let clear = 0;
+      const focus = () => {
+        clear = noDialogOpen() ? clear + 1 : 0;
+        if (clear > 2) searchField.current?.focus();
+        else requestAnimationFrame(focus);
+      };
+      requestAnimationFrame(focus);
+    }, []),
+    enabled: useCallback(() => !!searchField.current && noDialogOpen(), []),
   });
   useShortcut({
     id: "dashboard-clear-filters",
@@ -1109,15 +1138,27 @@ export default function Dashboard() {
                     All scenes ({scenes.data?.length ?? 0})
                     {filtersOn && <span className="ml-2 text-xs text-muted-foreground">· filtered, {visible.length} shown</span>}
                   </summary>
-                  <div className="p-3 pt-0">
+                  {/* Above the list it narrows, so it stays put while the person types. The
+                      floor stops a short result from pulling the page down with it. */}
+                  <div className={`p-3 pt-0 space-y-3 ${needle ? "min-h-[60vh]" : ""}`}>
+                    <input
+                      ref={searchField}
+                      type="search"
+                      aria-label="Search scenes by name"
+                      aria-keyshortcuts="/"
+                      placeholder="Search by name  /"
+                      className={`border bg-background rounded p-2 text-sm w-full sm:w-56 ${touch}`}
+                      value={search}
+                      onChange={(e) => filter(setSearch)(e.target.value)}
+                    />
                     {visible.length ? (
                       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
                         {visible.map((s) => <SceneCard key={s.id} scene={s} />)}
                       </div>
                     ) : (
                       <p className="text-sm text-muted-foreground flex flex-wrap items-center gap-2">
-                        No scenes match these filters.
-                        <Button variant="outline" size="sm" onClick={clearFilters}>Clear filters</Button>
+                        {needle ? <>No scenes match “{search.trim()}”{discipline !== "all" || stage !== "all" || format !== "all" ? " and these filters" : ""}.</> : "No scenes match these filters."}
+                        <Button variant="outline" size="sm" onClick={() => { clearFilters(); searchField.current?.focus(); }}>Clear filters</Button>
                       </p>
                     )}
                   </div>
@@ -1170,6 +1211,9 @@ export default function Dashboard() {
             )}
           </div>
         </details>
+        <p className="text-sm">
+          <Link href="/recently-deleted" className="inline-flex min-h-11 items-center underline underline-offset-4 sm:min-h-0">Recently deleted</Link>
+        </p>
       </div>
     </div>
   );

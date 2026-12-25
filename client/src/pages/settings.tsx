@@ -37,6 +37,7 @@ import {
 } from "@/components/ui/dialog";
 import { useTheme } from "@/components/theme-provider";
 import { useToast } from "@/hooks/use-toast";
+import { creditAmount } from "@/lib/credits";
 import { useAuth } from "@/hooks/use-auth";
 import { PlanPricesNotice, usePlanPrices } from "@/components/billing/plan-prices";
 import { useShortcut } from "@/lib/shortcuts";
@@ -69,13 +70,6 @@ interface CreditBalance {
   available: number | null;
   reserved: number | null;
   spent: number | null;
-}
-
-function creditAmount(microcredits: number | null) {
-  if (microcredits === null) return "Unavailable";
-  const digits = String(microcredits).padStart(7, "0");
-  const fraction = digits.slice(-6).replace(/0+$/, "");
-  return `${digits.slice(0, -6)}${fraction ? "." + fraction : ""}`;
 }
 
 function WorkspaceCredits() {

@@ -4,6 +4,7 @@ import { formatLength } from "@/lib/units";
 import { relativeTime } from "@/lib/relative-time";
 import { StatusLabel } from "@/components/ui/status-label";
 import { StageBar } from "@/components/ui/stage-bar";
+import { ItemMenu } from "@/components/lists/item-menu";
 
 const decisionLabel = { approved: "Approved", changes_requested: "Changes requested" } as const;
 
@@ -45,6 +46,7 @@ export const takeLabel = (name: string) => (/^take\b/i.test(name) ? name : `take
 export function SceneCard({ scene }: { scene: DashboardScene }) {
   const decision = scene.latestReview && scene.latestReview !== "none" ? scene.latestReview : null;
   const review = scene.review;
+  const item = { kind: "scene", id: scene.id, title: scene.title } as const;
   const chip = decision && (
     <StatusLabel intent={decision === "approved" ? "neutral" : "warning"} className="shrink-0" data-testid="review-chip">
       {decisionLabel[decision]}
@@ -66,15 +68,18 @@ export function SceneCard({ scene }: { scene: DashboardScene }) {
   // is the Studio link, as before.
   if (!review)
     return (
-      <Link href={`/studio/${scene.id}`}>
-        <article className="border rounded-md p-4 space-y-3 hover:bg-accent transition-colors cursor-pointer" data-testid={`scene-card-${scene.id}`}>
-          <div className="flex items-start justify-between gap-2">
-            <h2 className="font-serif text-lg leading-tight">{scene.title}</h2>
-            {chip}
-          </div>
-          {body}
-        </article>
-      </Link>
+      <div className="relative">
+        <Link href={`/studio/${scene.id}`}>
+          <article className="border rounded-md p-4 space-y-3 hover:bg-accent transition-colors cursor-pointer" data-testid={`scene-card-${scene.id}`}>
+            <div className="flex items-start justify-between gap-2 pr-10">
+              <h2 className="font-serif text-lg leading-tight">{scene.title}</h2>
+              {chip}
+            </div>
+            {body}
+          </article>
+        </Link>
+        <div className="absolute right-1 top-1"><ItemMenu item={item} /></div>
+      </div>
     );
   // With actions, links cannot nest, so the title is the Studio link.
   return (
@@ -85,7 +90,10 @@ export function SceneCard({ scene }: { scene: DashboardScene }) {
             {scene.title}
           </Link>
         </h2>
-        {chip}
+        <div className="-mr-2 -mt-2 flex items-center gap-1">
+          {chip}
+          <ItemMenu item={item} />
+        </div>
       </div>
       {body}
       <ReviewStatus review={review} />

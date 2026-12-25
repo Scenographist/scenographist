@@ -64,7 +64,9 @@ export function AppSidebar() {
   // Operations is never offered in the rail to someone without the role, even
   // when it was their last workspace or the open (denied) route.
   const usable = (id: WorkspaceId | undefined | null) => !!id && (id !== "operations" || operator);
-  const id: WorkspaceId = usable(current) ? current! : usable(last?.id) ? last!.id : "studio";
+  // On Connect the rail stays the way back to the open scene: the breadcrumb
+  // already names Connect.
+  const id: WorkspaceId = current !== "connect" && usable(current) ? current! : usable(last?.id) ? last!.id : "studio";
   const active = id === current;
   const href = active ? location : last?.id === id ? last.href : workspaceHref(id, sceneId) ?? "/studio";
   const ws = workspace(id);
