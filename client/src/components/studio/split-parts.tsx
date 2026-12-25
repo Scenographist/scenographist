@@ -4,6 +4,7 @@
  * visual-only notice. The parts arrive through the scene like any other edit.
  */
 import { useCallback, useEffect, useState, useRef } from "react";
+import { serverReason } from "@/lib/request-reason";
 import { useQueryClient } from "@tanstack/react-query";
 import type { SceneObject } from "@shared/scene";
 import { Button } from "@/components/ui/button";
@@ -124,7 +125,7 @@ export function SplitParts({
       });
     } catch (e) {
       if (current === generation.current && request === sequence.current)
-        setPollError(e instanceof Error ? e.message : "Could not load split jobs");
+        setPollError(e instanceof Error ? serverReason(e.message) : "Could not load split jobs");
     }
   }, [base, client, sceneId]);
 
@@ -145,7 +146,7 @@ export function SplitParts({
       } catch (e) {
         if (current === generation.current && !signal?.aborted)
           setError(
-            e instanceof Error ? e.message : "Could not load split estimate",
+            e instanceof Error ? serverReason(e.message) : "Could not load split estimate",
           );
       }
     },
@@ -194,7 +195,7 @@ export function SplitParts({
       if (current === generation.current)
         setError(
           e instanceof Error
-            ? e.message
+            ? serverReason(e.message)
             : "Split request failed; retry when connected",
         );
     } finally {
