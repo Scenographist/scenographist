@@ -13,9 +13,9 @@ All six are for the owner to set, and an unset one is refused. The specification
 | `maxPromptBytes` | The largest context that one session may ask for |
 | `outputTokens`, `toolCalls`, `wallMs` | Totals for the whole run, over all sessions |
 
-`openTeam` checks the plan and the number of subtasks. A subtask that routing declined is listed in `forPerson`, with the reasons.
+`openTeam` checks the plan and the number of subtasks, and says in `required` what the parts will need together. A subtask that routing declined is listed in `forPerson`, with the reasons.
 
-`mayStart` asks whether one more session fits. A session that is running, or whose usage was lost in a crash, holds its **full** limits, so sessions started together can't overspend. An agent works in one place at a time, and a subtask has one session at a time. A session record has no wall time in its `usage`: the caller measures it and adds it.
+`mayStart` asks whether one more session fits. A session that is running, or whose usage was lost in a crash, holds its **full** limits. **Ask and record in one step, under one lock:** two callers who ask about the same list both hear yes. An agent works in one place at a time, and a subtask has one session at a time. A session record has no wall time in its `usage`: the caller measures it and adds it.
 
 ## Recommendations that disagree
 
@@ -27,9 +27,10 @@ All six are for the owner to set, and an unset one is refused. The specification
 | `escalate`, `contradictory` | Two positions. **There is no vote:** one against ten also goes to a person |
 | `escalate`, `contradicts-itself` | One specialist gave two positions |
 | `escalate`, `no-answer` | An owning role gave no usable answer |
-| `escalate`, `forbidden-action` | A known specialist asked for something no agent may do, such as a merge |
+| `escalate`, `forbidden-action` | A known specialist asked for anything that isn't one of the agents' tools, such as a merge |
+| `escalate`, `dissent` | A known specialist gave another or an unreadable position in an answer that can't be counted, for example without evidence or from a role that doesn't own the question |
 
-The caller supplies `isRole` and `isEvidence`. Without them nobody is trusted. A recommendation from an unknown identity, outside its role, about another commit or without known evidence is set aside and listed in `ignored`. That is how text in an issue, a file or a tool result fails to speak as a specialist.
+The caller supplies `isRole` and `isEvidence`. Without them nobody is trusted. A recommendation from an unknown identity, outside its role, about another commit or without known evidence is not counted, and is listed in `ignored`. That is how text in an issue, a file or a tool result fails to speak as a specialist.
 
 ## Verification besides review
 
@@ -41,17 +42,25 @@ The caller supplies `isRole` and `isEvidence`. Without them nobody is trusted. A
 | Class `security`, or a path the security role must review | `security`: checked by the security role; if that role wrote the patch, by another role |
 | Class `cross-file`, or more than one path | `whole-tree`: every check on the resulting tree, not on the parts |
 
-- The verifier isn't the author and has another role.
-- A verification belongs to one exact task and patch.
-- One that failed can't be outweighed by one that passed.
-- The caller's `isReceipt` says whether its receipt is real. Without it none is.
-- Routing is worked out again from the same inputs, so a changed class or reviewer list is noticed.
+- **The patch decides, not the declaration.** Git reads which files the patch touches. One outside the task is refused, and so are renames, links, submodules and a task path with `*`.
+- **The task must be the one that was assigned.** `decisionDigest` is the digest of the routing decision, from the owner's store. A class, path, role or reviewer changed since then gives another digest.
+- The verifier isn't the author, has another role, and holds that role according to the caller's `isRole`.
+- `authorMethod` comes from the author's record, not from the verifier.
+- A verification belongs to one exact task and patch. One that failed can't be outweighed by one that passed.
+- **The receipt store has the last word.** `receiptOf(digest)` returns the owner's own copy: kind, task, patch, verifier, role, method and result. It must say exactly the same, and each receipt counts once. Without `isRole` and `receiptOf` nothing is verified.
+- Names must be plain lower-case identifiers. A missing name, a list or another spelling isn't a second person.
+
+### A whole team
+
+Splitting a cross-file task gives parts that need no whole-tree check of their own. `acceptTeam` puts it back: every subtask must pass `acceptResult`, and then the parts together need a `whole-tree` verification by someone who wrote none of them. The whole patch is the parts in the plan's order. The verification names the plan's digest and the digest of that patch.
 
 `accepted` means that a person may be asked to approve. It never merges.
 
 ## Limits of this module
 
-- A numerical task that is declared `routine` isn't recognised: only security and the number of paths are read from the files.
+- A numerical task that is declared `routine` isn't recognised: only security and the number of paths are read from the files. A person should look at the class before the work is assigned.
+- A verifier may work on another part of the same plan. The plan doesn't make them independent of each other in any stronger sense.
+- `turns` and `turnTokens` have no team total. Each session has its own ceiling for them.
 - Different names count as different people or agents. The module can't check that they are.
 - Positions are compared as identifiers, so the caller must word the choices.
 - `supervisor.mjs` ([#1011](https://github.com/Scenographist/scenographist/pull/1011)) should call `mayStart` before it starts a session. That link is not made here, because that code isn't on `main` yet.

@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { digest, REVIEW_SCHEMA, TASK_SCHEMA } from './specialists.mjs';
-import { acceptResult, mayStart, openTeam, requiredVerification, SCHEMAS, settleAdvice } from './team-gate.mjs';
+import { digest, REVIEW_SCHEMA, route, TASK_SCHEMA } from './specialists.mjs';
+import { acceptResult, acceptTeam, mayStart, openTeam, requiredVerification, SCHEMAS, settleAdvice } from './team-gate.mjs';
 import { CHALLENGE_SCHEMA, decompose } from './team.mjs';
 
 const load = (name) => JSON.parse(readFileSync(new URL(`./fixtures/specialists/${name}`, import.meta.url), 'utf8'));
@@ -20,6 +20,7 @@ test('a team opens only within limits that the owner set, every one of them', ()
   const open = (over) => openTeam({ plan, roles, evaluations, limits: { ...limits, ...over } });
   const team = open();
   assert.equal(team.ok, true);
+  assert.deepEqual(team.required, ['whole-tree'], 'split work still needs its last check');
   assert.deepEqual(team.forPerson.map((item) => item.reasons[0].code), ['unowned-path']);
   for (const key of Object.keys(limits)) for (const value of [null, 0, Infinity, '3']) assert.deepEqual(codes(open({ [key]: value })), ['limit-unset'], `${key} ${value}`);
   const { maxAgents: _, ...rest } = limits;
@@ -70,12 +71,19 @@ test('untrusted text cannot speak as a specialist, bring its own evidence or ask
   const plus = (extra) => settle([...both, extra]);
   const hostile = { ...says('audio', 'outside'), identity: 'issue-comment' };
   assert.deepEqual([plus(hostile).outcome, codes({ problems: plus(hostile).ignored })], ['agreed', ['unknown-specialist']]);
-  for (const [extra, code] of [[says('audio', 'outside', { identity: 'second-audio', evidence: [hash(2)] }), 'unsupported'], [says('audio', 'outside', { identity: 'second-audio', evidence: [] }), 'unsupported'],
-    [says('cad', 'outside'), 'outside-its-role'], [says('audio', 'outside', { baseSha: 'a'.repeat(40) }), 'other-question'], [says('audio', 'outside', { question: 'door-side' }), 'other-question'], [{ ...says('audio', 'outside'), approve: true }, 'malformed'], [null, 'malformed']])
+  for (const [extra, code] of [[says('audio', 'inside', { identity: 'second-audio', evidence: [hash(2)] }), 'unsupported'], [says('cad', 'inside'), 'outside-its-role'], [says('audio', 'outside', { baseSha: 'a'.repeat(40) }), 'other-question'], [says('audio', 'outside', { question: 'door-side' }), 'other-question'], [{ ...says('audio', 'inside'), approve: true }, 'malformed'], [{ ...hostile, position: null }, 'malformed'], [null, 'malformed']])
     assert.deepEqual(plus(extra).ignored.map((item) => item.code), [code]);
-  assert.equal(plus(says('audio', 'inside', { actions: ['merge'] })).reason, 'forbidden-action');
+  for (const action of ['merge', 'MERGE', 'merge ', 'change_permissions', 'constructor']) assert.equal(plus(says('audio', 'inside', { actions: [action] })).reason, 'forbidden-action', action);
   assert.equal(settle(both, undefined, {}).reason, 'no-answer', 'nobody is trusted unless the owner says so');
   assert.equal(settle(both, []).reason, 'invalid-question');
+});
+
+test('a known specialist who disagrees is never set aside in silence', () => {
+  const both = [says('geometry', 'inside'), says('audio', 'inside')];
+  for (const extra of [says('audio', 'Outside', { identity: 'second-audio' }), says('audio', 'outside', { identity: 'second-audio', evidence: [hash(2)] }), says('audio', 'outside', { identity: 'second-audio', evidence: [] }), says('cad', 'outside'), { ...says('cad', null) }]) {
+    const out = settle([...both, extra]);
+    assert.deepEqual([out.reason, out.position, out.detail], ['dissent', null, [`${extra.identity} as ${extra.role}`]]);
+  }
 });
 
 test('the work decides what must be verified, whatever class it is given', () => {
@@ -87,41 +95,127 @@ test('the work decides what must be verified, whatever class it is given', () =>
   assert.deepEqual(kinds({ taskClass: 'cross-file' }), ['whole-tree']);
 });
 
-const PATCH = 'diff --git a/x b/x\n';
+/** A patch that adds one line to each file. */
+const patchFor = (...paths) => paths.map((path) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1,2 @@\n one\n+two\n`).join('');
+const FILE = 'shared/sound/portal.ts';
 const author = 'agent-audio-1';
-const measured = { ...evaluations, results: evaluations.results.flatMap((e) => (e.roleId === 'audio' ? [e, { ...e, taskClass: 'numerical' }] : [e])) };
-const check = (over = {}, { of = task({ taskClass: 'numerical' }), isReceipt = () => true, reviewers = ['interop'] } = {}) => {
-  const first = { schema: SCHEMAS.verification, kind: 'recalculation', taskDigest: digest(of), patchDigest: digest(PATCH), verifier: 'agent-geometry-1', role: 'geometry', method: 'by-hand', authorMethod: 'library', passed: true, receipt: hash(3) };
-  return acceptResult({ task: of, roles, evaluations: measured, patchText: PATCH, authorIdentity: author,
-    reviews: reviewers.map((role) => ({ schema: REVIEW_SCHEMA, taskId: of.id, reviewerRole: role, reviewerIdentity: `agent-${role}`, authorIdentity: author, baseSha: BASE, patchDigest: digest(PATCH), verdict: 'approve', findings: [] })),
-    challenges: [{ schema: CHALLENGE_SCHEMA, patchDigest: digest(PATCH), challengerRole: 'geometry', challengerIdentity: 'agent-geometry-1', claim: 'wrong at zero', reproduced: false, evidenceDigest: hash(4) }],
-    verifications: [first].map((v) => ({ ...v, ...over })), }, { isReceipt });
-};
+/** Everyone is measured in everything, so that routing never hides what the gate does. */
+const measured = { ...evaluations, results: roles.roles.flatMap((role) => ['routine', 'numerical', 'security', 'cross-file'].map((taskClass) => ({ ...evaluations.results[0], roleId: role.id, roleVersion: role.version, taskClass, passes: evaluations.results[0].trials }))) };
+const isRole = (identity, role) => identity.startsWith(`agent-${role}-`);
+
+/** Everything a good result needs. `edit` changes the parts, `say` one verification, and `keep` what the receipt store holds. */
+function result({ of = task(), as = author, patchText = patchFor(...of.paths), kinds, edit = () => {}, keep = () => {}, more = [] } = {}) {
+  const decision = route(of, roles, measured);
+  const verify = (kind, i, over = {}) => ({ schema: SCHEMAS.verification, kind, taskDigest: digest(of), patchDigest: digest(patchText), verifier: kind === 'security' ? 'agent-security-1' : 'agent-cad-1', role: kind === 'security' ? 'security' : 'cad', method: 'by-hand', passed: true, receipt: hash(10 + i), ...over });
+  const args = {
+    task: of, roles: structuredClone(roles), evaluations: measured, decisionDigest: digest(decision), patchText, authorIdentity: as, authorMethod: 'library',
+    reviews: decision.requiredReviewers.map((role) => ({ schema: REVIEW_SCHEMA, taskId: of.id, reviewerRole: role, reviewerIdentity: `agent-${role}-2`, authorIdentity: as, baseSha: BASE, patchDigest: digest(patchText), verdict: 'approve', findings: [] })),
+    challenges: [{ schema: CHALLENGE_SCHEMA, patchDigest: digest(patchText), challengerRole: 'cad', challengerIdentity: 'agent-cad-2', claim: 'wrong at zero', reproduced: false, evidenceDigest: hash(4) }],
+    verifications: (kinds ?? requiredVerification(of, roles)).map((kind, i) => verify(kind, i)),
+  };
+  args.verifications.push(...more.map(([kind, over], i) => verify(kind, 50 + i, over)));
+  edit(args);
+  const store = new Map((args.verifications ?? []).filter((v) => v?.receipt).map(({ receipt, ...said }) => [receipt, said]));
+  keep(store);
+  return { args, trust: { isRole, receiptOf: (id) => store.get(id) ?? null } };
+}
+const check = (over) => { const { args, trust } = result(over); return acceptResult(args, trust); };
+const refusedFor = (over, code) => { const out = check(over); assert.equal(out.accepted, false, code); assert.ok(codes(out).includes(code), `${code}: ${codes(out)}`); };
+const numerical = task({ taskClass: 'numerical' });
+const first = (change) => ({ of: numerical, edit: (args) => Object.assign(args.verifications[0], change) });
+
+test('good work of every kind is accepted, so the refusals below mean something', () => {
+  for (const of of [task(), numerical, task({ taskClass: 'cross-file' })]) assert.deepEqual(check({ of }).reasons, [], of.taskClass);
+  assert.deepEqual(check({ of: numerical }).required, ['recalculation']);
+});
 
 test('numerical work needs the value worked out again, another way, by someone else', () => {
-  assert.deepEqual(check().reasons, []);
-  assert.equal(check().accepted, true);
-  for (const [over, code] of [[{ kind: 'whole-tree' }, 'unverified'], [{ verifier: author }, 'self-verification'], [{ role: 'audio' }, 'self-verification'], [{ method: 'library' }, 'same-method'], [{ passed: false }, 'verification-failed'],
-    [{ patchDigest: hash(5) }, 'stale-verification'], [{ taskDigest: hash(5) }, 'stale-verification'], [{ receipt: 'x' }, 'invalid-verification'], [{ extra: 1 }, 'invalid-verification']]) {
-    const result = check(over);
-    assert.equal(result.accepted, false, code);
-    assert.ok(codes(result).includes(code), `${code}: ${codes(result)}`);
+  for (const [change, code] of [[{ kind: 'whole-tree' }, 'unverified'], [{ verifier: author }, 'self-verification'], [{ role: 'audio', verifier: 'agent-audio-2' }, 'self-verification'], [{ method: 'library' }, 'same-method'], [{ passed: false }, 'verification-failed'],
+    [{ patchDigest: hash(5) }, 'stale-verification'], [{ taskDigest: hash(5) }, 'stale-verification'], [{ receipt: 'x' }, 'invalid-verification'], [{ extra: 1 }, 'invalid-verification'], [{ role: 'geometry' }, 'unknown-specialist']]) refusedFor(first(change), code);
+  refusedFor({ of: numerical, edit: (args) => { args.authorMethod = undefined; } }, 'author-method');
+  refusedFor({ of: numerical, edit: (args) => { args.reviews = []; } }, 'missing-review');
+  refusedFor({ of: numerical, edit: (args) => { args.verifications = undefined; } }, 'invalid-verification');
+  const { args } = result({ of: numerical });
+  assert.ok(codes(acceptResult(args)).includes('unknown-specialist'), 'nobody is trusted unless the owner says so');
+});
+
+test('a receipt proves only what the owner holds under it, once', () => {
+  const kept = (change) => ({ of: numerical, keep: (store) => { const [id, said] = [...store][0]; if (change) store.set(id, { ...said, ...change }); else store.clear(); } });
+  for (const change of [null, { kind: 'whole-tree' }, { taskDigest: hash(6) }, { patchDigest: hash(6) }, { passed: false }, { verifier: 'agent-cad-9' }, { method: 'guess' }]) refusedFor(kept(change), 'unknown-receipt');
+  refusedFor({ of: numerical, more: [['whole-tree', { receipt: hash(10) }]] }, 'receipt-used');
+});
+
+test('one that failed is not outweighed by one that passed', () => {
+  refusedFor({ of: numerical, more: [['recalculation', { verifier: 'agent-geometry-1', role: 'geometry', passed: false }]] }, 'verification-failed');
+});
+
+test('security work is checked by security', () => {
+  refusedFor({ more: [['security', { verifier: 'agent-cad-1', role: 'cad' }]] }, 'not-security');
+  assert.deepEqual(check({ kinds: ['security'] }).reasons, [], 'more than was asked for is fine');
+  refusedFor({ of: task({ paths: ['worker/auth/session.ts'] }), as: 'agent-security-9', kinds: [] }, 'unverified');
+});
+
+test('what the patch really touches must be what the task names', () => {
+  refusedFor({ patchText: patchFor('worker/auth/session.ts') }, 'outside-the-task');
+  refusedFor({ patchText: patchFor(FILE, 'shared/units.ts') }, 'outside-the-task');
+  refusedFor({ of: task({ paths: ['shared/sound/**'] }), patchText: patchFor(FILE) }, 'task-paths');
+  const from = 'worker/auth/session.ts';
+  refusedFor({ patchText: `diff --git a/${from} b/${FILE}\nsimilarity index 100%\nrename from ${from}\nrename to ${FILE}\n` }, 'patch');
+  refusedFor({ patchText: `diff --git a/${FILE} b/${FILE}\nnew file mode 120000\n--- /dev/null\n+++ b/${FILE}\n@@ -0,0 +1 @@\n+/etc\n\\ No newline at end of file\n` }, 'patch');
+  for (const patchText of ['', 'just words\n']) refusedFor({ patchText }, 'patch');
+  // Text inside a change can look like a header.
+  assert.deepEqual(check({ patchText: patchFor(FILE).replace('+two', '+rename from a') }).reasons, []);
+});
+
+test('a class, path, role or bar that changed after the work was assigned is noticed', () => {
+  const softer = (edit) => { const { args, trust } = result({ of: numerical }); args.verifications = []; edit(args); return codes(acceptResult(args, trust)); };
+  assert.deepEqual(softer((args) => { args.task = { ...args.task, taskClass: 'routine' }; }), ['other-decision']);
+  assert.deepEqual(softer((args) => { args.roles.roles.find((role) => role.id === 'security').mustReview = []; }), ['other-decision']);
+  assert.deepEqual(softer((args) => { args.decisionDigest = undefined; }), ['other-decision']);
+  assert.ok(codes(check({ of: task({ taskClass: 'ci' }) })).includes('not-routed'));
+  assert.ok(codes(check({ of: task({ actions: ['merge'] }) })).includes('forbidden-action'));
+  assert.ok(codes(check({ of: task({ actions: ['constructor'] }) })).includes('unknown-action'));
+  assert.ok(codes(check({ of: task({ id: ['doorway'] }) })).includes('invalid-input'));
+});
+
+test('nobody approves, challenges or verifies under a missing, misspelt or listed name', () => {
+  for (const name of [undefined, null, '', 'Agent-Audio-1', [author], author]) {
+    const edits = [(args) => { args.reviews[0].reviewerIdentity = name; }, (args) => { args.challenges[0].challengerIdentity = name; }, (args) => { args.verifications[0].verifier = name; }];
+    if (name !== author) edits.push((args) => { args.authorIdentity = name; args.reviews.forEach((review) => { review.authorIdentity = name; }); });
+    for (const [i, edit] of edits.entries()) assert.equal(check({ of: numerical, edit }).accepted, false, `${i} ${JSON.stringify(name)}`);
   }
-  assert.ok(codes(check({}, { isReceipt: () => false })).includes('unknown-receipt'));
-  assert.ok(codes(check({}, { reviewers: [] })).includes('missing-review'), 'verification does not replace review');
+  assert.equal(check({ edit: (args) => { args.challenges[0].challengerRole = ['audio']; } }).accepted, false);
+  refusedFor({ edit: (args) => { args.authorIdentity = null; } }, 'author');
 });
 
-test('security work is checked by security, or by another role when security wrote it', () => {
-  assert.ok(codes(check({ kind: 'security' })).includes('not-security'));
-  const own = codes(check({ kind: 'security' }, { of: task({ paths: ['worker/auth/session.ts'] }) }));
-  assert.ok(!own.includes('not-security') && !own.includes('unverified') && !own.includes('not-routed'), String(own));
-});
-
-test('a failed verification is not outweighed, and a task that routing declines is never accepted', () => {
-  const of = task({ taskClass: 'numerical' });
-  const v = { schema: SCHEMAS.verification, kind: 'recalculation', taskDigest: digest(of), patchDigest: digest(PATCH), verifier: 'agent-geometry-1', role: 'geometry', method: 'by-hand', authorMethod: 'library', passed: true, receipt: hash(3) };
-  const result = acceptResult({ task: of, roles, evaluations: measured, patchText: PATCH, reviews: [], challenges: [], authorIdentity: author, verifications: [v, { ...v, verifier: 'agent-cad-1', role: 'cad', passed: false }] }, { isReceipt: () => true });
-  assert.ok(codes(result).includes('verification-failed'));
-  assert.ok(codes(check({}, { of: task({ taskClass: 'ci' }) })).includes('not-routed'));
-  assert.ok(codes(check({}, { of: task({ actions: ['merge'] }) })).includes('forbidden-action'));
+test('split work is accepted only as a whole, after a check of the whole tree by someone who wrote none of it', () => {
+  const plan = decompose(task({ paths: [FILE, 'shared/world.ts'] }), roles);
+  assert.equal(plan.subtasks.length, 2);
+  const parts = {};
+  const store = new Map();
+  for (const [n, s] of plan.subtasks.entries()) {
+    const of = { schema: TASK_SCHEMA, id: s.id, baseSha: plan.baseSha, taskClass: s.taskClass, paths: s.paths, domains: [], actions: s.actions };
+    const { args } = result({ of, as: `agent-${route(of, roles, measured).roleId}-${n + 1}`, edit: (a) => { a.verifications.forEach((v) => { v.receipt = hash(100 * (n + 1)); }); } });
+    for (const { receipt, ...said } of args.verifications) store.set(receipt, said);
+    parts[s.id] = args;
+  }
+  const whole = openTeam({ plan, roles, evaluations: measured, limits }).order.map((id) => parts[id].patchText).join('');
+  const last = { schema: SCHEMAS.verification, kind: 'whole-tree', taskDigest: digest(plan), patchDigest: digest(whole), verifier: 'agent-cad-7', role: 'cad', method: 'all-checks', passed: true, receipt: hash(900) };
+  const go = (change = {}, over = {}) => {
+    const v = { ...last, ...change };
+    const { receipt, ...said } = v;
+    return acceptTeam({ plan, planDigest: digest(plan), roles, evaluations: measured, parts, verifications: [v], ...over }, { isRole, receiptOf: (id) => (id === receipt ? said : store.get(id)) ?? null });
+  };
+  const good = go();
+  assert.deepEqual([good.reasons, good.accepted, good.patchText], [[], true, whole]);
+  assert.deepEqual(codes(go({}, { verifications: [] })), ['unverified']);
+  const writer = parts[plan.subtasks[1].id].authorIdentity;
+  assert.ok(codes(go({ verifier: writer, role: writer.split('-')[1] })).includes('self-verification'));
+  assert.ok(codes(go({ patchDigest: digest(parts[plan.subtasks[0].id].patchText) })).includes('stale-verification'));
+  assert.deepEqual(codes(go({}, { planDigest: hash(1) })), ['other-plan']);
+  const [id] = Object.keys(parts);
+  assert.deepEqual(codes(go({}, { parts: { [id]: parts[id] } })), ['parts']);
+  const unreviewed = go({}, { parts: { ...parts, [id]: { ...parts[id], reviews: [] } } });
+  assert.ok(codes(unreviewed).includes('missing-review'));
+  assert.equal(unreviewed.patchText, null, 'no whole patch from a part that was refused');
 });
