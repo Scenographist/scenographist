@@ -50,6 +50,13 @@ def judge(row):
     n = [u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0]]
     local = [[sum((p[k]-spec['workplane']['origin'][k])*e[k] for k in range(3)) for e in (u, v, n)] for p in points]
     bottom = [Polygon([local[i][:2] for i in t]) for t in row['triangles'] if all(abs(local[i][2]) < 1e-6 for i in t)]
+    # Bounds from the drawn corners, placed with exact fractions, not from the mesh.
+    exact = [[F(x) for x in e] for e in (spec['workplane']['origin'], u, v)]
+    n_exact = [exact[1][(k+1) % 3]*exact[2][(k+2) % 3]-exact[1][(k+2) % 3]*exact[2][(k+1) % 3] for k in range(3)]
+    placed = [[float(exact[0][k]+F(x)*exact[1][k]+F(y)*exact[2][k]+n_exact[k]*z) for x, y in outer for z in (0, F(depth))] for k in range(3)]
+    box = max(abs(a-b) for k in range(3) for a, b in ((min(placed[k]), row['bounds']['min'][k]), (max(placed[k]), row['bounds']['max'][k])))
+    if box > 1e-12*max(1, *map(abs, placed[0]+placed[1]+placed[2])):
+        wrong.append(f'bounds off by {box:.1e} m')
     drawn = Polygon(outer, holes)
     error = {'volume': abs(six/6-volume)/volume, 'area': abs(skin-area)/area,
              'stated volume': abs(row['volume']-volume)/volume, 'stated area': abs(row['area']-area)/area,

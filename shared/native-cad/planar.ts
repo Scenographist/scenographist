@@ -57,7 +57,7 @@ function within(p:P2,closed:P2[]) {
   }
   return inside;
 }
-function normalizeLoop(points:P2[],feature:string,tol:number):P2[] {
+function normalizeLoop(points:P2[],feature:string,tol:number,saved:boolean):P2[] {
   if(!same(points[0],points[points.length-1])) throw new Error(`${feature}: profile must be explicitly closed`);
   const n=points.length-1;
   for(let i=0;i<n;i++) {
@@ -74,10 +74,23 @@ function normalizeLoop(points:P2[],feature:string,tol:number):P2[] {
   }
   clean.push(clean[0]);
   const area=signedArea(clean);
+  if(Math.abs(area)<=tol*tol) throw new Error(`${feature}: empty profile`);
+  if(saved) return area>0 ? clean : [...clean].reverse();
   // No larger than a triangle one tolerance high on the longest edge: at 14 m, area alone let a line through.
   const longest=Math.max(...clean.slice(1).map((p,i)=>Math.hypot(p[0]-clean[i][0],p[1]-clean[i][1])));
-  if(Math.abs(area)<=Math.max(tol*tol,tol*longest/2)) throw new Error(`${feature}: empty profile`);
+  if(Math.abs(area)<=tol*longest/2) throw new Error(`${feature}: empty profile`);
+  if(narrowed(clean,tol)) throw new Error(`${feature}: outline comes within its tolerance of itself`);
   return area>0 ? clean : [...clean].reverse();
+}
+/** A neck, slot or spike no wider than the tolerance: its two sides are one line to anything working at that tolerance. */
+function narrowed(loop:P2[],tol:number) {
+  const n=loop.length-1;
+  for(let i=0;i<n;i++) {
+    // The next edge shares a corner with this one, so compare its far end, and this one's near end.
+    if(distance(loop[(i+2)%n],loop[i],loop[i+1])<=tol || distance(loop[i],loop[i+1],loop[(i+2)%n])<=tol) return true;
+    for(let j=i+2;j<n;j++) if(!(i===0&&j===n-1) && Math.min(distance(loop[i],loop[j],loop[j+1]),distance(loop[i+1],loop[j],loop[j+1]),distance(loop[j],loop[i],loop[i+1]),distance(loop[j+1],loop[i],loop[i+1]))<=tol) return true;
+  }
+  return false;
 }
 function signedArea(loop:P2[]) {
   const a=loop[0];
@@ -94,15 +107,17 @@ function separated(a:P2[],b:P2[],tol:number) {
   return true;
 }
 
-export function evaluatePlanarCad(raw:unknown) {
+/** `saved` is for a recipe an earlier release accepted into a take: it skips the thin-outline rules
+ * added in #378, so that a frozen take still exports. New and edited parts must pass them. */
+export function evaluatePlanarCad(raw:unknown,{saved=false}:{saved?:boolean}={}) {
   const spec=planarCadSchema.parse(raw),tol=spec.tolerance;
   const u=spec.workplane.u,v=spec.workplane.v,n=cross(u,v);
   if(Math.abs(dot(u,u)-1)>1e-10 || Math.abs(dot(v,v)-1)>1e-10 || Math.abs(dot(u,v))>1e-10) throw new Error('Workplane must be an orthonormal metric basis');
   const ids=[spec.id,spec.profile.id,spec.extrusion.id,...spec.profile.holes.map(h=>h.id),...spec.pockets.map(p=>p.id)];
   if(new Set(ids).size!==ids.length) throw new Error('CAD feature identities must be unique');
-  const outer=normalizeLoop(spec.profile.outer,spec.profile.id,tol);
-  const holes=spec.profile.holes.map(h=>({...h,loop:normalizeLoop(h.loop,h.id,tol)}));
-  const pockets=spec.pockets.map(p=>({...p,loop:normalizeLoop(p.loop,p.id,tol)}));
+  const outer=normalizeLoop(spec.profile.outer,spec.profile.id,tol,saved);
+  const holes=spec.profile.holes.map(h=>({...h,loop:normalizeLoop(h.loop,h.id,tol,saved)}));
+  const pockets=spec.pockets.map(p=>({...p,loop:normalizeLoop(p.loop,p.id,tol,saved)}));
   const voids:{id:string;loop:P2[];depth?:number}[]=[...holes,...pockets];
   for(let i=0;i<voids.length;i++) {
     const a=voids[i];

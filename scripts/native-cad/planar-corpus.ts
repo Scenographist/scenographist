@@ -41,6 +41,10 @@ const refused = (m: number): Record<string, PlanarCad> => {
     "corners in one line": part(at([[0, 0], [1, 0], [2, 0]])),
     "triangle thinner than the tolerance": part(at([[0, 0], [1, 0], [0.5, 1e-16]])),
     "strip thinner than the tolerance": part([[0, 0], [m, 0], [m, 5e-8], [0, 5e-8]]),
+    "outline pinched to one corner": part(at([[0, 0], [1, 1], [2, 0], [2, 2], [1, 1], [0, 2]])),
+    "outline touching its own edge": part(at([[0, 0], [2, 0], [2, 2], [1, 0], [0, 2]])),
+    "sharp spike": part(at([[0, 0], [1, 0], [1, 1], [0.5, 1], [0.5, 9], [0.5 - 1e-12, 1], [0, 1]])),
+    "millimetres": { ...part(panel), units: "mm" as "m" },
     "edge that folds back": part(at([[0, 0], [2, 0], [2, 1], [2, 2], [2, 1], [0, 1]])),
     "opening outside": part(panel, [hole(1.2, 0.2, 0.1, 0.1)]),
     "opening across the edge": part(panel, [hole(0.9, 0.4, 0.3, 0.1)]),
@@ -82,6 +86,20 @@ export function planarCorpus(count: number, seed = 20261225): PlanarCase[] {
     const tolerance = [1e-7, 1e-6, 1e-5, 1e-4, 1e-3][i % 5], web = tolerance * pick(1.05, 4), lean = i % 2 ? pick(0, 1.5) : 0;
     add("narrow webs", true, part(rect(-1, -1, 4, 3), Array.from({ length: 2 + (i % 4) }, (_, k) => turned(rect(k * (0.2 + web), 0, 0.2, 0.5), lean, 0.5, 0.3)), { tolerance }));
     add("webs under the tolerance", false, part(rect(-1, -1, 4, 3), [rect(0, 0, 0.2, 0.5), rect(0.2 + tolerance * pick(0, 0.9), 0, 0.2, 0.5)], { tolerance }));
+
+    // Two halves joined by a neck, a slot cut into an edge, and a spike: wider than the tolerance builds, narrower is refused.
+    for (const [valid, w] of [[true, tolerance * pick(1.05, 4)], [false, tolerance * pick(0, 0.95)]] as const) {
+      const h = w / 2, name = valid ? "narrow necks" : "necks under the tolerance";
+      const drawn: P[][] = [
+        [[0, 0], [1, 0], [1, 0.5 - h], [2, 0.5 - h], [2, 0], [3, 0], [3, 1], [2, 1], [2, 0.5 + h], [1, 0.5 + h], [1, 1], [0, 1]],
+        [[0, 0], [1 - h, 0], [1 - h, 0.7], [1 + h, 0.7], [1 + h, 0], [2, 0], [2, 1], [0, 1]],
+        // The spike's far end is w across; its sides are never closer than that to anything but each other.
+        [[0, 0], [2, 0], [2, 1], [1 + h, 1], [1 + h, 1.6], [1 - h, 1.6], [1 - h, 1], [0, 1]],
+      ];
+      // Whole-axis drawings, so the drawn width is the real one and rounding cannot decide the answer.
+      add(name, valid, part(drawn[i % 3], [], { tolerance }));
+      add(name, valid, part(rect(-1, -1, 5, 4), [drawn[(i + 1) % 3]], { tolerance }));
+    }
 
     // Up to eight slanted openings and pockets.
     const cuts: P[][] = [];
@@ -134,7 +152,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const from = performance.now(), first = evaluateCase(item.spec), ms = performance.now() - from, second = evaluateCase(item.spec);
     const built = "part" in first ? first.part : null;
     return { ...item, ms, repeats: JSON.stringify(first) === JSON.stringify(second), error: "error" in first ? first.error : null,
-      vertices: built?.vertices, triangles: built?.triangles, volume: built?.volumeM3, area: built?.surfaceAreaM2 };
+      vertices: built?.vertices, triangles: built?.triangles, volume: built?.volumeM3, area: built?.surfaceAreaM2, bounds: built?.bounds };
   });
   writeFileSync(process.argv[2], JSON.stringify(rows));
   console.log(`${rows.length} parts written to ${process.argv[2]}`);
