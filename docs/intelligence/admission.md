@@ -78,6 +78,14 @@ A store implements `read() → { version, epoch, records }` and
 `FileStore` writes a temporary file, fsyncs it and renames it over the
 target, so a crash leaves either the old state or the new one.
 
+**Give `FileStore` a checkpoint** (`{ checkpoint }`, from
+[checkpoint-authority.md](checkpoint-authority.md) or a `FileCheckpoint`
+outside the ledger's directory). Without one, putting back a copy from before a
+revocation makes the withdrawn approval count again, in the ledger and in every
+generation that relies on it. With one, the copy is refused as
+`store-restored`. For a ledger that already exists, the owner reviews it and
+calls `adoptCheckpoint(recordDigest(ledger))` once.
+
 `admissionBatchRequest` and `killSwitchRequest` produce requests that
 `verifyIngestionRequest` (#582) accepts. The tests check this.
 
@@ -111,6 +119,8 @@ CI runs it in `validate` through the existing
   when a key became valid or invalid, so a record signed before a key was
   revoked also stops verifying. This is deliberate (fail closed), but it
   means an honest record must be signed again after a key is rotated.
+  **No key expires by itself**: a key nobody revokes stays valid. What does run
+  out is each approval, after the consumer's `maxApprovalAgeMs`.
 - **Generation synchronization (#604) is not here.** It needs INT-22 (#602).
 
 ## Rollback
