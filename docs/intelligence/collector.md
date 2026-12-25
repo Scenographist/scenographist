@@ -190,14 +190,15 @@ rename would leave an empty claim, and the attempt would read as
 
 ## Limitations and unknowns
 
-- **Not run against the live API.** This session cannot reach GitHub's artifact
-  storage. The response shapes follow the REST API documentation (version
-  `2022-11-28`), but the following are unverified against a real run:
-  - the redirect hosts;
-  - the `@ref` suffix on a run's `path`, which is handled whether or not it is
-    there;
-  - the `digest` field on artifacts uploaded with `actions/upload-artifact`
-    v4.
+- **One live run so far.** On 25 December 2026 a reviewer ran the command on pull
+  request run `51557606608`, with no token set in the shell. One artifact was
+  `verified` with the digest from the job log, eight were `unbound`, one was
+  `refused`, and every stored file matched its digest. An expired token, a rate
+  limit, a fork and a run with several attempts are tested with synthetic
+  answers only.
+- **`receiving-blender` is always `refused` (`invalid-manifest`).** It carries a
+  `manifest.json` of its own format (`scripts/receiving/stage_evidence.py`),
+  under the name this collector reads as the #586 manifest.
 - **GitHub's digest is computed by the uploading runner.** It proves the bytes
   did not change after upload. It does not prove the job was honest; that is
   the manifest and job separation (#586, #582).

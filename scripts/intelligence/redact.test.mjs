@@ -107,6 +107,37 @@ test('assertNoSecrets fails closed with the kind and JSON path, never the secret
   assert.doesNotThrow(() => assertNoSecrets({ a: MARK('github-token'), password: MARK('sensitive-field') }));
 });
 
+test('a credential in text is redacted to its end, and what follows it stays', () => {
+  const [a, b] = [filler('v1', 10), filler('v2', 10)];
+  const M = '[REDACTED:assignment]';
+  for (const [text, want] of [
+    [`DB_PASSWORD=${a}&${b}`, `DB_PASSWORD=${M}`],
+    [`DB_PASSWORD=${a};${b},${a}'${b} next`, `DB_PASSWORD=${M} next`],
+    [`password="${a} ${b} 42" next`, `password="${M}" next`],
+    [`secret: 'ab ${b}', x: 1`, `secret: '${M}', x: 1`],
+    [`password="it's ${b}" next`, `password="${M}" next`],
+    [`password="a\\"${b}" next`, `password="${M}" next`],
+    [`{\\"token\\": \\"${a} ${b}\\", \\"x\\": 1}`, `{\\"token\\": \\"${M}\\", \\"x\\": 1}`],
+    [`{'token': '${a} ${b}', 'x': 1}`, `{'token': '${M}', 'x': 1}`],
+    [`password=\\${a}`, `password=${M}`],
+    [`password=[REDACTED:x]&${a}`, `password=${M}`],
+    [`password="[REDACTED:x] ${a}"`, `password="${M}"`],
+    [`password=${SECRETS.GITHUB}&${a}`, `password=${M}`],
+    [`password="${a}"tail`, `password="${M}"tail`],
+    // Where the value is over.
+    [`?access_token=${a}&next=1&z=2`, `?access_token=${M}&next=1&z=2`],
+    [`password=${a}, user=bob; host:x`, `password=${M}, user=bob; host:x`],
+    [`password=${a},user=bob`, `password=${M},user=bob`],
+    [`{"env":"PASSWORD=${a}","x":1}`, `{"env":"PASSWORD=${M}","x":1}`],
+    [`sh -c 'TOKEN=${a}' && ls`, `sh -c 'TOKEN=${M}' && ls`],
+    [`{"token":"","name":"kept value"}`, `{"token":"","name":"kept value"}`],
+  ]) {
+    const { text: out } = redactString(text);
+    assert.equal(out, want);
+    assert.deepEqual(redactString(out), { text: out, redactions: {} }, 'a second pass finds nothing');
+  }
+});
+
 test('cookie headers and signed URLs lose the credential and nothing outside it', () => {
   const [a, b] = [filler('c1', 20), filler('c2', 20)];
   const slackApp = ['xa', 'pp-1-', filler('xapp', 30)].join('');
@@ -240,6 +271,9 @@ test('worst-case strings at the 256 KiB string limit are scanned in linear time'
     `cookie:${' a'.repeat((n - 8) / 2)}`,
     'cookie: [REDACTED:'.repeat(Math.floor(n / 18)),
     'cookie:a;'.repeat(Math.floor(n / 9)),
+    `token=${'a,'.repeat((n - 6) / 2)}`,
+    'token=a&'.repeat(Math.floor(n / 8)),
+    'token="'.repeat(Math.floor(n / 7)),
     '?sig='.repeat(Math.floor(n / 5)),
     '&signature=aaaaaaa'.repeat(Math.floor(n / 18)),
   ];
