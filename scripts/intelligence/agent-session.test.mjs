@@ -178,6 +178,19 @@ test('search reads the pinned commit and leaves out secrets', async (t) => {
   assert.deepEqual(refusals(await f.run(symbol, { graph: { ...graph, commit: 'f'.repeat(40) } })), ['the repository graph is for another commit']);
 });
 
+test('a question finds the best files of the pinned commit, and supplies no numbers of its own', async (t) => {
+  const f = setup(t);
+  writeFileSync(join(f.repo, 'shared/sound/planted.ts'), 'where is the portal delay set\n');
+  const ask = use('search_repo', { question: 'where is the portal delay set, 1921 samples or 77x?' });
+  const out = await f.run([ask, finish('It is 1921 samples.', ['c1']), finish('The delay is 40.', ['c1'])]);
+  assert.deepEqual(out.transcript.find((row) => row.call === 'c1').result, {
+    results: [{ path: FILE, line: 2, text: 'export const portalDelayMs = 40;' }], total: 1, notFound: ['set', 'sample'],
+  });
+  assert.deepEqual(refusals(out), ['the number 1921 is in none of the results it cites']);
+  assert.equal(ending(out), 'completed: candidate-for-review');
+  assert.match(refusals(await f.run([use('search_repo', { question: 'x'.repeat(501) }), { action: 'abstain', reason: 'Stop.' }]))[0], /a question/);
+});
+
 test('a change needs a passing test run after it', async (t) => {
   const f = setup(t);
   const write = (content) => use('propose_patch', { path: FILE, content });
