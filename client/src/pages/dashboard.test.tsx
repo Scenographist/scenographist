@@ -369,7 +369,7 @@ function serveNoProject(calls: string[], projects: { id: string; title: string }
   );
 }
 
-it("creates no project when a first-run brief fails its check or the sheet is closed", async () => {
+it("does not start or create a project from a first-run brief that is too short", async () => {
   const calls: string[] = [];
   serveNoProject(calls);
   renderDashboard(<NewSceneSheet />);
@@ -378,12 +378,17 @@ it("creates no project when a first-run brief fails its check or the sheet is cl
   await screen.findByTestId("input-new-project-name");
   fireEvent.change(screen.getByTestId("input-brief"), { target: { value: "Two chairs." } });
   expect((screen.getByTestId("input-new-project-name") as HTMLInputElement).value).toBe("Two chairs.");
-  fireEvent.click(screen.getByTestId("button-start-breakdown"));
-  expect(await screen.findByTestId("brief-precheck")).toBeTruthy();
-  // The sheet offers the project it would create, without creating it.
-  expect(screen.getByRole("option", { name: "New project: Two chairs." })).toBeTruthy();
-  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const field = screen.getByTestId("input-brief"), start = screen.getByTestId("button-start-breakdown") as HTMLButtonElement;
+  expect(start.disabled).toBe(true);
+  expect(screen.getByTestId("brief-start-reason").textContent).toBe("Too short to break down: 2 words, and at least 12 are needed. Your text is kept.");
+  fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  // The boundary: 11 words are refused, 12 can start.
+  fireEvent.change(field, { target: { value: Array(11).fill("word").join(" ") } });
+  expect(start.disabled).toBe(true);
+  fireEvent.change(field, { target: { value: Array(12).fill("word").join(" ") } });
+  expect(start.disabled).toBe(false);
+  expect(screen.queryByTestId("brief-start-reason")).toBeNull();
   expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
 });
 
@@ -522,7 +527,7 @@ it("names a new project only after the list is confirmed empty, and needs a name
   expect(startButton().disabled).toBe(true);
   expect(screen.getByTestId("brief-start-reason").textContent).toContain("Name the new project before starting.");
   fireEvent.change(name, { target: { value: "Harbour light" } });
-  fireEvent.change(brief, { target: { value: "Harbour light exhibition, three rooms, one way" } });
+  fireEvent.change(brief, { target: { value: "Harbour light exhibition, three rooms, one way, with a low bench in each room" } });
   expect(name.value).toBe("Harbour light"); // an edited name no longer follows the brief
   fireEvent.keyDown(brief, { key: "Enter", ctrlKey: true });
   await waitFor(() => expect(opened).toHaveLength(1));

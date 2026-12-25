@@ -255,7 +255,7 @@ function AuthenticatedApp() {
 }
 
 function AppContent() {
-  const { user, isLoading, isAuthenticated } = useAuth();
+  const { user, isLoading, isAuthenticated, failed, checking, recheck } = useAuth();
   const [headerActions, setHeaderActions] = useState<HeaderActions>({});
   const [location] = useLocation();
 
@@ -303,6 +303,36 @@ function AppContent() {
       <Suspense fallback={null}>
         <GalleryPage />
       </Suspense>
+    );
+  }
+
+  // A failed check says nothing about who is signed in, so a deep link offers
+  // a retry in place instead of a sign-in form (#355). The public pages stay.
+  if (failed && location !== "/" && location !== "/login") {
+    return (
+      <main className="min-h-screen flex items-center justify-center p-6">
+        <div role="alert" className="max-w-md space-y-4" data-testid="account-check-failed">
+          <h1 className="font-serif text-2xl">Your account could not be checked</h1>
+          <p className="text-sm text-muted-foreground">You may still be signed in. Saved work is not affected.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button className="h-11" aria-disabled={checking} onClick={() => { if (!checking) recheck(); }}>{checking ? "Checking…" : "Try again"}</Button>
+            <Button className="h-11" variant="outline" asChild><a href="/login">Sign in</a></Button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  // "/" is also a signed-in person's dashboard, so the landing page says it too.
+  if (failed && location === "/") {
+    return (
+      <>
+        <div role="alert" className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-b bg-card px-4 py-2 text-sm text-card-foreground" data-testid="account-check-notice">
+          <p>Your account could not be checked. You may still be signed in.</p>
+          <Button className="h-11" variant="outline" aria-disabled={checking} onClick={() => { if (!checking) recheck(); }}>{checking ? "Checking…" : "Try again"}</Button>
+        </div>
+        <LandingPage />
+      </>
     );
   }
 
