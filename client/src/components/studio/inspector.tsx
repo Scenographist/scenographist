@@ -501,7 +501,7 @@ export function BlockoutFields({
   ) => (
     <label className="text-[11px]" key={label}>
       {label}
-      {unit === 'm' ? <LengthInput aria-label={label} value={value} disabled={disabled || fixed} min={['Width','Depth','Height'].includes(label) ? Number.MIN_VALUE : undefined} onCommit={v => onEdit(apply(v))} /> : <Input
+      {unit === 'm' ? <LengthInput key={object.id} aria-label={label} value={value} disabled={disabled || fixed} min={['Width','Depth','Height'].includes(label) ? Number.MIN_VALUE : undefined} onCommit={v => onEdit(apply(v))} /> : <Input
         key={`${object.id}-${label}-${value}`}
         aria-label={label}
         type="number"

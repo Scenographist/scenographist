@@ -3,6 +3,7 @@
 // on the last saved scene, then New scene. Every start opens the one New scene
 // sheet (#353); the brief opens it at its Breakdown step. Filters, Needs you
 // and usage fold into Scene options. This page creates no scene itself.
+import { markFirstRun } from "@/components/studio/first-steps-model";
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { Link } from "wouter";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
@@ -793,6 +794,9 @@ export default function Dashboard() {
   const sorted = useMemo(() => bySavedTime(scenes.data ?? []), [scenes.data]);
   const latest = sorted[0];
   const accountId = useAuth().user?.id ?? null;
+  // Only what the list says now: a cached empty list, on the way back from the first scene, is not a first run.
+  const noScenes = scenes.isSuccess && !scenes.isFetching ? scenes.data.length === 0 : null;
+  useEffect(() => { if (noScenes !== null) markFirstRun(accountId, noScenes); }, [accountId, noScenes]);
   useEffect(() => {
     if (latest) rememberLastScene(accountId, latest);
   }, [latest, accountId]);
@@ -818,8 +822,14 @@ export default function Dashboard() {
   useEffect(() => {
     if (focused.current || !scenes.isSuccess) return;
     focused.current = true;
-    if (document.activeElement && document.activeElement !== document.body) return;
-    (primaryButton.current ?? primaryLink.current)?.focus({ preventScroll: true });
+    const start = () => {
+      const at = document.activeElement;
+      // Commands, which can have opened this page, holds the focus until it has closed.
+      if (at?.closest('[role="dialog"][data-state="closed"]')) return void requestAnimationFrame(start);
+      if (at && at !== document.body) return;
+      (primaryButton.current ?? primaryLink.current)?.focus({ preventScroll: true });
+    };
+    start();
   }, [scenes.isSuccess, firstRun]);
   const filtersOnRef = useRef(filtersOn);
   filtersOnRef.current = filtersOn;

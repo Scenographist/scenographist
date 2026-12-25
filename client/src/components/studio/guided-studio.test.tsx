@@ -1,8 +1,9 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import { useShortcuts } from "@/lib/shortcuts";
-import { GuidedStudio, type GuidedView } from "./guided-studio";
+import { GuidedStudio, type GuidedView, walkedScenes } from "./guided-studio";
+import { viewportBridge } from "./viewport-bridge";
 import {
   STUDIO_WORKSPACE_KEY,
   guidedNextAction,
@@ -32,6 +33,7 @@ const scene = (objects: SceneObject[], discipline: Scene["discipline"] = "stage"
   settings: {}, bounds: { width: 24, depth: 18, height: 12 }, objects,
 });
 afterEach(() => {
+  walkedScenes.clear();
   cleanup();
   viewports.length = 0;
 });
@@ -88,7 +90,10 @@ it("offers one contextual next action", () => {
   expect(guidedNextAction(scene([])).id).toBe("place");
   expect(guidedNextAction(scene([object("Part", { kind: "part" })])).id).toBe("place");
   expect(guidedNextAction(scene([object("Bench 2")], "game")).id).toBe("walk");
-  expect(guidedNextAction(scene([object("Bench 2")])).id).toBe("export");
+  expect(guidedNextAction(scene([object("Bench 2")]))).toMatchObject({ id: "walk", label: "Walk the stage" });
+  expect(guidedNextAction(scene([object("Bench 2")]), { walked: true }).id).toBe("export");
+  expect(guidedNextAction(scene([object("Bench 2")]), { canWalk: false }).id).toBe("export");
+  expect(guidedNextAction(scene([object("Bench 2")], "interior")).id).toBe("export");
 });
 
 it("nudges in plan by 0.1 m, or 1.0 m with Shift", () => {
@@ -123,7 +128,6 @@ function renderGuided(options: { objects?: SceneObject[]; selected?: string[]; v
     tools: { onRehearse: vi.fn(), onExport: vi.fn(), onShare: vi.fn(), onTakes: vi.fn(), onField: vi.fn(), onNewScene: vi.fn(), onDraw: vi.fn() },
     placeKeyAvailable: true,
     guidedRef: ref,
-    walkAvailable: false,
   };
   const view = render(<GuidedStudio {...props} />);
   return { ...view, props, edits, selections, views, workspaces, next };
@@ -135,6 +139,10 @@ it("shows one view, the selection and one next action, with expert controls list
   expect(viewports.at(-1)?.view).toBe("perspective");
   expect(screen.getByText(/All changes saved/)).toBeTruthy();
   expect(screen.queryByRole("tree")).toBeNull();
+  // A stage is walked first; the handoff follows, and walking asks nothing of the page around it.
+  fireEvent.click(screen.getByRole("button", { name: "Walk the stage" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop walking" }));
+  expect(next).toEqual([]);
   fireEvent.click(screen.getByRole("button", { name: "Export handoff" }));
   expect(next).toEqual(["export"]);
   fireEvent.click(screen.getByRole("button", { name: "Scene tools" }));
@@ -143,6 +151,71 @@ it("shows one view, the selection and one next action, with expert controls list
     expect(tools.textContent).toContain(name);
   fireEvent.keyDown(tools, { key: "Escape" });
   expect(screen.queryByRole("region", { name: "Scene tools" })).toBeNull();
+});
+
+it("walks inside Guided from Scene tools: controls give way, Plan becomes 3D and stops the walk, nothing is edited", () => {
+  const { edits, selections, views, next, props, rerender } = renderGuided({ view: "plan", selected: ["Bench 2"] });
+  fireEvent.click(screen.getByRole("button", { name: "Scene tools" }));
+  const walk = screen.getByRole("button", { name: "Walk" }) as HTMLButtonElement;
+  expect(walk.disabled).toBe(false);
+  fireEvent.click(walk);
+  expect(views).toEqual(["perspective"]);
+  rerender(<GuidedStudio {...props} view="perspective" />);
+  if (!screen.queryByRole("group", { name: "Walking the scene" })) throw new Error("the walk ended with the change of view");
+  expect(viewportBridge.get().view).toMatchObject({ restore: true, position: { y: 1.6 } });
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Stop walking" }));
+  expect(screen.queryByRole("toolbar", { name: "Scene controls" })).toBeNull();
+  expect(screen.queryByTestId("guided-selection-bar")).toBeNull();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("group", { name: "Walking the scene" })).toBeNull();
+  expect(viewportBridge.get().view).toBeNull();
+  // It began in Plan, so it ends there, and says so.
+  expect(views).toEqual(["perspective", "plan"]);
+  expect(screen.getByTestId("guided-announcer").textContent).toBe("Stopped walking. Plan is as you left it.");
+  expect(screen.getByRole("button", { name: "Export handoff" })).toBeTruthy();
+  expect([edits, selections, next]).toEqual([[], [], []]);
+});
+
+it("only looks while walking: the canvas has no selection to drag or pick, and shortcuts of hidden controls do nothing", () => {
+  const { views, props, rerender } = renderGuided({ selected: ["Bench 2"] });
+  fireEvent.click(screen.getByRole("button", { name: "Walk the stage" }));
+  expect(viewports.at(-1)).toMatchObject({ selected: [], onSelect: undefined, onEdit: undefined });
+  for (const key of ["p", "X", "K", "N"]) fireEvent.keyDown(document.body, { key, shiftKey: key !== "p" });
+  expect(views).toEqual([]);
+  expect(screen.queryByRole("region", { name: "Scene tools" })).toBeNull();
+  expect(screen.getByRole("group", { name: "Walking the scene" })).toBeTruthy();
+  // Plan, chosen in the middle of a walk, ends it out loud.
+  rerender(<GuidedStudio {...props} view="plan" />);
+  expect(screen.queryByRole("group", { name: "Walking the scene" })).toBeNull();
+  expect(screen.getByTestId("guided-announcer").textContent).toBe("Stopped walking. Plan is open.");
+  expect(viewports.at(-1)).toMatchObject({ selected: ["Bench 2"] });
+  // Coming back from Advanced or Field, the stage is still walked.
+  cleanup();
+  renderGuided();
+  expect(screen.getByRole("button", { name: "Export handoff" })).toBeTruthy();
+});
+
+it("takes a step for a click with no pointer, as a screen reader sends", async () => {
+  renderGuided();
+  fireEvent.click(screen.getByRole("button", { name: "Walk the stage" }));
+  const from = viewportBridge.get().view!.position.z;
+  fireEvent.click(screen.getByRole("button", { name: "Walk forward" }));
+  await waitFor(() => expect(viewportBridge.get().view!.position.z).toBeLessThan(from - 0.2));
+  // One step, then still: two looks a moment apart agree, less than a metre on.
+  let last = NaN;
+  await waitFor(() => { const now = viewportBridge.get().view!.position.z, same = now === last; last = now; expect(same).toBe(true); }, { interval: 300, timeout: 4000 });
+  // 1.4 m/s for a quarter of a second, however slow the frames were.
+  expect(from - last).toBeCloseTo(0.35, 5);
+});
+
+it("says when there is nowhere to stand, closes with Escape, and does not count it as walked", () => {
+  renderGuided({ objects: [object("Block", { kind: "box", position: { x: 0, y: 5, z: 0 }, size: { width: 500, height: 10, depth: 500 } })] });
+  fireEvent.click(screen.getByRole("button", { name: "Walk the stage" }));
+  expect(screen.getByRole("alert").textContent).toContain("no free place to stand");
+  expect(screen.queryByRole("button", { name: "Walk forward" })).toBeNull();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("group", { name: "Walking the scene" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Walk the stage" })).toBeTruthy();
 });
 
 it("hands the kept camera only to 3D: Plan stays a north-up top view", () => {
