@@ -35,6 +35,7 @@ import {
   useViewportBridge,
   viewportBridge,
   type ObjectStats,
+  type ViewOverride,
 } from "./viewport-bridge";
 export type ViewportTool = "select" | "move" | "rotate" | "scale" | "measure";
 export { objectRenderers };
@@ -124,6 +125,8 @@ interface Props {
   cameraPose?: { position: [number, number, number]; target: [number, number, number]; up?: [number, number, number]; fov?: number };
   /** A take preview has its own camera and does not publish to the Studio viewport bridge. */
   isolatedPreview?: boolean;
+  /** A camera local to this viewport. Null keeps the normal orbit. */
+  viewOverride?: ViewOverride | null;
   /** Called once after the first frame with the canvas, for thumbnails. */
   onReady?: (canvas: HTMLCanvasElement) => void;
   /** A loaded model's measured triangles and native box (#9). */
@@ -170,6 +173,7 @@ export function Viewport({
   extras,
   cameraPose,
   isolatedPreview = false,
+  viewOverride,
   onReady,
   onMeasured,
   onDistanceMeasured,
@@ -200,9 +204,9 @@ export function Viewport({
     }>(),
     markerRef = useRef<ViewportMarker[]>([]),
     baseFov = useRef(45),
-    latest = useRef({ onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onDistanceMeasured, onPick, onCamera, onDoubleSelect }),
+    latest = useRef({ onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onDistanceMeasured, onPick, onCamera, onDoubleSelect, viewOverride }),
     cameraState = useRef<{ position: THREE.Vector3; target: THREE.Vector3 }>();
-  latest.current = { onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onDistanceMeasured, onPick, onCamera, onDoubleSelect };
+  latest.current = { onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onDistanceMeasured, onPick, onCamera, onDoubleSelect, viewOverride };
   markerRef.current = markers ?? [];
   const [error, setError] = useState(""),
     [stats, setStats] = useState(""),
@@ -1028,7 +1032,7 @@ export function Viewport({
       if (disposed) return;
       frame = requestAnimationFrame(render);
       if (!isolatedPreview) syncBridge();
-      const view = isolatedPreview ? null : viewportBridge.get().view;
+      const view = isolatedPreview ? null : activeView();
       // Lens view overrides are perspective shots. The plan camera stays orthographic.
       if (view && camera instanceof THREE.PerspectiveCamera) {
         orbit.enabled = false;
@@ -1086,6 +1090,9 @@ export function Viewport({
         last = now;
       }
     };
+    function activeView() {
+      return latest.current.viewOverride === undefined ? viewportBridge.get().view : latest.current.viewOverride;
+    }
     const projected = new THREE.Vector3();
     function placeMarkers() {
       const layer = overlay.current;
@@ -1139,7 +1146,7 @@ export function Viewport({
       if (!isolatedPreview) viewportBridge.registerCapture(null);
       unregisterOrbit?.();
       // A lens view override is temporary; keep the orbit the user left.
-      if (isolatedPreview || !viewportBridge.get().view) {
+      if (isolatedPreview || !activeView()) {
         cameraState.current = {
           position: camera.position.clone(),
           target: orbit.target.clone(),
@@ -1200,6 +1207,7 @@ export function Viewport({
   const bar = metrePixels > 0 ? scaleBarLength(metrePixels) : 0;
   const box = combinedBox(scene.objects.filter((o) => selected.includes(o.id)));
   const bridge = useViewportBridge();
+  const frame = viewOverride === undefined ? bridge.view : viewOverride;
   return (
     <div className="relative h-full min-h-[160px] overflow-hidden" role="group" aria-label="Scene viewport" tabIndex={-1}>
       <div ref={host} className="absolute inset-0" />
@@ -1239,9 +1247,9 @@ export function Viewport({
           ))}
         </div>
       )}
-      {!isolatedPreview && bridge.view?.aspect && <FrameGuides aspect={bridge.view.aspect} label={bridge.view.label} />}
-      {!isolatedPreview && bridge.view && !bridge.view.aspect && bridge.view.label && (
-        <p className="absolute top-3 left-3 bg-background/80 px-2 py-1 text-xs font-mono" data-testid="view-label">{bridge.view.label}</p>
+      {!isolatedPreview && frame?.aspect && <FrameGuides aspect={frame.aspect} label={frame.label} />}
+      {!isolatedPreview && frame && !frame.aspect && frame.label && (
+        <p className="absolute top-3 left-3 bg-background/80 px-2 py-1 text-xs font-mono" data-testid="view-label">{frame.label}</p>
       )}
       {error && (
         <p
