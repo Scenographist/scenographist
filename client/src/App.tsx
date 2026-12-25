@@ -237,7 +237,7 @@ function AuthenticatedApp() {
                   </span>
                 </Link>
               </Button>
-              <CommandPalette />
+              <CommandPalette className="large-text:max-lg:hidden" />
               <WorkspaceHelp />
               <MoreMenu />
               <ShellCommands />

@@ -10,6 +10,7 @@ import {
   CommandGroup,
 } from "@/components/ui/command";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { Command as CommandIcon } from "lucide-react";
 
 const WorkflowSearch = lazy(() => import("./workflow-search"));
@@ -24,14 +25,26 @@ export const GLOBAL_SHORTCUTS = [
 let show: ((from: HTMLElement | null) => void) | undefined;
 export const openCommands = (from: HTMLElement | null) => show?.(from);
 
-export function CommandPalette() {
+/** className: where More takes over from the button at large text. */
+export function CommandPalette({ className }: { className?: string }) {
   const commands = useShortcuts(),
     [open, setOpen] = useState(false),
     [help, setHelp] = useState(false), [tasks, setTasks] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const opener = useRef<HTMLElement | null>(null);
+  const opener = useRef<HTMLElement | null>(null), openedAt = useRef("");
+  const from = (element: Element | null) => {
+    opener.current = element instanceof HTMLElement && element !== document.body ? element : null;
+    openedAt.current = location.pathname;
+  };
+  // What was pressed; its row or button can be gone by now.
+  const giveBack = () => {
+    for (const element of [opener.current, trigger.current]) {
+      if (element?.isConnected) element.focus();
+      if (element && document.activeElement === element) return;
+    }
+  };
   useLayoutEffect(() => {
-    show = (from) => { opener.current = from; setOpen(true); };
+    show = (element) => { from(element); setOpen(true); };
     return () => { show = undefined; };
   }, []);
   useLayoutEffect(() => {
@@ -45,7 +58,8 @@ export function CommandPalette() {
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        if (tasks) { setTasks(false); trigger.current?.focus(); return; }
+        if (tasks) { setTasks(false); giveBack(); return; }
+        if (!open && !help) from(document.activeElement);
         setOpen((v) => !(v || help));
         setHelp(false);
       } else if (
@@ -53,6 +67,7 @@ export function CommandPalette() {
         !(e.target as Partial<HTMLElement> | null)?.closest?.("input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=combobox]")
       ) {
         e.preventDefault();
+        if (!open && !help) from(document.activeElement);
         setHelp((v) => !v);
       } else if (!open && !help && !tasks) handleShortcut(e);
     };
@@ -61,17 +76,18 @@ export function CommandPalette() {
   }, [open, help, tasks]);
   return (
     <>
-      <Button ref={trigger} type="button" variant="outline" size="sm" className="h-11 min-w-11 md:h-8 md:min-w-0 large-text:max-lg:hidden" aria-label="Open commands ⌘K" aria-haspopup="dialog" aria-expanded={open || help} aria-keyshortcuts="Control+K Meta+K" onClick={() => openCommands(trigger.current)}>
+      <Button ref={trigger} type="button" variant="outline" size="sm" className={cn("h-11 min-w-11 md:h-8 md:min-w-0", className)} aria-label="Open commands ⌘K" aria-haspopup="dialog" aria-expanded={open || help} aria-keyshortcuts="Control+K Meta+K" onClick={() => openCommands(trigger.current)}>
         <CommandIcon aria-hidden />
         <span className="hidden sm:inline">Commands</span>{" "}<kbd aria-hidden="true" className="hidden sm:inline ml-2 text-xs">⌘K</kbd>
       </Button>
       <CommandDialog
         open={open || help}
         title={help ? "Keyboard shortcuts" : "Commands"}
-        // Closed without a command that took the focus somewhere: back to what was pressed.
+        // Closed without a command that took the focus somewhere: back to where it was. A page
+        // that a command opened chooses its own first focus.
         onCloseAutoFocus={() => {
-          if (!tasks && (!document.activeElement || document.activeElement === document.body)) opener.current?.focus();
-          opener.current = null;
+          if (tasks || !opener.current || location.pathname !== openedAt.current) return;
+          if (!document.activeElement || document.activeElement === document.body) giveBack();
         }}
         onOpenChange={(v) => {
           setOpen(v);
@@ -134,7 +150,7 @@ export function CommandPalette() {
           )}
         </CommandList>
       </CommandDialog>
-      {tasks && <Suspense fallback={null}><WorkflowSearch open={tasks} onOpenChange={isOpen => { setTasks(isOpen); if (!isOpen) requestAnimationFrame(() => trigger.current?.focus()); }} onReturn={() => trigger.current?.focus()} /></Suspense>}
+      {tasks && <Suspense fallback={null}><WorkflowSearch open={tasks} onOpenChange={isOpen => { setTasks(isOpen); if (!isOpen) requestAnimationFrame(giveBack); }} onReturn={giveBack} /></Suspense>}
     </>
   );
 }

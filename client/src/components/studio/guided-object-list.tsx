@@ -88,7 +88,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   useDisplayUnits();
   const ids = useId();
   const [filter, setFilter] = useState("");
-  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false), [finding, setFinding] = useState(false);
   const [measureTo, setMeasureTo] = useState("");
   const visit = useRef<VisitHandle>(null);
   const [edges, setEdges] = useState({ previous: false, next: false });
@@ -184,7 +184,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
 
   const find = (
     <input type="search" aria-label={rooms ? "Find objects by name or room" : "Find objects by name"} placeholder={!rooms ? "Find by name" : mobile ? "Name or room" : "Find by name or room"} value={filter}
-      onChange={(event) => setFilter(event.target.value)}
+      onChange={(event) => setFilter(event.target.value)} onFocus={() => setFinding(true)} onBlur={() => setFinding(false)}
       className={cn("min-w-0 rounded-[3px] border bg-background px-2 py-1", mobile ? "min-h-11 flex-1" : "w-full")} />
   );
   const row = (object: SceneObject) => {
@@ -206,7 +206,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
                 <StatusDot status={object.status} decorative />
                 {/* The name keeps its own width: what does not fit beside it wraps below. */}
                 <span className={cn("min-w-0 max-w-[calc(100%-1rem)] flex-auto truncate", on && "text-primary")} title={object.name}>{object.name}</span>
-                <span id={`${ids}-${object.id}`} className="ml-auto shrink-0 text-right text-muted-foreground">
+                <span id={`${ids}-${object.id}`} className={cn("ml-auto shrink-0 text-right text-muted-foreground", large && "flex max-w-full flex-wrap justify-end")}>
                   {/* Status in words too: the dot alone is colour. */}
                   <span className="mr-1">{object.status}</span>
                   {changed && <span className="mr-1 text-foreground">edited</span>}
@@ -236,7 +236,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
         </Button>
       </div>
       {!leadLast && lead}
-      {large && (optionsOpen || filter) && <div className="flex">{find}</div>}
+      {large && (optionsOpen || filter || finding) && <div className="flex">{find}</div>}
       {optionsOpen && (
         <div id={`${ids}-options`} role="region" aria-label="Object options" className="space-y-2 rounded-md border p-2"
           onKeyDown={(event) => {
