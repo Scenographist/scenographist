@@ -2,7 +2,7 @@
 
 This page helps the owner fill in the register in [#439](https://github.com/Scenographist/scenographist/issues/439). **That register is the only place a decision counts.** Nothing here is an approval, and no agent fills in a "Recorded" cell.
 
-State read on 23 December 2026: every "Recorded" cell in #439 is blank and its change log is empty.
+State read on 25 December 2026: every "Recorded" cell in #439 is blank and its change log is empty.
 
 ## Reported in a working session, not recorded
 
@@ -23,7 +23,7 @@ These seven unblock the most work, in this order.
 | Key | Question | Options | What each leads to | Needed before deciding | Unblocks |
 |---|---|---|---|---|---|
 | D1, D23 | Is hosted AI switched off for good, and when do users see it? | (a) Record D1 and a date, a notice and the credit treatment. (b) Record D1 now and D23 later. | (a) allows the final cutover. (b) allows replacement text and quarantine work; users see no change. | The draft notice in #440 | #372, #440, #442 |
-| D5 | Which GPU API do our render kernels use? | (a) Headless WebGPU on Vulkan. (b) Raw Vulkan. (c) CUDA. | (a) less code, but third-party prebuilt binaries to register. (b) more of our own code, fewer binaries. (c) NVIDIA only, and needs D24 first. | The #444 comparison, with every binary in the #441 register | #446, #391, #392, #447 |
+| D5 | Which GPU API do our render kernels use? | (a) Headless WebGPU on Vulkan. (b) Raw Vulkan. (c) CUDA. | (a) less code, but third-party prebuilt binaries to register. (b) more of our own code, fewer binaries. (c) NVIDIA only, and needs D24 first. | Every binary in the #441 register. The software comparison is done and favours neither (a) nor (b). | #446, #391, #392, #447 |
 | D24 | Which NVIDIA terms are accepted, and do we ship the driver? | (a) Use the provider's boot image and ship nothing. (b) Ship the driver or runtime ourselves. | (a) the driver stays outside our digest. (b) needs redistribution rights and a larger bundle. | NVIDIA's terms read at source and entered in #441 | #447, the first rental |
 | D10b, D12 | Who builds the worker bundle, and who holds the signing key? | Build: hosted CI, an owner machine, or a rented CPU machine. Key: a hardware token, an offline machine, or a key service. | Hosted CI puts a third party in the build path. A rented builder needs its own approval. A key service is a new dependency (D8). | None. The review tool and the signing interface exist, with an empty list of trusted keys. | #447, enrolment outside tests |
 | D17a, D17b | Which non-production environment, and what may Cloudflare cost? | An isolated staging environment with a ceiling per data class, or none yet. | Without it, fleet routes answer only in tests, so no real node can enrol. | A storage estimate per data class | #376, #381, #388, #390, #450 |
@@ -72,3 +72,73 @@ Each default is the closed one, so a later decision opens something instead of c
 - Assignments accept scene files only, not weights or datasets.
 - No GPU renderer is compiled in, and every shipped recipe is a CPU recipe.
 - A cloud node refuses to start until its proxy checks are measured.
+
+## Eleven infrastructure decisions, ready to act on
+
+For each: what must exist first, the choices, and how to show that the choice works. **None is decided.** Record an answer in #439.
+
+### 1. Provider, account and region (D2a, D3)
+
+- **First:** the private criteria and subprocessor records from [the review template](raw-gpu-provider-review.md).
+- **Options:** (a) a large general cloud: fine-grained tokens and regions, often a wait for GPU quota. (b) a GPU-focused provider with whole virtual machines: check token scope and proof of deletion with care. (c) owned hardware: no rental, but it does not complete #415. Container marketplaces and serverless endpoints do not qualify.
+- **Qualify:** at zero spend, show that a read-only token can list, that it cannot create, and that the limit in the next decision is visible in the account. Create nothing.
+
+### 2. Spending limit (D2b)
+
+- **First:** a dated offer, so that `estimateBound` can compute the worst case up to the shutdown time, with disks and transfer.
+- **Options:** (a) a prepaid balance equal to the limit. (b) a provider-side stop set when the machine is created, plus our limit. (c) our own sweep only, which the template allows only when it is rehearsed first. A budget alert is not a limit.
+- **Qualify:** the approval step must refuse a total one unit too low. Later, the bill must be at or below the total.
+
+### 3. Hosted execution cutover (D1, D23)
+
+- **First:** the notice drafted in #440 and the treatment of unused credits.
+- **Options:** (a) one date for everything. (b) capability by capability, each with its manual path first. (c) record the direction now and the date later.
+- **Qualify:** switch the policy in a non-production environment. New hosted work must be refused, running work must settle once, and old assets must still open.
+
+### 4. Driver redistribution and licensing (D24)
+
+- **First:** the driver and runtime terms read at source and entered in #441.
+- **Options:** (a) use the driver in the provider's boot image and ship nothing. (b) install it at boot from the vendor. (c) put it in our bundle, which needs redistribution rights.
+- **Qualify:** the review must find no vendor file in the bundle for (a) and (b). Every run records driver version and boot image.
+
+### 5. Runtime framework (D5, D25)
+
+- **First:** nothing more in software. Both render candidates passed [all twelve kernels](backend-spike.md#all-twelve-kernels) with identical results, on a software device.
+- **Options for rendering (D5):** headless WebGPU, raw Vulkan or CUDA. **For models (D25):** our own kernels or a named framework. They are separate decisions.
+- **Qualify:** the same kernel cases on the approved GPU, with its real rasteriser and at least 8 bits of sub-pixel precision, then the still against the CPU reference. Register every binary first.
+
+### 6. Signing authority (D12, D10b)
+
+- **First:** a named person who holds the key, and a second one who can revoke it.
+- **Options:** (a) a hardware token. (b) an offline machine. (c) a key service, which also needs D8. The builder should not be the signer.
+- **Qualify:** the holder makes the key, not an agent. Sign one bundle, review it on another machine, then revoke a trial key and show that the same bundle is refused.
+
+### 7. Network isolation and metadata access (#448)
+
+- **First:** the two exact origins a node may reach, from D17a.
+- **Options:** (a) a proxy on the node with the host firewall. (b) the provider's firewall plus a proxy, if it can filter by host name. (c) recipes without a network and an agent with open egress, which today's gate refuses.
+- **Qualify:** on a local virtual machine first. All eight checks in [boot posture](fleet-boot-posture.md) must pass, with a third host behind the same network as the negative case. Then the same on the first node, before its code is read.
+
+### 8. Worker enrolment (D27, D13)
+
+- **First:** D17a, and the operator action list in #130.
+- **Options:** (a) one code from an operator for each node. This is today's rule. (b) automatic codes within a node limit and a spending limit. (c) codes tied to a provider's machine identity, where one exists.
+- **Qualify:** a used, expired or voided code, an unapproved bundle and a revoked node must all be refused in the approved environment.
+
+### 9. Hardware capability attestation (no key yet)
+
+- **First:** the owner decides what a customer may be told. The device a node reports is its own statement.
+- **Options:** (a) trust the report and compare the image with the CPU reference. This is today's rule, labelled `unqualified-gpu-report`. (b) add known-answer kernel runs and timing, which are harder to fake but prove nothing cryptographically. (c) hardware attestation, only on GPUs and hosts that offer it. It needs a new key in #439, vendor terms and a verifier.
+- **Qualify:** a node that lies about its GPU must fail. For (b), run the kernel cases on a software device that claims to be a GPU. For (c), reject a replayed and an altered report.
+
+### 10. Storage retention and cleanup (D20, D17b)
+
+- **First:** a size estimate for each data class.
+- **Options:** one period for each class: staging, attempt logs, released renders, bundles and backups. Staging and logs need an answer before the first rental. The rest can follow.
+- **Qualify:** in the approved environment, put one object of each class past its period. It must go, a released render must stay, and the receipt must list both.
+
+### 11. External receiver tooling (D31, D26)
+
+- **First:** a named person who did not make the scene, and the tool and version they use.
+- **Options:** (a) a still or scene pack opened in a 3D tool. (b) an image sequence with a sidecar in a film tool. (c) a review video, which needs D26 for its codec.
+- **Qualify:** the receiver reports the 2.20 m opening, the shifted cue time and the take digest without help, and records tool, version and date.

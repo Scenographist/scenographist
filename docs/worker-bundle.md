@@ -26,6 +26,12 @@ Measured on 24 December 2026: 134 MiB, of which Node is 120 MiB, in about 550 fi
 
 `native/cloud/bundle-pack.test.ts` builds the same bundle with the Node that runs the test, boots it through `bootstrap.sh`, enrols it and renders a still. In CI that copy lives for the length of the test and is never kept. A bundle for real nodes still waits for D10b.
 
+An independent check on 25 December 2026 built it twice from separate downloads and folders, with the same bytes each time. [The record](evidence/worker-bundle/independent-rebuild.json) lists what was verified at source and what was not. It found four ways to run code from outside the bundle, or to read the host's files from a recipe. They are closed, and `native/cloud/bundle-independent.test.ts` covers them.
+
+## Install it
+
+Unpack the bundle as one user and run the agent as another, ordinary user who cannot write to that folder. The agent checks the files only when it starts. `bin/agent` drops every setting it does not know, so set nothing else in its environment and expect it to have effect.
+
 ## Review before approval
 
 `native/cloud/bundle-review.ts` decides whether a bundle may be approved. It rebuilds the tar from its own manifest and requires the same bytes, refuses links, repeated names and anything after the end, looks for secrets and hosted registries, and checks an Ed25519 signature against a list of trusted keys. A bundle with any finding stays in quarantine. Findings name the file and the kind of problem, never the value.
@@ -48,6 +54,7 @@ The control plane keeps its own list of approved digests in `fleet_releases` (lo
 ## Threat note
 
 - **The digest a node reports is a self-report, not attestation.** It helps find drift and keep an inventory. A compromised node can report any digest.
+- The start check finds damage and drift. It is part of the bundle, so it cannot stop someone who can write to the installed folder.
 - The boot check stops a changed or truncated object in storage or in transit. It does not stop an attacker who can change the launch request, because that request carries the expected digest.
 - Trust in the provider's host, boot image, guest agents and driver remains. It is residual risk for the owner to accept, not something this check removes.
 - The download link grants access for its lifetime. The script reads it from the environment, removes it before starting the agent, passes it to `curl` through standard input and never prints it. Provider staff who can read a launch request can still see it.

@@ -1,6 +1,6 @@
 # What each GPU infrastructure issue still needs
 
-State on 24 December 2026, for the 30 issues of the first-party GPU work. "Software" means it ran on CPUs in local emulation. No issue here has GPU evidence. Decision keys are explained in [the decision register](gpu-decision-register.md), and the steps are in [the runbooks](gpu-runbooks.md).
+State on 25 December 2026, for the 30 issues of the first-party GPU work. "Software" means it ran on CPUs in local emulation. No issue here has GPU evidence. Decision keys are explained in [the decision register](gpu-decision-register.md), and the steps are in [the runbooks](gpu-runbooks.md).
 
 Only [#443](https://github.com/Scenographist/scenographist/issues/443) appears to meet its acceptance. The owner should check it before closing, because two rows of the template say "Owner decides" where the issue asks for yes or no.
 
@@ -17,16 +17,16 @@ Only [#443](https://github.com/Scenographist/scenographist/issues/443) appears t
 | #392 film sequence | 24 CPU frames, with only frame 12 repeated | D26, a GPU run, and an import into a named film tool |
 | #393 sound synthesis | A seamless two-second ambience as an agent job, no model | D9 for a model. A listening check across the seam, and a measured run on a named owned node. |
 | #394 first specialist | Baseline rules only | #375 frozen, D6, D25, then training under an approved plan |
-| #415 first rental | Fake-provider rehearsal, runbooks | Every offline gate in #439, then D2b |
+| #415 first rental | [The whole procedure as code](gpu-commissioning-runbook.md), rehearsed on a made-up provider with CPU stills | Every offline gate in #439, then D2b |
 | #439 decisions | The decision register page | The owner's entries |
 | #440 direction text | Inventory and proposed wording | D1, D23, then the owner applies the text |
 | #441 licence register | Register and CI check | The accepted list, `sharp`, D24, D29, FFmpeg, and seven packages that state no licence |
 | #442 quarantine | Candidate list and check | D1, D23, FFmpeg |
 | #443 provider criteria | Template, subprocessor record, account checklist | The owner's review |
-| #444 backend comparison | Software-device comparison of kernels | Every binary in the register, then the comparison as a CI job |
-| #446 GPU renderer | Nothing on purpose: no GPU renderer is compiled in | D5 before any kernel work |
-| #447 worker bundle | A real CPU bundle: repeatable, measured, reviewed, booted and enrolled in local emulation | D10b, D24, D12, D17b, D5. A signature, a store, Node in the #441 register, and a boot on a rented machine. |
-| #448 node security | Recipes with no network, no privileges and no view of the agent. Memory, process, processor, time and disk limits stop a recipe with the reason. | The proxy and metadata checks on a local VM, then on the first rented one. Scratch on a volume keyed only in memory. The limits are sampled, not set in the kernel. |
+| #444 backend comparison | Both candidates pass all twelve kernels on a software device | Every binary in the register, then the comparison as a CI job |
+| #446 GPU renderer | [Exact specifications](render-kernels.md), CPU references and conformance tests for the twelve kernels. No GPU renderer is compiled in, on purpose. | D5, then the kernels on the chosen GPU API |
+| #447 worker bundle | A real CPU bundle: rebuilt independently with the same bytes, measured, reviewed, booted and enrolled in local emulation | D10b, D24, D12, D17b, D5. A signature, a store, Node in the #441 register, and a boot on a rented machine. |
+| #448 node security | Recipes with no network, no privileges and no view of the agent or the host's files. Memory, process, processor, time and disk limits stop a recipe with the reason. | The proxy and metadata checks on a local VM, then on the first rented one. Scratch on a volume keyed only in memory. The limits are sampled, not set in the kernel. |
 | #449 sweeps and caps | Fake-provider drills. The admin page lists what a sweep removed or could not remove. | D28, D19 and the cap values. Alert records on the admin page. |
 | #450 IDs and logs | Request, job, attempt and node IDs line up; failure kind and last step are stored. Each attempt has one log without free text. [Losing a node and claim times](gpu-fleet-measurements.md) are measured on the CPU fixture. | D20 for how long logs are kept, and the lifecycle rule. The node count and limit for the load test. A CI check against hosted observability services. |
 | #451 automatic nodes | Fake-provider provisioning | D27, D28. Off by default. |
@@ -34,5 +34,5 @@ Only [#443](https://github.com/Scenographist/scenographist/issues/443) appears t
 | #453 remove old adapters | Nothing deleted. Stored drafts now open without a current model price. | D16, D29, after #31 and #442 |
 | #454 weights and data rights | Assignments cannot carry weights or data. CI refuses hub tokens and downloads. | D6, D17b, and the ingest store with its rights records |
 | #455 train and infer | Nothing on purpose | D25 before even the toy model |
-| #456 second provider | The adapter interface only | A first provider in use, then D2a and D2b again |
+| #456 second provider | The same procedure passes on two made-up providers with only another adapter | A first provider in use, then D2a and D2b again |
 | #479 SAM 3D on a GPU | Nothing | A GPU runner and spending approval, or retirement if D6 rules the model out |

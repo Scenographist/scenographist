@@ -6,11 +6,11 @@ Run the software checks with `node --import tsx --test native/agent/*.test.ts na
 
 ## Recipe isolation
 
-With `"recipeIsolation": "required"` in its configuration, the agent runs each recipe through `native/agent/isolate.sh` in fresh Linux user, mount, network, IPC and process namespaces. The recipe has no network at all, runs as user 65534 without capabilities, can write only to its own attempt folder, and cannot see the agent's identity, other attempts or the agent's processes. Everything it starts ends with it.
+With `"recipeIsolation": "required"` in its configuration, the agent runs each recipe through `native/agent/isolate.sh` in fresh Linux user, mount, network, IPC and process namespaces. The recipe has no network at all, runs as user 65534 without capabilities and can write only to its own attempt folder. Its file system holds the system programs in `/usr`, the installed bundle and that folder. Nothing else on the host is there: no private file, no socket file, no `/etc`, no other attempt and no agent process. Everything it starts ends with it.
 
-Before enrolling, the agent runs a probe in the same way. It must fail to reach a port that is open on the host, both metadata addresses and an outside address, and fail to read a file placed beside the identity. If the probe fails or cannot run, the agent does not start.
+Before enrolling, the agent runs a probe in the same way. It must fail to reach a port that is open on the host, both metadata addresses, an outside address and a socket file, and fail to read a private file on the host and one placed beside the identity. If the probe fails or cannot run, the agent does not start.
 
-This is stricter than the proxy rule in #448 for recipes, because the agent moves their files for them. It does not replace the proxy: the agent's own traffic still needs it, so a cloud node stays refused with the three proxy checks unmeasured. It sets no memory or process limit, is not a VM boundary, and was tested on a Linux container, not on a rented machine.
+This is stricter than the proxy rule in #448 for recipes, because the agent moves their files for them. It does not replace the proxy: the agent's own traffic still needs it, so a cloud node stays refused with the three proxy checks unmeasured. A GPU recipe will also need the driver's device files and libraries added to that file system by name. None is shown today. It sets no memory or process limit, is not a VM boundary, and was tested on a Linux container, not on a rented machine.
 
 | Baseline item | Gate | Evidence required |
 | --- | --- | --- |
