@@ -23,7 +23,13 @@ Tests: `worker/test/xr-vr.test.ts`. Fixtures: `tests/fixtures/xr/landmarks.ts`, 
   - Offers a Seated/Standing choice and requests a session only when clicked.
   - Without WebXR the button is `aria-disabled` and its description routes to the desktop review.
   - On exit, or a cancelled or refused request, focus returns to *Enter VR*.
-  - It is not mounted in Studio or Review yet; that is the shell owners' decision.
+  - A shared review shows it under **Headset review** once the browser reports immersive VR. It walks the take on screen and starts at the chosen stop or viewpoint.
+- **`client/src/lib/xr-present.ts`:** draws the review's own three.js scene into the headset, once per eye. It loads only when someone enters VR.
+  - A rig group follows `VrController.rig`, and three.js reads the same reference space as the controller, so the picture and the pose agree.
+  - The trigger moves to the ringed floor spot, or to a stop within 0.75 m of it. The thumbstick turns one step per push. **Exit VR** hangs low on the left of the first view.
+  - The desktop view pauses during VR and catches up with the window size afterwards.
+  - If the page loses its graphics context, the session ends by itself, because there is nothing left to draw. Checked with an emulated headset only.
+  - If drawing cannot start, the session ends and the desktop review stays.
 - **`client/src/lib/xr-take.ts`:** a read-only adapter. With GET requests only, it loads `/api/takes/:id` and that take's viewpoints, and returns the frozen `XrWorld`. A missing take is an error; there is no fallback to the live scene.
 - **`VrController`:**
   - `setPosture` changes only height, keeping world scale and landmarks.

@@ -254,7 +254,7 @@ export default function Studio() {
     if (!id) return;
     setHeaderActions({
       rightElement: (
-        <Button variant="outline" size="sm" onClick={() => setTakesOpen(true)}>
+        <Button variant="outline" size="sm" className="touch:min-h-11" onClick={() => setTakesOpen(true)}>
           Takes <kbd className="ml-2">T</kbd>
         </Button>
       ),
@@ -524,7 +524,7 @@ export default function Studio() {
             <p role="status">Loading scenes…</p>
           ) : projects.error || scenes.error ? (
             <p role="alert">
-              {projects.error?.message ?? scenes.error?.message}
+              {serverReason((projects.error ?? scenes.error)!.message)}
             </p>
           ) : scenes.data?.length ? (
             <div className="grid md:grid-cols-3 gap-4">
@@ -647,7 +647,7 @@ export default function Studio() {
       .catch((e: Error) =>
         setRailRows((rows) => [
           ...rows,
-          { time: new Date().toISOString(), message: `Undo failed: ${e.message}`, failed: true },
+          { time: new Date().toISOString(), message: `Undo failed: ${serverReason(e.message)}`, failed: true },
         ]),
       );
   undoRail.current = undo;
