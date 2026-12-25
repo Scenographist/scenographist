@@ -1,0 +1,39 @@
+# Local supervisor (SCENO-INT-31, #611)
+
+`scripts/intelligence/supervisor.mjs` opens the parts of a local agent together and refuses to start without the protections each part leaves to its caller. It holds no key, starts no model, opens no connection and accepts no work: a finished patch goes to independent review.
+
+| Part | What the supervisor adds |
+| --- | --- |
+| Claims, leases, used approvals ([team.md](team.md)) | A checkpoint, now supported by `TeamStore` |
+| Verified memory ([memory-store.md](memory-store.md)) | Its required checkpoint, kept with the others |
+| Signed generations ([generation-sync.md](generation-sync.md)) | A checkpoint, which that store leaves optional |
+| Agent session ([agent-session.md](agent-session.md)) | Its knowledge and kill switch, which the caller can't replace |
+| Failure classifier ([intermittence.md](intermittence.md)) | A repair is learned only if its failure was consistent before it |
+| API map ([api-map.md](api-map.md)) | `search_repo` with `{"route": "GET /api/…"}`, for the pinned commit only |
+| Loopback runtime ([local-runtime.md](local-runtime.md)) | Works as a session's adapter |
+
+## Rules
+
+- **Four private directories**, for claims, memory, generations and checkpoints. Each belongs to the supervisor's user, nobody else can open it, and none is inside another or inside the repository.
+- **Approved branches only.** A task starts only if its base commit is on a branch the operator listed by full name, such as `refs/remotes/origin/main`. Search and reads are pinned to that commit, so text from an unmerged branch is never evidence. The local clone decides: fetch first.
+- **Knowledge** can be asked for `retrieval` or `repair-guidance`, never training. Learned repairs are read through `LearningLoop`, so an operator's rollback or a revocation takes effect at the next read.
+- **Restoring**: a store put back to an older copy is refused as `store-restored`.
+
+## What it does not protect against
+
+- **Someone who restores a store and the checkpoints together**, or who can write to both. Keep the checkpoint directory out of the backup set that holds the stores, and on another disk where possible. Protection from another process of the same user needs a separate operating system account, which the operator sets up.
+- **Deleting a generation store and its checkpoint together** looks like a new store. Nothing is readable then.
+- **A supervisor killed while writing** leaves its lock directory. Remove it by hand once no supervisor is running. The next open settles on whichever side of the write the file holds.
+- **Text in a merged file can still mislead a model.** The session treats it as data, and a forbidden action ends the session, but a wrong answer needs a reviewer to catch it.
+
+## Checks and removal
+
+```bash
+node --test scripts/intelligence/supervisor.test.mjs
+```
+
+A script answers in place of a model, over a real HTTP connection on `127.0.0.1`. Keys, runs and scores are made up. This is evidence that the parts fit and refuse. It is not evidence of any agent's ability, or for any level.
+
+`SUPERVISOR_KILLS=60` runs the interrupted-write test for longer.
+
+To remove it, revert the commit. Nothing imports the supervisor. A `team.json` written with a checkpoint stays readable without one.
