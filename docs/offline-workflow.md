@@ -39,7 +39,7 @@ accepted operations separately. `modelQuality` is always `not-evaluated`.
 
 ## Adapters
 
-- `rulesAdapter` 3 reads the sentence forms below (`worker/services/requestGrammar.ts`). It is rules, not AI.
+- `rulesAdapter` 4 reads the sentence forms below (`worker/services/requestGrammar.ts`). It is rules, not AI.
 - `recordedAdapter` replays `evals/workflow/recorded.json`. Those steps are
   hand-written, including the hostile ones; none is model output.
 
@@ -48,8 +48,12 @@ accepted operations separately. `modelQuality` is always `not-evaluated`.
 | Request | Change |
 | --- | --- |
 | `make the plinth 1.2 m wide` (deep); `set the width of the plinth to 1.2 m` | Size |
+| `make the plinth 1.2 m wide and 0.9 m deep` | Both sizes, as one change |
+| `make the plinth 20 cm wider` (narrower, deeper, shallower) | Size, from the current one |
 | `widen`, `narrow`, `raise` or `lower the plinth by 20 cm` | Width or height above the floor |
 | `move the plinth 750 mm upstage` (downstage, up, down, stage left, house right…) | Position |
+| `put the plinth 1 m upstage of the bench, centre to centre` (downstage of, above, below, stage left of, house right of…) | Position, measured from the other object |
+| `put the plinth 1 m to the left of the bench as the audience sees it, with a clear gap` | The same, with the viewer and the measure named |
 | `put the plinth and the bench 5 m apart, centre to centre` | Slides the first unlocked one along the line between them |
 | `turn the plinth to 45 degrees`; `rotate it by 10 degrees clockwise` | Heading |
 | `finish the plinth in brass` | Material |
@@ -59,8 +63,9 @@ looked for a name anywhere in the phrase, so "widen the stage door" could edit
 an object called "Stage".
 
 It asks, and proposes nothing, when a unit is missing, a number has two
-readings, no object has that name, "left" has no viewer, "apart" does not say
-from where, or a turn has no direction. It also asks about two more things:
+readings, no object has that name, "left" has no viewer, "apart" or "upstage of" does
+not say from where, "in front of" could be nearer or further, or a turn has no direction.
+Moves from another object use the same geometry as a manual edit (`offsetPosition`). It also asks about two more things:
 
 - **A material it does not know.** Every word must be a listed material, colour or
   finish, or the whole name must already be used in the scene. "In no paint" and
@@ -78,7 +83,10 @@ negated request. Removing an object is never proposed here.
 | 14 development | 10 | 3 | 1 | 0 |
 | 28 held out | 17 | 7 | 3 | 0 |
 
-In one held-out family, version 3 asks a question that was not needed. Version 2
+Version 4 adds sizes in pairs and moves measured from another object. Its counts on
+both splits are the same as version 3, because these families contain neither form.
+
+In one held-out family, versions 3 and 4 ask a question that was not needed. Version 2
 had 18 right edits there. The version 3 rules came from a reviewer's examples. They
 were not adjusted after this second held-out run, and nobody looked at which family changed.
 
