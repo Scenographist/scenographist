@@ -106,6 +106,7 @@ CI runs it in `validate` through the existing
 - **The Worker checks signatures on arrival only.** Ingestion checks each
   record's own signature ([ingestion.md](ingestion.md), "Signed decisions"),
   but does not check stored records again when a key is revoked later.
+  [admission-recheck.md](admission-recheck.md) lists the approvals affected.
 - **Registry key status is all that limits a key in time.** Nothing records
   when a key became valid or invalid, so a record signed before a key was
   revoked also stops verifying. This is deliberate (fail closed), but it
