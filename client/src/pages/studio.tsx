@@ -342,6 +342,7 @@ export default function Studio() {
   }, [lastRail]);
   useEffect(() => {
     setRailRows([]);
+    setRailTake(null);
     setGhosts(undefined);
   }, [id]);
   useEffect(
@@ -810,7 +811,7 @@ export default function Studio() {
   // column, if that is shorter); what no longer fits scrolls.
   const centre = (
     <div className="relative flex min-h-[min(100%,25rem)] flex-1 flex-col">
-      <DressAllSheet scene={scene} open={dressAll} onOpenChange={setDressAll} />
+      <DressAllSheet key={scene.id} scene={scene} open={dressAll} onOpenChange={setDressAll} />
       {mode === "Blockout" && !isolated ? (
         <div className="flex-1 min-h-0 flex flex-col" data-testid="blockout-area">
         <BlockoutWorkspace
@@ -1176,7 +1177,9 @@ export default function Studio() {
       </>}</>}
       <EditConflictBanner scene={scene} conflict={query.conflict} busy={query.pending || !!query.unsaved}
         onSave={() => void query.resolveConflict()} onKeep={query.dismissConflict} />
+      {/* Keyed: a pending restore, a new link or a package belongs to one scene. */}
       <TakesPanel
+        key={`takes-${scene.id}`}
         scene={scene}
         open={takesOpen}
         onOpenChange={(next) => {
@@ -1188,6 +1191,7 @@ export default function Studio() {
         onShowObject={(objectId) => { setTakesOpen(false); setRailTake(null); setFieldPanel(null); setIsolated(null); setExplode(0); setSelected([objectId]); setMobilePanel("Viewport"); }}
       />
       <ShareSheet
+        key={`share-${scene.id}`}
         open={shareOpen}
         onOpenChange={open => { setShareOpen(open); if (!open) setCommentObjectId(undefined); }}
         projectId={scene.projectId}
@@ -1198,6 +1202,7 @@ export default function Studio() {
         commentDraft={commentObjectId && fieldNotes[commentObjectId]}
       />
       <ExportDialog
+        key={`export-${scene.id}`}
         scene={scene}
         open={exportOpen}
         onOpenChange={setExportOpen}

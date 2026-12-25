@@ -76,3 +76,24 @@ test("a proposal stays with its scene", async ({ page, context }) => {
   await expect(command).toHaveValue("");
   expect([await x(lobby.id), await x(stage.id)]).toEqual([0, 0]);
 });
+
+test("a restore waiting for an answer stays with its scene", async ({ page, context }) => {
+  const { project } = await setup(page, context, "command-field-scenes");
+  const lobby = await newScene(context, project.id, "Lobby"), stage = await newScene(context, project.id, "Main stage");
+  const path = `/api/scenes/${stage.id}`;
+  // The last edit is in no take, so restoring the current one asks first.
+  expect((await context.request.post(`${path}/takes`, { data: {} })).ok()).toBe(true);
+  const { revision } = await (await context.request.get(path)).json() as Scene;
+  expect((await context.request.post(`${path}/ops`, { data: { baseRevision: revision, ops: [{ type: "move", id: "bench", position: { x: 1, y: 0.5, z: 0 } }] } })).status()).toBe(200);
+  await page.goto(`/studio/${lobby.id}?workspace=advanced`);
+  await expect(page.getByRole("combobox", { name: "Command" })).toBeVisible();
+  await page.evaluate((to) => window.history.pushState(null, "", to), `/studio/${stage.id}?workspace=advanced`);
+  await expect(page.getByText("Main stage").first()).toBeVisible();
+  await page.getByRole("button", { name: /^Takes/ }).first().click();
+  await page.getByRole("listitem").filter({ hasText: "Working scene changed" }).getByRole("button", { name: "Restore", exact: true }).click();
+  const ask = page.getByRole("alertdialog", { name: /Restore Take \d+ over the working scene/ });
+  await expect(ask).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(lobby.id));
+  await expect(ask).toHaveCount(0);
+});
