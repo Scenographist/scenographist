@@ -966,7 +966,8 @@ const KEPT = ["projects", "scenes", "takes", "review_links", "review_comments", 
 describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => `/api/scenes/${a.scene}`]] as const)("a deleted %s", (kind, path) => {
   // Records that belong to the account, not to the project or scene, and the way back.
   const apart = (route: string) => /\/api\/(tasks|sprints|tokens|assets|deleted)\//.test(route) ||
-    (kind === "scene" && /\/api\/(projects|chats|breakdowns)\//.test(route));
+    // The fixture's receipt is for another scene of the same project.
+    (kind === "scene" && /\/api\/(projects|chats|breakdowns|scene-creations)\//.test(route));
   it("answers its owner as unknown on every route, link and token, shows in no list, and comes back whole", async () => {
     const reads = routesOf("owner").filter((r) => r.startsWith("GET ") && !apart(r) && !r.endsWith("/live"));
     const statuses = async () => Promise.all(reads.map(async (r) => `${r}: ${(await send(...ownerRequest(r, a), alice)).status}`));
@@ -978,6 +979,9 @@ describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => 
     for (const route of routesOf("owner").filter((r) => !apart(r))) {
       const res = await send(...ownerRequest(route, a), alice);
       const status = res.status, text = await res.text();
+      // A creation receipt is the account's own. "Not found" there means nothing was saved, which
+      // would be untrue (#543), so it says deleted, and nothing else.
+      if (route === "GET /api/scene-creations/:id" && status === 200 && text === '{"state":"deleted"}') continue;
       if (status !== 404 || text.includes(MARK)) wrong.push(`${route}: ${status} ${text.slice(0, 120)}`);
     }
     // What belongs to the account still answers, without naming what is deleted. A token names its
