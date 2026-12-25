@@ -132,5 +132,7 @@ export default {
     require("@tailwindcss/typography"),
     // The reader's text is 1.5 times the usual size or more (use-large-text.ts).
     plugin(({ addVariant }) => addVariant("large-text", ":root[data-large-text] &")),
+    // Thumb-sized targets: any coarse pointer, and phone widths (#543 F11).
+    plugin(({ addVariant }) => addVariant("touch", ["@media (pointer: coarse)", "@media (max-width: 767px)"])),
   ],
 } satisfies Config;

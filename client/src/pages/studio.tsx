@@ -285,7 +285,7 @@ export default function Studio() {
     setHeaderActions({
       rightElement: (
         // At large text a phone's bar has no room for it: Scene tools, Field's More and Commands have it.
-        <Button variant="outline" size="sm" className="large-text:max-lg:hidden" onClick={() => setTakesOpen(true)}>
+        <Button variant="outline" size="sm" className="touch:min-h-11 large-text:max-lg:hidden" onClick={() => setTakesOpen(true)}>
           Takes <kbd className="ml-2">T</kbd>
         </Button>
       ),

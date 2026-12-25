@@ -700,7 +700,7 @@ export function GuidedStudio({
               </div>
               <Button size="sm" variant="ghost" type="button" className={mobile ? "min-h-11" : undefined} onClick={closePanel}>Close</Button>
             </div>
-            <ProvenanceTag value={object.provenance} />
+            <div className={cn("flex", mobile && "[@media(max-height:619px)]:absolute [@media(max-height:619px)]:right-3 [@media(max-height:619px)]:top-14")}><ProvenanceTag value={object.provenance} /></div>
             {/* Saving makes the fields read-only rather than disabled, so a
                 field being typed in keeps focus while the last edit saves (#137). */}
             <fieldset ref={sizeFields} disabled={fixed} className="grid grid-cols-3 gap-2">
