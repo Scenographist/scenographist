@@ -1,3 +1,4 @@
+import { storeFile } from "./withdrawals";
 import type { Env } from "../env";
 import type { ProjectFile } from "../../shared/files";
 import { now } from "../lib/ids";
@@ -66,13 +67,15 @@ export async function putProjectFile(
   const existing = await env.BUCKET.head(key);
   if (existing) return { file: toProjectFile(input.projectId, existing), created: false };
   const file = { userId: input.userId, projectId: input.projectId, digest, contentType: input.contentType };
+  // The order matters: room, then scan, then the recorded write, then the private copy.
+  // A refused file never reaches storeFile, so it is never recorded as put back (#363, #548).
   await requireStorageRoom(env, input.userId, input.bytes.byteLength, await heldCopyKey(env, file));
   const copied = await requireCleanProjectFile(env, { ...file,
     bytes: input.bytes instanceof Uint8Array ? input.bytes : new Uint8Array(input.bytes) });
-  const stored = await env.BUCKET.put(key, input.bytes, {
+  const stored = await storeFile(env, input.userId, input.projectId, digest, () => env.BUCKET.put(key, input.bytes, {
     httpMetadata: { contentType: input.contentType, cacheControl: "private, no-store" },
     customMetadata: { userId: input.userId, projectId: input.projectId, filename: cleanFileName(input.name), createdAt: now() },
-  });
+  }));
   await copied();
   return { file: toProjectFile(input.projectId, stored!), created: true };
 }
