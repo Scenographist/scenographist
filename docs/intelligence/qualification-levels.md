@@ -38,6 +38,27 @@ To check it another way, a plain text scan looked for declarations at the start 
 
 This covers top-level declarations under `client`, `worker`, `native`, `gpu`, `shared` and `migrations`. It leaves out nested functions, class members, SQL, other languages, and code elsewhere such as `scripts/` and `intelligence-worker/`. The same session that wrote this record ran both, so it is not independent evidence.
 
+## Checking the levels
+
+[qualification-levels.json](qualification-levels.json) holds the same requirements, one row each, with its measure, the modules it needs and what blocks it. This table was split so that each threshold has its own row.
+
+```bash
+node scripts/intelligence/qualification-levels.mjs
+```
+
+It prints what each level lacks. A requirement is met only by a receipt that:
+
+- comes from real work. Made-up data is always refused;
+- names this exact commit, hasn't expired, and was reviewed by someone other than its producer;
+- was accepted by the owner, whose list of digests is a separate file;
+- reaches the threshold and the number of trials.
+
+A level also needs the level before it. That order is stated only for L3. For the others it is an assumption, and the owner can change it.
+
+**Open questions.** The thresholds don't say how many trials are enough for L3 to L5, which regressions are critical, or what a supported symbol is. Those rows name the question and can't be met until the owner answers it. The original specification was not read for this file; the thresholds are those recorded here on 23 December 2026.
+
+The check trusts the names and digests it is given. It can't tell whether a reviewer is really someone else.
+
 ## Changing a row
 
 A row changes only with a linked receipt that names the exact commit, comes from someone other than the producer, and was accepted in review. Model downloads, training, paid calls and provisioning each need the owner's separate approval first.

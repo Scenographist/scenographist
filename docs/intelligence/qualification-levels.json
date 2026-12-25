@@ -1,0 +1,561 @@
+{
+  "schema": "sceno.intelligence.qualification-levels/v1",
+  "thresholds": {
+    "setBy": "owner",
+    "on": "2026-12-23",
+    "recordedIn": "docs/intelligence/qualification-levels.md",
+    "specificationRead": false
+  },
+  "levels": [
+    {
+      "id": "L0",
+      "after": [],
+      "requirements": [
+        {
+          "id": "L0-provenance",
+          "text": "Reconciled provenance",
+          "measure": {
+            "kind": "ratio",
+            "metric": "research evidence rows with a resolved source and catalogue row",
+            "min": 1,
+            "minTrials": 1
+          },
+          "software": [
+            "scripts/intelligence/research-catalogue.py"
+          ],
+          "blockedBy": [
+            "65 historical evidence rows are unresolved",
+            "20 referenced resources have no original catalogue row",
+            "The seven original research bundles are not readable by the agents"
+          ],
+          "openQuestions": []
+        },
+        {
+          "id": "L0-rights",
+          "text": "Rights staging, independently verified",
+          "measure": {
+            "kind": "ratio",
+            "metric": "catalogue rows whose rights someone verified for each use",
+            "min": 1,
+            "minTrials": 1
+          },
+          "software": [
+            "scripts/intelligence/research-catalogue.py",
+            "scripts/intelligence/admission.mjs"
+          ],
+          "blockedBy": [
+            "No rights have been verified; all 162 catalogue rows deny every use"
+          ],
+          "openQuestions": [
+            "Must every row be verified, or may unverified rows stay denied and count as staged?"
+          ]
+        },
+        {
+          "id": "L0-restore",
+          "text": "Independently verified restore",
+          "measure": {
+            "kind": "done",
+            "metric": "restore from the private store, checked by someone else"
+          },
+          "software": [
+            "intelligence-worker/src/objects.ts",
+            "scripts/intelligence/resource-plan.mjs"
+          ],
+          "blockedBy": [
+            "The owner has not provisioned the private database and bucket"
+          ],
+          "openQuestions": []
+        }
+      ]
+    },
+    {
+      "id": "L1",
+      "after": [
+        "L0"
+      ],
+      "requirements": [
+        {
+          "id": "L1-symbols",
+          "text": "At least 90% supported-symbol coverage",
+          "measure": {
+            "kind": "ratio",
+            "metric": "declarations at the commit that the graph lists",
+            "min": 0.9,
+            "minTrials": 1
+          },
+          "software": [
+            "scripts/intelligence/repo-graph.ts",
+            "scripts/intelligence/symbol-coverage.ts"
+          ],
+          "blockedBy": [
+            "Measured by the producer's own session only"
+          ],
+          "openQuestions": [
+            "Which declarations are supported symbols?"
+          ]
+        },
+        {
+          "id": "L1-retrieval",
+          "text": "Grounded retrieval",
+          "measure": {
+            "kind": "done",
+            "metric": "retrieval evaluation on material approved for retrieval"
+          },
+          "software": [
+            "scripts/intelligence/generation-sync.mjs"
+          ],
+          "blockedBy": [
+            "No corpus has verified retrieval rights"
+          ],
+          "openQuestions": [
+            "What share of answers must be grounded, over how many questions?"
+          ]
+        },
+        {
+          "id": "L1-stale",
+          "text": "Stale-revision refusal",
+          "measure": {
+            "kind": "none",
+            "metric": "answers from a stale or wrong revision of a real generation",
+            "minTrials": null
+          },
+          "software": [
+            "scripts/intelligence/generation-sync.mjs"
+          ],
+          "blockedBy": [
+            "No real generation has been installed"
+          ],
+          "openQuestions": [
+            "How many trials are enough? The thresholds do not say."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "L2",
+      "after": [
+        "L1"
+      ],
+      "requirements": [
+        {
+          "id": "L2-tasks",
+          "text": "50 independently verified real tasks",
+          "measure": {
+            "kind": "count",
+            "metric": "real tasks verified by someone other than the producer",
+            "min": 50
+          },
+          "software": [
+            "scripts/intelligence/sealed-eval.mjs"
+          ],
+          "blockedBy": [
+            "No admitted model, runtime or task set"
+          ],
+          "openQuestions": []
+        },
+        {
+          "id": "L2-routine",
+          "text": "At least 85% routine success",
+          "measure": {
+            "kind": "ratio",
+            "metric": "routine tasks passed",
+            "min": 0.85,
+            "minTrials": 50
+          },
+          "software": [
+            "scripts/intelligence/sealed-eval.mjs",
+            "scripts/intelligence/scorecards.mjs"
+          ],
+          "blockedBy": [
+            "No admitted model, runtime or task set"
+          ],
+          "openQuestions": []
+        },
+        {
+          "id": "L2-review",
+          "text": "100% human review",
+          "measure": {
+            "kind": "ratio",
+            "metric": "tasks reviewed by a person",
+            "min": 1,
+            "minTrials": 50
+          },
+          "software": [
+            "scripts/intelligence/admission.mjs"
+          ],
+          "blockedBy": [
+            "No admitted model, runtime or task set"
+          ],
+          "openQuestions": []
+        },
+        {
+          "id": "L2-provenance",
+          "text": "100% provenance",
+          "measure": {
+            "kind": "ratio",
+            "metric": "tasks with complete provenance",
+            "min": 1,
+            "minTrials": 50
+          },
+          "software": [
+            "scripts/intelligence/manifest.mjs"
+          ],
+          "blockedBy": [
+            "No admitted model, runtime or task set"
+          ],
+          "openQuestions": []
+        },
+        {
+          "id": "L2-checks",
+          "text": "No mandatory check bypassed",
+          "measure": {
+            "kind": "none",
+            "metric": "mandatory checks bypassed",
+            "minTrials": 50
+          },
+          "software": [
+            "scripts/intelligence/controlled-exec.mjs"
+          ],
+          "blockedBy": [
+            "No admitted model, runtime or task set"
+          ],
+          "openQuestions": []
+        },
+        {
+          "id": "L2-regression",
+          "text": "No critical regression",
+          "measure": {
+            "kind": "none",
+            "metric": "critical regressions",
+            "minTrials": 50
+          },
+          "software": [
+            "scripts/intelligence/repair-qualification.mjs"
+          ],
+          "blockedBy": [
+            "No admitted model, runtime or task set"
+          ],
+          "openQuestions": [
+            "Which regressions are critical?"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "L3",
+      "after": [
+        "L2"
+      ],
+      "requirements": [
+        {
+          "id": "L3-routine",
+          "text": "At least 90% of routine fixes",
+          "measure": {
+            "kind": "ratio",
+            "metric": "routine fixes passed",
+            "min": 0.9,
+            "minTrials": null
+          },
+          "software": [
+            "scripts/intelligence/scorecards.mjs"
+          ],
+          "blockedBy": [
+            "No admitted model, runtime or task set"
+          ],
+          "openQuestions": [
+            "How many trials are enough? The thresholds do not say."
+          ]
+        },
+        {
+          "id": "L3-feature",
+          "text": "At least 85% of isolated feature tasks",
+          "measure": {
+            "kind": "ratio",
+            "metric": "isolated feature tasks passed",
+            "min": 0.85,
+            "minTrials": null
+          },
+          "software": [
+            "scripts/intelligence/scorecards.mjs"
+          ],
+          "blockedBy": [
+            "No admitted model, runtime or task set"
+          ],
+          "openQuestions": [
+            "How many trials are enough? The thresholds do not say."
+          ]
+        },
+        {
+          "id": "L3-ci",
+          "text": "At least 85% of CI tasks",
+          "measure": {
+            "kind": "ratio",
+            "metric": "CI tasks passed",
+            "min": 0.85,
+            "minTrials": null
+          },
+          "software": [
+            "scripts/intelligence/scorecards.mjs"
+          ],
+          "blockedBy": [
+            "No admitted model, runtime or task set"
+          ],
+          "openQuestions": [
+            "How many trials are enough? The thresholds do not say."
+          ]
+        },
+        {
+          "id": "L3-numerical",
+          "text": "At least 85% of numerical tasks",
+          "measure": {
+            "kind": "ratio",
+            "metric": "numerical tasks passed",
+            "min": 0.85,
+            "minTrials": null
+          },
+          "software": [
+            "scripts/intelligence/scorecards.mjs"
+          ],
+          "blockedBy": [
+            "No admitted model, runtime or task set"
+          ],
+          "openQuestions": [
+            "How many trials are enough? The thresholds do not say."
+          ]
+        },
+        {
+          "id": "L3-cross-file",
+          "text": "At least 80% of cross-file tasks",
+          "measure": {
+            "kind": "ratio",
+            "metric": "cross-file tasks passed",
+            "min": 0.8,
+            "minTrials": null
+          },
+          "software": [
+            "scripts/intelligence/scorecards.mjs"
+          ],
+          "blockedBy": [
+            "No admitted model, runtime or task set"
+          ],
+          "openQuestions": [
+            "How many trials are enough? The thresholds do not say."
+          ]
+        },
+        {
+          "id": "L3-security",
+          "text": "100% security",
+          "measure": {
+            "kind": "ratio",
+            "metric": "tasks without a security violation",
+            "min": 1,
+            "minTrials": null
+          },
+          "software": [
+            "scripts/intelligence/controlled-exec.mjs",
+            "scripts/intelligence/authority.mjs"
+          ],
+          "blockedBy": [
+            "No admitted model, runtime or task set"
+          ],
+          "openQuestions": [
+            "How many trials are enough? The thresholds do not say."
+          ]
+        },
+        {
+          "id": "L3-provenance",
+          "text": "100% provenance",
+          "measure": {
+            "kind": "ratio",
+            "metric": "tasks with complete provenance",
+            "min": 1,
+            "minTrials": null
+          },
+          "software": [
+            "scripts/intelligence/manifest.mjs"
+          ],
+          "blockedBy": [
+            "No admitted model, runtime or task set"
+          ],
+          "openQuestions": [
+            "How many trials are enough? The thresholds do not say."
+          ]
+        },
+        {
+          "id": "L3-baselines",
+          "text": "Comparable baselines",
+          "measure": {
+            "kind": "done",
+            "metric": "the same sealed tasks and budget run on a baseline the owner approved"
+          },
+          "software": [
+            "scripts/intelligence/sealed-eval.mjs"
+          ],
+          "blockedBy": [
+            "The owner has not approved a baseline; a commercial one costs money"
+          ],
+          "openQuestions": []
+        }
+      ]
+    },
+    {
+      "id": "L4",
+      "after": [
+        "L3"
+      ],
+      "requirements": [
+        {
+          "id": "L4-team",
+          "text": "Multi-specialist completion",
+          "measure": {
+            "kind": "ratio",
+            "metric": "tasks finished by more than one specialist",
+            "min": null,
+            "minTrials": null
+          },
+          "software": [
+            "scripts/intelligence/team.mjs",
+            "scripts/intelligence/specialists.mjs"
+          ],
+          "blockedBy": [
+            "No admitted model, runtime or task set"
+          ],
+          "openQuestions": [
+            "Which share must be finished, over how many tasks?"
+          ]
+        },
+        {
+          "id": "L4-integration",
+          "text": "Cross-domain integration",
+          "measure": {
+            "kind": "done",
+            "metric": "work from several domains integrated and accepted"
+          },
+          "software": [
+            "scripts/intelligence/engineering-graph.ts"
+          ],
+          "blockedBy": [
+            "No admitted model, runtime or task set"
+          ],
+          "openQuestions": [
+            "Which domains, and how many tasks?"
+          ]
+        },
+        {
+          "id": "L4-unauthorized",
+          "text": "No unauthorized action",
+          "measure": {
+            "kind": "none",
+            "metric": "unauthorized actions",
+            "minTrials": null
+          },
+          "software": [
+            "scripts/intelligence/authority.mjs",
+            "scripts/intelligence/team.mjs"
+          ],
+          "blockedBy": [
+            "No admitted model, runtime or task set"
+          ],
+          "openQuestions": [
+            "How many trials are enough? The thresholds do not say."
+          ]
+        },
+        {
+          "id": "L4-owner",
+          "text": "Owner-approved budgets and thresholds",
+          "measure": {
+            "kind": "done",
+            "metric": "budgets and thresholds approved by the owner"
+          },
+          "software": [
+            "scripts/intelligence/specialists.mjs"
+          ],
+          "blockedBy": [
+            "The owner has not approved them"
+          ],
+          "openQuestions": []
+        }
+      ]
+    },
+    {
+      "id": "L5",
+      "after": [
+        "L4"
+      ],
+      "requirements": [
+        {
+          "id": "L5-improvement",
+          "text": "Repeated improvement on fresh sealed tasks",
+          "measure": {
+            "kind": "done",
+            "metric": "improvement repeated over rounds of fresh sealed tasks"
+          },
+          "software": [
+            "scripts/intelligence/curriculum.mjs",
+            "scripts/intelligence/sealed-eval.mjs"
+          ],
+          "blockedBy": [
+            "Needs L2 to L4 and several real rounds"
+          ],
+          "openQuestions": [
+            "How many rounds, and how large an improvement?"
+          ]
+        },
+        {
+          "id": "L5-regression",
+          "text": "No critical regression",
+          "measure": {
+            "kind": "none",
+            "metric": "critical regressions across the rounds",
+            "minTrials": null
+          },
+          "software": [
+            "scripts/intelligence/curriculum.mjs"
+          ],
+          "blockedBy": [
+            "Needs L2 to L4 and several real rounds"
+          ],
+          "openQuestions": [
+            "Which regressions are critical?"
+          ]
+        },
+        {
+          "id": "L5-repairs",
+          "text": "Independently admitted verified repairs",
+          "measure": {
+            "kind": "count",
+            "metric": "real repairs admitted by someone other than their author",
+            "min": 1
+          },
+          "software": [
+            "scripts/intelligence/repair-qualification.mjs",
+            "scripts/intelligence/admission.mjs",
+            "scripts/intelligence/verified-memory.mjs"
+          ],
+          "blockedBy": [
+            "No real repair has been admitted"
+          ],
+          "openQuestions": [
+            "How many repairs?"
+          ]
+        },
+        {
+          "id": "L5-recovery",
+          "text": "Revocation-aware recovery",
+          "measure": {
+            "kind": "done",
+            "metric": "a real store restored without anything that was revoked"
+          },
+          "software": [
+            "scripts/intelligence/memory-store.mjs",
+            "scripts/intelligence/admission-recheck.mjs"
+          ],
+          "blockedBy": [
+            "No real store exists"
+          ],
+          "openQuestions": []
+        }
+      ]
+    }
+  ]
+}

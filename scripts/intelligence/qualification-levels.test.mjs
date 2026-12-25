@@ -1,0 +1,85 @@
+// The level check (#613) with made-up receipts. They show what it accepts and refuses; they qualify nothing.
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { assess, main, RECEIPT_SCHEMA, validateLevels } from './qualification-levels.mjs';
+
+const doc = JSON.parse(readFileSync(new URL('../../docs/intelligence/qualification-levels.json', import.meta.url), 'utf8'));
+const rows = doc.levels.flatMap((level) => level.requirements);
+const commit = 'a'.repeat(40);
+const now = Date.parse('2026-12-26T00:00:00Z');
+const receipt = (row, over = {}) => ({
+  schema: RECEIPT_SCHEMA, requirement: row.id, commit, evidence: 'real', measured: row.measure.kind === 'done' ? { done: true } : { passed: 100, of: 100 },
+  artifact: 'b'.repeat(64), producer: 'producer', reviewer: 'reviewer', reviewedAt: '2026-12-25T00:00:00Z', expiresAt: '2027-01-25T00:00:00Z', ...over });
+const run = (levels, receipts, over = {}) => assess(levels, { commit, receipts, isAccepted: () => true, now, ...over });
+/** The document as if the owner had answered every question. */
+const answered = () => { const copy = structuredClone(doc); for (const row of copy.levels.flatMap((l) => l.requirements)) { row.openQuestions = []; if (row.measure.min === null) row.measure.min = 0.8; if (row.measure.minTrials === null) row.measure.minTrials = 20; } return copy; };
+const reasonsFor = (id, over, options) => { const levels = answered(); const row = levels.levels.flatMap((l) => l.requirements).find((r) => r.id === id); return run(levels, [receipt(row, over)], options).flatMap((l) => l.requirements).find((r) => r.id === id).reasons; };
+
+test('the committed levels are valid, name modules that exist, and none is met', () => {
+  assert.deepEqual(validateLevels(doc), []);
+  for (const path of rows.flatMap((row) => row.software)) assert.ok(existsSync(fileURLToPath(new URL(`../../${path}`, import.meta.url))), path);
+  assert.ok(rows.every((row) => row.blockedBy.length));
+  assert.ok(assess(doc).every((level) => !level.met && level.requirements.every((row) => !row.met)));
+});
+
+test('the numbers are the recorded thresholds', () => {
+  const at = Object.fromEntries(rows.map((row) => [row.id, row.measure.min]));
+  assert.deepEqual([at['L1-symbols'], at['L2-tasks'], at['L2-routine'], at['L3-routine'], at['L3-feature'], at['L3-ci'], at['L3-numerical'], at['L3-cross-file']], [0.9, 50, 0.85, 0.9, 0.85, 0.85, 0.85, 0.8]);
+  assert.deepEqual(['L2-review', 'L2-provenance', 'L3-security', 'L3-provenance'].map((id) => at[id]), [1, 1, 1, 1]);
+});
+
+test('an open question blocks its row however good the receipt', () => {
+  const levels = run(doc, rows.map((row) => receipt(row)));
+  const open = new Set(rows.filter((row) => row.openQuestions.length).map((row) => row.id));
+  for (const row of levels.flatMap((level) => level.requirements)) assert.equal(row.met, !open.has(row.id), row.id);
+  assert.ok(levels.every((level) => !level.met));
+});
+
+test('with every question answered, real, accepted receipts meet all levels in order', () => {
+  const levels = answered();
+  const all = levels.levels.flatMap((l) => l.requirements);
+  assert.ok(run(levels, all.map((row) => receipt(row))).every((level) => level.met));
+  const gap = run(levels, all.filter((row) => row.id !== 'L1-stale').map((row) => receipt(row)));
+  assert.deepEqual(gap.map((level) => level.met), [true, false, false, false, false, false]);
+  assert.deepEqual(gap[2].waitsFor, ['L1']);
+});
+
+test('a receipt is refused for each thing that is wrong with it', () => {
+  for (const [over, reason] of [[{ evidence: 'synthetic' }, /made-up/], [{ evidence: 'fixture' }, /made-up/], [{ commit: 'c'.repeat(40) }, /another commit/], [{ reviewer: 'producer' }, /producer reviewed/],
+    [{ expiresAt: '2026-12-25T12:00:00Z' }, /expired/], [{ reviewedAt: '2026-12-27T00:00:00Z' }, /not reviewed/], [{ reviewedAt: 'soon' }, /not reviewed/], [{ measured: { passed: 3, of: 2 } }, /value/], [{ measured: { done: true } }, /value/], [{ note: 'x' }, /fields/],
+    [{ measured: { passed: 49, of: 49 } }, /needs 50 trials/], [{ measured: { passed: 84, of: 100 } }, /needs 85%/]]) assert.match(reasonsFor('L2-routine', over).join(), reason);
+  assert.deepEqual(reasonsFor('L2-routine', { measured: { passed: 51, of: 60 } }), [], 'exactly 85%');
+  assert.match(reasonsFor('L2-routine', {}, { isAccepted: () => false }).join(), /not accepted/);
+  assert.match(reasonsFor('L2-routine', {}, { isAccepted: () => { throw new Error('x'); } }).join(), /not accepted/);
+  assert.match(reasonsFor('L2-checks', { measured: { passed: 99, of: 100 } }).join(), /1 found/);
+  assert.match(reasonsFor('L2-tasks', { measured: { passed: 49, of: 80 } }).join(), /needs 50, has 49/);
+});
+
+test('a failed receipt is not hidden by one that passed', () => {
+  const levels = answered();
+  const row = levels.levels[2].requirements.find((r) => r.id === 'L2-routine');
+  const result = run(levels, [receipt(row), receipt(row, { measured: { passed: 10, of: 100 } })]);
+  assert.equal(result[2].requirements.find((r) => r.id === row.id).met, false);
+});
+
+test('a broken document or stray receipt is refused', () => {
+  const change = (edit) => { const copy = structuredClone(doc); edit(copy); return validateLevels(copy).length; };
+  assert.ok(change((d) => d.levels.pop()));
+  assert.ok(change((d) => { d.levels[3].after = []; }));
+  assert.ok(change((d) => { d.levels[3].requirements[0].openQuestions = []; }));
+  assert.ok(change((d) => { d.levels[3].requirements[0].measure.min = 90; }));
+  assert.ok(change((d) => { d.levels[1].requirements[0].id = 'L2-x'; }));
+  assert.throws(() => run(doc, [{ requirement: 'L9' }]), /names no requirement/);
+  assert.throws(() => assess(doc, { receipts: [receipt(rows[0])] }), /exact commit/);
+});
+
+test('the command reports what is missing', (t) => {
+  const lines = [];
+  t.mock.method(console, 'log', (line) => lines.push(line));
+  assert.equal(main([]), 1);
+  assert.equal(lines.filter((line) => /^L\d NOT met/.test(line)).length, 6);
+  t.mock.method(console, 'error', () => {});
+  assert.equal(main(['--receipts', '/nonexistent']), 2);
+});
