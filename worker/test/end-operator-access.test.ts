@@ -1,12 +1,13 @@
 /** Taking away admin access ends every session and connector or API token that person has. */
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import app from "../index";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { codeChallenge, randomToken } from "../auth/oauth";
 import { hashToken } from "../auth/session";
 import { revokeAdmin } from "../services/admin/grants";
 import { exchangeCode, refreshGrant } from "../services/oauth";
 import { json, makeSuperAdmin, registerUser, request, requestAs, requestWithBearer, resetDatabase, type TestUser } from "./helpers";
+import { createScene, primitive } from "./scene-fixtures";
 
 const CLIENT = "https://client.example.test/oauth/client.json";
 const REDIRECT = "http://127.0.0.1:33418/callback";
@@ -152,6 +153,77 @@ it("saves no API token whose request had passed the session check when access wa
   await waitOnExecutionContext(ctx);
   expect([interrupted, res.status]).toEqual([true, 401]);
   expect(await rows("api_tokens", "user_id = ?", operator.id)).toBe(0);
+});
+
+it("leaves nothing usable when a token refresh was running", async () => {
+  // Interrupt the refresh at each of its writes in turn.
+  for (const [i, at] of ["UPDATE oauth_refresh_tokens SET used_at", "UPDATE api_tokens SET token_hash", "INSERT INTO oauth_refresh_tokens"].entries()) {
+    const person = await makeSuperAdmin(await registerUser(`p${i}@example.test`), `sub-p${i}`);
+    const connector = await exchangeCode(env, await code(person));
+    let interrupted = false;
+    const prepare = (sql: string) => {
+      const statement = env.DB.prepare(sql);
+      if (!sql.startsWith(at)) return statement;
+      return { bind: (...args: unknown[]) => ({ run: async () => {
+        interrupted = true;
+        await revokeAdmin(env, actor(), person.id, "left");
+        return statement.bind(...args).run();
+      } }) };
+    };
+    const refreshed = await refreshGrant({ ...env, DB: { prepare, batch: env.DB.batch.bind(env.DB) } as unknown as D1Database },
+      { refreshToken: connector.refresh_token, clientId: CLIENT }).catch(() => null);
+    expect(interrupted, at).toBe(true);
+    for (const token of [connector.access_token, refreshed?.access_token]) if (token) expect(await mcp(token), at).toBe(401);
+    for (const token of [connector.refresh_token, refreshed?.refresh_token])
+      if (token) await expect(refreshGrant(env, { refreshToken: token, clientId: CLIENT }), at).rejects.toMatchObject({ code: "invalid_grant" });
+  }
+});
+
+describe("an open scene", () => {
+  const open = async (who: TestUser, scene: string) => {
+    const ws = (await requestAs(who, `/api/scenes/${scene}/live`, { headers: { Upgrade: "websocket" } })).webSocket!;
+    ws.accept();
+    const seen: unknown[] = [];
+    ws.addEventListener("message", (e) => seen.push(JSON.parse(e.data as string)));
+    return { ws, seen, closed: new Promise<number>((done) => ws.addEventListener("close", (e) => done(e.code), { once: true })) };
+  };
+  const box = (id: string, baseRevision: number) => ({ baseRevision, ops: [{ type: "add", object: primitive("box", id) }] });
+
+  it("takes no edit from a session that has ended", async () => {
+    const scene = await createScene(operator), editor = await open(operator, scene.id);
+    await revokeAdmin(env, actor(), operator.id, "left");
+    editor.ws.send(JSON.stringify(box("late", scene.revision)));
+    expect(await editor.closed).toBe(4401);
+    expect(editor.seen).toEqual([]);
+    expect(await env.DB.prepare("SELECT revision FROM scenes WHERE id = ?").bind(scene.id).first("revision")).toBe(scene.revision);
+  });
+
+  it("tells an ended session nothing more, and keeps the person's new session connected", async () => {
+    const scene = await createScene(operator), old = await open(operator, scene.id);
+    await revokeAdmin(env, actor(), operator.id, "left");
+    const login = await request("/api/auth/login", json("POST", { email: "operator@example.test", password: "test-password-123" }));
+    const fresh = { ...operator, cookie: login.headers.get("set-cookie")!.split(";")[0] };
+    const current = await open(fresh, scene.id);
+    expect((await requestAs(fresh, `/api/scenes/${scene.id}/ops`, json("POST", box("new", scene.revision)))).status).toBe(200);
+    expect(await old.closed).toBe(4401);
+    expect(old.seen).toEqual([]);
+    await vi.waitFor(() => expect(current.seen).toMatchObject([{ revision: scene.revision + 1 }]));
+    current.ws.close(1000);
+  });
+
+  it("closes on an ordinary sign-out and on expiry too, before job progress is sent", async () => {
+    const scene = await createScene(operator);
+    const notify = () => env.SCENE_GRAPH.get(env.SCENE_GRAPH.idFromName(scene.id)).fetch("https://scene/notify", {
+      method: "POST", headers: { "X-Scene-Id": scene.id, "X-User-Id": operator.id }, body: JSON.stringify({ type: "job" }) });
+    for (const end of ["DELETE FROM sessions WHERE user_id = ?", "UPDATE sessions SET expires_at = 1 WHERE user_id = ?"]) {
+      const login = await request("/api/auth/login", json("POST", { email: "operator@example.test", password: "test-password-123" }));
+      const editor = await open({ ...operator, cookie: login.headers.get("set-cookie")!.split(";")[0] }, scene.id);
+      await env.DB.prepare(end).bind(operator.id).run();
+      await notify();
+      expect(await editor.closed).toBe(4401);
+      expect(editor.seen).toEqual([]);
+    }
+  });
 });
 
 it("records the revoked tokens with the revoked admin access", async () => {

@@ -36,6 +36,8 @@ interface Identity {
   sceneId: string;
   userId: string;
   role: string;
+  /** Owner sockets: the stored id of the session that opened it. The socket ends with it. */
+  sessionId?: string;
   /** Reviewer sockets (#19): the review link, the typed name and a socket id. */
   linkId?: string;
   /** Persisted with the socket so lease enforcement survives hibernation. */
@@ -180,7 +182,11 @@ export class SceneGraph implements DurableObject {
           }),
         );
         this.toLink(identity.linkId, { type: "presence", sid: identity.sid, name: identity.name, camera: null }, pair[1]);
-      } else pair[1].serializeAttachment(identity);
+      } else {
+        identity.sessionId = request.headers.get("X-Session-Id") ?? undefined;
+        if (!identity.sessionId) throw new ApiError(401, "Sign in to open this scene");
+        pair[1].serializeAttachment(identity);
+      }
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
     // Internal (#19): comment rows and decisions go to reviewers on that link.
@@ -217,6 +223,7 @@ export class SceneGraph implements DurableObject {
     if (url.pathname === "/notify" && request.method === "POST") {
       // Job progress for open editors (#9); no revision, nothing stored.
       const event = JSON.stringify(await request.json());
+      await this.closeEndedSessions();
       for (const ws of this.state.getWebSockets()) {
         try {
           ws.send(event);
@@ -564,6 +571,7 @@ export class SceneGraph implements DurableObject {
       console.error("Scene cache write failed", e);
     }
     const event = JSON.stringify(entry);
+    await this.closeEndedSessions();
     // Reviewers look at a frozen take, not the live document.
     for (const ws of this.state.getWebSockets()) {
       if ((ws.deserializeAttachment() as Identity | null)?.role === "reviewer") continue;
@@ -583,6 +591,8 @@ export class SceneGraph implements DurableObject {
         return;
       }
       if (identity.role !== "owner") return;
+      await this.closeEndedSessions();
+      if (ws.readyState !== WebSocket.OPEN) return;
       try {
         if (
           typeof message !== "string" ||
@@ -618,6 +628,29 @@ export class SceneGraph implements DurableObject {
     ws.close(4403, identity.reviewExpiresAt === undefined
       ? "Review access needs authentication; reopen the link"
       : "Review access has expired");
+  }
+  /**
+   * Signing out, a password reset or an operator ends a session in D1 only, so
+   * an open editor is checked before it may write or is told anything. If the
+   * check itself fails the editors are closed too; they reconnect and sign in.
+   */
+  private async closeEndedSessions() {
+    const editors = this.state.getWebSockets().flatMap((ws) => {
+      const identity = ws.deserializeAttachment() as Identity | null;
+      return ws.readyState === WebSocket.OPEN && identity?.role === "owner" ? [{ ws, identity }] : [];
+    });
+    if (!editors.length) return;
+    try {
+      const { results } = await this.env.DB.prepare(
+        "SELECT id, user_id FROM sessions WHERE expires_at > ? AND id IN (SELECT value FROM json_each(?))",
+      ).bind(Math.floor(Date.now() / 1000), JSON.stringify([...new Set(editors.map((e) => e.identity.sessionId ?? ""))]))
+        .all<{ id: string; user_id: string }>();
+      for (const { ws, identity } of editors)
+        if (!results.some((s) => s.id === identity.sessionId && s.user_id === identity.userId)) ws.close(4401, "Signed out");
+    } catch (e) {
+      console.error("Editor sessions could not be checked", e);
+      for (const { ws } of editors) ws.close(1011, "Reconnect");
+    }
   }
   private expireReviewers() {
     for (const ws of this.state.getWebSockets()) {

@@ -265,8 +265,8 @@ it("control: a plain restore brings back the file, the scene, the access and the
 describe.each([["revision 9", "nine"], ["different content also numbered 12", "twelve"]] as const)("restored to %s", (label, which) => {
   it("reopens above every issued revision with nothing withdrawn, and refuses old editors, messages and attempts", async () => {
     const t = await timeline(), { w } = t, backup = t[which];
-    // An editor opened before the restore keeps its socket: coordinators are not restarted here.
-    const socket = (await sceneRequest(env, owner.id, w.scene, "/live")).webSocket!;
+    // An editor opened before the restore: coordinators are not restarted, but its session is gone.
+    const socket = (await requestAs(owner, `/api/scenes/${w.scene}/live`, { headers: { Upgrade: "websocket" } })).webSocket!;
     socket.accept();
     const began = Date.now();
     const elapsed = await restore(backup.copy);
@@ -306,7 +306,7 @@ describe.each([["revision 9", "nine"], ["different content also numbered 12", "t
     // Work saved before the backup still reads the same.
     expect(await (await requestAs(user, `/api/takes/${w.take}`)).text()).toBe(w.takeBody);
 
-    // A stale editor: every old base is refused, by request and by socket; the
+    // A stale editor: every old base is refused, and its open socket is closed; the
     // edit it holds is intact and goes in once it is based on what is there now.
     const draft = { baseRevision: 12, ops: add("unsaved") }, kept = JSON.stringify(draft);
     for (const base of [9, 10, 11, 12]) {
@@ -314,10 +314,9 @@ describe.each([["revision 9", "nine"], ["different content also numbered 12", "t
       expect(res.status).toBe(409);
       expect(await res.json()).toMatchObject({ details: { revision: 13 } });
     }
-    const reply = new Promise<{ status: number }>(done => socket.addEventListener("message", e => done(JSON.parse(e.data as string)), { once: true }));
+    const closed = new Promise<number>(done => socket.addEventListener("close", e => done(e.code), { once: true }));
     socket.send(kept);
-    expect(await reply).toMatchObject({ status: 409 });
-    socket.close(1000);
+    expect(await closed).toBe(4401);
     expect((await getScene(user, w.scene)).revision).toBe(13);
     expect((await saveDraft(user, w.project, 2, "Old tab")).status).toBe(409);
     expect(await (await requestAs(user, `/api/projects/${w.project}/brief-draft`)).json()).toMatchObject({ version: 3, brief: "First words" });
