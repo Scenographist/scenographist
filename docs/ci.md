@@ -208,8 +208,8 @@ git grep -nE "docs/" -- ':!docs' ':!*.md'
   - It never fails the gate: the script exits 0 on every path, the step has
     `continue-on-error: true` and a 3-minute bound, and the script stops
     building after 2 minutes. `continue-on-error` does not cover the job's own
-    15-minute bound: with the slowest sampled `validate` run (7.37 min) the
-    step leaves at least 4.6 min. Rollback: remove the step.
+    25-minute bound: with the slowest finished `validate` run (14.6 min) the
+    step leaves at least 7.4 min. Rollback: remove the step.
   - `scripts/ci/build-size.test.mjs` runs in `workflow-lint` with synthetic
     manifests and the manifest shape of `c629d6e`. It also runs the `ci`
     subcommand end to end in a synthetic git repository with stand-ins for
@@ -228,7 +228,7 @@ git grep -nE "docs/" -- ':!docs' ':!*.md'
 
   | Job | Max | Bound |
   |---|---|---|
-  | `validate` | 7.37 min | 15 |
+  | `validate` | 14.6 min (106 successful runs, 22 to 24 December 2026) | 25 |
   | `sam3d-cpu` | 0.32 min | 5 |
   | `sam3d-container-check` | 0.45 min | 5 |
 
