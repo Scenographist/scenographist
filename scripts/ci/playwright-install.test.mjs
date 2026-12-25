@@ -89,5 +89,5 @@ test('every workflow installs browsers through this script', () => {
   const dir = new URL('../../.github/workflows/', import.meta.url);
   const text = readdirSync(dir).filter((n) => n.endsWith('.yml')).map((n) => readFileSync(new URL(n, dir), 'utf8')).join('\n');
   assert.doesNotMatch(text, /playwright install/);
-  assert.equal(text.match(/^ *- run: bash scripts\/ci\/playwright-install\.sh (chromium|firefox webkit)$/gm)?.length, 7);
+  assert.equal(text.match(/^ *- run: bash scripts\/ci\/playwright-install\.sh (chromium|firefox webkit)$/gm)?.length, 8);
 });
