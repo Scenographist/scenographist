@@ -30,6 +30,7 @@ import type { Env } from "../env";
 import { hashToken } from "../auth/session";
 import { codeChallenge, randomToken } from "../auth/oauth";
 import { id as prefixedId } from "../lib/ids";
+import { unauthorized } from "../lib/errors";
 
 export type Access = "read" | "write";
 
@@ -366,6 +367,8 @@ export async function issueCode(
   env: Pick<Env, "DB">,
   input: {
     userId: string;
+    /** The session that approved this. If it has ended meanwhile, no code is issued. */
+    sessionId: string | null;
     clientId: string;
     clientName: string;
     redirectUri: string;
@@ -376,9 +379,9 @@ export async function issueCode(
   },
 ): Promise<string> {
   const code = randomToken();
-  await env.DB.prepare(
+  const inserted = await env.DB.prepare(
     `INSERT INTO oauth_codes (code_hash, user_id, client_id, client_name, redirect_uri, code_challenge, resource, access, project_id, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)`,
   )
     .bind(
       await hashToken(code),
@@ -391,8 +394,11 @@ export async function issueCode(
       input.access,
       input.projectId,
       iso(Date.now() + CODE_TTL_SECONDS * 1000),
+      input.sessionId,
+      input.userId,
     )
     .run();
+  if (!inserted.meta.changes) throw unauthorized();
   return code;
 }
 

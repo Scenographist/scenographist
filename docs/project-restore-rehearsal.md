@@ -38,7 +38,7 @@ Everything happens while the restored copy is closed to people, tools and queues
 | Unfinished generation jobs | `blocked`, which cannot be retried, until someone looks up the outcome at the provider. A job proven never sent becomes `interrupted`, which its owner can retry. |
 | Unfinished exports | Failed and cancelled. No provider is involved; export again. |
 
-The Worker itself is not changed.
+The plan does not change the Worker.
 
 ## Results, 23 December 2026
 
@@ -79,10 +79,8 @@ Removing any one rule from the plan made the rehearsal fail (11 of 11 tried).
 - **The restore plan does not read a withdrawal history yet**, so it holds. The
   [withdrawal record](withdrawal-record.md) keeps one outside the database once it
   is switched on; connecting the two is a later step.
-- **The highest revision is only partly recorded elsewhere.** Each scene's
-  coordinator keeps a copy of its latest scene, which a database restore does not
-  touch. That copy is best effort: a failed write is only logged, and deleting the
-  scene clears it. It is a lead, not proof.
+- **The restore plan does not read the highest revision yet.** Each scene's coordinator
+  now keeps it (below); connecting the two is a later step.
 - **D1 Time Travel restores the whole database in place**, not one project, and does
   not touch R2. A deleted file returns only if R2 is also restored from a copy. The
   rehearsal restores both.
@@ -93,6 +91,25 @@ Removing any one rule from the plan made the rehearsal fail (11 of 11 tried).
 - **An editor's open connection** outlives its deleted session until the Worker restarts.
   Its old edits are refused, but restart the Worker before opening.
 - **Accounts and admin grants** are outside this plan. Check them by hand.
+
+## Highest revision
+
+Each scene's coordinator keeps the highest revision the scene may have used, in the table
+`issued_revision`. A D1 restore does not touch it.
+
+- It is saved **before** the edit reaches D1. If it cannot be saved, the edit fails and
+  nothing changes. If the edit then fails, the number is one too high, which is safe.
+- It never goes down, and it stays after the scene is deleted. Only that number stays.
+- **A scene with no number has not been edited or deleted since this was released.** Its
+  revision in any backup taken after the release is right. For an older backup, hold the
+  restore.
+- A restore must ask the live coordinator. A
+  [database export](https://developers.cloudflare.com/durable-objects/observability/export-database/)
+  can miss the latest writes.
+- Rewinding a coordinator with Cloudflare's point-in-time recovery rewinds the number too.
+- Rolling the Worker back is safe for scenes, but edits and deletions made meanwhile are
+  not noted, and a deletion removes the number. After rolling forward, count the release
+  date from then.
 
 ## Tabletop script
 
@@ -114,4 +131,5 @@ Three people, 45 minutes, no real credentials. Write down what happened, not wha
 
 ## Rollback
 
-The code is a planning module and tests; nothing calls it at runtime. Revert the commit.
+The restore plan is a planning module and tests; nothing calls it at runtime. Revert the
+commit. For the highest revision, see the last point of that section.

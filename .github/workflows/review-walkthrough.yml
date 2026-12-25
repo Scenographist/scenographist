@@ -84,7 +84,7 @@ jobs:
           cache: npm
       - run: node --test scripts/review-walkthrough-lane.test.mjs
       - run: npm ci
-      - run: bash scripts/ci/drop-microsoft-apt.sh && npx playwright install --with-deps chromium
+      - run: bash scripts/ci/playwright-install.sh chromium
       # One worker and no retries (playwright.config.ts), so a failure is a
       # real failure; --max-failures stops the lane at the first one.
       - run: npx playwright test tests/e2e/review-journey.spec.ts tests/e2e/review-expiry.spec.ts tests/e2e/review-compare-submit.spec.ts tests/e2e/review-stop-submit.spec.ts tests/e2e/review-reopen.spec.ts tests/e2e/review-comment-retry.spec.ts --max-failures=1

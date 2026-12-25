@@ -1,10 +1,9 @@
 # Native-cell transport and resource lifecycle
 
 `shared/native-cells/manifest.ts` and `client/src/lib/native-cell-loader.ts`
-provide the independent transport/resource portion of #383. They do not yet
-mount a native world in Studio, publish an admitted asset or replace the
-historical splat/point path. #379 composition and #374 full-fidelity admission
-must be integrated before that release claim.
+provide the transport and resource portion of #383. Takes uses the loader
+for a read-only native composition preview alongside the existing Studio
+viewport. [Preview and recovery](native-frozen-world.md#frozen-cell-preview-in-takes)
 
 ## Contract and ownership
 
@@ -84,9 +83,8 @@ Existing world-renderer regressions pass unchanged.
 
 ## Remaining acceptance
 
-Wire the agreed admitted native composition into the real world renderer and
-outliner, retaining native instance transforms/overrides. Exercise real
-project-authorized R2 reads and context loss/network interruption there.
-Compare eager/streamed actual viewport bytes/first editable frame/resident
-assets on desktop and nominated field hardware under #147/#157. A port
-fixture or software decode does not satisfy those missing observations.
+Integrate the admitted native composition into the editable world renderer
+and outliner. The read-only preview covers authenticated R2 reads and
+injected network and graphics failures in Chromium. Compare eager and
+streamed payloads, time to first editable frame and resident assets on
+desktop and nominated field hardware under #147/#157.

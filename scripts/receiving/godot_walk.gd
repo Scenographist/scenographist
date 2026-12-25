@@ -16,6 +16,8 @@ const WALKS := [
 	{"name": "hosted-door", "start": Vector3(0, 0.05, -2.5), "dir": Vector3(0, 0, -1), "distance": 3.0},
 	# The same door from the other side: that wall face is z = -4.1.
 	{"name": "hosted-door-back", "start": Vector3(0, 0.05, -5.5), "dir": Vector3(0, 0, 1), "distance": 3.0},
+	# The door is x -0.5 … 0.5. Centred at x 0.7 the capsule overlaps its jamb by 0.1 m.
+	{"name": "door-jamb", "start": Vector3(0.7, 0.05, -2.5), "dir": Vector3(0, 0, -1), "distance": 3.0},
 	# The gap at x = -3 is z -0.5 … 0.5. Capsule centred at z 0.7 spans 0.4 … 1.0:
 	# 0.1 m into the right jamb. Centred at z 0.15 it spans -0.15 … 0.45: 0.05 m clear.
 	{"name": "jamb", "start": Vector3(-1.5, 0.05, 0.7), "dir": Vector3(-1, 0, 0), "distance": 3.0},

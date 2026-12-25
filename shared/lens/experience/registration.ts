@@ -1,8 +1,9 @@
 import { registerSceneRule, registerSceneSetting } from '../../scene';
 import { EXPERIENCE_KEY, savedExperienceSchema, validateSavedExperience } from './saved';
-import { AV_KEY, savedAvSchema } from './av-scene';
+import { AV_COMPARISON_KEY, AV_KEY, savedAvSchema } from './av-scene';
 import { VENUE_CALIBRATION_KEY, venueCalibrationSchema } from './venue-calibration';
 registerSceneSetting(AV_KEY, savedAvSchema.nullable());
+registerSceneSetting(AV_COMPARISON_KEY, savedAvSchema.nullable());
 registerSceneSetting(EXPERIENCE_KEY, savedExperienceSchema.nullable());
 registerSceneSetting(VENUE_CALIBRATION_KEY, venueCalibrationSchema);
 registerSceneRule(EXPERIENCE_KEY, scene => {
