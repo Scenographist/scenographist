@@ -1,0 +1,78 @@
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { fixtureOwner } from "./fixture-auth";
+import type { Scene, SceneObjectInput } from "../../shared/scene";
+
+/** Proposals are recorded, so no model runs. Applying and storing are real. */
+const bench: SceneObjectInput = {
+  id: "bench", name: "Bench", parentId: null, group: "set", role: "", kind: "box", params: {},
+  position: { x: 0, y: 0.5, z: 0 }, size: { width: 2, height: 1, depth: 0.5 }, rotation: { x: 0, y: 0, z: 0 },
+  status: "blockout", asset: null, material: null, notes: null, visible: true, locked: false,
+};
+
+async function newScene(context: BrowserContext, projectId: string, title: string): Promise<Scene> {
+  const made = await (await context.request.post(`/api/projects/${projectId}/scenes`, { data: { title } })).json() as Scene;
+  const added = await context.request.post(`/api/scenes/${made.id}/ops`, { data: { baseRevision: made.revision, ops: [{ type: "add", object: bench }] } });
+  expect(added.status()).toBe(200);
+  return await (await context.request.get(`/api/scenes/${made.id}`)).json() as Scene;
+}
+
+async function setup(page: Page, context: BrowserContext, name: string) {
+  await fixtureOwner(context, name);
+  const project = await (await context.request.post("/api/projects", { data: { title: "Synthetic set", category: "stage-design", chatType: "concept" } })).json() as { id: string };
+  const asked: string[] = [];
+  await page.route("**/commands/propose", async (route) => {
+    const id = route.request().url().split("/").at(-3)!;
+    asked.push(id);
+    const { revision } = await (await context.request.get(`/api/scenes/${id}`)).json() as Scene;
+    const position = { x: 3, y: 0.5, z: 0 };
+    await route.fulfill({ json: { revision, discarded: 0, rows: [{ kind: "operation", index: 0, call: { tool: "move", input: { id: "bench", position } },
+      tool: "move", objectId: "bench", objectName: "Bench", op: { type: "move", id: "bench", position },
+      changes: [{ field: "x", before: 0, after: 3, unit: "m" }], credits: 0, free: true }] } });
+  });
+  const x = async (id: string) => (await (await context.request.get(`/api/scenes/${id}`)).json() as Scene).objects[0].position.x;
+  return { project, asked, x };
+}
+
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test(`a command typed while the last one saves is kept at ${viewport.width}px`, async ({ page, context }) => {
+    await page.setViewportSize(viewport);
+    const { project, asked, x } = await setup(page, context, `command-field-${viewport.width}`);
+    const scene = await newScene(context, project.id, "Lobby");
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/commands/apply", async (route) => { await gate; await route.continue(); });
+    await page.goto(`/studio/${scene.id}?workspace=advanced`);
+    const command = page.getByRole("combobox", { name: "Command" });
+    await command.fill("move the bench to 3 m");
+    await command.press("Enter");
+    const card = page.getByRole("region", { name: "Proposed operations" });
+    await card.getByRole("button", { name: /Apply selected/ }).click();
+    await command.fill("now turn it");
+    await command.press("Enter");
+    release();
+    await expect(card).toHaveCount(0);
+    await expect(command).toHaveValue("now turn it");
+    expect(asked).toHaveLength(1);
+    expect(await x(scene.id)).toBe(3);
+  });
+}
+
+test("a proposal stays with its scene", async ({ page, context }) => {
+  const { project, x } = await setup(page, context, "command-field-scenes");
+  const lobby = await newScene(context, project.id, "Lobby"), stage = await newScene(context, project.id, "Main stage");
+  await page.goto(`/studio/${lobby.id}?workspace=advanced`);
+  const command = page.getByRole("combobox", { name: "Command" });
+  await expect(command).toBeVisible();
+  // Inside the app, as New scene does: the page is not loaded again.
+  await page.evaluate((to) => window.history.pushState(null, "", to), `/studio/${stage.id}?workspace=advanced`);
+  await expect(page.getByText("Main stage").first()).toBeVisible();
+  await command.fill("move the bench to 3 m");
+  await command.press("Enter");
+  const card = page.getByRole("region", { name: "Proposed operations" });
+  await expect(card).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(lobby.id));
+  await expect(card).toHaveCount(0);
+  await expect(command).toHaveValue("");
+  expect([await x(lobby.id), await x(stage.id)]).toEqual([0, 0]);
+});

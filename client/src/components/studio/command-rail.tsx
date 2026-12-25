@@ -120,7 +120,13 @@ interface Props {
   onApplied: (applied: Applied) => void;
 }
 
-export const CommandRail = forwardRef<CommandRailHandle, Props>(function CommandRail(
+/** The Studio page stays open from one scene to the next. The rail does not: a
+ * request, a proposal and its Retry belong to the scene they were made for. */
+export const CommandRail = forwardRef<CommandRailHandle, Props>(function CommandRail(props, ref) {
+  return <SceneRail key={props.scene.id} ref={ref} {...props} />;
+});
+
+const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   { scene, onGhosts, onApplied },
   ref,
 ) {
@@ -136,10 +142,18 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
     [pickerClosed, setPickerClosed] = useState(false);
   const client = useQueryClient();
   const actions = useShortcuts();
+  const field = useRef(text);
+  field.current = text;
   // Each propose gets a number; a response for an older number (cancelled with
   // Esc, or overtaken) is ignored.
   const latest = useRef(0);
   const attempt = useRef<{ key: string; operationId: string }>();
+  // Requests outlive the rail: an answer for a scene left behind changes nothing here.
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => { left.current = true; };
+  }, []);
 
   const ghosts = (p: Proposal | null, set: Set<number>) =>
     onGhosts(p ? railExtras(scene, p.rows.filter((r) => r.kind === "operation" && set.has(r.index))) : undefined);
@@ -156,7 +170,7 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
     mutationFn: async ({ body }: { body: ProposeBody; seq: number }) =>
       (await (await apiRequest("POST", `/api/scenes/${scene.id}/commands/propose`, body)).json()) as Proposal,
     onSuccess: (p, { body, seq }) => {
-      if (seq !== latest.current) return;
+      if (left.current || seq !== latest.current) return;
       setProposal({ ...p, request: body });
       setError(null);
       setFailed(null);
@@ -165,26 +179,32 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
       ghosts(p, free);
     },
     onError: (e: Error, { body, seq }) => {
-      if (seq !== latest.current) return;
+      if (left.current || seq !== latest.current) return;
       setError(serverReason(e.message));
       setFailed(body);
     },
   });
   const planning = propose.isPending && propose.variables?.seq === latest.current;
   const apply = useMutation({
-    mutationFn: async (body: ApplyBody) =>
+    mutationFn: async ({ body }: { body: ApplyBody; typed: string }) =>
       (await (await apiRequest("POST", `/api/scenes/${scene.id}/commands/apply`, body)).json()) as Applied,
-    onSuccess: (applied) => {
-      attempt.current = undefined;
-      onApplied(applied);
-      reset();
-      setText("");
-      setMentions([]);
+    onSuccess: (applied, { typed }) => {
+      if (!left.current) {
+        attempt.current = undefined;
+        onApplied(applied);
+        reset();
+        // What was typed while this was saving is the next command: keep it.
+        if (field.current === typed) {
+          setText("");
+          setMentions([]);
+        }
+      }
       void client.invalidateQueries({
         predicate: (q) => typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith(`/api/scenes`),
       });
     },
     onError: (e: Error) => {
+      if (left.current) return;
       // Only a stale preview names the revision the scene is at now. Any other
       // 409 is a refusal with its own reason, such as resizing a CAD part.
       if (!/^409:.*"revision":\d/.test(e.message)) return setError(serverReason(e.message));
@@ -195,8 +215,8 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
   });
 
   const send = (body: ProposeBody) => {
-    // One request at a time: a second submit while planning is ignored.
-    if (planning) return;
+    // One request at a time: a second submit while planning or applying is ignored.
+    if (planning || apply.isPending) return;
     setError(null);
     propose.mutate({ body, seq: ++latest.current });
   };
@@ -246,7 +266,7 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
     const body = { instruction: proposal.request.instruction, calls: selected.map((r) => r.call) };
     const key = JSON.stringify([proposal.revision, body]);
     if (attempt.current?.key !== key) attempt.current = { key, operationId: crypto.randomUUID() };
-    apply.mutate({ ...body, guard: { operationId: attempt.current.operationId, baseRevision: proposal.revision } });
+    apply.mutate({ typed: text, body: { ...body, guard: { operationId: attempt.current.operationId, baseRevision: proposal.revision } } });
   };
   const applyRef = useRef(applySelected);
   applyRef.current = applySelected;
@@ -463,7 +483,7 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
             @ object · / action · ↑ ↓ choose
           </span>
         )}
-        <Button type="submit" size="sm" variant="ghost" disabled={!text.trim() || planning}>
+        <Button type="submit" size="sm" variant="ghost" disabled={!text.trim() || planning || apply.isPending}>
           Send <kbd className="ml-1 text-muted-foreground">⏎</kbd>
         </Button>
       </form>

@@ -325,7 +325,9 @@ export default function Studio() {
     [ghosts, setGhosts] = useState<ViewportExtras | undefined>(undefined),
     [railRows, setRailRows] = useState<(ConsoleRow & { commandId?: string })[]>([]),
     [undone, setUndone] = useState<Set<string>>(new Set()),
-    undoRail = useRef<(commandId: string) => void>(() => {});
+    undoRail = useRef<(commandId: string) => void>(() => {}),
+    shownScene = useRef(id);
+  shownScene.current = id;
   // Targeted undo of the last rail command, from the palette (palette-only:
   // ⌘Z is left free for the editor's own undo).
   const lastRail = [...railRows].reverse().find((r) => r.commandId && !undone.has(r.commandId))?.commandId;
@@ -717,21 +719,19 @@ export default function Studio() {
           };
         }
       : (dressProgress ?? ghosts);
+  // The Console now shown may be another scene's by the time an undo answers.
+  const undoRow = (row: ConsoleRow) => {
+    if (shownScene.current === scene.id) setRailRows((rows) => [...rows, row]);
+  };
   const undo = (commandId: string) =>
     void apiRequest("POST", `/api/commands/${commandId}/undo`, {})
       .then(() => {
         setUndone((set) => new Set(set).add(commandId));
-        setRailRows((rows) => [
-          ...rows,
-          { time: new Date().toISOString(), message: "Undid rail command", failed: false },
-        ]);
+        undoRow({ time: new Date().toISOString(), message: "Undid rail command", failed: false });
         void client.invalidateQueries({ queryKey: ["/api/scenes", scene.id] });
       })
       .catch((e: Error) =>
-        setRailRows((rows) => [
-          ...rows,
-          { time: new Date().toISOString(), message: `Undo failed: ${serverReason(e.message)}`, failed: true },
-        ]),
+        undoRow({ time: new Date().toISOString(), message: `Undo failed: ${serverReason(e.message)}`, failed: true }),
       );
   undoRail.current = undo;
   const onApplied = (applied: Applied) =>
