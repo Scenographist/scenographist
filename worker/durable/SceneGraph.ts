@@ -128,7 +128,7 @@ export class SceneGraph implements DurableObject {
   private async handle(request: Request): Promise<Response> {
     const url = new URL(request.url);
     // Internal (#548): asked while restoring, when D1 may not have the scene. No route leads here.
-    if (url.pathname === "/issued-revision") return Response.json({ revision: this.issuedRevision(), registered: this.registered() });
+    if (url.pathname === "/issued-revision") return Response.json({ revision: this.issuedRevision(), registered: await this.registered() });
     const identity = {
       sceneId: request.headers.get("X-Scene-Id")!,
       userId: request.headers.get("X-User-Id")!,
@@ -378,13 +378,13 @@ export class SceneGraph implements DurableObject {
     return sql.exec<{ revision: number }>("SELECT revision FROM issued_revision").toArray()[0]?.revision ?? null;
   }
   /** Whether this scene is in the account's list of edited scenes (#548). Remembered here so it is asked once. */
-  private registered(): boolean {
-    return this.state.storage.kv.get(REGISTERED) === true;
+  private async registered(): Promise<boolean> {
+    return (await this.state.storage.get(REGISTERED)) === true;
   }
   /** The list first, the memory second, the number last: an interruption leaves too much evidence, never too little. */
   private async register(identity: Identity) {
-    if (!this.registered() && await noteSceneEdited(this.env, identity.userId, identity.sceneId))
-      this.state.storage.kv.put(REGISTERED, true);
+    if (!(await this.registered()) && await noteSceneEdited(this.env, identity.userId, identity.sceneId))
+      await this.state.storage.put(REGISTERED, true);
   }
   private async commit(
     identity: Identity,
