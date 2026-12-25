@@ -40,7 +40,7 @@ it("re-renders Inspector readouts in feet and inches when the scene switches to 
   expect(screen.queryByText("1.0 m")).toBeNull();
 });
 
-it("keeps the lower end in place from every Height box", async () => {
+it.each([["an object", object, 1], ["a wall", { ...object, kind: "wall" }, 2]] as const)("keeps the lower end of %s in place from every Height box", (_name, object, count) => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("[]")));
   const onEdit = vi.fn();
   render(
@@ -49,7 +49,7 @@ it("keeps the lower end in place from every Height box", async () => {
     </QueryClientProvider>,
   );
   const boxes = screen.getAllByLabelText(/height/i).filter((el) => el.tagName === "INPUT");
-  expect(boxes).toHaveLength(2);
+  expect(boxes).toHaveLength(count);
   for (const box of boxes) {
     onEdit.mockClear();
     fireEvent.change(box, { target: { value: "3" } });
