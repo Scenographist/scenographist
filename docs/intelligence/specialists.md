@@ -16,7 +16,7 @@ There is one role per domain: geometry, CAD, rendering, GPU, physics, audio, int
 | --- | --- |
 | `id`, `version` | A role whose version changes needs fresh evaluations; older results read as `stale-evaluation`. |
 | `owns` | Repository path globs (`**` crosses directories, `*` does not). Paths with `..`, an absolute root or a backslash are refused. |
-| `tools` | Only these: `read_repo`, `search_repo`, `read_receipt`, `run_tests` and `propose_patch`. Every tool has `maxSeconds` (1–3600). `run_tests` takes an exact command allowlist with no shell metacharacters. `propose_patch` takes `paths` (a subset of `owns`) and `maxFiles`. |
+| `tools` | Only these: `read_repo`, `search_repo`, `read_receipt`, `run_tests`, `propose_patch` and `calculate`. Every tool has `maxSeconds` (1–3600). `run_tests` takes an exact command allowlist with no shell metacharacters. `propose_patch` takes `paths` (a subset of `owns`) and `maxFiles`. `calculate` takes `functions`, names from `calculators.mjs`. |
 | `reviews` | Roles that review this role's work. A role never lists itself. |
 | `mustReview` | Globs this role must review whoever authored the change. Security covers `.github/**`, `worker/auth/**`, `worker/middleware/**`, `migrations/**`, `wrangler.toml` and the package manifests. |
 

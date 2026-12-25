@@ -97,7 +97,8 @@ for (const heavy of [false, true]) {
     log.visibleAfterOpenMs = Date.now() - opened;
     await expect(x).toHaveValue('4');
     await expect(row).toHaveAttribute('aria-pressed', 'true');
-    await page.unroute(`**/api/assets/${key}`);
+    // The restart can read the GLB again, so let every held read finish first.
+    await page.unrouteAll({ behavior: 'wait' });
 
     // An edit committed just before the page is frozen survives the freeze.
     const cdp = await context.newCDPSession(page);
