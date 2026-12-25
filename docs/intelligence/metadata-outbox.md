@@ -299,6 +299,11 @@ batch ever ingested:
    the older one. While 0004 is applied, the 0002 script fails at its first
    statement (`evidence_revocations already exists`) and changes nothing. If 0004 cannot be rolled back
    because revocations are recorded, 0002 stays too.
+   Then roll back 0003 ([queue-dlq.md](queue-dlq.md)). Its trigger on
+   `batch_lifecycle` lets a dead-lettered batch be queued again only with an
+   owner approval. Dropping the table drops the trigger, and re-applying 0002
+   does not restore it. While 0003 is applied, the 0002 script fails
+   (`dlq_replays already exists`) and changes nothing.
 3. Run `intelligence-worker/rollback/0002_metadata_outbox.down.sql`. It drops
    the seven 0002 tables with their indexes and triggers, the view, and the
    three triggers 0002 put on `ingestion_batches`. The 0001 tables and rows

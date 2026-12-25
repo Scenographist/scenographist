@@ -6,8 +6,9 @@ import { SiGoogle, SiX } from "react-icons/si";
 import { Mail, Loader2 } from "lucide-react";
 import logoUrl from "@assets/logo-light@2x_1768842611247.webp";
 import { useEffect, useRef, useState } from "react";
-import { useLocation } from "wouter";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { RequestRecovery, ResetPassword, authErrorMessage } from "@/components/auth/password-recovery";
+import { isAppPage, signInReturn, type SignInReturn } from "@shared/sign-in-return";
 import { clearPlanIntent, peekPlanIntent, planIntentFromSearch, rememberPlanIntent } from "@/lib/plan-checkout";
 
 interface Point {
@@ -161,9 +162,24 @@ function PolygonBackground() {
   );
 }
 
-export default function LoginPage() {
-  const [, setLocation] = useLocation();
+/** The page to open after signing in; a deep link shows this form at its own address. */
+function currentReturn(plan: "studio" | "production" | null): SignInReturn | null {
+  const { pathname, search } = window.location;
+  if (pathname !== "/login") return isAppPage(pathname) ? { next: "page", path: pathname } : null;
+  const to = signInReturn(search);
+  // The visitor can drop a plan, so the kept choice decides, not the link.
+  if (to && to.next !== "checkout") return to;
+  return plan ? { next: "checkout", tier: plan } : null;
+}
+
+/** `resetToken` comes from an emailed recovery link; `onResetEnd` forgets it. */
+export default function LoginPage({ resetToken = null, onResetEnd }: { resetToken?: string | null; onResetEnd?: () => void }) {
   const [isEmailMode, setIsEmailMode] = useState(false);
+  const [isRecovering, setIsRecovering] = useState(false);
+  useEffect(() => {
+    if (resetToken) setIsRecovering(false);
+  }, [resetToken]);
+  const [notice, setNotice] = useState("");
   const [isRegisterMode, setIsRegisterMode] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -211,6 +227,7 @@ export default function LoginPage() {
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    setNotice("");
     setIsLoading(true);
 
     try {
@@ -221,15 +238,51 @@ export default function LoginPage() {
       
       await apiRequest("POST", endpoint, body);
       // #142: signing in to approve an MCP client returns to its consent page.
-      window.location.replace(
-        new URLSearchParams(window.location.search).get("next") === "oauth" ? "/api/oauth/resume" : "/dashboard",
-      );
-    } catch (err: any) {
-      setError(err.message || "Authentication failed");
+      const to = currentReturn(planIntent);
+      window.location.replace(to?.next === "oauth" ? "/api/oauth/resume" : to?.next === "page" ? to.path : "/dashboard");
+    } catch (err) {
+      setError(authErrorMessage(err));
     } finally {
       setIsLoading(false);
     }
   };
+
+  const showEmailForm = () => {
+    setIsEmailMode(true);
+    setIsRegisterMode(false);
+    setIsRecovering(false);
+    setError("");
+    onResetEnd?.();
+  };
+
+  if (resetToken || isRecovering) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4 relative">
+        <PolygonBackground />
+        <Card className="w-full max-w-sm p-8 backdrop-blur-sm bg-card/95">
+          <img src={logoUrl} alt="Scenographist Logo" className="mx-auto mb-4 h-12 w-auto" />
+          {resetToken && !isRecovering ? (
+            <ResetPassword
+              key={resetToken}
+              token={resetToken}
+              onDone={() => {
+                // The reset ended this browser's session too, if it had one.
+                queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "/api/auth/user" });
+                queryClient.setQueryData(["/api/auth/user"], null);
+                setPassword("");
+                showEmailForm();
+                setNotice("Password changed. Sign in with your new password.");
+              }}
+              onRequestAgain={() => setIsRecovering(true)}
+              onBack={showEmailForm}
+            />
+          ) : (
+            <RequestRecovery email={email} onEmail={setEmail} returnTo={currentReturn(planIntent)} onBack={showEmailForm} />
+          )}
+        </Card>
+      </div>
+    );
+  }
 
   if (isEmailMode) {
     return (
@@ -309,8 +362,11 @@ export default function LoginPage() {
               )}
             </div>
 
+            {notice && (
+              <p className="text-sm" role="status" data-testid="text-notice">{notice}</p>
+            )}
             {error && (
-              <p className="text-sm text-destructive" data-testid="text-error">{error}</p>
+              <p className="text-sm text-destructive" role="alert" data-testid="text-error">{error}</p>
             )}
 
             <Button 
@@ -325,6 +381,16 @@ export default function LoginPage() {
           </form>
 
           <div className="mt-4 text-center">
+            {!isRegisterMode && (
+              <button
+                type="button"
+                onClick={() => setIsRecovering(true)}
+                className="mb-2 min-h-11 w-full text-sm underline underline-offset-2 hover:text-foreground"
+                data-testid="button-forgot-password"
+              >
+                Forgot your password?
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setIsRegisterMode(!isRegisterMode)}

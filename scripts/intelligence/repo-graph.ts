@@ -170,7 +170,7 @@ export function tsExtract(path: string, text: string, unknowns: Unknown[]) {
   }
   const line = (n: ts.Node) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
   const exported = (n: ts.Node) =>
-    !!(ts.canHaveModifiers(n) && ts.getModifiers(n)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword));
+    ts.isExportAssignment(n) || !!(ts.canHaveModifiers(n) && ts.getModifiers(n)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword));
   const symbols: Omit<SymbolEntry, "file">[] = [];
   const declarations: { name: string; kind: string; line: number; start: number; end: number }[] = [];
   const specifiers: string[] = [];
@@ -187,8 +187,15 @@ export function tsExtract(path: string, text: string, unknowns: Unknown[]) {
     else if (ts.isInterfaceDeclaration(st)) add(st.name.text, "interface", st);
     else if (ts.isTypeAliasDeclaration(st)) add(st.name.text, "type", st);
     else if (ts.isEnumDeclaration(st)) add(st.name.text, "enum", st);
-    else if (ts.isVariableStatement(st))
-      for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name)) add(d.name.text, "variable", d);
+    else if (ts.isModuleDeclaration(st)) add(st.name.text, "namespace", st);
+    else if (ts.isExportAssignment(st) && !st.isExportEquals && !ts.isIdentifier(st.expression)) add("default", "default", st);
+    else if (ts.isVariableStatement(st)) {
+      const bind = (name: ts.BindingName, node: ts.Node) => {
+        if (ts.isIdentifier(name)) add(name.text, "variable", node);
+        else for (const e of name.elements) if (ts.isBindingElement(e)) bind(e.name, e.name);
+      };
+      for (const d of st.declarationList.declarations) bind(d.name, d);
+    }
   }
   const visit = (n: ts.Node) => {
     if ((ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) && n.moduleSpecifier && ts.isStringLiteral(n.moduleSpecifier))
@@ -224,12 +231,27 @@ for item in json.load(sys.stdin):
     except SyntaxError as e:
         out.append({"path": item["path"], "error": "line %s: %s" % (e.lineno, e.msg)}); continue
     symbols, imports = [], []
-    for st in tree.body:
-        if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)): symbols.append([st.name, "function", st.lineno])
-        elif isinstance(st, ast.ClassDef): symbols.append([st.name, "class", st.lineno])
-        elif isinstance(st, ast.Assign):
-            for t in st.targets:
-                if isinstance(t, ast.Name): symbols.append([t.id, "variable", st.lineno])
+    def bind(target):
+        if isinstance(target, ast.Name): symbols.append([target.id, "variable", target.lineno])
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            for t in target.elts: bind(t)
+        elif isinstance(target, ast.Starred): bind(target.value)
+    # Module scope includes the bodies of if, for, while, with, try and match, but not of functions and classes.
+    def scan(body):
+        for st in body:
+            if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)): symbols.append([st.name, "function", st.lineno]); continue
+            if isinstance(st, ast.ClassDef): symbols.append([st.name, "class", st.lineno]); continue
+            if isinstance(st, ast.Assign):
+                for t in st.targets: bind(t)
+            elif isinstance(st, (ast.AnnAssign, ast.For, ast.AsyncFor)): bind(st.target)
+            elif isinstance(st, (ast.With, ast.AsyncWith)):
+                for i in st.items: bind(i.optional_vars)
+            for field in ("body", "orelse", "finalbody"): scan(getattr(st, field, []))
+            for h in getattr(st, "handlers", []):
+                if h.name: symbols.append([h.name, "variable", h.lineno])
+                scan(h.body)
+            for c in getattr(st, "cases", []): scan(c.body)
+    scan(tree.body)
     for n in ast.walk(tree):
         if isinstance(n, ast.Import): imports += [[a.name, 0] for a in n.names]
         elif isinstance(n, ast.ImportFrom): imports.append([n.module or "", n.level])
@@ -274,11 +296,15 @@ const packageName = (spec: string) =>
 const SQL_PATTERNS: [RegExp, string][] = [
   [/create\s+table\s+(?:if\s+not\s+exists\s+)?[`"[]?([\w.]+)/gi, "table"],
   [/create\s+(?:unique\s+)?index\s+(?:if\s+not\s+exists\s+)?[`"[]?([\w.]+)/gi, "index"],
+  [/create\s+(?:temp(?:orary)?\s+)?trigger\s+(?:if\s+not\s+exists\s+)?[`"[]?([\w.]+)/gi, "trigger"],
+  [/create\s+(?:temp(?:orary)?\s+)?view\s+(?:if\s+not\s+exists\s+)?[`"[]?([\w.]+)/gi, "view"],
+  // A rebuilt table gets its final name here.
+  [/alter\s+table\s+[`"[]?[\w.]+[`"\]]?\s+rename\s+to\s+[`"[]?([\w.]+)/gi, "table"],
   [/alter\s+table\s+[`"[]?([\w.]+)[`"\]]?\s+add\s+(?:column\s+)?[`"[]?(\w+)/gi, "column"],
 ];
 
 function sqlExtract(text: string) {
-  const clean = text.replace(/--[^\n]*/g, (m) => " ".repeat(m.length));
+  const clean = text.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
   const symbols: Omit<SymbolEntry, "file">[] = [];
   for (const [re, kind] of SQL_PATTERNS)
     for (const m of clean.matchAll(re)) {

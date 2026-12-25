@@ -17,3 +17,18 @@ export function useIsMobile(breakpoint = MOBILE_BREAKPOINT) {
 
   return !!isMobile
 }
+
+/** True while the window is under `px` in that direction. */
+export function useWindowUnder(side: "width" | "height", px: number) {
+  const read = () => (side === "width" ? window.innerWidth : window.innerHeight) < px
+  const [under, setUnder] = React.useState(read)
+
+  React.useEffect(() => {
+    const onChange = () => setUnder(read())
+    onChange()
+    window.addEventListener("resize", onChange)
+    return () => window.removeEventListener("resize", onChange)
+  }, [side, px])
+
+  return under
+}
