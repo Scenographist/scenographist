@@ -1,3 +1,4 @@
+import { withdraw } from "../services/withdrawals";
 import { isOwnerSceneMedia } from "../lib/scene-media-access";
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
@@ -234,7 +235,7 @@ assets.delete("/api/projects/:id/files/:fileId", async (c) => {
   if (!FILE_ID.test(fileId)) throw notFound("File not found");
   const key = filePrefix(userId, projectId) + fileId;
   if (!(await c.env.BUCKET.head(key))) throw notFound("File not found");
-  await c.env.BUCKET.delete(key);
+  await withdraw(c.env, userId, { kind: "file", id: fileId, projectId }, () => c.env.BUCKET.delete(key));
   return c.body(null, 204);
 });
 
