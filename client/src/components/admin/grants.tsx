@@ -94,6 +94,83 @@ function GrantForm({ onDenied }: { onDenied: () => void }) {
   );
 }
 
+interface EndedAccess { userId: string; sessionsEnded: number; appsEnded: number }
+
+/** Offboarding (#580): two steps, because it interrupts the person's work at once. */
+function EndAccessForm({ onDenied }: { onDenied: () => void }) {
+  const id = useId();
+  const [userId, setUserId] = useState("");
+  const [reason, setReason] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const end = useMutation({
+    mutationFn: (body: { userId: string; reason: string }) =>
+      adminPost<{ ended: EndedAccess }>(`/api/admin/users/${encodeURIComponent(body.userId)}/end-access`, { reason: body.reason }),
+    onSuccess: () => {
+      setUserId("");
+      setReason("");
+      refreshAfterChange();
+    },
+    onError: (error) => {
+      if (error instanceof AdminActionError && error.status === 401) onDenied();
+    },
+    onSettled: () => setConfirming(false),
+  });
+  const ended = end.data?.ended;
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (confirming) end.mutate({ userId: userId.trim(), reason: reason.trim() });
+        else {
+          end.reset();
+          setConfirming(true);
+        }
+      }}
+      aria-labelledby={`${id}-title`}
+      className="max-w-2xl space-y-3 rounded-md border p-4"
+      data-testid="admin-end-access-form"
+    >
+      <h3 id={`${id}-title`} className="font-serif text-lg">
+        End a person&apos;s access
+      </h3>
+      <p className="text-xs text-muted-foreground">
+        Signs them out everywhere and disconnects their apps. It does not remove operator access or close the account:
+        they can sign in again.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1">
+          <label htmlFor={`${id}-user`} className="text-xs">
+            Person&apos;s user id
+          </label>
+          <Input id={`${id}-user`} value={userId} onChange={(e) => { setUserId(e.target.value); setConfirming(false); }} required maxLength={100} autoComplete="off" />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor={`${id}-reason`} className="text-xs">
+            Reason for ending access
+          </label>
+          <Input id={`${id}-reason`} value={reason} onChange={(e) => setReason(e.target.value)} required maxLength={500} autoComplete="off" />
+        </div>
+      </div>
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" variant={confirming ? "destructive" : "outline"} disabled={end.isPending || !userId.trim() || !reason.trim()}>
+          {end.isPending ? "Ending…" : confirming ? "Confirm end access" : "End access"}
+        </Button>
+        {confirming && !end.isPending && (
+          <Button type="button" size="sm" variant="ghost" onClick={() => setConfirming(false)}>
+            Cancel
+          </Button>
+        )}
+      </div>
+      {end.isError && <ActionFailed error={end.error} testId="admin-end-access-error" />}
+      {ended && (
+        <p role="status" className="text-xs" data-testid="admin-end-access-done">
+          Access ended for {safeText(ended.userId)}: {ended.sessionsEnded} sign-ins and {ended.appsEnded} connected apps.
+        </p>
+      )}
+    </form>
+  );
+}
+
 function RevokeCell({ userId, onDenied }: { userId: string; onDenied: () => void }) {
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -167,6 +244,7 @@ export function GrantsView({ onDenied }: { onDenied: () => void }) {
         audit history. The last usable grant cannot be revoked.
       </p>
       <GrantForm onDenied={onDenied} />
+      <EndAccessForm onDenied={onDenied} />
       {error ? (
         <RequestFailed what="The operator grants" error={error} onRetry={() => void refetch()} retrying={isFetching} />
       ) : !data ? (
