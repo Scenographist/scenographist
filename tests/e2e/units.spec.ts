@@ -111,3 +111,43 @@ for (const discipline of ['stage','film','architecture','interior','game'] as co
   expect(errors).toEqual([]);
   await info.attach('measurement-evidence',{body:JSON.stringify({discipline,before:scene,after:final,errors}),contentType:'application/json'});
 });
+
+test('Inspector shows readable lengths, writes nothing on Tab, and names a unit change in history (#839, #840)', async ({page,context}) => {
+  const api=context.request;
+  await fixtureOwner(context,'units-readable');
+  const project=await (await api.post('/api/projects',{data:{title:'Readable lengths',category:'stage-design',chatType:'concept'}})).json();
+  let scene:Scene=await (await api.post(`/api/projects/${project.id}/scenes`,{data:{title:'Readable lengths',discipline:'stage',bounds:{width:24,depth:18,height:12}}})).json();
+  const size={width:3.8,depth:2.9999999999999996,height:3}, position={x:-(.1+.2),y:1.5,z:0};
+  const added=await api.post(`/api/scenes/${scene.id}/ops`,{data:{baseRevision:scene.revision,ops:[{type:'add',object:{...platform,params:{},kind:'volume',name:'Measured box',size,position}}]}});
+  expect(added.status()).toBe(200);scene=await added.json();
+  const read=async():Promise<Scene> => (await api.get(`/api/scenes/${scene.id}`)).json();
+  await page.goto(`/studio/${scene.id}`);
+  const history=page.getByRole('region',{name:'Scene history'});
+  const units=page.getByLabel('Display units',{exact:true});
+  await units.selectOption('imperial');
+  await expect(history).toContainText('display units metres → feet & inches · labels only, sizes unchanged');
+  await units.selectOption('metric');
+  await expect(history).toContainText('display units feet & inches → metres · labels only, sizes unchanged');
+  await page.getByRole('button',{name:'Measured box',exact:true}).click();
+  const depth=page.getByLabel('Depth',{exact:true}), width=page.getByLabel('Width',{exact:true});
+  await expect(depth).toHaveValue('3');
+  await expect(page.getByLabel('size depth',{exact:true})).toHaveValue('3');
+  await expect(page.getByLabel('position x',{exact:true})).toHaveValue('-0.3');
+  await expect(page.getByLabel('Elevation',{exact:true})).toHaveValue('0');
+  const revision=(await read()).revision;
+  for(const label of ['Width','Depth','Height','Elevation','Rotation','position x','size depth']) {
+    const field=page.getByLabel(label,{exact:true});await field.focus();await field.press('Tab');
+  }
+  await width.fill('-1');await width.press('Tab');
+  await expect(page.getByText('Length must be more than 0, for example 0.5 m or 5 mm.')).toBeVisible();
+  await width.press('Escape');
+  let saved=await read();
+  expect(saved.revision).toBe(revision);expect(saved.objects).toEqual(scene.objects);
+  await depth.fill('0.000001');await depth.press('Tab');
+  await expect.poll(async()=>(await read()).objects[0].size).toEqual({...size,depth:.000001});
+  await page.reload();
+  await page.getByRole('button',{name:'Measured box',exact:true}).click();
+  await expect(depth).toHaveValue('0.000001');
+  await expect(page.getByText('0.001 mm').first()).toBeVisible();
+  saved=await read();expect(saved.revision).toBe(revision+1);expect(saved.objects[0].position).toEqual(position);
+});

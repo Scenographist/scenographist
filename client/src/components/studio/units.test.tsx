@@ -3,7 +3,7 @@ import { LengthInput } from '@/components/ui/length-input';
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Scene } from "@shared/scene";
-import { Inspector } from "./inspector";
+import { BlockoutFields, Inspector } from "./inspector";
 import { formatLength, getDisplayUnits, setDisplayUnits } from "@/lib/units";
 
 const object = {
@@ -63,4 +63,86 @@ it('validates mixed/fractional input and canonical bounds without treating blank
   fireEvent.change(input,{target:{value:'1m 3/8 in'}});fireEvent.blur(input);
   expect(commit).toHaveBeenCalledWith(1+.375*.0254);
   expect(input.getAttribute('aria-invalid')).toBe('false');
+});
+
+const fields = (over: Partial<typeof object>, onEdit: (ops: unknown[]) => void) =>
+  render(<BlockoutFields scene={scene} object={{ ...object, ...over } as typeof object} onEdit={onEdit} disabled={false} />);
+const visit = (label: string) => { const input = screen.getByLabelText(label) as HTMLInputElement; fireEvent.focus(input); fireEvent.blur(input); return input; };
+
+it('shows readable sizes, elevation and rotation, and focus or blur writes nothing (#840)', () => {
+  const onEdit = vi.fn();
+  // Elevation is 0.15 + 2.8e-17 - 0.3/2: residue around zero. Rotation has more digits than the old field showed.
+  const ui = fields({ size: { width: 3.8, depth: 2.9999999999999996, height: 0.30000000000000004 },
+    position: { x: 0, y: 0.15000000000000005, z: 0 }, rotation: { x: 0, y: 12.34567, z: 0 } }, onEdit);
+  expect(visit('Depth').value).toBe('3');
+  expect(visit('Height').value).toBe('0.3');
+  expect(visit('Elevation').value).toBe('0');
+  expect(visit('Rotation').value).toBe('12.34567');
+  expect(visit('Width').value).toBe('3.8');
+  expect(ui.container.textContent).toContain('0.0 m');
+  expect(ui.container.textContent).not.toMatch(/e-1/);
+  act(() => setDisplayUnits('imperial'));
+  for (const label of ['Width', 'Depth', 'Height', 'Elevation']) visit(label);
+  expect(onEdit).not.toHaveBeenCalled();
+});
+
+it('treats the same length written another way as no edit, and keeps a real edit exact (#840)', () => {
+  const onEdit = vi.fn();
+  fields({ size: { width: 1, depth: 2.9999999999999996, height: 1 } }, onEdit);
+  const depth = screen.getByLabelText('Depth') as HTMLInputElement;
+  for (const text of ['3.00', '3 m', '300 cm', '3']) {
+    fireEvent.change(depth, { target: { value: text } }); fireEvent.blur(depth);
+    expect(depth.value).toBe('3');
+  }
+  expect(onEdit).not.toHaveBeenCalled();
+  fireEvent.change(depth, { target: { value: '3.000000001' } }); fireEvent.blur(depth);
+  expect(onEdit).toHaveBeenCalledExactlyOnceWith([{ type: 'resize', id: 'box', size: { width: 1, depth: 3.000000001, height: 1 } }]);
+});
+
+it('refuses zero and negative sizes in plain words and accepts very small ones (#840)', () => {
+  const onEdit = vi.fn();
+  fields({}, onEdit);
+  const width = () => screen.getByLabelText('Width') as HTMLInputElement;
+  const enter = (value: string) => { fireEvent.change(width(), { target: { value } }); fireEvent.blur(width()); };
+  for (const value of ['-1', '0', '0 mm']) {
+    enter(value);
+    expect(screen.getByRole('alert').textContent).toBe('Length must be more than 0, for example 0.5 m or 5 mm.');
+  }
+  act(() => setDisplayUnits('imperial'));
+  enter('-1');
+  expect(screen.getByRole('alert').textContent).toBe('Length must be more than 0, for example 2\' 6" or 1/8".');
+  expect(onEdit).not.toHaveBeenCalled();
+  act(() => setDisplayUnits('metric'));
+  enter('0.000001');
+  expect(onEdit).toHaveBeenCalledExactlyOnceWith([{ type: 'resize', id: 'box', size: { width: 0.000001, depth: 1, height: 1 } }]);
+});
+
+it('states other bounds with a unit', () => {
+  render(<LengthInput aria-label="Length" value={1} min={0.01} max={5} onCommit={vi.fn()} />);
+  const input = screen.getByLabelText('Length');
+  fireEvent.change(input, { target: { value: '9' } }); fireEvent.blur(input);
+  expect(screen.getByRole('alert').textContent).toBe('Length must be at least 0.01 m and at most 5 m.');
+});
+
+it('does not write a rotation whose field hides arithmetic residue (#840)', () => {
+  const onEdit = vi.fn();
+  fields({ rotation: { x: 0, y: 29.999999999999996, z: 0 } }, onEdit);
+  expect(visit('Rotation').value).toBe('30');
+  expect(onEdit).not.toHaveBeenCalled();
+  const input = screen.getByLabelText('Rotation');
+  fireEvent.change(input, { target: { value: '30.125' } }); fireEvent.blur(input);
+  expect(onEdit).toHaveBeenCalledExactlyOnceWith([{ type: 'rotate', id: 'box', rotation: { x: 0, y: 30.125, z: 0 } }]);
+});
+
+it('reads a length as it is typed by the same rule that saves it', () => {
+  const drafts = vi.fn(), commits = vi.fn();
+  render(<LengthInput aria-label="Aperture width" value={2.0000000000000004} units="metric" positive max={3} onDraft={drafts} onCommit={commits} />);
+  const field = screen.getByLabelText('Aperture width');
+  for (const [text, means] of [['0', null], ['-1', null], ['3.01', null], ['wide', null], ['0.000001', 0.000001], ['2.2', 2.2], ['2.00 m', 2.0000000000000004]] as const) {
+    fireEvent.change(field, { target: { value: text } });
+    expect(drafts, text).toHaveBeenLastCalledWith(means);
+    if (means === null) { fireEvent.blur(field); expect(commits, text).not.toHaveBeenCalled(); }
+  }
+  fireEvent.blur(field);
+  expect(commits).not.toHaveBeenCalled(); // "2.00 m" is the stored length
 });
