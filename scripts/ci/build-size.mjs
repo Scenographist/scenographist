@@ -36,7 +36,7 @@ export const THRESHOLDS = { bytes: 8 * 1024, ratio: 0.02 };
 /**
  * Time budget of the `ci` subcommand for both builds, in ms. The step in
  * ci.yml is bounded one minute above it (cleanup has its own 30 s bound), so
- * the step cannot use up the 15-minute bound of the `validate` job.
+ * the step cannot use up the 25-minute bound of the `validate` job.
  */
 export const BUDGET_MS = 2 * 60_000;
 /** The budget in ms: BUILD_SIZE_BUDGET_MS when it is a number, else BUDGET_MS. */
