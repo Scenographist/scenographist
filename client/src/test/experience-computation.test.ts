@@ -11,7 +11,7 @@ import {
 } from "../../../shared/lens/experience/audiovisual";
 
 describe("portable experience analysis in the client", () => {
-  it("loads the Boolean library through the client bundler and keeps concave containment explicit", () => {
+  it("sums stand areas through the client bundler and keeps concave containment explicit", () => {
     const scene = sceneSchema.parse(exhibition.scene),
       before = JSON.stringify(scene);
     const a = analyzeExhibition(exhibition.plan, scene, exhibition.options);
