@@ -1,0 +1,89 @@
+/** #580: a missing rate limiter in production, and the optional storage limit per account. */
+import { env } from "cloudflare:test";
+import { beforeEach, expect, it, vi } from "vitest";
+import app from "../index";
+import type { Env } from "../env";
+import { TEST_ORIGIN, json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+
+beforeEach(resetDatabase);
+const withSettings = (extra: Partial<Record<keyof Env, unknown>>): Env =>
+  Object.create(env, Object.fromEntries(Object.entries(extra).map(([k, value]) => [k, { value, enumerable: true }])));
+
+const login = (on: Env) =>
+  app.fetch(new Request(`${TEST_ORIGIN}/api/auth/login`, json("POST", { email: "nobody@example.com", password: "wrong-password" })), on);
+
+it("refuses in production when a limiter is not bound, and still runs without one elsewhere", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  expect((await login(withSettings({ ENVIRONMENT: "production", RL_AUTH: undefined }))).status).toBe(503);
+  expect(logged).toHaveBeenCalledWith("Rate limiter RL_AUTH is not bound");
+  logged.mockRestore();
+  expect((await login(withSettings({ ENVIRONMENT: "production" }))).status).toBe(401);
+  expect((await login(withSettings({ RL_AUTH: undefined }))).status).toBe(401);
+});
+
+const LIMIT = 1000;
+const stored = async (user: TestUser) =>
+  (await env.BUCKET.list()).objects.filter((o) => o.key.includes(user.id)).reduce((sum, o) => sum + o.size, 0);
+const bytes = (size: number, fill: number) => new Uint8Array(size).fill(fill);
+const send = (user: TestUser, path: string, method: string, body: Uint8Array, on: Env) =>
+  app.fetch(new Request(TEST_ORIGIN + path, { method, body, headers: {
+    Cookie: user.cookie, "Content-Type": "application/octet-stream", "Content-Length": String(body.byteLength), "X-Filename": "a.bin" } }), on);
+async function projectOf(user: TestUser) {
+  const res = await requestAs(user, "/api/projects", json("POST", { title: "Synthetic", category: "stage-design", chatType: "concept" }));
+  expect(res.status).toBe(201);
+  return ((await res.json()) as { id: string }).id;
+}
+
+it("stops every upload route at the account's limit, and counts nobody else's files", async () => {
+  const alice = await registerUser("alice@example.com"), bob = await registerUser("bob@example.com");
+  const files = `/api/projects/${await projectOf(alice)}/files`;
+  const bobs = `/api/projects/${await projectOf(bob)}/files`;
+  const on = withSettings({ ACCOUNT_STORAGE_LIMIT_BYTES: String(LIMIT) });
+  expect((await send(alice, files, "POST", bytes(600, 1), on)).status).toBe(201);
+  for (const [path, method] of [[files, "POST"], ["/api/assets", "POST"], ["/api/worlds/scans/upload?filename=a.ply", "PUT"]]) {
+    const res = await send(alice, path, method, bytes(401, 2), on);
+    expect(res.status, path).toBe(413);
+    expect(await res.json()).toMatchObject({ details: { reason: "storage_limit", limitBytes: LIMIT } });
+  }
+  expect(await stored(alice)).toBe(600);
+  // The same file again stores nothing new, so it is still answered.
+  expect((await send(alice, files, "POST", bytes(600, 1), on)).status).toBe(200);
+  expect((await send(alice, files, "POST", bytes(400, 3), on)).status).toBe(201);
+  expect((await send(bob, bobs, "POST", bytes(LIMIT, 4), on)).status).toBe(201);
+});
+
+it.each(["", "0", "-5", "1e9", "ten"])("refuses uploads when the limit is set to %j", async (value) => {
+  const alice = await registerUser("alice@example.com");
+  const files = `/api/projects/${await projectOf(alice)}/files`;
+  expect((await send(alice, files, "POST", bytes(10, 1), withSettings({ ACCOUNT_STORAGE_LIMIT_BYTES: value }))).status).toBe(503);
+  expect(await stored(alice)).toBe(0);
+  expect((await send(alice, files, "POST", bytes(10, 1), env as Env)).status).toBe(201);
+});
+
+it("counts past the first page of a listing", async () => {
+  const alice = await registerUser("alice@example.com");
+  const files = `/api/projects/${await projectOf(alice)}/files`;
+  const pages = [{ objects: [{ size: 600 }], truncated: true, cursor: "next" }, { objects: [{ size: 300 }], truncated: false }];
+  const list = vi.fn(async ({ prefix, cursor }: { prefix: string; cursor?: string }) =>
+    prefix.startsWith("users/") ? pages[cursor ? 1 : 0] : { objects: [], truncated: false });
+  const BUCKET = { list, head: async () => null, put: vi.fn() };
+  const on = withSettings({ ACCOUNT_STORAGE_LIMIT_BYTES: String(LIMIT), BUCKET });
+  expect((await send(alice, files, "POST", bytes(101, 1), on)).status).toBe(413);
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(BUCKET.put).not.toHaveBeenCalled();
+});
+
+it("covers saved estimates, and still answers a version that is already saved", async () => {
+  const alice = await registerUser("alice@example.com");
+  const path = `/api/projects/${await projectOf(alice)}/estimates`;
+  const estimate = (label: string) => ({ version: 1, label, currency: "CAD", asOf: "2026-01-01", previousId: null, exchangeRates: [], lines: [{
+    id: "a", label: "Item", clientLabel: "Item", quantity: "1", unit: "each", quote: null, leadDays: null, internalNote: "" }] });
+  const save = (body: unknown, on: Env) => {
+    const init = json("POST", body);
+    return app.fetch(new Request(TEST_ORIGIN + path, { ...init, headers: { ...(init.headers as Record<string, string>), Cookie: alice.cookie } }), on);
+  };
+  expect((await save(estimate("First"), env as Env)).status).toBe(201);
+  const on = withSettings({ ACCOUNT_STORAGE_LIMIT_BYTES: String(await stored(alice)) });
+  expect((await save(estimate("First"), on)).status).toBe(200);
+  expect((await save(estimate("Other"), on)).status).toBe(413);
+});

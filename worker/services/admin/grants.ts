@@ -12,6 +12,7 @@ import type { Env, SessionAuth } from "../../env";
 import { ApiError, badRequest, forbidden, notFound } from "../../lib/errors";
 import { secureId, now } from "../../lib/ids";
 import { conditionalAuditStatement, writeAudit } from "./audit";
+import { endAccessStatements } from "../access-end";
 import { redactPrivate } from "../../../shared/admin";
 
 /**
@@ -240,6 +241,27 @@ export async function grantAdmin(env: Env, actor: Actor, targetUserId: string, r
     revoked_by: null,
     reason,
   });
+}
+
+/**
+ * End everything another person is signed in with: sessions and connected apps.
+ * One batch with its audit row, all conditional on the actor still being an
+ * admin. It is not a ban: the account stays, and its owner can sign in again.
+ */
+export async function endUserAccess(env: Env, actor: Actor, targetUserId: string, reason: string) {
+  const entry = { actorUserId: actor.userId, action: "admin.end-access" as const, reason, correlationId: actor.correlationId };
+  const allowed = `SELECT id FROM users WHERE id = ? AND ${ACTOR_AUTHORIZED}`;
+  const binds = [targetUserId, actor.userId, actor.googleSub];
+  // The audit row goes first: ending one's own sessions leaves it in place.
+  const [audited, sessions, , , apps] = await env.DB.batch([
+    conditionalAuditStatement(env.DB, { ...entry, target: targetUserId, outcome: "success" }, `EXISTS (${allowed})`, binds),
+    ...endAccessStatements(env.DB, allowed, binds),
+  ]);
+  if (audited.meta.changes) return { userId: targetUserId, sessionsEnded: sessions.meta.changes, appsEnded: apps.meta.changes };
+  const authorized = await actorAuthorized(env, actor);
+  const known = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(targetUserId).first();
+  await writeAudit(env, { ...entry, target: known ? targetUserId : "(unknown user)", outcome: "refused" });
+  throw authorized ? notFound("No such user") : actorRevoked();
 }
 
 /**

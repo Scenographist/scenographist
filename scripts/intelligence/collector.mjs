@@ -23,11 +23,12 @@
 // unverifiable artifact.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, openSync, writeFileSync, fsyncSync, closeSync, renameSync, rmSync, existsSync, readdirSync } from 'node:fs';
+import { mkdirSync, openSync, readFileSync, writeFileSync, fsyncSync, closeSync, renameSync, rmSync, existsSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BoundedInputError, readBounded, decodeUtf8, parseJson, parseJsonl, readZip } from './bounded-input.mjs';
+import { BoundedInputError, safePath, readBounded, decodeUtf8, parseJson, parseJsonl, readZip } from './bounded-input.mjs';
 import { redactValue, redactString, assertNoSecrets, prepareJsonl } from './redact.mjs';
+import { validate as validateSchema } from './json-schema.mjs';
 import { MANIFEST_FILE, validateManifest, manifestDigest } from './manifest.mjs';
 
 export const SCHEMA = 'sceno.intelligence.collection/v1';
@@ -68,7 +69,7 @@ export const PROBLEMS = Object.freeze([
   // provenance
   'fork', 'untrusted-event',
   // persistence
-  'already-collected',
+  'already-collected', 'invalid-record',
 ]);
 
 const REPOSITORY = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
@@ -460,11 +461,18 @@ async function collectArtifact(transport, req, run, trust, raw) {
 
   const members = [];
   const files = [];
+  const paths = new Set(entries.map((e) => e.path));
+  const redactedName = (n) => {
+    let name = `redacted-name-${n}`;
+    for (let k = 2; paths.has(name); k++) name = `redacted-name-${n}-${k}`; // the artifact may hold a member of that very name
+    paths.add(name);
+    return name;
+  };
   for (const [i, e] of entries.entries()) {
     const kept = nameHoldsSecret(e.path) ? { refused: 'secret-in-name' } : storable(e.path, e.data);
     const stored = kept?.text !== undefined;
     members.push({
-      path: kept?.refused === 'secret-in-name' ? `redacted-name-${i + 1}` : e.path,
+      path: kept?.refused === 'secret-in-name' ? redactedName(i + 1) : e.path,
       size: e.data.length,
       sha256: sha256(e.data),
       stored,
@@ -556,6 +564,63 @@ export function recordOf(collection, a) {
   };
 }
 
+// ---------------------------------------------------------------- schema
+
+export const SCHEMA_PATH = 'schemas/intelligence/collection.v1.schema.json';
+let collectionSchema;
+
+/**
+ * Checks a parsed _run.json (kind 'run') or record.json (kind 'artifact')
+ * against the closed schema, then the rules a schema cannot state. Returns
+ * the problems found, [] for a valid record.
+ */
+export function validateCollectionRecord(kind, record) {
+  if (kind !== 'run' && kind !== 'artifact') throw new TypeError('validateCollectionRecord: unknown kind');
+  collectionSchema ??= JSON.parse(readFileSync(new URL(`../../${SCHEMA_PATH}`, import.meta.url), 'utf8'));
+  const { errors } = validateSchema({ ...collectionSchema, $ref: `#/$defs/${kind}Record` }, record);
+  if (errors.length) return errors.map((e) => `${e.path || '/'} ${e.message}`);
+  const problems = [];
+  const idOf = (name) => eventId(record.repository, record.run.id, record.run.attempt, name);
+  if (record.run.repository !== record.repository) problems.push('/run/repository is another repository');
+  const { trusted, pullRequestCode, reasons } = trustOf(record.run);
+  if (record.trust.trusted !== trusted || record.trust.pullRequestCode !== pullRequestCode || record.trust.event !== record.run.event || record.trust.headRepository !== record.run.headRepository || record.trust.reasons.join() !== reasons.join()) problems.push('/trust does not follow from /run');
+  for (const t of [record.run.startedAt, record.run.updatedAt]) if (t !== null && !isTime(t)) problems.push('/run has an impossible time');
+  const outcome = (o, at) => {
+    const only = (...codes) => o.problems.every((p) => codes.includes(p));
+    if (o.outcome === 'missing' && !only('expired', 'download-failed', 'not-listed')) problems.push(`${at} is missing for a reason that refuses it`);
+    if (o.outcome === 'unbound' && (!trusted || !only('no-manifest', 'no-trusted-manifest'))) problems.push(`${at} is unbound for another reason`);
+    if (o.outcome === 'untrusted' && (trusted || !reasons.every((p) => o.problems.includes(p)) || !only(...reasons, 'no-manifest', 'no-trusted-manifest'))) problems.push(`${at} is untrusted for another reason`);
+    if (o.outcome === 'verified' && (o.problems.length || !trusted)) problems.push(`${at} is verified with problems or an untrusted run`);
+    if (o.outcome !== 'verified' && !o.problems.length) problems.push(`${at} gives no reason for its outcome`);
+  };
+  if (kind === 'run') {
+    const names = record.artifacts.map((a) => a.name).filter((n) => n !== null);
+    if (new Set(names).size !== names.length) problems.push('/artifacts names one artifact twice');
+    record.artifacts.forEach((a, i) => {
+      outcome(a, `/artifacts/${i}`);
+      if (a.name === null ? a.outcome !== 'refused' || a.id !== undefined : a.id !== idOf(a.name)) problems.push(`/artifacts/${i}/id does not match`);
+    });
+    return problems;
+  }
+  outcome(record, '/');
+  if (record.id !== idOf(record.artifact.name)) problems.push('/id does not match');
+  if (record.outcome === 'verified' && !record.manifestDigest) problems.push('/manifestDigest is missing');
+  if (record.outcome === 'missing' ? record.members.length || record.manifestDigest : record.artifact.expired !== false || !record.artifact.zipSha256 || record.artifact.id === undefined) problems.push('/artifact does not fit the outcome');
+  if (new Set(record.members.map((m) => m.path)).size !== record.members.length) problems.push('/members names one path twice');
+  record.members.forEach((m, i) => {
+    if (!safePath(m.path) || nameHoldsSecret(m.path)) problems.push(`/members/${i}/path is not one to store`);
+    if (m.stored !== (m.storedSha256 !== undefined) || (m.stored && m.refused !== undefined)) problems.push(`/members/${i} is stored and not stored`);
+  });
+  return problems;
+}
+
+/** The record as JSON text; one the schema does not allow is never written. */
+function recordText(kind, record) {
+  const text = JSON.stringify(record, null, 2) + '\n';
+  if (validateCollectionRecord(kind, JSON.parse(text)).length) fail('invalid-record');
+  return text;
+}
+
 // ---------------------------------------------------------------- persist
 
 function writeFileDurable(path, text) {
@@ -623,11 +688,11 @@ export function writeCollection(outDir, collection) {
   const written = [];
   let claimed = false;
   try {
-    writeFileDurable(join(tmp, '_run.json'), JSON.stringify(runRecordOf(collection), null, 2) + '\n');
+    writeFileDurable(join(tmp, '_run.json'), recordText('run', runRecordOf(collection)));
     written.push(rel('_run.json'));
     for (const a of collection.artifacts) {
       if (!a.artifact.name || a.outcome === 'refused') continue;
-      writeFileDurable(join(tmp, a.artifact.name, 'record.json'), JSON.stringify(recordOf(collection, a), null, 2) + '\n');
+      writeFileDurable(join(tmp, a.artifact.name, 'record.json'), recordText('artifact', recordOf(collection, a)));
       for (const f of a.files) writeFileDurable(join(tmp, a.artifact.name, 'files', f.path), f.text);
       written.push(rel(a.artifact.name));
     }
@@ -663,13 +728,14 @@ async function main(argv, env) {
   if (!flags.out || !/^\d{1,4}$/.test(attemptText ?? '')) throw new CollectorError('bad-request', USAGE);
   let expect = {};
   if (flags.expect) {
-    const { readFileSync } = await import('node:fs');
     expect = parseJson(decodeUtf8(readFileSync(flags.expect)));
   }
   const transport = makeTransport({ fetch: globalThis.fetch, token: env.GITHUB_TOKEN });
   const collection = await collectRun(transport, { repository, runId, attempt: Number(attemptText), expect });
   // A stored attempt is final, so one with a download that may still succeed is left for another run.
-  if (collection.artifacts.some((a) => a.downloadTransient)) fail('download-failed', 'nothing stored', null);
+  const retry = collection.artifacts.filter((a) => a.downloadTransient);
+  for (const a of retry) console.error(`collector: download-failed\t${a.artifact.name}`);
+  if (retry.length) fail('download-failed', 'nothing stored', null);
   const written = writeCollection(flags.out, collection);
   for (const a of collection.artifacts) console.log(`${a.outcome}\t${a.artifact.name}\t${a.problems.join(',')}`);
   console.error(`collector: ${written.length} artifact(s) written`);

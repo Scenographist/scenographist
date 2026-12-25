@@ -41,7 +41,10 @@ function triangles(faces: Face[]) {
  * splat whose footprint box is not level geometry; its own collider mesh is
  * not part of this file, so it gets no UCX_ node (the manifest lists none).
  */
-export const exportColliders = (scene: Scene): Collider[] => colliders(scene.objects.filter((o) => o.kind !== "world"));
+export const exportColliders = (scene: Scene, cutDoors = false): Collider[] =>
+  colliders(scene.objects.filter((o) => o.kind !== "world"), cutDoors);
+/** From writer profile 2 a door cuts its wall (#377); earlier frozen packages keep whole walls. */
+export const cutsDoors = (profile: number | undefined) => (profile ?? 0) >= 2;
 
 export function collisionFidelity(scene: Scene): Fidelity {
   return exportColliders(scene).some((c) => c.visualOnly) ? "visual_only" : "exact";
@@ -62,16 +65,20 @@ const safe = (id: string) => id.replace(/[^A-Za-z0-9_]/g, "_");
  * name of its own. A trailing digit run is safe: the hint comes last.
  */
 export function colliderNames(list: Pick<Collider, "objectId">[], target: CollisionTarget = "godot4", qualified = false): Map<string, string> {
-  if (target !== "godot4" && !qualified) return new Map(list.map((c) => [c.objectId, `UCX_${safe(c.objectId)}`]));
-  const taken = new Set<string>(), names = new Map<string, string>();
-  for (const c of list) {
+  const names = nodeNames(list, target, qualified);
+  return new Map(list.map((c, i) => [c.objectId, names[i]]));
+}
+/** One name per collider, in order: the pieces of a cut wall are `wall`, `wall_2`, `wall_3`… */
+export function nodeNames(list: Pick<Collider, "objectId">[], target: CollisionTarget = "godot4", qualified = false): string[] {
+  if (target !== "godot4" && !qualified) return list.map((c) => `UCX_${safe(c.objectId)}`);
+  const taken = new Set<string>();
+  return list.map((c) => {
     let base = safe(c.objectId), n = 1;
     const key = (name: string) => qualified && target !== "godot4" ? name.toLowerCase() : name;
     while (taken.has(key(base))) base = `${safe(c.objectId)}_${++n}`;
     taken.add(key(base));
-    names.set(c.objectId, target === "godot4" ? base + GODOT_COLLISION_HINT : `UCX_${base}`);
-  }
-  return names;
+    return target === "godot4" ? base + GODOT_COLLISION_HINT : `UCX_${base}`;
+  });
 }
 
 export function writeCollisionGlb(scene: Scene, extra?: unknown): Uint8Array {
@@ -82,15 +89,15 @@ export function writeCollisionGlb(scene: Scene, extra?: unknown): Uint8Array {
   const bin = new Uint8Array(box.byteLength + wedge.byteLength);
   bin.set(new Uint8Array(box.buffer), 0);
   bin.set(new Uint8Array(wedge.buffer), box.byteLength);
-  const list = exportColliders(scene);
-  const names = colliderNames(list, target, opts?.profile === 1);
+  const list = exportColliders(scene, cutsDoors(opts?.profile));
+  const names = nodeNames(list, target, opts?.profile !== undefined);
   const gltf = {
     asset: { version: "2.0", generator: "Scenographist handoff export (collision)" },
     extras: { units: "metres", upAxis: "Y", sceneId: scene.id, revision: scene.revision, fidelity: collisionFidelity(scene) },
     scene: 0,
     scenes: [{ name: `${scene.title} collision`, nodes: list.map((_, i) => i) }],
-    nodes: list.map((c) => ({
-      name: names.get(c.objectId)!,
+    nodes: list.map((c, i) => ({
+      name: names[i],
       mesh: c.shape === "wedge" ? 1 : 0,
       translation: [c.position.x, c.position.y, c.position.z],
       rotation: quaternion(rotationMatrix({ x: c.rotation.x, y: c.rotation.y, z: c.rotation.z })),

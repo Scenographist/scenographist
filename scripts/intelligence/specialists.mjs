@@ -11,6 +11,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { CALCULATORS } from './calculators.mjs';
 
 export const ROLES_SCHEMA = 'sceno.intelligence.specialist-roles/v1';
 export const EVALUATIONS_SCHEMA = 'sceno.intelligence.role-evaluations/v2';
@@ -33,6 +34,7 @@ export const TOOLS = Object.freeze({
   read_receipt: { effect: 'read' },
   run_tests: { effect: 'local-exec' },
   propose_patch: { effect: 'local-write' },
+  calculate: { effect: 'none' },
 });
 
 /** Actions no specialist may take, whatever its role says. External authority stays with people (#611's broker). */
@@ -140,10 +142,12 @@ export function validateRoles(doc) {
       if (FORBIDDEN_ACTIONS.includes(name)) out.push(problem('forbidden-tool', `${r.id} holds ${name}`));
       else if (!TOOLS[name]) out.push(problem('unknown-tool', `${r.id} holds ${name}`));
       if (!bounds || typeof bounds !== 'object') { out.push(problem('tool-bounds', `${r.id}.${name}`)); continue; }
-      unknownKeys(bounds, ['maxFiles', 'maxSeconds', 'commands', 'paths'], `${r.id}.tools.${name}`, out);
+      unknownKeys(bounds, ['maxFiles', 'maxSeconds', 'commands', 'paths', 'functions'], `${r.id}.tools.${name}`, out);
       if (!Number.isSafeInteger(bounds.maxSeconds) || bounds.maxSeconds < 1 || bounds.maxSeconds > 3600) out.push(problem('tool-bounds', `${r.id}.${name}.maxSeconds must be 1–3600`));
       if (name === 'run_tests' && (!Array.isArray(bounds.commands) || bounds.commands.length === 0)) out.push(problem('tool-bounds', `${r.id}.run_tests needs an exact command allowlist`));
       if (name === 'run_tests') for (const c of bounds.commands ?? []) if (typeof c !== 'string' || /[;&|`$<>]/.test(c)) out.push(problem('unsafe-command', `${r.id}: ${c}`));
+      if (name === 'calculate' && (!Array.isArray(bounds.functions) || !bounds.functions.length || !bounds.functions.every((f) => typeof f === 'string' && Object.hasOwn(CALCULATORS, f))))
+        out.push(problem('tool-bounds', `${r.id}.calculate needs a list of known functions`));
       if (name === 'propose_patch') {
         if (!Array.isArray(bounds.paths) || bounds.paths.length === 0) out.push(problem('tool-bounds', `${r.id}.propose_patch needs paths`));
         else for (const g of bounds.paths) if (!(r.owns ?? []).includes(g)) out.push(problem('patch-outside-owned', `${r.id} may patch ${g} but does not own it`));

@@ -226,8 +226,11 @@ rename would leave an empty claim, and the attempt would read as
   exits `1` unless everything is `verified`.
 - **Whole zip in memory:** the zip is read into memory (64 MiB at most), as
   `readZip` requires.
-- **Record schema:** the record has no schema in #583 yet. When #661 lands, the
-  record and its member list should become a closed schema there.
+- **Record schema:** `_run.json` and `record.json` follow the closed schema
+  `schemas/intelligence/collection.v1.schema.json`. `validateCollectionRecord`
+  checks it, and that IDs, trust and outcomes agree with the rest of the record.
+  `writeCollection` stores nothing if either record fails (`invalid-record`).
+  It is separate from the eight kinds of #583, whose registry it does not change.
 
 ## Rollback
 

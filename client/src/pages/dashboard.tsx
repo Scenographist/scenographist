@@ -16,7 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { CostLine } from "@/components/ui/cost-line";
 import { SavedBrief } from "@/components/dashboard/saved-brief";
 import type { BriefDraft, DraftReference } from "@shared/brief-draft";
-import { SceneCard } from "@/components/dashboard/scene-card";
+import { SceneCard, takeLabel } from "@/components/dashboard/scene-card";
 import { openNewScene, type BreakdownPrice } from "@/components/new-scene/new-scene-sheet";
 import { SAMPLE, type CreationStart } from "@/components/new-scene/creation-panel";
 import { FREE_SAMPLES } from "@shared/scene-creation";
@@ -24,6 +24,7 @@ import { formatLength } from "@/lib/units";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
 import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
+import { nothingFocused, onceFocusReturned } from "@/lib/return-focus";
 import { useShortcut } from "@/lib/shortcuts";
 import { relativeTime } from "@/lib/relative-time";
 import { briefDestination, destinationKnown, destinationReason, type BriefDestination } from "@/lib/brief-destination";
@@ -618,7 +619,7 @@ function ResumeCard({ scene, onNew, briefToggle, primaryRef }: { scene: Dashboar
         <h2 id="resume-title" className="font-serif text-2xl leading-tight break-words">{scene.title}</h2>
         <p className="text-xs font-mono text-muted-foreground">
           {formatLength(width)} × {formatLength(depth)} × {formatLength(height)} · <span className="capitalize">{scene.discipline}</span> · {stageLabels[scene.stage]}
-          {scene.latestTake ? ` · take ${scene.latestTake}` : ""}
+          {scene.latestTake ? ` · ${takeLabel(scene.latestTake)}` : ""}
         </p>
         <p className="text-xs font-mono" data-testid="resume-saved">
           <Check className="inline h-3 w-3 mr-1" aria-hidden />
@@ -794,7 +795,9 @@ function BesideThisStep() {
           ))}
         </ol>
       </details>
-      <p className="text-xs text-muted-foreground">Every tool's purpose, inputs and cost: Help, beside Commands.</p>
+      <p className="text-xs text-muted-foreground">
+        Every tool's purpose, inputs and cost: <Link href="/help" className="inline-flex min-h-11 items-center underline underline-offset-4 text-foreground sm:min-h-0">Studio tool guide</Link>
+      </p>
     </aside>
   );
 }
@@ -840,13 +843,15 @@ export default function Dashboard() {
   const primaryButton = useRef<HTMLButtonElement>(null),
     primaryLink = useRef<HTMLAnchorElement>(null);
   // Initial focus on the primary start (Try a sample, or Resume) once the
-  // list arrives, so Enter opens it; never taken from a control in use.
+  // list arrives, so Enter opens it; never taken from a control in use
+  // or from one an open dialog will return focus to.
   const focused = useRef(false);
   useEffect(() => {
     if (focused.current || !scenes.isSuccess) return;
-    focused.current = true;
-    if (document.activeElement && document.activeElement !== document.body) return;
-    (primaryButton.current ?? primaryLink.current)?.focus({ preventScroll: true });
+    return onceFocusReturned(() => {
+      focused.current = true;
+      if (nothingFocused()) (primaryButton.current ?? primaryLink.current)?.focus({ preventScroll: true });
+    });
   }, [scenes.isSuccess, firstRun]);
   const filtersOnRef = useRef(filtersOn);
   filtersOnRef.current = filtersOn;
