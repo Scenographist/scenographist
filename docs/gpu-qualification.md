@@ -44,7 +44,7 @@ Only [#443](https://github.com/Scenographist/scenographist/issues/443) appears t
 | Capability | Implemented | Local | Hardware | Staging | Blocked by |
 |---|---|---|---|---|---|
 | Recipe file and network isolation, no privileges | Yes | Yes | No | No | A real node |
-| Memory, process, disk, output and processor limits | Yes | Control groups version 1. Version 2 runs only where CI offers it. | No | No | A real node |
+| Memory, process, disk, output and processor limits | Yes | Control groups version 1 in full. Version 2: the start-up overruns, in an emulated machine. | No | No | A real node |
 | Run time limit without the agent, and no process left | Yes | Yes | No | No | A real node |
 | GPU memory limit for one recipe | No | No | No | No | A GPU. One job at a time is the only protection. |
 | Proxy and metadata block for the agent itself | Checker only | Made-up observations | No | No | A local VM, then D2b |

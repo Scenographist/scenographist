@@ -43,7 +43,12 @@ Under systemd, give the service `Delegate=cpu memory pids` and `DelegateSubgroup
 
 A recipe also stops when the service has not answered a renewal for a whole lease (30 seconds): by then the work may have been given away.
 
-Tested on a Linux container with control groups version 1, as root and as an ordinary user who owns only the delegated groups. `native/agent/limits.test.ts` also covers version 2 on a machine that has it. GPU memory has no such limit here. Nothing ran on a rented machine or a GPU.
+Where this was tested:
+
+- **Version 1:** every test in `native/agent/limits.test.ts`, in a Linux container, as root and as an ordinary user who owns only the delegated groups.
+- **Version 2:** the seven overruns of the start-up probe, with Linux 6.8 in an emulated machine, as root and as an ordinary user. All held and nothing was left behind. Emulation is slow, so that run had longer time limits (12 seconds for run time instead of 1.5). The full test file runs on version 2 in CI only.
+
+GPU memory has no such limit here. Nothing ran on a rented machine or a GPU.
 
 | Baseline item | Gate | Evidence required |
 | --- | --- | --- |
