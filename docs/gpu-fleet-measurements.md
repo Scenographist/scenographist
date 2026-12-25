@@ -54,15 +54,15 @@ The test now does all that a node does for a job: it reads the job and its input
 | Question | Result |
 |---|---|
 | Lost nodes | 3 jobs came back after 30.0 to 30.1 s, which is the lease. The lost nodes' late results were refused, 3 of 3. |
-| Work done twice | No job succeeded twice. 192 repeated results got the first answer again. |
+| Work done twice | No job succeeded twice. 193 repeated results got the first answer again. |
 | Quotas | No tenant had more than its cap waiting or running. |
 | Failing jobs | All 12 were given up after two attempts each. Every other tenant's job finished. |
-| Credential renewal | 95th percentile 45 to 208 ms with small files, 511 ms with 4 MiB files. The old credential was refused each time. |
+| Credential renewal | 95th percentile 34 to 208 ms with files up to 64 KiB, 511 ms with 4 MiB files. The old credential was refused each time. |
 | Transfer | 14 MiB a second in both directions together, with 4 MiB files |
-| Storage and database calls for a finished job | About 13 to 14 R2 calls and 19 rows written. Database statements rise from 22 to 137 as more nodes ask without getting work. |
+| Storage and database calls for a finished job | About 13 to 15 R2 calls and 18 to 21 rows written, admission included. Database statements rise from 22 to 137 as more nodes ask without getting work. |
 | Logs | One for every ended attempt, about 430 bytes, none missing |
 
-**A tenant can be left without any node.** A node serves one tenant for life. In the last row the first tenant got all three nodes, so the other three got nothing, although two nodes were idle. The fleet needs a node for each tenant with work, or a rule that keeps a node back. That is part of D15 and D27.
+**A tenant can be left without any node.** A node serves one tenant for life. In the last row one tenant got all three nodes. The other three tenants got nothing, although the nodes were idle after its five jobs. The fleet needs a node for each tenant with work, or a rule that keeps a node back. That is part of D15 and D27.
 
 [All runs](evidence/fleet/load-2026-12-25.json). To repeat one:
 
