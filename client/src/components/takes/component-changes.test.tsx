@@ -22,7 +22,7 @@ it("says which one of five matching finishes changed, and keeps the other four",
   const lines = within(screen.getByRole("list", { name: "Components that differ" }));
   expect(lines.getByText("Chair 2")).toBeTruthy();
   expect(lines.getByText((_, el) => el?.tagName === "LI" && el.textContent === "Finish · Oak → Ash")).toBeTruthy();
-  expect(lines.getByText("In Take 1 and Take 2")).toBeTruthy();
+  expect(lines.getByText("Furniture · In Take 1 and Take 2")).toBeTruthy();
   fireEvent.click(lines.getByRole("button", { name: "Show in scene: Chair 2" }));
   expect(onShow).toHaveBeenCalledWith("chair-2");
   expect(within(screen.getByRole("list", { name: "Unchanged components", hidden: true })).getAllByRole("listitem", { hidden: true })).toHaveLength(4);
@@ -49,7 +49,7 @@ it("does not count a move, and says when there is nothing to list", () => {
   expect(screen.queryByRole("list", { name: "Components that differ" })).toBeNull();
   cleanup();
   show([], { a: { ...base, objects: [] } });
-  expect(screen.getByText(/^No furniture or props on the schedule in either take. Platforms, stairs/)).toBeTruthy();
+  expect(screen.getByText(/^Nothing to list in either take. Massing volumes/)).toBeTruthy();
 });
 
 it("says a small change plainly, and a renamed finish apart from another one", () => {
@@ -70,12 +70,12 @@ it("says a small change plainly, and a renamed finish apart from another one", (
 });
 
 it("does not call a piece removed that is only listed otherwise, and says one is hidden", () => {
-  const a = base, b: Scene = { ...base, revision: 4, objects: base.objects.map((o) => (o.id === "chair-1" ? { ...o, role: "wall" } : o.id === "chair-2" ? { ...o, material: "ash" } : o)) };
+  const a = base, b: Scene = { ...base, revision: 4, objects: base.objects.map((o) => (o.id === "chair-1" ? { ...o, role: "room" } : o.id === "chair-2" ? { ...o, material: "ash" } : o)) };
   render(<ComponentChanges a={{ id: "A", number: 1, snapshot: a }} b={{ id: "B", number: 2, snapshot: b }} delta={revisionDelta({ takeId: "A", scene: a }, { takeId: "B", scene: b })} onShow={() => {}}
     scene={{ ...b, objects: b.objects.map((o) => (o.id === "chair-2" ? { ...o, visible: false } : o)) }} />);
-  expect(screen.getByText(/^1 changed · 1 on the schedule in one take only · 3 unchanged/)).toBeTruthy();
+  expect(screen.getByText(/^1 changed · 1 listed in one take only · 3 unchanged/)).toBeTruthy();
   const chair1 = screen.getByText("Chair 1").closest("[data-change]")!;
-  expect(chair1.textContent).toContain("In both takes · on the furniture schedule only in Take 1");
+  expect(chair1.textContent).toContain("In both takes · listed only in Take 1");
   expect(chair1.textContent).not.toMatch(/removed/i);
   expect(screen.getByText("Chair 2").closest("[data-change]")!.textContent).toContain("Hidden in the working scene");
 });
@@ -85,4 +85,17 @@ it("names the finishes of an added piece's parts", () => {
   const b: Scene = { ...base, revision: 4, objects: [...base.objects, chair(9), part] };
   render(<ComponentChanges a={{ id: "A", number: 1, snapshot: base }} b={{ id: "B", number: 2, snapshot: b }} delta={revisionDelta({ takeId: "A", scene: base }, { takeId: "B", scene: b })} scene={b} />);
   expect(screen.getByText("Chair 9").closest("[data-change]")!.textContent).toContain("Oak, Legs: Ash");
+});
+
+it("lists structure before equipment, with what makes each another product", () => {
+  const light = { ...chair(7), id: "spot", name: "Spot", kind: "fixture", group: "lights", params: { type: "profile", mode: "Basic", beamAngle: 26, colour: "#ffffff" }, material: null } as SceneObject;
+  const deck = { ...chair(8), id: "deck", name: "Deck", kind: "platform", group: "set", params: { deckThickness: 0.018 }, material: null } as SceneObject;
+  const a: Scene = { ...base, objects: [light, deck, ...base.objects] };
+  const b: Scene = { ...a, revision: 4, objects: a.objects.map((o) => (o.id === "spot" ? { ...o, params: { ...o.params, mode: "Extended", beamAngle: 36 } } : o.id === "deck" ? { ...o, params: { deckThickness: 0.024 } } : o.id === "chair-1" ? { ...o, role: "wall" } : o)) };
+  render(<ComponentChanges a={{ id: "A", number: 1, snapshot: a }} b={{ id: "B", number: 2, snapshot: b }} delta={revisionDelta({ takeId: "A", scene: a }, { takeId: "B", scene: b })} scene={b} />);
+  const lines = Array.from(screen.getByRole("list", { name: "Components that differ" }).children).map((el) => el.textContent!);
+  expect(lines).toHaveLength(3);
+  expect(lines[1]).toContain("Chair 1Listed as · Furniture → Structure");
+  expect(lines[0]).toContain("DeckDetails · Deck 18 mm → 24 mm");
+  expect(lines[2]).toContain("SpotDetails · Mode Basic → ExtendedDetails · Beam 26° → 36°Equipment · In Take 1 and Take 2");
 });
