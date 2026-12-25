@@ -63,7 +63,7 @@ export function MaterialPalette({
     try {
       await fn();
     } catch (e) {
-      if(ticket===activeWork.current && owner===sceneIdentity.current) setError(e instanceof Error ? e.message : "Refused");
+      if(ticket===activeWork.current && owner===sceneIdentity.current) setError(serverReason(e instanceof Error ? e.message : "Refused"));
     } finally {
       if(ticket===activeWork.current && owner===sceneIdentity.current) setWorking(false);
       await refresh();
@@ -77,7 +77,7 @@ export function MaterialPalette({
       baseRevision:scene.revision,from,to:to||null,dryRun:true,
     }).then(res=>res.json()).then(({changed,revision=scene.revision,affected=usage.get(from)?.surfaces.map(s=>({id:s.partId??s.objectId,name:s.name,inherited:s.inherited}))??[]})=>{
       if(counting.current===request && sceneIdentity.current===scene.id) setReplacing(current=>current?.from===from?{...current,count:changed,revision,affected}:current);
-    }).catch((e:unknown)=>{if(counting.current===request && sceneIdentity.current===scene.id)setError(e instanceof Error?e.message:'Could not preview surfaces');});
+    }).catch((e:unknown)=>{if(counting.current===request && sceneIdentity.current===scene.id)setError(e instanceof Error?serverReason(e.message):'Could not preview surfaces');});
   };
   if (!palette && usage.size === 0)
     return (

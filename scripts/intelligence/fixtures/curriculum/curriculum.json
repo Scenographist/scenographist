@@ -1,5 +1,5 @@
 {
-  "schema": "sceno.intelligence.curriculum/v0",
+  "schema": "sceno.intelligence.curriculum/v1",
   "capabilities": [
     {
       "id": "audio-timing",
@@ -24,7 +24,8 @@
   ],
   "mastery": {
     "threshold": 0.75,
-    "minTasks": 3
+    "minTasks": 3,
+    "minLowerBound": 0.4
   },
   "approvedSources": [
     "route-review-notes",

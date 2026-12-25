@@ -267,3 +267,23 @@ it("gives no total for a malformed size, and says when the projects themselves c
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(summary()).toBe("0 files · 0 B"));
 });
+
+// #154: the list says the type in words, and Sort is always in view.
+it("sorts by newest first and names each file's type in the list", async () => {
+  const entry = (n: number, name: string, contentType: string, size: number, day: string) => ({ ...listed(size), id: String(n).repeat(64), name, contentType, createdAt: `2026-12-${day}T00:00:00.000Z` });
+  serveFiles({ files: () => Response.json([
+    entry(1, "Archive plan.dxf", "application/dxf", 4096, "01"),
+    entry(2, "Site.png", "image/png", 1024, "03"),
+    entry(3, "Rigging notes.pdf", "application/pdf", 2048, "02"),
+  ]) });
+  renderFiles();
+  fireEvent.click(await screen.findByRole("button", { name: "List view" }));
+  await screen.findAllByTestId(/^file-row-/);
+  const rows = () => screen.getAllByTestId(/^file-row-/);
+  expect(rows().map((row) => within(row).getAllByRole("cell")[1].textContent)).toEqual(["Image", "Document", "3D & CAD"]);
+  expect(screen.getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Name", "Type", "Size", "Modified", "Actions"]);
+  expect(screen.getByTestId("select-files-sort").textContent).toBe("Sort: Modified");
+  expect(screen.getByRole("combobox", { name: "Sort: Modified" })).toBeTruthy();
+  // Names that fit are text; there is nothing to press on them.
+  expect(within(rows()[0]).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Actions for Site.png"]);
+});

@@ -90,14 +90,13 @@ is not enforced while walking, and this is a preview walk, not a physics engine.
 `gpu-renderer` (`GPU_RENDERERS` is empty), `shader-validation` (no shader
 source in the repository), `physics-integrator` (the product has none; the
 integrator oracles check the library and wait for a binding),
-`physical-device` and `envelope-binding`. These are fixture results on the CPU reference, not
+and `physical-device`. These are fixture results on the CPU reference, not
 acceptance.
 
 ## Shared contracts
 
-The SCENO-INT-03 envelope schema (#583, Session 01) is now on main. It has no
-domain for rendering or simulation results, and adding one is a new schema version, so this
-payload is not bound to it until #583's owner agrees one. Axis conversions between
+CI writes this payload as two `domain-receipt/v2` records, `render.oracle` and
+`simulation.oracle` (#583, [domain-envelopes.md](domain-envelopes.md)). Axis conversions between
 Y-up metres and Z-up millimetres belong to Session 06's geometry oracles
 (#618) and are not repeated here.
 

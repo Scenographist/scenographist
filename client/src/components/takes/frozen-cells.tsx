@@ -1,0 +1,143 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import * as THREE from "three";
+import type { NativeCells } from "@shared/native-cells/manifest";
+import { NATIVE_COMPOSITION_KEY } from "@shared/native/composition";
+import type { FrozenNativeManifest } from "@shared/native/frozen-take";
+import type { Scene } from "@shared/scene";
+import { takesSettings, type Take } from "@shared/takes";
+import { Button } from "@/components/ui/button";
+import { streamFrozenNativeWorld } from "@/components/studio/frozen-native-preview";
+import { Viewport, type CameraPose, type ViewportExtras } from "@/components/studio/viewport";
+
+type Summary = NativeCells["objects"][number];
+
+export function FrozenCells({ take }: { take: Take }) {
+  const [open, setOpen] = useState(false);
+  if (!take.snapshot?.settings[NATIVE_COMPOSITION_KEY]) return null;
+  return (
+    <details open={open} onToggle={event => setOpen(event.currentTarget.open)} className="rounded border p-2">
+      <summary className="min-h-11 cursor-pointer py-3">Preview frozen cells</summary>
+      {open && <LoadManifest take={take} snapshot={take.snapshot} />}
+    </details>
+  );
+}
+
+function LoadManifest({ take, snapshot }: { take: Take; snapshot: Scene }) {
+  const manifest = useQuery({
+    queryKey: ["frozen-cell-preview", snapshot.projectId, take.id],
+    queryFn: async ({ signal }): Promise<FrozenNativeManifest> => {
+      const endpoint = `/api/takes/${encodeURIComponent(take.id)}/native-world/v1`;
+      const options = { credentials: "same-origin" as const, signal };
+      let response = await fetch(endpoint, options);
+      if (response.status === 404) response = await fetch(endpoint, { ...options, method: "POST" });
+      if (!response.ok) throw new Error("Frozen preview is unavailable");
+      return (await response.json()).manifest;
+    },
+    staleTime: Infinity,
+    retry: false,
+  });
+  if (manifest.isPending) return <p role="status">Preparing frozen preview…</p>;
+  if (!manifest.data) return <div className="space-y-2">
+    <p role="status">Frozen preview is unavailable.</p>
+    <Button size="sm" disabled={manifest.isFetching} onClick={() => void manifest.refetch()}>Retry preview</Button>
+  </div>;
+  return <CellViewport take={take} snapshot={snapshot} manifest={manifest.data} />;
+}
+
+function CellViewport({ take, snapshot, manifest }: { take: Take; snapshot: Scene; manifest: FrozenNativeManifest }) {
+  const [summaries, setSummaries] = useState<Summary[]>([]);
+  const [ready, setReady] = useState<string[]>([]);
+  const [status, setStatus] = useState<{ text: string; failure?: "manifest" | "detail" }>({ text: "Loading frozen world summaries…" });
+  const [selected, setSelected] = useState<string>("");
+  const [retry, setRetry] = useState(0);
+  const defaultCamera = takesSettings(snapshot).camera;
+  const toPoint = ([x, y, z]: readonly number[]) => ({ x, y, z });
+  const [pose, setPose] = useState<CameraPose & { key: string }>(() => ({
+    key: "initial", position: toPoint(defaultCamera.position), target: toPoint(defaultCamera.target),
+  }));
+  const stream = useRef<ReturnType<typeof streamFrozenNativeWorld>>();
+  const setOutline = useRef<(object: Summary | undefined) => void>();
+  const objectControl = useRef<HTMLSelectElement>(null);
+  const statusLine = useRef<HTMLParagraphElement>(null);
+  const poseSequence = useRef(0);
+  const selectedSummary = summaries.find(object => object.id === selected);
+  const showBounds = !!selectedSummary && !ready.includes(selected);
+  const proxy = useRef<Summary>();
+  proxy.current = showBounds ? selectedSummary : undefined;
+  const scene = useMemo(() => ({ ...snapshot, settings: {}, objects: [] }), [snapshot]);
+
+  useEffect(() => { setOutline.current?.(showBounds ? selectedSummary : undefined); }, [showBounds, selectedSummary]);
+
+  const extras: ViewportExtras = useCallback(({ world, orbit, renderer }) => {
+    const outline = new THREE.Box3Helper(new THREE.Box3(), 0x8d959e);
+    const outlineFor = (object: Summary | undefined) => {
+      outline.visible = !!object;
+      if (object) {
+        outline.box.min.fromArray(object.bounds.min);
+        outline.box.max.fromArray(object.bounds.max);
+      }
+    };
+    setOutline.current = outlineFor;
+    outlineFor(proxy.current);
+    world.add(outline);
+    const controller = streamFrozenNativeWorld({
+      takeId: take.id, projectId: snapshot.projectId, sceneId: snapshot.id, revision: take.sceneRevision, world, manifest,
+      status: (text, failure) => setStatus({ text, failure }), summaries: setSummaries,
+      readyObjects: setReady,
+    });
+    stream.current = controller;
+    const move = () => controller.update(orbit.target);
+    move();
+    orbit.addEventListener("change", move);
+    const contextLost = () => {
+      controller.dispose();
+      setReady([]);
+      setStatus({ text: "Graphics paused · object summaries available" });
+    };
+    renderer.domElement.addEventListener("webglcontextlost", contextLost);
+    return () => {
+      renderer.domElement.removeEventListener("webglcontextlost", contextLost);
+      orbit.removeEventListener("change", move);
+      controller.dispose();
+      outline.removeFromParent();
+      outline.dispose();
+      stream.current = undefined;
+      setOutline.current = undefined;
+    };
+  }, [take.id, take.sceneRevision, snapshot.id, snapshot.projectId, manifest, retry]);
+
+  const choose = (id: string) => {
+    setSelected(id);
+    const object = summaries.find(summary => summary.id === id);
+    if (!object) return;
+    const [x, y, z] = object.bounds.min.map((value, index) => (value + object.bounds.max[index]) / 2);
+    setPose({ key: String(++poseSequence.current), target: { x, y, z }, position: { x: x + 5, y: y + 4, z: z + 5 } });
+  };
+
+  return (
+    <section aria-label="Frozen cell preview" className="space-y-2">
+      <h3 className="font-serif text-xl leading-tight">Frozen cells</h3>
+      <p>Take {take.number} · revision {take.sceneRevision}</p>
+      <p ref={statusLine} tabIndex={-1} role="status" data-testid="frozen-cell-status">{status.text}</p>
+      {summaries.length > 0 && <label className="block">Frozen object
+        <select ref={objectControl} className="block h-11 w-full rounded border bg-background px-2" value={selected}
+          onChange={event => choose(event.target.value)}>
+          <option value="">Choose an object</option>
+          {summaries.map(object => <option key={object.id} value={object.id}>{object.name} · {object.id}</option>)}
+        </select>
+      </label>}
+      {showBounds && <p>Bounds only · measurements pending verified mesh</p>}
+      <div className="h-52 overflow-hidden rounded border" data-testid="frozen-cell-viewport">
+        <Viewport scene={scene} assetUrl={() => ""} readOnly isolatedPreview extras={extras} goTo={pose}
+          minimalReadouts maxPixelRatio={1} contextLostHint="Object summaries and the selected frozen revision remain available."
+          restartFocus={() => { (objectControl.current ?? statusLine.current)?.focus(); return true; }} />
+      </div>
+      {status.failure && <Button variant="outline" className="min-h-11" onClick={() => {
+        (objectControl.current ?? statusLine.current)?.focus();
+        if (status.failure === "detail") stream.current?.retry();
+        else setRetry(value => value + 1);
+      }}>{status.failure === "detail" ? "Retry cell detail" : "Retry world summaries"}</Button>}
+    </section>
+  );
+}
