@@ -10,14 +10,23 @@
 
 Select a journey stop, then open **Headset review** with Enter, Space or a tap. The command palette also lists **Check headset support**. The disclosure shows the displayed take, selected visit and browser capability result. Tab moves from the disclosure to **Continue on screen**. Activate it to close the check and focus the selected stop or viewpoint. When no position is selected, focus returns to the scene viewport. The review link stays open at the same take and camera position.
 
-The check asks the browser about support for `immersive-vr`. The browser fixture simulates an unavailable headset, a failed capability check and support for an immersive session. These cases exercise the flat-screen fallback. Live stereo rendering and physical headset checks remain part of the immersive player work.
+The check asks the browser about support for `immersive-vr`. The browser fixture simulates an unavailable headset, a failed capability check and support for an immersive session. These cases exercise the flat-screen fallback.
 
 - The unavailable status keeps the frozen Room B selection in the readiness panel, with keyboard focus on **Continue on screen**. [Desktop, 1440 × 900](evidence/frozen-review-headset/desktop.png)
 - The failed capability check keeps the same take and visit visible and offers the same recovery by touch. [Phone, 390 × 844](evidence/frozen-review-headset/phone.png)
 
+## VR in a shared review (emulated)
+
+`tests/e2e/review-vr.spec.ts` opens a real frozen review link in Chromium with an emulated headset (`tests/fixtures/xr/browser-headset.ts`). It gives three.js a real framebuffer and reads back what each eye was shown. The test covers a refused request, entry at the chosen stop, a different picture per eye, one turn per stick push, a refused and an accepted floor move, the in-world and on-page exits, focus and stop on return, and a second visit. It also checks that the review sends no writes.
+
+- At stop B, facing Room C, left eye and right eye. [Entry](evidence/vr-review/emulated-start.png)
+- After a move across open floor. [Moved](evidence/vr-review/emulated-moved.png)
+
+This is software evidence only. Comfort, scale, text legibility, controller mapping and frame rate on a real headset are unmeasured.
+
 ## Outstanding qualification
 
-The immersive VR and AR entry adapters remain isolated from the review route. A normal review route still needs to mount the frozen stereo renderer, and AR still needs binding to the real review scene and site placement flow. Physical headset and phone runs, field survey, physical drift and world-camera registration remain open in #384 and #385. Use the [headset and AR operator packet](devices/xr-operator-packet.md) once those views are mounted.
+AR is still not offered in a review. Its panel needs two surveyed site references with declared accuracy and a live floor reading, and no take or review link supplies either. Physical headset and phone runs, field survey, physical drift and world-camera registration remain open in #384 and #385. Use the [headset and AR operator packet](devices/xr-operator-packet.md) for the headset run, and for AR once its view is mounted.
 
 ## Save an AR calibration observation
 
