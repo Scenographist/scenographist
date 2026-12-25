@@ -8,9 +8,9 @@ const box = (id: string, name: string, x: number): SceneOp => ({ type: 'add', ob
   position: { x, y: 0.5, z: 0 }, size: { width: 2, height: 1, depth: 1 }, rotation: { x: 0, y: 0, z: 0 }, status: 'blockout', asset: null, material: null, notes: null, visible: true, locked: false } satisfies SceneObjectInput });
 
 /** Two scenes of a new account: each test has its own 100 requests a minute. */
-async function scenes(page: Page, context: BrowserContext, size: { width: number; height: number }) {
+async function scenes(page: Page, context: BrowserContext, size: { width: number; height: number }, owner: string) {
   await page.setViewportSize(size);await page.emulateMedia({ reducedMotion: 'reduce' });
-  await fixtureOwner(context, 'kept-selection');
+  await fixtureOwner(context, `kept-${owner}-${size.width}`);
   const api = context.request;
   const project = await (await api.post('/api/projects', { data: { title: 'Kept', category: 'stage-design', chatType: 'concept' } })).json();
   const make = async (title: string) => {
@@ -25,7 +25,7 @@ const sizes = [{ width: 1440, height: 900 }, { width: 390, height: 844 }];
 
 for (const size of sizes) test(`a scene opens again with what was selected, in every layout, at ${size.width}`, async ({ page, context }) => {
   test.setTimeout(120_000);
-  const [one, two] = await scenes(page, context, size), { row, length } = parts(page);
+  const [one, two] = await scenes(page, context, size, 'open'), { row, length } = parts(page);
 
   await page.goto(`/studio/${one}?workspace=guided`);
   await expect(row('Case')).toBeVisible();
@@ -67,7 +67,7 @@ for (const size of sizes) test(`a scene opens again with what was selected, in e
 
 for (const size of sizes) test(`moving between scenes without a page load keeps each one's selection at ${size.width}`, async ({ page, context }) => {
   test.setTimeout(120_000);
-  const [one, two] = await scenes(page, context, size), { row, length, bar } = parts(page);
+  const [one, two] = await scenes(page, context, size, 'move'), { row, length, bar } = parts(page);
   await page.goto(`/studio/${one}?workspace=guided`);
   await row('Case').click();await expect(length).toBeVisible();
   const here = async (name: string) => { await expect(row(name)).toHaveAttribute('aria-selected', 'true');await expect(bar).toContainText(`Selected ${name}`); };
