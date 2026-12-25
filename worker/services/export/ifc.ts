@@ -232,7 +232,9 @@ export function writeIfc(
     );
     byId.set(o.id, element);
     const material = surfaceMaterial(scene, o);
-    if (material) {
+    // IFC4 IfcRelAssociatesMaterial.NoVoidElement: an opening removes material and has none of its own.
+    // Its scene material stays readable in the property set below.
+    if (material && !openings.has(o.id)) {
       let binding = materials.get(material.id);
       if (!binding) {
         // IfcMaterial.Name is an IfcLabel (255 code points); full owner names

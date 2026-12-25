@@ -160,3 +160,20 @@ describe("sessions", () => {
     expect(row!.id).toMatch(/^[0-9a-f]{64}$/); // sha-256 hex
   });
 });
+
+describe("session expiry", () => {
+  it("refuses an expired session, deletes it, and leaves other sessions alone", async () => {
+    const alice = await registerUser("alice@example.com");
+    const bob = await registerUser("bob@example.com");
+    const now = Math.floor(Date.now() / 1000);
+    const expire = (at: number) => env.DB.prepare("UPDATE sessions SET expires_at = ? WHERE user_id = ?").bind(at, alice.id).run();
+    const sessions = () => env.DB.prepare("SELECT user_id FROM sessions ORDER BY user_id").all<{ user_id: string }>();
+
+    await expire(now + 60);
+    expect((await requestAs(alice, "/api/projects")).status).toBe(200);
+    await expire(now);
+    expect((await requestAs(alice, "/api/projects")).status).toBe(401);
+    expect((await sessions()).results).toEqual([{ user_id: bob.id }]);
+    expect((await requestAs(bob, "/api/projects")).status).toBe(200);
+  });
+});

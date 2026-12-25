@@ -105,22 +105,18 @@ export function relevantDevices(plan: SavedExperiencePlan) {
   return plan.equipment.filter((e) => e.kind !== "graphics" || e.ratedWatts !== null || e.powerSource !== "unknown");
 }
 
-export function powerAvScheduleCsv(scene: Scene, source: PackSource, setup: AvSetup | null = null) {
-  const plan = experienceOf(scene);
-  if (!plan) throw new Error("No saved experience preset");
-  const objects = new Map(scene.objects.map((o) => [o.id, o]));
-  const zones = new Map(plan.zones.map((z) => [z.id, z]));
-  const guarded = setup ? guardAvInput(setup, scene) : null;
-  const report = guarded ? inspectAv(guarded.input) : null;
-  const result = (rid: string) => report!.results.find((r) => r.id === rid)!;
+function readAvSetup(setup: AvSetup, scene: Scene) {
+  const guarded = guardAvInput(setup, scene);
+  const report = inspectAv(guarded.input);
+  const result = (rid: string) => report.results.find((r) => r.id === rid)!;
   const basis = (r: AvResult) =>
     r.inputs.map((k) => {
-      const i = report!.inputs.find((x) => x.id === k)!;
+      const i = report.inputs.find((x) => x.id === k)!;
       return `${i.label}: ${i.state}${i.source ? ` (${i.source})` : ""}`;
     }).join("; ");
   // The resolver downgrades without a note; say what to do about each downgrade.
   const downgraded = (k: AvInputId) => {
-    const i = report!.inputs.find((x) => x.id === k)!;
+    const i = report.inputs.find((x) => x.id === k)!;
     if (i.state !== "assumed") return null;
     if (i.source === "generated") return `${i.label} (${i.unit}) comes from generated geometry; measure the real device on site`;
     if (i.reference?.startsWith("Scene geometry changed since measurement")) return `${i.label} (${i.unit}) changed in the scene since it was measured; re-measure on site`;
@@ -128,13 +124,23 @@ export function powerAvScheduleCsv(scene: Scene, source: PackSource, setup: AvSe
   };
   const questionsFor = (ids: string[]) => {
     const inputs = Array.from(new Set(ids.flatMap((rid) => result(rid).inputs)));
-    const guardNotes = guarded!.notes.filter((n) => inputs.some((k) => n.startsWith(`${k}:`)));
+    const guardNotes = guarded.notes.filter((n) => inputs.some((k) => n.startsWith(`${k}:`)));
     return [
-      ...report!.unresolved.filter((u) => u.blocks.some((b) => ids.includes(b))).map((u) => u.question),
+      ...report.unresolved.filter((u) => u.blocks.some((b) => ids.includes(b))).map((u) => u.question),
       ...guardNotes,
       ...inputs.filter((k) => !guardNotes.some((n) => n.startsWith(`${k}:`))).map(downgraded).filter((q): q is string => q !== null),
     ];
   };
+  return { setup, result, basis, questionsFor };
+}
+
+export function powerAvScheduleCsv(scene: Scene, source: PackSource, setup: AvSetup | AvSetup[] | null = null) {
+  const plan = experienceOf(scene);
+  if (!plan) throw new Error("No saved experience preset");
+  const objects = new Map(scene.objects.map((o) => [o.id, o]));
+  const zones = new Map(plan.zones.map((z) => [z.id, z]));
+  const setups = Array.isArray(setup) ? setup : setup ? [setup] : [];
+  const reports = setups.map(setup => readAvSetup(setup, scene));
 
   const rows = relevantDevices(plan).map((e): Cell[] => {
     const o = objects.get(e.objectId);
@@ -147,8 +153,16 @@ export function powerAvScheduleCsv(scene: Scene, source: PackSource, setup: AvSe
     else if (e.powerSource !== "manufacturer") questions.push(`Confirm the ${e.ratedWatts} W ${e.powerSource === "owner-estimate" ? "owner estimate" : "rating"} for ${o.name} against the manufacturer datasheet`);
 
     let range: [string, number | null, number | null, Evidence | "not applicable", string | null, string | null];
-    if (e.kind === "projection") {
-      if (report && setup!.lensObjectId === o.id) {
+    const matches = reports.filter(({ setup }) => e.kind === "projection" ? setup.lensObjectId === o.id
+      : e.kind === "led-screen" && setup.screenObjectId === o.id);
+    const [report] = matches;
+    if (matches.length > 1) {
+      const label = e.kind === "projection" ? "Throw distance" : "Viewer to screen centre";
+      range = [label, null, null, "missing", "multiple saved AV set-ups bind this device", null];
+      questions.push(`Choose which saved AV set-up applies to ${o.name} before using its ${label.toLowerCase()} in the install.`);
+    } else if (e.kind === "projection") {
+      if (report) {
+        const { result, basis, questionsFor } = report;
         const lo = result("throwDistanceMinM"), hi = result("throwDistanceMaxM"), within = result("lensWithinThrowRange");
         range = ["Throw distance", lo.value as number | null, hi.value as number | null, weaker(evidenceOf(lo), evidenceOf(hi)), basis(lo),
           within.evidence === "blocked" ? null
@@ -160,7 +174,8 @@ export function powerAvScheduleCsv(scene: Scene, source: PackSource, setup: AvSe
         questions.push(`Bind ${o.name} as the lens of a saved AV set-up and record its throw ratio range (ratio) from the datasheet or a survey`);
       }
     } else if (e.kind === "led-screen") {
-      if (report && setup!.screenObjectId === o.id) {
+      if (report) {
+        const { result, basis, questionsFor } = report;
         const d = result("viewerDistanceM");
         range = ["Viewer to screen centre", d.value as number | null, d.value as number | null, evidenceOf(d), basis(d), null];
         questions.push(...questionsFor(["viewerDistanceM"]));

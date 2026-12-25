@@ -34,6 +34,10 @@ With scanning on, `POST /api/projects/:id/files` and the Drive import keep the f
 
 The scanner receives `POST /v1/scan` and answers `{ "contentValid": true, "clean": true, "verifier": "<FILE_SCANNER_ID>", "detectedMediaType": "image/png" }`. The detected type must equal the declared one.
 
+## Storage limit per account (#580)
+
+`ACCOUNT_STORAGE_LIMIT_BYTES` sets the most bytes one account may store. It is unset, so there is no limit until the owner chooses one. With it set, the three upload routes, saved project estimates and the Drive import answer 413 when a file does not fit. A value that is not a positive whole number refuses all uploads. Generated files count towards the total but are never refused. Uploads running at the same moment do not see each other, so an account can go over by the files in flight. Each upload lists the whole account first, so uploads get slower for an account with many thousands of files.
+
 ## What this does not do
 
 - **No malware scan.** Every entry says `"scanned": false`. Project files can be held until a scanner answers (above), but that is switched off and no scanner is approved.

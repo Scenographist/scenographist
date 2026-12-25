@@ -94,6 +94,9 @@ export interface Env {
   FILE_SCANNER?: Fetcher;
   FILE_SCANNER_ID?: string;
 
+  /** Most bytes one account may store (#580). Unset means no limit. See services/storage-limit.ts. */
+  ACCOUNT_STORAGE_LIMIT_BYTES?: string;
+
   /** Kill switch (#127): "off" stops request telemetry writes without a deploy. */
   TELEMETRY?: string;
 

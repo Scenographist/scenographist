@@ -6,6 +6,7 @@ import { useShortcut } from "@/lib/shortcuts";
 import { loadBriefDraft, newMutationId, saveBriefDraft, type DraftContent } from "@/lib/brief-draft-client";
 import type { BriefDraft, BriefFields } from "@shared/brief-draft";
 import { ReferenceConflicts, sourceName } from "./reference-conflicts";
+import { SourceRegion } from "./source-region";
 
 const fieldsList = [
   ["audience", "Audience"],
@@ -28,6 +29,7 @@ export function SavedBrief({ projectId, content, onResume, disabled, active }: {
   const [resume, setResume] = useState<BriefDraft | null>(null);
   const [pending, setPending] = useState(false);
   const [status, setStatus] = useState("");
+  const [shown, setShown] = useState<string | null>(null);
   const [error, setError] = useState("");
   const attempt = useRef<{ version: number; content: DraftContent; mutationId: string }>();
   // While a save's outcome is unknown, a decision would take its version.
@@ -134,12 +136,18 @@ export function SavedBrief({ projectId, content, onResume, disabled, active }: {
         {!!known?.assertions?.length && (
           <section aria-label="Saved reference evidence" className="space-y-1 border-t pt-2 text-xs">
             <ul>
-              {known.assertions.map(assertion => (
+              {known.assertions.map((assertion, index) => (
                 <li key={assertion.id}>
                   {sourceName(assertion)}
                   {" · "}{assertion.intent.role === "dimension" ? `${assertion.intent.axis} ${formatLength(assertion.intent.metres, undefined, 2)}` : assertion.intent.description}
                   {" · "}{assertion.status === "needs-review" ? "Needs review" : assertion.status}
                   {assertion.intent.role === "dimension" && assertion.intent.metresPerUnit === null && " · Scale needed"}
+                  <Button type="button" variant="ghost" size="sm" className="ml-1" aria-expanded={shown === assertion.id}
+                    aria-label={`${shown === assertion.id ? "Hide" : "Show"} source ${index + 1}, ${sourceName(assertion)}`}
+                    onClick={() => setShown(id => id === assertion.id ? null : assertion.id)}>
+                    {shown === assertion.id ? "Hide source" : "Show source"}
+                  </Button>
+                  {shown === assertion.id && <SourceRegion projectId={projectId} brief={known.brief} assertion={assertion} />}
                 </li>
               ))}
             </ul>

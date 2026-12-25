@@ -5,11 +5,13 @@
 <packages> is godot-fixture.ts's output (plan.json with digests); <project> is
 the Godot project the run imported. Fails unless, for every godot4 package:
   - the imported file's bytes match plan.json's digest (no stale or swapped file);
-  - collision.glb imports as one StaticBody3D per manifest collider, named as
+  - collision.glb imports as one StaticBody3D per manifest collider node, named as
     the manifest node without the -convcolonly hint, with the object ID in its
     glTF extras, exactly one convex CollisionShape3D whose hull vertices are
     the file's unit box or wedge under that node's transform (5 mm), and that
     node's translation equal to the manifest's position;
+  - a wall with doors is several bodies: worked out here from scene.json, they lie
+    in the wall, do not overlap each other or a door, and fill the rest of it;
   - no body exists for an object the manifest declares without a collider, and
     collision.glb keeps no render mesh;
 scene.glb (render) imports one MeshInstance3D per manifest object, each with
@@ -19,12 +21,14 @@ names Godot changed are recorded as losses, not failures;
 and the walk on the walkthrough level climbs the ramp onto the landing without
 rising above it, stops at the solid wall, passes the 1 m gap, stops at a jamb it
 overlaps by 0.1 m and passes one it clears by 0.05 m, settles on the floor when
-dropped from 1 m, and never falls. Every render MeshInstance3D must be visible. The ue5 packages are
+dropped from 1 m, walks through the hosted door from both sides, stops at that
+door's jamb, and never falls. Each rendered wall encloses the wall's volume less
+its doors, and a door that opens a wall is a node with no mesh. Every render MeshInstance3D must be visible. The ue5 packages are
 recorded, not imported as Godot collision: Godot makes no bodies of UCX_ nodes.
 A missing readback is "not run" and a malformed one "fail", never a pass. --self-test also checks that
 broken readbacks are rejected.
 """
-import copy, hashlib, json, os, re, sys
+import copy, hashlib, json, math, os, re, sys
 from pathlib import Path
 
 HINT = "-convcolonly"
@@ -69,6 +73,59 @@ def place(node, v):
     return [t[i] + r[i][0] * a + r[i][1] * b + r[i][2] * c for i in range(3)]
 
 
+def unrotate(v, deg):
+    """Inverse of the scene's rotation: X, then Y, then Z, degrees."""
+    x, y, z = v
+    a, b, c = (math.radians(deg[k]) for k in "xyz")
+    x, y = x * math.cos(c) + y * math.sin(c), -x * math.sin(c) + y * math.cos(c)
+    x, z = x * math.cos(b) - z * math.sin(b), x * math.sin(b) + z * math.cos(b)
+    y, z = y * math.cos(a) + z * math.sin(a), -y * math.sin(a) + z * math.cos(a)
+    return (x, y, z)
+
+
+def local_box(points, frame):
+    pts = [unrotate([p[i] - frame["position"]["xyz"[i]] for i in range(3)], frame["rotation"]) for p in points]
+    return [(min(p[i] for p in pts), max(p[i] for p in pts)) for i in range(3)]
+
+
+def volume(box):
+    return math.prod(max(0, hi - lo) for lo, hi in box)
+
+
+def overlap(a, b):
+    return volume([(max(p[0], q[0]), min(p[1], q[1])) for p, q in zip(a, b)])
+
+
+def own_box(o, frame):
+    """An object that shares its frame's rotation, as a box in that frame."""
+    c = unrotate([o["position"][k] - frame["position"][k] for k in "xyz"], frame["rotation"])
+    s = [o["size"][k] / 2 for k in ("width", "height", "depth")]
+    return [(c[i] - s[i], c[i] + s[i]) for i in range(3)]
+
+
+def wall_without_doors(scene, wall_id):
+    objects = {o["id"]: o for o in scene["objects"]}
+    wall = objects[wall_id]
+    doors = [own_box(o, wall) for o in scene["objects"]
+             if o["kind"] == "opening" and o.get("parentId") == wall_id and o["params"].get("type") == "door"]
+    whole = own_box(wall, wall)
+    return wall, whole, doors, volume(whole) - sum(overlap(whole, d) for d in doors)
+
+
+def check_pieces(scene, o, hulls):
+    """The bodies of one cut wall, against the source scene only."""
+    wall, whole, doors, rest = wall_without_doors(scene, o["id"])
+    need(doors, f"{o['id']}: several bodies but no door in the scene")
+    boxes = [local_box(h, wall) for h in hulls]
+    for b in boxes:
+        need(all(b[i][0] >= whole[i][0] - TOL and b[i][1] <= whole[i][1] + TOL for i in range(3)), f"{o['id']}: a body leaves the wall")
+        need(all(overlap(b, d) <= 1e-3 for d in doors), f"{o['id']}: a body stands in a door")
+    need(all(overlap(a, b) <= 1e-3 for i, a in enumerate(boxes) for b in boxes[i + 1:]), f"{o['id']}: bodies overlap")
+    got = sum(volume(b) for b in boxes)
+    need(abs(got - rest) <= 1e-3, f"{o['id']}: bodies fill {got:.4f} m³ of {rest:.4f} m³")
+    return {"bodies": len(boxes), "doors": len(doors), "volume_m3": round(got, 5), "expected_m3": round(rest, 5)}
+
+
 def import_params(path):
     """The [params] section Godot wrote for a file (its default import settings)."""
     text = Path(str(path) + ".import").read_text()
@@ -91,9 +148,12 @@ def check_render(case, packages, readback, manifest):
     need(got and got.get("loaded"), f"{case}: scene.glb was not loaded")
     inst = [n for n in got["nodes"] if n["class"] == "MeshInstance3D"]
     ids = [n.get("extras", {}).get("id") for n in inst]
-    want = [o["id"] for o in manifest["objects"]]
+    opens = {o["id"]: o["opensWall"] for o in manifest["objects"] if o.get("opensWall")}
+    want = [o["id"] for o in manifest["objects"] if o["id"] not in opens]
     need(sorted(map(str, ids)) == sorted(want), f"{case}: render ids {ids}, manifest {want}")
     by_id = {n["extras"]["id"]: n for n in inst}
+    unmeshed = {x["extras"]["id"] for x in src["nodes"] if "mesh" not in x and "id" in x.get("extras", {})}
+    need(unmeshed == set(opens), f"{case}: nodes without a mesh {sorted(unmeshed)}")
     source = {x["extras"]["id"]: x for x in src["nodes"] if "mesh" in x and "id" in x.get("extras", {})}
     need(sorted(source) == sorted(want), f"{case}: GLB occurrence coverage differs from manifest")
     groups = {n["extras"]["occurrenceGroupFor"]: n["path"] for n in got["nodes"] if "occurrenceGroupFor" in n.get("extras", {})}
@@ -102,6 +162,22 @@ def check_render(case, packages, readback, manifest):
     # Instances of one glTF mesh share one Godot mesh, and distinct ones stay distinct.
     pairs = {(source[i]["mesh"], by_id[i]["mesh"]) for i in want}
     need(len({a for a, _ in pairs}) == len(pairs) == len({b for _, b in pairs}), f"{case}: mesh sharing changed {sorted(pairs)}")
+    empty = {n.get("extras", {}).get("id"): n for n in got["nodes"] if n["class"] == "Node3D"}
+    for door, wall in opens.items():
+        need(door in empty and empty[door]["extras"].get("opensWall") == wall, f"{case}: door {door} lost its node or its wall")
+        entry = next(o for o in manifest["objects"] if o["id"] == door)
+        need(entry["parentId"] == wall and empty[door]["path"].startswith(groups[wall] + "/"), f"{case}: logical parent lost on {door}")
+        need(empty[door]["name"] == entry["renderNode"], f"{case}: starter import renamed profiled render node {door}")
+        need(close_vec(empty[door]["position"], [entry["position_m"][k] for k in "xyz"]), f"{case}: world position changed on {door}")
+    scene = json.loads((Path(packages) / case / "scene.json").read_text())
+    walls = {}
+    for wall in sorted(set(opens.values())):
+        rest = wall_without_doors(scene, wall)[3]
+        got_volume = abs(by_id[wall]["volume"])
+        need(abs(got_volume - rest) <= 1e-3, f"{case}: {wall} is drawn with {got_volume:.4f} m³ of {rest:.4f} m³")
+        walls[wall] = {"doors": sorted(d for d, w in opens.items() if w == wall), "volume_m3": round(got_volume, 5)}
+    # Every solid faces outward: one sign of volume for the whole file.
+    need(len({n["volume"] > 0 for n in inst}) == 1, f"{case}: a render mesh is inside out")
     renamed = []
     for i in want:
         mid = source[i]["extras"].get("materialId")
@@ -121,7 +197,7 @@ def check_render(case, packages, readback, manifest):
             renamed.append({"id": i, "file": source[i]["name"], "godot": by_id[i]["name"]})
     lods = sorted({n.get("lods", -1) for n in inst})
     return {"instances": len(inst), "visible": len(inst), "meshes": {"file": len(src["meshes"]), "godot": got["meshResources"]},
-            "lodCounts": lods, "renamedNodes": renamed}
+            "wallsWithDoors": walls, "lodCounts": lods, "renamedNodes": renamed}
 
 
 def check_package(case, packages, project, readback, plan):
@@ -137,36 +213,45 @@ def check_package(case, packages, project, readback, plan):
     col = readback["files"].get(f"res://{base}/collision.glb")
     need(col and col.get("loaded"), f"{case}: collision.glb was not loaded")
     declared = [o for o in manifest["objects"] if o["collision"]]
-    need(col["bodies"] == len(declared), f"{case}: {col['bodies']} bodies for {len(declared)} colliders")
-    need(col["shapes"] == len(declared), f"{case}: {col['shapes']} shapes for {len(declared)} colliders")
+    total = sum(len(o["collision"].get("nodes", [0])) for o in declared)
+    need(col["bodies"] == total, f"{case}: {col['bodies']} bodies for {total} colliders")
+    need(col["shapes"] == total, f"{case}: {col['shapes']} shapes for {total} colliders")
+    scene = json.loads((Path(packages) / case / "scene.json").read_text())
     need(col["meshes"] == 0, f"{case}: collision.glb kept {col['meshes']} render meshes")
     nodes = col["nodes"]
     source = glb_nodes(Path(packages) / base / "collision.glb")
     bodies = {n["name"]: n for n in nodes if n["class"] == "StaticBody3D"}
-    rows = []
+    rows, cut = [], {}
     for o in declared:
-        node = o["collision"]["node"]
-        need(node.endswith(HINT), f"{o['id']}: node {node} has no Godot hint")
-        name = node[: -len(HINT)]
-        need(name in bodies, f"{o['id']}: no StaticBody3D {name}")
-        need(bodies[name].get("extras", {}).get("objectId") == o["id"], f"{o['id']}: body {name} carries another objectId")
-        shapes = [n for n in nodes if n["class"] == "CollisionShape3D" and n["path"].rsplit("/", 1)[0] == bodies[name]["path"]]
-        need(len(shapes) == 1, f"{o['id']}: {len(shapes)} shapes under {name}")
-        need(shapes[0]["shape"] == "ConvexPolygonShape3D", f"{o['id']}: {shapes[0]['shape']}")
-        pts = shapes[0]["points"]
-        need(node in source, f"{o['id']}: collision.glb has no node {node}")
-        pos = o["position_m"]
-        need(all(abs(a - b) <= 1e-6 for a, b in zip(source[node]["translation"], (pos["x"], pos["y"], pos["z"]))), f"{o['id']}: file and manifest positions differ")
-        unit = WEDGE if o["collision"]["shape"] == "wedge" else BOX
-        need(len(pts) == len(unit), f"{o['id']}: {len(pts)} hull points for {len(unit)}")
-        for v in unit:
-            e = place(source[node], v)
-            need(any(max(abs(p[i] - e[i]) for i in range(3)) <= TOL for p in pts), f"{o['id']}: no hull point at {[round(c, 3) for c in e]}")
-        rows.append({"objectId": o["id"], "node": node, "body": name, "shape": shapes[0]["shape"], "hullPoints": len(pts)})
+        names = o["collision"].get("nodes", [o["collision"]["node"]])
+        need(names[0] == o["collision"]["node"], f"{o['id']}: first node is not the declared one")
+        hulls = []
+        for node in names:
+            need(node.endswith(HINT), f"{o['id']}: node {node} has no Godot hint")
+            name = node[: -len(HINT)]
+            need(name in bodies, f"{o['id']}: no StaticBody3D {name}")
+            need(bodies[name].get("extras", {}).get("objectId") == o["id"], f"{o['id']}: body {name} carries another objectId")
+            shapes = [n for n in nodes if n["class"] == "CollisionShape3D" and n["path"].rsplit("/", 1)[0] == bodies[name]["path"]]
+            need(len(shapes) == 1, f"{o['id']}: {len(shapes)} shapes under {name}")
+            need(shapes[0]["shape"] == "ConvexPolygonShape3D", f"{o['id']}: {shapes[0]['shape']}")
+            pts = shapes[0]["points"]
+            need(node in source, f"{o['id']}: collision.glb has no node {node}")
+            unit = WEDGE if o["collision"]["shape"] == "wedge" else BOX
+            need(len(pts) == len(unit), f"{o['id']}: {len(pts)} hull points for {len(unit)}")
+            for v in unit:
+                e = place(source[node], v)
+                need(any(max(abs(p[i] - e[i]) for i in range(3)) <= TOL for p in pts), f"{o['id']}: no hull point at {[round(c, 3) for c in e]}")
+            hulls.append(pts)
+            rows.append({"objectId": o["id"], "node": node, "body": name, "shape": shapes[0]["shape"], "hullPoints": len(pts)})
+        if len(names) > 1 or any(m.get("opensWall") == o["id"] for m in manifest["objects"]):
+            cut[o["id"]] = check_pieces(scene, o, hulls)
+        else:
+            pos = o["position_m"]
+            need(all(abs(a - b) <= 1e-6 for a, b in zip(source[names[0]]["translation"], (pos["x"], pos["y"], pos["z"]))), f"{o['id']}: file and manifest positions differ")
     files = {f"{case}/godot4/engine/{n}": digests[(case, "godot4", f"engine/{n}")] for n in ("collision.glb", "scene.glb", "manifest.json")}
     ids = {b.get("extras", {}).get("objectId") for b in bodies.values()}
     need(ids == {o["id"] for o in declared}, f"{case}: bodies for undeclared objects {sorted(map(str, ids - {o['id'] for o in declared}))}")
-    return {"importSettings": settings, "sha256": files, "colliders": rows, "render": check_render(case, packages, readback, manifest)}
+    return {"importSettings": settings, "sha256": files, "colliders": rows, "cutWalls": cut, "render": check_render(case, packages, readback, manifest)}
 
 
 def check_walk(walk):
@@ -185,11 +270,14 @@ def check_walk(walk):
     need(abs(w["drop"]["end"][1]) <= 0.02 and w["drop"]["onFloor"], f"walk drop: ended at {w['drop']['end']} onFloor={w['drop']['onFloor']}")
     need(w["drop"]["maxY"] <= 1.0 + 1e-6, f"walk drop: rose to {w['drop']['maxY']:.3f}")
     door, back = w["hosted-door"]["end"][2], w["hosted-door-back"]["end"][2]
-    # Both sides of the hosted door are recorded as observed; the faces are z -3.9 and -4.1.
+    # The wall is z -3.9 … -4.1. Both walks go 3 m, through the 1 m door.
+    need(door <= -5.4, f"walk hosted door: ended at {w['hosted-door']['end']}")
+    need(back >= -2.6, f"walk hosted door from behind: ended at {w['hosted-door-back']['end']}")
+    need(-3.62 <= w["door-jamb"]["end"][2] <= -3.5, f"walk door jamb: ended at {w['door-jamb']['end']}")
     return {
         "ramp": "climbed onto the 0.6 m landing", "solid-wall": "stopped at the wall face less the capsule radius",
-        "gap": "passed the 1 m gap", "hosted-door": "blocked at the wall" if door >= -3.62 else "passed",
-        "hosted-door-back": "blocked at the wall" if back <= -4.38 else "passed",
+        "gap": "passed the 1 m gap", "hosted-door": "passed the 1 m door", "hosted-door-back": "passed the 1 m door from behind",
+        "door-jamb": "stopped at the door jamb it overlaps by 0.1 m",
         "jamb": "stopped at the jamb it overlaps by 0.1 m", "jamb-clear": "passed 0.05 m clear of the jamb",
         "drop": "settled on the floor from 1 m",
     }
@@ -291,6 +379,16 @@ def self_test(packages, project, readback, walk):
         if x["name"] == "jamb":
             x["end"][0] = -4.5
     bad.append(("a walk through the jamb it overlaps", readback, jammed))
+    shut = copy.deepcopy(walk)
+    for x in shut["walks"]:
+        if x["name"] == "hosted-door":
+            x["end"][2] = -3.6
+    bad.append(("a walk stopped at the hosted door", readback, shut))
+    filled = copy.deepcopy(readback)
+    for n in filled["files"]["res://walk/godot4/engine/scene.glb"]["nodes"]:
+        if n.get("extras", {}).get("id") == "door-wall":
+            n["volume"] = math.copysign(2.4, n["volume"])
+    bad.append(("a wall drawn without its door", filled, walk))
     sank = copy.deepcopy(walk)
     for x in sank["walks"]:
         if x["name"] == "drop":

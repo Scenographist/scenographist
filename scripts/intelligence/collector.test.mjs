@@ -21,6 +21,9 @@ import {
   collectRun,
   writeCollection,
   recordOf,
+  runRecordOf,
+  SCHEMA_PATH,
+  validateCollectionRecord,
   storable,
   trustOf,
   eventId,
@@ -681,6 +684,94 @@ test('outcomes and problem codes are closed', async () => {
   assert.ok(new CollectorError('x') instanceof Error);
 });
 
+test('the stored records follow the closed schema, and an invalid one stores nothing', async () => {
+  const schema = JSON.parse(readFileSync(new URL(`../../${SCHEMA_PATH}`, import.meta.url), 'utf8'));
+  assert.deepEqual(schema.$defs.problems.items.enum, [...PROBLEMS]);
+  assert.deepEqual(schema.$defs.outcome.enum, [...OUTCOMES]);
+
+  const { bytes, manifest } = artifactZip({ members: MEMBERS });
+  const collection = await collectRun(transportFor(fakeApi({ artifacts: [{ bytes }] })), request(expectFor(manifest)));
+  const run = JSON.parse(JSON.stringify(runRecordOf(collection)));
+  const record = JSON.parse(JSON.stringify(recordOf(collection, collection.artifacts[0])));
+  assert.equal(record.outcome, 'verified');
+  assert.deepEqual([validateCollectionRecord('run', run), validateCollectionRecord('artifact', record)], [[], []]);
+  const bad = (kind, base, change) => {
+    const r = structuredClone(base);
+    change(r);
+    assert.notDeepEqual(validateCollectionRecord(kind, r), [], change.toString());
+  };
+  for (const change of [
+    (r) => (r.extra = 1),
+    (r) => (r.schema = 'sceno.intelligence.collection/v2'),
+    (r) => (r.id = `col_${'0'.repeat(40)}`),
+    (r) => (r.run.note = 'x'),
+    (r) => (r.run.repository = 'other/repo'),
+    (r) => (r.run.event = 'pull_request_target'),
+    (r) => (r.run.startedAt = '2026-99-99T99:99:99Z'),
+    (r) => ((r.outcome = 'unbound'), (r.problems = ['zip-digest-mismatch'])),
+    (r) => ((r.outcome = 'untrusted'), (r.problems = ['fork'])),
+    (r) => ((r.outcome = 'untrusted'), (r.problems = ['no-manifest'])),
+    (r) => delete r.artifact.id,
+    (r) => ((r.outcome = 'missing'), (r.problems = ['member-mismatch']), (r.members = []), delete r.manifestDigest),
+    (r) => ((r.outcome = 'missing'), (r.problems = ['expired'])),
+    (r) => (r.artifact.expired = true),
+    (r) => (r.artifact.zipSha256 = null),
+    (r) => (r.artifact = { name: r.artifact.name }),
+    (r) => (r.members[0].path = '../../etc/x'),
+    (r) => (r.members[0].path = GH_TOKEN),
+    (r) => (r.trust.pullRequestCode = !r.trust.pullRequestCode),
+    (r) => (r.outcome = 'refused'),
+    (r) => (r.outcome = 'unbound'),
+    (r) => r.problems.push('identity-mismatch'),
+    (r) => delete r.manifestDigest,
+    (r) => r.members.push(r.members[0]),
+    (r) => delete r.members.find((m) => m.stored).storedSha256,
+    (r) => (r.members[0].note = 'x'),
+  ]) bad('artifact', record, change);
+  // On a fork's run, unbound is not the outcome.
+  const fork = structuredClone(record);
+  fork.run.headRepository = fork.trust.headRepository = 'someone/fork';
+  Object.assign(fork.trust, { trusted: false, pullRequestCode: true, reasons: ['fork'] });
+  Object.assign(fork, { outcome: 'untrusted', problems: ['fork'] });
+  assert.deepEqual(validateCollectionRecord('artifact', fork), []);
+  bad('artifact', fork, (r) => ((r.outcome = 'unbound'), (r.problems = ['no-manifest'])));
+  for (const change of [
+    (r) => (r.artifacts[0].id = `col_${'0'.repeat(40)}`),
+    (r) => (r.artifacts[0].name = null),
+    (r) => (r.artifacts[0].problems = ['made-up']),
+    (r) => r.artifacts.push(r.artifacts[0]),
+    (r) => (r.otherAttempts = -1),
+  ]) bad('run', run, change);
+
+  // The run and artifact repository both follow the request, so only the check says they agree.
+  bad('run', run, (r) => (r.run.repository = r.run.headRepository = r.trust.headRepository = 'other/repo'));
+
+  const dir = tmp();
+  try {
+    // One fault only _run.json shows, one only record.json shows.
+    for (const fault of [{ ...collection, otherAttempts: -1 }, { ...collection, artifacts: [{ ...collection.artifacts[0], manifestDigest: null }] }]) {
+      assert.throws(() => writeCollection(dir, fault), { code: 'invalid-record' });
+      assert.deepEqual(allFiles(dir), []);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a member named like a redacted name, and a managed user\'s fork, do not cost the attempt', async () => {
+  const members = [{ path: 'redacted-name-1', data: Buffer.from('x') }, { path: GH_TOKEN, data: Buffer.from('y') }];
+  const { bytes } = artifactZip({ members });
+  const c = await collectRun(transportFor(fakeApi({ meta: runMeta({ head_repository: { full_name: 'octo_acme/repo' } }), artifacts: [{ bytes }] })), request());
+  assert.ok(c.artifacts[0].members.some((m) => m.path === 'redacted-name-1-2' && m.refused === 'secret-in-name'), JSON.stringify(c.artifacts[0].members));
+  const dir = tmp();
+  try {
+    writeCollection(dir, c);
+    assert.ok(!allFiles(dir).join().includes(GH_TOKEN));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the CLI stores nothing while a download may still succeed', () => {
   const dir = tmp();
   try {
@@ -695,7 +786,7 @@ test('the CLI stores nothing while a download may still succeed', () => {
     };
     for (const status of [401, 503]) {
       const r = go(status);
-      assert.deepEqual([r.status, r.stderr], [2, 'collector: download-failed\n'], String(status));
+      assert.deepEqual([r.status, r.stderr], [2, 'collector: download-failed\treport\ncollector: download-failed\n'], String(status));
       assert.deepEqual(readdirSync(dir), []);
     }
     // One that is really gone is stored, as missing.

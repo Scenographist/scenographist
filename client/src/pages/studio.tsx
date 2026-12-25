@@ -38,6 +38,7 @@ import { MaterialPalette } from "@/components/studio/material-palette";
 import { ExplodeSlider } from "@/components/studio/part-view";
 import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
 import { ExportDialog } from "@/components/export/ExportDialog";
+import { focusFirstOf } from "@/lib/return-focus";
 import { ViewpointEditor } from "@/components/review/viewpoint-editor";
 import { viewportBridge } from "@/components/studio/viewport-bridge";
 import { RehearsalDock } from "@/components/rehearsal/rehearsal-dock";
@@ -74,9 +75,10 @@ import {
   SceneLoadFailed,
 } from "@/components/studio/studio-states";
 import { rejectedPrimitive } from "@/components/studio/blockout";
-import { useStudioShortcuts } from "@/components/studio/studio-shortcuts";
+import { focusInspector, useStudioShortcuts } from "@/components/studio/studio-shortcuts";
 import { FieldStudio, type FieldPanel } from "@/components/studio/field-studio";
 import { useFieldNotes } from "@/components/studio/field-notes";
+import { useFieldSelection } from "@/components/studio/field-selection";
 import { partParams } from "@/components/studio/part-view";
 import { closeSheetEntry } from "@/lib/sheet-history";
 import { PendingWalk, useStudioGuidanceCommand } from "@/components/studio/studio-guide";
@@ -340,6 +342,7 @@ export default function Studio() {
     pose.current = null;
     measuredJobs.current.clear();
   }, [id]);
+  useFieldSelection(account?.id, scene, fieldMode, selected, setSelected);
   useEffect(() => {
     if (scene)
       void client.invalidateQueries({
@@ -375,7 +378,8 @@ export default function Studio() {
             else {
               setMobilePanel(name);
               // Outliner and Inspector are Advanced panels (#5).
-              if (guided && name !== "Viewport") applyWorkspace("advanced");
+              if (guided && name !== "Viewport") applyWorkspace("advanced", name === "Inspector" ? focusInspector : undefined);
+              else if (name === "Inspector") requestAnimationFrame(focusInspector);
             }
           },
         }),
@@ -652,7 +656,7 @@ export default function Studio() {
       ...rows.slice(-49),
       {
         time: new Date().toISOString(),
-        message: `rail · ${applied.summary || "applied"} · ${applied.takeName}`,
+        message: ["rail", applied.summary || "applied", applied.takeName].filter(Boolean).join(" · "),
         failed: false,
         commandId: applied.command.id,
         action: {
@@ -660,15 +664,17 @@ export default function Studio() {
           run: () => undo(applied.command.id),
           note: "reverts only this command's operations",
         },
-        more: [
-          {
-            label: `open ${applied.takeName}`,
-            run: () => {
-              setRailTake(applied.takeId);
-              setTakesOpen(true);
-            },
-          },
-        ],
+        more: applied.takeId
+          ? [
+              {
+                label: `open ${applied.takeName}`,
+                run: () => {
+                  setRailTake(applied.takeId!);
+                  setTakesOpen(true);
+                },
+              },
+            ]
+          : [],
       },
     ]);
   const consoleRows = [
@@ -839,7 +845,7 @@ export default function Studio() {
         notes={fieldNotes} onNote={setFieldNote} goTo={goTo} onCamera={(p) => (pose.current = p)}
         inspector={<Inspector scene={scene} object={selectedObject} selection={selection} mode={mode} onSelect={setSelected} onEdit={edit} disabled={query.pending} />}
       /> : <>{fieldReturn && <FieldReturnNotice scene={scene} selected={selected} view={guided ? guidedView : undefined}
-        measurement={fieldMeasurement} drafts={Object.keys(fieldNotes).length} onDismiss={() => setFieldReturn(false)} />}
+        measurement={fieldMeasurement} drafts={Object.keys(fieldNotes).length} onDismiss={() => { setFieldReturn(false); focusFirstOf([fieldEntry.current, guidedButton.current]); }} />}
       {guided ? <GuidedStudio
         scene={scene} selected={selected} tool={tool} mobile={mobile}
         onSelect={choose} setSelected={setSelected} onEdit={edit} disabled={query.pending} assetUrl={resolveAsset}

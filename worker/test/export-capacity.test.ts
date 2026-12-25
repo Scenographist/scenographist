@@ -77,6 +77,13 @@ it("finishing or cancelling a package makes room", async () => {
   expect((await create()).status).toBe(202);
 });
 
+it("a package still counts while it is running", async () => {
+  for (let i = 0; i < CAP; i++) expect((await create()).status).toBe(202);
+  await env.DB.prepare("UPDATE export_packages SET status = 'running'").run();
+  expect((await create()).status).toBe(429);
+  expect(await count("export_packages")).toBe(CAP);
+});
+
 it("while full, a repeated request, earlier packages, planning and editing still work", async () => {
   const done = (await create()).body.id;
   await deliver(done);

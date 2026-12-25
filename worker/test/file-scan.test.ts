@@ -52,6 +52,12 @@ it("adds a clean file, once, and tells the scanner nothing but the bytes", async
   expect(scan).toHaveBeenCalledOnce();
 });
 
+it("refuses a file that does not fit before it is scanned or kept anywhere (#580)", async () => {
+  expect((await upload(scanning({ ACCOUNT_STORAGE_LIMIT_BYTES: String(PDF.byteLength - 1) }))).status).toBe(413);
+  expect(scan).not.toHaveBeenCalled();
+  expect((await env.BUCKET.list()).objects).toEqual([]);
+});
+
 describe("holds the file", () => {
   it.each([
     ["it is not clean", { ...clean, clean: false }],
