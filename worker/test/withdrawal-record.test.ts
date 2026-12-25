@@ -137,6 +137,10 @@ it("the same file uploaded again is recorded as returned, in that project only",
 it("an upload that fails leaves the return unconfirmed, until a retry stores the file or it is deleted", async () => {
   const project = (await createScene(user)).projectId, id = await upload(project), path = `/api/projects/${project}/files/${id}`;
   await del(path);
+  // Refused for lack of space, so it was never about to return.
+  env.ACCOUNT_STORAGE_LIMIT_BYTES = "1";
+  try { await expect(upload(project)).rejects.toThrow("413"); } finally { delete env.ACCOUNT_STORAGE_LIMIT_BYTES; }
+  expect(await brief()).toEqual([`1 withdrawn file ${id}`]);
   vi.spyOn(console, "error").mockImplementation(() => {});
   const broken = vi.spyOn(env.BUCKET, "put").mockRejectedValue(new Error("storage"));
   await expect(upload(project)).rejects.toThrow("500");
