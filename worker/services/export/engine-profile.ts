@@ -19,9 +19,9 @@ const profiles = {
   },
 } as const;
 
-export function engineProfile(target: EngineTarget, collision: boolean) {
+export function engineProfile(target: EngineTarget, collision: boolean, version = 1) {
   return {
-    id: target, version: 1, ...profiles[target],
+    id: target, version, ...profiles[target],
     sourceFrame: { units: "metres", upAxis: "Y", handedness: "right" },
     collision: collision ? "separate_resource" : "absent",
     qualification: "requires_exact_receiver_receipt",

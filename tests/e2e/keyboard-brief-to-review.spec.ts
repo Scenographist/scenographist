@@ -48,7 +48,7 @@ test(`a brief becomes a scene, a shared take and a pinned review comment (${touc
   await briefDestinationKnown(page);
   const brief = page.getByRole('textbox', { name: 'Brief' });
   await brief.focus();
-  await page.keyboard.type('Pavilion entry hall with a plinth for a sculpture');
+  await page.keyboard.type('Pavilion entry hall with a plinth for a sculpture and one low bench');
   await page.keyboard.press('ControlOrMeta+Enter');
 
   // 2. The New scene sheet: create an empty scene without a model call.

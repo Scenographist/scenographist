@@ -267,7 +267,7 @@ export function FilterBar({ groups, applyLabel, shortcutId, shortcutGroup, trail
             Clear all
           </Button>
         )}
-        {trailing && <div className="ml-auto flex items-center gap-2 shrink-0">{trailing}</div>}
+        {trailing && <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">{trailing}</div>}
       </div>
       {!open && undoOffer}
     </div>

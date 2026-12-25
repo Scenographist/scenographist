@@ -6,6 +6,7 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { X } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { returnFocusHandlers } from "@/lib/return-focus"
 
 const Sheet = SheetPrimitive.Root
 
@@ -63,6 +64,7 @@ const SheetContent = React.forwardRef<
       ref={ref}
       className={cn(sheetVariants({ side }), className)}
       {...props}
+      {...returnFocusHandlers(props)}
     >
       {children}
       <SheetPrimitive.Close className="absolute right-4 top-4 touch:right-0.5 touch:top-0.5 touch:flex touch:h-11 touch:w-11 touch:items-center touch:justify-center rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-secondary">

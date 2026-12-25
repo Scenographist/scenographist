@@ -15,6 +15,8 @@ npx tsc -p tsconfig.native.json
 | `offer.ts` | Offer record, the seven owner approval gates, the decision record, and the unapplied, credential-free provisioning plan. |
 | `budget.ts` | Bound in integer micro-units through the shutdown deadline, the admission guard, the #361 infrastructure ledger, and local customer settlement (at most once per job). |
 | `lifecycle.ts` | Fake provider with a provider-side scheduled stop, teardown with one teardown id across retries, and a leftover report. |
+| `bundle.ts` | Offline worker bundle (#447): a repeatable tar built only from inputs named by digest, and the hosted-registry check. |
+| `bootstrap.sh` | First program on a node: checks the bundle's size and digest before anything can ask for enrolment. |
 | `operator.ts` | Private run template, teardown receipt template, bill reconciliation states, and operator-only follow-ups. |
 
 The agent side lives in `native/agent`. The cloud host profile is optional (`config.ts`), and the readiness gate stops a node from enrolling or claiming. The agent drains at `expiresAt − drainMs` and refuses work that would outlive the VM.

@@ -6,24 +6,27 @@
  * the Studio page passes them in, so a switch keeps all of them.
  */
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { blockoutSettings, type Scene, type SceneOp } from "@shared/scene";
+import { blockoutSettings, type Scene, type SceneObject, type SceneOp } from "@shared/scene";
 import { Button } from "@/components/ui/button";
 import { LengthInput } from "@/components/ui/length-input";
 import { StatusDot } from "@/components/ui/status-dot";
 import { StatusLabel } from "@/components/ui/status-label";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { formatLength, useDisplayUnits } from "@/lib/units";
+import { lengthInput } from "@shared/units";
 import { useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { drawToOp } from "./blockout";
 import { SceneHistoryControls } from "./scene-history-controls";
+import { nothingFocused } from "@/lib/return-focus";
 import { Viewport, type CameraPose, type ViewportTool } from "./viewport";
 import { deferredControls, editable, guidedNextAction, nudge, type GuidedNextAction, type StudioWorkspace } from "./guided-model";
+import { GuidedName } from "./guided-name";
 import { GuidedObjectList, type ObjectListHandle } from "./guided-object-list";
 
 export type GuidedView = "perspective" | "plan";
 
-interface History { pending: boolean; canUndo: boolean; canRedo: boolean; undo: () => Promise<void>; redo: () => Promise<void>; unsaved?: string | null }
+interface History { refused?: unknown; conflict?: unknown; pending: boolean; canUndo: boolean; canRedo: boolean; undo: () => Promise<void>; redo: () => Promise<void>; unsaved?: string | null }
 
 export interface GuidedTools {
   onRehearse: () => void;
@@ -43,10 +46,6 @@ const directions = [
   { id: "forward", label: "Move forward", key: "ArrowDown", glyph: "↓" },
 ] as const;
 type Direction = (typeof directions)[number]["id"];
-
-/** Focus fell to the page (its control closed): return it, but never take it
- * from a control the person has moved to in the meantime. */
-const focusIsFree = () => !document.activeElement || document.activeElement === document.body;
 
 export function GuidedSaveState({ pending, connection, refused, unsaved, compact = false, inline = false }: { pending: boolean; connection: string; refused?: string; unsaved?: string | null; compact?: boolean; inline?: boolean }) {
   // Status is text plus a mark, never colour alone. Compact (Field's slim
@@ -115,7 +114,7 @@ export function GuidedStudio({
   /** #137: objects edited during this visit, marked "edited" in the list. */
   edited?: ReadonlySet<string>;
 }) {
-  useDisplayUnits();
+  const units = useDisplayUnits();
   const ids = useId();
   const object = selected.length === 1 ? scene.objects.find((o) => o.id === selected[0]) : undefined;
   const objects = scene.objects.filter(editable);
@@ -123,10 +122,12 @@ export function GuidedStudio({
   const [panelOpen, setPanelOpen] = useState(!!object);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [placing, setPlacing] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const adjustButton = useRef<HTMLButtonElement>(null),
     toolsButton = useRef<HTMLButtonElement>(null),
     toolsPanel = useRef<HTMLDivElement>(null),
     sizeFields = useRef<HTMLFieldSetElement>(null),
+    nameField = useRef<HTMLInputElement>(null),
     placeButton = useRef<HTMLButtonElement>(null),
     focusLength = useRef(false),
     list = useRef<ObjectListHandle>(null),
@@ -149,10 +150,56 @@ export function GuidedStudio({
     quietId.current = null;
     if (!(selected.length === 1 && selected[0] === firstAdd.current)) firstAdd.current = null;
     setPlacing(false);
+    setRenaming(false);
     setApplied(null);
   }, [object?.id]);
-  // A refused edit rolls back: it was not applied, so stop saying it was.
-  useEffect(() => { if (refusedMessage) setApplied(null); }, [refusedMessage]);
+  // An edit is "applied" once it is saved, not when it is sent: the server can
+  // still refuse it or meet somebody else's revision (#543).
+  const awaiting = useRef<{ id: string; revision: number; refused: unknown; conflict: unknown; met?: boolean; saved: (object: SceneObject) => boolean; say: () => void } | null>(null);
+  const sayWhenSaved = (id: string, saved: (object: SceneObject) => boolean, say: () => void) => {
+    awaiting.current = { id, revision: scene.revision, refused: history.refused, conflict: history.conflict, saved, say };
+    setApplied(null);
+    hush();
+  };
+  const hush = () => setAnnouncement((current) => current.text ? { text: "", key: current.key + 1 } : current);
+  useEffect(() => {
+    // The rollback and conflict banners are alerts and speak for themselves.
+    if (refusedMessage || history.conflict) setApplied(null);
+    if (refusedMessage || history.conflict || history.unsaved) hush();
+  }, [refusedMessage, history.refused, history.conflict, history.unsaved]);
+  useEffect(() => {
+    const edit = awaiting.current;
+    if (!edit) return;
+    if (history.refused && history.refused !== edit.refused) { awaiting.current = null; return; }
+    if (history.conflict && history.conflict !== edit.conflict) { edit.met = true; return; }
+    if (edit.met) {
+      // "Save my change" sends it again, on the newer revision; keeping the newer version drops it.
+      if (history.pending || history.unsaved) Object.assign(edit, { met: false, revision: scene.revision });
+      else awaiting.current = null;
+      return;
+    }
+    if (history.pending || history.unsaved || scene.revision <= edit.revision) return;
+    awaiting.current = null;
+    const now = scene.objects.find((o) => o.id === edit.id);
+    if (now && edit.saved(now)) edit.say();
+  }, [scene, history.pending, history.unsaved, history.conflict, history.refused]);
+  // A value typed but not applied would be lost on a reload: ask first, as for
+  // edits that are not saved yet.
+  const unapplied = useRef<() => boolean>(() => false);
+  unapplied.current = () => {
+    if (!object) return false;
+    if (nameField.current && nameField.current.value !== object.name) return true;
+    const sizes = [object.size.width, object.size.depth, object.size.height];
+    return Array.from(sizeFields.current?.querySelectorAll("input") ?? []).some((input, index) => input.value !== lengthInput(sizes[index], units));
+  };
+  const panelShown = panelOpen && !!object;
+  useEffect(() => {
+    if (!panelShown) return;
+    const warn = (event: BeforeUnloadEvent) => { if (unapplied.current()) { event.preventDefault(); event.returnValue = ""; } };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [panelShown]);
+  useEffect(() => { if (!panelShown) setRenaming(false); }, [panelShown]);
   useEffect(() => {
     if (panelOpen && focusLength.current) {
       focusLength.current = false;
@@ -193,7 +240,7 @@ export function GuidedStudio({
     opener.current = "adjust";
     if (object) announce(`Inspector closed. ${object.name}, selected.`);
     requestAnimationFrame(() => {
-      if (!focusIsFree()) return;
+      if (!nothingFocused()) return;
       if (fromList && object && list.current?.focusRow(object.id)) return;
       (adjustButton.current ?? toolsButton.current)?.focus({ preventScroll: true });
     });
@@ -215,8 +262,7 @@ export function GuidedStudio({
     if (!layered) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      const active = document.activeElement;
-      if (active && active !== document.body) return;
+      if (!nothingFocused()) return;
       if (liveStepBack.current()) event.preventDefault();
     };
     window.addEventListener("keydown", onKey);
@@ -224,7 +270,7 @@ export function GuidedStudio({
   }, [layered]);
   const closeTools = () => {
     setToolsOpen(false);
-    requestAnimationFrame(() => focusIsFree() && toolsButton.current?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => nothingFocused() && toolsButton.current?.focus({ preventScroll: true }));
   };
   const move = (direction: Direction, large = false) => {
     if (!object || fixed || disabled) return;
@@ -258,11 +304,17 @@ export function GuidedStudio({
   const switchView = useCallback(() => onViewChange(view === "plan" ? "perspective" : "plan"), [view, onViewChange]);
   const toggleTools = useCallback(() => setToolsOpen((open) => !open), []);
   const single = useCallback(() => !!object, [object]);
+  const startRename = useCallback(() => {
+    if (!object) return;
+    setPanelOpen(true);
+    setRenaming(true);
+  }, [object]);
   const canPlace = useCallback(() => !!object && !fixed && !disabled, [object, fixed, disabled]);
   useShortcut({ id: "studio-guided-view", label: "Guided: switch Plan / 3D", key: "shift+x", run: switchView });
   useShortcut({ id: "studio-guided-tools", label: "Guided: open Scene tools", key: "shift+k", run: toggleTools });
   useShortcut({ id: "studio-guided-next", label: `Guided: next action · ${next.label}`, key: "shift+n", run: runNext });
   useShortcut({ id: "studio-guided-adjust", label: "Guided: adjust the selected object", key: "shift+i", run: openPanel, enabled: single });
+  useShortcut({ id: "studio-guided-rename", label: "Guided: rename the selected object", key: "", run: startRename, enabled: single });
   const nudgeLeft = useCallback(() => liveMove.current("left"), []),
     nudgeRight = useCallback(() => liveMove.current("right"), []),
     nudgeBack = useCallback(() => liveMove.current("back"), []),
@@ -325,8 +377,9 @@ export function GuidedStudio({
         </header>
       )}
       <p className="sr-only" role="status" aria-live="polite" data-testid="guided-announcer" key={announcement.key}>{announcement.text}</p>
-      <div className="flex min-h-0 flex-1 flex-col">
-      <div className="relative min-h-0 flex-1" data-testid="guided-scene">
+      {/* #156: a phone on its side has width to spare, not height. */}
+      <div className={cn("flex min-h-0 flex-1 flex-col", mobile && "[@media(max-height:499px)]:flex-row")}>
+      <div className="relative min-h-0 min-w-0 flex-1" data-testid="guided-scene">
         <div className="absolute inset-0">
           <Viewport
             key={view}
@@ -413,6 +466,9 @@ export function GuidedStudio({
         )}
         {panelOpen && object && (
           <aside
+            // Opaque (#543). The .999 is invisible, and keeps Chromium's software
+            // compositor from blanking the canvas beside a fully opaque layer.
+            style={{ backgroundColor: "hsl(var(--card))", opacity: 0.999 }}
             aria-label={`${object.name} size and position`}
             className={cn("absolute z-20 space-y-3 overflow-y-auto border bg-background/95 p-3 text-xs shadow-lg",
               mobile ? cn("inset-x-0 bottom-0 max-h-[60%] rounded-t-md",
@@ -421,8 +477,12 @@ export function GuidedStudio({
                 !placing && "[@media(max-height:619px)]:max-h-[max(60%,calc(100%-3.5rem))] [@media(max-height:619px)]:space-y-2") : "left-2 top-12 max-h-[calc(100%-7.5rem)] w-72 rounded-md")}
           >
             <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <h2 className="truncate font-serif text-xl leading-tight">{object.name}</h2>
+              <div className="min-w-0 flex-1">
+                <GuidedName key={object.id} object={object} mobile={mobile} disabled={disabled} editing={renaming} field={nameField}
+                  onEditing={setRenaming} onRename={(op) => {
+                    onEdit([op]);
+                    sayWhenSaved(op.id, (o) => o.name === op.name, () => announce(`Renamed to ${op.name}.`));
+                  }} />
                 <p className="flex items-center gap-1.5 text-muted-foreground">
                   <StatusDot status={object.status} decorative />
                   <span className="capitalize">{object.status}</span> · at {formatLength(object.position.x)}, {formatLength(object.position.z)}
@@ -444,8 +504,10 @@ export function GuidedStudio({
                       const was = object.size[axis];
                       onEdit([{ type: "resize", id: object.id, size: { ...object.size, [axis]: value } }]);
                       if (value !== was) {
-                        setApplied({ id: object.id, name, was, value, revision: scene.revision });
-                        announce(`${name} ${formatLength(value, undefined, 2)} applied.`);
+                        sayWhenSaved(object.id, (o) => o.size[axis] === value, () => {
+                          setApplied({ id: object.id, name, was, value, revision: scene.revision });
+                          announce(`${name} ${formatLength(value, undefined, 2)} applied.`);
+                        });
                       }
                     }} />
                 </label>

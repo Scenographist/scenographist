@@ -421,6 +421,8 @@ test('field ↔ full Studio round trip keeps the selection, and the free viewpor
   await page.locator('body').press('w');await expect(page.getByTestId('studio-field-mode')).toHaveCount(0);
   await expect(page).not.toHaveURL(/field=1/);
   await expect(page.getByRole('button', { name: /^move W$/i })).toBeVisible();
+  // #156: a phone shows one Blockout view at a time; only 3D reports triangles.
+  await page.locator('body').press('Shift+X');
   await expect.poll(() => tris(page)).toBeGreaterThan(plain);
   await page.locator('body').press('i');await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Screen');
   await page.locator('body').press('Shift+B');await expect(page.getByTestId('studio-field-mode')).toBeVisible();await expect(page.getByRole('button', { name: 'Back to Studio', exact: true })).toBeFocused();

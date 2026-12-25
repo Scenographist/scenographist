@@ -185,7 +185,7 @@ failed on ambiguous alert selectors, corrected to identify the intended error.
 Studio now shows a failed scene load with a heading, Retry, All scenes and New
 empty scene; a refused edit over the viewport ("Edit rolled back", the server
 reason, Open console, Dismiss); "Not added" with a red outline for a refused
-Blockout draw; "Nothing drawn yet" with the Platform, Wall and Volume tools; a
+Blockout draw; a compact "Nothing drawn yet" card at the top of the plan with the Platform, Wall and Volume tools; a
 scene summary with scene history when nothing is selected; a multi-selection
 Inspector with batch status, hide and lock; an outliner filter, group counts
 and provenance tags; Dress generation states and a legend in the outliner; a
