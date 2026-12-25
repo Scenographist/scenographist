@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, expect, it, vi } from "vitest";
 import app from "../index";
-import { json, registerUser, requestAs, resetDatabase } from "./helpers";
+import { json, registerUser, requestAs, resetDatabase, TEST_ORIGIN } from "./helpers";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -19,7 +19,7 @@ it("refuses checkout before any Stripe request when payment confirmation is unco
   const payload = json("POST", { priceId: "price_studio_fixture" });
   const headers = new Headers(payload.headers);
   headers.set("Cookie", user.cookie);
-  const response = await app.fetch(new Request("http://localhost/api/stripe/checkout", {
+  const response = await app.fetch(new Request(`${TEST_ORIGIN}/api/stripe/checkout`, {
     ...payload, headers,
   }), { ...env, STRIPE_WEBHOOK_SECRET: undefined });
   expect(response.status).toBe(503);
@@ -55,7 +55,7 @@ it("uses one provider intent for concurrent checkout and retry after the provide
   const rotated = json("POST", { priceId: "price_studio_fixture" });
   const headers = new Headers(rotated.headers);
   headers.set("Cookie", user.cookie);
-  const afterRotation = await app.fetch(new Request("http://localhost/api/stripe/checkout", {
+  const afterRotation = await app.fetch(new Request(`${TEST_ORIGIN}/api/stripe/checkout`, {
     ...rotated, headers,
   }), { ...env, STRIPE_SECRET_KEY: "sk_test_rotated_synthetic" });
   expect(afterRotation.status).toBe(503);
