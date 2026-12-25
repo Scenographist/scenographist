@@ -37,6 +37,8 @@ Before enrolling, the agent overruns the memory, file, process, disk, output, pr
 
 Because files count as memory, a job's `scratchBytes` must fit in the memory one recipe may use. A job that needs more disk than that is refused; it would need a real disk volume with a quota, which does not exist yet.
 
+Install the bundle in a folder that every user can read, such as one under `/opt`. In a private folder of another user even an agent run as root cannot isolate a recipe, and it refuses to start.
+
 Under systemd, give the service `Delegate=cpu memory pids` and `DelegateSubgroup=agent` (version 254 or later), and set `recipeCgroup` to the service's own group, for example `/sys/fs/cgroup/system.slice/scenographist-agent.service`. This unit has not been run on a real node.
 
 A recipe also stops when the service has not answered a renewal for a whole lease (30 seconds): by then the work may have been given away.
