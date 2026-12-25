@@ -644,8 +644,9 @@ on `main` ever added or removed it, so a common line can be counted by chance.
 
 | Pull request | Finding |
 | --- | --- |
-| #749, #750, #754, #756, #757 | **Lost.** Each merged after its base had landed on 22 December. No other pull request carries them |
-| #192 | **Lost.** The stopped-job statuses for #159. Reported on the pull request on 9 December |
+| #749, #750, #754, #756 | **Lost.** Each merged after its base had landed on 22 December. Recovery pull requests: #1022, #1012, #1017 and #1009 |
+| #757 | **Half lost.** #870 brought the price check to `main`. The check that checkout is ready is still missing; noted on #132 |
+| #192 | **Partly lost.** A later design replaced its statuses. #1024 recovers three rules that `main` still lacked; its queue page changes are not recovered |
 | #193, #684, #685, #732, #778 | Carried later by #345, #763 with #813, #775 with #786, #859 and #858. `partial` because they were adapted |
 | #26, #198, #201, #220, #409, #413 | Reworked on the way. In #198, #201, #220, #409 and #413 only a few lines differ, or one file was replaced; #26 is the first review and handoff build, since replaced. Their features are on `main`, but not every line was compared |
 
