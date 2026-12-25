@@ -157,10 +157,23 @@ it("offers a newcomer Try a sample first, then Start blank and From brief, with 
     expect.stringContaining("Handed off"),
   ]);
   expect(within(screen.getByTestId("beside-this-step")).getByTestId("beside-spend").textContent).toContain("Spend on this path · 0 credits");
+  // The sample's own plan, and its first edit named beside it.
+  const plan = within(firstRun).getByRole("img", { name: /^Harbour light exhibition plan: Arrival, Archive, Reveal, with Opening A and Opening B/ });
+  expect(plan.querySelectorAll("[data-room]")).toHaveLength(3);
+  expect(plan.querySelectorAll("[data-opening]")).toHaveLength(2);
+  expect(within(firstRun).getByText("Sample · 3 rooms · 1 route · 3 stops")).toBeTruthy();
+  expect(within(screen.getByRole("list", { name: "First scene steps" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+    "1Open the sample · Try a sample · ↵",
+    "2One edit: widen Opening B to 2.20 m · Adjust · Length",
+    "3Undo it · Undo scene edit · ⌘Z",
+    "4Saved as you go · Studio header",
+    "5Reopen from Scenes · Resume",
+    "6Hand off a revision · Studio · Export",
+  ]);
   expect(screen.getByRole("link", { name: "Studio tool guide" }).getAttribute("href")).toBe("/help");
   fireEvent.click(sample);
   fireEvent.click(within(firstRun).getByRole("button", { name: /^Start blank/ }));
-  expect(opened).toEqual([{ projectId: "p1", start: "three-room" }, { projectId: "p1", start: "blank" }]);
+  expect(opened).toEqual([{ projectId: "p1", start: "harbour-light" }, { projectId: "p1", start: "blank" }]);
   stop();
 });
 
@@ -270,6 +283,33 @@ it("states the brief's price before it runs, and continues free when assisted br
   expect(screen.queryByRole("region", { name: "Brief" })).toBeNull();
   fireEvent.click(within(choice).getByRole("button", { name: /from brief/i }));
   expect(brief.value).toBe(longBrief);
+});
+
+it("restores the kept brief on opening, and an untouched empty brief never drops one another tab keeps (#514)", async () => {
+  localStorage.clear();
+  serve([]);
+  const first = renderDashboard();
+  const empty = await openBrief();
+  expect(empty.value).toBe("");
+  // Another tab of this account keeps a brief; this one is only folded and opened.
+  const other = { brief: longBrief, discipline: "film", references: [], projectId: "", newName: null, open: true, savedAt: "2026-01-01T10:00:00.000Z" };
+  localStorage.setItem("scenographist:brief:kept:account-a", JSON.stringify(other));
+  fireEvent.click(screen.getByTestId("button-from-brief"));
+  fireEvent.click(screen.getByTestId("button-from-brief"));
+  expect(JSON.parse(localStorage.getItem("scenographist:brief:kept:account-a")!)).toEqual(other);
+  first.unmount();
+  renderDashboard();
+  await waitFor(() => expect((screen.getByTestId("input-brief") as HTMLTextAreaElement).value).toBe(longBrief));
+  expect(screen.getByRole("region", { name: "Brief" })).toBeTruthy();
+  // Not kept today, so its time comes with its date; an edit now is today's.
+  expect(screen.getByTestId("brief-kept").textContent).toContain("2026");
+  // Folding it keeps the text and its time.
+  fireEvent.click(await screen.findByTestId("button-from-brief"));
+  expect(JSON.parse(localStorage.getItem("scenographist:brief:kept:account-a")!)).toMatchObject({ brief: longBrief, open: false, savedAt: other.savedAt });
+  fireEvent.change(screen.getByTestId("input-brief"), { target: { value: `${longBrief} More.` } });
+  await waitFor(() => expect(screen.getByTestId("brief-kept").textContent).toMatch(/^Draft kept \D{0,3}\d{1,2}\D\d{2}\D/));
+  expect(screen.getByTestId("brief-kept").textContent).not.toContain(String(new Date().getFullYear()));
+  localStorage.clear();
 });
 
 it("shows a loading status, then a load failure that R retries", async () => {

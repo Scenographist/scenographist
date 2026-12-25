@@ -23,6 +23,7 @@ import { SAMPLE, type CreationStart } from "@/components/new-scene/creation-pane
 import { CreationNotice } from "@/components/new-scene/creation-notice";
 import { useFreeSceneRecovery } from "@/lib/free-scene-recovery";
 import { serverReason } from "@/lib/request-reason";
+import { SamplePlan } from "@/components/dashboard/sample-plan";
 import { FREE_SAMPLES } from "@shared/scene-creation";
 import { formatLength } from "@/lib/units";
 import { useToast } from "@/hooks/use-toast";
@@ -31,6 +32,7 @@ import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
 import { nothingFocused, onceFocusReturned } from "@/lib/return-focus";
 import { useShortcut } from "@/lib/shortcuts";
 import { relativeTime } from "@/lib/relative-time";
+import { keepBrief, onKeptBriefChanged, onKeptBriefElsewhere, readKeptBrief } from "@/lib/kept-brief";
 import { briefDestination, destinationKnown, destinationReason, type BriefDestination } from "@/lib/brief-destination";
 import { cn } from "@/lib/utils";
 import { disciplineSchema, type Discipline } from "@shared/scene";
@@ -68,19 +70,82 @@ const stageDescriptions: Record<SceneStage, string> = {
   lit: "Lights, cameras or sightlines for the discipline.",
   handed_off: "Files written for the next tool your department opens.",
 };
+/** When a draft was kept: the time today, with the date on any other day. */
+const keptTime = (iso: string) => {
+  const at = new Date(iso);
+  return at.toDateString() === new Date().toDateString()
+    ? at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : at.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+};
 /** Letter shortcuts stay off while a dialog or sheet is open over the page. */
 const noDialogOpen = () => !document.querySelector('[role="dialog"]');
 
 function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Project[], Error>; briefRef: RefObject<HTMLTextAreaElement>; open: boolean }) {
   const { toast } = useToast();
   const { user } = useAuth();
-  const [savedDimensions, setSavedDimensions] = useState<{ projectId: string; dimensions: BriefDraft["fixedDimensions"] }>();
-  const [brief, setBrief] = useState(""),
-    [discipline, setDiscipline] = useState<Discipline>("stage"),
-    [references, setReferences] = useState<{ key: string | null; name: string; ref: DraftReference; projectId?: string }[]>([]),
+  // #514: the draft this account left in this browser. The Dashboard gives each
+  // account its own composer, so this is read once.
+  const [kept] = useState(() => readKeptBrief(user?.id));
+  const [savedDimensions, setSavedDimensions] = useState<{ projectId: string; dimensions?: BriefDraft["fixedDimensions"] } | undefined>(kept?.dimensions);
+  const [brief, setBrief] = useState(kept?.brief ?? ""),
+    [discipline, setDiscipline] = useState<Discipline>(kept?.discipline ?? "stage"),
+    [references, setReferences] = useState<{ key: string | null; name: string; ref: DraftReference; projectId?: string }[]>(kept?.references ?? []),
     [uploading, setUploading] = useState(false),
-    [projectId, setProjectId] = useState(""),
-    [newName, setNewName] = useState<string | null>(null);
+    [projectId, setProjectId] = useState(kept?.projectId ?? ""),
+    [newName, setNewName] = useState<string | null>(kept?.newName ?? null);
+  const written = !!brief.trim() || references.length > 0;
+  const [keptAt, setKeptAt] = useState<string | null>(kept?.savedAt ?? null);
+  // Another tab of this account holds one draft with this one: its text took this one's place.
+  const [replaced, setReplaced] = useState(false);
+  const content = JSON.stringify({ brief, discipline, references, projectId, newName, dimensions: savedDimensions });
+  const last = useRef({ content, open, written, savedAt: kept?.savedAt ?? new Date().toISOString() });
+  useEffect(() => {
+    // Only an edit takes the draft back from another tab, not showing or hiding the brief.
+    if (content === last.current.content && (open === last.current.open || replaced)) return;
+    // An empty brief that stays empty is not a clear, and a clear here is not one of another tab's text.
+    if (!written && (replaced || !last.current.written)) { last.current = { ...last.current, content, open }; return; }
+    // Showing or hiding the brief does not make its text any newer.
+    const savedAt = content === last.current.content ? last.current.savedAt : new Date().toISOString();
+    last.current = { content, open, written, savedAt };
+    setKeptAt(keepBrief(user?.id, { ...JSON.parse(content), open, savedAt }) ? savedAt : null);
+    setReplaced(false);
+  }, [content, open, written, replaced, user?.id]);
+  // Clear is one press from losing a long text, so it can be taken back until something new is written.
+  const [cleared, setCleared] = useState<(() => void) | null>(null);
+  useEffect(() => { if (written) setCleared(null); }, [written]);
+  const empty = useCallback(() => { setBrief(""); setReferences([]); setProjectId(""); setNewName(null); setSavedDimensions(undefined); }, []);
+  const clearDraft = () => {
+    if (!written || uploading) return;
+    setCleared(() => () => { setBrief(brief); setReferences(references); setProjectId(projectId); setNewName(newName); setSavedDimensions(savedDimensions); });
+    empty();
+    briefRef.current?.focus({ preventScroll: true });
+  };
+  const clearRef = useRef(clearDraft);
+  clearRef.current = clearDraft;
+  // The New scene sheet sent this text edited, or a scene now holds it (also by a recovered reply).
+  const now = useRef({ brief, references });
+  now.current = { brief, references };
+  useEffect(() => onKeptBriefChanged(user?.id, (matches, to, left) => {
+    if (!matches(now.current.brief)) return;
+    const stay = left(now.current.references);
+    if (!to && !stay.length) return empty();
+    setBrief(to);
+    setReferences(stay);
+  }), [user?.id, empty]);
+  useEffect(() => onKeptBriefElsewhere(user?.id, () => {
+    const there = readKeptBrief(user?.id), refs = (list: { ref: DraftReference }[]) => JSON.stringify(list.map(({ ref }) => ref));
+    setReplaced(there?.brief !== now.current.brief || refs(there.references) !== refs(now.current.references));
+  }), [user?.id]);
+  // The row that stays in view must not cover what the keyboard reaches: index.css
+  // scrolls each control clear of it by its height, which changes with its state.
+  const actions = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = actions.current;
+    if (!row || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => row.parentElement?.style.setProperty("--brief-actions", `${row.offsetHeight}px`));
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, []);
   const file = useRef<HTMLInputElement>(null);
   const projectControl = useRef<HTMLSelectElement | HTMLInputElement | HTMLButtonElement | null>(null);
   const destination = briefDestination(
@@ -174,23 +239,45 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
     run: useCallback(() => projectControl.current?.focus(), []),
     enabled: useCallback(() => openRef.current && noDialogOpen(), []),
   });
+  useShortcut({
+    id: "dashboard-clear-brief",
+    label: "Dashboard: clear the brief kept on this device",
+    key: "",
+    run: useCallback(() => clearRef.current(), []),
+    enabled: useCallback(() => writtenRef.current && noDialogOpen(), []),
+  });
+  const writtenRef = useRef(written);
+  writtenRef.current = written;
   const openRef = useRef(open);
   openRef.current = open;
   const touch = "h-11 sm:h-9";
   // #362: the brief is one of the starts, not a separate block. Closing it
-  // only hides it, so the text and references stay until the page is left.
+  // only hides it, so the text and references stay, also across a reload (#514).
   return (
-    <section id="scenes-brief" className="border rounded-md p-4 space-y-3" aria-label="Brief" hidden={!open}>
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
+    <section id="scenes-brief" className="scroll-my-4 border rounded-md p-4 space-y-3" aria-label="Brief" hidden={!open}>
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
         <h2 className="text-xs uppercase tracking-wider text-muted-foreground">From brief</h2>
-        <span className="text-xs font-mono text-muted-foreground" data-testid="brief-keys">
-          <kbd>F</kbd> to open · <kbd>⌘⏎</kbd> to start
+        <span className="flex flex-wrap items-center gap-x-3 text-xs font-mono text-muted-foreground">
+          {written ? <>
+            <span data-testid="brief-kept">
+              {replaced ? "Draft not kept · changed in another tab" : keptAt ? `Draft kept ${keptTime(keptAt)} · this device` : "Draft not kept · this browser blocks storage"}
+            </span>
+            <button type="button" className="underline underline-offset-4 min-h-11 sm:min-h-0" disabled={uploading} onClick={clearDraft}>Clear draft</button>
+          </> : cleared && (
+            <button type="button" className="underline underline-offset-4 min-h-11 sm:min-h-0" onClick={() => { cleared(); setCleared(null); briefRef.current?.focus({ preventScroll: true }); }}>Undo clear</button>
+          )}
+          <span className="hidden sm:inline" data-testid="brief-keys">
+            <kbd>F</kbd> to open · <kbd>⌘⏎</kbd> to start
+          </span>
         </span>
       </div>
       <Textarea
         ref={briefRef}
         value={brief}
         onChange={(e) => setBrief(e.target.value)}
+        // A field that is partly in view is not scrolled on focus or while typing, so its
+        // last lines could stay behind the row below. By key only: a press must not move the page.
+        onKeyUp={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest" })}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
             e.preventDefault();
@@ -229,32 +316,35 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
           <Paperclip className="h-4 w-4 mr-1" /> {uploading ? "Uploading…" : `Attach · ${scopedReferences.length}/${MAX_REFERENCES}`}
         </Button>
       </div>
-      <BriefProjectLine
-        destination={destination}
-        projects={projects.data ?? []}
-        controlRef={projectControl}
-        onChoose={setProjectId}
-        onName={setNewName}
-        onRetry={() => void projects.refetch()}
-        touch={touch}
-      />
       {existingProject && <SavedBrief key={`${user?.id}:${existingProject}`} projectId={existingProject}
         content={{ brief, discipline, references: scopedReferences.map(ref => ref.ref) }}
         onResume={resumeDraft} disabled={uploading} active={open} />}
-      <div className="flex flex-wrap items-center gap-2">
-        <details className="text-sm" data-testid="brief-options">
-          <summary className={`cursor-pointer text-xs font-mono text-muted-foreground inline-flex items-center ${touch}`}>
-            Brief options · <span className="capitalize ml-1">{discipline}</span>
-          </summary>
-          <div className="pt-2">
-            <select aria-label="Discipline" className={`border bg-background rounded p-2 text-sm capitalize ${touch}`} value={discipline} onChange={(e) => setDiscipline(e.target.value as Discipline)}>
-              {disciplineSchema.options.map((d) => (
-                <option key={d} value={d}>{d}</option>
-              ))}
-            </select>
-          </div>
-        </details>
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
+      <details className="text-sm" data-testid="brief-options">
+        <summary className={`cursor-pointer text-xs font-mono text-muted-foreground inline-flex items-center ${touch}`}>
+          Brief options · <span className="capitalize ml-1">{discipline}</span>
+        </summary>
+        <div className="pt-2">
+          <select aria-label="Discipline" className={`border bg-background rounded p-2 text-sm capitalize ${touch}`} value={discipline} onChange={(e) => setDiscipline(e.target.value as Discipline)}>
+            {disciplineSchema.options.map((d) => (
+              <option key={d} value={d}>{d}</option>
+            ))}
+          </select>
+        </div>
+      </details>
+      {/* #514: where the brief goes, why Start waits and Start itself stay in
+          view while the text above scrolls. A very short window has no room
+          for both, so there the row stays in place. */}
+      <div ref={actions} data-testid="brief-actions" className="brief-actions -mx-4 !-mb-4 space-y-2 rounded-b-md border-t bg-background px-4 py-3">
+        <BriefProjectLine
+          destination={destination}
+          projects={projects.data ?? []}
+          controlRef={projectControl}
+          onChoose={setProjectId}
+          onName={setNewName}
+          onRetry={() => void projects.refetch()}
+          touch={touch}
+        />
+        <div className="flex flex-wrap items-center justify-end gap-3">
           {destinationKnown(destination) && <BriefPrice references={scopedReferences.filter(reference => reference.key).length} />}
           <Button
             disabled={!canStart}
@@ -266,15 +356,15 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
             {destination.state === "new" ? "Create project and start" : "Start breakdown"} <kbd aria-hidden className="ml-2 text-xs">⌘⏎</kbd>
           </Button>
         </div>
+        {reason && (
+          <p id="brief-start-reason" className="text-xs font-mono text-muted-foreground" data-testid="brief-start-reason">
+            {reason}
+            {brief.trim() || scopedReferences.length
+              ? ` Your text${scopedReferences.length ? ` and ${scopedReferences.length} ${scopedReferences.length === 1 ? "reference" : "references"}` : ""} ${scopedReferences.length ? "are" : "is"} kept.`
+              : ""}
+          </p>
+        )}
       </div>
-      {reason && (
-        <p id="brief-start-reason" className="text-xs font-mono text-muted-foreground" data-testid="brief-start-reason">
-          {reason}
-          {brief.trim() || scopedReferences.length
-            ? ` Your text${scopedReferences.length ? ` and ${scopedReferences.length} ${scopedReferences.length === 1 ? "reference" : "references"}` : ""} ${scopedReferences.length ? "are" : "is"} kept.`
-            : ""}
-        </p>
-      )}
     </section>
   );
 }
@@ -726,15 +816,7 @@ function FirstScene({ briefToggle, primaryRef, onStart }: { briefToggle: ReactNo
         <p className="text-sm text-muted-foreground">Three starts, one New scene sheet. Each opens the same Studio.</p>
       </div>
       <div className="border rounded-md p-4 md:p-6 md:[@media(max-height:499px)]:p-3 flex flex-col md:flex-row gap-4" data-testid="start-sample">
-        {/* A phone shows the rooms after the action, so Try a sample is in the first view (#543 F10). */}
-        <ol className="grid grid-cols-3 gap-1 shrink-0 max-md:order-last md:w-64 font-mono text-xs text-muted-foreground" aria-label="Sample rooms">
-          {["Entrance", "Projection", "Quiet exit"].map((room, i) => (
-            <li key={room} className="border rounded-sm p-2 h-20 flex flex-col justify-between">
-              <span>{i + 1}</span>
-              <span>{room}</span>
-            </li>
-          ))}
-        </ol>
+        <SamplePlan />
         <div className="flex-1 min-w-0 space-y-2 md:[@media(max-height:499px)]:grid md:[@media(max-height:499px)]:grid-cols-[minmax(0,1fr)_auto] md:[@media(max-height:499px)]:gap-x-4">
           <p className="text-xs uppercase tracking-wider text-muted-foreground">Suggested for a first scene</p>
           <h3 className="font-serif text-xl">{sample.label}</h3>
@@ -779,7 +861,7 @@ function BesideThisStep() {
       <ol className="space-y-2 font-mono text-xs" aria-label="First scene steps">
         {[
           ["Open the sample", "Try a sample · ↵"],
-          ["One edit, for example a room's width", "Inspector"],
+          ["One edit: widen Opening B to 2.20 m", "Adjust · Length"],
           ["Undo it", "Undo scene edit · ⌘Z"],
           ["Saved as you go", "Studio header"],
           ["Reopen from Scenes", "Resume"],
@@ -819,6 +901,7 @@ function BesideThisStep() {
 }
 
 export default function Dashboard() {
+  const accountId = useAuth().user?.id ?? null;
   const scenes = useQuery<DashboardScene[]>({ queryKey: ["/api/dashboard/scenes"], staleTime: 0 });
   const needs = useQuery<NeedsYou>({ queryKey: ["/api/dashboard/needs-you"], staleTime: 0 });
   const usage = useQuery<UsageResponse>({ queryKey: ["/api/usage/scenes"], staleTime: 0 });
@@ -827,7 +910,7 @@ export default function Dashboard() {
   const [discipline, setDiscipline] = useState<Discipline | "all">("all"),
     [stage, setStage] = useState<SceneStage | "all">("all"),
     [format, setFormat] = useState("all"),
-    [briefOpen, setBriefOpen] = useState(false),
+    [briefOpen, setBriefOpen] = useState(() => !!readKeptBrief(accountId)?.open),
     [allOpen, setAllOpen] = useState(false);
   const formats = useMemo(() => Array.from(new Set((scenes.data ?? []).flatMap((s) => s.handoffFormats))).sort(), [scenes.data]);
   const visible = (scenes.data ?? []).filter(
@@ -838,7 +921,8 @@ export default function Dashboard() {
   );
   const sorted = useMemo(() => bySavedTime(scenes.data ?? []), [scenes.data]);
   const latest = sorted[0];
-  const accountId = useAuth().user?.id ?? null;
+  // A brief that was showing when the page was left shows again with its kept text (#514).
+  useEffect(() => setBriefOpen(!!readKeptBrief(accountId)?.open), [accountId]);
   const { pendingCreation, refusedCreations } = useFreeSceneRecovery();
   useEffect(() => {
     if (latest) rememberLastScene(accountId, latest);
@@ -890,8 +974,12 @@ export default function Dashboard() {
   const newScene = useCallback(() => startScene(), [startScene]);
   const openBrief = useCallback(() => {
     setBriefOpen(true);
-    // Shown in the same render pass; focus once it is visible.
-    requestAnimationFrame(() => briefRef.current?.focus());
+    // Shown in the same render pass; once it is visible, bring the whole
+    // composer into view (its text first where it is taller), then focus it.
+    requestAnimationFrame(() => {
+      briefRef.current?.closest("section")?.scrollIntoView?.({ block: "nearest" });
+      briefRef.current?.focus({ preventScroll: true });
+    });
   }, []);
   useShortcut({ id: "dashboard-new-scene", label: "Scenes: new scene (free)", key: "n", run: newScene, enabled: noDialogOpen });
   useShortcut({
@@ -1001,7 +1089,7 @@ export default function Dashboard() {
               <ResumeCard scene={latest} onNew={newScene} briefToggle={briefToggle} primaryRef={primaryLink} />
             ) : null}
             {/* One position in the tree for every state, so the brief's text survives a reload of the list. */}
-            <BriefBox projects={projects} briefRef={briefRef} open={briefOpen} />
+            <BriefBox key={accountId} projects={projects} briefRef={briefRef} open={briefOpen} />
             {latest && !scenes.error && (
               <>
                 {/* Zero activity folds into Scene options; anything waiting stays in view. */}

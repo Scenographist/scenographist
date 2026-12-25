@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getQueryFn } from "@/lib/queryClient";
 import { errorStatus } from "@/lib/request-reason";
 import { sceneOutboxes } from "@/lib/scene-outbox";
+import { SCENE_HAS_BRIEF_HEADER } from "@shared/scene-creation";
 import {
   applyOps,
   type Scene,
@@ -20,7 +21,9 @@ export function applyBroadcast(scene: Scene, event: SceneLog): Scene | null {
       object.provenance = event.provenance[object.id];
   return next;
 }
-const readSnapshot = getQueryFn({ on401: "throw" });
+/** Whether the scene has a brief to read, as its last snapshot said (#362). Not under
+ * "/api/scenes": it is never fetched, and refreshing a scene's lists must not try. */
+export const sceneHasBriefKey = (id: string) => ["scene-has-brief", id];
 export { serverReason } from "@/lib/request-reason";
 export type { RefusedEdit } from "@/lib/scene-outbox";
 
@@ -37,7 +40,10 @@ export function useScene(id: string | undefined) {
         // A reconnect read can start before a socket edit and finish after it.
         // Revision order, not network completion order, decides which document
         // wins, and an edit that is not saved yet stays on top.
-        return outbox.read(await readSnapshot(context) as Scene);
+        return outbox.read(await getQueryFn<Scene>({
+          on401: "throw",
+          onResponse: (res) => client.setQueryData<boolean>(sceneHasBriefKey(id!), res.headers.get(SCENE_HAS_BRIEF_HEADER) === "1"),
+        })(context));
       } catch (error) {
         // The status bar offers sign-in once the account check says so too.
         if (errorStatus(error) === 401 && !client.getQueryState(["/api/auth/user"])?.error)

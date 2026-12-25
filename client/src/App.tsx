@@ -55,6 +55,8 @@ interface HeaderActions {
   title?: string;
   onTitleClick?: () => void;
   rightElement?: ReactNode;
+  /** Shown before rightElement; hidden on phones, where the workspace chooser needs the room. */
+  leadingElement?: ReactNode;
 }
 
 interface AppContextType {
@@ -219,6 +221,7 @@ function AuthenticatedApp() {
                   stays in the top bar beside a page's own actions. Phones have
                   room for one: there a page's actions take its place, and
                   New scene is the first row in More on every page. */}
+              {headerActions.leadingElement}
               {headerActions.rightElement}
               <Button
                 asChild

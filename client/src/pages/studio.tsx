@@ -25,6 +25,8 @@ import {
   type Applied,
   type CommandRailHandle,
 } from "@/components/studio/command-rail";
+import { SceneBrief } from "@/components/studio/scene-brief";
+import { useBlankOpensInPlan } from "@/components/studio/blank-view";
 import type { ViewportExtras } from "@/components/studio/viewport";
 import { newWorldObject } from "@shared/world";
 import { StudioOutputs, type OutputRow } from "@/components/studio/outputs";
@@ -266,6 +268,7 @@ export default function Studio() {
           Takes <kbd className="ml-2">T</kbd>
         </Button>
       ),
+      leadingElement: <SceneBrief key={id} sceneId={id} />,
     });
     const off = registerShortcut({
       id: "takes-panel",
@@ -341,6 +344,7 @@ export default function Studio() {
     setDisplayUnits(sceneUnits);
   }, [sceneUnits]);
   useEffect(() => () => setDisplayUnits("metric"), []);
+  useBlankOpensInPlan(scene, guidedView, setGuidedView);
   useEffect(() => {
     setSelected([]);
     setIsolated(null);

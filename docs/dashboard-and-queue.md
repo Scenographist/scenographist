@@ -35,6 +35,16 @@ moves to Handed off without waiting for its next edit.
   any priced call the sheet prechecks the brief: under 12 words it shows a
   checklist (length, place, something physical, scale) and sends nothing;
   only length blocks, the other items are keyword hints.
+  The project line, the reason Start waits and Start stay in view at the
+  bottom of the brief while its text scrolls, except in a window under 500 px
+  high, and a control above scrolls clear of them when the keyboard reaches it.
+  What is typed, its references and its project are kept in this browser
+  under the signed-in account (`client/src/lib/kept-brief.ts`, #514): a reload
+  brings them back, no other account reads them, and they go once a scene is
+  made from the text or the person clears it. A reference image the scene did not
+  receive stays. Two tabs share the one draft: the last edit is kept, and the
+  other tab says its text is not. Save draft, in the saved-draft
+  options, is still what reaches another device.
 - A "Needs you" strip: failed jobs (superseded jobs excluded), live review
   links with no decision yet (not revoked or expired), and unresolved
   top-level review comments. Until #19's tables exist the last two read "Not
