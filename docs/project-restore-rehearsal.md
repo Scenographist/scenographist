@@ -100,6 +100,9 @@ hand. It also deletes a chat and a task, and deletes a file and uploads it again
 - **D1 Time Travel restores the whole database in place**, not one project, and does
   not touch R2. A deleted file returns only if R2 is also restored from a copy. The
   rehearsal restores both.
+- **A password reset after the backup is undone.** The old password works again, even if
+  it was stolen. Nothing outside the database records a reset, so decide before opening
+  whether everyone must choose a new one.
 - **Subscriptions and Stripe events** go back with D1 and must be reconciled with Stripe.
 - **Runs started after the backup** have no restored row, so their cost is missing
   from usage figures. Take it from the provider's own records.

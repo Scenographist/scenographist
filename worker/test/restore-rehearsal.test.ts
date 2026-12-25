@@ -154,11 +154,21 @@ async function seed(): Promise<World> {
     project, scene: scene.id, doomedScene: doomed.id, take, takeBody: await (await requestAs(owner, `/api/takes/${take}`)).text(),
     draftKey: `users/${owner.id}/projects/${project}/brief-draft.json`, keptFile, deletedFile,
     keptLink: await link(), revokedLink: await link(), keptToken: await token(), revokedToken: await token(),
-    chat: (await ok<{ id: string }>(await requestAs(owner, `/api/projects/${project}/chats`, json("POST", { title: "Deleted later" })))).id,
+    chat: await chatWith(project, "Deleted words"),
     task: (await ok<{ id: string }>(await requestAs(owner, "/api/tasks", json("POST", { projectId: project, title: "Deleted later" })))).id,
     sentJob, unsentJob, runningJob, exportId: pkg.id, messages, exportMessages: sent.splice(0),
   };
 }
+/** A chat whose message is also the project's preview line. */
+async function chatWith(project: string, text: string) {
+  const { id } = await ok<{ id: string }>(await requestAs(owner, `/api/projects/${project}/chats`, json("POST", { title: "Deleted later" })));
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO chat_messages (id, project_id, chat_id, user_id, role, content) VALUES ('m1', ?, ?, ?, 'user', ?)").bind(project, id, owner.id, text),
+    env.DB.prepare("UPDATE projects SET last_message = ? WHERE id = ?").bind(text, project),
+  ]);
+  return id;
+}
+const preview = (w: World) => env.DB.prepare("SELECT last_message FROM projects WHERE id = ?").bind(w.project).first("last_message");
 const fileKey = (w: World, id: string) => `users/${owner.id}/projects/${w.project}/files/${id}`;
 
 /** What happens on the live project after the backup, up to revision 12. */
@@ -333,6 +343,7 @@ describe.each([["revision 9", "nine"], ["different content also numbered 12", "t
     expect(await (await requestAs(user, `/api/takes/${w.take}`)).text()).toBe(w.takeBody);
 
     expect((await observe(w)).chats).not.toContain(w.chat);
+    expect(await preview(w)).toBeNull();
     expect((await observe(w)).tasks).toEqual([]);
 
     // A stale editor: every old base is refused, by request and by socket; the

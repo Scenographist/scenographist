@@ -100,6 +100,12 @@ export function planReopen(
     run(`DELETE FROM ${table} WHERE id = ?`, id);
     return false;
   });
+  // As when the chat was first deleted, the project's preview line follows what is left.
+  for (const id of restored.chats.filter(id => restore.deletedChats.includes(id)))
+    run(`UPDATE projects SET last_message = (SELECT substr(content, 1, 200) FROM chat_messages
+      WHERE project_id = projects.id AND role = 'user' AND chat_id NOT IN (SELECT value FROM json_each(?))
+      ORDER BY created_at DESC LIMIT 1) WHERE id = (SELECT project_id FROM project_chats WHERE id = ?)`,
+      JSON.stringify(restore.deletedChats), id);
   const chats = keep("project_chats", restored.chats, restore.deletedChats);
   const tasks = keep("tasks", restored.tasks, restore.deletedTasks);
 
