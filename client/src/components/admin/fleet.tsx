@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
-import { fleetDeviceClass, fleetId, type FleetDeviceClass } from "@shared/fleet";
+import { fleetDeviceClass, fleetId, fleetSweepEventSchema, FLEET_SWEEP_LIMIT, type FleetDeviceClass } from "@shared/fleet";
 import { Button } from "@/components/ui/button";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -64,7 +64,9 @@ const observation = z.object({
     scope: z.literal("local-fixture"), queued: count, oldestWaitMs: count.nullable(), multipleSlotsRequired: count,
     waitingReasons: waitingReasons.optional(),
   }),
+  sweeps: z.array(fleetSweepEventSchema).max(FLEET_SWEEP_LIMIT).default([]),
 });
+const sweepLabels = { destroyed: "Removed", protected: "Kept", failed: "Could not remove", refused: "Not removed", blocked: "Clean-up stopped" };
 /** CPU and simulated slots are listed on their node, never counted as GPUs. */
 const isGpu = (slot: { deviceClass?: FleetDeviceClass }) => (slot.deviceClass ?? "gpu") === "gpu";
 const slotLabel = (slot: { vramBytes: number; deviceClass?: FleetDeviceClass }) =>
@@ -180,7 +182,7 @@ export function FleetView({ onDenied }: { onDenied: () => void }) {
                       <TableRow key={node.id}>
                         <TableCell className={cell}>{safeText(node.id)}</TableCell>
                         <TableCell className={cell}>{safeText(node.pool)}</TableCell>
-                        <TableCell className={cell}>{node.status}</TableCell>
+                        <TableCell className={cell}>{node.status}{node.failing && " · no new work after repeated failures"}</TableCell>
                         <TableCell className={cell}>
                           {node.slots.length ? node.slots.map(slotLabel).join(", ") : "Not reported"}
                         </TableCell>
@@ -190,6 +192,18 @@ export function FleetView({ onDenied }: { onDenied: () => void }) {
                   </TableBody>
                 </Table>
               </ScrollRegion>
+            )}
+            {fleet.sweeps.length > 0 && (
+              <section aria-labelledby="fleet-sweeps" className="space-y-2">
+                <h3 id="fleet-sweeps" className="font-serif text-lg">Clean-up</h3>
+                <ul className="max-h-60 space-y-1 overflow-y-auto text-xs" tabIndex={0} aria-labelledby="fleet-sweeps">
+                  {fleet.sweeps.map(event => (
+                    <li key={`${event.at}-${event.resourceId}-${event.action}`}>
+                      {sweepLabels[event.action]}{event.resourceId && ` ${event.kind ?? "resource"} ${safeText(event.resourceId)}`} · {event.reason} · <Timestamp iso={new Date(event.at).toISOString()} />
+                    </li>
+                  ))}
+                </ul>
+              </section>
             )}
           </>
         )}

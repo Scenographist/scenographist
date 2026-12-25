@@ -11,8 +11,8 @@ import type { z } from "zod";
 import type { Env } from "../../env";
 import { ApiError, notFound } from "../../lib/errors";
 import {
-  FLEET_EVIDENCE, fleetAssignmentSchema, fleetRecipeDigest, sha256Hex,
-  type FleetAssignment, type FleetFailure, type FleetResult, type fleetProgressSchema,
+  FLEET_EVIDENCE, fleetAssignmentSchema, fleetRecipeDigest, sha256Hex, verifyFleetReceipt,
+  type FleetAssignment, type FleetFailure, type FleetReceipt, type FleetResult, type fleetProgressSchema,
 } from "../../../shared/fleet";
 import { admitFixtureJob, completeFixtureLease, credential, validCredential } from "./leases";
 import { requireLocalFleet, type FleetIdentity } from "./registry";
@@ -28,6 +28,8 @@ interface Attempt {
   attempt_id: string;
   tenant_id: string;
   manifest_digest: string;
+  runtime_digest: string;
+  receipt_key: string | null;
   deadline_ms: number | null;
   /** 1 while this attempt holds the lease. */
   live: number;
@@ -39,7 +41,7 @@ interface Attempt {
 async function ownAttempt(env: Env, node: FleetIdentity, jobId: string, attemptId: string, now: number) {
   requireLocalFleet(env);
   const row = await env.DB.prepare(
-    `SELECT j.id AS job_id, a.id AS attempt_id, j.tenant_id, j.manifest_digest, j.deadline_ms,
+    `SELECT j.id AS job_id, a.id AS attempt_id, j.tenant_id, j.manifest_digest, j.runtime_digest, n.receipt_key, j.deadline_ms,
             (j.status='leased' AND j.attempt_id=a.id AND j.node_id=n.id AND j.deadline_ms > ?) AS live,
             (j.status='succeeded' AND j.attempt_id=a.id) AS accepted
        FROM fleet_fixture_attempts a JOIN fleet_fixture_jobs j ON j.id=a.job_id JOIN fleet_nodes n ON n.id=a.node_id
@@ -100,8 +102,39 @@ export async function storeOutput(
  * and the stored bytes first; the lease then decides, in one statement,
  * whether this attempt may still finish. Repeating the same result succeeds.
  */
-export async function finishAttempt(env: Env, node: FleetIdentity, jobId: string, attemptId: string, result: FleetResult, now = Date.now()) {
-  const attempt = await ownAttempt(env, node, jobId, attemptId, now);
+export async function finishAttempt(env: Env, node: FleetIdentity, jobId: string, attemptId: string, signed: FleetResult & { signature?: string }, now = Date.now()) {
+  const attempt = await ownAttempt(env, node, jobId, attemptId, now), { signature, ...result } = signed;
+  if (!attempt.receipt_key) return settleAttempt(env, node, attempt, result, now);
+  const receipt: FleetReceipt = { schema: "scenographist.fleet-receipt/v1", nodeId: node.id, jobId, attemptId,
+    assignmentSha256: attempt.manifest_digest, runtimeSha256: attempt.runtime_digest, result };
+  if (!signature || !await verifyFleetReceipt(receipt, attempt.receipt_key, signature)) throw new ApiError(422, "Result is not signed by this node");
+  const settled = await settleAttempt(env, node, attempt, result, now);
+  // Only an accepted result keeps its receipt. A lost reply is repeated, and so is this.
+  await env.DB.prepare("UPDATE fleet_fixture_attempts SET receipt=? WHERE id=? AND receipt IS NULL")
+    .bind(JSON.stringify({ receipt, publicKey: attempt.receipt_key, signature }), attemptId).run();
+  return settled;
+}
+
+/** First bytes of each binary kind; null matches any byte (a WAV file holds its length there). */
+const SIGNATURES = {
+  "image/png": [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  "image/x-exr": [0x76, 0x2f, 0x31, 0x01],
+  "audio/wav": [0x52, 0x49, 0x46, 0x46, null, null, null, null, 0x57, 0x41, 0x56, 0x45],
+} as const;
+/** A first look before release: the bytes must at least be the assigned kind of file. It does not decode them or scan for malware. */
+async function looksLike(env: Env, key: string, mediaType: FleetAssignment["outputs"][number]["mediaType"]) {
+  if (mediaType !== "application/json") {
+    const expected = SIGNATURES[mediaType];
+    const start = await env.BUCKET.get(key, { range: { offset: 0, length: expected.length } });
+    const bytes = start && new Uint8Array(await start.arrayBuffer());
+    return !!bytes && expected.every((value, i) => value === null ? i < bytes.length : bytes[i] === value);
+  }
+  const object = await env.BUCKET.get(key);
+  return !!object && await object.json().then(() => true, () => false);
+}
+
+async function settleAttempt(env: Env, node: FleetIdentity, attempt: Attempt, result: FleetResult, now: number) {
+  const { job_id: jobId, attempt_id: attemptId } = attempt;
   if (result.status !== "succeeded") return releaseAttempt(env, node, attempt, result.status, result.failure ?? null, now);
   if (!attempt.live && !attempt.accepted) throw notCurrent();
   const assignment = (await assignmentOf(env, attempt))?.assignment;
@@ -111,6 +144,8 @@ export async function finishAttempt(env: Env, node: FleetIdentity, jobId: string
   for (const output of outputs) {
     const head = await env.BUCKET.head(attemptKey(env, attempt, output!.name, output!.sha256));
     if (head?.size !== output!.bytes) throw new ApiError(422, "An output was not uploaded");
+    const { mediaType } = assignment.outputs.find(item => item.name === output!.name)!;
+    if (!await looksLike(env, attemptKey(env, attempt, output!.name, output!.sha256), mediaType)) throw new ApiError(422, "An output is not the type it was assigned");
   }
   const record = JSON.stringify({
     schema: "scenographist.fleet-result/v1", jobId, attemptId, assignmentSha256: attempt.manifest_digest,
@@ -179,6 +214,13 @@ export async function admitRenderJob(env: Env, tenantId: string, job: {
     minimumVram: job.minimumVram, slots: 1, maxAttempts: job.maxAttempts,
     deviceClass: assignment.device, wallClockMs: assignment.limits.wallClockMs,
   }, now);
+}
+
+/** The signed receipt of one finished attempt, successful or not. */
+export async function attemptReceipt(env: Env, attemptId: string) {
+  requireLocalFleet(env);
+  const text = await env.DB.prepare("SELECT receipt FROM fleet_fixture_attempts WHERE id=?").bind(attemptId).first<string | null>("receipt");
+  return text ? JSON.parse(text) as { receipt: FleetReceipt; publicKey: string; signature: string } : null;
 }
 
 /** The accepted output of a tenant's finished job. Unfinished, foreign and unknown jobs look the same. */

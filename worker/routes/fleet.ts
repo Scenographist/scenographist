@@ -2,9 +2,10 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppEnv } from "../env";
 import { ApiError } from "../lib/errors";
-import { fleetEnrollmentSchema, fleetHeartbeatSchema, fleetDigest, fleetLeaseKey, fleetFixtureCompletion, fleetProgressSchema, fleetResultSchema } from "../../shared/fleet";
+import { fleetEnrollmentSchema, fleetHeartbeatSchema, fleetDigest, fleetLeaseKey, fleetFixtureCompletion, fleetProgressSchema, fleetSignedResultSchema } from "../../shared/fleet";
 import { authenticateFleetNode, enrollFleetNode, fleetOverview, heartbeatFleetNode, requireLocalFleet, rotateFleetNode } from "../services/fleet/registry";
 import { claimFixtureLease, renewFixtureLease, completeFixtureLease, fixtureQueueSummary } from "../services/fleet/leases";
+import { sweepHistory } from "../services/fleet/sweeps";
 import { finishAttempt, readAssignment, readInput, recordProgress, requireLeaseOnlyJob, storeOutput } from "../services/fleet/transfer";
 import { parseBody } from "./projects";
 
@@ -74,13 +75,13 @@ routes.post(`${attempt}/progress`, async c => {
 });
 routes.post(`${attempt}/result`, async c => {
   const node = await authenticateFleetNode(c.env, c.req.header("Authorization"));
-  const result = await parseBody(await c.req.json().catch(() => null), fleetResultSchema);
+  const result = await parseBody(await c.req.json().catch(() => null), fleetSignedResultSchema);
   return c.json(await finishAttempt(c.env, node, c.req.param("jobId"), c.req.param("attemptId"), result));
 });
 routes.get("/api/admin/fleet", async c => {
   c.header("Cache-Control", "no-store");
   const now = Date.now();
-  const [registry, queue] = await Promise.all([fleetOverview(c.env, now), fixtureQueueSummary(c.env, now)]);
-  return c.json({ ...registry, queue });
+  const [registry, queue, sweeps] = await Promise.all([fleetOverview(c.env, now), fixtureQueueSummary(c.env, now), sweepHistory(c.env)]);
+  return c.json({ ...registry, queue, sweeps });
 });
 export default routes;

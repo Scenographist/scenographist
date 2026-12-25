@@ -32,6 +32,14 @@ export const RECIPES: readonly RecipeEntry[] = Object.freeze([
   { id: 'render.still', version: '1', entry: 'render/still-recipe.ts', runtime: 'node', device: 'cpu', inputs: ['take'], outputs: ['still', 'still-meta'] },
   // #392 H2: one frame of a shot; the parent shot assembles, publishes and settles once.
   { id: 'render.frame', version: '1', entry: 'render/frame-recipe.ts', runtime: 'node', device: 'cpu', inputs: ['take', 'plan'], outputs: ['frame', 'frame-meta'] },
+  // #372 geometry: size, area and volume of each object in a take.
+  { id: 'geometry.measure', version: '1', entry: 'compute/recipe.ts', runtime: 'node', device: 'cpu', inputs: ['take'], outputs: ['measure'] },
+  // #372 simulation: direct light at chosen points, with shadows.
+  { id: 'light.direct', version: '1', entry: 'compute/recipe.ts', runtime: 'node', device: 'cpu', inputs: ['take'], outputs: ['light'] },
+  // #393 audio: a seamless ambience computed from sine waves. No model.
+  { id: 'audio.ambience', version: '1', entry: 'compute/recipe.ts', runtime: 'node', device: 'cpu', inputs: [], outputs: ['stem', 'stem-meta'] },
+  // #31 reconstruction: boxes from calibrated masks, by geometry. No model.
+  { id: 'native-calibrated-box-fit', version: '1', entry: 'compute/recipe.ts', runtime: 'node', device: 'cpu', inputs: ['masks'], outputs: ['fit'] },
 ]);
 
 export function resolveRecipe(id: string, version: string, registry: readonly RecipeEntry[] = RECIPES): RecipeEntry {

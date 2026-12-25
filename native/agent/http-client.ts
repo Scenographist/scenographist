@@ -8,6 +8,8 @@
  *  - the credential is sent only as a bearer header to that origin, never in a URL;
  *  - the agent never opens a listening socket.
  */
+import { deviceNameKind } from '../../shared/device-class';
+import { createReceiptKey, signReceipt } from './receipt';
 import { ProtocolError, type Assignment, type ArtifactRef, type Capabilities, type ControlPlane, type EnrollmentRequest, type FinalResult, type NodeIdentity, type ProgressEvent } from './protocol';
 import { fleetAssignmentSchema, fleetRecipeDigest, sha256Hex, type FleetDeviceClass, type FleetSlot } from '../../shared/fleet';
 
@@ -16,14 +18,14 @@ const MAX_REDIRECTS = 3;
 const API = '/api/fleet/v1';
 const HEARTBEAT_MS = 15_000;
 
-/** Device names that mean software behind a GPU interface. */
-const SIMULATED = /swiftshader|llvmpipe|lavapipe|softpipe|basic render|software|simulated|synthetic|fake/i;
 /** What a slot is, from the node's own probes. A named GPU is still only a report, not a measurement. */
 export function deviceClassOf(gpuIndex: number | null, { gpus, backend }: Pick<Capabilities, 'gpus' | 'backend'>): FleetDeviceClass {
   const gpu = gpuIndex !== null && gpus.state === 'available' ? gpus.value[gpuIndex] : null;
   if (!gpu) return 'cpu';
   const names = [gpu.model, ...(backend?.state === 'available' ? [backend.value.name, backend.value.device] : [])];
-  return names.some(name => SIMULATED.test(name)) ? 'gpu-simulated' : 'gpu';
+  if (deviceNameKind(...names) === 'software' || names.some(name => /simulated|synthetic|fake/i.test(name))) return 'gpu-simulated';
+  // Behind a virtual adapter the real device is unknown, so the slot takes CPU work only.
+  return deviceNameKind(...names) === 'virtual' ? 'cpu' : 'gpu';
 }
 
 export class HttpControlPlane implements ControlPlane {
@@ -91,7 +93,9 @@ export class HttpControlPlane implements ControlPlane {
   private async beat(identity: NodeIdentity) {
     // Clock based, so the sequence still advances after a restart.
     this.lastBeat = Math.max(this.lastBeat + 1, Date.now());
-    await this.request(`${API}/heartbeat`, this.json({ sequence: this.lastBeat, ...this.heartbeat }), identity.credential);
+    try { await this.request(`${API}/heartbeat`, this.json({ sequence: this.lastBeat, ...this.heartbeat }), identity.credential); }
+    // The service already has this heartbeat: the same message arrived twice. A revoked node gets a 401 instead.
+    catch (e) { if (!(e instanceof ProtocolError && e.code === 'not-current')) throw e; }
   }
   /** Attempts this process already holds: the service repeats a live lease on every claim. */
   private readonly held = new Set<string>();
@@ -104,14 +108,16 @@ export class HttpControlPlane implements ControlPlane {
   async enroll(request: EnrollmentRequest) {
     const { code, environment, pool, agentVersion, capabilities } = request;
     if (capabilities.runtimeDigest.state !== 'available') throw new ProtocolError('rejected', 'Cannot enrol: the installed bundle has no digest');
+    const receiptKey = createReceiptKey();
     const name = capabilities.host?.displayName ?? 'scenographist-node';
     const response = await this.request(`${API}/enroll`, this.json({ code, environment, pool, name, agentBuild: agentVersion,
-      runtimeSha256: capabilities.runtimeDigest.value.replace(/^sha256:/, '') }));
-    return this.identityOf(await response.json() as NodeIdentity, request, 'Enrollment returned an identity for another environment or pool');
+      runtimeSha256: capabilities.runtimeDigest.value.replace(/^sha256:/, ''), receiptKey: receiptKey.publicKey }));
+    return { ...this.identityOf(await response.json() as NodeIdentity, request, 'Enrollment returned an identity for another environment or pool'), receiptKey };
   }
   async rotate(identity: NodeIdentity) {
     const response = await this.request(`${API}/rotate`, { method: 'POST' }, identity.credential);
-    return this.identityOf(await response.json() as NodeIdentity, identity, 'Rotation returned an identity for another node, environment or pool');
+    const next = this.identityOf(await response.json() as NodeIdentity, identity, 'Rotation returned an identity for another node, environment or pool');
+    return { ...next, ...(identity.receiptKey ? { receiptKey: identity.receiptKey } : {}) };
   }
   async claim(identity: NodeIdentity, capabilities: Capabilities): Promise<Assignment | null> {
     this.heartbeat = { agentBuild: capabilities.agentVersion, slots: await this.slots(capabilities) };
@@ -126,6 +132,7 @@ export class HttpControlPlane implements ControlPlane {
     this.held.add(lease.attemptId);
     return {
       jobId: lease.jobId, attemptId: lease.attemptId, leaseExpiresAt: lease.leaseExpiresAt, device, recipe, params, outputs, limits,
+      binding: { assignmentSha256: lease.manifestSha256, runtimeSha256: capabilities.runtimeDigest.state === 'available' ? capabilities.runtimeDigest.value.replace(/^sha256:/, '') : '' },
       inputs: inputs.map(({ name, bytes, sha256 }) => ({ name, bytes, sha256, url: `${this.attempt(lease)}/inputs/${name}` })),
     };
   }
@@ -154,7 +161,10 @@ export class HttpControlPlane implements ControlPlane {
     }, identity.credential);
   }
   /** The reason stays in the node's own log: it can quote recipe output. */
-  async complete(identity: NodeIdentity, { jobId, attemptId, status, outputs, failure }: FinalResult) {
-    await this.request(`${this.attempt({ jobId, attemptId })}/result`, this.json({ status, outputs, ...(failure ? { failure } : {}) }), identity.credential);
+  async complete(identity: NodeIdentity, { jobId, attemptId, status, outputs, failure, binding }: FinalResult) {
+    const result = { status, outputs, ...(failure ? { failure } : {}) };
+    const signature = binding && identity.receiptKey
+      ? signReceipt({ schema: 'scenographist.fleet-receipt/v1', nodeId: identity.nodeId, jobId, attemptId, ...binding, result }, identity.receiptKey) : undefined;
+    await this.request(`${this.attempt({ jobId, attemptId })}/result`, this.json({ ...result, ...(signature ? { signature } : {}) }), identity.credential);
   }
 }

@@ -32,6 +32,9 @@ Uploads are stored by attempt and digest, so a late upload cannot change an acce
 - **Compute limit.** Each tenant has a total of device time. Admission reserves every attempt a job may make; finished attempts count only the time they used. A tenant without a limit gets no work. These are fixture values, not approved budgets, and contain no prices.
 - **Node health.** A node whose last three attempts failed on three different jobs gets no more work until an operator resumes it.
 
+- **Receipts.** A node makes an Ed25519 key when it enrols and signs every result, success or failure, together with the assignment, the attempt and the bundle digest. The service refuses an unsigned or altered result and keeps the receipt of each accepted one. A receipt shows which enrolled node answered. It does not prove that the node ran honest software.
+- **Output check.** Before a result is accepted, each output must have the first bytes of a PNG or parse as JSON, as assigned. This is not a malware scan and does not decode images.
+
 `worker/services/fleet/operations.ts` pauses and resumes a pool, drains, resumes and revokes a node, cancels and requeues a job, and approves and withdraws a bundle. Each change and its audit row are one transaction, and a repeated operation ID repeats the answer. There is no HTTP route: which actions an operator may take waits for the owner (#130).
 
 `node --import tsx --test native/agent/fleet-service.test.ts` runs the node agent and the CPU reference renderer against the Worker in local emulation: a 320×180 preview and a 1280×720 still from one frozen take, a lost completion reply, a restart after upload, and an input altered in transit. It is CPU evidence only.

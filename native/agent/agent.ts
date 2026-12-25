@@ -7,7 +7,8 @@ import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { probeCapabilities, type Probes, defaultProbes } from './capabilities';
 import { AGENT_VERSION, claimableMs, type AgentConfig } from './config';
-import { attemptDir, runAttempt, sendFinal } from './execute';
+import { attemptDir, bindingOf, runAttempt, sendFinal } from './execute';
+import { probeIsolation } from './isolation';
 import type { Logger } from './log';
 import { ProtocolError, type Assignment, type Capabilities, type ControlPlane, type FinalResult, type NodeIdentity } from './protocol';
 import { RECIPES, type RecipeEntry } from './recipes';
@@ -57,7 +58,7 @@ export class Agent {
   private readonly stop = new AbortController();
   constructor(private readonly o: AgentOptions) {}
 
-  secrets = () => (this.identity ? [this.identity.credential] : []);
+  secrets = () => (this.identity ? [this.identity.credential, ...(this.identity.receiptKey ? [this.identity.receiptKey.privateKey] : [])] : []);
   private now = () => (this.o.now ?? Date.now)();
 
   async start(enrollmentCode?: string) {
@@ -68,6 +69,13 @@ export class Agent {
     if (ready && !ready.ready) {
       this.o.log('error', 'node not ready; not enrolling or claiming', { reasons: ready.reasons });
       throw new ProtocolError('rejected', `Node not ready: ${ready.reasons.join('; ')}`);
+    }
+    if (config.recipeIsolation === 'required') {
+      const { isolated, failures } = await probeIsolation(config);
+      if (!isolated) {
+        this.o.log('error', 'recipes cannot be isolated; not enrolling or claiming', { failures });
+        throw new ProtocolError('rejected', `Recipe isolation failed: ${failures.join('; ')}`);
+      }
     }
     this.identity = await readIdentity(config.identityFile);
     if (this.identity && (this.identity.environment !== config.environment || this.identity.pool !== config.pool)) {
@@ -213,7 +221,7 @@ export class Agent {
       const remaining = claimableMs(this.o.config, this.now());
       if (assignment.limits.wallClockMs > remaining) {
         // Would outlive the VM: refuse now so the scheduler can place it elsewhere, instead of losing it at teardown.
-        const refused: FinalResult = { jobId: assignment.jobId, attemptId: assignment.attemptId, status: 'failed', outputs: [], failure: 'refused', reason: `refused: wall clock ${assignment.limits.wallClockMs} ms exceeds the host's remaining ${Math.max(0, remaining)} ms` };
+        const refused: FinalResult = { jobId: assignment.jobId, attemptId: assignment.attemptId, status: 'failed', outputs: [], failure: 'refused', ...bindingOf(assignment), reason: `refused: wall clock ${assignment.limits.wallClockMs} ms exceeds the host's remaining ${Math.max(0, remaining)} ms` };
         this.o.log('warn', 'assignment refused: would outlive host', { jobId: assignment.jobId, attemptId: assignment.attemptId });
         const sent = await sendFinal(refused, { control: this.o.control, identity: () => this.identity!, log: this.o.log, retryMs: this.o.retryMs });
         if (sent) this.results.push(sent);

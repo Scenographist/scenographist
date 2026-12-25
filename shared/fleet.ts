@@ -35,6 +35,8 @@ export const fleetEnrollmentSchema = z.object({
   agentBuild: build,
   /** The installed worker bundle. It must be an approved release. */
   runtimeSha256: fleetDigest,
+  /** Once registered, every result from this node must be signed with it. */
+  receiptKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
 }).strict();
 export const fleetHeartbeatSchema = z.object({
   sequence: boundedTime,
@@ -100,9 +102,9 @@ export const fleetAssignmentSchema = z.object({
   params: z.record(z.string(), z.unknown()),
   inputs: z.array(z.object({
     name: contractName, kind: z.literal("scene-package"), bytes: positive.max(FLEET_MAX_ARTIFACT_BYTES), sha256: fleetDigest,
-  }).strict()).min(1).max(8),
+  }).strict()).max(8),
   outputs: z.array(z.object({
-    name: contractName, maxBytes: positive.max(FLEET_MAX_ARTIFACT_BYTES), mediaType: z.enum(["image/png", "application/json"]),
+    name: contractName, maxBytes: positive.max(FLEET_MAX_ARTIFACT_BYTES), mediaType: z.enum(["image/png", "image/x-exr", "audio/wav", "application/json"]),
   }).strict()).min(1).max(8),
   limits: z.object({ wallClockMs: positive, scratchBytes: positive, inputBytes: positive }).strict(),
 }).strict().superRefine((value, context) => {
@@ -125,6 +127,8 @@ export const fleetResultSchema = z.object({
   outputs: z.array(z.object({ name: contractName, bytes: positive, sha256: fleetDigest }).strict()).max(8),
 }).strict();
 export type FleetResult = z.infer<typeof fleetResultSchema>;
+/** A result as a node sends it, with its receipt signature. */
+export const fleetSignedResultSchema = fleetResultSchema.extend({ signature: z.string().max(128).optional() });
 
 export async function sha256Hex(data: Uint8Array | string): Promise<string> {
   const bytes = typeof data === "string" ? new TextEncoder().encode(data) : Uint8Array.from(data);
@@ -148,3 +152,46 @@ export const fleetOperationSchema = z.object({
   reason: z.string().trim().min(3).max(300),
 }).strict();
 export type FleetOperation = z.infer<typeof fleetOperationSchema>;
+
+const base64url = (bytes: number) => z.string().regex(new RegExp(`^[A-Za-z0-9_-]{${Math.ceil((bytes * 4) / 3)}}$`));
+/** A node's Ed25519 public key for receipts, made on the node when it enrols. */
+export const fleetReceiptKey = base64url(32);
+export const fleetSignature = base64url(64);
+export interface FleetReceipt {
+  schema: "scenographist.fleet-receipt/v1";
+  nodeId: string;
+  jobId: string;
+  attemptId: string;
+  assignmentSha256: string;
+  runtimeSha256: string;
+  result: FleetResult;
+}
+/** The exact bytes a node signs. Fields are written in a fixed order. */
+export function fleetReceiptText(r: FleetReceipt): string {
+  return JSON.stringify([r.schema, r.nodeId, r.jobId, r.attemptId, r.assignmentSha256, r.runtimeSha256,
+    r.result.status, r.result.failure ?? null, r.result.outputs.map(o => [o.name, o.bytes, o.sha256])]);
+}
+const fromBase64url = (text: string) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+/**
+ * Whether the holder of this node key signed this result, success or failure.
+ * It shows which enrolled node answered, not that the node ran honest software.
+ */
+export async function verifyFleetReceipt(receipt: FleetReceipt, publicKey: string, signature: string): Promise<boolean> {
+  if (!fleetReceiptKey.safeParse(publicKey).success || !fleetSignature.safeParse(signature).success) return false;
+  try {
+    const key = await crypto.subtle.importKey("raw", fromBase64url(publicKey), { name: "Ed25519" }, false, ["verify"]);
+    return await crypto.subtle.verify({ name: "Ed25519" }, key, fromBase64url(signature), new TextEncoder().encode(fleetReceiptText(receipt)));
+  } catch { return false; }
+}
+
+export const FLEET_SWEEP_LIMIT = 50;
+/** One line of a clean-up sweep's report (#449). The reasons are fixed, so provider text cannot reach the admin page. */
+export const fleetSweepEventSchema = z.object({
+  at: z.number().int().nonnegative(),
+  action: z.enum(["destroyed", "protected", "failed", "refused", "blocked"]),
+  resourceId: fleetId.optional(),
+  kind: z.enum(["instance", "disk", "address", "snapshot"]).optional(),
+  reason: z.enum(["no active lease or exemption", "provider resource changed", "provider request failed", "provider inventory unavailable",
+    "lease inventory unavailable", "standing resource", "active lease or boot hold"]),
+}).strict();
+export type FleetSweepEvent = z.infer<typeof fleetSweepEventSchema>;

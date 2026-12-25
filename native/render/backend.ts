@@ -8,6 +8,7 @@
  * render. This build contains no GPU renderer, so a GPU can never be
  * "selected" here, even when a probe reports a device.
  */
+import { deviceNameKind, type DeviceNameKind } from '../../shared/device-class';
 import type { CameraParams } from './raster';
 import { cameraBasis } from './raster';
 import { dot, type Vec3 } from './math';
@@ -51,6 +52,8 @@ export interface BackendSelection {
   /** The probe result, kept verbatim, so a present device with no renderer is visible. */
   probe: Probed<DeviceInfo> | null;
   reason: string | null;
+  /** Set when a GPU renderer was selected. The label names the code path; on a software or virtual device that path is not GPU evidence. */
+  deviceKind?: DeviceNameKind;
 }
 
 export async function selectBackend(requested: 'gpu' | 'cpu', o: { probe?: DeviceProbe; allowCpuFallback: boolean; gpuRenderers?: readonly string[] }): Promise<BackendSelection> {
@@ -61,7 +64,10 @@ export async function selectBackend(requested: 'gpu' | 'cpu', o: { probe?: Devic
   let reason: string;
   if (probe.state !== 'available') reason = `GPU unavailable: ${probe.reason}`;
   else if (!renderers.length) reason = `GPU ${probe.value.device} present, but this build has no GPU renderer`;
-  else return { requested, status: 'selected', observed: { kind: 'gpu', renderer: renderers[0], device: probe.value }, label: 'gpu', probe, reason: null };
+  else {
+    const { adapter, device, driver } = probe.value;
+    return { requested, status: 'selected', observed: { kind: 'gpu', renderer: renderers[0], device: probe.value }, label: 'gpu', probe, reason: null, deviceKind: deviceNameKind(adapter, device, driver) };
+  }
   return o.allowCpuFallback
     ? { requested, status: 'fallback', observed: cpu, label: 'cpu', probe, reason }
     : { requested, status: 'unavailable', observed: null, label: 'none', probe, reason };
@@ -114,7 +120,7 @@ export function outputBackendRecord(meta: Pick<StillMetadata, 'evidence' | 'back
     executed: meta.backend.kind,
     label: selection.label,
     fallback: selection.status === 'fallback',
-    deviceExecution: selection.observed.kind === 'gpu',
+    deviceExecution: selection.observed.kind === 'gpu' && selection.deviceKind === 'not-software',
     reason: selection.reason,
   };
 }
