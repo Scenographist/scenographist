@@ -141,4 +141,34 @@ test.describe('review comment retry (#138)', () => {
       expect(r.keys[1]).not.toBe(r.keys[0]);
     } finally { await owner.close(); await reviewer.close(); }
   });
+
+  test('a comment list that answers late does not remove a newer thread or the reply being typed', async ({ browser }) => {
+    const owner = await browser.newContext(), reviewer = await browser.newContext();
+    try {
+      const link = await fixture(owner, 'review-comment-late-list');
+      let release!: () => void;
+      const held = new Promise<void>(done => (release = done));
+      // The page's first read is answered, still empty, only after the comment below is listed.
+      await reviewer.route(commentsPath(link.token), async route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        const response = await route.fetch();
+        await held;
+        await route.fulfill({ response });
+      }, { times: 1 });
+      const r = await open(reviewer, link.path);
+      await r.text.fill('Synthetic: thread to keep');
+      await r.submit.click();
+      await expect(listed(r.page, 'Synthetic: thread to keep')).toHaveCount(1);
+      const reply = r.page.getByLabel('Reply to comment');
+      await reply.fill('Synthetic: half written');
+      const answered = r.page.waitForResponse(res => res.request().method() === 'GET' && commentsPath(link.token).test(res.url()));
+      release();
+      await (await answered).finished();
+      await r.page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await expect(reply).toHaveValue('Synthetic: half written', { timeout: 2000 });
+      await r.page.getByRole('button', { name: 'Reply', exact: true }).click({ timeout: 5000 });
+      await expect(reply).toHaveValue('');
+      expect((await threads(reviewer, link.token))[0].replies.map(x => x.body)).toEqual(['Synthetic: half written']);
+    } finally { await owner.close(); await reviewer.close(); }
+  });
 });

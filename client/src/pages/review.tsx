@@ -241,7 +241,13 @@ function ReviewView({
   }, [comparing]); // only when a comparison ends
   const canComment = data.link.access === "comment";
   const [name, setName] = useState(() => localStorage.getItem("reviewer-name") ?? "");
-  const [threads, setThreads] = useState<Thread[]>([]);
+  const [threads, showThreads] = useState<Thread[]>([]);
+  // Every live frame and write answers with the whole list, newer than the page's first read.
+  const threadsArrived = useRef(false);
+  const setThreads = useCallback((next: Thread[]) => {
+    threadsArrived.current = true;
+    showThreads(next);
+  }, []);
   const [decisions, setDecisions] = useState<Decision[]>([]);
   const [peers, setPeers] = useState<Record<string, Peer>>({});
   const [stop, setStop] = useState(-1);
@@ -289,7 +295,7 @@ function ReviewView({
 
   const refresh = useCallback(async () => {
     const body = await call("/comments");
-    setThreads(body.threads);
+    if (!threadsArrived.current) showThreads(body.threads);
     setDecisions(body.decisions);
   }, [call]);
   useEffect(() => {
