@@ -627,28 +627,30 @@ reported. Exit 0: nothing is lost. 1: something needs a person. 2: refused.
 
 | State | The change |
 | --- | --- |
-| `reached`, `same-patch`, `present` | is on `main` |
-| `arrived` | every changed line reached `main`, which has moved on since |
-| `open` | is carried by the open pull requests it names |
+| `reached`, `same-patch`, `present` | got to `main`. If the report says none of its lines is there today, it was reverted or replaced since |
+| `arrived` | matches `main` line by line, which common lines can do by chance, so the report lists it |
+| `open` | is carried by the open pull requests it names, as the same commits or as the same changed lines |
 | `partial`, `missing` | some or all of its lines never reached `main` |
 | `unavailable` | could not be checked |
 
 `partial` is a question, not a verdict: a change rewritten on its way to `main`
-looks the same as one half lost. A line counts as arrived if that file's history
-on `main` ever added or removed it, so a common line can be counted by chance.
+looks the same as one half lost, and a replacement in other words looks `missing`.
+A line counts as arrived if `main` added or removed it in that file in a commit the
+pull request did not start from, so a common line can still be counted by chance.
 
 ### Result at `a182cc46` (25 December 2026)
 
-692 merged, 83 of them into another branch: 30 `reached`, 10 `same-patch`,
-5 `arrived`, 21 `open` and 17 `partial`. The 17, read by hand:
+692 merged, 83 of them into another branch: 36 `reached`, 8 `same-patch`,
+3 `arrived`, 24 `open` and 12 `partial`. Read by hand:
 
 | Pull request | Finding |
 | --- | --- |
-| #749, #750, #754, #756 | **Lost.** Each merged after its base had landed on 22 December. Recovery pull requests: #1022, #1012, #1017 and #1009 |
-| #757 | **Half lost.** #870 brought the price check to `main`. The check that checkout is ready is still missing; noted on #132 |
-| #192 | **Partly lost.** A later design replaced its statuses. #1024 recovers three rules that `main` still lacked; its queue page changes are not recovered |
+| #749, #750, #754, #756 | **Never reached `main`.** Each merged after its base had landed on 22 December. Open recoveries: #1007 and #1022 (the same patch), #1012, #1017 and #1009 |
+| #757 | Never reached `main`. #870 replaced most of it with other code; the check at the moment of purchase is still missing, noted on #132 |
+| #192 | **Partly missing.** A later design (#787) replaced its statuses. #1024 recovers three rules. The queue page's keyboard behaviour is on `main` in other code |
 | #193, #684, #685, #732, #778 | Carried later by #345, #763 with #813, #775 with #786, #859 and #858. `partial` because they were adapted |
-| #26, #198, #201, #220, #409, #413 | Reworked on the way. In #198, #201, #220, #409 and #413 only a few lines differ, or one file was replaced; #26 is the first review and handoff build, since replaced. Their features are on `main`, but not every line was compared |
+| #198, #201, #409, #413 | Only a few lines differ, or one file was replaced |
+| #197, #202, #348 | `arrived`: their lines are on `main` |
 
 To avoid it, change a stacked pull request's base to `main` once its base branch
 has landed, before merging it.

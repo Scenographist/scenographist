@@ -79,33 +79,73 @@ function changedLines(diff) {
   return changed;
 }
 
-/** Every line the branch's own history added to or removed from a file, at any time. */
-function history(cwd, ref, path, cache) {
-  if (!cache.has(path)) cache.set(path, changedLines(git(cwd, ['log', '-p', '--no-renames', '--no-textconv', '--no-ext-diff', '--first-parent', '-m', '--format=', ref, '--', `:(literal)${path}`]).out));
-  return cache.get(path);
+/** Lines the branch added to or removed from a file in commits the pull request did not start from: an older equal line is not its change. */
+function history(cwd, ref, from, path, cache) {
+  const key = `${from} ${path}`;
+  if (!cache.has(key)) cache.set(key, changedLines(git(cwd, ['log', '-p', '--no-renames', '--no-textconv', '--no-ext-diff', '--first-parent', '-m', '--format=', ref, `^${from}`, '--', `:(literal)${path}`]).out));
+  return cache.get(key);
+}
+
+const fileLines = (cwd, from, to, path) => changedLines(git(cwd, ['diff', '--no-renames', '--no-textconv', '--no-ext-diff', from, to, '--', `:(literal)${path}`]).out);
+
+/** True when the change added lines and its files on `ref` hold none of them today. */
+function gone(cwd, from, merged, ref) {
+  const paths = lines(git(cwd, ['diff', '--name-only', '--no-renames', '-z', from, merged]).out.replaceAll('\0', '\n'));
+  let added = 0;
+  for (const path of paths) {
+    const wanted = [...fileLines(cwd, from, merged, path)].filter((line) => line[0] === '+').map((line) => line.slice(1));
+    if (!wanted.length) continue;
+    added += wanted.length;
+    if (!git(cwd, ['ls-tree', ref, '--', `:(literal)${path}`]).out) continue;
+    const now = new Set(git(cwd, ['show', `${ref}:${path}`]).out.split('\n').map((line) => line.trim()));
+    if (wanted.some((line) => now.has(line))) return false;
+  }
+  return added > 0;
+}
+
+/** Open pull requests whose own diff makes at least half of the missing changes, such as a cherry-pick with new commit ids. */
+function recoveries(cwd, ref, reach, missing) {
+  const total = missing.reduce((sum, { wanted }) => sum + wanted.length, 0);
+  return reach.open.map(({ number, head }) => {
+    const fork = git(cwd, ['merge-base', ref, head], { ok: [0, 1] }).out.trim();
+    if (!fork) return { number, lines: 0, of: total };
+    const found = missing.reduce((sum, { path, wanted }) => {
+      const there = fileLines(cwd, fork, head, path);
+      return sum + wanted.filter((line) => there.has(line)).length;
+    }, 0);
+    return { number, lines: found, of: total };
+  }).filter(({ lines: found }) => found && found * 2 >= total);
 }
 
 /** Commits of the branch, and of each open pull request beyond it. */
 function reachable(cwd, ref, open) {
   const list = (...range) => new Set(lines(git(cwd, ['rev-list', ...range]).out));
-  return { branch: list(ref), open: open.filter(({ head }) => has(cwd, head.sha)).map(({ number, head }) => ({ number, commits: list(head.sha, `^${ref}`) })) };
+  return { branch: list(ref), open: open.filter(({ head }) => has(cwd, head.sha)).map(({ number, head }) => ({ number, head: head.sha, commits: list(head.sha, `^${ref}`) })) };
+}
+
+/** A change that got to the branch can have been taken out again; `gone` says so. */
+function locate(cwd, pull, context) {
+  const row = find(cwd, pull, context);
+  if (!SAFE.has(row.state)) return row;
+  const from = before(cwd, pull);
+  return from && gone(cwd, from, pull.merge_commit_sha, context.ref) ? { ...row, gone: true } : row;
 }
 
 /**
  * Where one merged pull request's change is now:
- *   reached      its merge commit is in the branch's history
+ *   reached      its merge commit, or its last commit, is in the branch's history
  *   same-patch   the branch has a commit, or a squash, with the same patch
  *   present      applying the change to the branch would alter nothing
- *   arrived      every line it changed was also changed on the branch, which has moved on since
- *   open         not there yet, but an open pull request carries it
+ *   arrived      every line it changed was changed on the branch since: a match of lines, so listed, not proof
+ *   open         not there yet, but an open pull request carries its commits or makes all of its missing changes
  *   partial      some of its lines never appeared: a person must look
  *   missing      none of its files' changes arrived
  *   unavailable  a commit is not in this clone, or the change cannot be delimited
  */
-function locate(cwd, pull, { ref, ids, reach, cache }) {
+function find(cwd, pull, { ref, ids, reach, cache }) {
   const merged = pull.merge_commit_sha;
   if (!SHA.test(merged ?? '') || !has(cwd, merged)) return { state: 'unavailable' };
-  if (reach.branch.has(merged)) return { state: 'reached' };
+  if (reach.branch.has(merged) || reach.branch.has(pull.head.sha)) return { state: 'reached' };
   const from = before(cwd, pull);
   if (!from) return { state: 'unavailable' };
   const files = git(cwd, ['diff', '--name-only', '--no-renames', '-z', from, merged]).out.split('\0').filter(Boolean);
@@ -120,16 +160,21 @@ function locate(cwd, pull, { ref, ids, reach, cache }) {
     return blob(ref) === blob(merged);
   };
   const seen = files.map((path) => {
-    const wanted = changedLines(git(cwd, ['diff', '--no-renames', '--no-textconv', '--no-ext-diff', from, merged, '--', `:(literal)${path}`]).out);
-    if (!wanted.size) return { path, lines: 1, arrived: same(path) ? 1 : 0 };
-    const there = history(cwd, ref, path, cache);
-    return { path, lines: wanted.size, arrived: [...wanted].filter((line) => there.has(line)).length };
+    const wanted = fileLines(cwd, from, merged, path);
+    if (!wanted.size) return { path, lines: 1, arrived: same(path) ? 1 : 0, wanted: [] };
+    const there = history(cwd, ref, from, path, cache);
+    const absent = [...wanted].filter((line) => !there.has(line));
+    return { path, lines: wanted.size, arrived: wanted.size - absent.length, wanted: absent };
   });
-  const lost = seen.filter(({ lines: n, arrived }) => arrived < n);
+  const missing = seen.filter(({ lines: n, arrived }) => arrived < n);
+  const lost = missing.map(({ path, lines: n, arrived }) => ({ path, lines: n, arrived }));
   if (!lost.length) return { state: 'arrived' };
   const carriers = reach.open.filter(({ commits }) => commits.has(merged)).map(({ number }) => number);
   if (carriers.length) return { state: 'open', carriers };
-  return { state: seen.some(({ arrived }) => arrived) ? 'partial' : 'missing', lost };
+  const recovered = recoveries(cwd, ref, reach, missing);
+  const whole = missing.every(({ wanted }) => wanted.length) ? recovered.filter((r) => r.lines === r.of).map(({ number }) => number) : [];
+  if (whole.length) return { state: 'open', carriers: whole };
+  return { state: seen.some(({ arrived }) => arrived) ? 'partial' : 'missing', lost, ...(recovered.length ? { recovered } : {}) };
 }
 
 export async function report(cwd, pulls, ref) {
@@ -173,8 +218,9 @@ async function main([command, target, ...rest]) {
     const count = {};
     for (const { state } of result.rows) count[state] = (count[state] ?? 0) + 1;
     console.log(`${result.merged} merged, ${result.stacked} of them into another branch, against ${result.commit.slice(0, 8)}: ${Object.entries(count).map(([state, n]) => `${state} ${n}`).join(', ') || 'none'}`);
-    for (const row of result.rows) if (!SAFE.has(row.state)) {
-      console.log(`${row.state.padEnd(11)} #${row.number} into ${row.base}: ${row.title}${row.carriers ? ` (carried by ${row.carriers.map((n) => `#${n}`).join(', ')})` : ''}`);
+    for (const row of result.rows) if (!SAFE.has(row.state) || row.state === 'arrived' || row.gone) {
+      console.log(`${row.state.padEnd(11)} #${row.number} into ${row.base}: ${row.title}${row.carriers ? ` (carried by ${row.carriers.map((n) => `#${n}`).join(', ')})` : ''}${row.gone ? ' (none of its lines is there today: reverted or replaced since)' : ''}`);
+      for (const r of row.recovered ?? []) console.log(`              #${r.number} makes ${r.lines} of the ${r.of} missing changes`);
       for (const file of row.lost ?? []) console.log(`              ${file.path}: ${file.arrived} of ${file.lines} changed lines arrived`);
     }
   }

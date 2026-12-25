@@ -130,3 +130,50 @@ test('the command writes nothing and its exit code separates safe, lost and refu
   merge('first');
   assert.equal(run(file, '--ref', 'main').status, 0);
 });
+
+test('a change that landed and was then reverted or rewritten is said to be gone, not to be on the branch', async (t) => {
+  for (const way of ['merge', 'cherry-pick', 'pieces']) await t.test(way, async (t) => {
+    const { git, merge, commit, pull, state, head } = stack(t);
+    const p = pull(merge('second')); git('switch', '-q', 'main');
+    if (way === 'merge') merge('first'); else if (way === 'cherry-pick') git('cherry-pick', head);
+    else { commit({ 'second.txt': 'second one\nsecond two\n' }); commit({ 'a.txt': base.replace('line 6', 'line six') }); }
+    assert.equal((await only(state(p))).gone, undefined);
+    git('rm', '-q', 'second.txt'); commit({ 'a.txt': base }, 'Take it out');
+    const row = await only(state(p));
+    assert.deepEqual([row.state, row.gone], [{ merge: 'reached', 'cherry-pick': 'same-patch', pieces: 'arrived' }[way], true]);
+  });
+});
+
+test('a line the file had before the pull request is not its change', async (t) => {
+  const { git, merge, commit, pull, state } = stack(t);
+  // main's history holds `+line 3` from before the stack; the pull request adds a second one, and it is lost.
+  git('switch', '-q', 'second'); git('rm', '-q', 'second.txt'); const head = commit({ 'a.txt': base.replace('line 9', 'line 3\nline 9') });
+  git('switch', '-q', 'first'); const p = pull(merge('second'), { head: { ref: 'second', sha: head } }); git('switch', '-q', 'main');
+  assert.equal((await only(state(p))).state, 'missing');
+});
+
+test('a replacement in other words stays a question for a person', async (t) => {
+  const { git, merge, commit, pull, state } = stack(t);
+  const p = pull(merge('second')); git('switch', '-q', 'main');
+  commit({ 'second.txt': 'one, second\ntwo, second\n' });
+  assert.equal((await only(state(p))).state, 'missing');
+});
+
+test('a pull request whose own commits reached the branch is reached, even if they were changed on the way', async (t) => {
+  const { git, merge, commit, pull, state } = stack(t);
+  const p = pull(merge('second')); git('switch', '-q', 'second');
+  git('mv', 'second.txt', 'renamed.txt'); commit({}, 'Rename'); git('switch', '-q', 'main'); merge('second');
+  assert.equal((await only(state(p))).state, 'reached');
+});
+
+test('an open cherry-pick is named, and an adapted one says how much it makes', async (t) => {
+  const { git, merge, commit, pull, state, head } = stack(t);
+  const p = pull(merge('second')); git('switch', '-q', 'main');
+  git('switch', '-qc', 'copy'); git('cherry-pick', head); const copy = { number: 9, head: { sha: git('rev-parse', 'HEAD') } };
+  git('switch', '-q', '-c', 'adapted', 'main'); const adapted = { number: 8, head: { sha: commit({ 'a.txt': base.replace('line 6', 'line six'), 'second.txt': 'second one\n' }) } };
+  git('switch', '-q', 'main');
+  const row = await only(state(p, [copy, adapted]));
+  assert.deepEqual([row.state, row.carriers], ['open', [9]]);
+  const partly = await only(state(p, [adapted]));
+  assert.deepEqual([partly.state, partly.recovered], ['missing', [{ number: 8, lines: 3, of: 4 }]]);
+});
