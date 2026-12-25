@@ -44,6 +44,16 @@ export const priceTable: PriceRow[] = [
   // measured GPU seconds and approves a row. No guessed price is offered.
 ];
 
+/**
+ * Whether Studio jobs priced above (objects and worlds) may be sent (#360).
+ *
+ * Those prices are provisional, and unlike images a job reserves no credits
+ * and counts towards no ceiling. Without this, setting a provider's key would
+ * be enough for any account to spend without limit. It stays false until the
+ * owner approves the prices and jobs reserve their credits first.
+ */
+export const studioJobs = { approved: false };
+
 export function priceFor(
   kind: string,
   provider: string,
