@@ -330,14 +330,22 @@ export class GenerationJob implements DurableObject {
     }
 
     const active = await this.env.DB.prepare(
-      "SELECT status FROM generation_jobs WHERE id = ?",
+      "SELECT status, error FROM generation_jobs WHERE id = ?",
     )
       .bind(job.jobId)
-      .first<{ status: string }>();
+      .first<{ status: string; error: string | null }>();
     if (
       !active ||
       (active.status !== "queued" && active.status !== "running")
     ) {
+      // Cancelled while the provider was starting its next paid stage: keep
+      // that stage's identity on the row and ask the provider to stop it.
+      if (result.next && (active?.status === "cancelled" || active?.error === "Cancelled")) {
+        await this.env.DB.prepare("UPDATE generation_jobs SET provider_job_id = ? WHERE id = ? AND user_id = ?")
+          .bind(result.next.taskId, job.jobId, job.userId)
+          .run();
+        await this.stopRemote({ ...job, ...result.next });
+      }
       await this.state.storage.deleteAlarm();
       await this.state.storage.deleteAll();
       return;

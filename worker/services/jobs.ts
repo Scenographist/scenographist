@@ -158,8 +158,11 @@ export async function retryJob(env: Env, userId: string, jobId: string) {
   if (old.superseded_by) throw new ApiError(409, "Job was already retried");
   if (old.status === "queued" || old.status === "running")
     throw new ApiError(409, "Job is still running");
-  // #159: only an interrupted job is retried among the stopped statuses.
-  if (old.status === "blocked" || old.status === "cancelled")
+  // #159: only a failed or interrupted job is retried. A finished one would be
+  // paid for twice, and the layout and split routes store a cancel as a failure.
+  if (old.status === "failed" && old.error === "Cancelled")
+    throw new ApiError(409, "A cancelled job cannot be retried");
+  if (old.status !== "failed" && old.status !== "interrupted")
     throw new ApiError(409, `A ${old.status} job cannot be retried`);
   if (!old.request_json) throw new ApiError(409, "Job cannot be retried");
   const request = JSON.parse(old.request_json) as GenerationRequest;
