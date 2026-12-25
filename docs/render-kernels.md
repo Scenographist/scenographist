@@ -7,6 +7,7 @@ What each step of the renderer must do, on any backend, for [#446](https://githu
 | `native/render/kernels/spec.json` | The numbers. This page repeats them, and a test compares the two. |
 | `native/render/kernels/reference.ts` | Each kernel on the CPU in float64 |
 | `native/render/kernels/conformance.ts` | Fixed test cases and the pass rules |
+| `native/render/kernels/input-rules.ts` | What the host refuses, and how it splits work |
 | `scripts/backend-spike/` | The two candidates, for comparison only |
 
 The CPU kernels, run in order, give the same image as the renderer, bit for bit. [Results for both candidates](backend-spike.md#all-twelve-kernels).
@@ -14,6 +15,9 @@ The CPU kernels, run in order, give the same image as the renderer, bit for bit.
 ## Common rules
 
 - **Precision.** Inputs and outputs are float32 or int32. `u` is 2⁻²³, the largest relative error of one correctly rounded WGSL operation: WGSL lets a device round either way. Each limit counts the operations it covers.
+- **Input outside its range.** The host refuses it before any dispatch, with a reason. `input-rules.ts` holds one rule for each valid range below, and a test feeds each kernel wrong input.
+- **Workgroups.** One record is one invocation, and invocations share nothing, so the workgroup size cannot change a result. A dispatch stays within what every conforming device accepts: at most 128 invocations in a workgroup, 65,535 workgroups, and 128 MiB in one storage binding. The host splits larger work.
+- **Fixtures.** They come from seed 446. `spec.json` pins a SHA-256 of all inputs and of all expected outputs, so a changed case or reference fails a test.
 - **Not-a-number and infinity.** The host refuses them before any dispatch. WGSL lets a device assume they never occur, so a check in the shader proves nothing.
 - **Order.** WGSL lets a device reorder and fuse arithmetic. Where that matters, the kernel says so.
 - **Unscored records.** A sample closer to a decision boundary than the stated band may go either way. The report counts these records.
