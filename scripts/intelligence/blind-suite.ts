@@ -11,8 +11,8 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomInt } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, extname, join, resolve } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { gradeBlindJourney } from "../../shared/acceptance/journey-evidence";
@@ -31,6 +31,8 @@ const familiesSchema = z.array(z.object({
 /** One fixed command per type. `{input}` and `{reference}` are replaced; there is no shell. */
 export const checksSchema = z.record(fieldId, z.object({
   argv: z.array(z.string().min(1)).min(1).max(40), detect: z.array(z.number().int().min(0).max(255)).min(1), accept: z.array(z.number().int().min(0).max(255)).min(1),
+  /** The SHA-256 of every file that the command names: the program and its scripts. */
+  files: z.record(z.string().min(1), digest),
   timeoutSeconds: z.number().int().min(1).max(3600),
 }).strict().refine((c) => !c.detect.some((code) => c.accept.includes(code)), "An exit code cannot mean both")
   .refine((c) => c.argv.filter((a) => a.includes("{input}")).length === 1 && c.argv.some((a) => a.includes("{reference}")), "A check needs {input} once, and {reference}"));
@@ -40,7 +42,7 @@ const packageSchema = z.object({
 }).strict();
 const buildSchema = z.object({ frontend: sha, api: sha, configuration: digest, browser: z.string().max(200).nullable(), receiver: z.string().max(200).nullable() }).strict();
 const recordSchema = z.object({
-  version: z.literal(1), reviewer: fieldId, runner: fieldId, commitment: digest, package: digest, checks: digest, committedAt: instant,
+  version: z.literal(1), reviewer: fieldId, runner: fieldId, commitment: digest, package: digest, checks: digest, build: buildSchema, committedAt: instant,
 }).strict().refine((r) => r.reviewer !== r.runner, "The reviewer and the runner must be different people");
 const submissionSchema = z.object({
   version: z.literal(1), runner: fieldId, package: digest, checks: digest, build: buildSchema, startedAt: instant,
@@ -58,6 +60,14 @@ function readCase(path: string): Buffer {
   return readFileSync(path);
 }
 
+/** Whoever works on the product has the repository. A key or a case in it is no longer hidden, even if it is not committed. */
+function outsideRepositories(path: string) {
+  for (let at = resolve(path); ; at = dirname(at)) {
+    if (existsSync(join(at, ".git"))) throw new Error(`${basename(path)} would be inside a repository`);
+    if (at === dirname(at)) return;
+  }
+}
+
 /**
  * Reviewer. Copies the 24 inputs and their references under names that say nothing, in random order.
  * A pair keeps one file extension, because checks may need it. `visiblePairs` counts the families whose type and
@@ -65,6 +75,8 @@ function readCase(path: string): Buffer {
  */
 export async function seal(familiesInput: unknown, from: string, reviewer: string, secret: string, open: string) {
   const families = familiesSchema.parse(familiesInput);
+  outsideRepositories(secret);
+  outsideRepositories(open);
   if (new Set(families.map((f) => f.name)).size !== 12) throw new Error("The 12 families need different names");
   const rows = families.flatMap((f) => {
     // 128 random bits: a plain name would let the runner try keys against the commitment.
@@ -92,12 +104,20 @@ export async function seal(familiesInput: unknown, from: string, reviewer: strin
   return { commitment: await hashRecord(key), package: await hashRecord(plan), visiblePairs: new Set(looks.filter((look) => looks.filter((other) => other === look).length === 2)).size };
 }
 
-/** Owner. Refuses when a case has a type without a fixed check: that is a gap to record, not to work around. */
-export async function commit(input: { reviewer: string; runner: string; commitment: string; plan: unknown; checks: unknown; at: string }) {
+/** Owner. Fixes the build too: a build made after the inputs were handed over could be made for them. Refuses when a case has a type without a fixed check: that is a gap to record, not to work around. */
+export async function commit(input: { reviewer: string; runner: string; commitment: string; plan: unknown; checks: unknown; build: unknown; at: string }) {
   const plan = packageSchema.parse(input.plan), checks = checksSchema.parse(input.checks);
   const without = Array.from(new Set(plan.cases.filter((c) => !Object.hasOwn(checks, c.type)).map((c) => c.type))).sort();
   if (without.length) throw new Error(`No check for: ${without.join(", ")}. Record the gap; the suite cannot run`);
-  return recordSchema.parse({ version: 1, reviewer: input.reviewer, runner: input.runner, commitment: input.commitment, package: await hashRecord(plan), checks: await hashRecord(checks), committedAt: input.at });
+  return recordSchema.parse({ version: 1, reviewer: input.reviewer, runner: input.runner, commitment: input.commitment, package: await hashRecord(plan), checks: await hashRecord(checks), build: input.build, committedAt: input.at });
+}
+
+/** Every file that a command names is listed, and is still the one that was listed. */
+function sameFiles(checks: z.infer<typeof checksSchema>) {
+  for (const { argv, files } of Object.values(checks)) {
+    for (const part of argv) if (!/\{(input|reference)\}/.test(part) && !Object.hasOwn(files, part) && lstatSync(part, { throwIfNoEntry: false })) throw new Error(`${part} is not listed in the files of its check`);
+    for (const [path, expected] of Object.entries(files)) if (!existsSync(path) || sha256(readFileSync(path)) !== expected) throw new Error(`${path} is not the file that the check names`);
+  }
 }
 
 type Attempt = { id: string; attempt: number; exit: number | null; signal: string | null; result: "detect" | "accept" | null };
@@ -110,6 +130,8 @@ export async function run(input: { record: unknown; checks: unknown; build: unkn
   const plan = packageSchema.parse(readJson(join(input.folder, "package.json")));
   if (await hashRecord(plan) !== record.package) throw new Error("This is not the package the owner recorded");
   if (await hashRecord(checks) !== record.checks) throw new Error("The checks changed after the commitment");
+  if (await hashRecord(build) !== await hashRecord(record.build)) throw new Error("This is not the build in the owner's record");
+  sameFiles(checks);
   if (Date.parse(input.at) < Date.parse(record.committedAt)) throw new Error("The run cannot start before the commitment");
   const pathOf = (c: (typeof plan.cases)[number], part: "input" | "reference") => join(resolve(input.folder), `${c.id}.${part}${c.extension}`);
   const intact = (c: (typeof plan.cases)[number]) => (["input", "reference"] as const).every((part) => sha256(readCase(pathOf(c, part))) === c[part]);
@@ -130,33 +152,38 @@ export async function run(input: { record: unknown; checks: unknown; build: unkn
     if (result === null) unanswered.push(c.id);
     else results.push({ id: c.id, input: c.input, result, brokenRuns: attempt - 1 });
   }
+  sameFiles(checks);
   if (unanswered.length) throw new Error(`The suite was not run: no answer for ${unanswered.join(", ")}`);
   return submissionSchema.parse({ version: 1, runner: record.runner, package: record.package, checks: record.checks, build, startedAt: input.at, results });
 }
 
-/** Reviewer. The result can be published: it has no names, inputs, families or answers. */
+/**
+ * Reviewer. `published` has counts and no case ids. `wrong` stays with the reviewer: whoever has the submission and
+ * the ids that were wrong has the whole key. After a pass the submission alone is the key.
+ */
 export async function grade(recordInput: unknown, submissionInput: unknown, keyInput: unknown) {
   const record = recordSchema.parse(recordInput), submission = submissionSchema.parse(submissionInput), key = keySchema.parse(keyInput);
-  if (submission.runner !== record.runner || submission.package !== record.package || submission.checks !== record.checks) throw new Error("The submission is not for the owner's record");
+  if (submission.runner !== record.runner || submission.package !== record.package || submission.checks !== record.checks ||
+    await hashRecord(submission.build) !== await hashRecord(record.build)) throw new Error("The submission is not for the owner's record");
   if (Date.parse(submission.startedAt) < Date.parse(record.committedAt)) throw new Error("The run started before the commitment");
   if (key.reviewer !== record.reviewer) throw new Error("Independent answer key is missing or changed");
   if (key.cases.some((c) => c.family.length < 22)) throw new Error("A family id is short enough to guess");
   const rows = await gradeBlindJourney(record.runner, submission.results.map(({ brokenRuns: _, ...row }) => row), key, record.commitment);
   const expected = new Map(key.cases.map((c) => [c.id, c.expected]));
   const wrong = rows.filter((row) => !row.pass).map((row) => row.id);
-  return {
+  return { wrong: wrong.sort(), published: {
     version: 1 as const, passed: wrong.length === 0, right: rows.length - wrong.length, of: rows.length,
     missedFaults: wrong.filter((id) => expected.get(id) === "detect").length, refusedEquivalents: wrong.filter((id) => expected.get(id) === "accept").length,
-    wrong: wrong.sort(), brokenRuns: submission.results.reduce((sum, row) => sum + row.brokenRuns, 0),
+    brokenRuns: submission.results.reduce((sum, row) => sum + row.brokenRuns, 0),
     build: submission.build, commitment: record.commitment, submission: await hashRecord(submission), reviewer: record.reviewer, runner: record.runner,
-  };
+  } };
 }
 
 const USAGE: Record<string, string> = {
   seal: "seal --families families.json --from <folder> --reviewer <id> --private <new folder> --runner-package <new folder>",
-  commit: "commit --reviewer <id> --runner <id> --commitment <hash from seal> --package <package.json> --checks checks.json --out record.json",
+  commit: "commit --reviewer <id> --runner <id> --commitment <hash from seal> --package <package.json> --checks checks.json --build build.json --out record.json",
   run: "run --record record.json --checks checks.json --build build.json --folder <runner package> --log attempts.jsonl --out submission.json",
-  grade: "grade --record record.json --submission submission.json --key key.json --out result.json",
+  grade: "grade --record record.json --submission submission.json --key key.json --out result.json --wrong <private file>",
 };
 export async function main(argv: string[]): Promise<number> {
   const [step, ...rest] = argv;
@@ -169,7 +196,7 @@ export async function main(argv: string[]): Promise<number> {
       return 0;
     }
     if (step === "commit") {
-      writeNew(at("out"), await commit({ reviewer: at("reviewer"), runner: at("runner"), commitment: at("commitment"), plan: readJson(at("package")), checks: readJson(at("checks")), at: now }));
+      writeNew(at("out"), await commit({ reviewer: at("reviewer"), runner: at("runner"), commitment: at("commitment"), plan: readJson(at("package")), checks: readJson(at("checks")), build: readJson(at("build")), at: now }));
       return 0;
     }
     if (step === "run") {
@@ -179,7 +206,8 @@ export async function main(argv: string[]): Promise<number> {
       writeNew(out, await run({ record: readJson(at("record")), checks: readJson(at("checks")), build: readJson(at("build")), folder: at("folder"), at: now, log: (row) => writeFileSync(log, `${JSON.stringify(row)}\n`, { flag: "a" }) }));
       return 0;
     }
-    const result = await grade(readJson(at("record")), readJson(at("submission")), readJson(at("key")));
+    const { published: result, wrong } = await grade(readJson(at("record")), readJson(at("submission")), readJson(at("key")));
+    writeNew(at("wrong"), wrong, 0o600);
     writeNew(at("out"), result);
     console.log(`${result.right} of ${result.of} right; ${result.missedFaults} faults missed, ${result.refusedEquivalents} valid inputs refused`);
     return result.passed ? 0 : 1;

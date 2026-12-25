@@ -98,7 +98,7 @@ Report the difference between those who started in each workflow, the results by
 >
 > **Training.** Your work is not used to train any model.
 >
-> **Withdrawing your data.** Write to [contact] by [date]. We delete your results and files, and keep only the fact that one assignment was withdrawn. After [date] the totals have been published and cannot be changed.
+> **Withdrawing your data.** Write to [contact] by [date]. We delete your results and files, and keep only the fact that one assignment was withdrawn. Copies in our backups are deleted by [date], and we never use them to bring your data back. After [date] the totals have been published and cannot be changed.
 >
 > **Buying is not part of the study.** You do not have to buy anything. If you do later, we count it only if you tick the box for that.
 >
@@ -114,7 +114,9 @@ A studio that leaves the last box empty is recorded as `none` with no second pro
 
 - Consent forms and the name list stay outside the repository, the ledger and any model's context.
 - On a withdrawal, delete the files and measures and set both tasks to `withdrawn` with no effort, grade or cost, `purchase` to `none`, and both projects to null. The code refuses a withdrawn studio that keeps any of the last three. Then confirm the deletion to the participant.
-- `scripts/intelligence/pilot-records.ts` does both steps on a folder with `ledger.json` and `files/<studio>/`: `withdraw` removes a studio, `restore` copies a backup without anyone who has withdrawn, and `check` lists what is left. Keep the list of withdrawals outside the backups. The owner keeps the digest that `withdraw` prints, so that an older list is refused. It doesn't change the backups themselves: delete them by the promised date.
+- `scripts/intelligence/pilot-records.ts` does both steps on a folder with `ledger.json` and `files/<studio>/`: `withdraw` removes a studio, `backup` copies the records with a date by which the copy must be deleted, `restore` copies a backup without anyone who has withdrawn, `expire` deletes the backups past their date, and `check` lists what is left. Keep the list of withdrawals outside the backups. The owner keeps the digest that `withdraw` prints, so that an older list is refused.
+- **A withdrawal doesn't change existing backups.** The studio's files stay in them until their date. Choose dates that keep the promise in the consent text, and run `expire` every day.
+- **If a command is cut short, run it again** with the same digest. A killed restore leaves a `.partial` folder that can hold anyone's work: `check` names it, and a withdrawal isn't finished until it is gone. Run one command at a time.
 - Before the first session, rehearse a withdrawal and a restore on the real storage with made-up data, and check that a restored backup does not bring back a withdrawn participant. The tests do this in a temporary folder only.
 
 ## Owner decisions

@@ -23,6 +23,7 @@ function fixture(t: TestContext) {
   for (const { studio } of assignments) { mkdirSync(join(live, "files", studio)); writeFileSync(join(live, "files", studio, "b.glb"), `work of ${studio}`); }
   writeFileSync(join(live, "ledger.json"), JSON.stringify({ version: 1, kind: "synthetic", currency: "CAD", assignments }));
   cpSync(live, backup, { recursive: true });
+  writeFileSync(join(backup, "backup.json"), JSON.stringify({ version: 1, takenAt: NOW.toISOString(), deleteBy: "2100-01-01T00:00:00.000Z" }));
   const ledger = (folder = live) => JSON.parse(readFileSync(join(folder, "ledger.json"), "utf8"));
   return { dir, live, backup, list, ledger };
 }
