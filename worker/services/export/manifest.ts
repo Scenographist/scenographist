@@ -18,6 +18,8 @@ import { gamesSettings, verifiedLodKeys } from "../../../shared/lens/games/schem
 import { packOptions } from "./options";
 import { envelopeWarning } from "../../../shared/lens/stage/envelope";
 import { displayUnitsFor } from "../../../shared/units";
+import { cutsDoors } from "./collision";
+import { blockedDoors } from "../../../shared/lens/games/doorways";
 import { fileStem } from "./paths";
 import type { WorldParams } from "../../../shared/world";
 
@@ -96,6 +98,9 @@ export function planPackage(
   const warnings: string[] = [];
   if(kind==='engine') {
     if (!files.some(f => f.writer === "engine-collision")) warnings.push("No collision resource is included. Visual import cannot qualify this package as playable.");
+    const collision = extras["engine-collision"] as { profile?: number } | undefined;
+    const blocked = cutsDoors(collision?.profile) ? blockedDoors(scene.objects) : [];
+    if (blocked.length) warnings.push(`${blocked.slice(0, 5).map((o) => o.name).join(", ")}${blocked.length > 5 ? ` and ${blocked.length - 5} more` : ""}: the wall stays closed here. A door opens a wall when the wall is its parent, it lies flat in that wall, and some of the wall is left around it.`);
     const settings=gamesSettings(scene);
     for(const object of drawnObjects(scene)) if(settings.lods[object.id]?.length && !verifiedLodKeys(settings,object).length)
       warnings.push(`${object.name}: LODs omitted because their source model is unverified or has changed; remake LODs.`);

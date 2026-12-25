@@ -32,3 +32,13 @@ New seals with film cameras or stage lighting also include `cameraLighting` in t
 The optional score entry records the score version, tick rate, byte length and file digest. Score v1 keeps 705,600,000 ticks per second, and v2 uses 48,000. Sealing reads the take snapshot and checks its object, zone, stop, light, camera and media references. Native instance IDs also resolve as object targets. Invalid scores and missing targets prevent a new seal. Existing manifests keep their original bytes and digest. The `/score` response gives consumers the decoded score and the manifest digest to use with the playback engine.
 
 This version covers authored native compositions, camera and lighting definitions, and the optional playback score. The existing publication ZIP and v1 receipt path remain available. Full mixed-scene assets, released textures, Studio authoring, CPU/GPU renderer adoption, live viewport cell attachment and nominated-device measurements require their own integration and verification. The analytical starter geometry is authored and unreviewed.
+
+## Frozen cell preview in Takes
+
+Select a saved take with a native composition and open **Preview frozen cells**. The preview prepares the immutable manifest on first use and then asks for detail near its own camera target. Meshes come through the authorized take endpoint with two concurrent requests and a 16 MiB mesh-payload budget. Shared meshes stay resident across adjacent cells that still need them.
+
+Tab through the disclosure to **Frozen object**. Use the arrow keys or touch to select an object by its stable ID. The camera can move to its summary while the mesh is unavailable. **Bounds only** means measurements are pending verified mesh data. The preview never offers measuring or editing controls. **Retry cell detail** retries failed meshes and returns focus to the object selector. After a graphics reset, use **Restart 3D view** to return to the same frozen revision, selection and camera. Both actions stay inside Takes. Close the disclosure to return to the take list.
+
+- The selected Gallery panel stays available as a bounds-only proxy while its detail request has failed. [Phone, 390 × 844](evidence/frozen-cell-recovery/phone.png)
+- The same selection remains after retry restores both meshes in the cell. [Desktop, 1440 × 900](evidence/frozen-cell-recovery/desktop.png)
+- The Chromium fixture took 3,623 ms from opening the disclosure to an enabled object selector. It recorded three mesh requests and 10,568 delivered payload bytes before the injected graphics reset. This is one local run of a read-only preview. [Measurement receipt](evidence/frozen-cell-recovery/measurements.json)

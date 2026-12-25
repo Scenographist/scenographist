@@ -39,6 +39,7 @@ import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Viewport, type ViewportExtras } from "@/components/studio/viewport";
 import { PublishTake } from "./publish-take";
+import { FrozenCells } from "./frozen-cells";
 import { SightlineReviewPanel } from "./sightline-review";
 import { StillRequest } from "./still-request";
 
@@ -82,6 +83,12 @@ export function takeTree(takes: Take[]) {
 
 function useTake(id: string | null) {
   return useQuery<Take>({ queryKey: [`/api/takes/${id}`], enabled: !!id, staleTime: Infinity });
+}
+
+function NativeTakeTools({ takeId }: { takeId: string }) {
+  const take = useTake(takeId);
+  if (!take.data) return null;
+  return <><NativeStepDownload take={take.data} /><FrozenCells take={take.data} /></>;
 }
 
 function NativeStepDownload({ take }: { take: Take }) {
@@ -911,7 +918,7 @@ export function TakesPanel({
                           Publish…
                         </Button>
                       </div>
-                      {open && focused?.id === take.id && <NativeStepDownload key={take.id} take={take} />}
+                      {open && focused?.id === take.id && <NativeTakeTools key={take.id} takeId={take.id} />}
                       {(restoreWhy || approveWhy) && (
                         <p className="text-muted-foreground">
                           {restoreWhy && <span id={`restore-why-${take.id}`}>Restore is off · {restoreWhy}. </span>}

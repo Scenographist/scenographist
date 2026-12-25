@@ -150,7 +150,7 @@ snap, and LOD keys per object.
   and a raised surface with no neighbour, ramp, stair or lower stepping
   surface within a jump.
 - **Overlays,** one at a time: walkable surfaces, slope angle over the
-  limit, collision boxes (generated objects in violet, as visual only), line
+  limit, collision boxes (generated objects in violet, as visual only; a door opens the wall it belongs to), line
   of sight and cover height (low when the top reaches half the capsule, high
   at full capsule height). Metric issues are always outlined in coral; a
   doorway that fails is labelled with its measured width and height.

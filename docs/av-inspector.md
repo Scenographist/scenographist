@@ -132,6 +132,26 @@ exact saved payload. `worker/test/av-evidence-identity.test.ts` checks the
 labels and whether `lensWithinThrowRange` can claim a measured fit at each step,
 reading back from D1 every time.
 
+## Compare two projection setups
+
+Open **Compare projection setups** to see both throw ranges and the evidence
+state for each. **Edit primary setup** and **Edit comparison setup** select
+which setup the object pickers, plan and elevation, and evidence controls edit.
+The cards identify previews and saved setups. Saving or discarding applies to
+the setup being edited. Switching between them keeps both drafts.
+
+Each setup records its own screen, lens and viewer. Replacing a lens clears
+the ratio for that setup and names the missing ratio in its throw range.
+The other setup still uses its own saved basis. The synthetic comparison
+uses 4 m × 1.2–1.5 = 4.8–6 m and 3 m × 0.8–1.0 = 2.4–3 m.
+
+The optional `lens-av-comparison` scene setting uses the same schema as
+`lens-av`. A saved take captures both. The Power/AV schedule reads them from
+the export snapshot and matches each relevant device by ID. If both setups
+bind the same device, its row asks which setup applies and leaves the range
+blank. These ranges are calculations from recorded inputs. Site approval
+requires separate field evidence.
+
 ## Hand calculations and checks
 
 The fixtures are authored synthetic numbers, not actual venue surveys,
