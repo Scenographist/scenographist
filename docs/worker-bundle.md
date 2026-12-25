@@ -28,6 +28,8 @@ Measured on 24 December 2026: 134 MiB, of which Node is 120 MiB, in about 550 fi
 
 An independent check on 25 December 2026 built it twice from separate downloads and folders, with the same bytes each time. [The record](evidence/worker-bundle/independent-rebuild.json) lists what was verified at source and what was not. It found four ways to run code from outside the bundle, or to read the host's files from a recipe. They are closed, and `native/cloud/bundle-independent.test.ts` covers them.
 
+Later that day it was built twice more, from commit `d4cfa49a`, two new downloads and with no network during the build. Both copies had the same bytes: 134 MiB, 560 files ([record](evidence/worker-bundle/second-rebuild.json)). The digest differs from the first check because the source and the label differ.
+
 ## Install it
 
 Unpack the bundle as one user and run the agent as another, ordinary user who cannot write to that folder. The agent checks the files only when it starts. `bin/agent` drops every setting it does not know, so set nothing else in its environment and expect it to have effect.
@@ -41,6 +43,57 @@ Unpack the bundle as one user and run the agent as another, ordinary user who ca
 Two files mention a registry only in help text: this Node binary and esbuild's `lib/main.js`. They were read by hand and are exempt from the registry check by their exact digest. Any other version is checked again.
 
 The control plane keeps its own list of approved digests in `fleet_releases` (local fixture only). A node enrols and gets work only for a digest on it, and withdrawing one ends its running leases. Approving a digest there does not yet require a passed review.
+
+## Signing a release (D12)
+
+**Not in use.** Do this only after the owner records D12 and D10b. No agent makes, holds or sees a release key, and none exists. The tests below use keys that live for one test.
+
+Three people or roles: the **builder**, the **holder** of the key, and someone who can **revoke** it. The builder should not be the holder.
+
+**Once, to set up the key**
+
+1. The holder makes an Ed25519 key on a hardware token or an offline machine. The private key never leaves it.
+2. The holder exports the public key and reads its SHA-256 to a second person by voice or in person, so that a swapped file is noticed.
+3. Print the entry for the trusted list. The tool refuses a private key and any other kind of key.
+
+   ```bash
+   node --import tsx native/cloud/bundle-sign.ts key release-2027a public.pem
+   ```
+
+4. Add that entry to `TRUSTED_KEYS` in `native/cloud/bundle-review.ts` in a pull request that the owner reviews.
+
+**For each bundle**
+
+1. The builder builds it twice, from two separate downloads, and compares the digests.
+2. Write the statement. It names the digest, size and source commit, and is refused for a bundle with any finding.
+
+   ```bash
+   node --import tsx native/cloud/bundle-sign.ts statement bundle.tar statement.json
+   ```
+
+3. The holder reads the statement, compares the digest with the builder's by another channel, and signs the file with their own tool. The result is 64 raw bytes.
+4. Attach the signature, then review on a machine that did not build the bundle.
+
+   ```bash
+   node --import tsx native/cloud/bundle-sign.ts attach release-2027a statement.sig signature.json
+   ```
+
+   ```bash
+   node --import tsx native/cloud/bundle-review.ts bundle.tar signature.json
+   ```
+
+5. Only after `"state": "approvable"`, approve the printed digest and enrol nodes as in [the runbook](gpu-runbooks.md#3-approve-a-bundle-and-enrol-a-node).
+
+**If a key is lost or may be known to someone else**
+
+1. Pause every pool.
+2. Withdraw every bundle that key signed (`release.withdraw`). This is what stops nodes: running leases end and nothing enrols with it. It is final, even if the digest is approved again.
+3. Mark the key `revoked: true` in `TRUSTED_KEYS`. Do not remove the entry, or the reason is lost.
+4. Make a new key, sign a new build and enrol again. The same bytes cannot return, because their digest was withdrawn.
+
+Revoking a key alone stops new approvals only. **It does not stop a node that already runs.** The control plane does not know which key signed a digest, so keep that list with the release notes.
+
+`native/cloud/bundle-sign.test.ts` runs these steps with OpenSSL as the holder's tool: signing, a wrong signature, a revoked key, a second key, and withdrawal in the real Worker in local emulation.
 
 ## What the digest covers
 

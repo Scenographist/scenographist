@@ -1,0 +1,15 @@
+{
+ "version": 1,
+ "measuredOn": "2026-12-25",
+ "scope": "CPU bundle, one Linux x64 container. Not GPU evidence, not run on a rented node, not signed.",
+ "sourceCommit": "d4cfa49a",
+ "revisionLabel": "the full source commit",
+ "builds": 2,
+ "downloads": "two, each from the network with its own cache",
+ "buildNetwork": "none: each build ran in a network namespace without an interface",
+ "sha256": "8b42857edf697902c038f3cefe6f65b042fe6d0e1542c5b71e34286ebf460c88",
+ "bytes": 140447232,
+ "files": 560,
+ "identical": true,
+ "comparedWithEarlier": "independent-rebuild.json has another digest, size and file count because it was built from an earlier commit with another label. The two records do not contradict each other."
+}

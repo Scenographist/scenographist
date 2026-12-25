@@ -16,6 +16,8 @@ export class SecondProviderService {
   readonly requests: string[] = [];
   /** Next N answers are lost after the request took effect. */
   loseAnswers = 0;
+  /** What existed and when, for the bill. */
+  readonly history = new Map<string, { kind: 'instance' | 'disk'; startMs: number; endMs: number | null }>();
   constructor(private readonly clock: { now(): number }) {}
 
   private settle() {
@@ -23,7 +25,7 @@ export class SecondProviderService {
       if (m.phase !== 'stopping' && this.clock.now() >= m.stopsAt) { m.phase = 'stopping'; m.changesAt = this.clock.now(); }
       if (this.clock.now() < m.changesAt) continue;
       if (m.phase === 'starting') m.phase = 'up';
-      else if (m.phase === 'stopping') this.machines.delete(m.id);
+      else if (m.phase === 'stopping') { this.machines.delete(m.id); this.history.get(m.id)!.endMs = m.changesAt; }
     }
   }
   fetch = async (url: string, init: RequestInit): Promise<Response> => {
@@ -45,6 +47,8 @@ export class SecondProviderService {
       if (this.machines.has(b.name)) return new Response(null, { status: 409 });
       this.machines.set(b.name, { id: b.name, tag: b.tag, phase: 'starting', changesAt: now + 45_000, stopsAt: now + b.lifetime_minutes * 60_000 });
       this.volumes.set(`${b.name}-vol`, { id: `${b.name}-vol`, tag: b.tag, machine: b.name });
+      this.history.set(b.name, { kind: 'instance', startMs: now, endMs: null });
+      this.history.set(`${b.name}-vol`, { kind: 'disk', startMs: now, endMs: null });
       return new Response(null, { status: 202 });
     }
     if (key === 'GET /v2/machines') return Response.json({ items: [...this.machines.values()].map(({ id: name, tag, phase }) => ({ name, tag, phase })) });
@@ -54,7 +58,7 @@ export class SecondProviderService {
     if (key.startsWith('DELETE /v2/volumes/')) {
       const v = this.volumes.get(id!);
       if (v && this.machines.has(v.machine)) return new Response(null, { status: 409 });
-      this.volumes.delete(id!);
+      if (this.volumes.delete(id!)) this.history.get(id!)!.endMs = now;
       return new Response(null, { status: v ? 204 : 404 });
     }
     return new Response(null, { status: 404 });

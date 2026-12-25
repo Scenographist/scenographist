@@ -62,6 +62,69 @@ These seven unblock the most work, in this order.
 
 D30 is not used.
 
+## Every key in one table
+
+What each decision waits for, what it holds up, and what changes in operation when it is recorded. The order is that of the register in #439. "Nothing" means that the owner can answer today.
+
+| Key | Waits for | Holds up | What changes when it is recorded |
+|---|---|---|---|
+| D1 | Nothing | D23, #372, #440 | Workers AI and hosted generation become forbidden, not just unused. The binding is removed in a later release. |
+| D22 | Nothing | #439 itself | Only where this list lives. |
+| D23 | D1 | #372, #442, #453 | Users lose hosted features on that date. Reserved and bought credits need a rule before it, because a refund cannot be undone. |
+| D10a | The outside-call inventory | #372 | The Worker refuses every host not on the list. A forgotten host is an outage. |
+| D10b | Nothing | D12, #447 | Fixes who could alter a bundle before it is signed. |
+| D24 | NVIDIA's terms, read at source, in #441 | D2b, #447 | Shipping the driver needs redistribution rights and a bigger bundle. Using the provider's image leaves the driver outside our digest. |
+| D2a | The private provider review (#443) | D2b, D28, #415 | One account exists, with its own spending limit. Only the named regions may ever hold the approved inputs. No money is spent yet. |
+| D2b | D2a, D5, D14, D20 (logs), D24, and D12 for a signed bundle | #415, #391, #456, #479 | **This is the one that spends.** It fixes one offer, region, input list, total, shutdown time and number of launches. Anything else needs a new approval. |
+| D3 | Nothing | D2a | Decides whether plain machines from that vendor may be compared. |
+| D5 | Nothing more in software | #446, D2b, D25 | One backend is built and goes into the bundle. Changing it later repeats the twelve kernels, the bundle and the rental. |
+| D7 | Nothing | First release | "Later" limits uploads to formats that our own code reads. |
+| D11 | A current list of pull requests | Every merge below | See [the order for the fleet](#merge-order-for-the-fleet-d11). |
+| D13 | Nothing | Closing #388 and #391 | "No" means an owned machine is needed as well. |
+| D14 | The CPU stills in #391 | D2b | "No" adds a renderer project before any rental. |
+| D17a | Nothing | D19, #376, #381, #388, #390, #415 | The fleet routes open in that environment only. Its two origins become the only hosts a node may reach. |
+| D17b | A size per data class | #450, D20 | Sets a storage ceiling and an alert. Without it nothing limits what logs and staging cost. |
+| D20 (logs) | D17b | D2b, #450 | The clean-up of attempt logs can be switched on. It deletes for good. |
+| D31 | Nothing | First release | A named person can test the handoff pack. |
+| D4 | Nothing | #41, #378, #382, #389 | Sets how much engine we write ourselves. |
+| D6 | A rights record per model (#454) | #31, #393, #394, #455, #479 | Any model weight may enter only for the recorded purpose. Until then none is downloaded, not even for a test. |
+| D8 | Nothing | D12 if a key service is wanted | "No" rules out managed Kubernetes, key services and databases. |
+| D9 | Licences read at source | #393 | Opens or closes the use of acoustic data. |
+| D10c | Nothing | #390 | Alerts can leave the admin page. |
+| D12 | D10b | D2b, #447 | One public key enters the trusted list. A lost key means withdrawing every bundle it signed. See [the procedure](worker-bundle.md#signing-a-release-d12). |
+| D15 | Nothing | Any customer code | "Yes" needs separate machines or VMs: process isolation is not enough. Today a node serves one tenant for life, so **the fleet needs at least one node for each tenant with work.** |
+| D16 | #442 and #372 | #453 | The old server is deleted or kept apart. Deleting cannot be undone without a backup. |
+| D18 | Repeated cost measurements | Charging customers | GPU time gets a price. |
+| D19 | D17a | #449, #450 | Clean-up can run on a schedule in the Worker. Until then a person runs it. |
+| D20 (rest) | D17b | #450, #454, #455 | Renders, weights and data get an end date. |
+| D21 | Nothing | Later work | None now. |
+| D25 | D24 for a framework that uses CUDA | #455, #394 | Fixes what our own models train and run on. |
+| D26 | Licences | #392 | Review video gets a codec. |
+| D27 | D28, #449 | #451 | Nodes can enrol without a person, within a node limit and a spending limit. |
+| D28 | D2a | The provider adapter, #449, #456 | The Worker or an operator's tool may call the named API paths and no others. |
+| D29 | Its publisher and licence | #442 | Removing the viewer can make old worlds stop displaying. |
+| FFmpeg | #441 | #392, video in a bundle | Accepted packages stay, or video encoding goes. |
+
+### Shortest path to the first rental
+
+1. **Answer today:** D1, D3, D5, D8, D10b, D13, D14, D17a.
+2. **Then:** D24 after its terms are read, D12 after D10b, D17b with sizes, D2a after the private review.
+3. **Then:** D20 (logs), and D28 with the exact paths of the chosen provider.
+4. **Software that starts only then:** the GPU renderer, the provider adapter, the node's proxy, and the fleet routes in the approved environment.
+5. **Last:** D2b, for one rental.
+
+### Merge order for the fleet (D11)
+
+Two pull requests both add a migration numbered 0038, and the repository refuses a new migration that is numbered below an existing one. This order needs only one change of number:
+
+1. [#960](https://github.com/Scenographist/scenographist/pull/960) (0038 and 0039; it contains #961, which was merged into its branch and never reached `main`)
+2. [#977](https://github.com/Scenographist/scenographist/pull/977) (no migration; it contains #960)
+3. [#979](https://github.com/Scenographist/scenographist/pull/979) (0040)
+4. [#965](https://github.com/Scenographist/scenographist/pull/965) (0041)
+5. [#791](https://github.com/Scenographist/scenographist/pull/791), renumbered from 0038 to 0042
+
+#859, #913, #914 and #956 are in `main`. Checked on 25 December 2026. If #791 merges first, #960 has to be renumbered instead, and #979 and #965 after it.
+
 ## What the software already assumes
 
 Each default is the closed one, so a later decision opens something instead of closing it.
@@ -111,7 +174,7 @@ For each: what must exist first, the choices, and how to show that the choice wo
 
 - **First:** a named person who holds the key, and a second one who can revoke it.
 - **Options:** (a) a hardware token. (b) an offline machine. (c) a key service, which also needs D8. The builder should not be the signer.
-- **Qualify:** the holder makes the key, not an agent. Sign one bundle, review it on another machine, then revoke a trial key and show that the same bundle is refused.
+- **Qualify:** follow [the signing procedure](worker-bundle.md#signing-a-release-d12). The holder makes the key, not an agent. Sign one bundle, review it on another machine, then revoke a trial key and show that the same bundle is refused.
 
 ### 7. Network isolation and metadata access (#448)
 
