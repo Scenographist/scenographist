@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
@@ -36,6 +36,7 @@ import { MAX_PLAN_ZOOM, MIN_PLAN_ZOOM, PlanZoomControls, fitZoom, planViews, use
 import { StatusLabel } from "@/components/ui/status-label";
 import { Button } from "@/components/ui/button";
 import { canonicalRotation, rotationAngle } from "@/lib/rotation";
+import type { XrStage } from "@/lib/xr-present";
 import {
   useViewportBridge,
   viewportBridge,
@@ -171,6 +172,8 @@ interface Props {
   planZoom?: "keys" | "controls";
   /** Cap the backing buffer without changing the CSS layout or picking coordinates. */
   maxPixelRatio?: number;
+  /** Filled with the drawn scene, for a headset session to draw it too (#384). */
+  xrStage?: MutableRefObject<XrStage | null>;
 }
 export function Viewport({
   scene,
@@ -216,6 +219,7 @@ export function Viewport({
   noticeInset,
   planZoom,
   maxPixelRatio = 2,
+  xrStage,
 }: Props) {
   useDisplayUnits();
   const host = useRef<HTMLDivElement>(null),
@@ -1047,6 +1051,8 @@ export function Viewport({
     const cleanupExtras = extras?.({ world, roots, camera, renderer, orbit });
     const observer = new ResizeObserver(resize);
     observer.observe(container);
+    // The canvas can't be resized in VR; catch up with the window on the way out.
+    renderer.xr.addEventListener("sessionend", resize);
     resize();
     const started = performance.now();
     let last = started,
@@ -1102,9 +1108,12 @@ export function Viewport({
     });
     // Where the camera was before a view that gives it back.
     let before: { position: THREE.Vector3; quaternion: THREE.Quaternion } | null = null;
+    if (xrStage) xrStage.current = { renderer, world };
     const render = () => {
       if (disposed) return;
       frame = requestAnimationFrame(render);
+      // The headset's own frames draw the scene while someone is in VR.
+      if (renderer.xr.isPresenting) return;
       if (!isolatedPreview) syncBridge();
       // A picture from its own camera (take thumbnails, Compare) is of the take, not of what Studio is showing.
       const view = isolatedPreview || cameraPose ? null : viewportBridge.get().view;
@@ -1314,6 +1323,7 @@ export function Viewport({
     render();
     return () => {
       disposed = true;
+      if (xrStage) xrStage.current = null;
       live.current = undefined;
       abort.abort();
       worldDisposers.forEach((d) => d());
@@ -1335,6 +1345,7 @@ export function Viewport({
       if (typeof cleanupExtras === "function") cleanupExtras();
       cancelAnimationFrame(frame);
       observer.disconnect();
+      renderer.xr.removeEventListener("sessionend", resize);
       controls?.dispose();
       orbit.dispose();
       clearOverlays();

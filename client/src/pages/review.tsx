@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Scene } from "@shared/scene";
 import { reviewStops, type ReviewStopCarry } from "@shared/review-stops";
+import { xrWorldFromSnapshot } from "@shared/xr/navigation";
+import type { XrStage } from "@/lib/xr-present";
 import { scoreOf } from "@shared/playback/score";
 import type { ReviewCueAnchor } from "@shared/playback/review-pin";
 import { ComparisonControls, useReviewComparison, type ReviewData } from "@/components/review/comparison";
@@ -382,6 +384,12 @@ function ReviewView({
 
   const stops = displayed.viewpoints;
   const headsetPosition = selectedJourney ? `Stop ${selectedJourney.number} · ${selectedJourney.zoneName}` : stops[stop]?.name ?? null;
+  // #384: VR walks the take on screen, and starts at the stop or viewpoint chosen here.
+  const xrStage = useRef<XrStage | null>(null);
+  const xrStageNow = useCallback(() => xrStage.current, []);
+  const xrWorld = useMemo(() => xrWorldFromSnapshot(displayed.link.takeId ?? "", displayed.scene, displayed.viewpoints),
+    [displayed.link.takeId, displayed.scene, displayed.viewpoints]);
+  const xrOrigin = { stopId: selectedJourney?.id ?? null, viewpointId: selectedJourney ? null : stops[stop]?.id ?? null };
   const continueOnScreen = () => {
     const selected = reviewRoot.current?.querySelector<HTMLElement>("[data-review-stop][aria-current='step'], [data-review-viewpoint][aria-current='step']");
     (selected ?? viewportHost.current?.querySelector<HTMLElement>('[role="group"][aria-label="Scene viewport"]'))?.focus();
@@ -534,7 +542,7 @@ function ReviewView({
     </nav>
   );
 
-  const headset = displayed.link.takeId && <HeadsetReadiness takeName={displayed.link.takeName} position={headsetPosition} onContinue={continueOnScreen} />;
+  const headset = displayed.link.takeId && <HeadsetReadiness takeName={displayed.link.takeName} position={headsetPosition} world={xrWorld} origin={xrOrigin} stage={xrStageNow} onContinue={continueOnScreen} />;
 
   const filterToggle = threads.some((t) => t.resolvedAt) && (
     <Button size="sm" variant="ghost" className="h-7 text-xs" aria-pressed={showResolved} onClick={() => setShowResolved((v) => !v)}>
@@ -699,6 +707,7 @@ function ReviewView({
 
   const viewport = (
     <Viewport
+      xrStage={xrStage}
       scene={displayed.scene}
       extras={overlay}
       assetUrl={assetUrl}

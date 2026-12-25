@@ -8,6 +8,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import * as THREE from "three";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
+import { serverReason } from "@/lib/request-reason";
 import { registerShortcut, useShortcuts } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 import { Button } from "@/components/ui/button";
@@ -165,7 +166,7 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
     },
     onError: (e: Error, { body, seq }) => {
       if (seq !== latest.current) return;
-      setError(e.message);
+      setError(serverReason(e.message));
       setFailed(body);
     },
   });
@@ -186,7 +187,7 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
     onError: (e: Error) => {
       // Only a stale preview names the revision the scene is at now. Any other
       // 409 is a refusal with its own reason, such as resizing a CAD part.
-      if (!/^409:.*"revision":\d/.test(e.message)) return setError(e.message);
+      if (!/^409:.*"revision":\d/.test(e.message)) return setError(serverReason(e.message));
       // The scene moved on. Retry sends the request again for a fresh preview.
       setError("The scene changed since this preview. Nothing was applied");
       setFailed(proposal?.request ?? null);

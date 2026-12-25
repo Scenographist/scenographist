@@ -13,6 +13,7 @@ import { parseJson } from './bounded-input.mjs';
 import { CalculationError, calculate } from './calculators.mjs';
 import { ALWAYS_DENY, createBroker, globRe, SCHEMA as EXEC_SCHEMA } from './controlled-exec.mjs';
 import { endpointProblem, validateRegistry } from './local-runtime.mjs';
+import { buildIndex, SearchError, searchFiles } from './repo-search.mjs';
 import { canonicalJson, recordDigest } from './schemas.mjs';
 import { digest, FORBIDDEN_ACTIONS, globMatcher, TOOLS, validateRoles, validateTask } from './specialists.mjs';
 
@@ -137,6 +138,7 @@ function toolbox({ root, repo, task, role, commands, publicFiles, trustedFixture
   const through = (tool, args) => { const answer = broker.handle({ tool, args }); return answer.allowed ? { result: answer.result } : { deny: answer.reason }; };
   const written = new Set();
   let tested = true;
+  let index = null;
   const run = {
     read_repo(args) {
       if (hasOnly(args, ['list'])) return through('list', { path: args.list });
@@ -150,7 +152,18 @@ function toolbox({ root, repo, task, role, commands, publicFiles, trustedFixture
     search_repo(args) {
       if (hasOnly(args, ['symbol']) && text(args.symbol, 200)) return searchSymbol(graph, task.baseSha, args.symbol);
       if (hasOnly(args, ['text']) && text(args.text, 200) && !/[\0\r\n]/.test(args.text)) return searchCommit(repo, task.baseSha, args.text, 50);
-      return { deny: 'search_repo takes one line of text, or symbol' };
+      if (hasOnly(args, ['question']) && text(args.question, 500)) {
+        try {
+          index ??= buildIndex(repo, task.baseSha);
+          const { results, total, notFound } = searchFiles(index, args.question);
+          // A claim may state the numbers of a result it cites. Hashes, and digits from the agent's own question, must not supply any.
+          return { result: { results: results.map(({ path, line, text: found }) => ({ path, line, text: found })), total, notFound: notFound.filter((word) => !/\p{N}/u.test(word)) } };
+        } catch (error) {
+          if (error instanceof SearchError) return { deny: error.message };
+          throw error;
+        }
+      }
+      return { deny: 'search_repo takes one line of text, a question, or symbol' };
     },
     /** Rule R-12: the agent reads approved generations and nothing else. The store checks approval, expiry and revocation on every read. */
     read_receipt(args) {

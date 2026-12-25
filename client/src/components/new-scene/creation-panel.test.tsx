@@ -119,6 +119,9 @@ it("a double submit sends one request, and Cancel before creating writes nothing
   fireEvent.submit(form);
   fireEvent.submit(form);
   await waitFor(() => expect(writes).toEqual(["POST /api/scenes/create"]));
+  // #543: a request on its way is busy, not unconfirmed.
+  expect(screen.queryByTestId("creation-interrupted")).toBeNull();
+  expect(screen.getByRole("button", { name: /^Creating/ })).toHaveProperty("disabled", true);
   await act(async () => { release(created()); });
   await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
   expect(writes).toEqual(["POST /api/scenes/create"]);
