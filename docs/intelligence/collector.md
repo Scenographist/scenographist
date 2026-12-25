@@ -126,8 +126,14 @@ The token needs only `actions: read`.
   - when a member was not stored, the #587 code that refused it;
 - `<artifact>/files/<member>`, redacted:
   - `.jsonl` through `prepareJsonl`;
-  - `.json` through `redactValue` and `assertNoSecrets`;
-  - `.txt` and `.log` through `redactString` and `assertNoSecrets`.
+  - `.json` through `redactValue` and `assertNoSecrets`.
+
+**Logs are never stored** (`raw-text`). Pattern redaction cannot promise that
+free text holds no secret: a password in a sentence or after `mysql -p` has no
+shape to find. So a `.txt` or `.log` member, and a `.json` or `.jsonl` member
+with a string that runs over several lines, is recorded by hash only. A secret
+in a one-line string under a neutral name is still found by its shape or not at
+all (`bounded-input.md`).
 
 Everything else, including every script, binary, image or HTML file, is
 recorded by hash and never written. A member that does not parse strictly is
