@@ -28,10 +28,18 @@ unsafe fn open() -> (Gpu, serde_json::Value) {
     let entry = ash::Entry::load().expect("Vulkan loader");
     let app = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_0);
     let instance = entry.create_instance(&vk::InstanceCreateInfo::default().application_info(&app), None).expect("instance");
-    // Only a software device is acceptable here.
+    // A software device unless a real one was asked for.
     let (physical, properties) = instance.enumerate_physical_devices().expect("devices").into_iter()
         .map(|d| (d, instance.get_physical_device_properties(d)))
-        .find(|(_, p)| p.device_type == vk::PhysicalDeviceType::CPU).expect("software device");
+        .filter(|(_, p)| (p.device_type != vk::PhysicalDeviceType::CPU) == crate::hardware())
+        .min_by_key(|(_, p)| p.device_type != vk::PhysicalDeviceType::DISCRETE_GPU).expect("not the kind of device asked for");
+    let kind = match properties.device_type {
+        vk::PhysicalDeviceType::CPU => "cpu",
+        vk::PhysicalDeviceType::DISCRETE_GPU => "discrete",
+        vk::PhysicalDeviceType::INTEGRATED_GPU => "integrated",
+        vk::PhysicalDeviceType::VIRTUAL_GPU => "virtual",
+        _ => "other",
+    };
     let wanted = vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE;
     let family = instance.get_physical_device_queue_family_properties(physical).iter()
         .position(|f| f.queue_flags.contains(wanted)).expect("graphics and compute queue") as u32;
@@ -41,9 +49,11 @@ unsafe fn open() -> (Gpu, serde_json::Value) {
     let pool = device.create_command_pool(&vk::CommandPoolCreateInfo::default().queue_family_index(family), None).expect("pool");
     let version = properties.api_version;
     let seen = json!({
-        "name": CStr::from_ptr(properties.device_name.as_ptr()).to_string_lossy(), "type": "cpu",
+        "name": CStr::from_ptr(properties.device_name.as_ptr()).to_string_lossy(), "type": kind, "vendorId": properties.vendor_id, "deviceId": properties.device_id,
         "apiVersion": format!("{}.{}.{}", vk::api_version_major(version), vk::api_version_minor(version), vk::api_version_patch(version)),
-        "driverVersion": properties.driver_version, "subPixelPrecisionBits": properties.limits.sub_pixel_precision_bits,
+        "driverVersion": properties.driver_version, "subPixelPrecisionBits": properties.limits.sub_pixel_precision_bits, "limits": {
+            "maxInvocationsPerWorkgroup": properties.limits.max_compute_work_group_invocations, "maxWorkgroupsPerDispatch": properties.limits.max_compute_work_group_count[0],
+            "maxStorageBindingBytes": properties.limits.max_storage_buffer_range },
     });
     (Gpu { _loader: entry, instance, physical, device, queue, pool }, seen)
 }

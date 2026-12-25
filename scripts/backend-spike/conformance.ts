@@ -1,37 +1,22 @@
 /**
- * #444: runs the twelve kernels of native/render/kernels/spec.json on one candidate.
+ * #444, #446: runs the twelve kernels of native/render/kernels/spec.json on one candidate, twice, and writes a receipt.
  *
- *   node --import tsx scripts/backend-spike/conformance.ts <binary> <webgpu|vulkan> [report.json]
+ *   node --import tsx scripts/backend-spike/conformance.ts <binary> <webgpu|vulkan> [receipt.json] [--hardware]
  *
- * The device is software: the result is about arithmetic, not speed and not a GPU.
+ * Without --hardware only a software device is accepted, and the result is about
+ * arithmetic, not about a GPU. With it, only a real one is. Exit code: 0 the
+ * kernels pass, and with --hardware the driver also reports a GPU; 1 otherwise.
  */
-import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { cases, checkCase, judge, KERNEL, type Case } from '../../native/render/kernels/conformance';
+import { qualify } from '../../native/render/kernels/qualify';
 
-/** Numbers as 32-bit words, by the letters in `types`, repeated. */
-function pack(values: number[], types: string): number[] {
-  const f = new Float32Array(1), bits = new Uint32Array(f.buffer);
-  return values.map((x, i) => { if (types[i % types.length] === 'i') return x >>> 0; f[0] = x; return bits[0]; });
-}
-function unpack(words: number[], types: string): number[][] {
-  const bits = Uint32Array.from(words), f = new Float32Array(bits.buffer), n = types.length;
-  return Array.from({ length: words.length / n }, (_, r) => Array.from({ length: n }, (_, k) => (types[k] === 'i' ? bits[r * n + k] | 0 : f[r * n + k])));
-}
-
-export function conform(binary: string, candidate: string, list: Case[] = cases()) {
-  list.forEach(checkCase);
-  const jobs = list.map(c => ({ kernel: c.kernel, records: c.records.length, outputWords: KERNEL[c.kernel].out.length, params: pack(c.params.length ? c.params : [0], 'f'), input: pack(c.records.flat(), KERNEL[c.kernel].in) }));
-  const { device, outputs } = JSON.parse(execFileSync(binary, [candidate, 'kernels'], { input: JSON.stringify(jobs), maxBuffer: 256 * 1024 * 1024 }).toString()) as { device: { type: string }; outputs: number[][] };
-  if (device.type !== 'cpu') throw new Error('Expected a software device');
-  return { schema: 'scenographist.backend-kernels/v1', candidate, evidence: 'software-device' as const, device, verdicts: list.map((c, i) => judge(c, unpack(outputs[i], KERNEL[c.kernel].out))) };
-}
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [binary, candidate, file] = process.argv.slice(2), report = conform(binary, candidate);
-  if (file) writeFileSync(file, JSON.stringify(report, null, 2) + '\n');
-  console.log(JSON.stringify(report.device));
-  for (const v of report.verdicts) console.log(`${v.pass ? 'pass' : 'FAIL'}  ${v.kernel}: ${v.name}  ${v.scored}/${v.records} scored, ${v.failures} failures, worst ${v.worst.toFixed(3)} of the limit${v.first ? `\n      ${v.first}` : ''}`);
-  if (!report.verdicts.every(v => v.pass)) process.exitCode = 1;
-}
+const words = process.argv.slice(2), hardware = words.includes('--hardware'), [binary, candidate, file] = words.filter(w => w !== '--hardware');
+if (!binary || !['webgpu', 'vulkan'].includes(candidate)) { console.error('usage: conformance.ts <binary> <webgpu|vulkan> [receipt.json] [--hardware]'); process.exit(2); }
+const kind = hardware ? ['hardware'] : [];
+// WebGPU does not report sub-pixel precision; Vulkan reports it for the same device.
+const receipt = await qualify(binary, [candidate, 'kernels', ...kind], { identity: ['vulkan', 'kernels', ...kind] });
+if (file) writeFileSync(file, JSON.stringify(receipt, null, 2) + '\n');
+console.log(JSON.stringify(receipt.device));
+for (const v of receipt.verdicts) console.log(`${v.pass ? 'pass' : 'FAIL'}  ${v.kernel}: ${v.name}  ${v.scored}/${v.records} scored, ${v.failures} failures, worst ${v.worst.toFixed(3)} of the limit${v.first ? `\n      ${v.first}` : ''}`);
+console.log(`${receipt.result}; evidence: ${receipt.evidence}${receipt.problems.map(p => `\n  ${p}`).join('')}`);
+if (receipt.result !== 'kernels-pass' || (hardware && receipt.evidence !== 'gpu-reported')) process.exitCode = 1;

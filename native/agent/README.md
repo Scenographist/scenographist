@@ -49,7 +49,8 @@ starts again from its inputs.
   time, scratch, memory, process or processor limit kills the recipe's process
   group. The last four are sampled, so a recipe can pass one briefly. Set them
   under `limits.recipe`; `usage.ts` holds the defaults. With a
-  `recipeCgroup` the kernel enforces them, apart from total processor time; see
+  `recipeCgroup` the kernel enforces them, with a limit on processors, and a
+  watchdog holds the run time without the agent; see
   [Limits on a recipe](../../docs/fleet-boot-posture.md#limits-on-a-recipe).
 - **Inputs and outputs.** Inputs are length- and sha256-checked before the
   recipe starts. Only contract-named outputs, regular files inside the attempt's

@@ -81,3 +81,30 @@ test('after a key is revoked, withdrawing its bundles ends their work and stops 
     await assert.rejects(fleet.agent());
   } finally { await fleet.stop(); }
 });
+
+test('revoking a key while its bundle runs a job ends the recipe, stops the agent and frees the job', { timeout: 60_000 }, async () => {
+  const fleet: FleetService = await startFleetService();
+  try {
+    await fleet.sql(`INSERT INTO fleet_release_signatures VALUES ('test','${fleet.runtimeSha256}','trial-key')`);
+    const { agent, config, lines } = await fleet.agent({ renewEveryMs: 100 });
+    const source = Buffer.from('input'), recipe = { id: 'fixture.copy', version: '1' };
+    const admitted = await fleet.admit('long', { schema: 'scenographist.fleet-assignment/v1', device: 'cpu', recipe, params: { steps: 190, stepMs: 100 },
+      inputs: [{ name: 'source', kind: 'scene-package', bytes: source.length, sha256: sha256(source) }], outputs: [{ name: 'copy', maxBytes: 1024, mediaType: 'application/json' }],
+      limits: { wallClockMs: 20_000, scratchBytes: 1024 * 1024, inputBytes: 1024 } }, { source });
+    assert.equal(admitted.status, 200, await admitted.text());
+    const running = agent.run(1);
+    while (!(await fleet.attempts('long')).length) await new Promise(r => setTimeout(r, 50));
+    await new Promise(r => setTimeout(r, 1000));
+    const began = Date.now();
+    assert.equal((await fleet.operate('key.revoke', 'trial-key')).status, 200);
+    await running.catch(() => {});
+    assert.ok(Date.now() - began < 10_000, `the agent went on for ${Date.now() - began} ms`);
+    assert.deepEqual(agent.results, []);
+    const [attempt] = await fleet.attempts('long');
+    assert.deepEqual([attempt.status, attempt.outcome], ['queued', 'expired'], lines.join('\n'));
+    await assert.rejects(fleet.agent(), 'no new node may enrol with this bundle');
+    const again = await fleet.agent({}, config).then(a => a.agent, () => null);
+    await again?.run(1).catch(() => {});
+    assert.equal((await fleet.attempts('long')).length, 1);
+  } finally { await fleet.stop(); }
+});

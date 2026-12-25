@@ -7,12 +7,23 @@ async fn open() -> (wgpu::Device, wgpu::Queue, serde_json::Value) {
     let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
     desc.backends = wgpu::Backends::VULKAN;
     let instance = wgpu::Instance::new(desc);
-    // Only a software device is acceptable here.
-    let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions { force_fallback_adapter: true, ..Default::default() }).await.expect("software adapter");
+    // A software device unless a real one was asked for. Never one in place of the other.
+    let power_preference = wgpu::PowerPreference::HighPerformance;
+    let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions { force_fallback_adapter: !crate::hardware(), power_preference, ..Default::default() }).await.expect("no adapter");
     let info = adapter.get_info();
-    assert_eq!(info.device_type, wgpu::DeviceType::Cpu, "not a software device");
+    assert_eq!(info.device_type != wgpu::DeviceType::Cpu, crate::hardware(), "not the kind of device asked for");
+    let kind = match info.device_type {
+        wgpu::DeviceType::Cpu => "cpu",
+        wgpu::DeviceType::DiscreteGpu => "discrete",
+        wgpu::DeviceType::IntegratedGpu => "integrated",
+        wgpu::DeviceType::VirtualGpu => "virtual",
+        wgpu::DeviceType::Other => "other",
+    };
+    let limits = adapter.limits();
     let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor::default()).await.expect("device");
-    (device, queue, json!({ "name": info.name, "type": "cpu", "driver": info.driver, "driverInfo": info.driver_info }))
+    (device, queue, json!({ "name": info.name, "type": kind, "driver": info.driver, "driverInfo": info.driver_info, "vendorId": info.vendor, "deviceId": info.device, "limits": {
+        "maxInvocationsPerWorkgroup": limits.max_compute_invocations_per_workgroup, "maxWorkgroupsPerDispatch": limits.max_compute_workgroups_per_dimension,
+        "maxStorageBindingBytes": limits.max_storage_buffer_binding_size } }))
 }
 
 pub fn run(jobs: &[Job]) -> Run {

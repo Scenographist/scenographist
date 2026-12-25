@@ -6,6 +6,7 @@ import * as ref from './reference';
 import type { Numbers } from './reference';
 
 export const SPEC = JSON.parse(readFileSync(new URL('./spec.json', import.meta.url), 'utf8')) as {
+  device: { subPixelPrecisionBits: number };
   dispatch: { maxInvocationsPerWorkgroup: number; maxWorkgroupsPerDispatch: number; maxStorageBindingBytes: number };
   fixtures: { seed: number; inputsSha256: string; expectedSha256: string };
   bands: { edgePixels: number; texel: number; displayCode: number };

@@ -167,7 +167,7 @@ async function simulate(service: typeof env) {
       if (!l) continue;
       const tenant = l.jobId.split("-")[0];
       if (l.attemptNumber === 1) (waits[tenant] ??= []).push(now - admitted.get(l.jobId)!);
-      const dropped = !abandoned && now > at + 8 * MINUTE;
+      const dropped: boolean = !abandoned && now > at + 8 * MINUTE;
       abandoned ||= dropped;
       m.job = { l, until: now + (dropped ? 40 : 20) * SECOND, dropped };
     }
