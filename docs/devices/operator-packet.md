@@ -295,11 +295,11 @@ These checks were reported by Session 09 on 9 December. The first three came wit
 | F1 | "Field actions" landmark | Buttons "Select Q" (pressed), "Measure M", "Note N" (unavailable with nothing selected), "More ⇧M". Record how ⇧ is spoken |
 | F2 | "Field selection" region, polite live | Choosing Screen announces "Screen" and its provenance tag; with nothing selected, "No object selected" |
 | F3 | Choose an object | As section 9; choosing a row closes the dialog and focus returns to "Select Q" |
-| F4 | More | Dialog "More tools", description "Existing Studio tools use this scene and selection."; the scene behind cannot be reached by swiping; "Close" returns focus to "More ⇧M" |
+| F4 | More | Dialog "More tools", description "Existing Studio tools use this scene and selection."; the scene above and the Field actions stay in use, and can be reached by swiping (#156); "Close" returns focus to "More ⇧M" |
 | F5 | Rotation with More open and "position x" focused | Focus stays on the field; Close stays visible and announced. |
 | F6 | Back with a sheet open | The sheet closes, Studio field mode and the selection stay, and focus returns to the opening action ("More ⇧M", "Measure M" or "Select Q"); record what is announced. |
 | F7 | Largest system text, landscape | Canvas keeps at least half the width; the shell top bar overflow belongs to the shell owner |
-| F8 | Measure | Dialog "Measure scene distance"; fields "Point A x" … "Point B z"; after "Measure coordinates" the polite status reads "Scene distance 5.0 m" |
+| F8 | Measure | Dialog "Measure scene distance"; fields "Point A x" … "Point B z"; after "Measure coordinates" the polite status reads "Scene distance 5.00 m" |
 
 ### Studio pointer device checks (#5, #137)
 

@@ -146,7 +146,7 @@ for (const size of phones) test(`the status line leaves the scene its height in 
         await page.getByRole('button', { name: /^Select/ }).tap();
         await page.getByRole('dialog').getByRole('button', { name: 'Bench', exact: true }).tap();
         await page.getByRole('button', { name: 'Dimensions', exact: true }).tap();
-        const sheet = page.getByRole('dialog', { name: 'More tools' }), width = sheet.getByLabel('size width', { exact: true });
+        const sheet = page.getByRole('dialog', { name: 'Dimensions of Bench' }), width = sheet.getByLabel('Width', { exact: true });
         await width.fill('2');await width.press('Enter');
         await expect(words).toContainText('1 change not saved yet');
         await sheet.getByRole('button', { name: 'Close', exact: true }).tap();

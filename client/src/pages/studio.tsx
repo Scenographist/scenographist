@@ -79,12 +79,18 @@ import {
 } from "@/components/studio/studio-states";
 import { rejectedPrimitive } from "@/components/studio/blockout";
 import { focusInspector, useStudioShortcuts } from "@/components/studio/studio-shortcuts";
+import { savedDetail, useSavedAt, useSourceTake, useToday } from "@/components/studio/saved-time";
 import { FieldStudio, type FieldPanel } from "@/components/studio/field-studio";
-import { useFieldNotes } from "@/components/studio/field-notes";
-import { useFieldSelection } from "@/components/studio/field-selection";
+import { useFieldMeasurement, useFieldNotes } from "@/components/studio/field-notes";
+import { measuredLength, type Measured } from "@/components/studio/measure-model";
+import { FieldDrafts } from "@/components/studio/field-drafts";
+import { describeEdits, GuidedReturnNotice, ReturnNotice, type GuidedReturn } from "@/components/studio/return-notice";
+import { usePlanZoom } from "@/components/studio/plan-zoom";
+import { useKeptSelection } from "@/components/studio/kept-selection";
 import { partParams } from "@/components/studio/part-view";
 import { closeSheetEntry } from "@/lib/sheet-history";
-import { PendingWalk, useStudioGuidanceCommand } from "@/components/studio/studio-guide";
+import { useFirstSteps } from "@/components/studio/first-steps";
+import { useStudioGuidanceCommand } from "@/components/studio/studio-guide";
 import { GuidedStudio, WorkspaceSwitch, type GuidedView } from "@/components/studio/guided-studio";
 import { readStudioWorkspace, requestedStudioWorkspace, storeStudioWorkspace, STUDIO_WORKSPACE_PARAM, type StudioWorkspace } from "@/components/studio/guided-model";
 import "@/components/lens";
@@ -164,8 +170,6 @@ export default function Studio() {
   const changeGuidedView=useCallback((view:GuidedView)=>{reopenCamera();setGuidedView(view);},[reopenCamera]);
   const guidedViewRef=useRef(guidedView);
   guidedViewRef.current=guidedView;
-  const [walkRequested,setWalkRequested]=useState<string|null>(null);
-  const walkDone=useCallback(()=>setWalkRequested(null),[]);
   const dockBar = useRef<HTMLDivElement>(null), dockContents = useRef<HTMLDivElement>(null);
   const [rehearsalRequested, setRehearsalRequested] = useState(false);
   const [journeyCue, setJourneyCue] = useState<(JourneyCue & { sceneId: string }) | undefined>();
@@ -206,6 +210,11 @@ export default function Studio() {
   // A copied take link opens the scene with that take selected (#10).
   const searchParams = new URLSearchParams(search);
   const fieldMode = searchParams.get("field") === "1";
+  // Not beside a change that waits for a choice: its own is not in what was saved.
+  const settled = !query.pending && !query.unsaved && !query.conflict && query.connection === "live";
+  // The take is one more request for each scene opened: only Guided, which always says it, asks.
+  const lastSave = useSavedAt(query.data, settled), lastTake = useSourceTake(query.data, guided && !fieldMode), savedAt = settled ? lastSave : undefined, sourceTake = settled ? lastTake : undefined;
+  useToday();
   // Runs after the commit that swapped the viewport: unmount cleanups (the old
   // viewport's final pose report) run before this parent effect.
   const cameraLayout=`${workspace}:${guidedView}:${fieldMode}`;
@@ -215,15 +224,36 @@ export default function Studio() {
     if(pose.current)setGoTo({...pose.current,key:`layout-${cameraLayout}-${Date.now()}`});
   },[cameraLayout]);
   useStudioGuidanceCommand(guided,changeGuidance,!fieldMode && !!id && !!query.data);
+  const first = useFirstSteps(account?.id, query.data ? id : undefined, { revision: query.data?.revision ?? 0, canUndo: query.canUndo, canRedo: query.canRedo, exporting: exportOpen,
+    guided: guided && !fieldMode, saving: !!query.pending || !!query.unsaved || !!query.conflict || !!query.refused });
   const [fieldPanel, setFieldPanel] = useState<FieldPanel>(null);
   const [commentObjectId, setCommentObjectId] = useState<string>();
   // #156: Field's measurement and drafts live here, so closing a sheet,
   // rotating or going Back to Studio keeps them. Field shares Guided's Plan/3D.
-  const [fieldMeasurement, setFieldMeasurement] = useState<number | null>(null);
+  const [fieldMeasurement, setFieldMeasurement] = useFieldMeasurement(query.data);
   const [fieldNotes, setFieldNote] = useFieldNotes(id);
   const [fieldReturn, setFieldReturn] = useState(false);
   const fieldNoteTarget = useRef<string | null>(null);
   const [edited, setEdited] = useState<ReadonlySet<string>>(() => new Set());
+  // #5: Guided remembers the scene it was left with, so that a return from
+  // Advanced can say what was kept and what changed there.
+  const [guidedReturn, setGuidedReturn] = useState<GuidedReturn | null>(null);
+  const guidedLeft = useRef<Scene>();
+  const wasGuided = useRef(guided);
+  useEffect(() => {
+    if (wasGuided.current === guided) return;
+    wasGuided.current = guided;
+    const now = query.data, left = guidedLeft.current;
+    guidedLeft.current = guided ? undefined : now;
+    setGuidedReturn(guided && now && left?.id === now.id
+      ? { sceneId: now.id, edits: describeEdits(left.objects, now.objects, selected), objects: JSON.stringify(now.objects) } : null);
+    if (guided) setFieldReturn(false);
+  }, [guided]);
+  const sceneObjects = query.data?.objects;
+  // The next edit, or an undo, makes the note untrue.
+  useEffect(() => {
+    if (guidedReturn && (guidedReturn.sceneId !== id || JSON.stringify(sceneObjects) !== guidedReturn.objects)) setGuidedReturn(null);
+  }, [guidedReturn, sceneObjects, id]);
   useEffect(() => { setCommentObjectId(undefined); setFieldPanel(null); setFieldMeasurement(null); setFieldReturn(false); setEdited(new Set()); }, [id]);
   const fieldEntry = useRef<HTMLButtonElement>(null);
   const wasField = useRef(fieldMode);
@@ -264,7 +294,8 @@ export default function Studio() {
     if (!id) return;
     setHeaderActions({
       rightElement: (
-        <Button variant="outline" size="sm" className="touch:min-h-11" onClick={() => setTakesOpen(true)}>
+        // At large text a phone's bar has no room for it: Scene tools, Field's More and Commands have it.
+        <Button variant="outline" size="sm" className="touch:min-h-11 large-text:max-lg:hidden" onClick={() => setTakesOpen(true)}>
           Takes <kbd className="ml-2">T</kbd>
         </Button>
       ),
@@ -354,7 +385,8 @@ export default function Studio() {
     pose.current = null;
     measuredJobs.current.clear();
   }, [id]);
-  useFieldSelection(account?.id, scene, fieldMode, selected, setSelected);
+  const restored = useRef<string | null>(null);
+  useKeptSelection(account?.id, scene, selected, setSelected, guided && !fieldMode ? restored : undefined);
   useEffect(() => {
     if (scene)
       void client.invalidateQueries({
@@ -623,6 +655,16 @@ export default function Studio() {
       .catch(() => measuredJobs.current.delete(job.id));
   };
   const selectedObject = scene.objects.find((o) => o.id === selected[0]);
+  // #156: Field's drafts, readable here and opened there.
+  const openInField = (panel: FieldPanel, objectId?: string) => {
+    if (objectId) setSelected([objectId]);
+    setFieldMode(true);
+    setFieldPanel(panel);
+  };
+  const fieldDrafts = (only?: string, className?: string) => (
+    <FieldDrafts scene={scene} notes={fieldNotes} measurement={fieldMeasurement} first={selected} only={only} className={className}
+      onOpenNote={(objectId) => openInField("note", objectId)} onOpenMeasurement={() => openInField("measure")} />
+  );
   fieldNoteTarget.current = selected.length === 1 && selectedObject?.visible ? selectedObject.id : null;
   const canIsolate =
     !isolated && !!selectedObject && selectedObject.kind !== "part" && selected.length === 1;
@@ -853,7 +895,7 @@ export default function Studio() {
         onComment={id => { setCommentObjectId(id); setShareOpen(true); }}
         onTakes={() => setTakesOpen(true)} onShare={openShare} onExport={openExport}
         jobs={objectJobs} disabled={query.pending} assetUrl={resolveAsset}
-        history={query} connection={query.connection} refused={query.refused?.message}
+        history={query} connection={query.connection} refused={query.refused?.message} savedAt={savedAt} take={sourceTake}
         view={guidedView} onViewChange={changeGuidedView} measurement={fieldMeasurement} onMeasurement={setFieldMeasurement}
         notes={fieldNotes} onNote={setFieldNote} goTo={goTo} onCamera={(p) => (pose.current = p)}
         inspector={<Inspector scene={scene} object={selectedObject} selection={selection} mode={mode} onSelect={setSelected} onEdit={edit} disabled={query.pending} />}
@@ -862,18 +904,13 @@ export default function Studio() {
       {guided ? <GuidedStudio
         scene={scene} selected={selected} tool={tool} mobile={mobile}
         onSelect={choose} setSelected={setSelected} onEdit={edit} disabled={query.pending} assetUrl={resolveAsset}
-        history={query} connection={query.connection} refusedMessage={query.refused?.message}
+        history={query} connection={query.connection} refusedMessage={query.refused?.message} savedAt={savedAt} take={sourceTake}
         refusedBanner={query.refused ? <RefusedEditBanner scene={scene} refused={query.refused}
           onConsole={() => { applyWorkspace("advanced", null); openConsole(); }} onDismiss={query.dismissRefused} /> : undefined}
         view={guidedView} onViewChange={changeGuidedView} goTo={goTo} onCamera={(p) => (pose.current = p)}
         onWorkspace={(value) => applyWorkspace(value)}
         onNext={(action) => {
-          if (action.id === "walk") {
-            setMode("Blockout");
-            setMobilePanel("Viewport");
-            applyWorkspace("advanced");
-            setWalkRequested(scene.id);
-          } else if (action.id === "export") openExport();
+          if (action.id === "export") openExport();
         }}
         tools={{
           onRehearse: () => { applyWorkspace("advanced", null); openRehearsal(); },
@@ -886,8 +923,15 @@ export default function Studio() {
         }}
         placeKeyAvailable={!buildSheetFor}
         guidedRef={guidedButton}
-        walkAvailable={scene.discipline === "game" && !walkRequested}
+        restored={restored}
+        noted={new Set(Object.keys(fieldNotes))}
+        fieldDrafts={fieldDrafts}
+        measured={fieldMeasurement}
+        onMeasured={setFieldMeasurement}
+        notice={guidedReturn && <GuidedReturnNotice scene={scene} selected={selected} tool={tool} back={guidedReturn} canUndo={query.canUndo}
+          onDismiss={() => { setGuidedReturn(null); guidedButton.current?.focus({ preventScroll: true }); }} />}
         edited={edited}
+        first={first}
       /> : <>
       {!short && header}
       <div className={`flex shrink-0 items-center gap-1 border-b ${mobile ? "overflow-x-auto p-1 [&>*]:shrink-0" : "flex-wrap p-2"}`} data-testid="studio-toolbar">
@@ -925,6 +969,11 @@ export default function Studio() {
             {query.unsaved ? "Not saved yet" : query.connection === "connecting" ? "Connecting…" : "Reconnecting · checking for saved changes…"}
           </span>
         )}
+        {/* Not a status: Advanced says what is not saved, and this stays quiet. */}
+        {scene && savedAt && !query.refused && (
+          // In what is left of the row: a row of its own would move the canvas at every edit.
+          <span data-testid="studio-saved" title={`Saved ${savedDetail(savedAt, sourceTake).full}`} className="hidden min-w-0 flex-[1_1_0%] truncate text-right text-xs text-muted-foreground lg:block">Saved {savedDetail(savedAt, sourceTake).full}</span>
+        )}
         {short && header}
         {query.pending && !query.unsaved && (
           <span role="status" className="ml-auto text-xs">
@@ -947,7 +996,7 @@ export default function Studio() {
                   onAddWorld={addWorld}
                   selected={selected}
                   onSelect={choose}
-                  onEdit={(ops) => void query.edit(ops)}
+                  onEdit={edit}
                   disabled={query.pending}
                   isolated={isolated}
                   onIsolate={setIsolated}
@@ -966,7 +1015,9 @@ export default function Studio() {
               ) : null}
               {/* A selected CAD part keeps its comparison while the phone shows the viewport. */}
               {(mobilePanel === "Inspector" || selectedObject?.kind === CAD_KIND) && (
-                <div className="h-full" hidden={mobilePanel !== "Inspector"}>
+                <div className={mobilePanel === "Inspector" ? "flex h-full flex-col" : "hidden"} hidden={mobilePanel !== "Inspector"}>
+                  {fieldDrafts(undefined, "max-h-[40%] shrink-0 overflow-y-auto border-b p-2")}
+                  <div className="min-h-0 flex-1">
                   <Inspector
                     active={mobilePanel === "Inspector"}
                     scene={scene}
@@ -976,9 +1027,10 @@ export default function Studio() {
                     mode={mode}
                     onSelect={setSelected}
                     onIsolate={canIsolate ? setIsolated : undefined}
-                    onEdit={(ops) => void query.edit(ops)}
+                    onEdit={edit}
                     disabled={query.pending}
                   />
+                  </div>
                 </div>
               )}
             </div>
@@ -992,7 +1044,7 @@ export default function Studio() {
                 onAddWorld={addWorld}
                 selected={selected}
                 onSelect={choose}
-                onEdit={(ops) => void query.edit(ops)}
+                onEdit={edit}
                 disabled={query.pending}
                 isolated={isolated}
                 onIsolate={setIsolated}
@@ -1013,6 +1065,9 @@ export default function Studio() {
             </ResizablePanel>
             <ResizableHandle withHandle aria-label="Resize viewport and inspector" />
             <ResizablePanel id="studio-inspector" defaultSize={25} minSize={15}>
+              <div className="flex h-full flex-col">
+              {fieldDrafts(undefined, "max-h-[40%] shrink-0 overflow-y-auto border-b p-2")}
+              <div className="min-h-0 flex-1">
               <Inspector
                 scene={scene}
                 generate={generate}
@@ -1021,9 +1076,11 @@ export default function Studio() {
                 mode={mode}
                 onSelect={setSelected}
                 onIsolate={canIsolate ? setIsolated : undefined}
-                onEdit={(ops) => void query.edit(ops)}
+                onEdit={edit}
                 disabled={query.pending}
               />
+              </div>
+              </div>
             </ResizablePanel>
           </ResizablePanelGroup>
         )}
@@ -1066,7 +1123,7 @@ export default function Studio() {
             ) : dock === "Materials" ? (
               <MaterialPalette
                 scene={scene}
-                onEdit={(ops) => void query.edit(ops)}
+                onEdit={edit}
                 onSelect={setSelected}
                 disabled={query.pending}
                 onDressMode={toDressMode}
@@ -1090,7 +1147,6 @@ export default function Studio() {
       </>}</>}
       <EditConflictBanner scene={scene} conflict={query.conflict} busy={query.pending || !!query.unsaved}
         onSave={() => void query.resolveConflict()} onKeep={query.dismissConflict} />
-      <PendingWalk sceneId={scene.id} requested={walkRequested} onDone={walkDone} />
       <TakesPanel
         scene={scene}
         open={takesOpen}
@@ -1109,6 +1165,7 @@ export default function Studio() {
         showReview
         focusReview={linkedReview}
         commentObjectId={fieldMode ? commentObjectId : undefined}
+        commentDraft={commentObjectId && fieldNotes[commentObjectId]}
       />
       <ExportDialog
         scene={scene}
@@ -1144,20 +1201,19 @@ export default function Studio() {
 
 /** #156: after Back from Field, say what was kept; the workspace itself is as it was. */
 function FieldReturnNotice({ scene, selected, view, measurement, drafts, onDismiss }: {
-  scene: Scene; selected: string[]; view?: "perspective" | "plan"; measurement: number | null; drafts: number; onDismiss: () => void;
+  scene: Scene; selected: string[]; view?: "perspective" | "plan"; measurement: Measured | null; drafts: number; onDismiss: () => void;
 }) {
   const object = selected.length === 1 ? scene.objects.find((o) => o.id === selected[0]) : undefined;
   const name = object ? (object.kind === "part" ? partParams(object).name : object.name) : undefined;
+  const zoom = usePlanZoom(scene.id);
   const kept = [
     view && (view === "plan" ? "Plan" : "3D"),
+    zoom !== 100 && view !== "perspective" ? `${view ? "" : "Plan "}zoom ${zoom}%` : undefined,
     name ? `${name} selected` : selected.length > 1 ? `${selected.length} objects selected` : undefined,
-    measurement !== null ? `${formatLength(measurement)} measurement` : undefined,
+    measurement !== null ? `${measuredLength(measurement.metres)} measurement` : undefined,
     drafts ? `${drafts} draft ${drafts === 1 ? "note" : "notes"}` : undefined,
   ].filter(Boolean);
   return (
-    <div role="status" data-testid="field-return-notice" className="flex flex-wrap items-center gap-2 border-b bg-card px-3 py-1 text-xs">
-      <span className="min-w-0 flex-1">Back from Field{kept.length ? ` · ${kept.join(", ")} kept` : ""}</span>
-      <Button size="sm" variant="ghost" className="min-h-9" onClick={onDismiss}>Dismiss</Button>
-    </div>
+    <ReturnNotice testId="field-return-notice" onDismiss={onDismiss}>Back from Field{kept.length ? ` · ${kept.join(", ")} kept` : ""}</ReturnNotice>
   );
 }

@@ -3,6 +3,7 @@ import { Link, useLocation, useSearch } from "wouter";
 import {
   ArrowLeft,
   AudioLines,
+  Command,
   Check,
   CircleHelp,
   ChevronDown,
@@ -23,6 +24,8 @@ import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbP
 import { accountDisplayName, accountInitials } from "@/lib/account-identity";
 import { Button } from "@/components/ui/button";
 import { AppClock } from "@/components/app-chrome";
+import { openCommands } from "@/components/command-palette";
+import { useLargeText } from "@/hooks/use-large-text";
 import { useAuth } from "@/hooks/use-auth";
 import { isSuperAdmin } from "@/components/admin/api";
 import { SCENE_BRIEF_COMMAND, registerShortcut, useShortcut, useShortcuts } from "@/lib/shortcuts";
@@ -118,7 +121,7 @@ const rowClass =
 export function WorkspaceChooser() {
   const { location, current, sceneId, label: routeLabel } = useShellLocation();
   // On Scenes the breadcrumb already names the page; the chooser names its job.
-  const label = onScenes(location) ? "Workspace" : routeLabel;
+  const label = onScenes(location) ? "Workspace" : routeLabel, large = useLargeText();
   const { user } = useAuth();
   const operator = isSuperAdmin(user);
   const [open, setOpen] = useState(false);
@@ -147,7 +150,7 @@ export function WorkspaceChooser() {
           data-testid="button-workspace-chooser"
           className="inline-flex min-w-0 h-11 md:h-8 items-center gap-1.5 rounded-sm border border-border bg-card px-2 text-xs text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         >
-          <span className="truncate">{label}</span>
+          <span className="truncate">{large ? label.replace(/^Experience /, "") : label}</span>
           <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
         </button>
       </PopoverTrigger>
@@ -312,6 +315,7 @@ export function MoreMenu() {
   const trigger = useRef<HTMLButtonElement>(null);
   const toSheet = useRef(false);
   const sceneBrief = useShortcuts().find((c) => c.id === SCENE_BRIEF_COMMAND && c.enabled?.() !== false);
+  const large = useLargeText();
   const [location, navigate] = useLocation();
   const { user } = useAuth();
   useShortcut({ id: "shell-more", label: "Open More: apps, draw, voice, jobs, account", key: "", run: useCallback(() => setOpen(true), []), group: "Shell" });
@@ -341,6 +345,7 @@ export function MoreMenu() {
     trigger.current?.focus();
     close();
   };
+  const pickCommands = () => { pickSheet(); openCommands(); };
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -356,7 +361,7 @@ export function MoreMenu() {
           <MoreHorizontal className="h-4 w-4" aria-hidden />
           {/* The name lists what the panel holds at this width. */}
           <span className="sr-only">
-            More: <span className="md:hidden">new scene, </span>{sceneBrief && <span className="min-[900px]:hidden">scene brief, </span>}apps, draw, voice, jobs, account
+            More: {large && <span className="lg:hidden">commands, </span>}<span className="md:hidden">new scene, </span>{sceneBrief && <span className="min-[900px]:hidden">scene brief, </span>}apps, draw, voice, jobs, account
           </span>
         </Button>
       </PopoverTrigger>
@@ -384,6 +389,15 @@ export function MoreMenu() {
       >
         <nav aria-label="More">
           <ul className="flex flex-col gap-0.5">
+            {/* At large text on a phone its button leaves the bar (#137). */}
+            {large && <li className="lg:hidden">
+              <button type="button" className={rowClass} aria-haspopup="dialog" data-testid="menu-commands" onClick={pickCommands}>
+                <span className="flex items-center gap-2">
+                  <Command className="h-4 w-4 text-muted-foreground" aria-hidden />
+                  Commands
+                </span>
+              </button>
+            </li>}
             {/* Phones only: from md up New scene is always in the top bar. */}
             <li className="md:hidden">
               <MoreLink href="/projects/new" testId="menu-new-scene" onPick={pickSheet}>

@@ -11,6 +11,7 @@ import {
   CommandGroup,
 } from "@/components/ui/command";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { Command as CommandIcon } from "lucide-react";
 
 const WorkflowSearch = lazy(() => import("./workflow-search"));
@@ -21,10 +22,19 @@ export const GLOBAL_SHORTCUTS = [
   { label: "This list", key: "?" },
   { label: "Close · cancel", key: "esc" },
 ] as const;
-export function CommandPalette() {
+/** Opens the palette from elsewhere: More has it where the bar has no room for its button. */
+let show: (() => void) | undefined;
+export const openCommands = () => show?.();
+
+/** className: where More takes over from the button at large text. */
+export function CommandPalette({ className }: { className?: string }) {
   const commands = useShortcuts(),
     [open, setOpen] = useState(false),
     [help, setHelp] = useState(false), [tasks, setTasks] = useState(false);
+  useLayoutEffect(() => {
+    show = () => setOpen(true);
+    return () => { show = undefined; };
+  }, []);
   useLayoutEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const toggle = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k";
@@ -59,7 +69,7 @@ export function CommandPalette() {
   }, [open, help, tasks]);
   return (
     <>
-      <Button type="button" variant="outline" size="sm" className="h-11 min-w-11 md:h-8 md:min-w-0" aria-label="Open commands ⌘K" aria-haspopup="dialog" aria-expanded={open || help} aria-keyshortcuts="Control+K Meta+K" onClick={() => setOpen(true)}>
+      <Button type="button" variant="outline" size="sm" className={cn("h-11 min-w-11 md:h-8 md:min-w-0", className)} aria-label="Open commands ⌘K" aria-haspopup="dialog" aria-expanded={open || help} aria-keyshortcuts="Control+K Meta+K" onClick={() => setOpen(true)}>
         <CommandIcon aria-hidden />
         <span className="hidden sm:inline">Commands</span>{" "}<kbd aria-hidden="true" className="hidden sm:inline ml-2 text-xs">⌘K</kbd>
       </Button>

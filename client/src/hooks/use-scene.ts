@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getQueryFn } from "@/lib/queryClient";
 import { errorStatus } from "@/lib/request-reason";
+import { savedKey, type SavedEdit } from "@/components/studio/saved-time";
 import { sceneOutboxes } from "@/lib/scene-outbox";
 import { SCENE_HAS_BRIEF_HEADER } from "@shared/scene-creation";
 import {
@@ -100,6 +101,8 @@ export function useScene(id: string | undefined) {
             return;
           }
           if (!event.revision) return;
+          // Also for an edit made here: the server says when it was saved.
+          if (typeof event.time === "string") client.setQueryData<SavedEdit | null>(savedKey(id), (was) => (was && was.revision > event.revision ? was : { revision: event.revision, time: event.time }));
           if (outbox.busy) return;
           client.setQueryData<Scene>(["/api/scenes", id], (current) => {
             if (!current) return current;

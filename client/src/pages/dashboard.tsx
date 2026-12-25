@@ -3,6 +3,7 @@
 // on the last saved scene, then New scene. Every start opens the one New scene
 // sheet (#353); the brief opens it at its Breakdown step. Filters, Needs you
 // and usage fold into Scene options. This page creates no scene itself.
+import { markFirstRun } from "@/components/studio/first-steps-model";
 import { briefLengthRefusal, briefLongEnough } from "@shared/brief-policy";
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { Link } from "wouter";
@@ -924,6 +925,9 @@ export default function Dashboard() {
   // A brief that was showing when the page was left shows again with its kept text (#514).
   useEffect(() => setBriefOpen(!!readKeptBrief(accountId)?.open), [accountId]);
   const { pendingCreation, refusedCreations } = useFreeSceneRecovery();
+  // Only what the list says now: a cached empty list, on the way back from the first scene, is not a first run.
+  const noScenes = scenes.isSuccess && !scenes.isFetching ? scenes.data.length === 0 : null;
+  useEffect(() => { if (noScenes !== null) markFirstRun(accountId, noScenes); }, [accountId, noScenes]);
   useEffect(() => {
     if (latest) rememberLastScene(accountId, latest);
   }, [latest, accountId]);

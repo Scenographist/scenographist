@@ -14,11 +14,10 @@ import { Playback, type PlaybackEvent } from "@shared/playback/engine";
 import { readScore, type Score, type Trigger } from "@shared/playback/score";
 import { insideZone, resolveTargets, snapshotTargets } from "@shared/playback/targets";
 import { addStopFade, cueAtPlayhead, cueSheet, cueTick, EditHistory, formatTimecode, orderedCues, parseTimecode, reopenPin, retime, setChange, setLoop, setTrigger, snapTick, type EditResult, type PlaybackPin } from "@shared/playback/authoring";
-import { framesToTicks, msToTicks, ticksToFrames } from "@shared/playback/ticks";
+import { framesToTicks, ticksToFrames } from "@shared/playback/ticks";
+import { browserClock, useTransportClock, type Clock } from "./transport-clock";
 
-export interface Clock { now(): number; request(cb: () => void): number; cancel(id: number): void }
-const browserClock: Clock = { now: () => performance.now(), request: (cb) => requestAnimationFrame(cb), cancel: (id) => cancelAnimationFrame(id) };
-const MAX_DISPLAY_GAP_MS = 1000;
+export type { Clock };
 /** The review boundary: create a comment pinned to a take, cue and tick. */
 export interface ReviewBoundary { pin(pin: PlaybackPin): Promise<void> }
 
@@ -95,48 +94,11 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
     setMessage({ text: `${dir === "undo" ? "Undid" : "Redid"} ${label}`, kind: "status" });
   };
 
-  useEffect(() => {
-    if (!playing) return;
-    const start = clock.now();
-    let last = start, consumed = 0, id = 0;
-    const suspend = () => {
-      if (!playback.current.playing) return;
-      playback.current.apply({ kind: "pause" });
-      interruption.current = true;
-      setInterrupted(true);
-      setCaptions([]);
-      clock.cancel(id);
-      sync();
-    };
-    const visibility = () => { if (document.visibilityState === "hidden") suspend(); };
-    const frame = () => {
-      if (!playback.current.playing) return;
-      const now = clock.now();
-      if (!Number.isFinite(now) || !Number.isFinite(last) || now < last || now - last > MAX_DISPLAY_GAP_MS || document.visibilityState === "hidden") {
-        suspend();
-        return;
-      }
-      // Convert the absolute elapsed position once. Subtracting two rounded
-      // positions preserves sub-tick residue across irregular display frames.
-      const elapsed = msToTicks(now - start);
-      const previousEvents = playback.current.events.length;
-      playback.current.advance(elapsed - consumed);
-      captureCues(previousEvents);
-      consumed = elapsed;
-      last = now;
-      sync();
-      if (playback.current.playing) id = clock.request(frame);
-    };
-    document.addEventListener("visibilitychange", visibility);
-    window.addEventListener("pagehide", suspend);
-    id = clock.request(frame);
-    visibility();
-    return () => {
-      clock.cancel(id);
-      document.removeEventListener("visibilitychange", visibility);
-      window.removeEventListener("pagehide", suspend);
-    };
-  }, [playing, clock]);
+  useTransportClock({
+    playback, playing, clock,
+    onAdvance: (previousEvents) => { captureCues(previousEvents); sync(); },
+    onSuspend: () => { interruption.current = true; setInterrupted(true); setCaptions([]); sync(); },
+  });
 
   useEffect(() => {
     if (!openAt) return;

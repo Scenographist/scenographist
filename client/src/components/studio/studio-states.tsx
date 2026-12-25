@@ -136,7 +136,7 @@ export function RefusedEditBanner({
       </ul>
       <p>{refused.message}</p>
       <p className="text-muted-foreground">The scene is as it was before this edit.</p>
-      <div className="flex gap-2 pt-1">
+      <div className="flex flex-wrap gap-2 pt-1">
         <Button size="sm" className="touch:min-h-11" variant="outline" onClick={onConsole}>
           Open console
         </Button>
