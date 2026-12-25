@@ -16,7 +16,10 @@ import type { Env } from "../env";
 import type { GenerationMessage } from "../queue";
 import { SubmissionUnknown } from "../lib/providerHttp";
 import {
+  ACCEPTED_NOT_CLEARED,
+  ACCEPTED_NOT_CONFIGURED,
   PROCESSING_INTERRUPTED,
+  PROCESSING_TIMED_OUT,
   PROVIDER_OUTCOME_UNKNOWN,
   requiresReconciliation,
   SUBMISSION_INTERRUPTED,
@@ -26,6 +29,7 @@ import { executionRefused, HOSTED_OFF_RUNNING } from "../services/executionPolic
 import { priceFor } from "../services/pricing";
 import { copyProviderAsset } from "../lib/providerAsset";
 import { assertJobSource } from "../services/jobSource";
+import { settleJobCredits } from "../services/job-credits";
 import {
   abandonExportPackage,
   recoverExportPackage,
@@ -280,6 +284,7 @@ export class GenerationJob implements DurableObject {
       await this.fail(
         job,
         error instanceof Error ? error.message : "The source is unavailable",
+        { reconciliation: true },
       );
       return;
     }
@@ -294,7 +299,8 @@ export class GenerationJob implements DurableObject {
     } catch {
       await this.fail(
         job,
-        "Provider clearance or recorded price is unavailable",
+        ACCEPTED_NOT_CLEARED,
+        { reconciliation: true },
       );
       return;
     }
@@ -306,7 +312,7 @@ export class GenerationJob implements DurableObject {
     if (!adapter || !key) {
       await this.fail(job, executionRefused(this.env, job.provider)
         ? HOSTED_OFF_RUNNING
-        : "Generation is not configured for this provider");
+        : ACCEPTED_NOT_CONFIGURED, { reconciliation: true });
       return;
     }
 
@@ -330,14 +336,22 @@ export class GenerationJob implements DurableObject {
     }
 
     const active = await this.env.DB.prepare(
-      "SELECT status FROM generation_jobs WHERE id = ?",
+      "SELECT status, error FROM generation_jobs WHERE id = ?",
     )
       .bind(job.jobId)
-      .first<{ status: string }>();
+      .first<{ status: string; error: string | null }>();
     if (
       !active ||
       (active.status !== "queued" && active.status !== "running")
     ) {
+      // Cancelled while the provider was starting its next paid stage: keep
+      // that stage's identity on the row and ask the provider to stop it.
+      if (result.next && (active?.status === "cancelled" || active?.error === "Cancelled")) {
+        await this.env.DB.prepare("UPDATE generation_jobs SET provider_job_id = ? WHERE id = ? AND user_id = ?")
+          .bind(result.next.taskId, job.jobId, job.userId)
+          .run();
+        await this.stopRemote({ ...job, ...result.next });
+      }
       await this.state.storage.deleteAlarm();
       await this.state.storage.deleteAll();
       return;
@@ -531,7 +545,7 @@ export class GenerationJob implements DurableObject {
     const attempts = job.attempts + 1;
 
     if (attempts >= MAX_ATTEMPTS) {
-      await this.fail(job, "Generation timed out");
+      await this.fail(job, PROCESSING_TIMED_OUT, { reconciliation: true });
       return;
     }
 
@@ -733,7 +747,10 @@ export class GenerationJob implements DurableObject {
       console.error(`Job ${job.jobId} store failed`);
       await this.fail(job, "Could not store the generated files", { settledHere });
       await this.discardUnadmitted();
+      return;
     }
+    // Only once the result is in the scene: until then the job can still fail.
+    await settleJobCredits(this.env, job.userId, job.jobId);
   }
 
   private async fail(
@@ -753,11 +770,11 @@ export class GenerationJob implements DurableObject {
     await this.endJob();
     if (!failed.meta.changes) return;
     await this.notify(job, "failed", job.progress ?? 0, message);
-    if (reconciliation) return;
     const adapter = findAdapter(job.kind, job.provider);
     await adapter
       ?.failed?.(this.env, job, message)
       .catch((e) => console.error(`Job ${job.jobId} failure hook failed:`, e));
+    await settleJobCredits(this.env, job.userId, job.jobId);
   }
 
   /** Tell open editors of the job's scene; never fails the job. */

@@ -69,7 +69,7 @@ The credits are reserved first. A usable image settles the full price. A failure
 
 **Spend ceiling (#547).** `spendCeiling` in `worker/services/pricing.ts` holds the most credits one account, and all accounts together, may spend in a rolling number of days. It is checked in the statement that reserves the credits, so simultaneous requests cannot pass it together. Unresolved reservations always count, however old, so one that nobody settles uses up part of the ceiling and keeps the admin recovery report at "degraded". A request the model answered counts even when no image could be saved, though the person is not charged. Breakdown and scene-command requests reserve no credits, so the ceiling does not cover them. None is approved, so images stay off even with a price.
 
-3D from a prompt (`mode` 3D or CAD) is refused, and an old job of that kind cannot be retried. Objects and worlds in Studio are refused with `price_missing` until the owner approves their prices: they are provisional, and a Studio job does not reserve credits or count towards the ceiling yet (`studioJobs` in `pricing.ts`). Jobs already queued still finish.
+3D from a prompt (`mode` 3D or CAD) is refused, and an old job of that kind cannot be retried. Objects and worlds in Studio are refused with `price_missing` until the owner approves their prices: they are provisional (`studioJobs` in `pricing.ts`). After that they are refused with `ceiling_missing` until a spend ceiling is approved. Each job then reserves its price and counts towards the ceiling ([credit-lifecycle.md](credit-lifecycle.md)).
 
 To offer images, the owner approves a price, adds one `image` / `workersai` row to `worker/services/pricing.ts`, approves a spend ceiling there, and funds balances.
 

@@ -262,6 +262,8 @@ export function evaluateCapabilities(
     // The same order as quoteJob: a missing key is named first.
     else if (PRICED_JOBS.has(s.id.split(".")[1]) && s.area === "generation" && !studioJobs.approved)
       [state, reason] = ["disabled", "price_missing"];
+    else if (PRICED_JOBS.has(s.id.split(".")[1]) && s.area === "generation" && studioJobs.charge && !approvedCeiling())
+      [state, reason] = ["disabled", "ceiling_missing"];
     else if (s.model && !(decision = assistanceModelDecision(s.model.id, s.model.role)).ok)
       [state, reason] = ["disabled", decision.reason];
     else if (s.provider && failing.has(s.provider))

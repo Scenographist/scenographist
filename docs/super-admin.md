@@ -211,7 +211,9 @@ nothing releases the credits on its own. `evidence` says what was checked and
 where, under the same rules as a grant `reason`. It is saved in the audit trail
 as `admin.settle-credits`, in the same transaction as the settlement. A
 settlement cannot be changed afterwards. An admin cannot settle their own
-credits, and only images, which have one fixed price, can be settled here.
+credits, and only images and Studio jobs, which have one fixed price each, can be
+settled here. A Studio job that is still queued or running is not listed.
+[credit-lifecycle.md](credit-lifecycle.md) says which endings leave credits reserved.
 
 The console shows this under **Held credits**. It asks what the records show,
 says what that does to the person's balance, and asks once more before sending.

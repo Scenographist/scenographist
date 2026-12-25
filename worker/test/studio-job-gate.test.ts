@@ -37,7 +37,7 @@ afterEach(() => {
 });
 
 it("is committed switched off", () => {
-  expect(pricingSource).toContain("export const studioJobs = { approved: false };");
+  expect(pricingSource).toContain("export const studioJobs = { approved: false, charge: true };");
 });
 
 it("refuses objects, whole scenes and worlds before anything is saved or queued", async () => {
