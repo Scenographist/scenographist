@@ -26,7 +26,7 @@ States are evaluated in this order; the first that applies wins.
 
 | State | Reasons | Meaning | `since` |
 | --- | --- | --- | --- |
-| `disabled` | `terms_blocked`, `terms_unconfirmed`, `not_offered`, `price_missing` | Off on purpose, the same in every environment. Each is a refusal a route already enforces. | Date the provider register row was checked, else null |
+| `disabled` | `terms_blocked`, `terms_unconfirmed`, `not_offered`, `price_missing`, `ceiling_missing` | Off on purpose, the same in every environment. Each is a refusal a route already enforces. | Date the provider register row was checked, else null |
 | `unconfigured` | `setting_missing`, `binding_missing` | A setting (secret or variable) or a binding this environment needs is absent. | null |
 | `disabled` | `runtime_not_permitted`, `model_retired`, `model_not_allowed` | The binding is present, but the runtime policy forbids hosted inference (the #372 draft of 2026-12-12; the local adapter refuses every hosted host), or the model it would be asked for is retired at the catalog or is not on the assistance model list (`assistanceModels.ts`, [assistance-models.md](assistance-models.md)). Checked after the binding, so an absent binding still reads `binding_missing`. The message names the manual path: "You can still write it by hand." | null |
 | `unavailable` | `provider_failing` | Allowed and configured, but the provider's last 3 finished jobs in the last 30 minutes all failed. Informational: requests are not refused because of it. | Finish time of the first of those failures |
@@ -57,17 +57,21 @@ Generation capabilities are listed per registered adapter (`generation.<kind>.<p
 | Refusal | `details.reason` |
 | --- | --- |
 | 503: not offered here, or no approved price | the inventory's reason, `price_missing` today |
+| 503: no approved spend ceiling | `ceiling_missing` |
 | 409: no confirmation | `confirmation_required` |
 | 409: the price is not the current one | `price_changed` |
 | 402: no funded balance, or too little left | `unfunded`, `insufficient` |
+| 429: the account, or everyone together, reached the spend ceiling | `spend_ceiling` |
 | 409: the id was used for a different request | `operation_reused` |
 | 409: the same request again | `already_submitted` while it is unresolved, `already_finished` after |
 
-The credits are reserved first. A usable image settles the full price, and any failure releases it. If the Worker stops midway, the credits stay reserved until someone resolves them. Nothing clears them automatically yet.
+The credits are reserved first. A usable image settles the full price, and any failure releases it. If the Worker stops midway, the credits stay reserved until someone resolves them, and nothing clears them automatically. After 15 minutes the account sees them under Settings, and the admin recovery report counts them. There is no action to resolve one: who may settle an unknown charge is an owner decision.
+
+**Spend ceiling (#547).** `spendCeiling` in `worker/services/pricing.ts` holds the most credits one account, and all accounts together, may spend in a rolling number of days. It is checked in the statement that reserves the credits, so simultaneous requests cannot pass it together. Unresolved reservations always count, however old, so one that nobody resolves uses up part of the ceiling and keeps the admin recovery report at "degraded". An image that was made but could not be saved is not charged, and still counts. Breakdown and scene-command requests reserve no credits, so the ceiling does not cover them. None is approved, so images stay off even with a price.
 
 3D from a prompt (`mode` 3D or CAD) is refused, and an old job of that kind cannot be retried. Object generation in Studio is unchanged.
 
-To offer images, the owner approves a price, adds one `image` / `workersai` row to `worker/services/pricing.ts`, and funds balances.
+To offer images, the owner approves a price, adds one `image` / `workersai` row to `worker/services/pricing.ts`, approves a spend ceiling there, and funds balances.
 
 ## Route refusals
 

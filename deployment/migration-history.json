@@ -148,6 +148,10 @@
     {
       "name": "0038_project_media_versions.sql",
       "sha256": "c831dfcdf932b5a4f0ae4f65edd240a778fd0ff84fe086871bd280e9158d5baf"
+    },
+    {
+      "name": "0040_credit_reservation_time.sql",
+      "sha256": "20211f1c973993bc076dc1a4983256da80fd73f698f2c308ee922826f4346a39"
     }
   ],
   "durableObjects": [

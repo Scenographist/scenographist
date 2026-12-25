@@ -14,7 +14,7 @@ import { allAdapters } from "../services/adapters";
 import { overrideProvider, type ProviderId } from "../services/providers";
 import { executionRefused, HOSTED_OFF, HOSTED_OFF_RUNNING } from "../services/executionPolicy";
 import { insertJob } from "../services/jobs";
-import { priceTable } from "../services/pricing";
+import { priceTable, spendCeiling } from "../services/pricing";
 import type { Scene } from "../../shared/scene";
 
 const SETTINGS = {
@@ -137,9 +137,10 @@ it("refuses every submission with no call, job, message or reservation", async (
 });
 
 it("control: with the policy off, the same submissions call a model or queue a job", async () => {
-  // Synthetic price and balance: the image routes also need both (#838).
+  // Synthetic price, ceiling and balance: the image routes need all three (#838, #547).
   priceTable.push({ kind: "image", provider: "workersai", quality: "draft", credits: 1, minutes: 1 });
-  restore.push(() => priceTable.pop());
+  spendCeiling.approved = { accountCredits: 10, totalCredits: 10, days: 30 };
+  restore.push(() => { priceTable.pop(); spendCeiling.approved = null; });
   await env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, 2000000)").bind(user.id).run();
   const send = await submissions(true);
   for (const name of ["generate image", "chat message"] as const) {
