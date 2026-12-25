@@ -112,11 +112,39 @@
       ]
     },
     {
+      "name": "no lower bound",
+      "patch": {
+        "mastery": { "threshold": 0.75, "minTasks": 3 }
+      },
+      "codes": [
+        "missing-field"
+      ]
+    },
+    {
+      "name": "a lower bound of zero",
+      "patch": {
+        "mastery": { "threshold": 0.75, "minTasks": 3, "minLowerBound": 0 }
+      },
+      "codes": [
+        "lower-bound"
+      ]
+    },
+    {
+      "name": "a lower bound at the threshold",
+      "patch": {
+        "mastery": { "threshold": 0.75, "minTasks": 3, "minLowerBound": 0.75 }
+      },
+      "codes": [
+        "lower-bound"
+      ]
+    },
+    {
       "name": "threshold out of range",
       "patch": {
         "mastery": {
           "threshold": 1.5,
-          "minTasks": 3
+          "minTasks": 3,
+          "minLowerBound": 0.4
         }
       },
       "codes": [
