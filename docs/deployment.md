@@ -223,6 +223,8 @@ The owner must obtain both gated checkpoint permissions, use an authorized Linux
 
 ## Rollback
 
+The step-by-step check and the table of what can be undone: [deployed-release-acceptance.md](deployed-release-acceptance.md).
+
 Record the previous known-good version before any change. Confirm code compatibility with current D1/DO schema, queued jobs and static assets. Rollback restores Worker code/routing, not connected data. Do not combine code rollback with an unreviewed database rewind. Use the exact selected target and reviewed version:
 
 ```sh
