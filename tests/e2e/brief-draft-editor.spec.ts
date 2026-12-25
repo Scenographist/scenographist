@@ -1,4 +1,6 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
 import { fixtureOwner } from "./fixture-auth";
 import { briefDestinationKnown } from "./brief-destination";
 import type { BriefDraft } from "../../shared/brief-draft";
@@ -91,3 +93,55 @@ test("save, reopen and complete an interrupted experiential draft using the real
     await reopened.close();
   }
 });
+
+for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+  test(`conflicting sources show where each value was read at ${width} px`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height });
+    await fixtureOwner(context, `source-region-${width}`);
+    const { id } = await (await context.request.post("/api/projects", { data: { title: "Plan and sketch", category: "stage-design", chatType: "concept" } })).json() as { id: string };
+    const text = "Pavilion with one opening. The sketch note says the opening is 2.20 m wide, beside a low bench.";
+    const start = text.indexOf("2.20 m wide"), locators = [];
+    const upload = async (contentType: string, data: Buffer) => {
+      const file = await context.request.post(`/api/projects/${id}/files`, { headers: { "content-type": contentType, "x-filename": "reference" }, data });
+      expect(file.status(), await file.text()).toBe(201);
+      return (await file.json() as { id: string }).id;
+    };
+    const { PDFDocument } = await import("pdf-lib");
+    const pdf = await PDFDocument.create();
+    for (let i = 0; i < 3; i++) pdf.addPage();
+    locators.push(
+      { kind: "pdf", fileId: await upload("application/pdf", Buffer.from(await pdf.save())), page: 3, region: { left: .1, top: .2, right: .6, bottom: .5 } },
+      { kind: "brief-text", start, end: start + 11 },
+      { kind: "image", fileId: await upload("image/png", readFileSync("client/public/favicon.png")), region: { left: .25, top: .5, right: .75, bottom: 1 } },
+    );
+    const saved = await context.request.put(`/api/projects/${id}/brief-draft`, { data: { baseVersion: 0, mutationId: crypto.randomUUID(), brief: text, discipline: null, references: [], fields: {} } });
+    expect(saved.status(), await saved.text()).toBe(201);
+    const intents = [{ role: "dimension", axis: "width", metres: 2, metresPerUnit: 1 }, { role: "dimension", axis: "width", metres: 2.2, metresPerUnit: 1 }, { role: "palette", description: "Warm timber" }];
+    for (const [i, locator] of locators.entries()) {
+      const bound = await context.request.post(`/api/projects/${id}/brief-draft/assertions`, { data: { baseVersion: i + 1, mutationId: crypto.randomUUID(),
+        change: { kind: "bind", decision: { id: `source-${i}`, locator, intent: intents[i], confidence: "unverified", outputIds: ["opening"] } } } });
+      expect(bound.status(), await bound.text()).toBe(200);
+    }
+    const form = await editor(page);
+    await form.getByRole("button", { name: "Resume saved draft" }).press("Enter");
+    const evidence = form.getByRole("region", { name: "Saved reference evidence" });
+    const conflict = evidence.getByRole("group", { name: "Conflicting width: 2.00 m / 2.20 m" });
+    await expect(conflict.locator("mark")).toHaveText("2.20 m wide");
+    await expect(conflict).toContainText("Page 3, 10% to 60% from the left, 20% to 50% from the top");
+    await expect(conflict.getByRole("link", { name: "Open page 3" })).toHaveAttribute("href", /\/files\/[0-9a-f]{64}#page=3$/);
+
+    // The picture opens by keyboard, with the mark over the area that was read.
+    const show = evidence.getByRole("button", { name: "Show source 3, Image crop" });
+    await show.press("Enter");
+    await expect(evidence.getByRole("button", { name: "Hide source 3, Image crop" })).toBeFocused();
+    const picture = evidence.getByRole("img", { name: "Reference picture" });
+    await expect.poll(() => picture.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+    const [box, mark] = [(await picture.boundingBox())!, (await evidence.getByRole("listitem").getByTestId("source-mark").boundingBox())!];
+    expect(Math.abs(mark.x - (box.x + box.width / 4))).toBeLessThan(2);
+    expect(Math.abs(mark.y - (box.y + box.height / 2))).toBeLessThan(2);
+    expect(Math.abs(mark.width - box.width / 2)).toBeLessThan(2);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect((await new AxeBuilder({ page }).include('[aria-label="Saved reference evidence"]').analyze()).violations.map(v => v.id)).toEqual([]);
+    await evidence.screenshot({ path: test.info().outputPath("source-region.png") });
+  });
+}
