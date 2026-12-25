@@ -37,6 +37,14 @@ the object's size panel (and all of them in Scene tools; the object list marks
 their rows "note"), in Advanced above the inspector. **Open in Field** goes to
 the note or the measurement. They are still only in this browser.
 
+A sheet takes its own place between the scene and the thumb actions, and beside
+the scene on a phone on its side. Nothing is darkened: the scene is drawn whole in
+the room that is left, and picking, Plan / 3D and the thumb actions work while a
+sheet is open. Close, Escape, Back, the action that opened it, or a swipe down on
+its top closes it. A size that was typed and not left is saved for the object it
+was typed for when another one is tapped. Only with a phone's keyboard up, on a
+narrow screen, does a sheet lie over the thumb actions.
+
 On a phone on its side Field closes the app's rail and brings it back on
 rotation or on leaving. Above a phone's keyboard the Note sheet keeps its title,
 Save draft and the field in view, and the rest scrolls.
@@ -93,7 +101,13 @@ clears the previous link, including late responses from its old scope.
 Open saved-take review carries only the encoded object ID as a selection hint.
 The review's existing permission checks and stored snapshot remain authoritative.
 An unknown ID leaves its keyboard pin chooser empty and disabled until the
-reviewer chooses a real visible object. Comments still use the existing pinned
+reviewer chooses a real visible object. When this browser has a draft note for the
+object, the review fills it in as a new pin, ready to post once there is a name.
+The text is read from this browser and is never in the link, so nobody else who
+opens it gets it. Posting it removes the draft, unless the draft was changed
+meanwhile. Picking another object in the review leaves the note with its own, and
+Cancel keeps it as a draft. A note over 4,000 characters says it is too long to
+post. Comments still use the existing pinned
 thread, take, anchor and revision contracts.
 
 ## Reproduction and acceptance limits

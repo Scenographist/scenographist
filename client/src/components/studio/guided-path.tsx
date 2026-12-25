@@ -16,6 +16,8 @@ import { apiRequest } from "@/lib/queryClient";
 import { useShortcut } from "@/lib/shortcuts";
 import { formatLength, formatVolume, getDisplayUnits, useDisplayUnits } from "@/lib/units";
 import { cn } from "@/lib/utils";
+import { InSlot } from "./guided-object-list";
+import { GrabHandle, useSwipeDown } from "./swipe-down";
 import { baseTake, changedObject, changeLabel, changesBetween, contentKey, hasRoute, nextStep, otherChanges, PATH_STEPS, routeSummary, routeUnchanged, versionsOf, visitUnchanged, wallVolume, type Change, type PathStep } from "./guided-path-model";
 import { viewportBridge } from "./viewport-bridge";
 
@@ -72,9 +74,11 @@ function outlines(changes: Change[]) {
   };
 }
 
-export function GuidedPath({ scene, mobile, sideways = false, step, onStep, done, onDone, covered, navSlot, onVisitSlot, hasVisit, saving, onOpenObject, onExport, onTakes, announce, onChanges }: {
+export function GuidedPath({ dock = null, scene, mobile, sideways = false, step, onStep, done, onDone, covered, navSlot, onVisitSlot, hasVisit, saving, onOpenObject, onExport, onTakes, announce, onChanges }: {
   scene: Scene;
   mobile: boolean;
+  /** A phone's place for sheets, under the scene or beside it. */
+  dock?: HTMLElement | null;
   /** A phone held sideways: the panel stands beside the scene instead of under it. */
   sideways?: boolean;
   /** The open step, or null when the panel is closed. */
@@ -167,6 +171,7 @@ export function GuidedPath({ scene, mobile, sideways = false, step, onStep, done
   useShortcut({ id: "studio-path-compare", label: "Guided path: compare with the take before", key: "", run: toCompare, enabled: can });
   useShortcut({ id: "studio-path-visit", label: "Guided path: play the visit", key: "", run: toVisit, enabled: can });
   useShortcut({ id: "studio-path-handoff", label: "Guided path: hand off", key: "", run: toHandoff, enabled: can });
+  const swipe = useSwipeDown(() => onStep(null));
   if (!versions || !a || !available) return null;
 
   // Names and approval from the list and the scene: a take's own record is read once and kept.
@@ -258,14 +263,15 @@ export function GuidedPath({ scene, mobile, sideways = false, step, onStep, done
     <>
       {navSlot && !covered && createPortal(<nav aria-label="Guided path" className="flex flex-wrap items-center gap-0.5">{mobile ? button(at) : PATH_STEPS.map(button)}</nav>, navSlot)}
       {shown && step && (
-        <section id={`${ids}-panel`} aria-labelledby={`${ids}-title`} data-testid="guided-path"
+        <InSlot slot={mobile ? dock : null}><section data-swipe-sheet={mobile || undefined} id={`${ids}-panel`} aria-labelledby={`${ids}-title`} data-testid="guided-path"
           // Its own Escape first, also while the size panel is open beside it.
           onKeyDown={(event) => { if (event.key !== "Escape" || event.defaultPrevented) return; event.preventDefault(); event.stopPropagation(); onStep(null); }}
           // On a short screen the whole sheet scrolls, so nothing in it is out of reach.
-          className={cn("absolute z-20 flex flex-col gap-2 overflow-y-auto border p-3 text-xs shadow-lg", covered && "hidden",
-            mobile ? sideways ? "inset-y-0 right-0 w-1/2" : "inset-x-0 bottom-0 max-h-[max(45%,15rem)] rounded-t-md" : "right-2 top-2 max-h-[calc(100%-5rem)] w-80 rounded-md")}
+          className={cn("flex flex-col gap-2 p-3 text-xs", covered && "hidden",
+            mobile ? "relative pt-4" : "absolute right-2 top-2 z-20 max-h-[calc(100%-5rem)] w-80 overflow-y-auto rounded-md border shadow-lg")}
           style={{ backgroundColor: "hsl(var(--card))", opacity: 0.999 }}>
-          <div className="flex items-center justify-between gap-2">
+          <div className={cn("flex items-center justify-between gap-2", mobile && "-mt-4 touch-none pt-4")} {...(mobile ? swipe : {})}>
+            {mobile && <GrabHandle />}
             <h2 id={`${ids}-title`} ref={heading} tabIndex={-1} className="min-w-0 font-serif text-lg leading-tight outline-none [overflow-wrap:anywhere]">{shown.title}</h2>
             <span className="flex shrink-0 items-center">
               {mobile && PATH_STEPS.indexOf(step) > 0 && <Button type="button" size="sm" variant="ghost" className={touch} onClick={() => open(PATH_STEPS[PATH_STEPS.indexOf(step) - 1])}>Back</Button>}
@@ -276,7 +282,7 @@ export function GuidedPath({ scene, mobile, sideways = false, step, onStep, done
           {keepError}
           {saving && (step === "handoff" || (step === "compare" && !takeB)) && <p role="status">Your last edit is not saved yet. This waits for it.</p>}
           {shown.action && <div className={cn("flex shrink-0 flex-col gap-1", mobile && !sideways && "sticky bottom-0")}>{shown.action}</div>}
-        </section>
+        </section></InSlot>
       )}
     </>
   );

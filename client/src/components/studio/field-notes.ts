@@ -1,14 +1,16 @@
 /**
  * Field mode draft notes (#156). A draft is the person's text about one scene
  * object, kept in this browser as they type. It is not a review comment and is
- * never posted on its own: posting goes through the existing saved-take review
- * handoff. Nothing here writes the scene.
+ * never posted on its own: posting goes through a saved take's review, which
+ * reads the text from this browser. It is never put in the link. Nothing here writes the scene.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Scene } from "@shared/scene";
 import type { Measured } from "./measure-model";
 
 export const FIELD_NOTES_KEY = "scenographist.field-notes";
+/** The longest comment a review takes. */
+export const COMMENT_LIMIT = 4000;
 export type FieldNotes = Record<string, string>;
 
 type ReadStore = Pick<Storage, "getItem"> | undefined;
@@ -50,6 +52,12 @@ export function storeFieldNotes(sceneId: string, notes: FieldNotes, storage: Wri
   } catch {
     // Private windows and blocked storage keep drafts for this visit only.
   }
+}
+
+/** After its text was posted to a review: the draft goes, unless it was changed meanwhile. */
+export function clearPostedNote(sceneId: string, objectId: string, posted: string, storage: Storage | undefined = safeStorage()) {
+  const notes = readFieldNotes(sceneId, storage);
+  if (notes[objectId]?.trim() === posted.trim()) storeFieldNotes(sceneId, withFieldNote(notes, objectId, ""), storage);
 }
 
 /** Appends a measured distance to a draft on its own line. */

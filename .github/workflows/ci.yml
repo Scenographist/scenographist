@@ -196,7 +196,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.full == 'true'
     # The single-job suite (195 cases in 61 files on 1d0bc38) ran past the
-    # 25-minute budget on main, so it runs as two Playwright shards in
+    # 25-minute budget on main, so it runs as three Playwright shards in
     # parallel. Each shard has a 35-minute budget (owner-approved headroom for
     # install/build time and software-renderer variance), one worker and every
     # per-test timeout and assertion unchanged.
@@ -204,23 +204,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
-    # Playwright splits by test count and puts the heavy default-worker files
-    # first, so an even split left shard 1 at 17.6-20.3 min and shard 2 at
-    # 11.3-13.0 min, and 40:60 was right until the suite grew:
-    # by 24 Dec 2026 shard 2 took 31-34 min of its 35 on eight pull requests, and was
-    # cancelled at the limit once with no failed test. Weights move the boundary
-    # only; 48:52 evened them out until more files that sort first were added:
-    # shard 1 was cancelled at the limit on 25 Dec with no failed test.
-    # Replaying a run of that day, 45:55 gives 31.2 and 31.0 min of tests, so
-    # there is little left to even out (#468). Each shard first proves the
+        shard: [1, 2, 3]
+    # With two shards the slower one took 31-34 min of its 35 by 24 Dec 2026,
+    # and was cancelled at the limit several times with no failed test, so the
+    # owner approved a third on 25 Dec (docs/ci.md). Playwright splits by test
+    # count, not time; weights move the boundaries only. Replayed from measured
+    # times of the smallest and the largest open pull request, 34:34:32 puts
+    # the slowest shard at 21 min of tests in both. Each shard first proves the
     # split is an exact partition of Playwright's discovery with unchanged
     # per-test timeouts and skips; an ignored weight warns and falls back to
     # Playwright's even split. The matrix above is the one shard count: the
     # steps read strategy.job-total, and scripts/ci/shards.test.mjs fails if the
     # weight count or any denominator stops following it.
     env:
-      PWTEST_SHARD_WEIGHTS: '45:55'
+      PWTEST_SHARD_WEIGHTS: '34:34:32'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -294,9 +291,9 @@ jobs:
       - if: always()
         run: node scripts/e2e-diagnostics.mjs test-results/device-software-results.json test-results/device-software-summary.json --plan "$RUNNER_TEMP/device-plan.json" --shard 1 --summary "device packet SOFTWARE only"
 
-  # Keeps the existing `studio-e2e` check name: passes only when both shards pass.
-  # Passes when both shards pass, or when both were skipped on purpose because
-  # the pull request changes only docs Markdown (see docs/ci.md). Two green
+  # Keeps the existing `studio-e2e` check name: passes only when every shard passes.
+  # Passes when all shards pass, or when all were skipped on purpose because
+  # the pull request changes only docs Markdown (see docs/ci.md). Green
   # shards are then reconciled: same commit, run and assignment digest, one
   # result per matrix slot, every planned case completed exactly once.
   studio-e2e:
