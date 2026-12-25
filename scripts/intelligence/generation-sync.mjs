@@ -249,7 +249,11 @@ export class GenerationStore {
     this.#options.checkpoint?.write({ schema: CHECKPOINT, current, pending });
   }
 
-  /** The store state, once the separate checkpoint (if configured) agrees with it. */
+  /**
+   * The store state, once the separate checkpoint (if configured) agrees with it. `settle` is for whoever holds the
+   * lock. Anyone else who meets an update that was cut short takes the lock and settles it before using the state:
+   * otherwise the state before a withdrawal could be put back after the withdrawal had been read.
+   */
   #load({ settle = false } = {}) {
     const { checkpoint } = this.#options;
     // A reader can see the store and the checkpoint on either side of one update, so it looks again before refusing.
@@ -265,20 +269,26 @@ export class GenerationStore {
         (mark.pending === null || (typeof mark.pending === 'string' && DIGEST.test(mark.pending))), 'invalid-checkpoint');
       const digest = recordDigest(state);
       if (digest === mark.current || digest === mark.pending) {
-        if (settle && mark.pending !== null) this.#setCheckpoint(digest);
+        if (mark.pending === null) return state;
+        if (!settle) return this.#locked(() => this.#load({ settle: true }), 2_000); // a writer may be at work
+        this.#setCheckpoint(digest);
         return state;
       }
       requireThat(!settle && attempt < 2, 'store-restored');
     }
   }
 
-  #locked(work) {
+  #locked(work, waitMs = 0) {
     const lock = join(this.#root, 'generation.lock');
-    try {
-      mkdirSync(lock, { mode: 0o700 });
-    } catch (e) {
-      if (e.code === 'EEXIST') throw new GenerationError('store-busy');
-      throw e;
+    for (const until = Date.now() + waitMs; ;) {
+      try {
+        mkdirSync(lock, { mode: 0o700 });
+        break;
+      } catch (e) {
+        if (e.code !== 'EEXIST') throw e;
+        if (Date.now() >= until) throw new GenerationError('store-busy');
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     }
     try {
       return work();

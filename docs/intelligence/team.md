@@ -112,6 +112,7 @@ ID were registered. Use TeamStore, below, for anything that outlives a process.
 - **A restart keeps** plans, leases, lease epochs, the last clock reading, accepted handoffs, used run IDs, and each used approval with the request it covered. The operation log is not saved.
 - **Several supervisors** on one machine can share the directory. A call made while another holds the lock throws `store-busy` and can be retried.
 - **The roster is read again** at each operation. An agent that left it, or changed role, loses its lease.
+- **`checkpoint`** is an optional `FileCheckpoint` outside the directory. With it, an older copy put back is refused as `store-restored`; without it, an approval used since that copy could be used again. [supervisor.md](supervisor.md) always sets it. To start using one on an existing directory, retire its runs and create a new one.
 - **`isApproved`** always comes from the store's owner. A registration can't supply its own.
 
 | Code | Meaning and recovery |
@@ -123,4 +124,4 @@ ID were registered. Use TeamStore, below, for anything that outlives a process.
 
 If a call throws after the file was replaced, the decision may already be saved. An approval is then used up without its action being done; ask for a new one.
 
-The directory belongs to the supervisor, out of the agents' reach. The stored digest finds damage. It doesn't stop someone who can write the file, or who puts back an older copy. The lock is for one machine's local disk, not a network drive.
+The directory belongs to the supervisor, out of the agents' reach. The stored digest finds damage. It doesn't stop someone who can write the file. An older copy put back is refused only with a checkpoint. The lock is for one machine's local disk, not a network drive.

@@ -8,14 +8,17 @@
 //
 // Local files only. Contract: docs/intelligence/team.md, "Durable state".
 import { closeSync, constants, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, sep } from 'node:path';
 import { decodeUtf8, parseJson } from './bounded-input.mjs';
+import { FileCheckpoint } from './generation-sync.mjs';
 import { canonicalJson } from './schemas.mjs';
 import { digest } from './specialists.mjs';
 import { TeamCoordinator } from './team.mjs';
 
 export const STATE_SCHEMA = 'sceno.intelligence.team-state/v1';
+export const CHECKPOINT_SCHEMA = 'sceno.intelligence.team-checkpoint/v1';
 const MAX_BYTES = 8 * 1024 * 1024;
+const HEX64 = /^[0-9a-f]{64}$/;
 
 export class TeamStoreError extends Error {
   constructor(code) {
@@ -29,19 +32,42 @@ export class TeamStore {
   #root;
   #file;
   #trusted;
+  #checkpoint;
 
-  /** `root` is a private directory of the supervisor. `trusted` is { roster, reviewOf, isApproved }, as for TeamCoordinator. */
-  constructor(root, trusted) {
+  /**
+   * `root` is a private directory of the supervisor. `trusted` is { roster, reviewOf, isApproved }, as for TeamCoordinator.
+   * `checkpoint`, a FileCheckpoint outside `root`, names the state the file must hold. Without it an older team.json put
+   * back is read as current, and an approval used since then can be used again.
+   */
+  constructor(root, { checkpoint = null, ...trusted }) {
     this.#root = realpathSync(root);
     this.#file = join(this.#root, 'team.json');
     this.#trusted = trusted;
+    this.#checkpoint = checkpoint;
+    if (checkpoint instanceof FileCheckpoint) {
+      const from = relative(this.#root, checkpoint.path);
+      requireThat(from === '..' || from.startsWith(`..${sep}`) || isAbsolute(from), 'checkpoint-inside-store');
+    }
+  }
+
+  #mark(current, pending) { this.#checkpoint?.write({ schema: CHECKPOINT_SCHEMA, current, pending }); }
+
+  /** What the checkpoint expects, or null when nothing was ever saved. */
+  #expected() {
+    const mark = this.#checkpoint.read();
+    if (mark === null) return null;
+    const known = (value) => value === null || (typeof value === 'string' && HEX64.test(value));
+    requireThat(mark.schema === CHECKPOINT_SCHEMA && Object.keys(mark).length === 3 && known(mark.current) && known(mark.pending), 'invalid-checkpoint');
+    return mark;
   }
 
   /** Once per directory. Afterwards a missing file is an error: starting empty would forget used approvals. */
   create() {
     this.#locked(() => {
-      requireThat(this.#load(true) === null, 'state-exists');
-      this.#save(new TeamCoordinator(this.#trusted).snapshot());
+      requireThat(this.#read(true) === null, 'state-exists');
+      // A mark that names a saved state means the file was lost, not that this directory is new.
+      requireThat(!this.#checkpoint || (this.#expected()?.current ?? null) === null, 'state-exists');
+      this.#save(new TeamCoordinator(this.#trusted).snapshot(), null);
     });
   }
 
@@ -60,7 +86,7 @@ export class TeamStore {
     }
   }
 
-  #load(missingAllowed = false) {
+  #read(missingAllowed = false) {
     let fd;
     try {
       fd = openSync(this.#file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -86,9 +112,23 @@ export class TeamStore {
     }
   }
 
-  #save(state) {
+  /** The saved state, only if it is the one the checkpoint names. The lock is held. */
+  #load() {
+    const state = this.#read();
+    if (!this.#checkpoint) return state;
+    const mark = this.#expected();
+    requireThat(mark, 'no-checkpoint');
+    const held = digest(state);
+    // `pending` is set only when a save was interrupted: the file is whole and holds one side or the other.
+    requireThat(held === mark.current || (mark.pending !== null && held === mark.pending), 'store-restored');
+    if (mark.pending !== null) this.#mark(held, null);
+    return state;
+  }
+
+  #save(state, before) {
     const bytes = Buffer.from(canonicalJson({ schema: STATE_SCHEMA, digest: digest(state), state }));
     requireThat(bytes.length <= MAX_BYTES, 'state-full');
+    this.#mark(before, digest(state));
     const next = join(this.#root, 'team.json.next');
     rmSync(next, { force: true }); // left by a crash; the lock is held, so nobody is writing it
     const fd = openSync(next, 'wx', 0o600);
@@ -105,6 +145,7 @@ export class TeamStore {
     } finally {
       closeSync(dir);
     }
+    this.#mark(digest(state), null);
   }
 
   #run(operation) {
@@ -113,7 +154,7 @@ export class TeamStore {
       const team = new TeamCoordinator({ ...this.#trusted, saved });
       const result = operation(team);
       const state = team.snapshot();
-      if (digest(state) !== digest(saved)) this.#save(state);
+      if (digest(state) !== digest(saved)) this.#save(state, digest(saved));
       return result;
     });
   }

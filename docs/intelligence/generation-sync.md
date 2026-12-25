@@ -22,7 +22,7 @@ Old store bytes stay valid until their approvals expire, so putting back a copy 
 new GenerationStore(directory, { ...options, checkpoint: new FileCheckpoint('/separate/collector/directory/checkpoint.json') })
 ```
 
-The checkpoint is one `sceno.intelligence.generation-checkpoint/v1` document. It holds the digest of the whole store state (`current`) and, only while an update is in flight, the digest of the next one (`pending`). Every read and update compares the store with it. Any object with `read()` and `write(value)` can replace `FileCheckpoint`, for example one on another machine.
+The checkpoint is one `sceno.intelligence.generation-checkpoint/v1` document. It holds the digest of the whole store state (`current`) and, only while an update is in flight, the digest of the next one (`pending`). Every read and update compares the store with it. An update that was cut short is settled by the first read after it, under the collector lock, so what was read once can't be put back. If a killed collector left its lock, reads are refused as `store-busy` until it is removed. Any object with `read()` and `write(value)` can replace `FileCheckpoint`, for example one on another machine.
 
 | Code | Meaning | Recovery |
 |---|---|---|
