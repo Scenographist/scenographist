@@ -639,15 +639,16 @@ A line counts as arrived if `main` added or removed it in that file in a commit 
 pull request did not start from, so a common line can still be counted by chance.
 
 The report also names files of a landed change that hold none of its lines today
-(rewritten or taken out since), and an open recovery that targets another branch,
+(moved, rewritten or taken out since; this does not change the exit code), and an open recovery that targets another branch,
 which can be lost the same way.
 
 **What a person decided** about each loss is in
 `scripts/ci/stacked-merges.decisions.json`: `recovery-open`, `recovered`,
 `superseded` or `not-needed`, the pull requests it relies on, and why. The report
 looks up where each of those is now (`landed`, `open`, `open-elsewhere`,
-`merged-elsewhere`, `closed`). A loss counts as settled only while all of them
-have landed. Add an entry when the report lists a new one. `--json` prints
+`merged-elsewhere`, `gone`, `closed`). A loss counts as settled only while the
+branch being checked holds all of them. `gone` means a recovery landed and none of
+its lines is there now. Add an entry when the report lists a new one. `--json` prints
 everything for other tools.
 
 ### Result at `c6376331` (25 December 2026)
@@ -658,7 +659,7 @@ everything for other tools.
 - **Six wait for a recovery:** #192 (#1024, #1034), #749 (#1022), #750 (#1012),
   #754 (#1017), #756 (#1009) and #1019 (#1042, which targets
   `s04/838-server-generation-gate`, not `main`).
-- **#757** was replaced by #870 in other code. Two gaps are noted on #132.
+- **#757** was replaced by #870 in other code. Two gaps are left; the decisions file names them.
 - **Nine more** are recovered or differ in a few lines.
 - The other `open` ones are stacks that have not landed yet. #973 alone carries 12.
 

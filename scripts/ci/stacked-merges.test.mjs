@@ -216,5 +216,22 @@ test('a decision settles a loss only while the pull request it names is on the b
   assert.equal(await state({ status: 'superseded', by: [7] }, { merged: [p], open: [{ ...done, base: { ref: 'first' } }] }), 'open-elsewhere');
   assert.equal(await state({ status: 'superseded', by: [7] }, { merged: [p] }), 'closed');
   assert.equal(await left({ status: 'superseded', by: [7] }, { merged: [p] }), 1);
-  for (const bad of [{ status: 'fine', by: [7] }, { status: 'superseded' }, { status: 'not-needed', note: '' }, { number: 3, status: 'not-needed' }]) await assert.rejects(run(bad), /decision for #/);
+  for (const bad of [{ status: 'fine', by: [7] }, { status: 'superseded' }, { status: 'not-needed', note: '' }, { status: 'not-needed', note: ' ' }, { number: 3, status: 'not-needed' }]) await assert.rejects(run(bad), /decision for #/);
+});
+
+test('a recovery that was reverted, or that the checked branch does not hold, settles nothing', async (t) => {
+  const { dir, git, merge, commit, pull } = stack(t);
+  const p = pull(merge('second')); git('switch', '-q', 'main');
+  const behind = git('rev-parse', 'HEAD');
+  const sha = commit({ 'second.txt': 'one, second\n' });
+  const run = async (ref, over = {}) => {
+    const fix = { number: 7, title: 'Fix', merged_at: 'x', merge_commit_sha: sha, base: { ref: 'main' }, head: { ref: 'fix', sha }, ...over };
+    const result = await report(dir, { default_branch: 'main', merged: [p, fix], open: [] }, ref, [{ number: 2, status: 'superseded', by: [7], note: 'why' }]);
+    return [result.rows.find((r) => r.number === 2).decision.by[0].state, lost(result).some((r) => r.number === 2)];
+  };
+  assert.deepEqual(await run('main'), ['landed', false]);
+  assert.deepEqual(await run(behind), ['merged-elsewhere', true]);
+  assert.deepEqual(await run('main', { merge_commit_sha: 'f'.repeat(40), head: { ref: 'fix', sha: 'f'.repeat(40) } }), ['merged-elsewhere', true]);
+  git('revert', '--no-edit', sha);
+  assert.deepEqual(await run('main'), ['gone', true]);
 });

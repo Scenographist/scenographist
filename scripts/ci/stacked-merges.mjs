@@ -100,7 +100,8 @@ function gone(cwd, from, merged, ref) {
     const wanted = [...fileLines(cwd, from, merged, path)].filter((line) => line[0] === '+').map((line) => line.slice(1));
     if (!wanted.length) continue;
     added += 1;
-    if (!git(cwd, ['ls-tree', ref, '--', `:(literal)${path}`]).out) { empty.push(path); continue; }
+    // Not there, or a folder or submodule now.
+    if (!/^\d+ blob /.test(git(cwd, ['ls-tree', ref, '--', `:(literal)${path}`]).out)) { empty.push(path); continue; }
     const now = new Set(git(cwd, ['show', `${ref}:${path}`]).out.split('\n').map((line) => line.trim()));
     if (!wanted.some((line) => now.has(line))) empty.push(path);
   }
@@ -186,15 +187,21 @@ function find(cwd, pull, { ref, ids, reach, cache }) {
 const STATUS = new Set(['recovery-open', 'recovered', 'superseded', 'not-needed']);
 
 /** What a person decided about a loss, with where each named recovery is now. Throws on an entry it cannot read. */
-function decided(decisions, pulls, rows) {
+function decided(cwd, decisions, pulls, rows, { ref, reach }) {
   const where = (number) => {
     const open = pulls.open.find((p) => p.number === number), merged = pulls.merged.find((p) => p.number === number), at = (p) => p.base?.ref === pulls.default_branch;
-    if (merged) return at(merged) || SAFE.has(rows.find((r) => r.number === number)?.state) ? 'landed' : 'merged-elsewhere';
+    if (merged) {
+      const row = rows.find((r) => r.number === number), sha = merged.merge_commit_sha;
+      // `arrived` is a match of lines, not proof that this change is what landed.
+      if (row ? !SAFE.has(row.state) || row.state === 'arrived' : !SHA.test(sha ?? '') || !reach.branch.has(sha)) return 'merged-elsewhere';
+      const from = row ? null : before(cwd, merged);
+      return row?.gone || (from && gone(cwd, from, sha, ref).all) ? 'gone' : 'landed';
+    }
     return open ? (at(open) ? 'open' : 'open-elsewhere') : 'closed';
   };
   const known = new Map();
   for (const { number, status, by = [], note } of decisions) {
-    if (!Number.isInteger(number) || !STATUS.has(status) || !Array.isArray(by) || !by.every(Number.isInteger) || typeof note !== 'string' || !note || known.has(number)) throw new Error(`decision for #${number} is not valid`);
+    if (!Number.isInteger(number) || !STATUS.has(status) || !Array.isArray(by) || !by.every(Number.isInteger) || typeof note !== 'string' || !note.trim() || known.has(number)) throw new Error(`decision for #${number} is not valid`);
     if (status !== 'not-needed' && !by.length) throw new Error(`decision for #${number} names no pull request`);
     if (!rows.some((r) => r.number === number)) throw new Error(`decision for #${number}, which is not a stacked merge`);
     known.set(number, { status, by: by.map((n) => ({ number: n, state: where(n) })), note });
@@ -210,7 +217,7 @@ export async function report(cwd, pulls, ref, decisions = []) {
   const ids = stacked.length ? await patchIds(cwd, ref) : new Set();
   const context = { ref, ids, reach: reachable(cwd, ref, pulls.open), cache: new Map() };
   const rows = stacked.map((pull) => ({ number: pull.number, title: pull.title, base: pull.base.ref, merged_at: pull.merged_at, ...locate(cwd, pull, context) }));
-  const known = decided(decisions, pulls, rows);
+  const known = decided(cwd, decisions, pulls, rows, context);
   const into = new Map(pulls.open.map(({ number, base }) => [number, base?.ref]));
   for (const row of rows) {
     // An open pull request into another branch can be lost the same way.
@@ -244,7 +251,9 @@ async function main([command, target, ...rest]) {
   if (command === 'collect') return void console.log(JSON.stringify(await collect(target)));
   const at = rest.indexOf('--ref');
   if (command !== 'report' || !target || (at >= 0 && !rest[at + 1])) throw new Error('usage: collect <owner/repo> | report <pulls.json> [--ref <ref>] [--decisions <file>] [--json]');
-  const from = rest.indexOf('--decisions'), pulls = JSON.parse(readFileSync(target, 'utf8'));
+  const from = rest.indexOf('--decisions');
+  if (from >= 0 && !rest[from + 1]) throw new Error('--decisions needs a file');
+  const pulls = JSON.parse(readFileSync(target, 'utf8'));
   const result = await report(process.cwd(), pulls, at >= 0 ? rest[at + 1] : `origin/${pulls.default_branch}`,
     JSON.parse(readFileSync(from >= 0 ? rest[from + 1] : new URL('./stacked-merges.decisions.json', import.meta.url), 'utf8')));
   const bad = lost(result);
@@ -255,7 +264,7 @@ async function main([command, target, ...rest]) {
     console.log(`${result.merged} merged, ${result.stacked} of them into another branch, against ${result.commit.slice(0, 8)}: ${Object.entries(count).map(([state, n]) => `${state} ${n}`).join(', ') || 'none'}`);
     for (const row of result.rows) if (!SAFE.has(row.state) || row.state === 'arrived' || row.gone || row.gone_files) {
       console.log(`${row.state.padEnd(11)} #${row.number} into ${row.base}: ${row.title}${row.carriers ? ` (carried by ${row.carriers.map((n) => `#${n}`).join(', ')})` : ''}${row.gone ? ' (none of its lines is there today: reverted or replaced since)' : ''}${row.elsewhere ? ' (NOT into the default branch: it can be lost again)' : ''}`);
-      if (row.gone_files) console.log(`              none of its lines is there today in: ${row.gone_files.join(', ')}`);
+      if (row.gone_files) console.log(`              moved, rewritten or taken out since: ${row.gone_files.join(', ')}`);
       if (row.decision) console.log(`              ${row.decision.status}${row.decision.by.map((r) => ` #${r.number} (${r.state})`).join(',')}: ${row.decision.note}`);
       for (const r of row.recovered ?? []) console.log(`              #${r.number} makes ${r.lines} of the ${r.of} missing changes`);
       for (const file of row.lost ?? []) console.log(`              ${file.path}: ${file.arrived} of ${file.lines} changed lines arrived`);
