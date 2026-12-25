@@ -8,7 +8,7 @@ import { FromImage } from "./from-image";
 
 const scene = { id: "scene", revision: 1, objects: [], settings: {}, bounds: { width: 10, depth: 10, height: 4 } } as unknown as Scene;
 const png = () => new File([new Uint8Array([1])], "a.png", { type: "image/png" });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear(); });
 
 function mount(job: () => object = () => ({ status: "running", error: null, objects: [] })) {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {

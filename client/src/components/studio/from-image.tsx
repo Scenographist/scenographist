@@ -55,9 +55,34 @@ async function errorText(res: Response) {
   }
 }
 
+/**
+ * The job this tab is waiting for, so that a reload or another mode does not lose
+ * it and invite a second one. The server checks the owner on every request.
+ */
+const jobSlot = (sceneId: string) => `scenographist:image-layout:${sceneId}`;
+function keepJob(sceneId: string, job: { jobId: string; key: string } | null) {
+  try {
+    if (job) sessionStorage.setItem(jobSlot(sceneId), JSON.stringify(job));
+    else sessionStorage.removeItem(jobSlot(sceneId));
+  } catch { /* Storage is off. After a reload only the render queue shows the job. */ }
+}
+function keptJob(sceneId: string): State {
+  try {
+    const { jobId, key } = JSON.parse(sessionStorage.getItem(jobSlot(sceneId)) ?? "{}") as { jobId?: unknown; key?: unknown };
+    if (typeof jobId === "string" && typeof key === "string") return { step: "working", key, preview: assetUrl(key), jobId };
+  } catch { /* As above. */ }
+  return { step: "empty" };
+}
+
+/** Keyed by scene, so a job never shows in, or is applied to, another one. */
 export function FromImage({ scene }: { scene: Scene }) {
+  return <SceneFromImage key={scene.id} scene={scene} />;
+}
+
+function SceneFromImage({ scene }: { scene: Scene }) {
   const client = useQueryClient();
-  const [state, setState] = useState<State>({ step: "empty" });
+  const [state, setState] = useState<State>(() => keptJob(scene.id));
+  const [note, setNote] = useState<string | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [applyError, setApplyError] = useState<SceneViolation[] | string | null>(null);
   const [unfolded, setUnfolded] = useState(false);
@@ -97,12 +122,16 @@ export function FromImage({ scene }: { scene: Scene }) {
 
   async function start(key: string, preview: string) {
     setState({ step: "working", key, preview });
+    setNote(null);
     const res = await fetch(`/api/scenes/${scene.id}/image-layouts`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ assetKey: key }),
       credentials: "include",
-    });
+    }).catch(() => null);
+    // The job may exist. Starting another could run, and cost, twice.
+    const unknown: State = { step: "failed", preview, message: "The answer did not arrive, so the job may have started. Check the render queue before you try again." };
+    if (!res) return setState(unknown);
     if (res.status === 503)
       return setState({
         step: "failed",
@@ -110,33 +139,59 @@ export function FromImage({ scene }: { scene: Scene }) {
         message: `${await errorText(res)}. Nothing was run and nothing was charged.`,
       });
     if (!res.ok) return setState({ step: "failed", preview, message: await errorText(res) });
-    const { jobId } = (await res.json()) as { jobId: string };
+    const jobId = ((await res.json().catch(() => null)) as { jobId?: string } | null)?.jobId;
+    if (!jobId) return setState(unknown);
+    // Here and not only in the effect: the panel may have closed meanwhile.
+    keepJob(scene.id, { jobId, key });
     setState({ step: "working", key, preview, jobId });
   }
 
   const jobId = state.step === "working" ? state.jobId : undefined;
   useEffect(() => {
+    // A finished layout stays reachable until it is applied or discarded.
+    if (state.step === "empty" || state.step === "failed") keepJob(scene.id, null);
+  }, [state.step, scene.id]);
+  useEffect(() => {
     if (!jobId || state.step !== "working") return;
-    let stop = false;
+    let stop = false, timer: ReturnType<typeof setTimeout> | undefined;
     const preview = state.preview;
+    const again = (ms: number) => { timer = setTimeout(poll, ms); };
     const poll = async () => {
+      const res = await fetch(`/api/scenes/${scene.id}/image-layouts/${jobId}`, { credentials: "include" }).catch(() => null);
+      const body = res?.ok ? ((await res.json().catch(() => null)) as { status: string; error: string | null; objects: Proposed[] } | null) : null;
       if (stop) return;
-      const res = await fetch(`/api/scenes/${scene.id}/image-layouts/${jobId}`, { credentials: "include" });
-      if (stop) return;
-      if (!res.ok) return setState({ step: "failed", preview, message: await errorText(res) });
-      const body = (await res.json()) as { status: string; error: string | null; objects: Proposed[] };
+      if (res && res.status >= 400 && res.status < 500) {
+        const message = await errorText(res);
+        return stop ? undefined : setState({ step: "failed", preview, message });
+      }
+      if (!body) {
+        // Not an answer about the job, which is still running or finished.
+        setNote("Cannot reach the server. Still checking.");
+        return again(5000);
+      }
+      setNote(null);
       if (body.status === "succeeded") {
         setChecked(new Set(body.objects.filter((o) => o.state !== "refused").map((o) => o.sourceId)));
         setState({ step: "done", preview, jobId, objects: body.objects });
-      } else if (body.status === "queued" || body.status === "running") setTimeout(poll, 2000);
+      } else if (body.status === "queued" || body.status === "running") again(2000);
       // Any other status is final. The queue page can stop this job too (#159).
       else setState({ step: "failed", preview, message: body.error ?? (body.status === "failed" ? "The layout job failed." : `The layout job was ${body.status}.`) });
     };
     void poll();
     return () => {
       stop = true;
+      clearTimeout(timer);
     };
   }, [jobId, scene.id]);
+
+  async function cancel(id: string, preview: string) {
+    const res = await fetch(`/api/scenes/${scene.id}/image-layouts/${id}/cancel`, { method: "POST", credentials: "include" }).catch(() => null);
+    // 409: it had already ended, and the next check shows how. A finished layout must not be hidden by a late cancel.
+    if (res?.status === 409) return;
+    if (!res || res.status >= 500) return setNote("The cancel was not confirmed. Still checking.");
+    const message = res.ok ? "Cancelled. A host job that had started may still be charged." : await errorText(res);
+    setState((s) => (s.step === "working" && s.jobId === id ? { step: "failed", preview, message } : s));
+  }
 
   async function apply(id: string) {
     setApplyError(null);
@@ -228,21 +283,12 @@ export function FromImage({ scene }: { scene: Scene }) {
       {state.step === "working" && (
         <div className="space-y-2">
           <p role="status">Reading the image into objects…</p>
+          {note && <p role="status">{note}</p>}
           {state.jobId && (
             <Button
               size="sm"
               variant="outline"
-              onClick={async () => {
-                const res = await fetch(`/api/scenes/${scene.id}/image-layouts/${state.jobId}/cancel`, {
-                  method: "POST",
-                  credentials: "include",
-                });
-                setState(
-                  res.ok
-                    ? { step: "failed", preview: state.preview, message: "Cancelled. A host job that had started may still be charged." }
-                    : { step: "failed", preview: state.preview, message: await errorText(res) },
-                );
-              }}
+              onClick={() => void cancel(state.jobId!, state.preview)}
             >
               Cancel job
             </Button>
