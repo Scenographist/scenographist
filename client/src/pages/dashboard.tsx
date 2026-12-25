@@ -98,7 +98,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
   const fixedDimensions = existingProject && savedDimensions?.projectId === existingProject ? savedDimensions.dimensions : undefined;
   function resumeDraft(draft: BriefDraft) {
     setBrief(draft.brief);
-    if (draft.discipline) setDiscipline(draft.discipline);
+    setDiscipline(draft.discipline ?? "stage");
     setSavedDimensions({ projectId: draft.projectId, dimensions: draft.fixedDimensions });
     setReferences(current => [...current.filter(item => item.projectId && item.projectId !== draft.projectId),
       ...draft.references.map(({ ref, key, status }, index) => ({
