@@ -552,8 +552,8 @@ arm64 Chromium snapshots and samples the 500-object scene. To exercise the
 snapshot negative controls, set `SCENOGRAPHIST_VISUAL_SHIFT=1` and select
 `--project=visual-macos-arm64`. A one-CSS-pixel shift must fail each snapshot.
 
-**To record both runs as evidence** (#477), on a Mac with Apple silicon, in a
-clean checkout of the commit to verify, after `npm ci` and
+**To record both runs** (#477), on a Mac with Apple silicon, in a fresh clone
+at the commit to verify, after `npm ci` and
 `npx playwright install chromium`:
 
 ```bash
@@ -564,10 +564,17 @@ Add `--budget` on the reference Mac below. The receipt names the commit, the
 machine, the baselines' hashes and every result. It says `verified` only when all
 views match and each one then fails by its pixels. A page that did not open is
 not a failed control. On any other machine, or with local changes, the command
-refuses and writes nothing.
+refuses and writes nothing. A run that crashes, or has an error outside its
+tests, is not verified either.
+
+**What the receipt does not show.** It is plain, unsigned JSON that anyone can
+edit, so it records a run and does not prove one. For a hosted run, compare it
+with the artifact on the run's own page. The command does not look at files Git
+ignores, such as `.env.local`, or compare installed packages with the lockfile.
+That is why it asks for a fresh clone and `npm ci`.
 
 The owner can also start `.github/workflows/visual-macos.yml` by hand. GitHub's
-runner is a virtual Mac, so the receipt has `virtual: true`. Its text or graphics
+runner is a virtual Mac, and the receipt's `virtual` field should say so. Its text or graphics
 may differ from the Mac that made the baselines; if so, the result is
 `not-verified`, and the baselines are not to be replaced to make it pass.
 
