@@ -235,3 +235,31 @@ test('a recovery that was reverted, or that the checked branch does not hold, se
   git('revert', '--no-edit', sha);
   assert.deepEqual(await run('main'), ['gone', true]);
 });
+
+test('a reverted recovery is seen whatever it changed', async (t) => {
+  const old = 'function a() {\n  return null;\n}\nfunction c() {\n  return 3;\n}\n';
+  const forms = {
+    'a line the file already had': { 'code.js': `${old}function b() {\n  return null;\n}\n` },
+    'only removed lines': { 'code.js': old.replace('  return 3;\n', '') },
+    'only a binary file': { 'image.bin': Buffer.from([0, 1, 2, 255]) },
+  };
+  for (const [name, files] of Object.entries(forms)) await t.test(name, async (t) => {
+    const { dir, git, merge, commit, pull } = stack(t);
+    const p = pull(merge('second')); git('switch', '-q', 'main');
+    commit({ 'code.js': old });
+    const sha = commit(files);
+    const run = async (head = sha) => {
+      const fix = { number: 7, title: 'Fix', merged_at: 'x', merge_commit_sha: sha, base: { ref: 'main' }, head: { ref: 'fix', sha: head } };
+      const result = await report(dir, { default_branch: 'main', merged: [p, fix], open: [] }, 'main', [{ number: 2, status: 'superseded', by: [7], note: 'why' }]);
+      return [result.rows.find((r) => r.number === 2).decision.by[0].state, lost(result).length];
+    };
+    assert.deepEqual(await run(), ['landed', 0]);
+    // A squash whose own commits are not in this clone cannot be delimited.
+    assert.deepEqual(await run('f'.repeat(40)), ['unknown', 1]);
+    commit({ 'code.js': `${files['code.js'] ?? old}// later work\n` });
+    assert.equal((await run())[0], 'landed', 'later work on the file');
+    git('reset', '-q', '--hard', 'HEAD~1');
+    git('revert', '--no-edit', sha);
+    assert.deepEqual(await run(), ['gone', 1]);
+  });
+});

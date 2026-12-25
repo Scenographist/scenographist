@@ -91,21 +91,24 @@ function history(cwd, ref, from, path, cache) {
 
 const fileLines = (cwd, from, to, path) => changedLines(git(cwd, ['diff', '--no-renames', '--no-textconv', '--no-ext-diff', from, to, '--', `:(literal)${path}`]).out);
 
-/** Files the change added lines to that hold none of them on `ref` today, and whether that is all of them. */
+/**
+ * Files of which nothing of the change is on `ref` today, and whether that is all
+ * of them: the file is again as it was before, or holds none of the lines that
+ * the change brought to it. A line it already had says nothing.
+ */
 function gone(cwd, from, merged, ref) {
   const paths = lines(git(cwd, ['diff', '--name-only', '--no-renames', '-z', from, merged]).out.replaceAll('\0', '\n'));
-  const empty = [];
-  let added = 0;
-  for (const path of paths) {
-    const wanted = [...fileLines(cwd, from, merged, path)].filter((line) => line[0] === '+').map((line) => line.slice(1));
-    if (!wanted.length) continue;
-    added += 1;
-    // Not there, or a folder or submodule now.
-    if (!/^\d+ blob /.test(git(cwd, ['ls-tree', ref, '--', `:(literal)${path}`]).out)) { empty.push(path); continue; }
-    const now = new Set(git(cwd, ['show', `${ref}:${path}`]).out.split('\n').map((line) => line.trim()));
-    if (!wanted.some((line) => now.has(line))) empty.push(path);
-  }
-  return { all: added > 0 && empty.length === added, files: empty };
+  const entry = (commit, path) => git(cwd, ['ls-tree', commit, '--', `:(literal)${path}`]).out;
+  const held = (commit, path) => new Set(/^\d+ blob /.test(entry(commit, path)) ? git(cwd, ['show', `${commit}:${path}`]).out.split('\n').map((line) => line.trim()) : []);
+  const files = paths.filter((path) => {
+    const now = entry(ref, path);
+    if (now === entry(from, path)) return true;
+    if (now === entry(merged, path)) return false;
+    const old = held(from, path), today = held(ref, path);
+    const brought = [...fileLines(cwd, from, merged, path)].filter((line) => line[0] === '+').map((line) => line.slice(1)).filter((line) => !old.has(line));
+    return brought.length ? !brought.some((line) => today.has(line)) : !now;
+  });
+  return { all: paths.length > 0 && files.length === paths.length, files };
 }
 
 /** Open pull requests whose own diff makes at least half of the missing changes, such as a cherry-pick with new commit ids. */
@@ -194,8 +197,9 @@ function decided(cwd, decisions, pulls, rows, { ref, reach }) {
       const row = rows.find((r) => r.number === number), sha = merged.merge_commit_sha;
       // `arrived` is a match of lines, not proof that this change is what landed.
       if (row ? !SAFE.has(row.state) || row.state === 'arrived' : !SHA.test(sha ?? '') || !reach.branch.has(sha)) return 'merged-elsewhere';
-      const from = row ? null : before(cwd, merged);
-      return row?.gone || (from && gone(cwd, from, sha, ref).all) ? 'gone' : 'landed';
+      if (row) return row.gone ? 'gone' : 'landed';
+      const from = before(cwd, merged);
+      return !from ? 'unknown' : gone(cwd, from, sha, ref).all ? 'gone' : 'landed';
     }
     return open ? (at(open) ? 'open' : 'open-elsewhere') : 'closed';
   };

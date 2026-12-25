@@ -647,8 +647,8 @@ which can be lost the same way.
 `superseded` or `not-needed`, the pull requests it relies on, and why. The report
 looks up where each of those is now (`landed`, `open`, `open-elsewhere`,
 `merged-elsewhere`, `gone`, `closed`). A loss counts as settled only while the
-branch being checked holds all of them. `gone` means a recovery landed and none of
-its lines is there now. Add an entry when the report lists a new one. `--json` prints
+branch being checked holds all of them. `gone` means a recovery landed and nothing
+of it is there now; `unknown`, that its change cannot be delimited in this clone. Add an entry when the report lists a new one. `--json` prints
 everything for other tools.
 
 ### Result at `c6376331` (25 December 2026)
