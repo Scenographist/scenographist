@@ -46,6 +46,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/capabilities": "public",
   "POST /api/auth/login": "public",
   "POST /api/auth/register": "public",
+  "POST /api/auth/password/forgot": "public",
   "GET /api/auth/user": "public",
   "GET /api/auth/google": "public",
   "GET /api/auth/google/callback": "public",
@@ -58,6 +59,8 @@ const ACCESS: Record<string, Access> = {
   "OPTIONS /api/oauth/revoke": "public",
   "OPTIONS /api/oauth/register": "public",
 
+  // The emailed link's one-use token.
+  "POST /api/auth/password/reset": "own-credential",
   "POST /api/stripe/webhook": "own-credential",
   "GET /api/oauth/authorize": "own-credential",
   "POST /api/oauth/authorize": "own-credential",
@@ -954,5 +957,6 @@ describe("the owner, with the same requests", () => {
       if (got === refusals.get(route) || /^(401|403|500)/.test(got)) wrong.push(`${route}: ${got}`);
     }
     expect(wrong).toEqual([]);
-  }, 20_000); // Replays every owner route (~2.5 s alone); a loaded CI runner has reached the 5 s default.
+    // Two requests for every owner route. CI took 1.4 to 4.0 s, and once over 5 s: docs/ci.md ("Worker test phases").
+  }, 15_000);
 });

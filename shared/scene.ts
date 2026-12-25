@@ -378,6 +378,8 @@ export interface SceneLog {
   ops: SceneOp[];
   time: string;
   provenance: Record<string, SceneObject["provenance"]>;
+  /** The command that made this batch, so a retried apply can find its own commit (#552). */
+  commandId?: string;
 }
 export type ViolationCode =
   | "non-finite"
