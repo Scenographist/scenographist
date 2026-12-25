@@ -130,7 +130,7 @@ export function readRequest(request: string, objects: ListedObject[], selection:
   for (const o of objects) { const name = bare(o.name); if (name) names.set(name, [...(names.get(name) ?? []), o]); }
   // "the stage < 2 m": a sign left beside the number means something, so it is not dropped from the name.
   const signed = (phrase: string) => /[^\p{L}\p{N}\s)"'\u2019\u201d.,:]\s*$/u.test(phrase);
-  const named = (phrase: string) => (signed(phrase) ? [] : names.get(bare(phrase)) ?? []);
+  const named = (phrase: string) => (signed(phrase) && !objects.some((o) => o.name.trim().toLowerCase() === phrase.trim().toLowerCase().replace(/^the /, "")) ? [] : names.get(bare(phrase)) ?? []);
   const points = (phrase: string) => !signed(phrase) && pointing.has(plain(phrase));
   const tilted = ({ rotation }: ListedObject) => rotation.x % 360 !== 0 || rotation.z % 360 !== 0;
   // "Centre stage left 1 m" may be the object Centre or the object Centre stage, and "this stage left" either too.

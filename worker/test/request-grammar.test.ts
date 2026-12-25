@@ -190,6 +190,11 @@ describe("two readings", () => {
     const list = [object("w", "Wall", 0), object("w2", "Wall 2", 3)];
     expect(read("Make wall 2 1/2 in wide", [], list)).toEqual({ kind: "ask", about: "ambiguous-number" });
   });
+  it("reads a name that ends in a sign", () => {
+    const list = [object("d", "Desk*", 0)];
+    expect(input("Make the desk* 3 m wide", [], list)).toMatchObject({ id: "d", size: { width: 3 } });
+    expect(read("Make the desk < 3 m wide", [], list)).toEqual({ kind: "ask", about: "unknown-object" });
+  });
   it("asks before turning or resizing a tilted object", () => {
     const list = [object("p", "Panel", 0, { rotation: { x: 0, y: 0, z: 180 } })];
     for (const request of ["Rotate the panel 10 degrees clockwise", "Turn the panel to 10 degrees", "Make the panel 2 m wide", "Make the panel 2 m wide and 1 m deep"])
