@@ -11,6 +11,7 @@ export type AuditAction =
   | "admin.bootstrap"
   | "admin.grant"
   | "admin.revoke"
+  | "admin.settle-credits"
   | "admin.denied";
 
 export interface AuditInput {
