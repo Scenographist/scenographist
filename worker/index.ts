@@ -1,6 +1,7 @@
 import { API_BUILD_HEADER } from "../shared/release";
 import "../shared/registrations";
 import { createBreakdownRoutes } from "./routes/breakdown";
+import { schemaState } from "./services/schema-version";
 import type { BreakdownModel } from "./services/breakdown";
 import sceneRoutes from "./routes/scenes";
 import { capabilityInventory, publicInventory } from "./services/capabilities";
@@ -126,11 +127,12 @@ export function createApp(
     return next();
   });
   app.get("/api/release", c => { c.header("Cache-Control","no-store"); return c.json(apiRelease(c.env)); });
-  app.get("/api/health", (c) => {
+  app.get("/api/health", async (c) => {
     c.header("Cache-Control", "no-store");
     return c.json({
       status: "ok",
       environment: c.env.ENVIRONMENT,
+      schema: await schemaState(c.env.DB),
       timestamp: new Date().toISOString(),
     });
   });

@@ -28,6 +28,7 @@
     "eval:breakdown": "node --import tsx script/evaluate-breakdown.ts",
     "preflight": "node --import tsx scripts/deployment/cli.ts",
     "history:record": "node --import tsx scripts/deployment/history.ts",
+    "migrations:plan": "node --import tsx scripts/deployment/migration-register.ts",
     "test:deployment": "node --import tsx --test scripts/deployment/*.test.ts",
     "check:deployment": "tsc -p tsconfig.deployment.json",
     "check:intelligence": "tsc -p tsconfig.intelligence.json",

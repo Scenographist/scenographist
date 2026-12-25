@@ -82,12 +82,13 @@ Use `--secrets-file` only for an explicitly reviewed secret change/initial Worke
 { "contract": "scenographist.build/v1", "buildId": "46a6b9d02d1de601", "entry": "/assets/index-….js", "entrySha256": "<64 hex>" }
 ```
 
-The id is `SCENOGRAPHIST_BUILD_ID` when set at build time (1-64 letters, digits, `.`, `_`, `-`; for example a commit), otherwise 16 hex characters derived from the shell and the entry digest. `/api/health` is unchanged: the Worker and its assets are one deployed version, so the static file identifies the deployment. The file holds no secret.
+The id is `SCENOGRAPHIST_BUILD_ID` when set at build time (1-64 letters, digits, `.`, `_`, `-`; for example a commit), otherwise 16 hex characters derived from the shell and the entry digest. `/api/health` does not name the build: the Worker and its assets are one deployed version, so the static file identifies the deployment. The file holds no secret.
 
 | Check, in order | Failure code |
 | --- | --- |
 | `/api/health` answers 200 with `status: "ok"` | `SMOKE_HEALTH` |
 | health reports the expected environment | `SMOKE_ENVIRONMENT` |
+| health does not report `schema: "behind"`, meaning the database lacks a migration this Worker was built with | `SMOKE_SCHEMA` |
 | anonymous `/api/projects` is 401 | `SMOKE_ANONYMOUS_API` |
 | the root is the application shell (mount element and one module script, HTML comments ignored), not a maintenance or placeholder page | `SMOKE_SHELL` |
 | `/build.json` and the shell both name the expected build id | `SMOKE_BUILD_ID` |
@@ -134,6 +135,8 @@ rollout or establish account readiness.
 ## Database initialization and migration history
 
 Local migrations use `--local`; every remote command must name the binding/config/environment/account. Compare the reviewed migration digest and full filenames with the target's actual `d1_migrations` history. Two historical files have numeric prefix `0004`; fresh local application includes both, but renaming either could replay already-applied SQL. The preflight reports that collision as a warning, requires both filenames to remain, and rejects any new duplicate number. Never mark unknown remote history applied or renumber it without reconciliation.
+
+Before writing a migration, take its number from the register: [migration-register.md](migration-register.md). It also says what breaks when a Worker is deployed before its migration, and which migrations cannot be undone.
 
 ### History preservation (#485, #486)
 

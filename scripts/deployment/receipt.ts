@@ -247,7 +247,7 @@ export async function healthReceipt(
     if (error instanceof SmokeError && error.releasePair) releasePair = error.releasePair.state;
     // The static checks run in a fixed order: those before the failing one passed.
     const order: [Exclude<keyof HealthReceipt["checks"], "hydration">, SmokeCode[]][] = [
-      ["health", ["SMOKE_HEALTH", "SMOKE_ENVIRONMENT"]],
+      ["health", ["SMOKE_HEALTH", "SMOKE_ENVIRONMENT", "SMOKE_SCHEMA"]],
       ["unauthorized", ["SMOKE_ANONYMOUS_API"]],
       ["spa", ["SMOKE_SHELL"]],
       ["buildId", ["SMOKE_BUILD_ID", "SMOKE_RELEASE_PAIR"]],
