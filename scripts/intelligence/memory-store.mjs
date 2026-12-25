@@ -69,12 +69,21 @@ function replace(path, bytes) {
 
 /** A state document whose digest matches. The digest finds damage; the checkpoint finds replacement. */
 function checkedState(doc) {
-  requireThat(doc?.schema === STATE_SCHEMA && Object.keys(doc).length === 3 && doc.digest === recordDigest(doc.state), 'invalid-state');
-  return doc;
+  requireThat(doc?.schema === STATE_SCHEMA && Object.keys(doc).length === 3 && GROWING.every((name) => Array.isArray(doc.state?.store?.[name])), 'invalid-state');
+  let state;
+  try { state = withStore(doc.state, Object.fromEntries); } catch { throw new MemoryFileError('invalid-state'); }
+  requireThat(doc.digest === recordDigest(state), 'invalid-state');
+  return { ...doc, state };
 }
+/** These grow with use, and the reader allows an object only 1,000 keys. The file holds them as lists of pairs. */
+const GROWING = ['generations', 'claims', 'revoked'];
+const withStore = (state, change) => ({ ...state, store: { ...state.store, ...Object.fromEntries(GROWING.map((name) => [name, change(state.store[name])])) } });
+const pack = (state) => withStore(state, Object.entries);
 const encode = (state) => {
-  const bytes = Buffer.from(canonicalJson({ schema: STATE_SCHEMA, digest: recordDigest(state), state }));
+  const bytes = Buffer.from(canonicalJson({ schema: STATE_SCHEMA, digest: recordDigest(state), state: pack(state) }));
   requireThat(bytes.length <= MAX_BYTES, 'state-full');
+  // What the reader would refuse must not replace a good file: nothing could be done after that.
+  try { parseJson(decodeUtf8(bytes)); } catch { throw new MemoryFileError('state-unreadable'); }
   return bytes;
 };
 
@@ -133,14 +142,14 @@ export class MemoryFile {
     const doc = readJson(this.#file, 'invalid-state');
     // A crash between create()'s two steps leaves a checkpoint and no file: nothing was ever stored.
     requireThat(doc, 'no-state');
-    checkedState(doc);
+    const checked = checkedState(doc);
     if (mark.next === null) requireThat(doc.digest === mark.digest, 'store-restored');
     else {
       // The process stopped during a save. The file is whole and holds one side or the other.
       requireThat(doc.digest === mark.digest || doc.digest === mark.next, 'store-restored');
       this.#mark(doc.digest, null);
     }
-    return doc;
+    return checked;
   }
 
   #save(state, before) {
@@ -184,7 +193,7 @@ export class MemoryFile {
 
   /** The current state as bytes. Take one after each change: only the latest can be restored. */
   backup() {
-    return this.#locked(() => Buffer.from(canonicalJson(this.#load())));
+    return this.#locked(() => encode(this.#load().state));
   }
 
   /**
@@ -202,7 +211,7 @@ export class MemoryFile {
       } catch {
         throw new MemoryFileError('invalid-state');
       }
-      checkedState(doc);
+      doc = checkedState(doc);
       // During an interrupted save the file may already have been replaced, so only its newer side is safe.
       requireThat(doc.digest === (mark.next ?? mark.digest), 'older-backup');
       const memory = new VerifiedMemory({ ...this.#trusted, saved: doc.state });

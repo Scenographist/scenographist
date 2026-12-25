@@ -284,7 +284,8 @@ export class VerifiedMemory {
     if (!entries) return denied('unadmitted-or-rights');
     const held = new Set(entries.map((entry) => entry.fingerprint + ':' + entry.patchDigest));
     const related = [...this.#entries.values()].map(({ entry }) => entry)
-      .filter((entry) => held.has(entry.fingerprint + ':' + entry.patchDigest));
+      // A claim that was withdrawn says nothing any more, neither for nor against. One that expired still does.
+      .filter((entry) => held.has(entry.fingerprint + ':' + entry.patchDigest) && !isRevoked(this.#store, entry));
     const overlap = consolidate(related);
     if (overlap.conflicts.length || overlap.problems.length) return denied('conflicting-knowledge');
     if (this.#promotions.has(receiptDigest) || this.#promotions.size >= 10_000) return denied('evaluation-used');

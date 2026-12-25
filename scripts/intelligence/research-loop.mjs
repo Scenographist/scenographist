@@ -115,8 +115,13 @@ const isAssignment = (a) => closed(a, ASSIGNMENT) && a.schema === SCHEMAS.assign
   Array.isArray(a.allowedSources) && a.allowedSources.every(id) && time(a.issuedAt) && time(a.dueBy) && Date.parse(a.dueBy) > Date.parse(a.issuedAt);
 
 const strings = (value) => (typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(strings) : []);
-/** The text as written, and again without the characters that hide a match: invisible ones and look-alike forms. */
-const readings = (value) => { const all = strings(value).join('\n'); return [all, all.normalize('NFKC').replace(/\p{Cf}/gu, '')]; };
+/** Cyrillic, Greek and a few Latin letters that look like a plain one, and the punctuation that does. */
+const LOOKALIKE = new Map([...'аaвbсcԁdеeһhнhіiјjкkӏlмmоoрpԛqѕsтtуyѵvԝwхxαaβbεeηnιiκkνvοoρpτtυuχxωwζzıiɑaɡg‐-‑-‒-–-—-−-⁄/∕/’\'‘\'“"”"'].reduce((pairs, char, i, all) => (i % 2 ? [...pairs, [all[i - 1], char]] : pairs), []));
+/** Text without what can hide a match: invisible characters, accents, and other forms of the same letter. */
+const bare = (words) => words.normalize('NFKC').toLowerCase().normalize('NFKD').replace(/[\p{M}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu, '');
+const fold = (words) => [...bare(words)].map((char) => LOOKALIKE.get(char) ?? char).join('');
+/** A Latin letter next to one from a script full of look-alikes. No honest word does that, and the list above can't name them all. */
+const DISGUISED = /\p{Script=Latin}[\p{Script=Cyrillic}\p{Script=Armenian}\p{Script=Cherokee}\p{Script=Coptic}\p{Script=Lisu}]|[\p{Script=Cyrillic}\p{Script=Armenian}\p{Script=Cherokee}\p{Script=Coptic}\p{Script=Lisu}]\p{Script=Latin}/u;
 
 /**
  * Run by the evaluator, who holds the oracle. Says whether the finding is clean, and never which answer it holds.
@@ -130,14 +135,17 @@ export function screenFinding(finding, { suite, oracle, assignment, screened, by
   need(isAssignment(assignment) && finding.assignment === recordDigest(assignment), 'assignment');
   need(Array.isArray(screened) && screened.every(hex), 'screened', 'the findings already screened for this assignment');
   need(new Set([...screened, recordDigest(finding)]).size <= assignment.maxFindings, 'too-many-screens');
-  const read = readings(finding);
-  const found = contamination(suite, oracle, { docs: read.map((words) => ({ id: 'finding', text: words })) });
+  const written = strings(finding).join('\n');
+  const read = [written, fold(written)];
+  // Both sides are folded: an answer may itself hold a character that folding changes.
+  const answers = Object.fromEntries(Object.entries(oracle.answers).map(([task, answer]) => [task, Array.isArray(answer) ? answer.map(fold) : fold(answer)]));
+  const scans = [contamination(suite, oracle, { docs: [{ id: 'finding', text: written }] }), contamination(suite, { ...oracle, answers }, { docs: [{ id: 'finding', text: read[1] }] })];
   // Copying a question into the knowledge spoils it as much as copying its answer.
-  const quoted = suite.tasks.flatMap((task) => [task.id, task.prompt]).map(normalise).filter((words) => words.length >= MIN_LEAK_CHARS);
-  const clean = !found.canary.includes('corpus doc finding') && !found.leaks.some((leak) => leak.where === 'corpus doc finding') &&
+  const quoted = suite.tasks.flatMap((task) => [task.id, task.prompt]).flatMap((words) => [words, fold(words)]).map(normalise).filter((words) => words.length >= MIN_LEAK_CHARS);
+  const clean = !DISGUISED.test(bare(written)) && scans.every((found) => !found.canary.includes('corpus doc finding') && !found.leaks.some((leak) => leak.where === 'corpus doc finding')) &&
     !read.some((words) => quoted.some((part) => normalise(words).includes(part)));
   // Answers too short to search for are only counted: naming them would point at the tasks.
-  return { schema: SCHEMAS.screen, finding: recordDigest(finding), suite: sealedDigest(suite), oracle: sealedDigest(oracle), by, at, clean, unchecked: found.unchecked.length };
+  return { schema: SCHEMAS.screen, finding: recordDigest(finding), suite: sealedDigest(suite), oracle: sealedDigest(oracle), by, at, clean, unchecked: Math.max(...scans.map((found) => found.unchecked.length)) };
 }
 
 const isVerification = (v) => closed(v, ['schema', 'finding', 'verifier', 'outcome', 'receipt', 'source', 'at']) && v.schema === SCHEMAS.verification && hex(v.finding) && id(v.verifier) && time(v.at) &&
@@ -198,7 +206,7 @@ export function standing({ assignments, findings, verifications = [], screens = 
     const checks = verifications.filter((v) => v.finding === digest);
     if (checks.some((v) => v.outcome === 'refuted')) { end(row, 'refuted', 'refuted'); continue; }
     // The verifier read the same source, has a run for this finding alone, and is not the only one who screened it.
-    const confirmed = checks.some((v) => v.outcome === 'confirmed' && v.verifier !== finding.author && v.source === finding.source.digest && v.receipt !== digest &&
+    const confirmed = checks.some((v) => v.outcome === 'confirmed' && v.verifier !== finding.author && v.source === finding.source.digest && ![digest, finding.source.digest, finding.assignment].includes(v.receipt) &&
       receiptsOf.get(v.receipt).size === 1 && row.dated(v.at) && (!screened.length || screened.some((screen) => screen.by !== v.verifier)));
     if (!confirmed) row.needs.push('verification');
     if (finding.rights.retrieval !== 'granted') row.needs.push('rights');
@@ -224,7 +232,11 @@ export function standing({ assignments, findings, verifications = [], screens = 
 function approvedRights({ admissionId, manifest }, { digest, finding, people, dated }, authority) {
   if (validate('manifest', manifest).length || !manifest.members.some((member) => member.sha256 === digest)) return null;
   let record;
-  try { record = authority.get(admissionId); } catch (error) { if (error instanceof AdmissionError) return null; throw error; }
+  try { record = authority.get(admissionId); } catch (error) { 
+    // It can't be read any more, for example because the reviewer's key was revoked. It may have been a no.
+    if (error instanceof AdmissionError) return 'refused';
+    throw error;
+  }
   if (record?.subject.kind !== 'manifest' || record.subject.digest !== recordDigest(manifest)) return null;
   if (['rejected', 'revoked'].includes(record.state)) return 'refused';
   if (record.state !== 'approved' || !dated(record.history.find((step) => step.to === 'approved').at)) return null;
@@ -253,8 +265,11 @@ export function outcome({ curriculum, before, after, approved, entries, tasks, r
   const detail = compareGenerations({ curriculum, a: before, b: after, approved, entries, tasks: left, results });
   need(!detail.problems.length, 'comparison', detail.problems.map((problem) => problem.code).join(', '));
   need(detail.tasks > 0, 'no-fresh-tasks', 'every task was exposed, learned from or too old');
-  const levels = detail.levels.map(({ capability, level, tasks: count, a, b }) => (
+  const levels = detail.levels.map(({ capability, level, tasks: size, a, b }) => (
     // The rate of a very small group gives away single tasks. The curriculum calls such a group unmeasured too.
-    count < curriculum.mastery.minTasks ? { capability, level, tasks: count, before: null, after: null } : { capability, level, tasks: count, before: a, after: b }));
-  return { summary: { schema: SCHEMAS.outcome, before: before.digest, after: after.digest, tasks: detail.tasks, removedAsExposed: tasks.length - left.length, unknownExposed: unknownExposed.length, improved: detail.improved.length, regressed: detail.regressed.length, levels }, detail: { ...detail, unknownExposed } };
+    size < curriculum.mastery.minTasks ? { capability, level, tasks: size, before: null, after: null } : { capability, level, tasks: size, before: a, after: b }));
+  // The totals count the same groups. With all of them, the small ones could be worked out.
+  const shown = new Set(levels.filter((group) => group.before !== null).map((group) => `${group.capability}:${group.level}`));
+  const count = (list) => list.filter((task) => { const { capability, level } = left.find((item) => item.id === task); return shown.has(`${capability}:${level}`); }).length;
+  return { summary: { schema: SCHEMAS.outcome, before: before.digest, after: after.digest, tasks: detail.tasks, removedAsExposed: tasks.length - left.length, unknownExposed: unknownExposed.length, improved: count(detail.improved), regressed: count(detail.regressed), levels }, detail: { ...detail, unknownExposed } };
 }

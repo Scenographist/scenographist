@@ -149,8 +149,8 @@ export class Supervisor {
     if (!opened.ok) return refused(`team: ${opened.problems.map(({ code }) => code).join(', ')}`);
     const asked = { ...DEFAULTS, ...session?.limits };
     const limits = { ...asked, wallMs: Math.min(asked.wallMs, ttlMs) }; // as runSubtask() cuts it
-    const startedAt = now();
-    const place = this.team.startSession(key, { limits: teamLimits, next: { subtaskId, agentId, limits }, nowMs: startedAt, ttlMs });
+    const startedAt = performance.now(); // a clock that is set during the session must not change what it costs
+    const place = this.team.startSession(key, { limits: teamLimits, next: { subtaskId, agentId, limits }, nowMs: now(), ttlMs });
     if (!place.ok) return refused(`team: ${place.problems.map(({ code }) => code).join(', ')}`);
     let usage = null; // whatever goes wrong below, the session is charged in full
     try {
@@ -159,7 +159,7 @@ export class Supervisor {
         session: { ...session, limits, knowledge, killSwitch: this.#o.killSwitch },
       });
       usage = out.status === 'not-started' ? { outputTokens: 0, toolCalls: 0, wallMs: 0 }
-        : out.record ? { outputTokens: out.record.usage.outputTokens, toolCalls: out.record.usage.toolCalls, wallMs: Math.max(0, now() - startedAt) } : null;
+        : out.record ? { outputTokens: out.record.usage.outputTokens, toolCalls: out.record.usage.toolCalls, wallMs: Math.round(performance.now() - startedAt) } : null;
       return out;
     } finally {
       try {

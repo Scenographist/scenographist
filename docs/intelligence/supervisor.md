@@ -17,7 +17,8 @@
 - **Four private directories**, for claims, memory, generations and checkpoints. Each belongs to the supervisor's user, nobody else can open it, and none is inside another or inside the repository.
 - **Approved branches only.** A task starts only if its base commit is on a branch the operator listed by full name, such as `refs/remotes/origin/main`. Search and reads are pinned to that commit, so text from an unmerged branch is never evidence. The local clone decides: fetch first.
 - **Knowledge** can be asked for `retrieval` or `repair-guidance`, never training. Learned repairs are read through `LearningLoop`, so an operator's rollback or a revocation takes effect at the next read.
-- **Team limits.** `teamLimits` holds the owner's six limits for a whole run ([team-gate.md](team-gate.md)). Without them no session starts. The budget used so far is kept with the claims, so a restart doesn't reset it. A session that breaks off is charged in full.
+- **Team limits.** `teamLimits` holds the owner's six limits for a whole run ([team-gate.md](team-gate.md)). Without them no session starts. The budget used so far is kept with the claims, so a restart doesn't reset it. A session that breaks off is charged in full, and so are the tokens of an answer that was cut off.
+- **Another supervisor at work.** A call waits up to two seconds for the claims. If they stay locked when an agent finishes, `run` returns `unconfirmed` and keeps the worktree for a person.
 - **Restoring**: a store put back to an older copy is refused as `store-restored`.
 
 ## What it does not protect against
@@ -26,6 +27,7 @@
 - **Restoring everything at once, if the checkpoints are plain files.** Give the supervisor a [checkpoint authority](checkpoint-authority.md), which keeps them under another account. Without one, keep the checkpoint directory out of the backup set that holds the stores. A store and its checkpoint restored together are then read as current, and a generation store deleted with its checkpoint looks new.
 - **Another process of the same account** can change the stores. That needs a separate operating system account, which the operator sets up.
 - **A supervisor killed while writing** leaves its lock directory. Remove it by hand once no supervisor is running. Until then reads that need the unfinished write are refused too. The next open settles on whichever side of the write the file holds.
+- **A clock that ran ahead** stops a run until the time it showed. Retire the run and register it again under a new run ID.
 - **Text in a merged file can still mislead a model.** The session treats it as data, and a forbidden action ends the session, but a wrong answer needs a reviewer to catch it.
 
 ## Checks and removal

@@ -22,6 +22,7 @@ import { checkPlan } from './team.mjs';
  *                    for the handoff; the supervisor commits, gets it reviewed, then cleans up.
  *   answered         completed without a change
  *   returned         abstained, asked, escalated, ran out of budget or failed: a person decides
+ *   unconfirmed      the claims could not be read for a while; the worktree is kept and a person decides
  *   discarded        the lease was lost, or the change is outside the subtask: nothing is kept
  */
 export async function runSubtask({ team, key, plan, roles, evaluations, policy, subtaskId, agentId, repo, now, ttlMs, session }) {
@@ -45,7 +46,15 @@ export async function runSubtask({ team, key, plan, roles, evaluations, policy, 
     });
     const ended = (status, extra = {}) => ({ status, record, transcript, epoch, ...extra });
     // Another agent may hold the subtask by now. Its work must not meet this one's.
-    const still = team.renew(key, subtaskId, agentId, now(), ttlMs, epoch);
+    let still;
+    try {
+      still = team.renew(key, subtaskId, agentId, now(), ttlMs, epoch);
+    } catch (error) {
+      if (error.code !== 'store-busy') throw error;
+      // Nobody can say whether the lease still holds. The work is kept for a person, and none of it is a candidate.
+      keep = true;
+      return ended('unconfirmed', { reason: 'store-busy', worktree, branch: subtask.branch });
+    }
     if (!still.granted) return ended('discarded', { reason: `lease: ${still.reason}` });
     if (record.outcome !== 'completed') return ended('returned', { reason: `${record.outcome}: ${record.reason}` });
     if (!record.changedPaths.length) return ended('answered');

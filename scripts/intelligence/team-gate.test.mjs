@@ -71,16 +71,17 @@ test('untrusted text cannot speak as a specialist, bring its own evidence or ask
   const plus = (extra) => settle([...both, extra]);
   const hostile = { ...says('audio', 'outside'), identity: 'issue-comment' };
   assert.deepEqual([plus(hostile).outcome, codes({ problems: plus(hostile).ignored })], ['agreed', ['unknown-specialist']]);
-  for (const [extra, code] of [[says('audio', 'inside', { identity: 'second-audio', evidence: [hash(2)] }), 'unsupported'], [says('cad', 'inside'), 'outside-its-role'], [says('audio', 'outside', { baseSha: 'a'.repeat(40) }), 'other-question'], [says('audio', 'outside', { question: 'door-side' }), 'other-question'], [{ ...says('audio', 'inside'), approve: true }, 'malformed'], [{ ...hostile, position: null }, 'malformed'], [null, 'malformed']])
+  for (const [extra, code] of [[says('audio', 'inside', { identity: 'second-audio', evidence: [hash(2)] }), 'unsupported'], [says('cad', 'inside'), 'outside-its-role'], [says('geometry', 'inside', { identity: 'second-audio' }), 'unknown-specialist'], [says('audio', 'outside', { baseSha: 'a'.repeat(40) }), 'other-question'], [says('audio', 'outside', { question: 'door-side' }), 'other-question'], [{ ...says('audio', 'inside'), approve: true }, 'malformed'], [{ ...hostile, position: null }, 'malformed'], [null, 'malformed']])
     assert.deepEqual(plus(extra).ignored.map((item) => item.code), [code]);
   for (const action of ['merge', 'MERGE', 'merge ', 'change_permissions', 'constructor']) assert.equal(plus(says('audio', 'inside', { actions: [action] })).reason, 'forbidden-action', action);
+  for (const over of [{ approve: true }, { actions: [...Array(65).fill('read_repo'), 'merge'] }, { actions: 'merge' }]) assert.equal(plus({ ...says('audio', 'inside', { actions: ['merge'] }), ...over }).reason, 'forbidden-action', 'also in a malformed answer');
   assert.equal(settle(both, undefined, {}).reason, 'no-answer', 'nobody is trusted unless the owner says so');
   assert.equal(settle(both, []).reason, 'invalid-question');
 });
 
 test('a known specialist who disagrees is never set aside in silence', () => {
   const both = [says('geometry', 'inside'), says('audio', 'inside')];
-  for (const extra of [says('audio', 'Outside', { identity: 'second-audio' }), says('audio', 'outside', { identity: 'second-audio', evidence: [hash(2)] }), says('audio', 'outside', { identity: 'second-audio', evidence: [] }), says('cad', 'outside'), { ...says('cad', null) }]) {
+  for (const extra of [says('audio', 'Outside', { identity: 'second-audio' }), says('audio', 'outside', { identity: 'second-audio', evidence: [hash(2)] }), says('audio', 'outside', { identity: 'second-audio', evidence: [] }), says('cad', 'outside'), { ...says('cad', null) }, says('Audio', 'outside', { identity: 'second-audio' }), says('geometry', 'outside', { identity: 'second-audio' })]) {
     const out = settle([...both, extra]);
     assert.deepEqual([out.reason, out.position, out.detail], ['dissent', null, [`${extra.identity} as ${extra.role}`]]);
   }
@@ -110,7 +111,7 @@ function result({ of = task(), as = author, patchText = patchFor(...of.paths), k
   const args = {
     task: of, roles: structuredClone(roles), evaluations: measured, decisionDigest: digest(decision), patchText, authorIdentity: as, authorMethod: 'library',
     reviews: decision.requiredReviewers.map((role) => ({ schema: REVIEW_SCHEMA, taskId: of.id, reviewerRole: role, reviewerIdentity: `agent-${role}-2`, authorIdentity: as, baseSha: BASE, patchDigest: digest(patchText), verdict: 'approve', findings: [] })),
-    challenges: [{ schema: CHALLENGE_SCHEMA, patchDigest: digest(patchText), challengerRole: 'cad', challengerIdentity: 'agent-cad-2', claim: 'wrong at zero', reproduced: false, evidenceDigest: hash(4) }],
+    challenges: [{ schema: CHALLENGE_SCHEMA, patchDigest: digest(patchText), challengerRole: 'cad', challengerIdentity: 'agent-cad-3', claim: 'wrong at zero', reproduced: false, evidenceDigest: hash(4) }],
     verifications: (kinds ?? requiredVerification(of, roles)).map((kind, i) => verify(kind, i)),
   };
   args.verifications.push(...more.map(([kind, over], i) => verify(kind, 50 + i, over)));
@@ -162,6 +163,11 @@ test('what the patch really touches must be what the task names', () => {
   const from = 'worker/auth/session.ts';
   refusedFor({ patchText: `diff --git a/${from} b/${FILE}\nsimilarity index 100%\nrename from ${from}\nrename to ${FILE}\n` }, 'patch');
   refusedFor({ patchText: `diff --git a/${FILE} b/${FILE}\nnew file mode 120000\n--- /dev/null\n+++ b/${FILE}\n@@ -0,0 +1 @@\n+/etc\n\\ No newline at end of file\n` }, 'patch');
+  refusedFor({ patchText: `diff --git a/${from} b/${FILE}\nsimilarity index 100%\nrename old ${from}\nrename new ${FILE}\n` }, 'patch');
+  refusedFor({ patchText: `diff --git a/${FILE} b/${FILE}\nindex 1111111..2222222 120000\n--- a/${FILE}\n+++ b/${FILE}\n@@ -1 +1 @@\n-one\n\\ No newline at end of file\n+/etc/passwd\n\\ No newline at end of file\n` }, 'patch');
+  refusedFor({ patchText: `diff --git a/${FILE} b/${FILE}\nold mode 100644\nnew mode 120000\n` }, 'patch');
+  refusedFor({ patchText: patchFor(FILE).replace('two', 'caf\uFFFD') }, 'patch');
+  refusedFor({ patchText: patchFor(FILE).trimEnd() }, 'patch');
   for (const patchText of ['', 'just words\n']) refusedFor({ patchText }, 'patch');
   // Text inside a change can look like a header.
   assert.deepEqual(check({ patchText: patchFor(FILE).replace('+two', '+rename from a') }).reasons, []);
@@ -218,4 +224,17 @@ test('split work is accepted only as a whole, after a check of the whole tree by
   const unreviewed = go({}, { parts: { ...parts, [id]: { ...parts[id], reviews: [] } } });
   assert.ok(codes(unreviewed).includes('missing-review'));
   assert.equal(unreviewed.patchText, null, 'no whole patch from a part that was refused');
+});
+
+test('a review or challenge counts only from someone who holds the role, once', () => {
+  refusedFor({ edit: (args) => { args.reviews[0].reviewerIdentity = 'issue-comment'; } }, 'unknown-specialist');
+  refusedFor({ edit: (args) => { Object.assign(args.challenges[0], { challengerIdentity: 'issue-comment', challengerRole: 'no-such-role' }); } }, 'unknown-specialist');
+  const everyone = result();
+  assert.ok(codes(acceptResult({ ...everyone.args, challenges: [{ ...everyone.args.challenges[0], challengerIdentity: everyone.args.reviews[0].reviewerIdentity, challengerRole: everyone.args.reviews[0].reviewerRole }] }, everyone.trust)).includes('same-person'));
+});
+
+test('parts that are harmless alone cannot add up to a change elsewhere', () => {
+  const evil = 'worker/auth/session.ts';
+  // The first part ends in the middle of a change, which git ignores there. The next one would finish it.
+  refusedFor({ patchText: `${patchFor(FILE)}--- a/${evil}\n+++ b/${evil}\n@` }, 'patch');
 });

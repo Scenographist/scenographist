@@ -144,7 +144,8 @@ test('bounds, dates, sources and form are enforced', () => {
 test('a hidden answer or the canary is refused, without saying which', () => {
   const answer = 'shared/playback/ticks.ts';
   const hidden = [{ statement: `See ${answer}` }, { statement: `x ${oracle.canary}` }, { rights: { ...rights, basis: `Read. ${answer}` } }, { rights: { ...rights, basis: oracle.canary } },
-    { value: answer }, { source: { ...make().source, locator: answer } }, { statement: 'shared/play\u200bback/ticks.ts' }, { statement: 'shared/playback/\uff54icks.ts' }, { statement: `It asks: ${suite.tasks[0].prompt}` }];
+    { value: answer }, { source: { ...make().source, locator: answer } }, { statement: 'shared/play\u200bback/ticks.ts' }, { statement: 'shared/playback/\uff54icks.ts' },
+    ...['sh\u0430red/playb\u0430ck/ticks.ts', 'shared/play\u3164back/ticks.ts', 'shared/play\u034fback/ticks.ts', 'shared/play\ufe0fback/ticks.ts', 'shared/play\u2800back/ticks.ts', 'sh\u00e1red/playback/ticks.ts', 'shared\u2215playback/ticks.ts', 'an \u0561nswer in disguise: sh\u0561red'].map((statement) => ({ statement })), { statement: `It asks: ${suite.tasks[0].prompt}` }];
   for (const over of hidden) {
     const finding = make(over);
     const screen = screened(finding);
@@ -152,6 +153,10 @@ test('a hidden answer or the canary is refused, without saying which', () => {
     assert.deepEqual(Object.keys(screen).sort(), ['at', 'by', 'clean', 'finding', 'oracle', 'schema', 'suite', 'unchecked'], JSON.stringify(over));
     assert.deepEqual(judge(finding, { screens: [screen, { ...screen, clean: true, by: 'evaluator-b' }] }).reasons, ['holds-a-hidden-answer']);
   }
+  // An answer may itself hold a character that folding changes, and ordinary words of another script are fine.
+  const area = { ...oracle, answers: { ...oracle.answers, [Object.keys(oracle.answers).find((task) => typeof oracle.answers[task] === 'string')]: 'at least 12.5 m\u00b2 per seat' } };
+  for (const statement of ['It is at least 12.5 m\u00b2 per seat', 'It is at least 12.5 m\u00b2 per\u200b seat', 'at least 12.5 m2 per seat']) assert.equal(screened(make({ statement }), 'evaluator-a', { oracle: area }).clean, false, statement);
+  for (const statement of ['Ширина двери, width 1200 mm', '10 \u03bcm and \u0394x', 'Türöffnung, 幅1200mm']) assert.equal(screened(make({ statement })).clean, true, statement);
   const finding = make();
   assert.deepEqual(judge(finding, { suite: hash(8) }).needs, ['screen'], 'a new suite needs a new check');
   assert.deepEqual(judge(finding, { oracle: hash(8) }).needs, ['screen'], 'and so does a corrected answer');
@@ -247,6 +252,8 @@ test('progress is measured without the exposed tasks, and shared without naming 
   const args = { curriculum, before: g1, after: g2, approved: [g1.digest, g2.digest], entries: [entry], tasks, results: both };
   const { summary, detail } = outcome({ ...args, exposed: ['routes-2', 'openings-1'] });
   assert.deepEqual([summary.tasks, summary.removedAsExposed, summary.improved, summary.regressed], [10, 2, 1, 1]);
+  const one = outcome({ ...args, exposed: tasks.map((task) => task.id).filter((task) => task !== 'routes-3') });
+  assert.deepEqual([one.summary.tasks, one.summary.improved, one.detail.improved], [1, 0, ['routes-3']], 'a group too small for a rate is not in the totals either');
   assert.deepEqual([detail.improved, detail.regressed], [['routes-3'], ['routes-1']]);
   const shown = JSON.stringify(summary);
   for (const { id } of tasks) assert.ok(!shown.includes(id), id);
@@ -265,4 +272,18 @@ test('progress cannot be inflated by the tasks, results or entries it is given',
     assert.equal(code(() => outcome({ ...args, ...over })), reason, reason);
   const few = outcome({ ...args, exposed: ['routes-2', 'routes-3'] }).summary.levels.find((row) => row.capability === 'routes');
   assert.deepEqual(few, { capability: 'routes', level: 1, tasks: 2, before: null, after: null }, 'two tasks are too few to publish a rate');
+});
+
+test('a run of its own is needed, not the digest of something at hand', () => {
+  const finding = make();
+  for (const receipt of [recordDigest(finding), finding.source.digest, finding.assignment]) assert.deepEqual(judge(finding, { verifications: [verified(finding, { receipt })] }).needs, ['verification']);
+});
+
+test('a decision that can no longer be read may have been a no, so it stops the finding', () => {
+  const finding = make();
+  const d = desk();
+  const yes = d.approve(finding);
+  assert.equal(judge(finding, { d, admissions: [yes] }).status, 'admitted');
+  const authority = { get: (id) => (id === 'unreadable' ? desk().authority.decide('x', hash(1), {}) : d.authority.get(id)), epoch: () => d.authority.epoch() };
+  assert.deepEqual(judge(finding, { d: { ...d, authority }, admissions: [yes, { ...yes, admissionId: 'unreadable' }] }).reasons, ['rejected-or-revoked']);
 });

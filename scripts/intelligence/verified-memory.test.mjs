@@ -324,3 +324,16 @@ test('an expired failure still blocks the same patch from being promoted as a su
   const next = candidate(root, [entry]);
   assert.equal(memory.promote(next, evidence('promotion', [next, root])).code, 'conflicting-knowledge');
 });
+
+test('a failure withdrawn as a mistake no longer blocks the repair it was wrong about', () => {
+  const { memory, authority, qualification, candidate, evidence } = fixture();
+  const [failed, later] = [qualification({ status: 'rejected' }), qualification()];
+  assert.equal(memory.admit(failed.receipt, failed.admission.id).ok, true);
+  const { entry } = memory.admit(later.receipt, later.admission.id);
+  const root = memory.active();
+  const next = candidate(root, [entry]);
+  assert.equal(memory.promote(next, evidence('promotion', [next, root])).code, 'conflicting-knowledge');
+  authority.revoke(failed.admission.id, recordDigest(failed.admission), { by: reviewer, reason: 'incorrect', at: '2026-12-26T00:00:00Z', keyId: reviewer.principal, privateKey: reviewerKey });
+  assert.equal(memory.active().digest, root.digest);
+  assert.equal(memory.promote(next, evidence('promotion', [next, root])).ok, true);
+});

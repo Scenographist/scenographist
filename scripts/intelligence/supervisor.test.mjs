@@ -409,3 +409,26 @@ test('a session that breaks off is charged in full, and one that never began cos
   await assert.rejects(go({ session: { seed: -1 } }), /seed/);
   assert.equal((await go()).reason, 'team: team-budget');
 });
+
+test('tokens of an answer that was cut off or unreadable are paid for', async (t) => {
+  const f = fixture(t);
+  f.teach();
+  const supervisor = { teamLimits: { maxAgents: 1, maxSubtasks: 1, maxPromptBytes: 262_144, outputTokens: 20_000, toolCalls: 200, wallMs: 1_000_000 } };
+  const adapter = (generate) => ({ info: () => ({ name: 'made-up', version: '1', endpoint: 'http://127.0.0.1:1' }), load: async () => {}, unload: async () => {}, generate });
+  const slow = adapter(({ signal }) => new Promise((_, reject) => { signal.addEventListener('abort', () => reject(new Error('aborted'))); }));
+  const cut = await f.start([], { supervisor, session: { adapter: slow, limits: { wallMs: 700 } } });
+  assert.deepEqual([cut.reason, cut.record.usage.outputTokens], ['budget-exhausted: wall-time', 4_096]);
+  const bad = await f.start([], { supervisor, session: { adapter: adapter(async () => ({ text: 42, outputTokens: 1 })), limits: { outputTokens: 15_904 } } });
+  assert.equal(bad.record.usage.outputTokens, 4_096);
+  assert.equal((await f.start([], { supervisor, session: { limits: { outputTokens: 11_809 } } })).reason, 'team: team-budget');
+});
+
+test('finished work is kept when the claims stay locked, and nobody takes it for a candidate', async (t) => {
+  const f = fixture(t);
+  f.teach();
+  const lock = join(f.dirs.team, 'team.lock');
+  const out = await f.start([...edit, () => { mkdirSync(lock); return finish('Changed the gain.', ['c1', 'c2']); }]);
+  rmSync(lock, { recursive: true });
+  assert.deepEqual([out.status, out.reason, out.patch], ['unconfirmed', 'store-busy', undefined]);
+  assert.match(readFileSync(join(out.worktree.dir, FILE), 'utf8'), /0\.25/);
+});

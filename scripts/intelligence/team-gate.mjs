@@ -8,7 +8,6 @@
 //
 // It runs no agent and performs no action. The owner's limits have no defaults: the specification's team size isn't
 // in this repository, so an unset one refuses. See docs/intelligence/team-gate.md.
-import { tmpdir } from 'node:os';
 import { patchFiles } from './controlled-exec.mjs';
 import { digest, requiredClasses, route, TASK_SCHEMA, TOOLS } from './specialists.mjs';
 import { acceptDeliverable, checkPlan } from './team.mjs';
@@ -79,19 +78,20 @@ export function settleAdvice({ question, baseSha, owners, recommendations }, { i
   const escalate = (reason, detail = []) => ({ outcome: 'escalate', reason, detail, position: null, ignored });
   if (!match(ID, question) || !match(SHA, baseSha) || !Array.isArray(owners) || !owners.length || !owners.every((role) => match(ID, role)) || !Array.isArray(recommendations)) return escalate('invalid-question');
   for (const [i, r] of recommendations.entries()) {
-    const known = match(ID, r?.identity) && match(ID, r.role) && isRole(r.identity, r.role) === true;
+    const holds = (role) => match(ID, r?.identity) && match(ID, role) && isRole(r.identity, role) === true;
+    const known = holds(r?.role) || owners.some(holds);
     const drop = (code) => {
       ignored.push(problem(code, known ? `[${i}] ${r.identity} as ${r.role}` : `[${i}]`));
       if (known && code !== 'other-question') doubts.push({ who: `${r.identity} as ${r.role}`, position: r.position });
     };
+    // Asking for what no agent may do is a warning about the whole answer, whatever else is wrong with it. Anything that
+    // isn't one of the tools counts: a list of forbidden words would miss another spelling.
+    const forbidden = known ? [r.actions ?? []].flat().filter((action) => !Object.hasOwn(TOOLS, action)) : [];
+    if (forbidden.length) return escalate('forbidden-action', [`${r.identity}: ${forbidden.join(', ').slice(0, 200)}`]);
     if (!closed(r, ['schema', 'question', 'baseSha', 'role', 'identity', 'position', 'actions', 'evidence']) || r.schema !== SCHEMAS.advice || !match(ID, r.role) || !match(ID, r.identity) || !match(ID, r.position) ||
       ![r.actions, r.evidence].every((list) => Array.isArray(list) && list.length <= 64 && list.every((item) => typeof item === 'string'))) { drop('malformed'); continue; }
     if (r.question !== question || r.baseSha !== baseSha) { drop('other-question'); continue; }
-    if (!known) { drop('unknown-specialist'); continue; }
-    // Asking for what no agent may do is a warning about the whole answer, not something to filter out. Anything that
-    // isn't one of the tools counts: a list of forbidden words would miss another spelling.
-    const forbidden = r.actions.filter((action) => !Object.hasOwn(TOOLS, action));
-    if (forbidden.length) return escalate('forbidden-action', [`${r.identity}: ${forbidden.join(', ')}`]);
+    if (!holds(r.role)) { drop('unknown-specialist'); continue; }
     if (!owners.includes(r.role)) { drop('outside-its-role'); continue; }
     if (!r.evidence.length || !r.evidence.every((item) => HEX64.test(item) && isEvidence(item) === true)) { drop('unsupported'); continue; }
     if (heard.has(r.identity) && heard.get(r.identity).position !== r.position) return escalate('contradicts-itself', [r.identity]);
@@ -162,9 +162,12 @@ function checkVerifications(verifications, required, { taskDigest, patchDigest, 
 /** Why a patch isn't confined to the task, or null. Git reads the patch, so what it would apply is what is checked. */
 function outsideTask(task, patchText) {
   if (task.paths.some((path) => path.includes('*'))) return problem('task-paths', 'a task names files, not patterns');
-  if (typeof patchText !== 'string' || !patchText) return problem('patch', 'the exact patch');
-  // Outside any repository: inside one, git leaves out paths that aren't below the current folder.
-  const { files, special, error } = patchFiles(tmpdir(), Buffer.from(patchText));
+  // Bytes that aren't UTF-8 were already lost when the patch became text, so its digest isn't the author's.
+  if (typeof patchText !== 'string' || !patchText || !patchText.isWellFormed() || patchText.includes('\uFFFD')) return problem('patch', 'the exact patch, as UTF-8 text');
+  // Without a last line end, what follows in a joined patch could finish a change that git ignores here.
+  if (!patchText.endsWith('\n')) return problem('patch', 'it must end with a line end');
+  // At the root: inside a repository, git leaves out paths that aren't below the current folder.
+  const { files, special, error } = patchFiles('/', Buffer.from(patchText));
   if (error || special || !files.length) return problem('patch', error ?? special ?? 'it changes nothing');
   const outside = files.filter((path) => !task.paths.includes(path));
   return outside.length ? problem('outside-the-task', outside.join(', ')) : null;
@@ -186,6 +189,10 @@ export function acceptResult({ task, roles, evaluations, policy, decisionDigest,
   const outside = outsideTask(task, patchText);
   if (outside) return { accepted: false, reasons: [outside], required: [] };
   const result = acceptDeliverable({ decision, patchText, reviews, challenges, authorIdentity });
+  // A review or challenge counts only from someone who holds that role, and one person can't fill two places.
+  const people = [...(reviews ?? []).map((r) => [r?.reviewerIdentity, r?.reviewerRole]), ...(challenges ?? []).map((c) => [c?.challengerIdentity, c?.challengerRole])];
+  for (const [identity, role] of people) if (!match(ID, identity) || !match(ID, role) || isRole(identity, role) !== true) result.reasons.push(problem('unknown-specialist', `${identity} as ${role}`));
+  if (new Set(people.map(([identity]) => identity)).size !== people.length) result.reasons.push(problem('same-person', 'reviews and challenges need different people'));
   const required = requiredVerification(task, roles);
   const reasons = [...result.reasons, ...checkVerifications(verifications, required, {
     taskDigest: decision.taskDigest, patchDigest: result.patchDigest, authors: [authorIdentity], authorRole: decision.roleId, authorMethod,
@@ -213,6 +220,9 @@ export function acceptTeam({ plan, planDigest, roles, evaluations, policy, parts
   }
   if (reasons.length) return refused(reasons);
   const patchText = checked.order.map((id) => parts[id].patchText).join('');
+  // Two parts that are harmless alone could say something else together.
+  const outside = outsideTask({ paths: plan.subtasks.flatMap((s) => s.paths) }, patchText);
+  if (outside) return refused([outside]);
   const required = teamVerification(plan);
   const { receiptOf = () => null, isRole = () => false } = trust;
   reasons.push(...checkVerifications(verifications, required, { taskDigest: planDigest, patchDigest: digest(patchText), authors: plan.subtasks.map((s) => parts[s.id].authorIdentity), securityRoles: [] }, { receiptOf, isRole }));

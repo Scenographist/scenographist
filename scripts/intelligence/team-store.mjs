@@ -7,6 +7,7 @@
 // several local supervisors can share one directory.
 //
 // Local files only. Contract: docs/intelligence/team.md, "Durable state".
+import { randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { decodeUtf8, parseJson } from './bounded-input.mjs';
@@ -18,6 +19,8 @@ import { TeamCoordinator } from './team.mjs';
 
 export const STATE_SCHEMA = 'sceno.intelligence.team-state/v1';
 export const CHECKPOINT_SCHEMA = 'sceno.intelligence.team-checkpoint/v1';
+/** How long to wait for another supervisor, which holds the lock for one step only. */
+const LOCK_WAIT_MS = 2_000;
 const MAX_BYTES = 8 * 1024 * 1024;
 const HEX64 = /^[0-9a-f]{64}$/;
 const part = (limits) => Object.fromEntries(BUDGET.map((name) => [name, limits[name]]));
@@ -75,11 +78,15 @@ export class TeamStore {
 
   #locked(work) {
     const lock = join(this.#root, 'team.lock');
-    try {
-      mkdirSync(lock, { mode: 0o700 });
-    } catch (error) {
-      if (error.code === 'EEXIST') throw new TeamStoreError('store-busy');
-      throw error;
+    for (const until = Date.now() + LOCK_WAIT_MS; ;) {
+      try {
+        mkdirSync(lock, { mode: 0o700 });
+        break;
+      } catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+        requireThat(Date.now() < until, 'store-busy');
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     }
     try {
       return work();
@@ -130,6 +137,8 @@ export class TeamStore {
   #save(state, before) {
     const bytes = Buffer.from(canonicalJson({ schema: STATE_SCHEMA, digest: digest(state), state }));
     requireThat(bytes.length <= MAX_BYTES, 'state-full');
+    // The reader is stricter than the writer. What it would refuse must not replace a good file: nothing could be done after that.
+    try { parseJson(decodeUtf8(bytes)); } catch { throw new TeamStoreError('state-unreadable'); }
     this.#mark(before, digest(state));
     const next = join(this.#root, 'team.json.next');
     rmSync(next, { force: true }); // left by a crash; the lock is held, so nobody is writing it
@@ -155,7 +164,10 @@ export class TeamStore {
       const saved = this.#load();
       const team = new TeamCoordinator({ ...this.#trusted, saved });
       const result = operation(team);
-      const state = { ...team.snapshot(), ...(saved.sessions ? { sessions: saved.sessions } : {}) };
+      const state = team.snapshot();
+      const runs = state.active.map(([, { scope }]) => scope.runId);
+      const sessions = (saved.sessions ?? []).filter(([runId]) => runs.includes(runId)); // a retired run needs no budget
+      if (sessions.length) state.sessions = sessions;
       if (digest(state) !== digest(saved)) this.#save(state, digest(saved));
       return result;
     });
@@ -168,7 +180,9 @@ export class TeamStore {
       const runId = saved.active.find(([name]) => name === key)?.[1].scope.runId;
       if (!runId) return { ok: false, problems: [{ code: 'unknown-run', detail: String(key) }] };
       const state = structuredClone(saved);
-      const result = work(((state.sessions ??= {})[runId] ??= []));
+      state.sessions ??= [];
+      if (!state.sessions.some(([id]) => id === runId)) state.sessions.push([runId, []]);
+      const result = work(state.sessions.find(([id]) => id === runId)[1]);
       if (result.ok) this.#save(state, digest(saved));
       return result;
     });
@@ -185,17 +199,19 @@ export class TeamStore {
       for (const s of sessions) if (s.usage === null && s.until <= nowMs) s.usage = part(s.limits);
       const { ok, problems } = mayStart({ limits, sessions, next });
       if (!ok) return { ok, problems };
-      sessions.push({ subtaskId: next.subtaskId, agentId: next.agentId, limits: { ...part(next.limits), promptBytes: next.limits.promptBytes }, usage: null, until: nowMs + ttlMs });
-      return { ok, problems, session: sessions.length - 1 };
+      const id = randomUUID(); // not a position: a session of a retired run must not settle one of the next run
+      sessions.push({ id, subtaskId: next.subtaskId, agentId: next.agentId, limits: { ...part(next.limits), promptBytes: next.limits.promptBytes }, usage: null, until: nowMs + ttlMs });
+      return { ok, problems, session: id };
     });
   }
 
   /** What a session used, once. Without `usage` it is charged in full. */
-  endSession(key, session, usage = null) {
+  endSession(key, id, usage = null) {
     return this.#book(key, (sessions) => {
-      const s = sessions[session];
-      if (!s || s.usage !== null || (usage !== null && !BUDGET.every((name) => Number.isSafeInteger(usage[name]) && usage[name] >= 0))) return { ok: false, problems: [{ code: 'invalid-session', detail: String(session) }] };
+      const s = sessions.find((one) => one.id === id);
+      if (!s || s.usage !== null || (usage !== null && !BUDGET.every((name) => Number.isSafeInteger(usage[name]) && usage[name] >= 0))) return { ok: false, problems: [{ code: 'invalid-session', detail: String(id) }] };
       s.usage = part(usage ?? s.limits);
+      if (BUDGET.every((name) => s.usage[name] === 0)) sessions.splice(sessions.indexOf(s), 1); // it never began
       return { ok: true, problems: [] };
     });
   }

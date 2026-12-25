@@ -50,22 +50,22 @@ Only a gap with some missing knowledge becomes an assignment. The others are lis
 - **The author, verifier, screener and reviewer are different names.** The check can't tell whether two names are one person. The rights checker may also be the reviewer.
 - **A confirmation names the source and a run.** The verifier records the digest of the source they read, which must be the finding's, and the receipt of a run made for this finding alone. This module doesn't open the receipt.
 - **A warning counts whoever gives it.** A refutation, or a screen that found something, stops a finding even if it comes from its author.
-- **One reviewer's no stands.** If any decision on the same bytes was a rejection, or was revoked, another approval doesn't help. Change the finding and start again.
+- **One reviewer's no stands.** If any decision on the same bytes was a rejection, was revoked, or can't be read any more because the reviewer's key was revoked, another approval doesn't help. Change the finding and start again.
 - **Dates must fit.** A check, screen or approval from before the finding, or still to come, doesn't count.
 - **The approval covers exact bytes.** Admission v1 has no kind for findings, so the reviewer approves an artifact manifest that lists the SHA-256 of `canonicalJson(finding)`.
 
 ## Keeping the evaluation sealed
 
 - An assignment says how many tasks failed, and never which. `routeResearch` does list them, so its requests stay with the evaluator.
-- `screenFinding` looks in every text of a finding for hidden answers, the canary and copied questions. Invisible and look-alike characters don't hide them. Paraphrases aren't found. Answers under 12 characters can't be searched for: `unchecked` counts them, also in `standing`.
+- `screenFinding` looks in every text of a finding for hidden answers, the canary and copied questions. Invisible characters, accents and the usual look-alike letters don't hide them, and a word that mixes Latin with Cyrillic or a similar script is never clean. A rare look-alike or a paraphrase isn't found. Answers under 12 characters can't be searched for: `unchecked` counts them, also in `standing`.
 - **Even yes or no is a hint.** Someone who may ask often enough can work out an answer. So an assignment gets `maxFindings` screens in all, and the evaluator keeps the list of those done. Keep screens and the reason `holds-a-hidden-answer` with the evaluator, and tell the collector only that the finding was refused.
 - A new evaluation suite, or a corrected answer, needs a new screen of every finding.
-- `outcome` returns a `summary` to share and a `detail` that names tasks. The detail stays with the evaluator. The summary leaves out the rates of a group with fewer tasks than the curriculum's `minTasks`, because they would give away single tasks.
+- `outcome` returns a `summary` to share and a `detail` that names tasks. The detail stays with the evaluator. The summary leaves a group with fewer tasks than the curriculum's `minTasks` out of its rates and totals, because they would give away single tasks.
 - `outcome` refuses repeated tasks or results, a missing knowledge entry and generations in the wrong order. `unknownExposed` lists exposed names that match no task: check them for spelling.
 
 ## Limits
 
-- It trusts the runs and names in the records. The caller supplies only assignments that were really issued, and all findings in the order they were received, which decides who is over the limit.
+- It trusts the runs and names in the records. The caller supplies every decision about a finding, a rejection above all, only assignments that were really issued, and all findings in the order they were received, which decides who is over the limit.
 - Any finding with another value makes an admitted one `contradicted`, even one that nobody has checked. That is the cautious choice. It also lets one collector hold up a finding, so the owner may want to change it.
 - Topics are compared by their exact name, and values as text. Two names for one thing hide a contradiction, and `1200 mm` and `1.2 m` look like one.
 - Admitted findings aren't yet put into a knowledge generation. `VerifiedMemory` holds repairs only.

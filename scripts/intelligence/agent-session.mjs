@@ -325,12 +325,13 @@ export async function runSession({
       const prompt = canonicalJson({ ...brief, remaining: { turns: limits.turns - usage.turns, toolCalls: limits.toolCalls - usage.toolCalls }, transcript });
       if (Buffer.byteLength(prompt) > limits.promptBytes) return finish('budget-exhausted', 'prompt-bytes');
       const turn = ++usage.turns;
+      usage.outputTokens += maxTokens; // held until the count is known: an answer that is cut off was paid for too
 
       const answer = await generate(adapter, { prompt, seed, maxTokens }, left);
       if (answer.stop) return finish(...answer.stop);
+      usage.outputTokens += answer.outputTokens - maxTokens;
       // The switch may have been engaged while the model was answering: that answer must not run a tool or count as finished.
       if (engaged()) return finish('escalated', 'kill-switch');
-      usage.outputTokens += answer.outputTokens;
       if (usage.outputTokens > limits.outputTokens) return finish('budget-exhausted', 'output-tokens');
       if (elapsed() > limits.wallMs) return finish('budget-exhausted', 'wall-time');
 

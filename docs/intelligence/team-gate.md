@@ -27,7 +27,7 @@ All six are for the owner to set, and an unset one is refused. The specification
 | `escalate`, `contradictory` | Two positions. **There is no vote:** one against ten also goes to a person |
 | `escalate`, `contradicts-itself` | One specialist gave two positions |
 | `escalate`, `no-answer` | An owning role gave no usable answer |
-| `escalate`, `forbidden-action` | A known specialist asked for anything that isn't one of the agents' tools, such as a merge |
+| `escalate`, `forbidden-action` | A known specialist asked for anything that isn't one of the agents' tools, such as a merge, even in a malformed answer |
 | `escalate`, `dissent` | A known specialist gave another or an unreadable position in an answer that can't be counted, for example without evidence or from a role that doesn't own the question |
 
 The caller supplies `isRole` and `isEvidence`. Without them nobody is trusted. A recommendation from an unknown identity, outside its role, about another commit or without known evidence is not counted, and is listed in `ignored`. That is how text in an issue, a file or a tool result fails to speak as a specialist.
@@ -48,11 +48,13 @@ The caller supplies `isRole` and `isEvidence`. Without them nobody is trusted. A
 - `authorMethod` comes from the author's record, not from the verifier.
 - A verification belongs to one exact task and patch. One that failed can't be outweighed by one that passed.
 - **The receipt store has the last word.** `receiptOf(digest)` returns the owner's own copy: kind, task, patch, verifier, role, method and result. It must say exactly the same, and each receipt counts once. Without `isRole` and `receiptOf` nothing is verified.
+- Reviews and challenges count only from someone who holds that role according to `isRole`, and one person can't give two of them.
+- The patch is text in UTF-8 and ends with a line end. A change to a file in another encoding goes to a person.
 - Names must be plain lower-case identifiers. A missing name, a list or another spelling isn't a second person.
 
 ### A whole team
 
-Splitting a cross-file task gives parts that need no whole-tree check of their own. `acceptTeam` puts it back: every subtask must pass `acceptResult`, and then the parts together need a `whole-tree` verification by someone who wrote none of them. The whole patch is the parts in the plan's order. The verification names the plan's digest and the digest of that patch.
+Splitting a cross-file task gives parts that need no whole-tree check of their own. `acceptTeam` puts it back: every subtask must pass `acceptResult`, and then the parts together need a `whole-tree` verification by someone who wrote none of them. The whole patch is the parts in the plan's order. It is checked once more as one patch, against the paths of the whole plan. The verification names the plan's digest and the digest of that patch.
 
 `accepted` means that a person may be asked to approve. It never merges.
 

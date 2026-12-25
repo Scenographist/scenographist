@@ -161,7 +161,9 @@ test('an older copy, a missing file and an edited file are refused, never read a
   edited.state.promotions = [];
   writeFileSync(f.file, JSON.stringify(edited));
   rejects(() => f.open().active(), 'invalid-state');
-  edited.digest = recordDigest(edited.state);
+  // As the file is read: the growing parts are lists of pairs there, and plain objects under the digest.
+  const { store } = edited.state;
+  edited.digest = recordDigest({ ...edited.state, store: { ...store, ...Object.fromEntries(['generations', 'claims', 'revoked'].map((name) => [name, Object.fromEntries(store[name])])) } });
   writeFileSync(f.file, JSON.stringify(edited));
   rejects(() => f.open().active(), 'store-restored');
   rmSync(f.file);
@@ -314,4 +316,19 @@ test('a limit once set cannot be forgotten at the next start, and a proof withou
   assert.equal(at({ maxAgeDays: 60 }).standing()[0].state, 'proposed');
   assert.equal(at({ maxAgeDays: 1 }).standing()[0].state, 'expired');
   assert.equal(at({ maxAgeDays: 60 }).standing()[0].state, 'expired', 'a longer limit renews nothing');
+});
+
+test('a memory with more than a thousand generations and claims still opens', (t) => {
+  const f = fixture(t);
+  const { generation, parent } = f.learn('c');
+  const doc = JSON.parse(f.open().backup());
+  // Reading allows an object 1,000 keys, which daily use would pass.
+  for (let i = 0; i < 1_200; i++) doc.state.store.claims.push([String(i).padStart(64, '0'), String(i).padStart(64, 'a')]);
+  const plain = { ...doc.state, store: { ...doc.state.store, ...Object.fromEntries(['generations', 'claims', 'revoked'].map((name) => [name, Object.fromEntries(doc.state.store[name])])) } };
+  doc.digest = recordDigest(plain);
+  writeFileSync(f.file, JSON.stringify(doc));
+  writeFileSync(f.checkpoint, JSON.stringify({ ...JSON.parse(readFileSync(f.checkpoint, 'utf8')), digest: doc.digest }));
+  assert.equal(f.open().active().digest, generation.digest);
+  assert.equal(f.open().rollback(parent.digest).ok, true);
+  assert.equal(f.open().restore(f.open().backup()).active, parent.digest);
 });

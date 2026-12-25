@@ -150,20 +150,54 @@ test('the budget of a run is asked for and written down in one step, and a resta
   const { key } = restart().register(registration);
   const start = (n, nowMs = T0, over) => restart().startSession(key, { limits: teamLimits, next: next(n, over), nowMs, ttlMs: 100 });
   const why = (result) => result.problems.map((p) => p.code);
-  assert.deepEqual(start(1), { ok: true, problems: [], session: 0 });
+  const one = start(1);
+  assert.deepEqual([one.ok, one.problems], [true, []]);
   assert.deepEqual(why(start(2)), ['team-budget'], 'the first one holds its whole budget while it runs');
   assert.deepEqual(why(start(1, T0, { outputTokens: 1 })), ['agent-busy', 'subtask-busy']);
   const used = { outputTokens: 30, toolCalls: 1, wallMs: 50 };
-  for (const [session, usage] of [[1, used], [0, { ...used, wallMs: -1 }], [0, {}], ['0x', used]]) assert.equal(restart().endSession(key, session, usage).ok, false);
-  assert.equal(restart().endSession(key, 0, used).ok, true);
-  assert.equal(restart().endSession(key, 0, { ...used, outputTokens: 0 }).ok, false, 'a session is settled once');
+  for (const [session, usage] of [[0, used], [one.session, { ...used, wallMs: -1 }], [one.session, {}], [undefined, used]]) assert.equal(restart().endSession(key, session, usage).ok, false);
+  assert.equal(restart().endSession(key, one.session, used).ok, true);
+  assert.equal(restart().endSession(key, one.session, { ...used, outputTokens: 0 }).ok, false, 'a session is settled once');
   // Claims in between keep the book.
   assert.equal(restart().claim(key, 'doorway-1', GEO, T0, 100).granted, true);
-  assert.equal(start(2).session, 1);
+  assert.equal(start(2).ok, true);
   // Lost in a crash: its place is free after its time, its budget is not.
   assert.deepEqual(why(start(2, T0 + 99, { outputTokens: 1 })), ['agent-busy', 'subtask-busy']);
   assert.deepEqual(why(start(2, T0 + 100, { outputTokens: 11 })), ['team-budget']);
   assert.equal(start(2, T0 + 100, { outputTokens: 10 }).ok, true);
   assert.deepEqual(why(restart().startSession('elsewhere#1', { limits: teamLimits, next: next(1), nowMs: T0, ttlMs: 1 })), ['unknown-run']);
   assert.deepEqual(why(restart().startSession(key, { limits: teamLimits, next: next(1), nowMs: NaN, ttlMs: 1 })), ['clock']);
+});
+
+test('a new run for the same issue has its own budget, which an old session cannot touch', (t) => {
+  const { restart, file } = setup(t);
+  const { key } = restart().register(registration);
+  const start = () => restart().startSession(key, { limits: { ...teamLimits, maxAgents: 1 }, next: next(1), nowMs: T0, ttlMs: 100 });
+  const old = start().session;
+  assert.equal(restart().retire(key), true);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).state.sessions, undefined, 'the book of a retired run is not kept');
+  assert.equal(restart().register({ ...registration, scope: { ...scope, runId: digest('second-run') } }).key, key);
+  const current = start().session;
+  assert.equal(restart().endSession(key, old, { outputTokens: 0, toolCalls: 0, wallMs: 0 }).ok, false);
+  assert.deepEqual(start().problems.map((p) => p.code).slice(0, 2), ['agent-busy', 'subtask-busy']);
+  assert.equal(restart().endSession(key, current).ok, true);
+});
+
+test('what could not be read back is never written', (t) => {
+  const { restart, file } = setup(t);
+  const { key } = restart().register(registration);
+  const before = readFileSync(file);
+  const hidden = structuredClone(plan);
+  hidden.subtasks = [{ ...hidden.subtasks[0], paths: ['shared/lens/experience/geo\u200bmetry.ts'], branch: 'agent/hidden' }];
+  rejects(() => restart().register({ ...registration, scope: { ...scope, issue: 612, runId: digest('hidden-run') }, plan: hidden }), 'state-unreadable');
+  assert.deepEqual(readFileSync(file), before);
+  assert.equal(restart().retire(key), true, 'and the store still works');
+});
+
+test('a short wait for another supervisor is not an error', async (t) => {
+  const { dir, restart } = setup(t);
+  mkdirSync(join(dir, 'team.lock'));
+  const freed = promisify(execFile)('sh', ['-c', 'sleep 0.3; rmdir "$1"', 'sh', join(dir, 'team.lock')]);
+  assert.equal(restart().register(registration).ok, true);
+  await freed;
 });
