@@ -35,3 +35,14 @@ it("holds visual proxies, misaligned openings, undersized bores and overlaps", (
   d.objects.push({ ...structuredClone(d.objects[1]), id: "overlap" });
   expect(() => inspectSiteOpenings(d)).toThrow("overlap");
 });
+
+it("gives an opening no material of its own, as IFC4 requires, and keeps the wall's", () => {
+  const scene = ifcSiteScene();
+  for (const o of scene.objects) o.material = "oak";
+  const text = writeIfc(scene, "2026-12-21T00:00:00.000Z", site);
+  const id = (type: string) => text.match(new RegExp(`(#\\d+)=${type}\\(`))![1];
+  const associated = Array.from(text.matchAll(/=IFCRELASSOCIATESMATERIAL\((?:'[^']*'|[^'(])*\(([^)]*)\)/g)).flatMap((m) => m[1].split(","));
+  expect(associated).toEqual([id("IFCWALL")]);
+  // The scene's choice is still written as a property of the wall and of the opening.
+  expect(text.match(/'MaterialName'/g)).toHaveLength(2);
+});
