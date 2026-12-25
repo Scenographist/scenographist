@@ -110,9 +110,9 @@ test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at
   await page.keyboard.press('Escape');
   await expect(more(page)).toBeFocused();
   await more(page).click();
-  await menu.getByRole('link', { name: /^Apps/ }).click();
-  await expect(page).toHaveURL(/\/apps$/);
-  await expect(chooser(page)).toHaveText('Apps');
+  await menu.getByRole('link', { name: /^Jobs/ }).click();
+  await expect(page).toHaveURL(/\/queue$/);
+  await expect(chooser(page)).toHaveText('Jobs');
 
   // The returning user's last workspace stays in the rail on a More page.
   await expect(rail.getByTestId('link-active-workspace')).toHaveAttribute('href', `/studio/${s.id}?review=1`);
