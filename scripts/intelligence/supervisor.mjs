@@ -12,9 +12,10 @@
 // It holds no key, starts no model, opens no connection and accepts no work: a finished patch goes to independent
 // review. Contract: docs/intelligence/supervisor.md.
 import { spawnSync } from 'node:child_process';
-import { lstatSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { runSubtask } from './agent-run.mjs';
+import { CheckpointAuthority } from './checkpoint-client.mjs';
 import { FileCheckpoint, GenerationStore } from './generation-sync.mjs';
 import { repairSupport } from './intermittence.mjs';
 import { LearningLoop } from './learning-loop.mjs';
@@ -71,9 +72,11 @@ export class Supervisor {
    *   memory       what MemoryFile takes, without `checkpoint`
    *   generations  what GenerationStore takes, without `checkpoint`
    *   killSwitch   () => true while engaged
+   *   authority    a CheckpointAuthority, which keeps the marks under another account. Without it they are files in
+   *                `checkpoints`, and a restore of that directory together with a store is not noticed.
    */
   constructor(options) {
-    const { dirs, repo, approvedBranches, memory, generations, killSwitch } = options;
+    const { dirs, repo, approvedBranches, memory, generations, killSwitch, authority = null } = options;
     this.#dirs = Object.fromEntries(['team', 'memory', 'generations', 'checkpoints'].map((name) => [name, privateDirectory(dirs?.[name] ?? '', `private-directory: ${name}`)]));
     const all = [...Object.values(this.#dirs), realpathSync(repo)];
     // Together in one place, one restore would put a store and its checkpoint back and nothing would be noticed.
@@ -82,12 +85,18 @@ export class Supervisor {
     requireThat(memory.repository === generations.repository, 'repository');
     onApprovedBranch(repo, null, approvedBranches);
     this.#o = options;
-    this.#marks = { team: new FileCheckpoint(join(this.#dirs.checkpoints, 'team.json')), generations: new FileCheckpoint(join(this.#dirs.checkpoints, 'generations.json')) };
+    requireThat(authority === null || authority instanceof CheckpointAuthority, 'authority');
+    const file = (name) => join(this.#dirs.checkpoints, `${name}.json`);
+    const mark = (name) => (authority ? authority.checkpoint(name, this.#dirs.checkpoints) : name === 'memory' ? file(name) : new FileCheckpoint(file(name)));
+    this.#marks = { team: mark('team'), memory: mark('memory'), generations: mark('generations') };
+    // Marks left in files were made without the authority. Starting its count beside them would accept any store as new.
+    if (authority) requireThat(['team', 'memory', 'generations'].every((name) => !existsSync(file(name))), 'checkpoints-not-moved');
+    else requireThat(['team', 'memory', 'generations'].every((name) => !existsSync(join(this.#dirs.checkpoints, `${name}.seen.json`))), 'authority-required');
   }
 
   /** The team and memory files are opened again on every use, so a restart is nothing special. */
   get team() { return new TeamStore(this.#dirs.team, { ...this.#o.team, checkpoint: this.#marks.team }); }
-  get memory() { return new MemoryFile(this.#dirs.memory, { ...this.#o.memory, checkpoint: join(this.#dirs.checkpoints, 'memory.json') }); }
+  get memory() { return new MemoryFile(this.#dirs.memory, { ...this.#o.memory, checkpoint: this.#marks.memory }); }
   /** One instance: it remembers the newest epoch and time it has seen. */
   get store() { return this.#store ??= new GenerationStore(this.#dirs.generations, { ...this.#o.generations, checkpoint: this.#marks.generations }); }
   get loop() { return this.#loop ??= new LearningLoop({ memory: this.memory, store: this.store }); }

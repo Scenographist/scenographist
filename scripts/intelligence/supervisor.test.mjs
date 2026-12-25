@@ -4,15 +4,17 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { AdmissionAuthority, FileStore, requestReview } from './admission.mjs';
 import { recheck } from './admission-recheck.mjs';
 import { encodePublicKey } from './authority.mjs';
+import { CheckpointAuthority } from './checkpoint-client.mjs';
 import { classifyRuns } from './intermittence.mjs';
 import { signLearned } from './learning-loop.mjs';
 import { loopbackAdapter } from './loopback-runtime.mjs';
@@ -69,7 +71,7 @@ async function server(t, answers) {
   return { prompts, adapter: loopbackAdapter({ endpoint: `http://127.0.0.1:${http.address().port}`, name: 'scripted-server', version: '1' }) };
 }
 
-function fixture(t) {
+function fixture(t, extra = () => ({})) {
   const base = mkdtempSync(join(tmpdir(), 'supervisor-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const repo = join(base, 'repo');
@@ -96,7 +98,7 @@ function fixture(t) {
     team: { roster: { [AGENT]: 'audio' }, reviewOf: () => null, isApproved: () => true },
     memory: { authority: live, qualificationOf: (d) => qualifications.get(d), evaluationOf: (d) => results.get(d), repository, baselineSha: before, tasks, curriculum },
     generations: { repository, maxApprovalAgeMs: 7_200_000, clock: () => clock, readAuthority: ledger, controls: () => ({ publicKeys: keys(status), killSwitchEngaged: killed }) },
-    ...over,
+    ...extra(base), ...over,
   });
   open().create();
 
@@ -291,21 +293,56 @@ test('no store opens as current after an older copy is put back', (t) => {
   assert.equal(f.open().store.read('retrieval', f.after), null, 'store and checkpoint both gone cannot be told from new: nothing is readable');
 });
 
+test('with an authority, stores and checkpoints put back together are refused', async (t) => {
+  let held;
+  const program = fileURLToPath(new URL('./checkpoint-authority.mjs', import.meta.url));
+  const f = fixture(t, (base) => {
+    held = join(base, 'held');
+    mkdirSync(held, { recursive: true, mode: 0o700 });
+    return { authority: new CheckpointAuthority({ command: [process.execPath, program, 'request', held], allowSameAccount: true }) };
+  });
+  const ownDirs = ['team', 'memory', 'generations', 'checkpoints'];
+  const copy = (from, to) => { rmSync(to, { recursive: true, force: true }); cpSync(from, to, { recursive: true }); chmodSync(to, 0o700); };
+  const keep = (name) => ownDirs.forEach((dir) => copy(f.dirs[dir], join(f.base, `${name}-${dir}`)));
+  const back = (name) => ownDirs.forEach((dir) => copy(join(f.base, `${name}-${dir}`), f.dirs[dir]));
+  keep('old');
+  f.teach();
+  assert.equal(f.open().team.claim(f.key, 'portal-1', AGENT, 1_000, 60_000).granted, true);
+  keep('new');
+  back('old');
+  rejects(() => f.open().team.claim(f.key, 'portal-1', AGENT, 1_001, 60_000), 'store-restored');
+  rejects(() => f.open().memory.active(), 'store-restored');
+  rejects(() => f.open().knowledge('repair-guidance', f.after)(), 'store-restored');
+  // A generation store that is gone together with its files used to look new.
+  rmSync(join(f.dirs.generations, 'generations.json'), { force: true });
+  rmSync(join(f.dirs.checkpoints, 'generations.seen.json'), { force: true });
+  rejects(() => f.open().store.read('retrieval', f.after), 'store-restored');
+  back('new');
+  assert.equal(f.open().knowledge('repair-guidance', f.after)().evidence.length, 1);
+  // Neither kind of checkpoint is taken for the other.
+  rejects(() => f.open({ authority: null }), 'authority-required');
+  rejects(() => f.open({ authority: {} }), 'authority');
+  const g = fixture(t);
+  rejects(() => g.open({ authority: new CheckpointAuthority({ command: ['x'] }) }), 'checkpoints-not-moved');
+});
+
 test('a supervisor killed while it writes leaves claims that open on one side of the write', async (t) => {
   const f = fixture(t);
   const script = `
-    import { FileCheckpoint } from ${JSON.stringify(new URL('./generation-sync.mjs', import.meta.url).href)};
-    import { TeamStore } from ${JSON.stringify(new URL('./team-store.mjs', import.meta.url).href)};
-    const team = new TeamStore(${JSON.stringify(f.dirs.team)}, { roster: { ${JSON.stringify(AGENT)}: 'audio' }, reviewOf: () => null, checkpoint: new FileCheckpoint(${JSON.stringify(join(f.dirs.checkpoints, 'team.json'))}) });
-    let at = Number(process.argv[1]);
+    const [sync, store, dir, mark, key, agent, from] = process.argv.slice(1);
+    const { FileCheckpoint } = await import(sync);
+    const { TeamStore } = await import(store);
+    const team = new TeamStore(dir, { roster: { [agent]: 'audio' }, reviewOf: () => null, checkpoint: new FileCheckpoint(mark) });
+    let at = Number(from);
     process.stdout.write('ready');
-    for (;;) { const got = team.claim(${JSON.stringify(f.key)}, 'portal-1', ${JSON.stringify(AGENT)}, at++, 1_000); if (got.granted) team.release(${JSON.stringify(f.key)}, 'portal-1', ${JSON.stringify(AGENT)}, got.epoch); }`;
+    for (;;) { const got = team.claim(key, 'portal-1', agent, at++, 1_000); if (got.granted) team.release(key, 'portal-1', agent, got.epoch); }`;
+  const args = [...['./generation-sync.mjs', './team-store.mjs'].map((file) => new URL(file, import.meta.url).href), f.dirs.team, join(f.dirs.checkpoints, 'team.json'), f.key, AGENT];
   const rounds = Number(process.env.SUPERVISOR_KILLS ?? 8);
   let interrupted = 0;
   let epoch = 0;
   for (let i = 0; i < rounds; i++) {
     const old = readFileSync(join(f.dirs.team, 'team.json'));
-    const child = spawn(process.execPath, ['--input-type=module', '-e', script, String(1_000 + i * 1_000_000)], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script, ...args, String(1_000 + i * 1_000_000)], { stdio: ['ignore', 'pipe', 'inherit'] });
     await once(child.stdout, 'data');
     await new Promise((resolve) => { setTimeout(resolve, 15 + (i * 7) % 23); });
     child.kill('SIGKILL');

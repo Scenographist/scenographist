@@ -86,14 +86,21 @@ export class MemoryFile {
 
   /**
    * `root` is a private directory of the owner's process, `checkpoint` a file
-   * outside it, and `trusted` everything VerifiedMemory's constructor takes.
+   * outside it or an object with read() and write() (checkpoint-client.mjs), and
+   * `trusted` everything VerifiedMemory's constructor takes.
    */
   constructor(root, { checkpoint, ...trusted }) {
     this.#root = realpathSync(root);
     this.#file = join(this.#root, 'memory.json');
-    this.#checkpoint = join(realpathSync(dirname(checkpoint)), checkpoint.split(/[\\/]/).at(-1));
-    // Kept together, one restore would put both back and nothing would be noticed.
-    requireThat(!this.#checkpoint.startsWith(this.#root + sep), 'checkpoint-inside-store');
+    if (typeof checkpoint === 'string') {
+      const path = join(realpathSync(dirname(checkpoint)), checkpoint.split(/[\\/]/).at(-1));
+      // Kept together, one restore would put both back and nothing would be noticed.
+      requireThat(!path.startsWith(this.#root + sep), 'checkpoint-inside-store');
+      this.#checkpoint = { read: () => readJson(path, 'invalid-checkpoint'), write: (mark) => replace(path, canonicalJson(mark)) };
+    } else {
+      requireThat(typeof checkpoint?.read === 'function' && typeof checkpoint.write === 'function', 'invalid-checkpoint');
+      this.#checkpoint = checkpoint;
+    }
     this.#trusted = trusted;
   }
 
@@ -112,12 +119,12 @@ export class MemoryFile {
   }
 
   #expected() {
-    const mark = readJson(this.#checkpoint, 'invalid-checkpoint');
+    const mark = this.#checkpoint.read();
     if (mark === null) return null;
     requireThat(mark.schema === CHECKPOINT_SCHEMA && Object.keys(mark).length === 3 && [mark.digest, mark.next].every((d) => d === null || (typeof d === 'string' && HEX64.test(d))), 'invalid-checkpoint');
     return mark;
   }
-  #mark(digest, next) { replace(this.#checkpoint, canonicalJson({ schema: CHECKPOINT_SCHEMA, digest, next })); }
+  #mark(digest, next) { this.#checkpoint.write({ schema: CHECKPOINT_SCHEMA, digest, next }); }
 
   /** The saved state, only if it is the one the checkpoint names. */
   #load() {
