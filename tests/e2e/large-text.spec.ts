@@ -192,3 +192,33 @@ test('Settings, the queue and Export keep their words on a 320 px phone at 200%'
   await expect(page.getByTestId('export-setup')).toBeVisible();
   expect(await wide(page.getByRole('dialog', { name: 'Export' }))).toEqual([]);
 });
+
+test('text at 200% on a small desktop: the top bar and the instruction row take another row instead of covering a control', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });await page.emulateMedia({ reducedMotion: 'reduce' });
+  await fixtureOwner(context, 'large-text-desktop');
+  const project = await (await context.request.post('/api/projects', { data: { title: 'Large text', category: 'stage-design', chatType: 'concept' } })).json();
+  const scene = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Harbour light' } })).json() as Scene;
+  await page.goto(`/studio/${scene.id}?workspace=advanced`);
+  const manual = page.getByRole('button', { name: 'Manual preview' });
+  await expect(manual).toBeVisible();
+  await textSize(page, 200);
+  await expect(page.locator('html')).toHaveAttribute('data-large-text');
+  const chooser = page.getByRole('button', { name: /^Workspace: / });
+  await expect.poll(() => reachable(chooser)).toBe(true);
+  await clear(page.getByRole('banner').first(), 1024);
+  const send = (await page.getByRole('button', { name: /^Send/ }).boundingBox())!, beside = (await manual.boundingBox())!;
+  expect(send.x + send.width <= beside.x || send.y + send.height <= beside.y).toBe(true);
+});
+
+test('links in the closed side rail are out of the tab order', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });await page.emulateMedia({ reducedMotion: 'reduce' });
+  await fixtureOwner(context, 'closed-rail');
+  await page.goto('/dashboard');
+  const link = page.locator('[data-slot=sidebar] a').first();
+  await expect(link).toBeVisible();
+  await page.getByTestId('button-sidebar-toggle-desktop').click();
+  await expect(link).toBeHidden();
+  expect(await link.evaluate((el) => { (el as HTMLElement).focus(); return document.activeElement === el; })).toBe(false);
+  await page.getByTestId('button-sidebar-toggle-desktop').click();
+  await expect(link).toBeVisible();
+});

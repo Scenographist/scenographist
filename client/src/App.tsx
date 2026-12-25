@@ -192,7 +192,7 @@ function AuthenticatedApp() {
       <div className="flex h-screen w-full">
         <AppSidebar />
         <div className="flex flex-col flex-1 min-w-0">
-          <header className="flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-4 py-2 border-b shrink-0 h-14 large-text:h-auto">
+          <header className="flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-4 py-2 border-b shrink-0 h-14 large-text:h-auto large-text:lg:flex-wrap">
             <div className="flex items-center gap-2 min-w-0">
               <div className="hidden md:block">
                 <SidebarTrigger data-testid="button-sidebar-toggle-desktop" />
