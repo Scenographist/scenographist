@@ -21,6 +21,7 @@ export async function sceneRequest(
   origin: SceneOrigin = "drawn",
   source = "client",
   role = "owner",
+  commandId?: string,
 ) {
   await ownedScene(env.DB, sceneId, userId);
   const response = await env.SCENE_GRAPH.get(
@@ -35,6 +36,7 @@ export async function sceneRequest(
         "X-Scene-Origin": origin,
         "X-Scene-Source": source,
         "X-Scene-Role": role,
+        ...(commandId ? { "X-Scene-Command": commandId } : {}),
         ...(path === "/live" ? { Upgrade: "websocket" } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -52,6 +54,7 @@ export function writeScene(
   batch: SceneBatch,
   source: string,
   origin: SceneOrigin,
+  commandId?: string,
 ) {
   return sceneRequest(
     env,
@@ -62,5 +65,7 @@ export function writeScene(
     batch,
     origin,
     source,
+    "owner",
+    commandId,
   );
 }

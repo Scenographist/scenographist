@@ -1,4 +1,5 @@
-import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useLayoutEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import { useShortcuts, handleShortcut, formatKey, groupShortcuts } from "@/lib/shortcuts";
 import {
   CommandDialog,
@@ -21,45 +22,38 @@ export const GLOBAL_SHORTCUTS = [
   { label: "This list", key: "?" },
   { label: "Close · cancel", key: "esc" },
 ] as const;
-/** Opens the palette from elsewhere, and says what gets the focus back: More has it where the bar has no room for its button. */
-let show: ((from: HTMLElement | null) => void) | undefined;
-export const openCommands = (from: HTMLElement | null) => show?.(from);
+/** Opens the palette from elsewhere: More has it where the bar has no room for its button. */
+let show: (() => void) | undefined;
+export const openCommands = () => show?.();
 
 /** className: where More takes over from the button at large text. */
 export function CommandPalette({ className }: { className?: string }) {
   const commands = useShortcuts(),
     [open, setOpen] = useState(false),
     [help, setHelp] = useState(false), [tasks, setTasks] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const opener = useRef<HTMLElement | null>(null), openedAt = useRef("");
-  const from = (element: Element | null) => {
-    opener.current = element instanceof HTMLElement && element !== document.body ? element : null;
-    openedAt.current = location.pathname;
-  };
-  // What was pressed; its row or button can be gone by now.
-  const giveBack = () => {
-    for (const element of [opener.current, trigger.current]) {
-      if (element?.isConnected) element.focus();
-      if (element && document.activeElement === element) return;
-    }
-  };
   useLayoutEffect(() => {
-    show = (element) => { from(element); setOpen(true); };
+    show = () => setOpen(true);
     return () => { show = undefined; };
   }, []);
   useLayoutEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || e.repeat) return;
+      const toggle = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k";
+      // The open list has already handled Ctrl+K as "previous row" (cmdk's vim
+      // keys); in this dialog the key still closes it.
+      if ((e.defaultPrevented && !(toggle && (open || help))) || e.isComposing) return;
+      if (e.repeat) {
+        if (!open && !help && !tasks) handleShortcut(e);
+        return;
+      }
       if (e.key === 'Escape' && (open || help)) {
         e.preventDefault();
         setOpen(false);
         setHelp(false);
         return;
       }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if (toggle) {
         e.preventDefault();
-        if (tasks) { setTasks(false); giveBack(); return; }
-        if (!open && !help) from(document.activeElement);
+        if (tasks) { setTasks(false); return; }
         setOpen((v) => !(v || help));
         setHelp(false);
       } else if (
@@ -67,7 +61,6 @@ export function CommandPalette({ className }: { className?: string }) {
         !(e.target as Partial<HTMLElement> | null)?.closest?.("input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=combobox]")
       ) {
         e.preventDefault();
-        if (!open && !help) from(document.activeElement);
         setHelp((v) => !v);
       } else if (!open && !help && !tasks) handleShortcut(e);
     };
@@ -76,19 +69,13 @@ export function CommandPalette({ className }: { className?: string }) {
   }, [open, help, tasks]);
   return (
     <>
-      <Button ref={trigger} type="button" variant="outline" size="sm" className={cn("h-11 min-w-11 md:h-8 md:min-w-0", className)} aria-label="Open commands ⌘K" aria-haspopup="dialog" aria-expanded={open || help} aria-keyshortcuts="Control+K Meta+K" onClick={() => openCommands(trigger.current)}>
+      <Button type="button" variant="outline" size="sm" className={cn("h-11 min-w-11 md:h-8 md:min-w-0", className)} aria-label="Open commands ⌘K" aria-haspopup="dialog" aria-expanded={open || help} aria-keyshortcuts="Control+K Meta+K" onClick={() => setOpen(true)}>
         <CommandIcon aria-hidden />
         <span className="hidden sm:inline">Commands</span>{" "}<kbd aria-hidden="true" className="hidden sm:inline ml-2 text-xs">⌘K</kbd>
       </Button>
       <CommandDialog
         open={open || help}
         title={help ? "Keyboard shortcuts" : "Commands"}
-        // Closed without a command that took the focus somewhere: back to where it was. A page
-        // that a command opened chooses its own first focus.
-        onCloseAutoFocus={() => {
-          if (tasks || !opener.current || location.pathname !== openedAt.current) return;
-          if (!document.activeElement || document.activeElement === document.body) giveBack();
-        }}
         onOpenChange={(v) => {
           setOpen(v);
           setHelp(false);
@@ -136,9 +123,10 @@ export function CommandPalette({ className }: { className?: string }) {
                 key={command.id}
                 disabled={command.enabled?.() === false}
                 onSelect={() => {
+                  // Close first: an open dialog pulls focus back from a
+                  // command that moves it (#543).
+                  flushSync(() => setOpen(false));
                   command.run();
-                  setOpen(false);
-                  setHelp(false);
                 }}
               >
                 {command.label}
@@ -150,7 +138,7 @@ export function CommandPalette({ className }: { className?: string }) {
           )}
         </CommandList>
       </CommandDialog>
-      {tasks && <Suspense fallback={null}><WorkflowSearch open={tasks} onOpenChange={isOpen => { setTasks(isOpen); if (!isOpen) requestAnimationFrame(giveBack); }} onReturn={giveBack} /></Suspense>}
+      {tasks && <Suspense fallback={null}><WorkflowSearch open={tasks} onOpenChange={setTasks} /></Suspense>}
     </>
   );
 }

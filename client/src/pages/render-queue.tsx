@@ -26,6 +26,7 @@ import { StudioConsole } from "@/components/studio/console";
 import { StudioOutputs } from "@/components/studio/outputs";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { nothingFocused } from "@/lib/return-focus";
 import { useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { StatusLabel } from "@/components/ui/status-label";
@@ -575,8 +576,7 @@ export default function RenderQueue() {
   const onRows = useCallback(() => {
     const s = latest.current;
     if (s.confirm || s.open) return false;
-    const active = document.activeElement;
-    return !active || active === document.body || active.hasAttribute("data-queue-item");
+    return nothingFocused() || !!document.activeElement?.hasAttribute("data-queue-item");
   }, []);
   const toggleView = useCallback(() => {
     setSelected(null);

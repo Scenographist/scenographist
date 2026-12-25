@@ -25,6 +25,7 @@ import { formatLength } from "@/lib/units";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
 import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
+import { nothingFocused, onceFocusReturned } from "@/lib/return-focus";
 import { useShortcut } from "@/lib/shortcuts";
 import { relativeTime } from "@/lib/relative-time";
 import { briefDestination, destinationKnown, destinationReason, type BriefDestination } from "@/lib/brief-destination";
@@ -844,19 +845,15 @@ export default function Dashboard() {
   const primaryButton = useRef<HTMLButtonElement>(null),
     primaryLink = useRef<HTMLAnchorElement>(null);
   // Initial focus on the primary start (Try a sample, or Resume) once the
-  // list arrives, so Enter opens it; never taken from a control in use.
+  // list arrives, so Enter opens it; never taken from a control in use
+  // or from one an open dialog will return focus to.
   const focused = useRef(false);
   useEffect(() => {
     if (focused.current || !scenes.isSuccess) return;
-    focused.current = true;
-    const start = () => {
-      const at = document.activeElement;
-      // Commands, which can have opened this page, holds the focus until it has closed.
-      if (at?.closest('[role="dialog"][data-state="closed"]')) return void requestAnimationFrame(start);
-      if (at && at !== document.body) return;
-      (primaryButton.current ?? primaryLink.current)?.focus({ preventScroll: true });
-    };
-    start();
+    return onceFocusReturned(() => {
+      focused.current = true;
+      if (nothingFocused()) (primaryButton.current ?? primaryLink.current)?.focus({ preventScroll: true });
+    });
   }, [scenes.isSuccess, firstRun]);
   const filtersOnRef = useRef(filtersOn);
   filtersOnRef.current = filtersOn;

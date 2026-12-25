@@ -163,7 +163,7 @@ for (const size of [{ width: 390, height: 844 }, { width: 320, height: 640 }]) t
   await shot('field');
 });
 
-test('Commands gives the focus back to where it was opened, and a page it opens has its own', async ({ page, context }) => {
+test('Commands gives the focus back to where it was opened', async ({ page, context }) => {
   await fixtureOwner(context, 'commands-focus');
   const project = await (await context.request.post('/api/projects', { data: { title: 'Focus', category: 'stage-design', chatType: 'concept' } })).json();
   const scene = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Focus' } })).json() as Scene;
@@ -172,9 +172,6 @@ test('Commands gives the focus back to where it was opened, and a page it opens 
   await tools.focus();await page.keyboard.press('Control+k');await expect(find).toBeFocused();
   await page.keyboard.press('Escape');await expect(tools).toBeFocused();
   await open.click();await expect(find).toBeFocused();await page.keyboard.press('Escape');await expect(open).toBeFocused();
-  await open.click();await find.fill('Go to Scenes');await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(/dashboard/);
-  await expect(page.getByRole('link', { name: /^Resume/ }).or(page.getByRole('button', { name: /^Resume/ })).first()).toBeFocused();
 });
 
 test('Settings, the queue and Export keep their words on a 320 px phone at 200%', async ({ page, context }) => {

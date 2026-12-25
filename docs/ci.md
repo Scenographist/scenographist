@@ -287,9 +287,14 @@ Retries stay at zero and no rate limit changed.
   are checked by count and status; a non-200 fails as
   `review load contract: …` with its position. Measured on a 4-core host on
   2026-12-13: seed 123 to 288 ms, request 852 to 1790 ms, assertion 0 to 1 ms,
-  alone and inside the full Worker suite (eleven runs). The slowest run used
-  about 2.1 s of the default 5 s limit, so the case keeps the default; if CI's printed phases
-  show a healthy runner near it, set a limit from those numbers.
+  alone and inside the full Worker suite (eleven runs). Both 60-mesh cases
+  have a 15 s limit, set from CI on 24 December 2026: in 36 finished `validate`
+  jobs the refused-read case took 1.3 to 3.6 s, and on two slower runs it passed
+  the default 5 s and failed (5.5 s and 6.4 s) with nothing wrong. The same goes
+  for the access matrix's owner pass, two requests for every owner route: 1.4 to
+  4.0 s in 31 jobs, and 5.3 s in the same slow run. These cases check
+  statuses, not speed. If CI's printed phases come near 15 s, look for a slower
+  product path first.
   Vitest hides console output of passing tests when it detects an AI agent
   environment; CI and a plain terminal show the line.
 

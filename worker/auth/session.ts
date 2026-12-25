@@ -44,15 +44,20 @@ export async function createSession(
   userId: string,
   method: AuthMethod,
   subject?: string,
-): Promise<void> {
+  /** The password hash that was checked. If it is no longer the account's, no session is opened. */
+  checkedHash?: string,
+): Promise<boolean> {
   const token = generateToken();
   const expiresAt = Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS;
 
-  await c.env.DB.prepare(
-    "INSERT INTO sessions (id, user_id, expires_at, auth_method, auth_subject) VALUES (?, ?, ?, ?, ?)",
+  const inserted = await c.env.DB.prepare(
+    `INSERT INTO sessions (id, user_id, expires_at, auth_method, auth_subject)
+     SELECT ?1, ?2, ?3, ?4, ?5
+      WHERE ?6 IS NULL OR EXISTS (SELECT 1 FROM users WHERE id = ?2 AND password_hash = ?6)`,
   )
-    .bind(await hashToken(token), userId, expiresAt, method, subject ?? null)
+    .bind(await hashToken(token), userId, expiresAt, method, subject ?? null, checkedHash ?? null)
     .run();
+  if (!inserted.meta.changes) return false;
 
   setCookie(c, SESSION_COOKIE, token, {
     httpOnly: true,
@@ -63,6 +68,7 @@ export async function createSession(
     path: "/",
     maxAge: SESSION_TTL_SECONDS,
   });
+  return true;
 }
 
 /**
@@ -107,6 +113,12 @@ export async function getSession(
     user: redactPrivileged(toSessionUser(row), row.privileged),
     auth: { method: row.session_auth_method, subject: row.session_auth_subject },
   };
+}
+
+/** The stored id of the session this request came with, or null. */
+export async function currentSessionId(c: Context<AppEnv>): Promise<string | null> {
+  const token = getCookie(c, SESSION_COOKIE);
+  return token ? hashToken(token) : null;
 }
 
 /** Resolve the current session to a user, or null. */

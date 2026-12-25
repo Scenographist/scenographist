@@ -30,6 +30,7 @@ import { cueCaptions, objectsByRoom, roomLine } from "./object-list-model";
 import { GuidedPath } from "./guided-path";
 import { contentKey, hasRoute, readPath, writePath, type PathStep } from "./guided-path-model";
 import { hasNativeGeometry } from "./native-starters";
+import { nothingFocused } from "@/lib/return-focus";
 import { Viewport, type CameraPose, type ViewportTool } from "./viewport";
 import { deferredControls, editable, guidedNextAction, nudge, type GuidedNextAction, type StudioWorkspace } from "./guided-model";
 import { GuidedName } from "./guided-name";
@@ -58,13 +59,10 @@ const directions = [
 ] as const;
 type Direction = (typeof directions)[number]["id"];
 
-/** Focus fell to the page (its control closed): return it, but never take it
- * from a control the person has moved to in the meantime. */
 const NOTHING: string[] = [];
 const pathStorage = () => { try { return window.localStorage; } catch { return undefined; } };
 /** Scenes walked since the page was opened: the handoff is their next action, also after a visit to Advanced or Field. */
 export const walkedScenes = new Set<string>();
-const focusIsFree = () => !document.activeElement || document.activeElement === document.body;
 
 export function GuidedSaveState({ pending, connection, refused, unsaved, savedAt, take, compact = false, inline = false }: { pending: boolean; connection: string; refused?: string; unsaved?: string | null; savedAt?: string; take?: number; compact?: boolean; inline?: boolean }) {
   useToday();
@@ -335,7 +333,7 @@ export function GuidedStudio({
     opener.current = "adjust";
     if (object) announce(`Inspector closed. ${object.name}, selected.`);
     requestAnimationFrame(() => {
-      if (!focusIsFree()) return;
+      if (!nothingFocused()) return;
       // The phone's list is away while the path is open: its button takes the focus.
       if (mobile && pathShown) return void pathNav?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
       if (fromList && object && list.current?.focusRow(object.id)) return;
@@ -354,7 +352,7 @@ export function GuidedStudio({
   const closePath = () => {
     const from = pathStep;
     setPathStep(null);
-    requestAnimationFrame(() => focusIsFree() && (pathNav?.querySelector<HTMLElement>(`[data-path-step="${from}"]`) ?? pathNav?.querySelector<HTMLElement>("button"))?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => nothingFocused() && (pathNav?.querySelector<HTMLElement>(`[data-path-step="${from}"]`) ?? pathNav?.querySelector<HTMLElement>("button"))?.focus({ preventScroll: true }));
   };
   const stepBack = () => {
     if (placing) setPlacing(false);
@@ -373,8 +371,7 @@ export function GuidedStudio({
     if (!layered) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      const active = document.activeElement;
-      if (active && active !== document.body) return;
+      if (!nothingFocused()) return;
       if (liveStepBack.current()) event.preventDefault();
     };
     window.addEventListener("keydown", onKey);
@@ -382,7 +379,7 @@ export function GuidedStudio({
   }, [layered]);
   const closeTools = () => {
     setToolsOpen(false);
-    requestAnimationFrame(() => focusIsFree() && toolsButton.current?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => nothingFocused() && toolsButton.current?.focus({ preventScroll: true }));
   };
   const move = (direction: Direction, large = false) => {
     if (!object || fixed || disabled) return;
@@ -413,7 +410,7 @@ export function GuidedStudio({
     setWalking(false);
     if (walkFromPlan.current) onViewChange("plan");
     announce(`Stopped walking. ${walkFromPlan.current ? "Plan" : "The view"} is as you left it.`);
-    requestAnimationFrame(() => focusIsFree() && nextButton.current?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => nothingFocused() && nextButton.current?.focus({ preventScroll: true }));
   };
   // Losing the 3D view, or going from it to Plan, ends the walk; arriving from Plan does not.
   const viewBefore = useRef(view);
@@ -471,7 +468,7 @@ export function GuidedStudio({
   const firstSteps = first?.steps && !first.steps.hidden && !walking && <FirstStepsStrip said={said} steps={first.steps} mobile={mobile} empty={!objects.length} canUndo={history.canUndo} onHide={() => {
     first.hide(true);
     announce("First scene steps hidden. Commands can show them again.");
-    requestAnimationFrame(() => focusIsFree() && (toolsButton.current ?? nextButton.current)?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => nothingFocused() && (toolsButton.current ?? nextButton.current)?.focus({ preventScroll: true }));
   }} />;
   const written = useCanvasNames(scene, selected, view, { active: !walking, few: phone, measured });
   const hasVisit = useMemo(() => routed && cueCaptions(scene).length > 0, [routed, scene.settings, scene.objects]);
@@ -503,7 +500,7 @@ export function GuidedStudio({
   // The button that hides the scene is away while 3D is lost.
   useEffect(() => {
     if (large && lost) requestAnimationFrame(() => {
-      if (focusIsFree()) list.current?.focusRow();
+      if (nothingFocused()) list.current?.focusRow();
       if (scrolls) sceneBox.current?.scrollIntoView?.({ block: "start" });
     });
   }, [large, lost]);

@@ -342,7 +342,7 @@ export function MoreMenu() {
     trigger.current?.focus();
     close();
   };
-  const pickCommands = () => { pickNewScene(); openCommands(trigger.current); };
+  const pickCommands = () => { pickNewScene(); openCommands(); };
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
