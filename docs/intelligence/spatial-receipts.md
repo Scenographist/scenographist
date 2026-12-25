@@ -134,11 +134,53 @@ node --test scripts/intelligence/opening-receipts.test.mjs
 The independent fixture covers axis-aligned walls. Existing #494 tests
 separately cover translated and rotated placements.
 
+## Equipment fit
+
+`scripts/intelligence/equipment-receipts.mjs` writes one record per authored
+fixture, check `spatial.equipment-fit`. For each equipment item it checks:
+
+| Measurement | Expected | Tolerance |
+|---|---|---|
+| `in-venue`, `in-zone` | 1 when the item's plan box lies inside the venue or its assigned zone, worked out by `fitsInside` | 0 |
+| `object`, `placed-as-authored` | the authored object, zone and position | 0 |
+| `<schedule>.width`, `.depth`, `.height` | authored size in metres, in the installation, AV and graphics schedules | 0 |
+| `<schedule>.count`, `.in-order` | the authored items of that kind, in order | 0 |
+
+An item that does not fit is not a failure: the receipt passes when the product
+says so. In all five fixtures the screen overhangs its zone, and in
+`authored-exhibition` the arrival graphic also overhangs the venue.
+
+The product walks the item's outline and asks whether every part of it lies in
+the zone. `fitsInside` shares no code with it: a box fits when its centre is
+inside the zone and no part of the zone boundary reaches into the box. Both
+catch a notch or spike that misses every corner. Edges may touch, and an
+overhang up to 1e-9 m counts as touching. Between 0.9e-9 and 1.1e-9 m the
+receipt's answer is `unmeasured`.
+
+The tests hold 20 hand-worked cases, 1,500 seeded placements compared with the
+product, 2,000 placements in turned zones whose overhang is known by
+construction, and 11 altered outputs. They and the review of #923 found faults
+in the earlier rule, which used the `polygon-clipping` library: an item flush
+with its zone edge could be reported outside it, reported inside it when 1 mm
+over, or stop the whole analysis with an error. `polygonWithin` no longer uses
+the library. Stand areas and overlaps still do, so an unusual stand outline can
+still stop the analysis.
+
+This is plan geometry of synthetic fixtures. It is not a clearance, access,
+loading or safety assessment.
+
+```bash
+node scripts/intelligence/equipment-receipts.mjs test-results/experience-geometry --out test-results/experience-geometry --tested-sha "$(git rev-parse HEAD)"
+node --import tsx --test scripts/intelligence/equipment-receipts.test.ts
+```
+
 ## Not covered yet
 
-- Equipment, installation and material schedules. `check-experience-geometry.py`
-  still joins every row and fails the job on a mismatch, but there is no
-  per-row receipt yet.
+- Material schedules, and the text columns of the equipment schedules.
+  `check-experience-geometry.py` still joins every row and fails the job on a
+  mismatch, but there is no per-row receipt yet.
+- Fit of tilted items (the product uses a wider approximation, so the receipt
+  marks them unmeasured), of the material-assembly fixture, and in height.
 - The A/V inspector (`check-av-inspector.py`).
 
 ## Rollback
