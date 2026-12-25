@@ -561,6 +561,7 @@ export function ShellCommands() {
     const offs = [
       registerShortcut({ id: "shell-scenes", label: "Go to Scenes", key: "", run: () => navigate("/dashboard"), group: "Shell" }),
       registerShortcut({ id: "shell-projects", label: "Go to Projects", key: "", run: () => navigate("/projects"), group: "Shell" }),
+      registerShortcut({ id: "shell-deleted", label: "Go to Recently deleted", key: "", run: () => navigate("/recently-deleted"), group: "Shell" }),
       ...(["first-project", "review", "connect"] as const).map((id) =>
         registerShortcut({
           id: `shell-workspace-${id}`,

@@ -5,7 +5,7 @@
  */
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { expireDeleted, json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import type { BriefDraft } from "../../shared/brief-draft";
 
 const png = Uint8Array.from(
@@ -133,6 +133,7 @@ describe("a draft stored before the discard marker, carried forward", () => {
     expect((await get()).draft).not.toHaveProperty("discarded");
     // Deleting the project removes the draft object entirely.
     expect((await requestAs(owner, `/api/projects/${projectId}`, { method: "DELETE" })).status).toBeLessThan(300);
+    await expireDeleted();
     expect(await env.BUCKET.head(key())).toBeNull();
   });
 

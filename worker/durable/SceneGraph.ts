@@ -31,6 +31,7 @@ import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { CAD_KIND, cadApplySchema, type CadApplyReceipt } from "../../shared/native-cad/saved";
 import { prepareCadApply } from "../services/cad-design";
 import { deriveStage, handoffSucceeded } from "../services/stage";
+import { liveScene } from "../db/deleted";
 
 interface Identity {
   sceneId: string;
@@ -114,9 +115,10 @@ export class SceneGraph implements DurableObject {
     console.error("Scene write failed", e);
     return Response.json({ error: "Scene write failed" }, { status: 500 });
   }
-  private async load(identity: Identity) {
+  /** `deleted` is for the final deletion alone, which acts on a scene nothing else can read. */
+  private async load(identity: Identity, deleted = false) {
     const row = await this.env.DB.prepare(
-      "SELECT * FROM scenes WHERE id=? AND user_id=?",
+      `SELECT * FROM scenes WHERE id=? AND user_id=?${deleted ? "" : ` AND ${liveScene("scenes.id")}`}`,
     )
       .bind(identity.sceneId, identity.userId)
       .first<SceneRow>();
@@ -142,7 +144,16 @@ export class SceneGraph implements DurableObject {
       identity.name = (request.headers.get("X-Reviewer-Name") ?? "").slice(0, 80) || "Reviewer";
     }
     this.expireReviewers();
-    const scene = await this.load(identity);
+    // Internal: the scene is in Recently deleted, so nobody stays connected to it.
+    if (url.pathname === "/hidden" && request.method === "POST") {
+      for (const ws of this.state.getWebSockets()) {
+        const reviewer = (ws.deserializeAttachment() as Identity | null)?.role === "reviewer";
+        ws.close(reviewer ? 4403 : 1000, reviewer ? "Review link not found" : "Scene deleted");
+      }
+      await this.scheduleReviewExpiry();
+      return new Response(null, { status: 204 });
+    }
+    const scene = await this.load(identity, request.method === "DELETE");
     if (url.pathname === "/live") {
       if (identity.role === "reviewer" && this.reviewExpired(identity))
         throw new ApiError(410, "Review access has expired");
@@ -207,6 +218,20 @@ export class SceneGraph implements DurableObject {
       return new Response(null, { status: 204 });
     }
     if (url.pathname === "/snapshot") return Response.json(scene);
+    if (url.pathname === "/title" && request.method === "PUT") {
+      // Here, not in the route: an edit being saved writes the title it loaded.
+      // The document does not change, so its revision stays and open editors
+      // keep their unsaved edits.
+      const { title } = (await request.json()) as { title: string };
+      await this.env.DB.prepare("UPDATE scenes SET title=?,updated_at=? WHERE id=? AND user_id=?")
+        .bind(title, new Date().toISOString(), scene.id, identity.userId)
+        .run();
+      // Reviewers see the name frozen in their take.
+      for (const ws of this.state.getWebSockets())
+        if ((ws.deserializeAttachment() as Identity | null)?.role === "owner")
+          try { ws.send(JSON.stringify({ type: "title" })); } catch { /* A closing tab reads it when it opens again. */ }
+      return Response.json({ ...scene, title });
+    }
     if (identity.role === "owner" && request.method === "POST" && url.pathname.startsWith("/workspace-edit/"))
       return this.workspaceEdit(identity, scene, url.pathname.split("/").at(-1), await request.json());
 

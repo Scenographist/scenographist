@@ -23,6 +23,8 @@ import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
 import RenderQueue from "@/pages/render-queue";
 import Projects from "@/pages/projects";
+import RecentlyDeleted from "@/pages/recently-deleted";
+import { ItemDialogs } from "@/components/lists/item-dialogs";
 import ProjectDetail from "@/pages/project-detail";
 import AppsPage from "@/pages/apps";
 import FilesPage from "@/pages/files";
@@ -98,6 +100,7 @@ function Router() {
         <Route path="/dashboard" component={Dashboard} />
         <Route path="/projects" component={Projects} />
         <Route path="/projects/new" component={NewSceneRoute} />
+        <Route path="/recently-deleted" component={RecentlyDeleted} />
         <Route path="/queue" component={RenderQueue} />
         <Route path="/projects/:id/estimates">
           <Suspense fallback={<p role="status" className="p-8">Opening project estimates…</p>}><ProjectEstimates /></Suspense>
@@ -249,6 +252,7 @@ function AuthenticatedApp() {
           <main className="flex-1 overflow-hidden flex flex-col">
             <Router />
             <NewSceneSheet />
+            <ItemDialogs />
           </main>
           <WorkspaceStatus />
         </div>

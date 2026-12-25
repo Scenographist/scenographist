@@ -43,7 +43,7 @@ export function SceneLoadFailed({
         <p className="text-muted-foreground">
           {unsaved
             ? "Your changes that are not saved yet are kept on this page. Sign back in to the account that made them to see and save them."
-            : "It may have been deleted, or the link belongs to another account."}
+            : <>It may have been deleted, or the link belongs to another account. If you deleted it, restore it from <Link href="/recently-deleted" className="underline underline-offset-4">Recently deleted</Link>.</>}
         </p>
       ) : (
         <>

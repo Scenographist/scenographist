@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, expect, it } from 'vitest';
-import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from './helpers';
+import { expireDeleted, json, registerUser, request, requestAs, resetDatabase, type TestUser } from './helpers';
 import type { Scene } from '../../shared/scene';
 let user: TestUser;
 beforeEach(async () => { await resetDatabase(); user = await registerUser('free-creation@example.test'); });
@@ -51,6 +51,8 @@ it('a completed replay returns current edits and never resurrects a deleted scen
   expect(changed.status).toBe(200);
   expect((await (await create(body)).json() as Scene).title).toBe('Edited scene');
   expect((await requestAs(user,`/api/scenes/${scene.id}`,{method:'DELETE'})).status).toBe(204);
+  expect((await create(body)).status).toBe(409);
+  await expireDeleted();
   expect((await create(body)).status).toBe(409);
   expect(await count('scenes')).toBe(0);
 });

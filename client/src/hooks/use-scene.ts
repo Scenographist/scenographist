@@ -93,6 +93,11 @@ export function useScene(id: string | undefined) {
             });
             return;
           }
+          // Renamed in another tab: the document and its revision are as they were.
+          if (event.type === "title") {
+            void client.invalidateQueries({ queryKey: ["/api/scenes", id], exact: true });
+            return;
+          }
           if (!event.revision) return;
           if (outbox.busy) return;
           client.setQueryData<Scene>(["/api/scenes", id], (current) => {
@@ -108,8 +113,10 @@ export function useScene(id: string | undefined) {
           void client.invalidateQueries({ queryKey: ["/api/scenes", id] });
         }
       };
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         if (closed) return;
+        // Deleted in another tab: read it, so this one says so instead of reconnecting for ever.
+        if (event?.reason === "Scene deleted") void client.invalidateQueries({ queryKey: ["/api/scenes", id], exact: true });
         setConnection("reconnecting");
         timer = setTimeout(connect, Math.min(1500 * 2 ** retries++, 15000));
       };
