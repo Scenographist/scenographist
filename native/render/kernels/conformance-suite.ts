@@ -1,5 +1,6 @@
 /** #444/#446: the twelve kernels as specified, against hand-worked values, the whole renderer, and wrong candidates. CPU only. */
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { KERNELS } from '../backend';
@@ -9,6 +10,7 @@ import { cameraOf } from '../still';
 import { readTake } from '../take-manifest';
 import { fixtureTake } from '../testing/fixture';
 import { cases, checkCase, judge, KERNEL, SPEC, type Case, type KernelId } from './conformance';
+import { dispatches, refusal } from './input-rules';
 import * as ref from './reference';
 
 const all = cases();
@@ -120,4 +122,53 @@ test('NaN, infinity, a wrong word type or a wrong shape never reach a device', (
   assert.throws(() => checkCase({ ...c, params: [NaN] }), /parameter/);
   assert.equal(judge(c, c.records.map(() => [NaN, NaN])).pass, false);
   assert.throws(() => judge(c, []), /0 results/);
+});
+
+test('the fixtures and their expected outputs are the pinned ones', () => {
+  // Little-endian words, as a device gets them. A changed seed, case or reference shows here first.
+  const digest = (rows: (c: Case) => [string, number[][]][]) => { const h = createHash('sha256'); for (const c of all) for (const [type, list] of rows(c)) for (const row of list) {
+    const view = new DataView(new ArrayBuffer(row.length * 4));
+    row.forEach((x, i) => (type[i % type.length] === 'i' ? view.setInt32(i * 4, x, true) : view.setFloat32(i * 4, x, true)));
+    h.update(new Uint8Array(view.buffer));
+  } return h.digest('hex'); };
+  assert.deepEqual({ inputs: digest(c => [['f', [c.params]], [KERNEL[c.kernel].in, c.records]]), expected: digest(c => [[KERNEL[c.kernel].out, rounded(c)]]) },
+    { inputs: SPEC.fixtures.inputsSha256, expected: SPEC.fixtures.expectedSha256 });
+});
+
+test('every fixture is valid input, and each kernel refuses input outside its range', () => {
+  for (const c of all) assert.equal(refusal(c), null);
+  const first = (id: KernelId) => all.find(c => c.kernel === id)!, set = (list: number[], at: number, x: number) => list.map((y, i) => (i === at ? x : y));
+  const record = (id: KernelId, at: number, x: number): Case => ({ ...first(id), records: [set(first(id).records[0], at, x)] }), param = (id: KernelId, at: number, x: number): Case => ({ ...first(id), params: set(first(id).params, at, x) });
+  const lit = first('lambert-point-lights'), refused: [Case, RegExp][] = [
+    [record('world-to-view', 0, 1001), /1000 m/], [param('world-to-view', 0, -1001), /1000 m/], [param('world-to-view', 3, 2), /unit vectors/],
+    [param('near-clip', 0, 0), /near plane/], [param('near-clip', 0, 101), /near plane/], [record('near-clip', 3, 1001), /too far/],
+    [record('perspective-project', 2, 0), /depth/], [record('perspective-project', 2, -1), /depth/], [param('perspective-project', 0, 0), /field of view/], [param('perspective-project', 2, 8193), /8192/], [param('perspective-project', 3, 1.5), /8192/],
+    [record('coverage', 0, 32769), /guard band/], [{ ...first('coverage'), params: [1] }, /no parameters/],
+    [record('depth-test', 0, -1), /1\/depth/], [record('depth-test', 0, 1001), /1\/depth/],
+    [record('perspective-correct-interpolation', 0, 1.5), /barycentric/], [record('perspective-correct-interpolation', 3, 0), /above 0/],
+    [param('texture-nearest', 0, 0), /4096/], [param('texture-nearest', 0, 4097), /4096/], [param('texture-nearest', 0, 6), /texel count/],
+    [param('lambert-point-lights', 4, -1), /exposure/], [param('lambert-point-lights', 11, -1), /intensity/], [{ ...lit, params: lit.params.slice(0, -1) }, /whole lights/],
+    [{ ...lit, params: [...lit.params.slice(0, 5), ...Array(65 * 7).fill(0)] }, /64/], [record('lambert-point-lights', 6, 3), /unit vector/], [record('lambert-point-lights', 9, 2), /unlit/],
+    [{ ...lit, records: [[1, 1, 1, lit.params[5] + 0.0005, lit.params[6], lit.params[7], 0, 0, 1, 0]] }, /1 mm/],
+    [record('proxy-hatch', 3, -1), /outside the frame/], [record('proxy-hatch', 5, 2), /proxy/],
+    [param('sample-accumulate', 0, 3), /square/], [param('sample-accumulate', 0, 81), /square/], [record('sample-accumulate', 0, -1), /65,504/], [record('sample-accumulate', 191, 1), /unused/],
+    [record('id-pass', 11, -1), /negative/], [record('id-pass', 2, 40000), /guard band/],
+  ];
+  for (const [c, why] of refused) assert.match(refusal(c) ?? 'accepted', why, `${c.kernel}`);
+  // Every kernel except the one that takes any finite value has at least one refusal.
+  assert.deepEqual((Object.keys(KERNEL) as KernelId[]).filter(id => !refused.some(([c]) => c.kernel === id)), ['display-encode']);
+});
+
+test('work is split so that every conforming device accepts it, and no record is lost or run twice', () => {
+  for (const id of Object.keys(KERNEL) as KernelId[]) for (const [n, w] of [[0, 1], [1, 128], [129, 128], [70_000, 1], [20_000_000, 64]] as const) {
+    const words = Math.max(KERNEL[id].in.length, KERNEL[id].out.length);
+    let next = 0;
+    for (const d of dispatches(id, n, w)) {
+      assert.equal(d.firstRecord, next);
+      assert.ok(d.records > 0 && d.workgroups <= 65_535 && d.workgroups * w >= d.records && (d.workgroups - 1) * w < d.records && d.records * words * 4 <= 2 ** 27);
+      next += d.records;
+    }
+    assert.equal(next, n);
+  }
+  for (const w of [0, 129, 1.5]) assert.throws(() => dispatches('coverage', 1, w), /workgroup size/);
 });
