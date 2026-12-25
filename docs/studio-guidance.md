@@ -70,7 +70,8 @@ left is saved by a swipe, as by Close.
 
 Guided and Field say when the scene was last saved, and Guided on a computer and
 Advanced also say "from take 3": the take it was last kept as or brought back
-from, which is not what it is after an edit. The time is the server's own, from the
+from, which is not what it is after an edit. Advanced and Field say it once
+the page has read the takes, and do not ask for them. The time is the server's own, from the
 scene's edit log, in the reader's clock, with the day when it was not today. A live
 edit brings its time; on opening, the last one is read once. A scene that was never
 edited says Saved, as before. Phones have the time, and the take in the full wording;

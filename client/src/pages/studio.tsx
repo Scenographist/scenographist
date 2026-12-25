@@ -102,10 +102,6 @@ export default function Studio() {
     id = params?.id;
   const query = useScene(id),
     client = useQueryClient();
-  // Not beside a change that waits for a choice: its own is not in what was saved.
-  const settled = !query.pending && !query.unsaved && !query.conflict && query.connection === "live";
-  const lastSave = useSavedAt(query.data, settled), lastTake = useSourceTake(query.data), savedAt = settled ? lastSave : undefined, sourceTake = settled ? lastTake : undefined;
-  useToday();
   const mobile = useIsMobile(1024),
     [mobilePanel, setMobilePanel] = useState("Viewport");
   const [selected, setSelected] = useState<string[]>([]),
@@ -198,6 +194,11 @@ export default function Studio() {
   // A copied take link opens the scene with that take selected (#10).
   const searchParams = new URLSearchParams(search);
   const fieldMode = searchParams.get("field") === "1";
+  // Not beside a change that waits for a choice: its own is not in what was saved.
+  const settled = !query.pending && !query.unsaved && !query.conflict && query.connection === "live";
+  // The take is one more request for each scene opened: only Guided, which always says it, asks.
+  const lastSave = useSavedAt(query.data, settled), lastTake = useSourceTake(query.data, guided && !fieldMode), savedAt = settled ? lastSave : undefined, sourceTake = settled ? lastTake : undefined;
+  useToday();
   // Runs after the commit that swapped the viewport: unmount cleanups (the old
   // viewport's final pose report) run before this parent effect.
   const cameraLayout=`${workspace}:${guidedView}:${fieldMode}`;
