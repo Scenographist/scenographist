@@ -50,6 +50,20 @@ describe("component changes between revisions (#572)", () => {
     expect(delta([{ type: "move", id: "chair-0", position: { x: -4, y: 0.5, z: 3 } }, { type: "rename", id: "wall", name: "North wall" }], a).counts)
       .toEqual({ preserved: 5, changed: 0, added: 0, removed: 0 });
   });
+  it("counts what the outer size cannot show, and lists building and stage elements apart", () => {
+    const a = scene();
+    a.objects.push(obj("wall", { kind: "wall", position: { x: 0, y: 0.5, z: -5 } }), obj("stair", { kind: "stair", params: { riser: 0.15, going: 0.3 } }), obj("steps", { kind: "stepped_platform", params: { steps: 3, treadDepth: 0.3, riserHeight: 0.2, thickness: 0.02 } }));
+    const b = structuredClone(a);
+    b.objects.find((o) => o.id === "stair")!.params = { going: 0.3, riser: 0.17 };
+    b.objects.find((o) => o.id === "steps")!.params = { thickness: 0.02, riserHeight: 0.2, treadDepth: 0.3, steps: 4 };
+    b.objects.find((o) => o.id === "wall")!.params = {};
+    const lines = (list?: "building") => revisionDelta({ takeId: "A", scene: a }, { takeId: "B", scene: b }, list).lines.map((l) => [l.id, l.change, ...l.fields]);
+    expect(lines("building")).toEqual([["wall", "preserved"], ["stair", "changed", "build"]]);
+    expect(lines().at(-1)).toEqual(["steps", "changed", "build"]);
+    // Every object is on one list at most.
+    const furniture = new Set(revisionComponents(a).map((c) => c.id));
+    expect(revisionComponents(a, "building").filter((c) => furniture.has(c.id))).toEqual([]);
+  });
   it("counts a recoloured palette entry on every component that uses it", () => {
     const d = delta([recolour, { type: "set scene setting", key: PARTS_MATERIALS_KEY, value: palette("#112233") }]);
     expect(d.counts.changed).toBe(5);

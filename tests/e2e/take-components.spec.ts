@@ -7,6 +7,8 @@ import { fixtureOwner } from './fixture-auth';
 // What changed on each piece between two takes (#572). Synthetic scene only.
 const chair = (n: number): SceneOp => ({ type: 'add', object: { id: `chair-${n}`, name: `Chair ${n}`, parentId: null, kind: 'box', group: 'props', role: 'chair', params: {},
   position: { x: n * 2 - 6, y: 0.5, z: 0 }, size: { width: 1, height: 1, depth: 1 }, rotation: { x: 0, y: 0, z: 0 }, status: 'blockout', asset: null, material: 'oak', notes: null, visible: true, locked: false } satisfies SceneObjectInput });
+const stair = (riser: number): SceneObjectInput => ({ id: 'stair', name: 'Main stair', parentId: null, kind: 'stair', group: 'set', role: 'stair', params: { riser, going: 0.3 },
+  position: { x: 0, y: 0.5, z: -3 }, size: { width: 1, height: 1, depth: 2 }, rotation: { x: 0, y: 0, z: 0 }, status: 'blockout', asset: null, material: null, notes: null, visible: true, locked: false });
 const materials = [{ id: 'oak', name: 'Oak', color: '#aa3300', roughness: 0.6, metalness: 0 }, { id: 'ash', name: 'Ash', color: '#ddccaa', roughness: 0.5, metalness: 0 }];
 
 for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) test(`one of five matching finishes is one line between two takes at ${size.width}`, async ({ page, context }, info) => {
@@ -21,9 +23,9 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
     expect(res.status(), await res.text()).toBe(200);
   };
   const take = async (name: string) => await (await api.post(`/api/scenes/${scene.id}/takes`, { data: { name } })).json() as Take;
-  await edit([{ type: 'set scene setting', key: PARTS_MATERIALS_KEY, value: { locked: false, materials } }, ...[1, 2, 3, 4, 5].map(chair)]);
+  await edit([{ type: 'set scene setting', key: PARTS_MATERIALS_KEY, value: { locked: false, materials } }, ...[1, 2, 3, 4, 5].map(chair), { type: 'add', object: stair(0.2) }]);
   const a = await take('All oak');
-  await edit([{ type: 'set material', id: 'chair-3', material: 'ash' }]);
+  await edit([{ type: 'set material', id: 'chair-3', material: 'ash' }, { type: 'remove', id: 'stair' }, { type: 'add', object: stair(0.25) }]);
   const b = await take('One in ash');
 
   await page.goto(`/studio/${scene.id}`);
@@ -41,6 +43,12 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   expect(served.counts).toEqual({ preserved: 4, changed: 1, added: 0, removed: 0 });
   await list.locator('summary').click();
   await expect(list.getByRole('list', { name: 'Unchanged components' }).getByRole('listitem')).toHaveCount(4);
+  const building = page.getByTestId('building-changes');
+  await expect(building).toContainText(`1 changed from Take ${a.number} to Take ${b.number}`);
+  await expect(building.getByRole('list', { name: 'Building and stage elements that differ' })).toContainText('Main stairBuild · riser 200 mm → 250 mm');
+  expect((await new AxeBuilder({ page }).include('[data-testid="building-changes"]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()).violations.map((v) => v.id)).toEqual([]);
+  await building.scrollIntoViewIfNeeded();
+  await info.attach(`building-${size.width}`, { body: await page.screenshot({ path: process.env.SHOT ? `${process.env.SHOT}-${size.width}.png` : undefined }), contentType: 'image/png' });
   await list.scrollIntoViewIfNeeded();
   await info.attach(`components-${size.width}`, { body: await page.screenshot(), contentType: 'image/png' });
   expect((await new AxeBuilder({ page }).include('[data-testid="component-changes"]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()).violations.map((v) => v.id)).toEqual([]);

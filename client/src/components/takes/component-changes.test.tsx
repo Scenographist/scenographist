@@ -49,7 +49,7 @@ it("does not count a move, and says when there is nothing to list", () => {
   expect(screen.queryByRole("list", { name: "Components that differ" })).toBeNull();
   cleanup();
   show([], { a: { ...base, objects: [] } });
-  expect(screen.getByText(/^No furniture or props on the schedule in either take. Platforms, stairs/)).toBeTruthy();
+  expect(screen.getByText(/^No furniture or props on the schedule in either take. Walls, platforms, stairs/)).toBeTruthy();
 });
 
 it("says a small change plainly, and a renamed finish apart from another one", () => {
@@ -85,4 +85,27 @@ it("names the finishes of an added piece's parts", () => {
   const b: Scene = { ...base, revision: 4, objects: [...base.objects, chair(9), part] };
   render(<ComponentChanges a={{ id: "A", number: 1, snapshot: base }} b={{ id: "B", number: 2, snapshot: b }} delta={revisionDelta({ takeId: "A", scene: base }, { takeId: "B", scene: b })} scene={b} />);
   expect(screen.getByText("Chair 9").closest("[data-change]")!.textContent).toContain("Oak, Legs: Ash");
+});
+
+it("lists what was built and rigged apart from the furniture, with what changed on it", () => {
+  const built = (id: string, kind: string, params: Record<string, unknown>, over = {}) => chair(0, { id, name: id, kind, params, role: "", group: "set", ...over });
+  const recipe = (sha: string, volumeM3: number, operationId: string) => ({ recipeSha256: sha, volumeM3, operationId });
+  const light = { type: "profile", mode: "8 bit", channel: 1, universe: 1, address: 1, colour: "#ffffff", purpose: "", positionId: "bar-1", offset: 1, focus: { x: 0, y: 0, z: 0 }, beamAngle: 19 };
+  const objects = (b: boolean) => [chair(1), built("North wall", "wall", {}), built("Main stair", "stair", { riser: b ? 0.17 : 0.15, going: 0.3 }), built("Spot 1", "fixture", { ...light, address: b ? 25 : 1, focus: { z: 0, y: 0, x: b ? 1 : 0 } }),
+    built("Display frame", "native-cad", b ? recipe("22", 0.27, "op-2") : recipe("11", 0.3, "op-1")), built("Plinth", "native-cad", recipe("33", 1, b ? "op-4" : "op-3")), built("Visitor", "figure", {}, { group: "people" }), ...(b ? [built("Door", "opening", { type: "door" }, { parentId: "North wall" })] : [])];
+  const a: Scene = { ...base, objects: objects(false) }, b: Scene = { ...base, revision: 4, objects: objects(true) };
+  const draw = (list: "furniture" | "building") => render(<ComponentChanges list={list} a={{ id: "A", number: 1, snapshot: a }} b={{ id: "B", number: 2, snapshot: b }} scene={b} delta={revisionDelta({ takeId: "A", scene: a }, { takeId: "B", scene: b }, list)} />);
+  draw("building");
+  expect(screen.getByRole("heading", { name: "Building and stage" })).toBeTruthy();
+  expect(screen.getByText(/^2 changed · 1 added · 1 unchanged from Take 1 to Take 2/)).toBeTruthy();
+  const text = (id: string) => screen.getByText(id).closest("[data-change]")!.textContent;
+  expect(text("Main stair")).toContain("Build · riser 150 mm → 170 mm");
+  expect(text("Spot 1")).toContain("Build · address 1 → 25Build · focus changed");
+  expect(text("Door")).toContain("Only in Take 2");
+  expect(screen.queryByText("Visitor")).toBeNull();
+  cleanup();
+  // A wider opening inside a CAD part leaves its outer size alone. Saving the same recipe again is no change.
+  draw("furniture");
+  expect(screen.getByText(/^1 changed · 2 unchanged/)).toBeTruthy();
+  expect(text("Display frame")).toContain("Build · recipe changedBuild · volume 0.30 m³ → 0.27 m³");
 });

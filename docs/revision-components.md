@@ -8,15 +8,15 @@ Each line has:
 
 - `id`: the scene object ID;
 - `change`: `preserved`, `changed`, `added` or `removed`;
-- `fields`: any of `item`, `size`, `asset`, `finish` and `provenance`;
+- `fields`: any of `item`, `size`, `build`, `asset`, `finish` and `provenance`;
 - `before` and `after`: the component on each side;
 - `source`: the take and object each side came from.
 
-A finish covers the object and each of its parts. Recolouring a palette entry changes every component that uses it. Moving an object is not a component change. Objects outside the furniture schedule, such as walls, are not listed.
+A finish covers the object and each of its parts. Recolouring a palette entry changes every component that uses it. `build` is what the outer size cannot say: a stair's rise, a stepped platform's step count, a fixture's patch, or the recipe and volume of a CAD part. Widening the opening inside a CAD frame is a `build` change although the frame is as large as before. Saving the same recipe again is not. Moving an object is not a component change. Objects outside the furniture schedule, such as walls, are not listed.
 
 ## On screen
 
-Takes, Compare has a Components section under the differences: how many pieces changed, were added, were removed or are unchanged, then a line for each that differs with what changed (name, size, model, finish or provenance), the takes it is in, and "Show in scene" while the working scene still has it. Unchanged pieces are in a disclosure. A piece that is in both takes but on the schedule in only one, after a new name or role, is said to be that and not removed. It is worked out in the browser with the same function, from the two takes already loaded, so it asks the server for nothing more. The differences table above does not cover finishes; when only those changed it says so and points here.
+Takes, Compare has a Components section under the differences: how many pieces changed, were added, were removed or are unchanged, then a line for each that differs with what changed (name, size, model, finish or provenance), the takes it is in, and "Show in scene" while the working scene still has it. A second section, Building and stage, does the same for walls, openings, platforms, stairs, ramps, columns, volumes, seating, bars, masking, LED walls and light fixtures. The route returns the furniture schedule only. Unchanged pieces are in a disclosure. A piece that is in both takes but on the schedule in only one, after a new name or role, is said to be that and not removed. It is worked out in the browser with the same function, from the two takes already loaded, so it asks the server for nothing more. The differences table above does not cover finishes; when only those changed it says so and points here.
 
 ## Limits
 
