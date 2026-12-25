@@ -16,6 +16,26 @@ Decode the named ZIP attachments from the JSON reporter into a clean directory. 
 python scripts/receiving/read_second_revision.py engine-B.zip previs-B.zip stage-B.zip bim-B.zip
 ```
 
+## The whole revision
+
+`full-second-revision.spec.ts` makes all four of #150's edits by hand in Studio, then freezes B. Guided widens the aperture from 2.00 to 2.20 m and moves the speaker 1 m left, and the emitter anchored to it follows. Advanced moves the dwell stop ahead of the first gallery visit and retimes the held cue from 1 s to 2 s. That is frame 24 to 48 at 24 fps, and sample 48,000 to 96,000 at 48 kHz. The test checks that B differs from A in those four values only, and that A's stored take is unchanged.
+
+| In package B | Game | Film | Stage | Architecture |
+| --- | --- | --- | --- | --- |
+| New stop order (`experience/plan.json`) | yes | yes | yes | yes |
+| Moved speaker, read independently at x = 4 m | GLB JSON | OpenUSD | not carried; rig only | IfcOpenShell |
+| Cue at its new time | no | no | no | no |
+| Emitter and sound layout | no | no | no | no |
+| Export plan says the cue is left out | yes | yes | yes | yes |
+| Export plan says the sound is left out | yes | yes | yes | yes |
+
+So a receiver cannot rebuild the cue or the sound from any package. The export plan and the package's readiness view tell the sender so (`shared/export/timed-omissions.ts`). The downloaded files do not repeat it, so the sender must pass it on. The test fails when a package starts to carry either, or a plan stops saying so. The emitter uses a synthetic stem reference; no audio was played or measured. [Digests and readbacks](receiving/2026-12-23-full-second-revision.json).
+
+```sh
+npm run test:e2e -- tests/e2e/full-second-revision.spec.ts
+python scripts/receiving/read_second_revision.py engine-B.zip previs-B.zip stage-B.zip bim-B.zip --stops visit-arrival visit-dwell visit-gallery-first visit-gallery-return
+```
+
 ## Acceptance holds
 
 - Game receives the revised width in the display aperture node. The frame still appears as a blockout and its collision is a box. Gameplay traversal and Unity or Unreal acceptance remain open under the engine work and #148.
@@ -28,9 +48,11 @@ python scripts/receiving/read_second_revision.py engine-B.zip previs-B.zip stage
 
 The register matches every required shard against frontend, API, inputs, config, runtime, browser, receiver, evidence scope, oracle, authors, artifact admission and time window. An admitted retry can pass while retaining the first failed attempt. Unknown artifacts, omitted or skipped shards and stale releases remain held. The registry consumes admitted digests. Artifact transport, CI gates and promotion authority remain with the existing system.
 
-A separate grader receives 24 submissions and an already committed reviewer-owned key, after submissions are frozen. Twelve distinct fault families each require one expected detection and one valid equivalent. The public synthetic test exercises the grading protocol with known answers. A reviewer still needs to prepare and run the real blind suite. The 100 seeded completion orders exercise the scoped attachment logic for geometry, captions, emitters, renders and packages with wrong revision and wrong input controls. They test that contract in isolation. Re-run real orchestration and hosted performance under #487 with measured cold setup, queue delay, elapsed time, retained memory and billing before changing capacity.
+A separate grader receives 24 submissions and an already committed reviewer-owned key, after submissions are frozen. Twelve distinct fault families each require one expected detection and one valid equivalent. The public synthetic test exercises the grading protocol with known answers. A reviewer still needs to prepare and run the real blind suite ([procedure](blind-journey-suite.md)). The 100 seeded completion orders exercise the scoped attachment logic for geometry, captions, emitters, renders and packages with wrong revision and wrong input controls. They test that contract in isolation. Re-run real orchestration and hosted performance under #487 with measured cold setup, queue delay, elapsed time, retained memory and billing before changing capacity.
 
 ## Pilot preregistration draft
+
+The full protocol, allocation and consent text are in [pilot-study-procedure.md](pilot-study-procedure.md).
 
 Assign 12 studios, with six starting in their usual workflow and six in Scenographist. Balance industry and assignment difficulty before seeing results. Each assignment uses an independently graded A and revised B, including one difficult suggestion with the same material effect in both arms. The grader records exact package digests, receiver builds, accepted hard violations and the reason for disposition. All starts, incomplete and withdrawn assignments remain in the ledger. Separate active editing, waiting, review, repair and support, and collect corrections, inaccessible steps and misunderstood suggestions. Use pseudonymous IDs and keep any identity or consent records outside the ledger.
 

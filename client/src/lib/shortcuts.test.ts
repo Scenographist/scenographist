@@ -156,3 +156,32 @@ it("formats a sequence for the palette and the ? overlay", () => {
   expect(formatKey("g f")).toBe("g then f");
   expect(formatKey("mod+k")).toBe("⌘ / Ctrl+k");
 });
+
+it("keeps a reserved key from the browser while it is off, except in text fields (#543)", () => {
+  const run = vi.fn();
+  let enabled = false;
+  off.push(registerShortcut({ id: "undo", label: "Undo", key: "mod+z", run, enabled: () => enabled, reserved: true }));
+  off.push(registerShortcut({ id: "plain", label: "Plain", key: "mod+j", run, enabled: () => false }));
+  const press = (target: EventTarget, event: KeyboardEvent) => { target.dispatchEvent(event); return event.defaultPrevented; };
+  const held = () => new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true, repeat: true });
+  const host = document.createElement("div");
+  host.innerHTML = '<button></button><input type="checkbox"><select></select><input><textarea></textarea><div contenteditable="true"></div>';
+  document.body.append(host);
+  const [button, checkbox, select, input, textarea, editable] = Array.from(host.children);
+  for (const target of [document.body, button, checkbox, select]) {
+    expect(press(target, ev("z", { ctrlKey: true }))).toBe(true);
+    expect(press(target, held())).toBe(true);
+  }
+  for (const target of [input, textarea, editable]) {
+    expect(press(target, ev("z", { ctrlKey: true }))).toBe(false);
+    expect(press(target, held())).toBe(false);
+  }
+  // Any other shortcut that is off still leaves its key to the browser.
+  expect(press(document.body, ev("j", { ctrlKey: true }))).toBe(false);
+  expect(run).not.toHaveBeenCalled();
+  enabled = true;
+  expect(press(document.body, ev("z", { ctrlKey: true }))).toBe(true);
+  expect(press(document.body, held())).toBe(true);
+  expect(run).toHaveBeenCalledTimes(1);
+  host.remove();
+});

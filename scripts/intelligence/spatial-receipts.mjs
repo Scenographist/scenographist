@@ -27,10 +27,11 @@
 // Usage:
 //   node scripts/intelligence/spatial-receipts.mjs <experience-geometry-dir> --route-report <file>
 //        --out <dir> --tested-sha <40 hex> [--source <dir>] [--measured-at <UTC time>] [--repository <owner/name>]
-// --source defaults to tests/fixtures/experience. Exit 0: every receipt passed.
+//        [--expect <fixture,...>]
+// --source defaults to tests/fixtures/experience, --expect to ROUTE_FIXTURES. Exit 0: every receipt passed.
 // 1: a receipt failed or is incomplete. 2: refused, or bad arguments.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { arch, platform } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -42,6 +43,14 @@ export const REPORT_SCHEMA = 'scenographist.experience-routes/1';
 export const SOURCE_LABEL = 'tests/fixtures/experience';
 /** The checker's own tolerance (TOLERANCE_M in check-experience-geometry.py). */
 export const TOLERANCE_M = 1e-9;
+/**
+ * The fixtures with visitor routes that script/evaluate-experience-geometry.ts
+ * builds. The command line refuses a run that lacks one, so a fixture whose
+ * whole directory is gone cannot go unnoticed.
+ */
+export const ROUTE_FIXTURES = Object.freeze([
+  'authored-exhibition', 'authored-experiential-retail', 'authored-festival', 'authored-immersive-installation', 'authored-museum',
+]);
 
 const SHA40 = /^[0-9a-f]{40}$/;
 const SHA64 = /^[0-9a-f]{64}$/;
@@ -189,13 +198,17 @@ function readRouteReport(bytes) {
  * Refuses when a built fixture has visitor routes, in its authored source or
  * its layout, but no entry in the report: it would get no receipt at all.
  */
-function requireEveryFixture(root, sourceRoot, fixtures) {
+function requireEveryFixture(root, sourceRoot, fixtures, expected) {
+  for (const fixture of expected) if (!fixtures.has(fixture)) refuse('MISSING_INPUT', `the route report has no route from ${fixture}`);
   let entries;
   try {
     entries = readdirSync(root, { withFileTypes: true });
   } catch {
     refuse('MISSING_INPUT', 'the experience geometry directory is not readable');
   }
+  // A link is neither followed nor skipped: skipping it would hide the fixture behind it.
+  const link = entries.find((e) => e.isSymbolicLink() && /^authored-/i.test(e.name));
+  if (link) refuse('UNSAFE_PATH', 'a fixture directory is a symbolic link');
   const names = entries.filter((e) => e.isDirectory() && FIXTURE.test(e.name) && !fixtures.has(e.name)).map((e) => e.name);
   for (const fixture of names.sort()) {
     const label = `${fixture}/exhibition-layout.json`;
@@ -212,7 +225,7 @@ function requireEveryFixture(root, sourceRoot, fixtures) {
 
 /**
  * `spatial.experience-routes` receipts, one per fixture in the route report.
- * @param {{ root: string, sourceRoot: string, routeReport: string, testedSha: string, measuredAt: string, repository?: string, run?: object | null, environment?: object }} options
+ * @param {{ root: string, sourceRoot: string, routeReport: string, testedSha: string, measuredAt: string, repository?: string, run?: object | null, environment?: object, expectedFixtures?: readonly string[] }} options
  */
 export function routeReceipts(options) {
   const { root, sourceRoot, testedSha, measuredAt, repository = 'Scenographist/scenographist', run = null } = options;
@@ -222,7 +235,7 @@ export function routeReceipts(options) {
   const reportBytes = readBytes(options.routeReport, 'route report');
   const { report, fixtures } = readRouteReport(reportBytes);
   if (fixtures.size === 0) refuse('MISSING_INPUT', 'the route report lists no routes');
-  requireEveryFixture(root, sourceRoot, fixtures);
+  requireEveryFixture(root, sourceRoot, fixtures, options.expectedFixtures ?? []);
   const oracle = { name: 'check-experience-geometry', version: `sha256-${report.checkerSha256.slice(0, 16)}`, independent: true };
 
   return [...fixtures.keys()].sort().map((fixture) => {
@@ -245,12 +258,15 @@ export function routeReceipts(options) {
     const plan = authored?.plan?.routes;
     if (!Array.isArray(plan)) refuse('MALFORMED_REPORT', `${files.source[0]} has no plan routes`);
     if (!Array.isArray(layout?.routes) || !Array.isArray(analysis?.journeys?.routes)) refuse('MALFORMED_REPORT', `${fixture} outputs have no routes`);
+    if (layout.units !== 'm' || analysis.units !== 'm') refuse('MALFORMED_REPORT', `${fixture} outputs are not in metres`);
 
     const measurements = [
       // Route order: each authored route id at its own index, in every output.
       measurement('routes.in-order', 'count', 'count', plan.length,
         plan.filter((r, i) => layout.routes[i]?.id === r.id && analysis.journeys.routes[i]?.id === r.id && schedule[i]?.ID === r.id).length, 0),
       measurement('routes.count', 'count', 'count', plan.length, layout.routes.length, 0),
+      measurement('routes.count-analysis', 'count', 'count', plan.length, analysis.journeys.routes.length, 0),
+      measurement('routes.count-schedule', 'count', 'count', plan.length, schedule.length, 0),
     ];
     const seen = new Set();
     for (const [index, route] of plan.entries()) {
@@ -279,9 +295,11 @@ export function routeReceipts(options) {
         measurement(`${prefix}.distance`, 'length', 'm', expected?.lengthM ?? null, value(out?.lengthM), TOLERANCE_M),
         measurement(`${prefix}.distance-schedule`, 'length', 'm', expected?.lengthM ?? null, row ? csvNumber(row['Distance (m)']) : null, TOLERANCE_M),
         measurement(`${prefix}.clearance`, 'length', 'm', expected?.clearanceM ?? null, value(out?.clearanceM), TOLERANCE_M),
+        measurement(`${prefix}.clearance-schedule`, 'length', 'm', expected?.clearanceM ?? null, row ? csvNumber(row['Centreline clearance (m)']) : null, TOLERANCE_M),
         measurement(`${prefix}.corridor-width`, 'length', 'm', expected?.corridorWidthM ?? null, value(out?.centredCorridorWidthM), TOLERANCE_M),
         measurement(`${prefix}.corridor-width-schedule`, 'length', 'm', expected?.corridorWidthM ?? null, row ? csvNumber(row['Centred corridor width (m)']) : null, TOLERANCE_M),
         measurement(`${prefix}.target-width`, 'length', 'm', target, value(out?.targetWidthM), 0),
+        measurement(`${prefix}.target-width-schedule`, 'length', 'm', target, row ? csvNumber(row['Target width (m)']) : null, 0),
         measurement(`${prefix}.below-target`, 'count', 'count', below, out && typeof out.underTarget === 'boolean' ? (out.underTarget ? 1 : 0) : null, 0),
       );
     }
@@ -325,7 +343,7 @@ function parseArgs(argv) {
   const args = { positional: [] };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (['--out', '--tested-sha', '--measured-at', '--repository', '--route-report', '--source'].includes(arg)) {
+    if (['--out', '--tested-sha', '--measured-at', '--repository', '--route-report', '--source', '--expect'].includes(arg)) {
       if (i + 1 >= argv.length) throw new TypeError(`${arg} needs a value`);
       args[arg.slice(2)] = argv[++i];
     } else if (arg.startsWith('--')) throw new TypeError(`unknown option ${arg}`);
@@ -342,6 +360,9 @@ export function main(argv = process.argv.slice(2), env = process.env) {
   let args;
   try {
     args = parseArgs(argv);
+    // A receipt from an earlier run must not outlive a refusal, or a run that no longer covers its fixture.
+    if (existsSync(args.out))
+      for (const name of readdirSync(args.out)) if (name.startsWith(`${ROUTES_CHECK}.`) && name.endsWith('.json')) rmSync(join(args.out, name));
     receipts = routeReceipts({
       root: resolve(args.positional[0]),
       sourceRoot: resolve(args.source ?? SOURCE_LABEL),
@@ -350,6 +371,7 @@ export function main(argv = process.argv.slice(2), env = process.env) {
       measuredAt: args['measured-at'] ?? new Date().toISOString(),
       repository: args.repository ?? env.GITHUB_REPOSITORY ?? 'Scenographist/scenographist',
       run: ciRun(env),
+      expectedFixtures: args.expect ? args.expect.split(',') : ROUTE_FIXTURES,
       environment: { kind: 'software', platform: `${platform()} ${arch()}`, backend: 'python-stdlib', driver: null },
     });
   } catch (error) {

@@ -39,7 +39,7 @@ A fixture claims nothing. Its `comparison.status` still shows the result of the 
 
 ## Device classes
 
-The classifier lowercases names and strips spaces and punctuation before matching. This catches variants that an exact-name list misses: "CPU reference", "cpu-reference", "LLVMpipe", "Swift Shader", and SwiftShader wrapped inside an ANGLE string. Software names are checked before vendor names, so "ANGLE (Google, Vulkan (SwiftShader Device))" is software. `physical` needs a known hardware vendor in the adapter or device name and a driver string containing a version number. It is the probe's self-report, not attestation: `device.selfReported` is always `true`.
+The classifier lowercases names and strips spaces and punctuation before matching. This catches variants that an exact-name list misses: "CPU reference", "cpu-reference", "LLVMpipe", "Swift Shader", and SwiftShader wrapped inside an ANGLE string. Software names are checked before vendor names, so "ANGLE (Google, Vulkan (SwiftShader Device))" is software. A processor name such as "AMD EPYC 7763" or "Intel(R) Xeon(R) Platinum 8370C" is software, because drivers such as PoCL report only the processor. A processor name that also mentions its graphics ("AMD Ryzen 7 7840U w/ Radeon 780M Graphics") is `unknown`: either could have run. `physical` needs a known hardware vendor, a device name that is a graphics product (GeForce, RTX, Radeon, Arc, Adreno, an NVIDIA model number such as L4, or an Apple device on Metal) and a driver string containing a version number. Any other device from a known vendor is `unknown`, so a processor nobody listed, such as "NVIDIA Grace", is not read as a GPU. A share of an NVIDIA card, by its vGPU profile name (`A40-8Q`) or `MIG`, is `virtual`, because its timing and memory are not the card's. A new GPU family with an unfamiliar name is also `unknown` until it is added. It is the probe's self-report, not attestation: `device.selfReported` is always `true`.
 
 Earlier finding this addresses: in the #404 check in December, a farm record whose backend was "CPU reference" passed as GPU evidence because the list matched exact names only.
 
@@ -47,15 +47,15 @@ Coordination note for #478: `scripts/device/evidence.mjs` uses `/SwiftShader|llv
 
 ## Adversarial fixtures
 
-- **Classifier table:** 20 names, including CPU-reference labels on a "GPU" run, llvmpipe, lavapipe, SwiftShader in ANGLE, WARP, softpipe, virgl, empty and placeholder names, a vendor with no driver, an unknown vendor, NVIDIA, ANGLE over NVIDIA and AMD.
-- **Observed runs on software names:** observed runs on CPU-reference, llvmpipe, SwiftShader and virgl names are never even reported as physical. Editing the claim or the class afterwards is refused.
+- **Classifier table:** 57 names, including CPU-reference labels on a "GPU" run, llvmpipe, lavapipe, SwiftShader in ANGLE, WARP, softpipe, virgl, PoCL, empty and placeholder names, a vendor with no driver, an unknown vendor, NVIDIA, ANGLE over NVIDIA, AMD, processor names, an emulator, data-centre GPUs, and integrated graphics.
+- **Observed runs on software names:** observed runs on CPU-reference, llvmpipe, SwiftShader, virgl and processor names are never even reported as physical. Editing the claim or the class afterwards is refused.
 - **Builder refusals:** the builder refuses an output whose backend disagrees with the selection, and a selection that cannot produce output.
-- **Tampered receipts (31, each with its own code):**
+- **Tampered receipts (32, each with its own code):**
   - comparison and metrics: a loosened threshold in the record or on a metric, a flipped metric, accepted over a failing metric, a missing metric, a non-finite metric, a metric outside its possible range
   - subject and take: a candidate that is not the workload output, a comparison from another take, blocked with metrics, parity claimed over a rejection
   - kernels: a dropped or invented kernel
   - provenance and claims: a fixture with provenance, observed without provenance, physical claimed from a fixture, release authorised
-  - device and execution: device not marked self-reported, a device renamed after classification, a CPU run labelled GPU, a GPU run without a renderer
+  - device and execution: device not marked self-reported, a device renamed after classification, reasons that do not follow from the names, a CPU run labelled GPU, a GPU run without a renderer
   - shape: a dropped not-run area, an unknown field, a bad digest, zero frames, a short revision
 
 `verify.ts` uses the comparator that wrote the record, so it catches altered numbers and swapped images, not a mistake in the comparator. The mask metric divides by the reference foreground and can exceed 1, so its upper limit is the pixel count.
@@ -69,7 +69,6 @@ Every receipt lists these areas, whatever it claims, and the check refuses one t
 - **vram-and-timing:** needs authorised hardware, under #479 and #415.
 - **localised-error:** the colour metric is a mean, so a small patch with a large error can pass. A tile or maximum limit needs calibrated baselines (#477).
 - **device-attestation:** names and provenance are text; nothing signs them.
-- **envelope-binding:** not yet written as a `domain-receipt.v1` record.
 - **visual-comparison:** listed when no comparison was supplied.
 
 The observed runs in the tests are synthetic. They exercise the validator's observed path. They are not evidence that anything ran on a GPU.
@@ -80,7 +79,7 @@ The observed runs in the tests are synthetic. They exercise the validator's obse
 - **#478 (device runs):** see the note above.
 - **#479 (GPU runner):** needs authorised hardware and spend approval; nothing here runs on a GPU.
 
-The shared envelope is #583 (Session 01); its schema is on main. This is the per-domain payload only. Session 07's needs are posted on #583.
+The shared envelope is #583 (Session 01); [domain-envelopes.md](domain-envelopes.md) writes an observed CPU or software run as a `gpu.still-comparison` record. No such run exists yet, and a physical one is refused until something attests the device.
 
 ## Failure handling and rollback
 

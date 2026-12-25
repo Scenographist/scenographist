@@ -18,6 +18,7 @@ import { inspectRig, MvrValidationError } from "../../shared/export/mvr";
 import { inspectSiteOpenings } from "../services/export/ifc-site";
 import { inspectIfc, IfcValidationError } from "../services/export/ifc-geometry";
 import { loadExtras, planPackage } from "../services/export/manifest";
+import { packageTargets } from "../services/export/target-status";
 import { markHandedOff } from "../services/export/handler";
 import { PACK_KINDS, type PackKind, type TakeSource } from "../services/export/registry";
 import { ENGINE_TARGETS } from "../services/export/contributors";
@@ -83,7 +84,8 @@ async function plan(env: Env, userId: string, sceneId: string, body: z.infer<typ
   const result = planPackage(exported, body.kind, extras, body.options);
   const extra = optionWarnings(body.kind, body.options, scene, exported);
   if (extra.length) result.warnings.push(...extra);
-  return { scene, take, options, plan: result };
+  const contents = packageTargets(body.kind, result.targets, { original: scene, exported, extras, options: body.options, files: result.files });
+  return { scene, take, options, plan: { ...result, ...contents } };
 }
 
 /** The status the API reports: a cancelled package reads 'cancelled' (#160). */

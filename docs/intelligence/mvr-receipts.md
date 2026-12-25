@@ -49,6 +49,8 @@ Each control mutates one generated file, and `verify.py` must reject it at the c
 | `orientation-loss`, `metres-as-millimetres`, `missing-group-childlist` | `verify.py`'s own `--self-test` controls, re-run |
 | `archive-*` (7) | synthetic archives that `preflight()` must refuse before the parsers open them: a compression bomb, the same nested in a GDTF, too many members, a duplicate name, a path that climbs out, a symbolic link, and XML that declares entities |
 
+`verify.py --self-test` runs 44 more controls, each refused for its own reason: a layer moved 5 m, a wrong lighting position, swapped fixture names, swapped profiles, a wrong colour, a second DMX address, a wrong DMX break, a wrong function, another scene's ID, a removed warning, swapped pan and tilt channels, a wrong pan range, a real manufacturer's name on a generic profile, an invented light output, a wrong beam type, channels on another DMX break, half of the DMX range without a function, a fixture that starts at full, a moved beam or yoke, a wrong field angle, an invented beam radius, colour temperature, power draw, lamp type or physical description, a "Certified fixture" description, a wrong attribute unit or model shape, and additions the exporter never writes: a certification warning, a truss, a scene object, a layer, a position, inverted pan, a gobo, a custom command, an extra attribute, a second DMX mode or model, a colour wheel, an RDM protocol, a mode relation and a "Verified by manufacturer" revision. They are not listed in the receipt. Colour is recomputed from the Rec.709 primaries and D65. Both XML files may hold only the elements and attributes the exporter writes, listed in `verify.py`, and the warnings must be the exact set. If the exporter gains an element, the list must gain it too. Some values are still not compared with the source, such as focus point names, the informational `Aim` angles and the writer's version. The lamp type the exporter writes (LED or Discharge) is a placeholder.
+
 Limits: 16 MiB per archive and member, 32 MiB inflated in total including nested GDTF files, 256 members, and a ratio of 200 above 64 kB. They protect this collector. `verify.py` on its own has no size limits.
 
 **Finding fixed here:** `fixture-id-change` was accepted on main. `verify.py` checked `FixtureIDNumeric` and `UnitNumber` but not the `FixtureID` string, which is the value most receivers display. One assertion was added to `verify.py`. With it, all 11 `verify.py` controls are detected; without it, 10 of 11.
@@ -68,14 +70,13 @@ Every receipt lists these, and the check refuses one that omits any:
 - **dmx-output:** no DMX, Art-Net or sACN was sent; the application records are local file imports.
 - **mvr-xchange:** MVR-xchange network exchange is not implemented or tested.
 - **application-rerun:** BlenderDMX is not re-run by this collector.
-- **envelope-binding:** not yet written as a `domain-receipt.v1` record.
 
 ## Coordination
 
 - **#475 (scheduled receiving apps: Godot, GDTF):** keeps its workflows. This receipt reads the records those runs commit.
 - **#482 (Blender mesh identity):** unrelated to MVR and not touched.
 
-The shared envelope is #583 (Session 01); its schema is on main. This is the per-domain payload only.
+The shared envelope is #583 (Session 01); CI writes the parser lane as one `mvr.parser-readback` record ([domain-envelopes.md](domain-envelopes.md)). The dated application records stay in the payload: they were not measured at the tested commit.
 
 ## Failure handling and rollback
 

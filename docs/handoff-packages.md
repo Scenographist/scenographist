@@ -8,6 +8,8 @@ Generated objects are always drawn as nominal bounding-box proxies in CAD/BIM fi
 meshes are never written into IFC or DXF. No export calls a provider or a
 Workers AI model, creates a generation job, or spends credits.
 
+See [Package receipts](package-receipts.md) for recording what was delivered and to whom.
+
 ## API
 
 | Route | Purpose |
@@ -256,6 +258,22 @@ See the [R2 conditional-write contract](https://developers.cloudflare.com/r2/api
 
 Only `Built in` targets appear in a file tree; every other badge carries its
 reason. The table is `worker/services/export/targets.ts`.
+
+`Built in` means the format can be written, not that this package has the file.
+The plan also returns `inPackage` for each target (#842,
+`worker/services/export/target-status.ts`), and the Export sheet shows it before
+export:
+
+| State | Shown as | Meaning |
+| --- | --- | --- |
+| `included` | Included | `paths` lists its files. A `reason` says what it leaves out, such as a hidden fixture |
+| `omitted` | Omitted | The scene has something for it that is not written: hidden, left out by an option, or missing from storage |
+| `optional` | Not needed | The scene has nothing for it, such as no lighting fixtures |
+| `unavailable` | Unavailable | It cannot be written here |
+
+The plan is `complete` only when nothing is omitted, partly included or left out
+by an option. That describes the package's contents. It does not say that any
+receiving tool has opened it.
 
 | Pack | Target | Status | Files | Fidelity |
 | --- | --- | --- | --- | --- |

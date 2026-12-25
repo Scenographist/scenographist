@@ -10,3 +10,4 @@ import "./lens/arch/schema";
 import "./lens/experience/registration";
 import "./playback/registration";
 import "./native/registration";
+import "./sound/registration";

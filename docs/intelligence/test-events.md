@@ -104,8 +104,11 @@ A file whose reported path is outside the checkout is dropped. Its path is not
 repeated in the problem.
 
 Titles are limited to 300 characters and 20 levels, with control characters and
-lone UTF-16 surrogates refused. The writer redacts recognized sensitive text
-(#587) before computing assertion identities or writing titles. If sensitive text
+lone UTF-16 surrogates refused. Direction marks, zero-width spaces and U+FEFF,
+which the evidence reader (#587) refuses, are written as visible text such as
+`\u200f`, and the assertion identity uses that text. The writer redacts recognized
+sensitive text (#587), and the markers of `scripts/ci/artifact-check.mjs`, before
+computing assertion identities or writing titles. If sensitive text
 remains in a required identity field, the writer refuses the document.
 
 The reader caps the raw report at 64 MiB and requires valid UTF-8. Reporter-only
@@ -121,6 +124,9 @@ fields, including escaped control characters in failure output, are discarded.
 | `invalid-title` | a title that is not a string, is empty, is over 300 characters, contains a control character, or a path deeper than 20 |
 | `count-mismatch` | the report's `numTotalTests`, `numPassedTests` or `numFailedTests` disagrees with the tests it lists (truncated or edited report) |
 | `too-many` | more than 20,000 files or 200,000 tests |
+
+The writer reads its output back with the evidence reader and writes nothing
+when the reader refuses it.
 
 Inputs over 64 MiB are refused before parsing. A JSON parse error is reported
 as a fixed message, because Node's own message quotes part of the input.
@@ -159,7 +165,11 @@ Negative cases:
   occurrence of its parent's title path. The closed check refuses the
   resulting duplicate ID; the writer does not yet avoid it.
 - A real skip in a file whose setup failed is reported `setup-blocked`.
-- Test titles are not redacted (#587).
+- The opposite can happen when one `describe` group's `beforeAll` throws and
+  another test in the same file fails. The file is then `failed`, not a setup
+  failure, so the group's blocked tests are reported `skipped` and
+  `setupFailures` does not count them. Vitest's JSON gives no cause per group.
+  The run still fails.
 - `testedSha` is whatever the caller passes. In a pull request run, `GITHUB_SHA` is the merge commit that was actually tested, not the head of the branch.
 - Playwright is out of scope: browser receipts are SCENO-INT-05 (#585).
 

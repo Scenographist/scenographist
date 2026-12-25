@@ -24,6 +24,7 @@ import type {
   TaskPriority,
 } from "@shared/schema";
 import type { SessionUser } from "../env";
+import { requiresReconciliation } from "../lib/job-reconciliation";
 
 /** Parse a JSON text column, falling back rather than throwing on bad data. */
 function parseJson<T>(value: string | null | undefined, fallback: T): T {
@@ -395,6 +396,7 @@ export function toJob(row: JobRow): import("../../shared/dress").GenerationJob {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...(STOPPED.has(row.status) ? { reason: row.status_reason ?? null } : {}),
+    ...(requiresReconciliation(row) ? { reconciliationRequired: true as const } : {}),
   };
 }
 /** #159 statuses that carry a reason; other rows answer exactly as before. */

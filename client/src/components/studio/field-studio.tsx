@@ -10,6 +10,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { useShortcut } from "@/lib/shortcuts";
 import { closeSheetEntry, dropSheetEntry, openSheetEntry, sheetEntryLeft, skipStaleSheetEntry } from "@/lib/sheet-history";
 import { formatLength, useDisplayUnits } from "@/lib/units";
+import { cn } from "@/lib/utils";
 import { objectDressState } from "./dress";
 import { Outliner } from "./outliner";
 import { partParams } from "./part-view";
@@ -123,6 +124,9 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
   useShortcut({ id: "studio-field-plan", label: "Field: Plan view", key: "", run: () => { onViewChange("plan"); onPanelChange(null); } });
   useShortcut({ id: "studio-field-perspective", label: "Field: 3D view", key: "", run: () => { onViewChange("perspective"); onPanelChange(null); } });
   const size = primary && `${formatLength(primary.size.width)} × ${formatLength(primary.size.depth)} × ${formatLength(primary.size.height)}`;
+  // #156 board: with every sheet closed mint marks the current tool; the one
+  // mint action belongs to the open sheet (Measure, Save draft).
+  const current = "bg-primary/10 text-primary";
   const thumb = "h-12 min-w-0 px-1 py-1 flex-col gap-0 whitespace-normal text-xs leading-tight";
   return (
     <section aria-label="Viewport-first Studio" data-testid="studio-field-mode" className="flex min-h-0 flex-1 flex-col bg-background [@media(max-height:500px)_and_(orientation:landscape)]:flex-row">
@@ -136,7 +140,7 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
           <SceneHistoryControls icons history={history} />
         </header>
         <div className="relative min-h-0 flex-1" data-testid="field-viewport">
-          <Viewport scene={scene} assetUrl={assetUrl} readOnly selected={selected} view={view} tool={tool === "measure" ? "measure" : "select"}
+          <Viewport scene={scene} assetUrl={assetUrl} readOnly selected={selected} onShowObject={id => onSelect(id, false)} view={view} tool={tool === "measure" ? "measure" : "select"}
             onPick={hit => onSelect(hit.objectId, false)} onDistanceMeasured={setMeasurement} worldLayout="phone" maxPixelRatio={1.5}
             // The 3D camera carries across layouts; Plan always opens north-up on the scene.
             goTo={view === "perspective" ? goTo : undefined} onCamera={view === "perspective" ? onCamera : undefined} contextLostHint="Choose objects by name in Select, and edit sizes in Dimensions. Your selection, measurement and drafts are kept." />
@@ -163,8 +167,8 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
           {primary && <Button ref={triggers.inspect} type="button" variant="outline" className="h-11 shrink-0 px-2 text-xs" aria-keyshortcuts="I" onClick={() => { inspectFromStrip.current = true; onPanelChange("inspect"); }}>Dimensions</Button>}
         </section>
         <nav aria-label="Field actions" className="grid grid-cols-4 gap-1 px-2 pt-1 pb-[max(.25rem,env(safe-area-inset-bottom))] [@media(max-height:500px)_and_(orientation:landscape)]:mt-auto [@media(max-height:500px)_and_(orientation:landscape)]:grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))]">
-          <Button ref={triggers.select} className={thumb} variant="outline" aria-pressed={tool !== "measure"} aria-keyshortcuts="Q" onClick={() => open("select")}>Select <kbd className="text-[10px]">Q</kbd></Button>
-          <Button ref={triggers.measure} className={thumb} variant={tool === "measure" ? "secondary" : "outline"} aria-pressed={tool === "measure"} aria-keyshortcuts="M" onClick={() => open("measure")}>Measure <kbd className="text-[10px]">M</kbd></Button>
+          <Button ref={triggers.select} className={cn(thumb, tool !== "measure" && current)} variant="outline" aria-pressed={tool !== "measure"} aria-keyshortcuts="Q" onClick={() => open("select")}>Select <kbd className="text-[10px]">Q</kbd></Button>
+          <Button ref={triggers.measure} className={cn(thumb, tool === "measure" && current)} variant="outline" aria-pressed={tool === "measure"} aria-keyshortcuts="M" onClick={() => open("measure")}>Measure <kbd className="text-[10px]">M</kbd></Button>
           <Button ref={triggers.note} className={thumb} variant="outline" aria-keyshortcuts="N" disabled={!primary?.visible} onClick={() => open("note")}>Note <kbd className="text-[10px]">N</kbd></Button>
           <Button ref={triggers.more} className={thumb} variant="outline" aria-keyshortcuts="Shift+M" onClick={() => open("more")}>More <kbd className="text-[10px]">⇧M</kbd></Button>
         </nav>
