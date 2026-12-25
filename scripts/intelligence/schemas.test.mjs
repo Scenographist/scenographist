@@ -9,7 +9,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ADMISSION_TRANSITIONS, CONTROL_KINDS, ERROR_CODES, FREE_TEXT_FIELDS, KINDS, REDACTION_MARKER, SCHEMA_IDS, SCHEMA_NAMES, SCHEMA_PATHS, UNITS,
+  ADMISSION_TRANSITIONS, CONTROL_KINDS, LATER_VERSIONS, ERROR_CODES, FREE_TEXT_FIELDS, KINDS, REDACTION_MARKER, SCHEMA_IDS, SCHEMA_NAMES, SCHEMA_PATHS, UNITS,
   admissionId, assertValidRecord, assertionId, canonicalJson, kindOf, loadSchema, manifestDigest, recordDigest, repairId, unsignedDigest, validate, verifyManifest,
 } from './schemas.mjs';
 import { checkSchema } from './json-schema.mjs';
@@ -207,6 +207,40 @@ test('envelope: unknown kind, non-object, missing and unknown schema version, ot
   assert.equal(kindOf({ schema: 'sceno.intelligence.generation/v7' }), 'generation');
   assert.equal(kindOf({ schema: 'sceno.intelligence.unknown/v1' }), null);
   assert.equal(kindOf('x'), null);
+});
+
+test('domain-receipt/v2 is v1 plus the domains render and simulation, and changes nothing for a v1 record', () => {
+  const V1 = SCHEMA_NAMES['domain-receipt'], V2 = 'sceno.intelligence.domain-receipt/v2';
+  assert.deepEqual(Object.entries(LATER_VERSIONS).map(([k, v]) => [k, Object.keys(v)]), [['domain-receipt', [V2]]]);
+  const v1 = clone(loadSchema('domain-receipt')), v2 = clone(loadSchema('domain-receipt', V2));
+  checkSchema(v2);
+  assert.equal(v2.$id, 'https://scenographist.invalid/intelligence/domain-receipt-v2');
+  assert.deepEqual(v2.properties.schema, { const: V2 });
+  assert.deepEqual(v2.properties.domain.enum, [...v1.properties.domain.enum, 'render', 'simulation']);
+  for (const s of [v1, v2]) { delete s.$id; delete s.title; delete s.description; delete s.properties.schema; delete s.properties.domain; }
+  assert.deepEqual(v2, v1, 'everything else is the same');
+
+  const { golden, malformed } = all['domain-receipt'];
+  for (const { doc } of golden) {
+    assert.deepEqual(validate('domain-receipt', { ...doc, schema: V2 }), []);
+    for (const domain of ['render', 'simulation']) {
+      assert.deepEqual(validate('domain-receipt', { ...doc, schema: V2, domain }), []);
+      assert.deepEqual(validate('domain-receipt', { ...doc, domain }).map((e) => [e.code, e.path]), [['INVALID_VALUE', '/domain']], 'v1 still refuses it');
+    }
+    assert.deepEqual(codes(validate('domain-receipt', { ...doc, schema: V2, domain: 'physics' })), ['INVALID_VALUE']);
+    assert.deepEqual(codes(validate('domain-receipt', { ...doc, schema: 'sceno.intelligence.domain-receipt/v3' })), ['UNKNOWN_SCHEMA_VERSION']);
+    assert.deepEqual(codes(validate('repair', { ...doc, schema: V2 })), ['UNKNOWN_SCHEMA_VERSION'], 'a version of another kind');
+  }
+  // Every fault of a v1 body is the same fault in v2.
+  let compared = 0;
+  for (const { name, doc, errors, kind } of malformed) {
+    if (doc?.schema !== V1 || kind !== 'domain-receipt') continue;
+    compared++;
+    assert.deepEqual(codes(validate(kind, { ...doc, schema: V2 })).sort(), codes(validate(kind, doc)).sort(), name);
+    assert.ok(errors.length);
+  }
+  assert.ok(compared >= 20, String(compared));
+  assert.throws(() => loadSchema('domain-receipt', 'toString'), /unknown version/);
 });
 
 test('NaN and infinities are NON_FINITE_NUMBER, not a type error', () => {

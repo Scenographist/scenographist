@@ -48,6 +48,7 @@ test("a missing, empty, failed, unrecorded or untracked file makes the report pa
   const cases: [RawRun, string[], RegExp][] = [
     [run(file(A, [])), [A, B], /b\.test\.ts: not in this run/],
     [run(file(A, [], []), file(B, [])), [A, B], /a\.test\.ts: no test ran/],
+    [run({ ...file(A, [], [{ id: "t1", state: "skipped" }]), ok: true }, file(B, [])), [A, B], /a\.test\.ts: no test ran/],
     [run(file(A, [], [{ id: "t1", state: "failed" }]), file(B, [])), [A, B], /a\.test\.ts: failed/],
     [run(file(A, null), file(B, [])), [A, B], /a\.test\.ts: no record/],
     [usual(), [A], /b\.test\.ts: not a tracked/],

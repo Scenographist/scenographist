@@ -39,7 +39,7 @@ export const KINDS = Object.freeze(['test-events', 'browser-receipt', 'manifest'
 /** Control kinds: requests that change a control, not records about a revision. They carry no repository or testedSha. */
 export const CONTROL_KINDS = Object.freeze(['kill-switch']);
 
-/** The `schema` discriminator of each kind's current version. */
+/** The `schema` discriminator of each kind's first version. */
 export const SCHEMA_NAMES = Object.freeze(Object.fromEntries(KINDS.map((k) => [k, `sceno.intelligence.${k}/v1`])));
 
 /** The `$id` of each kind's schema file. */
@@ -49,12 +49,27 @@ export const SCHEMA_IDS = Object.freeze(Object.fromEntries(KINDS.map((k) => [k, 
 export const SCHEMA_PATHS = Object.freeze(Object.fromEntries(KINDS.map((k) => [k, `schemas/intelligence/${k}.v1.schema.json`])));
 
 /**
+ * Later versions that validate() reads beside v1: discriminator to schema file. A record is judged by the version it
+ * names, so a v1 record keeps its meaning and digest. domain-receipt/v2 adds the domains render and simulation (#619).
+ */
+export const LATER_VERSIONS = Object.freeze({
+  'domain-receipt': Object.freeze({ 'sceno.intelligence.domain-receipt/v2': 'schemas/intelligence/domain-receipt.v2.schema.json' }),
+});
+
+/** Repository-relative schema file of one version of a kind, or null when validate() does not read that version. */
+export function schemaPath(kind, name = SCHEMA_NAMES[kind]) {
+  if (name === SCHEMA_NAMES[kind]) return SCHEMA_PATHS[kind];
+  const later = Object.hasOwn(LATER_VERSIONS, kind) ? LATER_VERSIONS[kind] : {};
+  return typeof name === 'string' && Object.hasOwn(later, name) ? later[name] : null;
+}
+
+/**
  * Every error code validate() can return, with what it means. Stable: a code
  * is never renamed or reused for another meaning; new codes may be added.
  */
 export const ERROR_CODES = Object.freeze({
   UNKNOWN_KIND: 'The kind is not one of KINDS.',
-  UNKNOWN_SCHEMA_VERSION: 'The document\'s "schema" is not the discriminator of this kind\'s known version.',
+  UNKNOWN_SCHEMA_VERSION: 'The document\'s "schema" is not the discriminator of a known version of this kind.',
   UNKNOWN_FIELD: 'An object has a property its schema does not declare.',
   MISSING_FIELD: 'A required property is absent.',
   WRONG_TYPE: 'A value has the wrong JSON type, or is not a JSON value.',
@@ -165,15 +180,17 @@ const PRE_WALK_DEPTH = 32;
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const schemaCache = new Map();
 
-/** The parsed, checked schema of a kind (cached). Throws a SchemaError if the file is not a closed schema json-schema.mjs can enforce. */
-export function loadSchema(kind) {
+/** The parsed, checked schema of a kind (cached), v1 unless another known version is named. Throws a SchemaError if the file is not a closed schema json-schema.mjs can enforce. */
+export function loadSchema(kind, name = SCHEMA_NAMES[kind]) {
   if (!KINDS.includes(kind)) throw new TypeError(`unknown kind ${JSON.stringify(kind)}`);
-  if (!schemaCache.has(kind)) {
-    const schema = JSON.parse(readFileSync(root + SCHEMA_PATHS[kind], 'utf8'));
+  const path = schemaPath(kind, name);
+  if (path === null) throw new TypeError(`unknown version of ${kind}`);
+  if (!schemaCache.has(path)) {
+    const schema = JSON.parse(readFileSync(root + path, 'utf8'));
     checkSchema(schema);
-    schemaCache.set(kind, schema);
+    schemaCache.set(path, schema);
   }
-  return schemaCache.get(kind);
+  return schemaCache.get(path);
 }
 
 // One definition of a plain object (no Proxy, no getter), shared with the validator.
@@ -628,7 +645,7 @@ export function validate(kind, document, options = {}) {
   if (typeof document === 'string') return [{ code: 'WRONG_TYPE', path: '', message: 'a record is a parsed JSON object, not JSON text' }];
   if (!isPlainObject(document)) return [{ code: 'WRONG_TYPE', path: '', message: 'a record is a JSON object' }];
   if (!Object.hasOwn(document, 'schema')) return [{ code: 'MISSING_FIELD', path: '/schema', message: 'is missing required property schema' }];
-  if (document.schema !== SCHEMA_NAMES[kind]) return [{ code: 'UNKNOWN_SCHEMA_VERSION', path: '/schema', message: `is not ${SCHEMA_NAMES[kind]}` }];
+  if (schemaPath(kind, document.schema) === null) return [{ code: 'UNKNOWN_SCHEMA_VERSION', path: '/schema', message: `is not a known version of ${kind}` }];
 
   const errors = [];
   const add = (code, path, message) => errors.push({ code, path, message });
@@ -641,7 +658,7 @@ export function validate(kind, document, options = {}) {
   const skip = new Set(nonFinite);
   // A redacted structured value gets its one named error, not also the pattern or enum it breaks.
   const redacted = new Set(redaction.structured);
-  for (const e of validateSchema(loadSchema(kind), document).errors)
+  for (const e of validateSchema(loadSchema(kind, document.schema), document).errors)
     if (!(skip.has(e.path) && e.keyword === 'type') && !redacted.has(e.path)) add(structuralCode(e, document), e.path, structuralMessage(e));
   if (!errors.length) SEMANTIC[kind](document, add, options);
   const seen = new Set();
