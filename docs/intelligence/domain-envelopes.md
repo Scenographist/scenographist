@@ -1,17 +1,19 @@
-# Domain payloads as shared records (#592, #593, #594, #620)
+# Domain payloads as shared records (#592, #593, #594, #619, #620)
 
-`scripts/intelligence/domain-envelopes.mjs` writes four payloads as
-`sceno.intelligence.domain-receipt/v1` records ([schemas.md](schemas.md), #583).
+`scripts/intelligence/domain-envelopes.mjs` writes five payloads as
+`sceno.intelligence.domain-receipt` records ([schemas.md](schemas.md), #583).
 
 | Payload | Record check | Written in CI |
 |---|---|---|
 | `scenographist.audio-timing/1` | `audio.timing-gain` | yes, after a replay |
 | `scenographist.audio-interop-oracle/1` | `audio.interop-oracle` | yes, after a replay |
+| `scenographist.render-sim-oracle/1` | `render.oracle`, `simulation.oracle` | yes, after a replay |
 | `scenographist.mvr-receiver/2` | `mvr.parser-readback` | yes, after the check against the files |
 | `scenographist.gpu-visual/2` | `gpu.still-comparison` | no: there is no observed run |
 
-`scenographist.render-sim-oracle/1` is refused. The v1 schema has no domain for
-rendering or simulation, and adding one is a new schema version.
+The render and simulation payload becomes two v2 records, one per domain; the
+others are v1. Its cases run on the CPU reference, and the records say so: they
+are not evidence of a GPU, a shader or a physics engine.
 
 ```bash
 node --import tsx scripts/intelligence/domain/audio/receipt.ts --out test-results/audio.json
