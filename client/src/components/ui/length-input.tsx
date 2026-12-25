@@ -6,18 +6,28 @@ import { lengthInput, parseLength, readableNumber, settleLength, type DisplayUni
 /** Convert only an intentional, valid edit. Never save a rounded readout on
  * blur, preference changes, remounts or rerenders. Bounds are canonical metres.
  * `positive` is for sizes: any length above zero is accepted, however small. */
-export function LengthInput({ value, onCommit, onEmpty, units: explicit, min, max, positive, ...props }: Omit<ComponentProps<typeof Input>, 'value'|'defaultValue'|'onChange'|'onBlur'|'type'|'min'|'max'> & {
-  value: number | undefined; onCommit: (metres: number) => void; onEmpty?: () => void; units?: DisplayUnits; min?: number; max?: number; positive?: boolean;
+export function LengthInput({ value, onCommit, onDraft, onEmpty, units: explicit, min, max, positive, ...props }: Omit<ComponentProps<typeof Input>, 'value'|'defaultValue'|'onChange'|'onBlur'|'type'|'min'|'max'> & {
+  value: number | undefined; onCommit: (metres: number) => void;
+  /** What the text means as it is typed: metres, or null while it is not a length in bounds. */
+  onDraft?: (metres: number | null) => void;
+  onEmpty?: () => void; units?: DisplayUnits; min?: number; max?: number; positive?: boolean;
 }) {
   const current = useDisplayUnits(), units = explicit ?? current;
   const initial = value === undefined ? '' : lengthInput(positive ? value : settleLength(value), units), id = useId();
   const ref = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(initial), [error, setError] = useState('');
+  const outside = (v: number) => (positive && v <= 0) || (min !== undefined && v < min) || (max !== undefined && v > max);
+  const read = (text: string) => {
+    const v = parseLength(text, units);
+    // As on blur, the shown length written another way still means the stored value.
+    if (value !== undefined && (text === initial || (v !== null && v === parseLength(initial, units)))) return value;
+    return v === null || outside(v) ? null : v;
+  };
   useEffect(() => { setDraft(initial); setError(''); ref.current?.setCustomValidity(''); }, [initial, units]);
   return <>
     <Input {...props} ref={ref} type="text" inputMode="text" value={draft} aria-invalid={!!error} aria-describedby={error ? id : props['aria-describedby']}
       title={units === 'imperial' ? 'Feet & inches; bare numbers are feet. Explicit m, cm, mm, ft and in are accepted.' : 'Metres; explicit m, cm, mm, ft and in are accepted.'}
-      onChange={e => { setDraft(e.target.value); setError(''); e.currentTarget.setCustomValidity(''); }}
+      onChange={e => { setDraft(e.target.value); onDraft?.(read(e.target.value)); setError(''); e.currentTarget.setCustomValidity(''); }}
       onBlur={e => {
         const text = e.target.value;
         if (text === initial) return;
@@ -25,7 +35,7 @@ export function LengthInput({ value, onCommit, onEmpty, units: explicit, min, ma
         const v = parseLength(text, units);
         // The same length written another way ("3" and "3.00 m") is not an edit.
         if (v !== null && v === parseLength(initial, units)) { setDraft(initial); setError(''); return; }
-        if (v === null || (positive && v <= 0) || (min !== undefined && v < min) || (max !== undefined && v > max)) {
+        if (v === null || outside(v)) {
           e.currentTarget.setCustomValidity('Enter a valid length within the allowed bounds.');
           const bound = (metres: number) => units === 'metric' ? `${lengthInput(metres)} m` : lengthInput(metres, units);
           setError(v === null ? 'Enter a valid length, e.g. 1.25 m or 4\' 1/2".'
@@ -38,7 +48,7 @@ export function LengthInput({ value, onCommit, onEmpty, units: explicit, min, ma
       }}
       onKeyDown={e => {
         if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
-        if (e.key === 'Escape') { e.currentTarget.value = initial; e.currentTarget.setCustomValidity(''); setDraft(initial); setError(''); e.currentTarget.blur(); }
+        if (e.key === 'Escape') { e.currentTarget.value = initial; e.currentTarget.setCustomValidity(''); setDraft(initial); onDraft?.(value ?? null); setError(''); e.currentTarget.blur(); }
         props.onKeyDown?.(e);
       }} />
     {error && <span id={id} role="alert" className="text-xs text-destructive">{error}</span>}

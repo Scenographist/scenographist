@@ -1,6 +1,6 @@
 {
   "schema": { "id": "https://scenographist.invalid/intelligence/authority-matrix-v1", "version": 1 },
-  "matrixVersion": 1,
+  "matrixVersion": 2,
   "issue": 582,
   "revision": "9f0cde63ad632c58d2c03a0cfa8896b4de8438ce",
   "threatModel": "docs/intelligence/threat-model.md",
@@ -42,7 +42,7 @@
       "id": "owner",
       "kind": "human",
       "trust": "root",
-      "credentialClass": "The repository owner's own interactive sign-in. Never a machine key or a stored token.",
+      "credentialClass": "The repository owner's own interactive sign-in. Never a machine key or a stored token. For dead-letter replay the owner also signs each approval at a terminal with an offline key kept encrypted under a passphrase (#601); it signs nothing else, is not an ingestion key, and is never in the public key registry.",
       "runsOn": "A person.",
       "description": "Approves provisioning, spending, release of the kill switch, dead-letter replay and changes to this matrix. Does not produce, collect or admit evidence."
     }
@@ -117,7 +117,7 @@
     { "id": "R-11", "identity": "reviewer", "actions": ["engage"], "resources": ["kill-switch"], "conditions": [], "threats": ["T-11"], "rationale": "Stopping is always safe; the reviewer may stop processing, with a signed kill-switch request (POST /v1/batches/kill-switch). It can never release." },
     { "id": "R-12", "identity": "local-agent", "actions": ["read"], "resources": ["generation", "local-install"], "conditions": ["item-approved", "item-not-revoked", "reviewer-signed"], "threats": ["T-13", "T-04"], "rationale": "The local agent reads approved, unrevoked, reviewer-signed generations and nothing else." },
     { "id": "R-13", "identity": "local-agent", "actions": ["consume"], "resources": ["gpu-budget"], "conditions": ["within-gpu-budget", "kill-switch-released"], "threats": ["T-10", "T-11"], "rationale": "GPU use stays inside the declared budget and stops when the kill switch is engaged." },
-    { "id": "R-14", "identity": "owner", "actions": ["approve"], "resources": ["provisioning", "spending", "dlq"], "conditions": ["human-interactive"], "threats": ["T-12"], "rationale": "Provisioning, spending and dead-letter replay need the owner." },
+    { "id": "R-14", "identity": "owner", "actions": ["approve"], "resources": ["provisioning", "spending", "dlq"], "conditions": ["human-interactive"], "threats": ["T-12"], "rationale": "Provisioning, spending and dead-letter replay need the owner. The Worker verifies the owner's signature on each replay approval (#601)." },
     { "id": "R-15", "identity": "owner", "actions": ["engage", "release"], "resources": ["kill-switch"], "conditions": ["human-interactive"], "threats": ["T-11", "T-12"], "rationale": "Only the owner releases the kill switch." },
     { "id": "R-16", "identity": "owner", "actions": ["change"], "resources": ["authority-matrix"], "conditions": ["human-interactive"], "threats": ["T-12"], "rationale": "Only the owner changes this matrix, by an approved pull request." },
     { "id": "R-17", "identity": "owner", "actions": ["revoke"], "resources": ["admission-decision", "generation"], "conditions": ["human-interactive"], "threats": ["T-13"], "rationale": "The owner can withdraw any decision." },
@@ -165,7 +165,7 @@
     { "id": "I-03", "statement": "The collector only reads GitHub resources, writes quarantine only under path-within-quarantine and installs only approved reviewer-signed generations. No rule grants execute; install is granted on local-install only. Checked by resource, whatever the verb: on quarantine only collector write (path-within-quarantine) and reviewer read; on local-install only collector install and local-agent read, both with item-approved, item-not-revoked and reviewer-signed; on GitHub resources only the producer holds more than read.", "threats": ["T-01", "T-02", "T-14"] },
     { "id": "I-04", "statement": "The local agent only reads approved, unrevoked, reviewer-signed generations and consumes GPU within budget while the kill switch is released. It is not an ingestion writer. perRequestMaxSeconds is at most perWindowMaxSeconds.", "threats": ["T-04", "T-05", "T-10", "T-13"] },
     { "id": "I-05", "statement": "No rule grants anything on production-secrets, production-data or external-network.", "threats": ["T-05", "T-09", "T-15"] },
-    { "id": "I-06", "statement": "Only the owner approves provisioning, spending and dead-letter replay, releases the kill switch, and adds (write) or revokes keys in the public key registry, always with human-interactive. Others may hold only read and engage on kill-switch, read on dlq, read and consume on gpu-budget, and nothing on provisioning, spending, authority-matrix or public-key-registry. The owner is a human, holds no key, is not an ingestion writer and only approves, engages, releases, changes or revokes, and writes only the public key registry.", "threats": ["T-11", "T-12"] },
+    { "id": "I-06", "statement": "Only the owner approves provisioning, spending and dead-letter replay, releases the kill switch, and adds (write) or revokes keys in the public key registry, always with human-interactive. Others may hold only read and engage on kill-switch, read on dlq, read and consume on gpu-budget, and nothing on provisioning, spending, authority-matrix or public-key-registry. The owner is a human, holds no ingestion key (the offline key that signs replay approvals is not one), is not an ingestion writer and only approves, engages, releases, changes or revokes, and writes only the public key registry.", "threats": ["T-11", "T-12"] },
     { "id": "I-07", "statement": "Only the owner can change the authority matrix, with human-interactive. No other rule grants change.", "threats": ["T-12"] },
     { "id": "I-08", "statement": "The prohibitions for customer data, content-derived instructions, executable content and the kill switch exist and cover the identities and actions named in the threat model.", "threats": ["T-02", "T-04", "T-05", "T-09", "T-11"] },
     { "id": "I-09", "statement": "Ingestion writers match the post rules exactly. Checked by resource: on ingestion-endpoint only collector post and reviewer post, each with kind-in-scope; any other verb there is a violation, and post is granted on ingestion-endpoint only; evidence kinds belong to the collector only, admission, generation and the engage-only kill-switch request to the reviewer only; the replay window is bounded; every rejection reason has one response. Only the ingestion service writes metadata-store, object-store and queue.", "threats": ["T-08"] },

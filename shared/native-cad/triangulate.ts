@@ -15,6 +15,13 @@ function crosses(a:Point,b:Point,c:Point,d:Point) {
     Math.max(Math.min(a[1],b[1]),Math.min(c[1],d[1]))<=Math.min(Math.max(a[1],b[1]),Math.max(c[1],d[1]))&&
     turn(a,b,c)*turn(a,b,d)<=0&&turn(c,d,a)*turn(c,d,b)<=0;
 }
+/** Whether `to` leaves corner `at` of a counter-clockwise contour through its interior. A corner
+ * already used by a bridge appears more than once, and only one copy faces each way. */
+function opensToward(contour:Point[],at:number,to:Point) {
+  const before=contour[(at+contour.length-1)%contour.length],corner=contour[at],after=contour[(at+1)%contour.length];
+  const left=turn(before,corner,to)>0,right=turn(corner,after,to)>0;
+  return turn(before,corner,after)>=0?left&&right:left||right;
+}
 export function triangulateProfile(outerClosed:Point[],holesClosed:Point[][],tolerance:number):Point[][] {
   const outer=outerClosed.slice(0,-1),holes=holesClosed.map(h=>h.slice(0,-1));
   if(outer.length+holes.reduce((n,h)=>n+h.length+2,0)>512)throw new Error('CAD triangulation vertex budget exceeded (512)');
@@ -31,8 +38,9 @@ export function triangulateProfile(outerClosed:Point[],holesClosed:Point[][],tol
   for(const hole of ordered) {
     const h=hole.point;
     const choices=polygon.map((point,index)=>({point,index,distance:(point[0]-h[0])**2+(point[1]-h[1])**2})).sort((a,b)=>a.distance-b.distance||a.point[0]-b.point[0]||a.point[1]-b.point[1]||a.index-b.index);
-    const candidate=choices.find(({point:o})=>{
+    const candidate=choices.find(({point:o,index})=>{
       check();
+      if(!opensToward(polygon,index,h))return false;
       const mid:Point=[(o[0]+h[0])/2,(o[1]+h[1])/2];
       if(!inside(mid,outer)||holes.some(p=>inside(mid,p)))return false;
       for(const contour of [polygon,...holes])for(const [a,b] of edges(contour)) {
@@ -45,6 +53,9 @@ export function triangulateProfile(outerClosed:Point[],holesClosed:Point[][],tol
     const path=[...hole.loop.slice(hole.at),...hole.loop.slice(0,hole.at)];
     polygon=[...polygon.slice(0,candidate.index+1),...path,h,candidate.point,...polygon.slice(candidate.index+1)];
   }
+  // Rounding puts a point that lies on an edge a hair to either side of it. Such a point must still
+  // block the ear, or the last points left over are in one line.
+  const extent=Math.max(...outer.flat().map(Math.abs)),near=Math.max(tolerance*tolerance,1e-15*extent*extent);
   const result:Point[][]=[];
   while(polygon.length>3) {
     let clipped=false;
@@ -54,7 +65,7 @@ export function triangulateProfile(outerClosed:Point[],holesClosed:Point[][],tol
       let blocked=false;
       for(const p of polygon) {
         check();if(equal(p,a)||equal(p,b)||equal(p,c))continue;
-        if(turn(a,b,p)>=0&&turn(b,c,p)>=0&&turn(c,a,p)>=0){blocked=true;break;}
+        if(turn(a,b,p)>=-near&&turn(b,c,p)>=-near&&turn(c,a,p)>=-near){blocked=true;break;}
       }
       if(blocked)continue;
       for(const [p,q] of edges(polygon)) {

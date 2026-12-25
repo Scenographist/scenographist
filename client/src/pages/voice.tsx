@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import { useMutation } from "@tanstack/react-query";
 import { AudioLines, Square, Sparkles, ChevronDown, Check, Users, Send, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -193,8 +193,6 @@ export default function VoicePage() {
     }
   };
 
-  const models = ["Auto", "GPT-4", "Claude", "Gemini"];
-
   return (
     <div className="flex-1 min-h-0 flex flex-col h-full overflow-hidden">
       <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center p-4">
@@ -324,8 +322,8 @@ export default function VoicePage() {
                         <p className="text-xs text-muted-foreground">Unlock all capabilities</p>
                       </div>
                     </div>
-                    <Button size="sm" variant="default" data-testid="button-upgrade">
-                      Upgrade
+                    <Button asChild size="sm" variant="default" className="min-h-11 sm:min-h-8">
+                      <Link href="/settings" data-testid="button-upgrade">See plans</Link>
                     </Button>
                   </div>
                 </div>

@@ -55,6 +55,11 @@ made it: signing belongs to #584 and #586.
 
 Hand-stated anchors check the reference itself, not only its agreement with the product. Examples: 14,700 flicks is one sample at 48 kHz, 16,000 flicks is one sample at 44.1 kHz, and 29,429,400 flicks is one frame at 23.976 fps.
 
+Each case's `inputs` hold everything its expected value depends on: tick base, ramp,
+envelope points, distance model, listener, and the render and signal settings. The
+receipt can therefore be recomputed without this source. One such recalculation in
+Python, sharing no code with either side, gave all 279 values.
+
 ## Adversarial fixtures
 
 Wrong implementations that must fail a named case:
@@ -101,11 +106,10 @@ Every receipt lists these areas under `notRun`, and the check refuses a receipt 
 - **headphone-or-speaker:** software device only (`deviceClass: software`).
 - **room-acoustics:** the product declares room acoustics unmeasured (`ROOM_ACOUSTICS`).
 - **filter:** no filter, EQ or convolution exists in `shared/sound` or the client audio path at this revision. The issue asks for filter fixtures; there is nothing to compare until a filter exists. A reference biquad response is planned under #620.
-- **envelope-binding:** see below.
 
 ## Shared envelope
 
-This is the per-domain payload only. The envelope schema `domain-receipt.v1` is now on main (#583, Session 01), but these receipts are not written in it yet. It has no text values and allows 256 measurements, so labels and long case lists need mapping first.
+CI replays the receipt, then writes it as two `audio.timing-gain` records of the shared schema ([domain-envelopes.md](domain-envelopes.md), #583).
 
 ## Failure handling and rollback
 

@@ -133,3 +133,16 @@ it('does not write a rotation whose field hides arithmetic residue (#840)', () =
   fireEvent.change(input, { target: { value: '30.125' } }); fireEvent.blur(input);
   expect(onEdit).toHaveBeenCalledExactlyOnceWith([{ type: 'rotate', id: 'box', rotation: { x: 0, y: 30.125, z: 0 } }]);
 });
+
+it('reads a length as it is typed by the same rule that saves it', () => {
+  const drafts = vi.fn(), commits = vi.fn();
+  render(<LengthInput aria-label="Aperture width" value={2.0000000000000004} units="metric" positive max={3} onDraft={drafts} onCommit={commits} />);
+  const field = screen.getByLabelText('Aperture width');
+  for (const [text, means] of [['0', null], ['-1', null], ['3.01', null], ['wide', null], ['0.000001', 0.000001], ['2.2', 2.2], ['2.00 m', 2.0000000000000004]] as const) {
+    fireEvent.change(field, { target: { value: text } });
+    expect(drafts, text).toHaveBeenLastCalledWith(means);
+    if (means === null) { fireEvent.blur(field); expect(commits, text).not.toHaveBeenCalled(); }
+  }
+  fireEvent.blur(field);
+  expect(commits).not.toHaveBeenCalled(); // "2.00 m" is the stored length
+});

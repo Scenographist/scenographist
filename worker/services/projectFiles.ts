@@ -1,6 +1,8 @@
 import type { Env } from "../env";
 import type { ProjectFile } from "../../shared/files";
 import { now } from "../lib/ids";
+import { requireUploadType } from "../lib/uploadContent";
+import { requireStorageRoom } from "./storage-limit";
 
 /** R2 prefix of a project's uploaded files (#152). */
 export const projectFilePrefix = (userId: string, projectId: string) =>
@@ -54,11 +56,13 @@ export async function putProjectFile(
   env: Env,
   input: { userId: string; projectId: string; bytes: ArrayBuffer | Uint8Array; contentType: string; name: string },
 ): Promise<{ file: ProjectFile; created: boolean }> {
+  requireUploadType(input.bytes, input.contentType);
   const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", input.bytes))]
     .map((b) => b.toString(16).padStart(2, "0")).join("");
   const key = projectFilePrefix(input.userId, input.projectId) + digest;
   const existing = await env.BUCKET.head(key);
   if (existing) return { file: toProjectFile(input.projectId, existing), created: false };
+  await requireStorageRoom(env, input.userId, input.bytes.byteLength);
   const stored = await env.BUCKET.put(key, input.bytes, {
     httpMetadata: { contentType: input.contentType, cacheControl: "private, no-store" },
     customMetadata: { userId: input.userId, projectId: input.projectId, filename: cleanFileName(input.name), createdAt: now() },

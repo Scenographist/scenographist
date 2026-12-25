@@ -115,71 +115,76 @@ function caseList(p: Product) {
   // --- Time base ---------------------------------------------------------
   add('time.flick-base', 'time.ticks-per-second', null, {}, 705_600_000, () => p.ticksPerSecond);
 
+  // Inputs hold everything the expected value depends on, so a case can be recomputed from the receipt alone.
   for (const [baseName, base] of [['flicks', FLICKS], ['fixture', FIXTURE]] as const) {
     const T = base.ticksPerSecond;
+    const time = { base: baseName, ticksPerSecond: T };
     for (const rate of SAMPLE_RATES) {
       const ticks = [0, 1, T - 1, T, T + 1, Math.floor(T / 2), 3 * T + Math.floor(T / 7), 3600 * T + 12345];
       if (baseName === 'flicks') ticks.push(FLOAT_TRAPS[rate]);
       for (const tick of ticks) {
         const exp = Number(refTickToSample(tick, T, rate));
-        add(`time.t2s.${baseName}.${rate}.${tick}`, 'time.tick-to-sample', rate, { base: baseName, tick }, exp, () => p.tickToSample(tick, base, rate));
+        add(`time.t2s.${baseName}.${rate}.${tick}`, 'time.tick-to-sample', rate, { ...time, tick }, exp, () => p.tickToSample(tick, base, rate));
       }
       for (const sample of [0, 1, rate - 1, rate, 12_345, 3 * rate + 7]) {
         const exp = Number(refSampleToTick(sample, T, rate));
-        add(`time.s2t.${baseName}.${rate}.${sample}`, 'time.sample-to-tick', rate, { base: baseName, sample }, exp, () => p.sampleToTick(sample, base, rate));
+        add(`time.s2t.${baseName}.${rate}.${sample}`, 'time.sample-to-tick', rate, { ...time, sample }, exp, () => p.sampleToTick(sample, base, rate));
       }
       // Cue at a tick that falls between samples; playhead two seconds later.
       const cue = T + Math.floor(T / 3) + 1;
       const head = cue + 2 * T + 17;
-      add(`time.offset.${baseName}.${rate}`, 'time.buffer-offset', rate, { base: baseName, cue, head },
+      add(`time.offset.${baseName}.${rate}`, 'time.buffer-offset', rate, { ...time, cue, head },
         Number(refTickToSample(head, T, rate) - refTickToSample(cue, T, rate)), () => p.bufferOffset(cue, head, base, rate));
       // A cue one tick before a sample boundary and a playhead two seconds and two ticks later:
       // the difference of floors crosses one more boundary than the rounded duration suggests.
       const cueX = Number(refSampleToTick(1000, T, rate)) - 1;
       const headX = cueX + 2 * T + 2;
-      add(`time.offset-cross.${baseName}.${rate}`, 'time.buffer-offset', rate, { base: baseName, cue: cueX, head: headX },
+      add(`time.offset-cross.${baseName}.${rate}`, 'time.buffer-offset', rate, { ...time, cue: cueX, head: headX },
         Number(refTickToSample(headX, T, rate) - refTickToSample(cueX, T, rate)), () => p.bufferOffset(cueX, headX, base, rate));
-      add(`time.offset-before.${baseName}.${rate}`, 'time.buffer-offset', rate, { base: baseName, cue, head: cue - 1 }, 0, () => p.bufferOffset(cue, cue - 1, base, rate));
+      add(`time.offset-before.${baseName}.${rate}`, 'time.buffer-offset', rate, { ...time, cue, head: cue - 1 }, 0, () => p.bufferOffset(cue, cue - 1, base, rate));
       const frames = rate; // a one-second stem
       const late = (h: number) => {
         const r = p.lateDecodeStart(cue, h, frames, base, rate);
         return r.start === 'now' ? `now@${r.offsetFrames}` : r.start === 'at_cue' ? `at_cue+${r.inTicks}` : 'skip';
       };
       const offIn = Number(refTickToSample(cue + T / 2, T, rate) - refTickToSample(cue, T, rate));
-      add(`time.late.before.${baseName}.${rate}`, 'time.late-decode', rate, { base: baseName, head: cue - 5 }, 'at_cue+5', () => late(cue - 5));
-      add(`time.late.inside.${baseName}.${rate}`, 'time.late-decode', rate, { base: baseName, head: cue + T / 2 }, `now@${offIn}`, () => late(cue + T / 2));
-      add(`time.late.ended.${baseName}.${rate}`, 'time.late-decode', rate, { base: baseName, head: cue + 2 * T }, 'skip', () => late(cue + 2 * T));
+      add(`time.late.before.${baseName}.${rate}`, 'time.late-decode', rate, { ...time, cue, frames, head: cue - 5 }, 'at_cue+5', () => late(cue - 5));
+      add(`time.late.inside.${baseName}.${rate}`, 'time.late-decode', rate, { ...time, cue, frames, head: cue + T / 2 }, `now@${offIn}`, () => late(cue + T / 2));
+      add(`time.late.ended.${baseName}.${rate}`, 'time.late-decode', rate, { ...time, cue, frames, head: cue + 2 * T }, 'skip', () => late(cue + 2 * T));
     }
     // 24000/1001 (23.976 fps) and 25 fps frame boundaries.
     const { numerator: n, denominator: d } = base.frameRate;
     const frameTicks = (T * d) / n; // exact for both bases chosen here
     for (const tick of [0, frameTicks - 1, frameTicks, 1000 * frameTicks + 1, 3600 * T])
-      add(`time.frame.${baseName}.${tick}`, 'time.tick-to-frame', null, { base: baseName, tick }, Number(refTickToFrame(tick, T, n, d)), () => p.tickToFrame(tick, base));
+      add(`time.frame.${baseName}.${tick}`, 'time.tick-to-frame', null, { ...time, framesPerSecond: `${n}/${d}`, tick }, Number(refTickToFrame(tick, T, n, d)), () => p.tickToFrame(tick, base));
   }
 
   // Hand-stated anchors that check the reference itself (not derived from it).
-  add('time.anchor.one-second-48k', 'time.tick-to-sample', 48000, { base: 'flicks', tick: 705_600_000 }, 48000, () => p.tickToSample(705_600_000, FLICKS, 48000));
-  add('time.anchor.one-sample-48k', 'time.tick-to-sample', 48000, { base: 'flicks', tick: 14_700 }, 1, () => p.tickToSample(14_700, FLICKS, 48000));
-  add('time.anchor.just-before-48k', 'time.tick-to-sample', 48000, { base: 'flicks', tick: 14_699 }, 0, () => p.tickToSample(14_699, FLICKS, 48000));
-  add('time.anchor.one-sample-44k1', 'time.tick-to-sample', 44100, { base: 'flicks', tick: 16_000 }, 1, () => p.tickToSample(16_000, FLICKS, 44100));
-  add('time.anchor.frame-23976', 'time.tick-to-frame', null, { base: 'flicks', tick: 29_429_400 }, 1, () => p.tickToFrame(29_429_400, FLICKS));
-  add('time.anchor.before-frame-23976', 'time.tick-to-frame', null, { base: 'flicks', tick: 29_429_399 }, 0, () => p.tickToFrame(29_429_399, FLICKS));
+  const flicks = { base: 'flicks', ticksPerSecond: FLICKS.ticksPerSecond }, film = { ...flicks, framesPerSecond: '24000/1001' };
+  add('time.anchor.one-second-48k', 'time.tick-to-sample', 48000, { ...flicks, tick: 705_600_000 }, 48000, () => p.tickToSample(705_600_000, FLICKS, 48000));
+  add('time.anchor.one-sample-48k', 'time.tick-to-sample', 48000, { ...flicks, tick: 14_700 }, 1, () => p.tickToSample(14_700, FLICKS, 48000));
+  add('time.anchor.just-before-48k', 'time.tick-to-sample', 48000, { ...flicks, tick: 14_699 }, 0, () => p.tickToSample(14_699, FLICKS, 48000));
+  add('time.anchor.one-sample-44k1', 'time.tick-to-sample', 44100, { ...flicks, tick: 16_000 }, 1, () => p.tickToSample(16_000, FLICKS, 44100));
+  add('time.anchor.frame-23976', 'time.tick-to-frame', null, { ...film, tick: 29_429_400 }, 1, () => p.tickToFrame(29_429_400, FLICKS));
+  add('time.anchor.before-frame-23976', 'time.tick-to-frame', null, { ...film, tick: 29_429_399 }, 0, () => p.tickToFrame(29_429_399, FLICKS));
 
   // --- Gain ramps and envelopes -------------------------------------------
   const ramp = p.planRamp(1, 0.25, 2, 0.04);
+  const line = { from: 1, to: 0.25, startTime: 2, seconds: 0.04 };
   add('gain.ramp.length', 'gain.ramp-length', null, { seconds: 0.04 }, 0.04, () => ramp.endTime - ramp.startTime);
   add('gain.ramp.min-length', 'gain.ramp-length', null, { seconds: 0.001 }, 0.01, () => { const r = p.planRamp(0, 1, 0, 0.001); return r.endTime - r.startTime; });
   add('gain.ramp.zero-length', 'gain.ramp-length', null, { seconds: 0 }, 0.01, () => { const r = p.planRamp(0, 1, 0, 0); return r.endTime - r.startTime; });
   for (const [label, t] of [['before', 1], ['start', 2], ['quarter', 2.01], ['mid', 2.02], ['end', 2.04], ['after', 3]] as const)
-    add(`gain.ramp.${label}`, 'gain.ramp', null, { time: t }, refRamp(1, 0.25, 2, 2.04, t), () => p.rampValue(ramp, t));
-  add('gain.ramp.anchor-mid', 'gain.ramp', null, { time: 2.02 }, 0.625, () => p.rampValue(ramp, 2.02));
-  add('gain.ramp.refuses-negative', 'guard.refusal', null, { from: -0.1 }, 'threw: RangeError', () => { p.planRamp(-0.1, 1, 0); return 'accepted'; });
+    add(`gain.ramp.${label}`, 'gain.ramp', null, { ...line, time: t }, refRamp(1, 0.25, 2, 2.04, t), () => p.rampValue(ramp, t));
+  add('gain.ramp.anchor-mid', 'gain.ramp', null, { ...line, time: 2.02 }, 0.625, () => p.rampValue(ramp, 2.02));
+  add('gain.ramp.refuses-negative', 'guard.refusal', null, { from: -0.1, to: 1, startTime: 0 }, 'threw: RangeError', () => { p.planRamp(-0.1, 1, 0); return 'accepted'; });
 
   const env = [{ tick: 0, gain: 0 }, { tick: 1000, gain: 1 }, { tick: 3000, gain: 0.5 }, { tick: 3001, gain: 2 }];
+  const nodes = env.map((n) => `${n.tick}:${n.gain}`).join(' ');
   for (const tick of [-10, 0, 1, 500, 999, 1000, 2000, 2999, 3000, 3001, 10_000])
-    add(`gain.env.${tick}`, 'gain.envelope', null, { tick }, refEnvelope(env, tick), () => p.sampleEnvelope(env, tick));
-  add('gain.env.anchor-half', 'gain.envelope', null, { tick: 500 }, 0.5, () => p.sampleEnvelope(env, 500));
-  add('gain.env.anchor-segment', 'gain.envelope', null, { tick: 2000 }, 0.75, () => p.sampleEnvelope(env, 2000));
+    add(`gain.env.${tick}`, 'gain.envelope', null, { nodes, tick }, refEnvelope(env, tick), () => p.sampleEnvelope(env, tick));
+  add('gain.env.anchor-half', 'gain.envelope', null, { nodes, tick: 500 }, 0.5, () => p.sampleEnvelope(env, 500));
+  add('gain.env.anchor-segment', 'gain.envelope', null, { nodes, tick: 2000 }, 0.75, () => p.sampleEnvelope(env, 2000));
 
   for (const db of [0, -6, 6, -20, 20, -40, -96])
     add(`gain.db.${db}`, 'gain.db', null, { db }, refDbToGain(db), () => p.dbToGain(db));
@@ -190,12 +195,12 @@ function caseList(p: Product) {
   const model = { refDistanceM: 1, maxDistanceM: 50, rolloff: 1 };
   const rm = { ref: 1, max: 50, rolloff: 1 };
   for (const d of [0, 0.5, 1, 2, 4, 10, 50, 100])
-    add(`spatial.distance.${d}`, 'spatial.distance-gain', null, { distanceM: d }, refDistanceGain(d, 1, 50, 1), () => p.distanceGain(d, model));
-  add('spatial.distance.rolloff2', 'spatial.distance-gain', null, { distanceM: 2, rolloff: 2 }, refDistanceGain(2, 1, 50, 2), () => p.distanceGain(2, { ...model, rolloff: 2 }));
-  add('spatial.distance.anchor-2m', 'spatial.distance-gain', null, { distanceM: 2 }, 0.5, () => p.distanceGain(2, model));
-  add('spatial.distance.anchor-4m', 'spatial.distance-gain', null, { distanceM: 4 }, 0.25, () => p.distanceGain(4, model));
-  add('spatial.distance.anchor-clamp', 'spatial.distance-gain', null, { distanceM: 100 }, 0.02, () => p.distanceGain(100, model));
-  add('spatial.distance.anchor-rolloff2', 'spatial.distance-gain', null, { distanceM: 2, rolloff: 2 }, 1 / 3, () => p.distanceGain(2, { ...model, rolloff: 2 }));
+    add(`spatial.distance.${d}`, 'spatial.distance-gain', null, { ...model, distanceM: d }, refDistanceGain(d, 1, 50, 1), () => p.distanceGain(d, model));
+  add('spatial.distance.rolloff2', 'spatial.distance-gain', null, { ...model, distanceM: 2, rolloff: 2 }, refDistanceGain(2, 1, 50, 2), () => p.distanceGain(2, { ...model, rolloff: 2 }));
+  add('spatial.distance.anchor-2m', 'spatial.distance-gain', null, { ...model, distanceM: 2 }, 0.5, () => p.distanceGain(2, model));
+  add('spatial.distance.anchor-4m', 'spatial.distance-gain', null, { ...model, distanceM: 4 }, 0.25, () => p.distanceGain(4, model));
+  add('spatial.distance.anchor-clamp', 'spatial.distance-gain', null, { ...model, distanceM: 100 }, 0.02, () => p.distanceGain(100, model));
+  add('spatial.distance.anchor-rolloff2', 'spatial.distance-gain', null, { ...model, distanceM: 2, rolloff: 2 }, 1 / 3, () => p.distanceGain(2, { ...model, rolloff: 2 }));
 
   for (const pan of [-1, -0.5, 0, 0.3, 1, 2, -3]) {
     const r = refPan(pan);
@@ -209,20 +214,22 @@ function caseList(p: Product) {
   // Listener at head height facing −Z (Y up, right-handed, right = +X).
   const head: [number, number, number] = [0, 1.6, 0];
   const pose = p.listenerFromCamera({ position: head, target: [0, 1.6, -1] });
+  const place = { ...model, listener: head.join(','), forward: '0,0,-1', up: '0,1,0' };
   const sources: Array<[string, [number, number, number]]> = [
     ['right-2m', [2, 1.6, 0]], ['left-2m', [-2, 1.6, 0]], ['ahead-3m', [0, 1.6, -3]], ['behind-3m', [0, 1.6, 3]],
     ['front-right-45', [1, 1.6, -1]], ['above-5m', [0, 6.6, 0]], ['far-right', [80, 1.6, 0]], ['at-listener', [0, 1.6, 0]],
   ];
   for (const [name, src] of sources) {
     const r = refSpatial(head, [0, 0, -1], [0, 1, 0], src, rm);
+    const inputs = { ...place, source: src.join(',') };
     const s = () => p.spatialise(pose, { x: src[0], y: src[1], z: src[2] }, model);
-    add(`spatial.src.${name}.pan`, 'spatial.pan-position', null, { source: src.join(',') }, r.pan, () => s().pan);
-    add(`spatial.src.${name}.gain`, 'spatial.distance-gain', null, { source: src.join(',') }, r.gain, () => s().gain);
-    add(`spatial.src.${name}.left`, 'spatial.pan-left', null, { source: src.join(',') }, r.left, () => s().left);
-    add(`spatial.src.${name}.right`, 'spatial.pan-right', null, { source: src.join(',') }, r.right, () => s().right);
+    add(`spatial.src.${name}.pan`, 'spatial.pan-position', null, inputs, r.pan, () => s().pan);
+    add(`spatial.src.${name}.gain`, 'spatial.distance-gain', null, inputs, r.gain, () => s().gain);
+    add(`spatial.src.${name}.left`, 'spatial.pan-left', null, inputs, r.left, () => s().left);
+    add(`spatial.src.${name}.right`, 'spatial.pan-right', null, inputs, r.right, () => s().right);
   }
-  add('spatial.src.anchor-right-pan', 'spatial.pan-position', null, { source: '2,1.6,0' }, 1, () => p.spatialise(pose, { x: 2, y: 1.6, z: 0 }, model).pan);
-  add('spatial.src.anchor-45-pan', 'spatial.pan-position', null, { source: '1,1.6,-1' }, Math.SQRT1_2, () => p.spatialise(pose, { x: 1, y: 1.6, z: -1 }, model).pan);
+  add('spatial.src.anchor-right-pan', 'spatial.pan-position', null, { ...place, source: '2,1.6,0' }, 1, () => p.spatialise(pose, { x: 2, y: 1.6, z: 0 }, model).pan);
+  add('spatial.src.anchor-45-pan', 'spatial.pan-position', null, { ...place, source: '1,1.6,-1' }, Math.SQRT1_2, () => p.spatialise(pose, { x: 1, y: 1.6, z: -1 }, model).pan);
 
   // --- Offline render: placement of impulses in the output ------------------
   for (const rate of SAMPLE_RATES) {
@@ -263,15 +270,19 @@ function caseList(p: Product) {
         return { left: r.left * g, right: r.right * g };
       },
     });
+    const setup = {
+      ...flicks, ...place, cueTick, frames, blockSize, impulses: impulses.map(([k, a]) => `${k}:${a}`).join(' '),
+      gainDb: -6, source: '-2,1.6,0', listenerFromSample: step, listenerThen: '4,1.6,0',
+    };
     let out: { left: Float32Array; right: Float32Array } | null = null;
     const get = () => (out ??= run());
     const idx = [...exp.keys()].sort((a, b) => a - b);
-    add(`render.onset.${rate}`, 'render.onset', rate, { cueTick }, idx[0], () => {
+    add(`render.onset.${rate}`, 'render.onset', rate, setup, idx[0], () => {
       const o = get();
       for (let i = 0; i < o.left.length; i++) if (o.left[i] !== 0 || o.right[i] !== 0) return i;
       return -1;
     });
-    add(`render.nonzero.${rate}`, 'render.nonzero-count', rate, { cueTick }, idx.length, () => {
+    add(`render.nonzero.${rate}`, 'render.nonzero-count', rate, setup, idx.length, () => {
       const o = get();
       let n = 0;
       for (let i = 0; i < o.left.length; i++) if (o.left[i] !== 0 || o.right[i] !== 0) n++;
@@ -279,8 +290,8 @@ function caseList(p: Product) {
     });
     for (const i of idx) {
       const [l, r] = exp.get(i)!;
-      add(`render.amp.${rate}.${i}.left`, 'render.amplitude', rate, { sample: i }, Math.fround(l), () => get().left[i]);
-      add(`render.amp.${rate}.${i}.right`, 'render.amplitude', rate, { sample: i }, Math.fround(r), () => get().right[i]);
+      add(`render.amp.${rate}.${i}.left`, 'render.amplitude', rate, { ...setup, sample: i }, Math.fround(l), () => get().left[i]);
+      add(`render.amp.${rate}.${i}.right`, 'render.amplitude', rate, { ...setup, sample: i }, Math.fround(r), () => get().right[i]);
     }
   }
 
@@ -297,7 +308,7 @@ function caseList(p: Product) {
     }));
     const wantPhase = Math.atan2(Math.sin((-2 * Math.PI * f * delay) / rate), Math.cos((-2 * Math.PI * f * delay) / rate));
     for (const ch of ['left', 'right'] as const) {
-      const inputs = { frequencyHz: f, delaySamples: delay, channel: ch };
+      const inputs = { ...place, source: '1,1.6,-1', gainDb: 0, amplitude: 0.5, frequencyHz: f, delaySamples: delay, channel: ch };
       // Measure over 90 whole cycles that start after the onset, with phase taken at output sample 0.
       const measure = () => refTone(get()[ch], f, rate, delay, (rate / 1000) * 90);
       add(`signal.phase.${rate}.${ch}`, 'signal.phase', rate, inputs, wantPhase, () => measure().phase);
@@ -339,7 +350,6 @@ export function buildAudioReceipt(opts: BuildOptions = {}) {
       { area: 'headphone-or-speaker', reason: 'No physical output device is used. Software device only.' },
       { area: 'room-acoustics', reason: 'shared/sound/listener.ts declares room acoustics unmeasured (ROOM_ACOUSTICS).' },
       { area: 'filter', reason: 'No filter, EQ or convolution exists in shared/sound or the client audio path at this revision, so there is nothing to compare.' },
-      { area: 'envelope-binding', reason: 'This payload is not yet written as a sceno.intelligence.domain-receipt/v1 record (#583).' },
     ],
   };
 }

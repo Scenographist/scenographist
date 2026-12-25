@@ -12,6 +12,7 @@ import "./index";
 import { defaultGamesSettings } from "@shared/lens/games/schema";
 import { cameraView } from "./film";
 import { hangFixture, nextPatch, seatView } from "./stage";
+import type { FixtureParams } from "@shared/lens/stage/schema";
 import { objectRenderers } from "@/components/studio/viewport";
 afterEach(cleanup);
 
@@ -129,6 +130,14 @@ it("stage: hangs fixtures on a bar with consecutive patch addresses", () => {
   const first = scene.objects[1].params as { address: number; channel: number };
   expect(first).toMatchObject({ address: 1, channel: 1 });
   expect(nextPatch([scene.objects[1].params as never])).toEqual({ channel: 2, universe: 1, address: 4 });
+  // The next fixture clears a sparse footprint's last slot, and never starts where it would cross a universe (#848).
+  const head = scene.objects[1].params as never as FixtureParams;
+  const sparse = { ...head, authoredDmx: { channels: [{ attribute: "Dimmer", break: 1, offsets: [1] }, { attribute: "Pan", break: 1, offsets: [9, 10] }], additionalBreaks: [] } } as FixtureParams;
+  expect(nextPatch([sparse])).toMatchObject({ universe: 1, address: 11 });
+  const late = { ...head, address: 508 };
+  expect(nextPatch([late], 1)).toMatchObject({ universe: 1, address: 511 });
+  expect(nextPatch([late], 3)).toMatchObject({ universe: 2, address: 1 });
+  expect(nextPatch([{ ...head, address: 510 }], 1)).toMatchObject({ universe: 2, address: 1 });
   cleanup();
   mount(scene, "Light");
   expect((screen.getByLabelText(`DMX address of ${scene.objects[1].name}`) as HTMLInputElement).value).toBe("1.001");

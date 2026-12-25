@@ -26,6 +26,8 @@ export const jobKindSchema = z.string().min(1).max(40);
  */
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "blocked" | "interrupted" | "cancelled";
 export const JOB_STATUSES = ["queued", "running", "succeeded", "failed", "blocked", "interrupted", "cancelled"] as const;
+export const RECONCILIATION_REQUIRED =
+  "The provider outcome is unknown. Reconcile the existing job and its charge before requesting new work.";
 
 export interface GenerationJob {
   id: string;
@@ -56,6 +58,7 @@ export interface GenerationJob {
   updatedAt: string;
   /** #159: why a blocked, interrupted or cancelled job stopped; absent otherwise. */
   reason?: string | null;
+  reconciliationRequired?: true;
 }
 
 export interface Estimate {

@@ -6,7 +6,7 @@ import { omittedObjects } from "@shared/export/omitted";
 import { fileUnits } from "@shared/export/file-units";
 import { formatLengthIn, formatVolume } from "@shared/units";
 import { getQueryFn } from "@/lib/queryClient";
-import { ExportDialog, blockingReason, namedList, recommendedPack } from "./ExportDialog";
+import { ExportDialog, blockingReason, contentsLine, namedList, recommendedPack } from "./ExportDialog";
 
 // Synthetic fixtures only (#140 Export sheet).
 const object = (id: string, name: string, extra: Partial<SceneObject> = {}) =>
@@ -100,6 +100,32 @@ describe("export sheet helpers", () => {
     expect(fileUnits("stage-mvr", "stage/rig.mvr", "metric")).toBe("millimetres, Z up");
     expect(fileUnits("stage-drawings", "stage/plan.pdf", "imperial")).toBe("feet and inches (scene display units)");
     expect(fileUnits("unknown", "x.bin", "metric")).toBe("not stated by the writer");
+  });
+});
+
+describe("what the package does with each target (#842)", () => {
+  const row = (id: string, label: string, state: "included" | "omitted" | "optional" | "unavailable", paths: string[], reason: string | null) =>
+    ({ id, pack: "stage" as const, label, status: state === "unavailable" ? "Soon" as const : "Built in" as const, inPackage: { state, paths, reason } });
+  const noLights = row("mvr", "MVR", "optional", [], "This scene has no lighting fixtures.");
+  const drawing = row("dxf", "Layout", "included", ["stage/layout.dxf"], null);
+
+  it("lists the exact path or the reason, and never calls an omission complete", async () => {
+    const targets = [drawing, noLights, row("cut", "Cut list", "omitted", [], "1 build sheet is not written: 1 left out by the package options."), row("tex", "Textures", "unavailable", [], "Textures stay embedded.")];
+    setup((url) => (url.endsWith("/exports/plan") ? Response.json({ ...plan, targets, complete: false }) : new Response("{}", { status: 404 })));
+    expect((await screen.findByTestId("export-contents")).textContent).toBe("Not a complete Stage pack: Cut list omitted. Reasons are under Check files");
+    const items = Array.from(screen.getByRole("list", { name: "Targets", hidden: true }).children).map((li) => li.textContent);
+    expect(items).toEqual([
+      "IncludedLayout · stage/layout.dxf",
+      "Not neededMVR — This scene has no lighting fixtures.",
+      "OmittedCut list — 1 build sheet is not written: 1 left out by the package options.",
+      "UnavailableTextures — Textures stay embedded.",
+    ]);
+  });
+
+  it("says complete when only things the scene does not have are absent", () => {
+    expect(contentsLine("Stage pack", { targets: [drawing, noLights], complete: true })).toBe("Complete Stage pack: everything in this scene that it can carry is included");
+    expect(contentsLine("Stage pack", { targets: [drawing], complete: false })).toContain("left out by the package options");
+    expect(contentsLine("Stage pack", { targets: [{ ...drawing, inPackage: { ...drawing.inPackage, reason: "1 is hidden." } }], complete: false })).toContain("Layout partly included");
   });
 });
 

@@ -23,6 +23,7 @@ on:
       - vite.config.ts
       # Draw specs, their selection and the scalar-only diagnostics.
       - tests/e2e/draw-control-names.spec.ts
+      - tests/e2e/draw-fit.spec.ts
       - tests/e2e/draw-pointers.spec.ts
       - tests/e2e/draw-targets.spec.ts
       # Accessible names for the Draw rail (#358).
@@ -67,6 +68,7 @@ on:
       - vite.config.ts
       # Draw specs, their selection and the scalar-only diagnostics.
       - tests/e2e/draw-control-names.spec.ts
+      - tests/e2e/draw-fit.spec.ts
       - tests/e2e/draw-pointers.spec.ts
       - tests/e2e/draw-targets.spec.ts
       # Accessible names for the Draw rail (#358).
@@ -114,7 +116,7 @@ jobs:
           list=$(scripts/ci/draw-specs.sh)
           echo "list=$(echo "$list" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
       - run: npm ci
-      - run: bash scripts/ci/drop-microsoft-apt.sh && npx playwright install --with-deps chromium
+      - run: bash scripts/ci/playwright-install.sh chromium
       # The full Studio job still executes these cases for integration coverage.
       # This isolated job distinguishes input-driver failures from Draw itself.
       # Chromium emulation only (CDP touch, isMobile): not physical-device evidence.

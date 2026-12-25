@@ -21,6 +21,9 @@ import {
   collectRun,
   writeCollection,
   recordOf,
+  runRecordOf,
+  SCHEMA_PATH,
+  validateCollectionRecord,
   storable,
   trustOf,
   eventId,
@@ -148,7 +151,7 @@ const BLOB = 'https://productionresultssa1.blob.core.windows.net/actions-results
  * A fake fetch for one run: the attempt, the artifact list (paged), and per
  * artifact a 302 to storage and the bytes. Records every call.
  */
-function fakeApi({ meta = runMeta(), artifacts, pageSize = 100, redirect = () => BLOB, zipStatus = 302 } = {}) {
+function fakeApi({ meta = runMeta(), attempts = [meta], artifacts, pageSize = 100, redirect = () => BLOB, zipStatus = 302 } = {}) {
   const calls = [];
   const blobs = new Map();
   const listed = artifacts.map((a, i) => {
@@ -172,7 +175,9 @@ function fakeApi({ meta = runMeta(), artifacts, pageSize = 100, redirect = () =>
     calls.push({ url: url.href, host: url.host, method: init.method, headers: { ...(init.headers ?? {}) }, redirect: init.redirect });
     const json = (v) => new Response(JSON.stringify(v), { status: 200, headers: { 'content-type': 'application/json' } });
     if (url.host === 'api.github.com') {
-      if (/^\/repos\/[^/]+\/[^/]+\/actions\/runs\/\d+\/attempts\/\d+$/.test(url.pathname)) return json(meta);
+      const attempt = /^\/repos\/[^/]+\/[^/]+\/actions\/runs\/\d+\/attempts\/(\d+)$/.exec(url.pathname);
+      if (attempt) return json(attempts.find((a) => a.run_attempt === Number(attempt[1])) ?? meta);
+      if (url.pathname === `/repos/${REPO}/actions/runs/${RUN_ID}`) return json(attempts.at(-1));
       if (url.pathname === `/repos/${REPO}/actions/runs/${RUN_ID}/artifacts`) {
         const page = Number(url.searchParams.get('page'));
         const slice = listed.slice((page - 1) * pageSize, page * pageSize).map(({ _location, ...a }) => a);
@@ -679,6 +684,119 @@ test('outcomes and problem codes are closed', async () => {
   assert.ok(new CollectorError('x') instanceof Error);
 });
 
+test('the stored records follow the closed schema, and an invalid one stores nothing', async () => {
+  const schema = JSON.parse(readFileSync(new URL(`../../${SCHEMA_PATH}`, import.meta.url), 'utf8'));
+  assert.deepEqual(schema.$defs.problems.items.enum, [...PROBLEMS]);
+  assert.deepEqual(schema.$defs.outcome.enum, [...OUTCOMES]);
+
+  const { bytes, manifest } = artifactZip({ members: MEMBERS });
+  const collection = await collectRun(transportFor(fakeApi({ artifacts: [{ bytes }] })), request(expectFor(manifest)));
+  const run = JSON.parse(JSON.stringify(runRecordOf(collection)));
+  const record = JSON.parse(JSON.stringify(recordOf(collection, collection.artifacts[0])));
+  assert.equal(record.outcome, 'verified');
+  assert.deepEqual([validateCollectionRecord('run', run), validateCollectionRecord('artifact', record)], [[], []]);
+  const bad = (kind, base, change) => {
+    const r = structuredClone(base);
+    change(r);
+    assert.notDeepEqual(validateCollectionRecord(kind, r), [], change.toString());
+  };
+  for (const change of [
+    (r) => (r.extra = 1),
+    (r) => (r.schema = 'sceno.intelligence.collection/v2'),
+    (r) => (r.id = `col_${'0'.repeat(40)}`),
+    (r) => (r.run.note = 'x'),
+    (r) => (r.run.repository = 'other/repo'),
+    (r) => (r.run.event = 'pull_request_target'),
+    (r) => (r.run.startedAt = '2026-99-99T99:99:99Z'),
+    (r) => ((r.outcome = 'unbound'), (r.problems = ['zip-digest-mismatch'])),
+    (r) => ((r.outcome = 'untrusted'), (r.problems = ['fork'])),
+    (r) => ((r.outcome = 'untrusted'), (r.problems = ['no-manifest'])),
+    (r) => delete r.artifact.id,
+    (r) => ((r.outcome = 'missing'), (r.problems = ['member-mismatch']), (r.members = []), delete r.manifestDigest),
+    (r) => ((r.outcome = 'missing'), (r.problems = ['expired'])),
+    (r) => (r.artifact.expired = true),
+    (r) => (r.artifact.zipSha256 = null),
+    (r) => (r.artifact = { name: r.artifact.name }),
+    (r) => (r.members[0].path = '../../etc/x'),
+    (r) => (r.members[0].path = GH_TOKEN),
+    (r) => (r.trust.pullRequestCode = !r.trust.pullRequestCode),
+    (r) => (r.outcome = 'refused'),
+    (r) => (r.outcome = 'unbound'),
+    (r) => r.problems.push('identity-mismatch'),
+    (r) => delete r.manifestDigest,
+    (r) => r.members.push(r.members[0]),
+    (r) => delete r.members.find((m) => m.stored).storedSha256,
+    (r) => (r.members[0].note = 'x'),
+  ]) bad('artifact', record, change);
+  // On a fork's run, unbound is not the outcome.
+  const fork = structuredClone(record);
+  fork.run.headRepository = fork.trust.headRepository = 'someone/fork';
+  Object.assign(fork.trust, { trusted: false, pullRequestCode: true, reasons: ['fork'] });
+  Object.assign(fork, { outcome: 'untrusted', problems: ['fork'] });
+  assert.deepEqual(validateCollectionRecord('artifact', fork), []);
+  bad('artifact', fork, (r) => ((r.outcome = 'unbound'), (r.problems = ['no-manifest'])));
+  for (const change of [
+    (r) => (r.artifacts[0].id = `col_${'0'.repeat(40)}`),
+    (r) => (r.artifacts[0].name = null),
+    (r) => (r.artifacts[0].problems = ['made-up']),
+    (r) => r.artifacts.push(r.artifacts[0]),
+    (r) => (r.otherAttempts = -1),
+  ]) bad('run', run, change);
+
+  // The run and artifact repository both follow the request, so only the check says they agree.
+  bad('run', run, (r) => (r.run.repository = r.run.headRepository = r.trust.headRepository = 'other/repo'));
+
+  const dir = tmp();
+  try {
+    // One fault only _run.json shows, one only record.json shows.
+    for (const fault of [{ ...collection, otherAttempts: -1 }, { ...collection, artifacts: [{ ...collection.artifacts[0], manifestDigest: null }] }]) {
+      assert.throws(() => writeCollection(dir, fault), { code: 'invalid-record' });
+      assert.deepEqual(allFiles(dir), []);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a member named like a redacted name, and a managed user\'s fork, do not cost the attempt', async () => {
+  const members = [{ path: 'redacted-name-1', data: Buffer.from('x') }, { path: GH_TOKEN, data: Buffer.from('y') }];
+  const { bytes } = artifactZip({ members });
+  const c = await collectRun(transportFor(fakeApi({ meta: runMeta({ head_repository: { full_name: 'octo_acme/repo' } }), artifacts: [{ bytes }] })), request());
+  assert.ok(c.artifacts[0].members.some((m) => m.path === 'redacted-name-1-2' && m.refused === 'secret-in-name'), JSON.stringify(c.artifacts[0].members));
+  const dir = tmp();
+  try {
+    writeCollection(dir, c);
+    assert.ok(!allFiles(dir).join().includes(GH_TOKEN));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the CLI stores nothing while a download may still succeed', () => {
+  const dir = tmp();
+  try {
+    const listed = { total_count: 1, artifacts: [{ id: 1, name: 'report', size_in_bytes: 10, digest: `sha256:${'a'.repeat(64)}`, expired: false, created_at: runMeta().run_started_at, workflow_run: { id: Number(RUN_ID), head_sha: SHA } }] };
+    const go = (status) => {
+      const code = `globalThis.fetch = async (u) => {
+        const path = new URL(u).pathname;
+        if (path.endsWith('/zip')) return new Response(null, { status: ${status} });
+        return new Response(JSON.stringify(path.endsWith('/artifacts') ? ${JSON.stringify(listed)} : ${JSON.stringify(runMeta())}));
+      };`;
+      return spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(code)}`, CLI, REPO, RUN_ID, '1', '--out', dir], { encoding: 'utf8', env: { PATH: process.env.PATH } });
+    };
+    for (const status of [401, 503]) {
+      const r = go(status);
+      assert.deepEqual([r.status, r.stderr], [2, 'collector: download-failed\treport\ncollector: download-failed\n'], String(status));
+      assert.deepEqual(readdirSync(dir), []);
+    }
+    // One that is really gone is stored, as missing.
+    const gone = go(410);
+    assert.deepEqual([gone.status, gone.stdout], [1, 'missing\treport\texpired\n'], gone.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the CLI refuses bad arguments without any network call', () => {
   for (const args of [[], [REPO, RUN_ID, 'x', '--out', '/tmp/x'], [REPO, RUN_ID, '1'], [REPO, RUN_ID, '1', '--bogus', 'x']]) {
     const r = spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', env: { PATH: process.env.PATH } });
@@ -692,7 +810,8 @@ test('the CLI refuses bad arguments without any network call', () => {
 test('artifacts created outside the attempt window belong to another attempt', async () => {
   const { bytes } = artifactZip({ members: MEMBERS });
   const meta = runMeta({ run_attempt: 2, run_started_at: '2026-12-19T10:00:00Z', updated_at: '2026-12-19T10:30:00Z' });
-  const api = fakeApi({ meta, artifacts: [{ bytes, name: 'first-attempt', createdAt: '2026-12-19T09:10:00Z' }, { bytes, name: 'second-attempt', createdAt: '2026-12-19T10:20:00Z' }] });
+  const first = runMeta({ run_started_at: '2026-12-19T09:00:00Z', updated_at: '2026-12-19T09:30:00Z' });
+  const api = fakeApi({ meta, attempts: [first, meta], artifacts: [{ bytes, name: 'first-attempt', createdAt: '2026-12-19T09:10:00Z' }, { bytes, name: 'second-attempt', createdAt: '2026-12-19T10:20:00Z' }] });
   const c = await collectRun(transportFor(api), request({}, 2));
   assert.deepEqual(c.artifacts.map((a) => a.artifact.name), ['second-attempt']);
   assert.equal(c.otherAttempts, 1);
@@ -705,6 +824,145 @@ test('artifacts created outside the attempt window belong to another attempt', a
   assert.equal(inAttempt({ created_at: '2020-01-01T00:00:00Z' }, run), true);
   assert.equal(inAttempt({ created_at: 'yesterday' }, { startedAt: '2026-12-19T10:00:00Z', updatedAt: '2026-12-19T10:30:00Z' }), true);
   assert.equal(inAttempt({ created_at: '2026-12-19T10:30:00Z' }, { startedAt: '2026-12-19T10:00:00Z', updatedAt: '2026-12-19T10:30:00Z' }), true, 'inclusive');
+});
+
+test('an artifact whose attempt cannot be told is refused under every attempt, unless a trusted manifest names it', async () => {
+  const { bytes, manifest } = artifactZip({ members: MEMBERS });
+  const at = (n, from, to) => runMeta({ run_attempt: n, run_started_at: from, updated_at: to });
+  const [T9, T10, T1030, T11] = ['09:00', '10:00', '10:30', '11:00'].map((t) => `2026-12-19T${t}:00Z`);
+  const outcome = async (attempts, n, createdAt, expect = {}) => {
+    const api = fakeApi({ meta: attempts[n - 1], attempts, artifacts: [{ bytes, createdAt }] });
+    const c = await collectRun(transportFor(api), request(expect, n));
+    return [...c.artifacts.map((a) => [a.outcome, ...a.problems]), api.calls.filter((x) => x.url.includes('/zip')).length];
+  };
+  const refused = [['refused', 'ambiguous-attempt'], 0];
+  const unbound = [['unbound', 'no-trusted-manifest'], 1];
+
+  // Attempt 1 reports the run's latest updated_at, so both windows hold the time.
+  const overlapping = [at(1, T9, T11), at(2, T10, T11)];
+  assert.deepEqual(await outcome(overlapping, 1, T1030), refused);
+  assert.deepEqual(await outcome(overlapping, 2, T1030), refused);
+  // Only the trusted manifest settles it, and only for the attempt it names.
+  assert.deepEqual(await outcome(overlapping, 1, T1030, expectFor(manifest)), [['verified'], 1]);
+  assert.deepEqual(await outcome(overlapping, 2, T1030, expectFor(manifest)), [['refused', 'identity-mismatch'], 1]);
+  // A time in one window only is enough.
+  assert.deepEqual(await outcome(overlapping, 1, '2026-12-19T09:30:00Z'), unbound);
+  // No usable time on the artifact, this attempt or the other one.
+  const apart = [at(1, T9, '2026-12-19T09:50:00Z'), at(2, T10, T11)];
+  assert.deepEqual(await outcome(apart, 2, T1030), unbound);
+  assert.deepEqual(await outcome(apart, 2, undefined), refused);
+  assert.deepEqual(await outcome([apart[0], at(2, undefined, undefined)], 2, T1030), refused);
+  assert.deepEqual(await outcome([at(1, undefined, undefined), apart[1]], 2, T1030), refused);
+  // A run with one attempt has nothing to confuse it with.
+  assert.deepEqual(await outcome([runMeta()], 1, undefined), unbound);
+  // Too many attempts to compare is not a match either.
+  const many = Array.from({ length: 22 }, (_, i) => at(i + 1, `2026-12-19T00:${String(i * 2).padStart(2, '0')}:00Z`, `2026-12-19T00:${String(i * 2 + 1).padStart(2, '0')}:00Z`));
+  assert.deepEqual(await outcome(many, 1, '2026-12-19T00:00:30Z'), refused);
+  assert.deepEqual(await outcome(many.slice(0, 21), 1, '2026-12-19T00:00:30Z'), unbound);
+});
+
+test('one unreadable other attempt refuses only what it could own; one still starting is tried again', async () => {
+  const { bytes, manifest } = artifactZip({ members: MEMBERS });
+  const [T10, T1030, T11, T12] = ['10:00', '10:30', '11:00', '12:00'].map((t) => `2026-12-19T${t}:00Z`);
+  const first = runMeta({ run_started_at: T10, updated_at: T11 });
+  const second = (over) => runMeta({ run_attempt: 2, ...over });
+  const collect = (other, expect) => collectRun(transportFor(fakeApi({ attempts: [first, other], artifacts: [{ bytes, createdAt: T1030 }, { name: 'other', bytes, createdAt: T1030 }] })), request(expect));
+  // Its metadata does not bind: the artifact with a trusted manifest still counts, the other is refused.
+  const got = await collect(second({ head_sha: 'x' }), expectFor(manifest));
+  assert.deepEqual(Object.fromEntries(got.artifacts.map((a) => [a.artifact.name, [a.outcome, ...a.problems]])), { [NAME]: ['verified'], other: ['refused', 'ambiguous-attempt'] });
+  // Queued without times: nothing is decided, and the error is one that is tried again.
+  for (const status of ['queued', 'in_progress'])
+    await assert.rejects(collect(second({ status, run_started_at: undefined, updated_at: undefined })), (e) => e.code === 'metadata-unreadable' && isTransient(e));
+  // Under way, with times: its window decides as usual.
+  assert.equal((await collect(second({ status: 'in_progress', run_started_at: T12, updated_at: T12 }))).artifacts[0].outcome, 'unbound');
+});
+
+test('an error on another attempt that says nothing about it decides nothing', async () => {
+  const { bytes } = artifactZip({ members: MEMBERS });
+  const T = ['10:00', '10:30', '11:00'].map((t) => `2026-12-19T${t}:00Z`);
+  const collect = (answer) => {
+    const api = fakeApi({ attempts: [runMeta({ run_started_at: T[0], updated_at: T[2] }), runMeta({ run_attempt: 2, run_started_at: T[0], updated_at: T[2] })], artifacts: [{ bytes, createdAt: T[1] }] });
+    return collectRun(makeTransport({ token: API_TOKEN, fetch: async (url, init) => (new URL(url).pathname.endsWith('/attempts/2') ? answer() : api.fetch(url, init)) }), request());
+  };
+  for (const status of [401, 403, 408, 429, 451, 500]) await assert.rejects(collect(() => new Response(null, { status })), (e) => e.code === 'metadata-unreadable' && e.status === status, String(status));
+  for (const body of ['', '{"id": 1', '<html>']) await assert.rejects(collect(() => new Response(body, { status: 200 })), { code: 'metadata-unreadable' }, body);
+  for (const status of [404, 410]) assert.deepEqual((await collect(() => new Response(null, { status }))).artifacts[0].problems, ['ambiguous-attempt'], String(status));
+});
+
+test('a failed answer whose connection is already gone still counts by its status', async () => {
+  const broken = async () => ({ status: 503, headers: new Headers(), body: { cancel: async () => { throw new TypeError('terminated'); } } });
+  const transport = makeTransport({ fetch: broken });
+  await assert.rejects(transport.getJson('/x'), (e) => e.code === 'metadata-unreadable' && e.status === 503);
+  await assert.rejects(transport.getZip('/x', 10), (e) => e.code === 'download-failed' && e.status === 503);
+});
+
+test('the other attempts are read strictly, and only when an artifact needs it', async () => {
+  const { bytes, manifest } = artifactZip({ members: MEMBERS });
+  const lookups = (api) => api.calls.filter((c) => c.host === 'api.github.com' && /\/runs\/\d+$/.test(new URL(c.url).pathname)).length;
+  const bound = fakeApi({ artifacts: [{ bytes }] });
+  await collectRun(transportFor(bound), request(expectFor(manifest)));
+  assert.equal(lookups(bound), 0);
+  const open = fakeApi({ artifacts: [{ bytes }] });
+  await collectRun(transportFor(open), request());
+  assert.equal(lookups(open), 1);
+  for (const latest of [{ ...runMeta(), id: 1 }, { ...runMeta(), run_attempt: 0 }, { ...runMeta(), run_attempt: '1' }])
+    await assert.rejects(collectRun(transportFor(fakeApi({ attempts: [runMeta(), latest], artifacts: [{ bytes }] })), request()), { code: 'metadata-mismatch' });
+});
+
+test('a secret in an artifact or member name is not kept, in the record or as a path', async () => {
+  const bad = { path: `logs/${GH_TOKEN}.txt`, data: Buffer.from('x') };
+  const { bytes, manifest } = artifactZip({ members: [...MEMBERS, bad] });
+  const api = fakeApi({ artifacts: [{ bytes }, { name: `run-${GH_TOKEN}`, bytes }] });
+  const c = await collectRun(transportFor(api), request(expectFor(manifest)));
+  assert.deepEqual(c.artifacts.map((a) => [a.artifact.name, a.outcome, a.problems]), [[NAME, 'verified', []], [null, 'refused', ['secret-in-name']]]);
+  assert.deepEqual(c.artifacts[0].members.filter((m) => m.refused).map((m) => [m.path, m.stored, m.refused]), [['redacted-name-2', false, 'secret-in-name']]);
+  const dir = tmp();
+  try {
+    writeCollection(dir, c);
+    for (const f of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+      assert.ok(!f.name.includes(GH_TOKEN), 'path');
+      if (f.isFile()) assert.ok(!readFileSync(join(f.parentPath, f.name), 'utf8').includes(GH_TOKEN), f.name);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  assert.throws(() => checkRequest(request({ [`x-${GH_TOKEN}`]: { manifestDigest: 'a'.repeat(64), job: JOB } })), { code: 'bad-request' });
+});
+
+test('a connection that drops inside a response is tried again, like a failed request', async () => {
+  const { bytes, manifest } = artifactZip({ members: MEMBERS });
+  const dropped = (type) => new Response(new ReadableStream({ pull(c) { c.enqueue(new Uint8Array([123])); c.error(new TypeError('terminated')); } }), { status: 200, headers: { 'content-type': type } });
+  const cut = (host) => {
+    const api = fakeApi({ artifacts: [{ bytes }] });
+    return makeTransport({ token: API_TOKEN, fetch: async (url, init) => (new URL(url).host === host ? dropped('x') : api.fetch(url, init)) });
+  };
+  await assert.rejects(collectRun(cut('api.github.com'), request()), (e) => e.code === 'metadata-unreadable' && isTransient(e));
+  const got = await collectRun(cut(new URL(BLOB).host), request(expectFor(manifest)));
+  assert.deepEqual([got.artifacts[0].outcome, got.artifacts[0].problems, got.artifacts[0].downloadTransient], ['missing', ['download-failed'], true]);
+});
+
+test('an artifact named like an Object member has no expected manifest unless the caller gives one', async () => {
+  for (const name of ['constructor', 'toString', 'hasOwnProperty']) {
+    const { bytes } = artifactZip({ members: MEMBERS });
+    const { artifacts } = await collectRun(transportFor(fakeApi({ artifacts: [{ name, bytes }] })), request());
+    assert.deepEqual([artifacts[0].outcome, artifacts[0].problems], ['unbound', ['no-trusted-manifest']], name);
+  }
+});
+
+test('a pull request run binds to the merge commit it tested, only when the caller names it', async () => {
+  const MERGE = 'b'.repeat(40);
+  const manifest = { ...manifestFor(MEMBERS), testedSha: MERGE };
+  const { bytes } = artifactZip({ members: MEMBERS, manifest });
+  const outcome = async (testedSha) => {
+    const expect = expectFor(manifest);
+    if (testedSha !== undefined) expect[NAME].testedSha = testedSha;
+    const { artifacts } = await collectRun(transportFor(fakeApi({ meta: runMeta({ event: 'pull_request' }), artifacts: [{ bytes }] })), request(expect));
+    return [artifacts[0].outcome, ...artifacts[0].problems];
+  };
+  assert.deepEqual(await outcome(MERGE), ['verified']);
+  assert.deepEqual(await outcome(), ['refused', 'identity-mismatch']);
+  assert.deepEqual(await outcome('c'.repeat(40)), ['refused', 'identity-mismatch']);
+  for (const bad of ['b'.repeat(39), 'HEAD', null]) await assert.rejects(outcome(bad), { code: 'bad-request' });
 });
 
 test('event IDs are stable and distinct per repository, run, attempt and name', () => {

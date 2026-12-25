@@ -45,6 +45,13 @@ export interface Env {
   X_CLIENT_ID?: string;
   X_CLIENT_SECRET?: string;
 
+  /**
+   * Sender for password recovery (#844): a Cloudflare `send_email` binding and
+   * the address it sends from. Unset means recovery by email is not offered.
+   */
+  AUTH_EMAIL?: { send(message: { to: string; from: string; subject: string; text: string }): Promise<unknown> };
+  AUTH_EMAIL_FROM?: string;
+
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
 
@@ -74,6 +81,15 @@ export interface Env {
    * grant exists. Unset means nobody can be bootstrapped. See docs/super-admin.md.
    */
   SUPER_ADMIN_BOOTSTRAP_SHA256?: string;
+
+  /**
+   * First-party execution policy (#372): "first-party-only" refuses every
+   * hosted provider. Unset keeps today's behaviour. See services/executionPolicy.ts.
+   */
+  EXECUTION_POLICY?: string;
+
+  /** Most bytes one account may store (#580). Unset means no limit. See services/storage-limit.ts. */
+  ACCOUNT_STORAGE_LIMIT_BYTES?: string;
 
   /** Kill switch (#127): "off" stops request telemetry writes without a deploy. */
   TELEMETRY?: string;
