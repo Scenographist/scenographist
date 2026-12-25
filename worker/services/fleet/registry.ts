@@ -63,15 +63,26 @@ export async function authenticateFleetNode(env: Env, header: string | undefined
  */
 export async function rotateFleetNode(env: Env, node: FleetIdentity, now = Date.now(), chosenDigest?: string) {
   requireLocalFleet(env);
+  const answer = (expires: number, credential?: string) =>
+    ({ nodeId: node.id, environment: node.environment, pool: node.pool_id, ...(credential ? { credential } : {}), credentialExpiresAt: new Date(expires).toISOString() });
+  // The reply to this renewal was lost. The same secret must not last longer for being sent twice.
+  if (chosenDigest === node.credential_digest) {
+    const current = await env.DB.prepare(
+      "SELECT credential_expires_ms AS expires FROM fleet_nodes WHERE id=? AND environment=? AND credential_digest=? AND credential_expires_ms>? AND desired_state<>'revoked'",
+    ).bind(node.id, env.ENVIRONMENT, chosenDigest, now).first<number>("expires");
+    if (current === null) throw unauthorized("Node authentication refused");
+    return answer(current);
+  }
   const credential = chosenDigest ? undefined : generateToken();
   const expires = now + CREDENTIAL_LIFETIME_MS;
   const result = await env.DB.prepare(
     `UPDATE fleet_nodes SET credential_digest = ?, credential_expires_ms = ?, credential_version = credential_version + 1
        WHERE id = ? AND environment = ? AND credential_version = ? AND credential_digest = ?
          AND credential_expires_ms > ? AND desired_state <> 'revoked'`,
-  ).bind(chosenDigest ?? await hashToken(credential!), expires, node.id, env.ENVIRONMENT, node.credential_version, node.credential_digest, now).run();
+  ).bind(chosenDigest ?? await hashToken(credential!), expires, node.id, env.ENVIRONMENT, node.credential_version, node.credential_digest, now).run()
+    .catch((e: Error) => { throw /UNIQUE/.test(e.message) ? new ApiError(409, "Choose another credential") : e; });
   if (result.meta.changes !== 1) throw unauthorized("Node authentication refused");
-  return { nodeId: node.id, environment: node.environment, pool: node.pool_id, ...(credential ? { credential } : {}), credentialExpiresAt: new Date(expires).toISOString() };
+  return answer(expires, credential);
 }
 
 export async function heartbeatFleetNode(env: Env, node: FleetIdentity, input: z.infer<typeof fleetHeartbeatSchema>, now = Date.now()) {

@@ -1,9 +1,11 @@
 const FAILING_JOBS = 3;
 /**
- * The node's last three finished attempts all ended badly, on three different jobs: the node is the likely cause.
+ * The node's last three jobs all ended badly there: the node is the likely cause. Repeated attempts at one job count once.
  * A job that also ended badly on another node says nothing about this one, so it is left out.
+ * A job no other node has tried does count, even if the job is at fault. A node serves one tenant, so only that
+ * tenant's work waits, until another node fails the job too or an operator resumes this one.
  */
-export const failingNode = `(SELECT count(DISTINCT job_id) FROM (
-  SELECT a.job_id,a.outcome FROM fleet_fixture_attempts a WHERE a.node_id=n.id AND a.finished_ms > n.health_reset_ms
+export const failingNode = `(SELECT count(*) FROM (
+  SELECT a.job_id,a.outcome,max(a.finished_ms) AS last FROM fleet_fixture_attempts a WHERE a.node_id=n.id AND a.finished_ms > n.health_reset_ms
    AND NOT EXISTS (SELECT 1 FROM fleet_fixture_attempts o WHERE o.job_id=a.job_id AND o.node_id<>a.node_id AND o.outcome IN ('failed','expired'))
-   ORDER BY a.finished_ms DESC, a.id LIMIT ${FAILING_JOBS}) WHERE outcome IN ('failed','expired')) >= ${FAILING_JOBS}`;
+   GROUP BY a.job_id ORDER BY last DESC,a.job_id LIMIT ${FAILING_JOBS}) WHERE outcome IN ('failed','expired')) >= ${FAILING_JOBS}`;

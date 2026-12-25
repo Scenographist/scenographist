@@ -171,7 +171,7 @@ export async function recordProgress(env: Env, node: FleetIdentity, jobId: strin
  * does not occupy a node in a loop.
  */
 async function releaseAttempt(env: Env, node: FleetIdentity, attempt: Attempt, outcome: "failed" | "cancelled", failure: FleetFailure | null, now: number) {
-  const [released, recorded] = await env.DB.batch<{ outcome: string }>([
+  const [released, recorded] = await env.DB.batch<{ outcome: string; failure: string | null }>([
     env.DB.prepare(
       `UPDATE fleet_fixture_jobs
           SET status=CASE WHEN attempt_number - attempt_base >= max_attempts THEN 'exhausted' ELSE 'queued' END,
@@ -182,9 +182,10 @@ async function releaseAttempt(env: Env, node: FleetIdentity, attempt: Attempt, o
     ).bind(now, now, attempt.job_id, attempt.attempt_id, node.id, env.ENVIRONMENT, now, ...credential(node, now)),
     // The trigger has just written 'expired' for this attempt; the node said why it ended.
     env.DB.prepare("UPDATE fleet_fixture_attempts SET outcome=?,failure=? WHERE id=? AND changes()>0").bind(outcome, failure, attempt.attempt_id),
-    env.DB.prepare("SELECT outcome FROM fleet_fixture_attempts WHERE id=?").bind(attempt.attempt_id),
+    env.DB.prepare("SELECT outcome,failure FROM fleet_fixture_attempts WHERE id=?").bind(attempt.attempt_id),
   ]).then(([a, , c]) => [a, c] as const);
-  if (!released.meta.changes && recorded.results[0]?.outcome !== outcome) throw notCurrent();
+  const stored = recorded.results[0];
+  if (!released.meta.changes && (stored?.outcome !== outcome || stored.failure !== failure)) throw notCurrent();
   return { jobId: attempt.job_id, attemptId: attempt.attempt_id, status: outcome };
 }
 

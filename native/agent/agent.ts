@@ -198,8 +198,17 @@ export class Agent {
     };
     this.state.active.push(active);
     let finished = false;
-    await this.persist();
     try {
+      try { await this.persist(); }
+      catch (e) {
+        // Work that a restart would forget is given back at once.
+        this.o.log('error', 'state cannot be saved; giving the job back', { jobId: active.jobId, reason: (e as NodeJS.ErrnoException).code ?? 'unknown' });
+        active.final = { jobId: active.jobId, attemptId: active.attemptId, status: 'failed', outputs: [], failure: 'scratch', reason: 'The agent could not save its state' };
+        const refused = await sendFinal(active.final, { control: this.o.control, identity: () => this.identity!, log: this.o.log, retryMs: this.o.retryMs });
+        finished = true;
+        if (refused) this.results.push(refused);
+        return refused;
+      }
       const result = await runAttempt(assignment, {
         control: this.o.control, identity: () => this.identity!, config: this.o.config, log: this.o.log, signal: controller.signal,
         registry: this.o.registry, startSequence, renewEveryMs: this.o.renewEveryMs, retryMs: this.o.retryMs,
