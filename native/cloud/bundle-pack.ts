@@ -58,7 +58,7 @@ export const packageFiles = (folder: string) => walk(folder, name => !/(?:\.d\.[
 async function sourceFiles(repo: string) {
   const files = new Map<string, Uint8Array>();
   for (const [folder, only] of [['native/agent'], ['native/render'], ['native/compute'], ['native/cloud', /^(?:bundle|canonical)\.ts$/], ['shared']] as [string, RegExp?][])
-    for (const [name, bytes] of await walk(path.join(repo, folder), n => /\.(?:ts|mjs|sh|json)$/.test(n) && !/\.test\.\w+$|(?:^|\/)testing\//.test(n) && (!only || only.test(n)))) files.set(`${folder}/${name}`, bytes);
+    for (const [name, bytes] of await walk(path.join(repo, folder), n => /\.(?:ts|mjs|sh|json)$/.test(n) && !/\.test\.\w+$|(?:^|\/)(?:testing|kernels)\//.test(n) && (!only || only.test(n)))) files.set(`${folder}/${name}`, bytes);
   return files;
 }
 
@@ -69,7 +69,7 @@ exec "$root/bin/node" --import "$root/node_modules/tsx/dist/loader.mjs" "$root/n
 /** A CycloneDX list of everything here that Scenographist did not write. */
 const components = (packages: PackageInput[]) => JSON.stringify({ bomFormat: 'CycloneDX', specVersion: '1.6', version: 1, components: [
   { type: 'platform', name: 'node', version: NODE.version, purl: `pkg:generic/node@${NODE.version}`, hashes: [{ alg: 'SHA-256', content: NODE.sha256 }], externalReferences: [{ type: 'distribution', url: NODE.url }] },
-  ...packages.map(p => ({ type: 'library', name: p.name, version: p.version, purl: `pkg:npm/${p.name.replace('@', '%40')}@${p.version}`, licenses: [{ license: { id: p.license } }],
+  ...packages.map(p => ({ type: 'library', name: p.name, version: p.version, purl: `pkg:npm/${p.name.replace(/^@/, '%40')}@${p.version}`, licenses: [{ license: { id: p.license } }],
     hashes: [{ alg: 'SHA-512', content: Buffer.from(p.integrity.slice(7), 'base64').toString('hex') }] })),
 ] }, null, 1);
 

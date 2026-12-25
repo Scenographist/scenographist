@@ -1,11 +1,13 @@
 //! Candidate B: Vulkan 1.0 called directly, without a window (ash). naga turns
 //! the shared WGSL into SPIR-V. Objects are freed when the process exits.
-use crate::{Image, Job, Run, SHADER, VERTEX_BYTES};
+use crate::{Dispatch, Image, Job, Run, CONFORMANCE, SHADER, VERTEX_BYTES};
 use ash::vk;
 use serde_json::json;
 use std::ffi::CStr;
 
 struct Gpu {
+    /// Dropping it would unload the library under the device.
+    _loader: ash::Entry,
     instance: ash::Instance,
     physical: vk::PhysicalDevice,
     device: ash::Device,
@@ -13,41 +15,50 @@ struct Gpu {
     pool: vk::CommandPool,
 }
 
-fn spirv(stage: naga::ShaderStage, entry: &str) -> Vec<u32> {
+fn spirv(source: &str, stage: naga::ShaderStage, entry: &str) -> Vec<u32> {
     use naga::back::spv;
-    let module = naga::front::wgsl::parse_str(SHADER).expect("wgsl");
+    let module = naga::front::wgsl::parse_str(source).expect("wgsl");
     let info = naga::valid::Validator::new(Default::default(), Default::default()).validate(&module).expect("valid");
     // WebGPU's y axis points up and Vulkan's down.
     let options = spv::Options { flags: spv::WriterFlags::ADJUST_COORDINATE_SPACE, ..Default::default() };
     spv::write_vec(&module, &info, &options, Some(&spv::PipelineOptions { shader_stage: stage, entry_point: entry.into() })).expect("spirv")
 }
 
+unsafe fn open() -> (Gpu, serde_json::Value) {
+    let entry = ash::Entry::load().expect("Vulkan loader");
+    let app = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_0);
+    let instance = entry.create_instance(&vk::InstanceCreateInfo::default().application_info(&app), None).expect("instance");
+    // Only a software device is acceptable here.
+    let (physical, properties) = instance.enumerate_physical_devices().expect("devices").into_iter()
+        .map(|d| (d, instance.get_physical_device_properties(d)))
+        .find(|(_, p)| p.device_type == vk::PhysicalDeviceType::CPU).expect("software device");
+    let wanted = vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE;
+    let family = instance.get_physical_device_queue_family_properties(physical).iter()
+        .position(|f| f.queue_flags.contains(wanted)).expect("graphics and compute queue") as u32;
+    let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&[1.0])];
+    let device = instance.create_device(physical, &vk::DeviceCreateInfo::default().queue_create_infos(&queues), None).expect("device");
+    let queue = device.get_device_queue(family, 0);
+    let pool = device.create_command_pool(&vk::CommandPoolCreateInfo::default().queue_family_index(family), None).expect("pool");
+    let version = properties.api_version;
+    let seen = json!({
+        "name": CStr::from_ptr(properties.device_name.as_ptr()).to_string_lossy(), "type": "cpu",
+        "apiVersion": format!("{}.{}.{}", vk::api_version_major(version), vk::api_version_minor(version), vk::api_version_patch(version)),
+        "driverVersion": properties.driver_version, "subPixelPrecisionBits": properties.limits.sub_pixel_precision_bits,
+    });
+    (Gpu { _loader: entry, instance, physical, device, queue, pool }, seen)
+}
+
 pub fn run(jobs: &[Job]) -> Run {
     unsafe {
-        let entry = ash::Entry::load().expect("Vulkan loader");
-        let app = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_0);
-        let instance = entry.create_instance(&vk::InstanceCreateInfo::default().application_info(&app), None).expect("instance");
-        // Only a software device is acceptable here.
-        let (physical, properties) = instance.enumerate_physical_devices().expect("devices").into_iter()
-            .map(|d| (d, instance.get_physical_device_properties(d)))
-            .find(|(_, p)| p.device_type == vk::PhysicalDeviceType::CPU).expect("software device");
-        let family = instance.get_physical_device_queue_family_properties(physical).iter()
-            .position(|f| f.queue_flags.contains(vk::QueueFlags::GRAPHICS)).expect("graphics queue") as u32;
-        let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&[1.0])];
-        let device = instance.create_device(physical, &vk::DeviceCreateInfo::default().queue_create_infos(&queues), None).expect("device");
-        let queue = device.get_device_queue(family, 0);
-        let pool = device.create_command_pool(&vk::CommandPoolCreateInfo::default().queue_family_index(family), None).expect("pool");
-        let gpu = Gpu { instance, physical, device, queue, pool };
-        let images = jobs.iter().map(|job| gpu.draw(job)).collect();
-        let version = properties.api_version;
-        Run {
-            device: json!({
-                "name": CStr::from_ptr(properties.device_name.as_ptr()).to_string_lossy(), "type": "cpu",
-                "apiVersion": format!("{}.{}.{}", vk::api_version_major(version), vk::api_version_minor(version), vk::api_version_patch(version)),
-                "driverVersion": properties.driver_version,
-            }),
-            images,
-        }
+        let (gpu, device) = open();
+        Run { device, images: jobs.iter().map(|job| gpu.draw(job)).collect() }
+    }
+}
+
+pub fn conform(list: &[Dispatch]) -> (serde_json::Value, Vec<Vec<u8>>) {
+    unsafe {
+        let (gpu, device) = open();
+        (device, list.iter().map(|d| gpu.dispatch(d)).collect())
     }
 }
 
@@ -78,6 +89,41 @@ impl Gpu {
         let view = self.device.create_image_view(&vk::ImageViewCreateInfo::default().image(image).view_type(vk::ImageViewType::TYPE_2D).format(format)
             .subresource_range(range(aspect)), None).expect("view");
         (image, view)
+    }
+
+    unsafe fn dispatch(&self, job: &Dispatch) -> Vec<u8> {
+        let d = &self.device;
+        let storage = vk::BufferUsageFlags::STORAGE_BUFFER;
+        let (params, _) = self.buffer(job.params.len() as u64, storage, Some(&job.params));
+        let (input, _) = self.buffer(job.input.len() as u64, storage, Some(&job.input));
+        let (output, memory) = self.buffer(job.output_bytes, storage, None);
+        let kind = vk::DescriptorType::STORAGE_BUFFER;
+        let bindings = [0, 1, 2].map(|n| vk::DescriptorSetLayoutBinding::default().binding(n).descriptor_type(kind).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE));
+        let set_layouts = [d.create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings), None).expect("set layout")];
+        let sizes = [vk::DescriptorPoolSize { ty: kind, descriptor_count: 3 }];
+        let descriptors = d.create_descriptor_pool(&vk::DescriptorPoolCreateInfo::default().max_sets(1).pool_sizes(&sizes), None).expect("descriptor pool");
+        let sets = d.allocate_descriptor_sets(&vk::DescriptorSetAllocateInfo::default().descriptor_pool(descriptors).set_layouts(&set_layouts)).expect("set");
+        let infos = [params, input, output].map(|buffer| [vk::DescriptorBufferInfo { buffer, offset: 0, range: vk::WHOLE_SIZE }]);
+        let writes = [0usize, 1, 2].map(|n| vk::WriteDescriptorSet::default().dst_set(sets[0]).dst_binding(n as u32).descriptor_type(kind).buffer_info(&infos[n]));
+        d.update_descriptor_sets(&writes, &[]);
+        let layout = d.create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&set_layouts), None).expect("layout");
+        let code = spirv(CONFORMANCE, naga::ShaderStage::Compute, &job.entry);
+        let module = d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&code), None).expect("module");
+        let name = std::ffi::CString::new(job.entry.as_str()).expect("name");
+        let stage = vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::COMPUTE).module(module).name(&name);
+        let pipeline = d.create_compute_pipelines(vk::PipelineCache::null(), &[vk::ComputePipelineCreateInfo::default().stage(stage).layout(layout)], None).expect("pipeline")[0];
+        let commands = d.allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(self.pool).command_buffer_count(1)).expect("commands")[0];
+        d.begin_command_buffer(commands, &vk::CommandBufferBeginInfo::default()).expect("begin");
+        d.cmd_bind_pipeline(commands, vk::PipelineBindPoint::COMPUTE, pipeline);
+        d.cmd_bind_descriptor_sets(commands, vk::PipelineBindPoint::COMPUTE, layout, 0, &sets, &[]);
+        d.cmd_dispatch(commands, job.records, 1, 1);
+        let host = [vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::SHADER_WRITE).dst_access_mask(vk::AccessFlags::HOST_READ)];
+        d.cmd_pipeline_barrier(commands, vk::PipelineStageFlags::COMPUTE_SHADER, vk::PipelineStageFlags::HOST, Default::default(), &host, &[], &[]);
+        d.end_command_buffer(commands).expect("end");
+        d.queue_submit(self.queue, &[vk::SubmitInfo::default().command_buffers(&[commands])], vk::Fence::null()).expect("submit");
+        d.queue_wait_idle(self.queue).expect("wait");
+        let from = d.map_memory(memory, 0, vk::WHOLE_SIZE, Default::default()).expect("map") as *const u8;
+        std::slice::from_raw_parts(from, job.output_bytes as usize).to_vec()
     }
 
     unsafe fn draw(&self, job: &Job) -> Image {
@@ -137,8 +183,8 @@ impl Gpu {
         let layout = d.create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&set_layouts), None).expect("layout");
         let module = |code: &[u32]| d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(code), None).expect("module");
         let stages = [
-            vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(module(&spirv(naga::ShaderStage::Vertex, "vs"))).name(c"vs"),
-            vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(module(&spirv(naga::ShaderStage::Fragment, "fs"))).name(c"fs"),
+            vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(module(&spirv(SHADER, naga::ShaderStage::Vertex, "vs"))).name(c"vs"),
+            vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(module(&spirv(SHADER, naga::ShaderStage::Fragment, "fs"))).name(c"fs"),
         ];
         let strides = [vk::VertexInputBindingDescription { binding: 0, stride: VERTEX_BYTES, input_rate: vk::VertexInputRate::VERTEX }];
         let attribute = |location, format, offset| vk::VertexInputAttributeDescription { location, binding: 0, format, offset };

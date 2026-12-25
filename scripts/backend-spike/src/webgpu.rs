@@ -1,21 +1,59 @@
 //! Candidate A: WebGPU without a window, over Vulkan (wgpu).
-use crate::{Image, Job, Run, SHADER, VERTEX_BYTES};
+use crate::{Dispatch, Image, Job, Run, CONFORMANCE, SHADER, VERTEX_BYTES};
 use serde_json::json;
 use wgpu::util::DeviceExt;
 
+async fn open() -> (wgpu::Device, wgpu::Queue, serde_json::Value) {
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = wgpu::Backends::VULKAN;
+    let instance = wgpu::Instance::new(desc);
+    // Only a software device is acceptable here.
+    let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions { force_fallback_adapter: true, ..Default::default() }).await.expect("software adapter");
+    let info = adapter.get_info();
+    assert_eq!(info.device_type, wgpu::DeviceType::Cpu, "not a software device");
+    let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor::default()).await.expect("device");
+    (device, queue, json!({ "name": info.name, "type": "cpu", "driver": info.driver, "driverInfo": info.driver_info }))
+}
+
 pub fn run(jobs: &[Job]) -> Run {
-    pollster::block_on(async {
-        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
-        desc.backends = wgpu::Backends::VULKAN;
-        let instance = wgpu::Instance::new(desc);
-        // Only a software device is acceptable here.
-        let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions { force_fallback_adapter: true, ..Default::default() }).await.expect("software adapter");
-        let info = adapter.get_info();
-        assert_eq!(info.device_type, wgpu::DeviceType::Cpu, "not a software device");
-        let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor::default()).await.expect("device");
-        let images = jobs.iter().map(|job| draw(&device, &queue, job)).collect();
-        Run { device: json!({ "name": info.name, "type": "cpu", "driver": info.driver, "driverInfo": info.driver_info }), images }
-    })
+    let (device, queue, seen) = pollster::block_on(open());
+    Run { device: seen, images: jobs.iter().map(|job| draw(&device, &queue, job)).collect() }
+}
+
+pub fn conform(list: &[Dispatch]) -> (serde_json::Value, Vec<Vec<u8>>) {
+    let (device, queue, seen) = pollster::block_on(open());
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(CONFORMANCE.into()) });
+    let entry = |binding, read_only| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, count: None,
+        ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only }, has_dynamic_offset: false, min_binding_size: None } };
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[entry(0, true), entry(1, true), entry(2, false)] });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
+    let outputs = list.iter().map(|d| {
+        let filled = |contents: &[u8]| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents, usage: wgpu::BufferUsages::STORAGE });
+        let empty = |usage| device.create_buffer(&wgpu::BufferDescriptor { label: None, size: d.output_bytes, usage, mapped_at_creation: false });
+        let (params, input) = (filled(&d.params), filled(&d.input));
+        let (output, back) = (empty(wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC), empty(wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ));
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &layout, entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: input.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 2, resource: output.as_entire_binding() },
+        ] });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: Some(&pipeline_layout), module: &module,
+            entry_point: Some(&d.entry), compilation_options: Default::default(), cache: None });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            pass.dispatch_workgroups(d.records, 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&output, 0, &back, 0, d.output_bytes);
+        queue.submit([encoder.finish()]);
+        back.map_async(wgpu::MapMode::Read, .., |result| result.expect("map"));
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let bytes = back.get_mapped_range(..).expect("mapped").to_vec();
+        bytes
+    }).collect();
+    (seen, outputs)
 }
 
 fn draw(device: &wgpu::Device, queue: &wgpu::Queue, job: &Job) -> Image {

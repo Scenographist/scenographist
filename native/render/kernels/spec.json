@@ -7,7 +7,7 @@
     "Vulkan, Polygon rasterization (KhronosGroup/Vulkan-Docs main, chapters/primsrast.adoc, sha256 cf052e4dc9a0a933c53c49c32dead302f58ba219d1a38d2922498401e9fb9cd7)",
     "Vulkan, Limits (KhronosGroup/Vulkan-Docs main, chapters/limits.adoc, sha256 ed03a208e5692e9621f4ea457ef4c9ba5605aef59502ad062db346b43baebfb4)"
   ],
-  "device": { "subPixelPrecisionBits": 8, "why": "Core Vulkan guarantees only 4. The 1/256 px edge band needs 8, so a device that reports fewer is refused." },
+  "device": { "subPixelPrecisionBits": 8, "why": "Core Vulkan guarantees only 4. The 1/256 px edge band needs 8, so a device that reports fewer gives no GPU evidence." },
   "bands": { "edgePixels": 0.00390625, "texel": 0.00390625, "displayCode": 0.001953125 },
   "kernels": {
     "world-to-view": {
