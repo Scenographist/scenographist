@@ -1,7 +1,7 @@
 /**
  * The twelve render kernels of #446, one record at a time, on the CPU in float64.
  * spec.json states shapes, ranges and limits; `conformance.ts` applies them.
- * The arithmetic is that of raster.ts and color.ts: conformance.test.ts rebuilds
+ * The arithmetic is that of raster.ts and color.ts: conformance-suite.ts rebuilds
  * a whole still from these functions and requires the same bits.
  *
  * Nothing here runs on a device or chooses a backend (D5).

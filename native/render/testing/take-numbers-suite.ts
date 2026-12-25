@@ -1,8 +1,8 @@
 /** #391: a take whose numbers cannot be rendered is refused before any work, instead of giving a blank or negative image. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { encodeBundle, fileEntry, manifestDigest, readTake, TakeError, type TakeBundle } from './take-manifest';
-import { fixtureTake } from './testing/fixture';
+import { encodeBundle, fileEntry, manifestDigest, readTake, TakeError, type TakeBundle } from '../take-manifest';
+import { fixtureTake } from './fixture';
 
 const base = fixtureTake({ transition: true }).raw;
 const read = (change: (b: TakeBundle) => void) => { const raw = structuredClone(base); change(raw); return readTake(encodeBundle(raw), manifestDigest(raw.manifest)); };
