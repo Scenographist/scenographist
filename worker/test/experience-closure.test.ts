@@ -26,9 +26,10 @@ import { parseCsv } from "../services/export/csv";
 import { experienceOf, experienceOp, reorderExperienceStops } from "../../shared/lens/experience/saved";
 import { GRAPHICS_HEADER, ROUTE_HEADER } from "../../shared/lens/experience/packs";
 import { POWER_AV_HEADER, relevantDevices } from "../../shared/lens/experience/power-av";
-import { avOp, bindAvObject, emptyAv, type SavedAv } from "../../shared/lens/experience/av-scene";
+import { AV_COMPARISON_KEY, avOp, bindAvObject, emptyAv, type SavedAv } from "../../shared/lens/experience/av-scene";
 import type { Scene, SceneObjectInput } from "../../shared/scene";
 import { powerAvObjectInputs, powerAvPlan } from "../../tests/fixtures/experience/power-av";
+import { projectionComparison } from "../../tests/fixtures/experience/av";
 import { primitive } from "./scene-fixtures";
 import { pdfText } from "./pdf-text";
 
@@ -250,6 +251,37 @@ describe("Experience deliverables from one frozen take (#47, #140)", () => {
   }
   // Units survive in the stored header whatever the evidence: metres and watts.
   const UNIT_COLUMNS = ["X (m)", "Y (m)", "Z (m)", "Rated power (W)", "Throw/range min (m)", "Throw/range max (m)"];
+
+  it("exports two independent saved throw ranges from a take and blocks a live replacement lens", async () => {
+    const fixture = projectionComparison();
+    const plan = powerAvPlan(scene);
+    const main = plan.equipment.find(device => device.id === "eq-projector")!;
+    const second = plan.equipment.find(device => device.id === "eq-preview")!;
+    main.objectId = "lens";
+    second.objectId = "comparison-lens";
+    plan.equipment.push({ ...second, id: "eq-replacement", objectId: "unknown-lens", zoneId: null });
+    await setOps([
+      ...fixture.objects.map(({ provenance, ...object }) => ({ type: "add", object })),
+      experienceOp(plan), avOp(fixture.primary), avOp(fixture.comparison, AV_COMPARISON_KEY),
+    ]);
+    const takeResponse = await requestAs(user, `/api/scenes/${scene.id}/takes`, json("POST", { name: "Both projection setups" }));
+    expect(takeResponse.status).toBe(201);
+    const take = (await takeResponse.json()) as Take;
+
+    scene = await current();
+    // Simulate a raw client changing the lens ID and leaving its predecessor's evidence in place.
+    await setOps([avOp({ ...fixture.comparison, lensObjectId: "unknown-lens" }, AV_COMPARISON_KEY)]);
+    const columns = ["Throw/range min (m)", "Throw/range max (m)", "Throw/range evidence"];
+    const live = await storedAv();
+    expect(columns.map(live.row("eq-projector"))).toEqual(["4.8", "6", "measured"]);
+    expect(columns.map(live.row("eq-replacement"))).toEqual(["", "", "missing"]);
+    expect(live.row("eq-replacement")("Unresolved questions")).toContain("Lens throw ratio (ratio) is missing");
+
+    const frozen = table((await stored(await exportTake(take))).av, POWER_AV_HEADER);
+    const values = (id: string) => columns.map(name => frozen.rows.find(row => row[0] === id)![POWER_AV_HEADER.indexOf(name)]);
+    expect(values("eq-projector")).toEqual(["4.8", "6", "measured"]);
+    expect(values("eq-preview")).toEqual(["2.4", "3", "measured"]);
+  });
 
   it("a lens rebound by a direct op, not bindAvObject, loses its measured throw in the stored schedule (#135, S04)", async () => {
     // Control: the measured set-up reads measured.

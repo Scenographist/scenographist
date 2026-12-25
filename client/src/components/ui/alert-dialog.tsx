@@ -2,6 +2,7 @@ import * as React from "react"
 import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog"
 
 import { cn } from "@/lib/utils"
+import { returnFocusHandlers } from "@/lib/return-focus"
 import { buttonVariants } from "@/components/ui/button"
 
 const AlertDialog = AlertDialogPrimitive.Root
@@ -38,6 +39,7 @@ const AlertDialogContent = React.forwardRef<
         className
       )}
       {...props}
+      {...returnFocusHandlers(props)}
     />
   </AlertDialogPortal>
 ))
