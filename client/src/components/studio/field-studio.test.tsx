@@ -133,6 +133,14 @@ it("Dimensions is a short sheet with the three sizes; the full inspector is one 
   fireEvent.change(width, { target: { value: "1.4" } });
   fireEvent.blur(width);
   expect(calls.edits).toEqual([[{ type: "resize", id: "Vitrine 4", size: { width: 1.4, height: 1.1, depth: 0.6 } }]]);
+  // A new height moves the centre too, so the object stays on its base (#5).
+  const height = screen.getByLabelText("Height"), { position } = scene.objects.find(o => o.id === "Vitrine 4")!;
+  fireEvent.change(height, { target: { value: "2.1" } });
+  fireEvent.blur(height);
+  expect(calls.edits[1]).toMatchObject([
+    { type: "resize", id: "Vitrine 4", size: { width: 1.2, height: 2.1, depth: 0.6 } },
+    { type: "move", id: "Vitrine 4", position: { x: position.x, y: expect.closeTo(position.y + 0.5, 6), z: position.z } },
+  ]);
   fireEvent.click(screen.getByRole("button", { name: "All properties" }));
   expect(calls.panels).toEqual(["inspect"]);
 });

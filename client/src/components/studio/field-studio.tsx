@@ -18,6 +18,7 @@ import { partParams } from "./part-view";
 import { useCanvasNames } from "./canvas-names";
 import { Viewport, type CameraPose, type ViewportTool } from "./viewport";
 import { GuidedSaveState } from "./guided-studio";
+import { resizeOps } from "./resize-ops";
 import { SceneHistoryControls } from "./scene-history-controls";
 import { objectsByRoom, roomLine } from "./object-list-model";
 import { attachToNote, COMMENT_LIMIT, type FieldNotes } from "./field-notes";
@@ -250,7 +251,7 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
               {([["Width", "width"], ["Depth", "depth"], ["Height", "height"]] as const).map(([label, axis]) => (
                 <label key={axis} className="text-xs">{label}
                   <LengthInput className="h-11 text-base" aria-label={label} value={primary.size[axis]} min={Number.MIN_VALUE} readOnly={disabled || undefined}
-                    onCommit={value => onEdit([{ type: "resize", id: primary.id, size: { ...primary.size, [axis]: value } }])} />
+                    onCommit={value => onEdit(resizeOps(primary, axis, value))} />
                 </label>
               ))}
             </fieldset>

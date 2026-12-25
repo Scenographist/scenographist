@@ -708,6 +708,7 @@ export function Viewport({
       // schema cannot represent. Multiple objects scale uniformly as a group.
       if (tool === "scale" && chosen.length === 1)
         group.rotation.copy(roots.get(chosen[0].id)!.rotation);
+      const restingY = group.position.y;
       world.add(group);
       world.updateMatrixWorld(true);
       for (const object of chosen) group.attach(roots.get(object.id)!);
@@ -722,7 +723,11 @@ export function Viewport({
           const scale = [group.scale.x, group.scale.y, group.scale.z]
             .sort((a, b) => Math.abs(b - 1) - Math.abs(a - 1))[0];
           group.scale.setScalar(Math.max(0.001, scale));
-        } else group.scale.clampScalar(0.001, Infinity);
+        } else {
+          group.scale.clampScalar(0.001, Infinity);
+          // A new height keeps the base where it is, as in the panels (#5).
+          group.position.y = restingY + ((group.scale.y - 1) * chosen[0].size.height) / 2;
+        }
       });
       // Lens snapping (the games kit grid, #17) on top of free movement.
       if (tool === "move" && viewportBridge.get().snap)
