@@ -328,21 +328,21 @@ test('with an authority, stores and checkpoints put back together are refused', 
 
 test('a supervisor killed while it writes leaves claims that open on one side of the write', async (t) => {
   const f = fixture(t);
+  // The child gets every value as an argument, so none is ever part of its code.
   const script = `
-    const [sync, store, dir, mark, key, agent, from] = process.argv.slice(1);
-    const { FileCheckpoint } = await import(sync);
-    const { TeamStore } = await import(store);
+    const [at0, url, dir, mark, agent, key] = process.argv.slice(1);
+    const { FileCheckpoint } = await import(new URL('./generation-sync.mjs', url));
+    const { TeamStore } = await import(new URL('./team-store.mjs', url));
     const team = new TeamStore(dir, { roster: { [agent]: 'audio' }, reviewOf: () => null, checkpoint: new FileCheckpoint(mark) });
-    let at = Number(from);
+    let at = Number(at0);
     process.stdout.write('ready');
     for (;;) { const got = team.claim(key, 'portal-1', agent, at++, 1_000); if (got.granted) team.release(key, 'portal-1', agent, got.epoch); }`;
-  const args = [...['./generation-sync.mjs', './team-store.mjs'].map((file) => new URL(file, import.meta.url).href), f.dirs.team, join(f.dirs.checkpoints, 'team.json'), f.key, AGENT];
   const rounds = Number(process.env.SUPERVISOR_KILLS ?? 8);
   let interrupted = 0;
   let epoch = 0;
   for (let i = 0; i < rounds; i++) {
     const old = readFileSync(join(f.dirs.team, 'team.json'));
-    const child = spawn(process.execPath, ['--input-type=module', '-e', script, ...args, String(1_000 + i * 1_000_000)], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script, String(1_000 + i * 1_000_000), import.meta.url, f.dirs.team, join(f.dirs.checkpoints, 'team.json'), AGENT, f.key], { stdio: ['ignore', 'pipe', 'inherit'] });
     await once(child.stdout, 'data');
     await new Promise((resolve) => { setTimeout(resolve, 15 + (i * 7) % 23); });
     child.kill('SIGKILL');
