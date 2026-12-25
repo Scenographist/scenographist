@@ -49,6 +49,7 @@ export type ViewportExtras = (context: {
   roots: Map<string, THREE.Object3D>;
   camera: THREE.Camera;
   renderer: THREE.WebGLRenderer;
+  orbit: OrbitControls;
 }) => void | (() => void);
 type Vec3 = { x: number; y: number; z: number };
 export interface CameraPose {
@@ -953,7 +954,7 @@ export function Viewport({
       } else (camera as THREE.PerspectiveCamera).aspect = width / height;
       camera.updateProjectionMatrix();
     };
-    const cleanupExtras = extras?.({ world, roots, camera, renderer });
+    const cleanupExtras = extras?.({ world, roots, camera, renderer, orbit });
     const observer = new ResizeObserver(resize);
     observer.observe(container);
     resize();
@@ -980,6 +981,7 @@ export function Viewport({
       overlayDisposers.clear();
     };
     const syncBridge = () => {
+      if (isolatedPreview) return;
       const b = viewportBridge.get();
       if (b.overlayVersion === seenVersion) return;
       seenVersion = b.overlayVersion;
@@ -1123,7 +1125,7 @@ export function Viewport({
       if (!isolatedPreview) viewportBridge.registerCapture(null);
       unregisterOrbit?.();
       // A lens view override is temporary; keep the orbit the user left.
-      if (!viewportBridge.get().view) {
+      if (isolatedPreview || !viewportBridge.get().view) {
         cameraState.current = {
           position: camera.position.clone(),
           target: orbit.target.clone(),
