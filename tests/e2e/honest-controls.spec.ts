@@ -95,7 +95,8 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     if (phone) expect(await small(page.getByRole('menu'))).toEqual([]);
     await expect(page.getByRole('menu')).not.toContainText(/Recent|Shared with me|All Projects/);
     await page.getByRole('menuitem', { name: /Draw a sketch/ }).click();
-    await expect(page).toHaveURL(/\/draw$/);
+    // Sketching is part of New scene now: the board opens there.
+    await expect(page.getByTestId('brief-sketch').getByRole('button', { name: 'Add to brief', exact: true })).toBeVisible();
   });
 
   test(`Files sorts, says the type in words and shows a long name whole at ${width}px`, async ({ page, context }) => {

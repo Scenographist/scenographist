@@ -177,7 +177,7 @@ test('a scene with a brief leaves the top bar its workspace chooser at every wid
   expect(widths[briefed.id].slice(0, 7)).toEqual(widths[plain.id].slice(0, 7));
   await page.setViewportSize({ width: 834, height: 1112 });
   const more = page.getByTestId('button-more');
-  await expect(more).toHaveAccessibleName('More: scene brief, apps, draw, voice, jobs, account');
+  await expect(more).toHaveAccessibleName('More: scene brief, apps, jobs, files, account');
   await more.click();
   await expect(page.getByTestId('menu-scene-brief')).toBeFocused();
   await page.keyboard.press('Enter');

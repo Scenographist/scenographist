@@ -7,7 +7,7 @@ import { WorkspaceStatus } from "@/components/app-chrome";
 import { AppBreadcrumb, BackToScenes, MoreMenu, ShellCommands } from "@/components/app-shell-nav";
 import { CommandPalette } from "@/components/command-palette";
 import { WorkspaceHelp } from "@/components/workspace-help";
-import { NewSceneSheet, openNewScene } from "@/components/new-scene/new-scene-sheet";
+import { NewSceneSheet, openNewScene, type NewSceneInput } from "@/components/new-scene/new-scene-sheet";
 import { Switch, Route, Redirect, Link } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -29,8 +29,7 @@ import AppsPage from "@/pages/apps";
 import FilesPage from "@/pages/files";
 import SettingsPage from "@/pages/settings";
 import TasksPage from "@/pages/tasks";
-import VoicePage from "@/pages/voice";
-import DrawPage from "@/pages/draw";
+import DrawPage, { photoSource } from "@/pages/draw";
 import LoginPage from "@/pages/login";
 import LandingPage from "@/pages/landing";
 import { PlanCheckoutRunner } from "@/components/billing/plan-checkout-runner";
@@ -75,12 +74,12 @@ export function useAppContext() {
 
 // /projects/new no longer renders the dashboard form: it opens the New scene
 // flow over the scenes dashboard.
-function NewSceneRoute() {
+function NewSceneRoute({ input }: { input?: NewSceneInput }) {
   useEffect(() => {
     // The sheet mounts after the router; open on the next tick so it is listening.
     // The Redirect below unmounts this route at once, so the timer must not be
     // cleared on unmount, or the sheet never opens.
-    setTimeout(() => openNewScene(), 0);
+    setTimeout(() => openNewScene(input), 0);
   }, []);
   // Replace, so /projects/new leaves no history entry: Back returns to the page
   // the user came from instead of reopening the sheet (or looping on it).
@@ -100,7 +99,7 @@ function Router() {
         </Route>
         <Route path="/dashboard" component={Dashboard} />
         <Route path="/projects" component={Projects} />
-        <Route path="/projects/new" component={NewSceneRoute} />
+        <Route path="/projects/new"><NewSceneRoute /></Route>
         <Route path="/queue" component={RenderQueue} />
         <Route path="/projects/:id/estimates">
           <Suspense fallback={<p role="status" className="p-8">Opening project estimates…</p>}><ProjectEstimates /></Suspense>
@@ -135,8 +134,9 @@ function Router() {
           <Suspense fallback={<p role="status" className="p-6 text-sm">Opening help…</p>}><HelpPage /></Suspense>
         </Route>
         <Route path="/tasks" component={TasksPage} />
-        <Route path="/voice" component={VoicePage} />
-        <Route path="/draw" component={DrawPage} />
+        {/* Speaking and sketching a brief are part of New scene now; old links open it there. */}
+        <Route path="/voice"><NewSceneRoute input={{ brief: "", speak: true }} /></Route>
+        <Route path="/draw">{photoSource(window.location.search) ? <DrawPage /> : <NewSceneRoute input={{ brief: "", sketch: true }} />}</Route>
         <Route path="/admin/*?">
           <Suspense
             fallback={

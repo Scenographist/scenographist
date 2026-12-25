@@ -735,7 +735,7 @@ Use the path for your device in [section 15](#15-run-sheet-one-path-per-os) as f
 | P3 | `/draw` | Draw a line along each of the four edges with one finger | Each line appears under the finger, and the page does not scroll |
 | P4 | `/draw` | Draw, turn the device, draw again, then Undo twice | The first drawing survives the turn, the second lands under the finger, and Undo removes them one at a time |
 | P5 | `/draw`, tablet with a pen | As P3 with the pen, with your palm resting on the screen | Only the pen draws |
-| P6 | `/draw` | Without drawing over it, find **Generate Image** and **Generate Vector**. Do not press them | Both are fully on screen, upright and in landscape |
+| P6 | `/draw` | Without drawing over it, find **Cancel** and **Add to brief**. Do not press them | Both are fully on screen, upright and in landscape |
 | P7 | New scene › Write a brief | Tap the brief, type three words, then twelve | The keyboard does not cover the brief or its message. The message gives the length needed and goes away at twelve words |
 
 Screen reader rows, text only, with the same rules as [section 9](#9-spoken-assistive-technology):
@@ -744,7 +744,7 @@ Screen reader rows, text only, with the same rules as [section 9](#9-spoken-assi
 | --- | --- | --- | --- |
 | P8 | `/draw` | The tool buttons | "Select tool", "Pen tool", "Eraser tool", "Line tool", "Rectangle tool" and "Circle tool", with the chosen one spoken as pressed or selected |
 | P9 | `/draw` | Colour, width, then the actions | "Stroke colour: Black" (or the current colour), "Stroke width: … px", "Undo", "Redo", "Download drawing as PNG to this device", "Clear drawing" |
-| P10 | `/voice` | The text field and its buttons | "Scene brief", "Send", "Start voice input" |
+| P10 | `/voice` | The brief field and its buttons in New scene | "Design brief or script page", "Speak", "Sketch" |
 | P11 | `/projects`, then a project | The view buttons and every button around the brief | Each has a name that says what it does. None is only "button" |
 
 P7 and P11 need [#903](https://github.com/Scenographist/scenographist/pull/903) and [#898](https://github.com/Scenographist/scenographist/pull/898); P1 needs [#891](https://github.com/Scenographist/scenographist/pull/891). Until each merges, run its rows on that pull request and set `build.ref` to match, as [section 8](#which-build-each-check-needs) explains.

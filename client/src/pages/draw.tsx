@@ -127,8 +127,32 @@ function paintAction(ctx: CanvasRenderingContext2D, action: DrawAction) {
   }
 }
 
-export default function DrawPage() {
-  const [source] = useState(() => photoSource(window.location.search));
+/** A sketch for a new scene's brief: `onUse` gets it as a PNG on white. */
+export interface SketchUse { onUse: (file: File) => Promise<void> | void; onCancel: () => void }
+
+/**
+ * The drawing board. From Files it marks up a photo (`/draw?project=&file=`);
+ * inside New scene it draws a sketch that becomes one of the brief's reference images.
+ */
+export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
+  const [source] = useState(() => (sketch ? null : photoSource(window.location.search)));
+  const [using, setUsing] = useState(false);
+  const useSketch = async () => {
+    const canvas = canvasRef.current;
+    if (!canvas || !sketch || using) return;
+    setUsing(true);
+    try {
+      // Flattened on white: the strokes are drawn on a clear layer.
+      const flat = document.createElement("canvas");
+      flat.width = canvas.width; flat.height = canvas.height;
+      const ctx = flat.getContext("2d")!;
+      ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, flat.width, flat.height); ctx.drawImage(canvas, 0, 0);
+      const blob = await new Promise<Blob | null>((resolve) => flat.toBlob(resolve, "image/png"));
+      if (blob) await sketch.onUse(new File([blob], `sketch-${Date.now()}.png`, { type: "image/png" }));
+    } finally {
+      setUsing(false);
+    }
+  };
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const layerRef = useRef<HTMLCanvasElement | null>(null);
   const photoRef = useRef<HTMLImageElement | null>(null);
@@ -414,65 +438,7 @@ export default function DrawPage() {
     }
   };
 
-  const generateFromSketch = async (type: "vector" | "image") => {
-    if (source) return generateFromMarkup(type);
-    setIsGenerating(true);
-    
-    try {
-      const canvas = canvasRef.current;
-      if (!canvas) throw new Error("No canvas");
-      
-      const imageData = canvas.toDataURL("image/png");
-      const sketchName = `sketch-${Date.now()}.png`;
-      
-      // Create a new project
-      const response = await fetch("/api/projects", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          title: `Sketch - ${new Date().toLocaleDateString()}`,
-          category: "set-design",
-          chatType: "concept",
-          designIntent: { styles: [], mood: "", colorPalette: "", budgetLevel: "medium" },
-          spatialConstraints: {},
-        }),
-      });
-      
-      if (!response.ok) throw new Error("Failed to create project");
-      const project = await response.json();
-      
-      // Store sketch as human output (localStorage for persistence)
-      const humanOutputs = [{
-        id: `sketch-${Date.now()}`,
-        name: sketchName,
-        type: "image",
-        url: imageData,
-      }];
-      localStorage.setItem(`project_${project.id}_human_outputs`, JSON.stringify(humanOutputs));
-      
-      // Store initial prompt to auto-send
-      const prompt = `Generate a professional scenography ${type === "vector" ? "CAD file" : "rendered image"} based on my attached sketch.`;
-      sessionStorage.setItem(`project_${project.id}_initial_prompt`, prompt);
-      sessionStorage.setItem(`project_${project.id}_initial_output`, type === "vector" ? "cad" : "image");
-      
-      toast({
-        title: "Project Created",
-        description: `Sketch exported to "${project.title}"`,
-      });
-
-      // Navigate to the project
-      window.location.href = `/projects/${project.id}`;
-    } catch (error) {
-      toast({
-        title: "Error",
-        description: "Failed to create project from sketch.",
-        variant: "destructive"
-      });
-    } finally {
-      setIsGenerating(false);
-    }
-  };
+  const generateFromSketch = (type: "vector" | "image") => generateFromMarkup(type);
 
   const tools: { id: Tool; icon: typeof Pencil; label: string }[] = [
     { id: "select", icon: MousePointer2, label: "Select" },
@@ -487,7 +453,7 @@ export default function DrawPage() {
     <div className="flex flex-col h-full min-h-0 min-w-0 overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <h1 className="text-lg font-semibold">{source ? "Mark up photo" : "Drawing Board"}</h1>
+          <h1 className="text-lg font-semibold">{source ? "Mark up photo" : "Sketch a reference"}</h1>
           <Badge variant="secondary" className="text-xs">Beta</Badge>
         </div>
         {source && (
@@ -527,8 +493,17 @@ export default function DrawPage() {
             )}
           </div>
         )}
-        {/* Wraps at 320 px, where the two Generate buttons are wider than the screen. */}
+        {/* Wraps at 320 px, where two buttons are wider than the screen. */}
         <div className="flex flex-wrap items-center gap-2">
+          {sketch ? (
+            <>
+              <Button variant="outline" size="sm" className="min-h-11 rounded-full sm:min-h-8" onClick={sketch.onCancel} data-testid="button-cancel-sketch">Cancel</Button>
+              <Button size="sm" className="min-h-11 rounded-full sm:min-h-8" disabled={using || actions.length === 0} onClick={() => void useSketch()} data-testid="button-use-sketch">
+                {using ? "Adding…" : "Add to brief"}
+              </Button>
+            </>
+          ) : (
+            <>
           <Button
             variant="outline"
             size="sm"
@@ -554,6 +529,8 @@ export default function DrawPage() {
             )}
             Generate Image
           </Button>
+            </>
+          )}
         </div>
       </div>
 

@@ -48,7 +48,7 @@ describe("rail", () => {
     const links = within(rail).getAllByRole("link").filter((a) => a.getAttribute("data-testid") !== "link-logo");
     expect(links.map((a) => a.textContent?.replace(/S$/, ""))).toEqual(["Scenes", "Studio"]);
     expect(within(rail).getByTestId("link-active-workspace").getAttribute("href")).toBe("/studio/scene-7");
-    expect(rail.textContent).toContain("Apps, Draw, Voice, Jobs and Account are in More");
+    expect(rail.textContent).toContain("Apps, Jobs, Files and Account are in More");
     for (const gone of ["link-draw", "link-voice", "link-apps", "link-render-queue", "button-user-menu"]) expect(within(rail).queryByTestId(gone)).toBeNull();
   });
 });
@@ -117,7 +117,7 @@ describe("workspace chooser", () => {
 describe("session", () => {
   it("keeps the shell and the page in place when a signed-in session expires", async () => {
     serve(user);
-    open("/draw");
+    open("/files");
     const chooser = await screen.findByRole("button", { name: /Switch workspace/ });
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
       new URL(String(input), "http://shell.test").pathname === "/api/auth/user" ? new Response("{}", { status: 401 }) : Response.json([]),
@@ -125,21 +125,21 @@ describe("session", () => {
     await act(() => queryClient.refetchQueries({ queryKey: ["/api/auth/user"] }));
     expect(await screen.findByText(/^Session expired/)).toBeTruthy();
     expect(chooser.isConnected).toBe(true);
-    expect(window.location.pathname).toBe("/draw");
+    expect(window.location.pathname).toBe("/files");
   });
 });
 
 describe("More", () => {
-  it("holds Apps, Draw, Voice, Jobs and the account in one disclosure, also reachable from Commands", async () => {
+  it("holds Apps, Jobs, Files and the account in one disclosure, also reachable from Commands", async () => {
     serve(user);
     open("/dashboard");
-    const more = await screen.findByRole("button", { name: /^More: new scene,\s*apps, draw, voice, jobs, account$/ });
+    const more = await screen.findByRole("button", { name: /^More: new scene,\s*apps, jobs, files, account$/ });
     // Phones only, like the row it names: from md up the name starts at apps.
     expect(within(more).getByText("new scene,").className).toBe("md:hidden");
     fireEvent.click(more);
     const nav = await screen.findByRole("navigation", { name: "More" });
     expect(within(nav).getAllByRole("link").map((a) => [a.querySelector("span")?.textContent, a.getAttribute("href")])).toEqual([
-      ["New scene", "/projects/new"], ["Apps", "/apps"], ["Draw", "/draw"], ["Voice", "/voice"], ["Jobs", "/queue"], ["Files", "/files"], ["Tasks", "/tasks"],
+      ["New scene", "/projects/new"], ["Apps", "/apps"], ["Jobs", "/queue"], ["Files", "/files"], ["Tasks", "/tasks"],
     ]);
     const account = screen.getByRole("region", { name: "Account" });
     expect(within(account).getByTestId("more-account-name").textContent).toBe("Sam Fixture");
@@ -151,7 +151,7 @@ describe("More", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^Open commands/ }));
     const palette = await screen.findByRole("dialog", { name: "Commands" });
-    for (const label of ["Go to Scenes", "Open Apps", "Open Draw", "Open Voice", "Open Jobs (render queue)", "Open Files", "Open Tasks", "Open Settings", "Open More: apps, draw, voice, jobs, account", "Switch workspace", "Workspace: First project", "Workspace: Connect"])
+    for (const label of ["Go to Scenes", "Open Apps", "Speak a brief (New scene)", "Sketch a reference (New scene)", "Open Jobs (render queue)", "Open Files", "Open Tasks", "Open Settings", "Open More: apps, jobs, files, account", "Switch workspace", "Workspace: First project", "Workspace: Connect"])
       expect(within(palette).getByText(label)).toBeTruthy();
     expect(within(palette).getByText("Workspace: Connect").parentElement?.textContent).toContain("g then c");
   });
@@ -160,7 +160,7 @@ describe("More", () => {
 describe("New scene", () => {
   it("in More closes the panel, opens the creation sheet over Scenes and returns focus to More on Esc", async () => {
     serve(user);
-    open("/draw");
+    open("/files");
     const more = await screen.findByRole("button", { name: /^More: / });
     fireEvent.click(more);
     const row = within(await screen.findByRole("navigation", { name: "More" })).getByTestId("menu-new-scene");

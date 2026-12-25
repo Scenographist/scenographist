@@ -70,7 +70,6 @@ const ROUTE_LABELS: Record<string, string> = {
   apps: "Apps",
   files: "Files",
   tasks: "Tasks",
-  voice: "Voice",
   draw: "Draw",
   settings: "Settings",
 };
