@@ -9,11 +9,11 @@ import { RECONCILIATION_REQUIRED, type Quality } from "../../shared/dress";
 import type { GenerationMessage, GenerationRequest } from "../queue";
 import { toJob, type JobRow } from "../db/rows";
 import { id, now } from "../lib/ids";
-import { ApiError, notFound } from "../lib/errors";
+import { ApiError, capabilityRefused, notFound } from "../lib/errors";
 import { requiresReconciliation } from "../lib/job-reconciliation";
 import { assertProvider, isProviderId, type ProviderId } from "./providers";
 import { requireAdapter } from "./adapters";
-import { priceFor } from "./pricing";
+import { priceFor, studioJobs } from "./pricing";
 
 export interface JobInput {
   userId: string;
@@ -42,6 +42,8 @@ export function quoteJob(env: Env, request: GenerationRequest) {
   assertProvider(provider, undefined, kind);
   requireAdapter(env, kind, provider);
   const q = quality(request);
+  if (q && !studioJobs.approved)
+    throw capabilityRefused("This has no approved price yet. Nothing was sent or charged.", `generation.${kind}.${provider}`, "price_missing");
   return {
     kind,
     provider,
