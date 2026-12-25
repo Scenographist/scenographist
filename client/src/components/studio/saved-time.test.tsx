@@ -1,5 +1,5 @@
 import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Scene } from "@shared/scene";
 import { defaultTakeCamera } from "@shared/takes";
@@ -41,6 +41,23 @@ it("asks nothing for a scene that was never edited, and survives a refused read"
   const second = renderHook(() => useSavedAt(scene(3), true), { wrapper });
   await waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
   expect(second.result.current).toBeUndefined();
+});
+
+it("asks nothing of its own while a panel on the page reads the same list", async () => {
+  const { client, wrapper } = setup();
+  const own = vi.fn(() => Promise.resolve(Response.json([])));
+  vi.stubGlobal("fetch", own);
+  const history = vi.fn(async () => { await new Promise((done) => setTimeout(done, 20)); return [{ revision: 4, time: "2026-12-24T10:00:00.000Z" }]; });
+  const takes = vi.fn(async () => ({ takes: [{ id: "t3", number: 3 }] }));
+  const { result } = renderHook(() => {
+    useQuery({ queryKey: ["/api/scenes/s/ops?since=0"], queryFn: history });
+    useQuery({ queryKey: ["/api/scenes/s/takes"], queryFn: takes });
+    return [useSavedAt(scene(4), true), useSourceTake(scene(4, "t3"))];
+  }, { wrapper });
+  await waitFor(() => expect(result.current).toEqual(["2026-12-24T10:00:00.000Z", 3]));
+  expect(own).not.toHaveBeenCalled();
+  expect(history).toHaveBeenCalledTimes(1);expect(takes).toHaveBeenCalledTimes(1);
+  expect(client.isFetching()).toBe(0);
 });
 
 it("names the take the scene came from, reads the list once for each take, and not on a job event", async () => {

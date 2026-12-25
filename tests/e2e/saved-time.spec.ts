@@ -58,8 +58,11 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }, {
   if (phone) expect(await page.getByRole('heading', { level: 1 }).evaluate((el) => el.clientWidth)).toBeGreaterThanOrEqual(small ? 60 : 120);
   await shot('field');
   if (!phone) {
+    asked.length = 0;
     await page.goto(`/studio/${scene.id}?workspace=advanced`);
     await expect(page.getByTestId('studio-saved')).toHaveText(said('Saved', (await last()).time, ` · from take ${next.number}`));
+    // The history on the page has the time: no request of its own.
+    expect(asked.filter((url) => !url.endsWith('?since=0'))).toEqual([]);
     await shot('advanced');
     // The row keeps its height through an edit, or the canvas jumps.
     for (const width of [1024, 1200, 1280, 1366]) {
