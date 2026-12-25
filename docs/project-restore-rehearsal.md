@@ -37,7 +37,8 @@ Everything happens while the restored copy is closed to people, tools and queues
 
 | What | What the plan does |
 | --- | --- |
-| Scenes | Numbered one above the highest revision ever issued. The Worker's normal 409 then refuses every older editor. Content is unchanged. |
+| Scenes | Numbered one above the highest revision ever issued. The Worker's normal 409 then refuses every older editor. Content and the time of the last edit are unchanged. |
+| Projects and scenes in Recently deleted | Nothing. The runner holds until the copy has them there too: [restore-maintenance.md](restore-maintenance.md#recently-deleted). |
 | Brief draft | The same, by draft version. A draft discarded since the backup stays discarded. |
 | Deleted files, scenes, chats and tasks | Removed again, unless the file was uploaded again later. Any object the manifest does not list is removed too. |
 | Revoked review links and tokens | Revoked again. |
@@ -107,6 +108,8 @@ hand. It also deletes a chat and a task, and deletes a file and uploads it again
 - **A password reset after the backup is undone.** The old password works again, even if
   it was stolen. Nothing outside the database records a reset, so decide before opening
   whether everyone must choose a new one.
+- **What was in Recently deleted is known only from the database being replaced.** If it cannot be
+  read, a named person settles it for each account.
 - **Subscriptions and Stripe events** go back with D1 and must be reconciled with Stripe.
 - **Runs started after the backup** have no restored row, so their cost is missing
   from usage figures. Take it from the provider's own records.

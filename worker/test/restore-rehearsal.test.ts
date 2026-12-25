@@ -540,7 +540,8 @@ async function twoAccounts() {
   const closedAt = new Date().toISOString();
   await sweepRevocations(env, Date.now());
   await restore(taken);
-  const run: RestoreRun = { target: "local", takenAt: at, closedAt, revisionsKeptSince: at, authority: operators, now: Date.now(), projects };
+  const run: RestoreRun = { target: "local", takenAt: at, closedAt, revisionsKeptSince: at, authority: operators, now: Date.now(), projects,
+    recentlyDeletedCheckedBy: { [owner.id]: "validator", [neighbour.id]: "validator" } };
   return { w, neighbour, scene, taken, run };
 }
 const everything = async () => JSON.stringify(await copy(), (_, v) => v instanceof ArrayBuffer ? [...new Uint8Array(v)] : v);
@@ -620,7 +621,8 @@ it("runner: holds when one account's record alone was put back to just after the
   const closedAt = new Date().toISOString();
   await sweepRevocations(env, Date.now());
   await restore(taken);
-  const run: RestoreRun = { target: "local", takenAt, closedAt, revisionsKeptSince: takenAt, authority: operators, now: Date.now(), projects: [project] };
+  const run: RestoreRun = { target: "local", takenAt, closedAt, revisionsKeptSince: takenAt, authority: operators, now: Date.now(), projects: [project],
+    recentlyDeletedCheckedBy: { [owner.id]: "validator" } };
   const now = await snapshot(owner.id);
   await putBack();
   // The scenes were edited before the backup, the hourly run is recent and the length matches the backup: only the witness knows.
@@ -663,4 +665,57 @@ it("runner: does not treat credits as restored; a named person must have checked
     expect(await runRestore({ ...run, creditsCheckedBy }, stores())).toEqual({ state: "held", missing: need });
   expect(await everything()).toBe(before);
   expect((await runRestore({ ...run, creditsCheckedBy: { [owner.id]: "validator" } }, stores())).state).toBe("ready-to-open");
+});
+
+describe("Recently deleted, whose deletions can still be undone", () => {
+  // Migration 0041 of #965, which is not on this branch.
+  const columns = ["projects.deleted_at TEXT", "scenes.deleted_at TEXT", "scenes.deleted_with_project INTEGER NOT NULL DEFAULT 0"].map(c => c.split("."));
+  const later = "julianday(updated_at) > julianday(deleted_at) + 1.0 / 1440";
+  beforeEach(async () => { for (const [table, column] of columns) await env.DB.prepare(`ALTER TABLE ${table} ADD COLUMN ${column}`).run(); });
+  afterEach(async () => { for (const [table, column] of columns) await env.DB.prepare(`ALTER TABLE ${table} DROP COLUMN ${column.split(" ")[0]}`).run(); });
+  const mark = (table: string, id: string, at: string) => env.DB.prepare(`UPDATE ${table} SET deleted_at = ? WHERE id = ?`).bind(at, id).run();
+  const since = (records: Awaited<ReturnType<typeof readRestoreRecords>>, recentlyDeleted: string[] | null) => ({ ...records, recentlyDeleted });
+
+  it("reads each account's own, and finds none before the migration", async () => {
+    const { w, neighbour, scene } = await twoAccounts(), at = new Date().toISOString();
+    await mark("scenes", w.scene, at);
+    await mark("projects", scene.projectId, at);
+    expect((await readRestoreRecords(env, owner.id, [], env.DB)).recentlyDeleted).toEqual([`scene ${w.scene}`]);
+    expect((await readRestoreRecords(env, neighbour.id, [], env.DB)).recentlyDeleted).toEqual([`project ${scene.projectId}`]);
+    expect((await readRestoreRecords(env, owner.id, [])).recentlyDeleted).toBeNull();
+    for (const [table, column] of columns) await env.DB.prepare(`ALTER TABLE ${table} DROP COLUMN ${column.split(" ")[0]}`).run();
+    try {
+      expect((await readRestoreRecords(env, owner.id, [], env.DB)).recentlyDeleted).toEqual([]);
+    } finally {
+      for (const [table, column] of columns) await env.DB.prepare(`ALTER TABLE ${table} ADD COLUMN ${column}`).run();
+    }
+  });
+
+  it("runner: holds while the copy has one live, and keeps it deleted once it is marked again", async () => {
+    const { w, neighbour, scene, run } = await twoAccounts(), at = new Date().toISOString();
+    // What the maintenance Worker reads from the replaced database. The copy, from the backup, has all of it live.
+    const gone: Record<string, string[]> = { [owner.id]: [`scene ${w.scene}`, "scene made-after-the-backup"], [neighbour.id]: [`project ${scene.projectId}`] };
+    const live = stores({ records: async (userId, ids) => since(await readRestoreRecords(env, userId, ids), gone[userId]) });
+    const before = await everything(), why = "marked as deleted in the copy: it was in Recently deleted, and this backup has it live";
+    // A name does not answer this one: the item is known.
+    expect(await runRestore(run, live)).toEqual({ state: "held", missing: [`${w.project}: scene ${w.scene} ${why}`, `${scene.projectId}: project ${scene.projectId} ${why}`] });
+    expect(await everything()).toBe(before);
+
+    await mark("scenes", w.scene, at);
+    await mark("projects", scene.projectId, at);
+    // The runner is used well after the deletion.
+    expect(await runRestore({ ...run, now: Date.now() + 3_600_000 }, live)).toMatchObject({ state: "ready-to-open", sceneRevisions: { [w.scene]: 13 } });
+    const kept = async (table: string) => (await env.DB.prepare(`SELECT id, ${later} AS worked_on FROM ${table} WHERE deleted_at IS NOT NULL`).all()).results;
+    expect(await kept("projects")).toEqual([{ id: scene.projectId, worked_on: 0 }]);
+    // #965's hourly sweep brings back what was saved after its deletion. Renumbering is not that.
+    expect(await kept("scenes")).toEqual([{ id: w.scene, worked_on: 0 }]);
+  });
+
+  it("runner: needs a named person when the replaced database cannot be read", async () => {
+    const { w, neighbour, scene, run } = await twoAccounts(), before = await everything();
+    const need = (project: string, user: string) => `${project}: a person who settled what account ${user} had in Recently deleted: the replaced database could not be read`;
+    expect(await runRestore({ ...run, recentlyDeletedCheckedBy: undefined }, stores())).toEqual({ state: "held", missing: [need(w.project, owner.id), need(scene.projectId, neighbour.id)] });
+    expect(await runRestore({ ...run, recentlyDeletedCheckedBy: { [owner.id]: "validator", [neighbour.id]: " " } }, stores())).toEqual({ state: "held", missing: [need(scene.projectId, neighbour.id)] });
+    expect(await everything()).toBe(before);
+  });
 });

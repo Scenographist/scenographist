@@ -24,11 +24,25 @@ the records must be read from the live objects, not from a copy.
 - **Credits are not restored.** Charges made after the backup come back as credits, and credits
   bought since are missing. The runner holds for every account with a wallet until
   `creditsCheckedBy` names the person who compared it with the provider's and Stripe's records.
+- **Something in Recently deleted does not come back live.** See [below](#recently-deleted).
 - **One account at a time is possible only in an isolated copy** from which the other
   accounts were removed first. The live objects of other accounts are not read or changed.
 - **`ready-to-open` is not opening.** A named person opens.
 - **`stopped` means changed but not as planned.** Start again from the backup in an empty
   target. Continuing on the changed copy is refused.
+
+## Recently deleted
+
+A project or scene in Recently deleted (#353, migration 0041) has no entry in the withdrawal
+record until it is deleted for good, because the person can still undo it. A backup from before
+the deletion has it live, with its review links and project tokens working.
+
+- **The replaced database can be read** (`LIVE_DB`): the runner names each such item and holds.
+  In the closed copy, set its `deleted_at` (for a scene also `deleted_with_project`) to the values
+  in the replaced database, then run again. Its owner can still undo the deletion after opening.
+- **It cannot be read:** the runner holds until `recentlyDeletedCheckedBy` names, for each account,
+  the person who settled it. That name does not release an item that is known to be deleted.
+- **The backup is older than migration 0041:** apply the migrations to the copy first.
 
 ## Before the owner turns it on
 
@@ -45,4 +59,4 @@ Afterwards set `RESTORE_READS` to `"off"`, or delete this Worker. It owns no obj
 deleting it loses nothing.
 **Do not add a class or a migration to it**: it must only ever borrow the main Worker's.
 The database binding can technically write. Cloudflare has no read-only binding for D1; this
-code only runs one `SELECT`.
+code only runs two `SELECT`s.

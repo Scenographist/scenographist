@@ -15,7 +15,7 @@ const backup = { projectId: "p", revision: 9, sceneDigest: "b".repeat(64), histo
 const point: RestorePoint = { userId: "u", takenAt: day(10), closedAt: day(20), revisionsKeptSince: day(1) };
 const records = (entries: WithdrawalEntry[], more: Partial<RestoreRecords> = {}): RestoreRecords => ({
   readAt: day(21), history: { entries, prunedThrough: 3, through: 3 + entries.length },
-  coverage: { since: day(2), last: day(20) }, witnessedThrough: null, issuedRevisions: { s: 12 }, editedScenes: ["s"], registeredScenes: ["s"], liveRevisions: null, ...more,
+  coverage: { since: day(2), last: day(20) }, witnessedThrough: null, issuedRevisions: { s: 12 }, editedScenes: ["s"], registeredScenes: ["s"], liveRevisions: null, recentlyDeleted: null, ...more,
 });
 const usual = [entry(4, "file", "a", { projectId: "p" }), entry(5, "review-link", "l")];
 const scenes = [{ id: "s", revision: 9, editedAt: day(9) as string | null }];

@@ -1,6 +1,7 @@
 import type { Env } from "../env";
 import type { RestoredScene } from "../../scripts/drills/recovery-records";
 import type { RestoredState } from "../../scripts/drills/recovery-reopen";
+import { readRecentlyDeleted } from "./restore-records";
 import { sha256Hex } from "../../shared/export/take-publication";
 
 /**
@@ -10,7 +11,7 @@ import { sha256Hex } from "../../shared/export/take-publication";
  */
 export async function readRestoredState(
   env: Pick<Env, "DB" | "BUCKET">, userId: string, projectId: string,
-): Promise<RestoredState & { scenes: RestoredScene[] }> {
+): Promise<RestoredState & { scenes: RestoredScene[]; recentlyDeleted: string[] }> {
   const all = async <T>(sql: string, ...values: string[]) => (await env.DB.prepare(sql).bind(...values).all<T>()).results;
   const ids = async (sql: string, ...values: string[]) => (await all<{ id: string }>(sql, ...values)).map(r => r.id);
   const count = async (table: string) => (await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())!.n;
@@ -45,6 +46,7 @@ export async function readRestoredState(
     adminGrants: await ids("SELECT id FROM admin_grants WHERE revoked_at IS NULL AND user_id = ?", userId),
     sessions: await count("sessions"),
     recoveryLinks: await count("password_resets"),
+    recentlyDeleted: await readRecentlyDeleted(env.DB, userId),
     briefDraft: stored && { version: stored.version, discarded: !!stored.discarded },
   };
 }

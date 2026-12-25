@@ -97,8 +97,9 @@ export function planReopen(
     const next = above(scene.revision, current.sceneRevisions[scene.id]);
     if (next === null) { missing.push(`highest revision of scene ${scene.id}`); continue; }
     sceneRevisions[scene.id] = next;
-    run("UPDATE scenes SET revision = ?, graph = json_set(graph, '$.revision', ?), updated_at = ? WHERE id = ? AND revision = ?",
-      next, next, at, scene.id, scene.revision);
+    // Not updated_at: nobody worked on it, and the sweep of Recently deleted takes a later save for work and brings the item back.
+    run("UPDATE scenes SET revision = ?, graph = json_set(graph, '$.revision', ?) WHERE id = ? AND revision = ?",
+      next, next, scene.id, scene.revision);
   }
 
   const keep = (table: string, ids: string[], gone: string[]) => ids.filter(id => {

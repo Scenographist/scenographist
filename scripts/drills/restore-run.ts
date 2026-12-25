@@ -38,11 +38,16 @@ export interface RestoreRun {
    * credits bought since; nothing here can see or repair that.
    */
   creditsCheckedBy?: Readonly<Record<string, string>>;
+  /**
+   * Only when the replaced database cannot be read: who settled what each account had
+   * in Recently deleted, by user id. Nothing else kept that.
+   */
+  recentlyDeletedCheckedBy?: Readonly<Record<string, string>>;
 }
 export interface RestoreStores {
   /** Every project in the restored copy, and what works or can still run outside all of them. */
   scope(): Promise<{ projects: { id: string; userId: string }[]; outside: string[]; creditAccounts: string[] }>;
-  observe(userId: string, projectId: string): Promise<RestoredState & { scenes: RestoredScene[] }>;
+  observe(userId: string, projectId: string): Promise<RestoredState & { scenes: RestoredScene[]; recentlyDeleted: string[] }>;
   /** From the live objects, through the maintenance Worker. Throws rather than answer in part. */
   records(userId: string, sceneIds: string[]): Promise<RestoreRecords>;
   /** All statements of all projects, in one transaction. */
@@ -77,8 +82,15 @@ export async function runRestore(run: RestoreRun, stores: RestoreStores): Promis
     for (const backup of run.projects) {
       const { userId, manifest } = backup, hold = (items: string[]) => missing.push(...items.map(m => `${manifest.projectId}: ${m}`));
       const restored = await stores.observe(userId, manifest.projectId);
+      const records = await stores.records(userId, restored.scenes.map(s => s.id));
+      if (!records.recentlyDeleted && !run.recentlyDeletedCheckedBy?.[userId]?.trim())
+        hold([`a person who settled what account ${userId} had in Recently deleted: the replaced database could not be read`]);
+      // Marked again in the copy, it is closed to everyone and its owner can still undo the deletion.
+      const back = [`project ${manifest.projectId}`, ...restored.scenes.map(s => `scene ${s.id}`)]
+        .filter(item => records.recentlyDeleted?.includes(item) && !restored.recentlyDeleted.includes(item));
+      hold(back.map(item => `${item} marked as deleted in the copy: it was in Recently deleted, and this backup has it live`));
       const read = fromRecords(manifest, { userId, takenAt: run.takenAt, closedAt: run.closedAt, revisionsKeptSince: run.revisionsKeptSince },
-        await stores.records(userId, restored.scenes.map(s => s.id)), restored.scenes, backup.decisions, backup.highest);
+        records, restored.scenes, backup.decisions, backup.highest);
       if (read.state === "held") { hold(read.missing); continue; }
       const verified = prepareIsolatedRestore(read.backup, { projectId: manifest.projectId, ...run.authority, ...read.history }, backup.observedSceneDigest, run.now);
       if (verified.state === "held") { hold(["three different people, fresh evidence, a matching scene, and a project that was not deleted since"]); continue; }
