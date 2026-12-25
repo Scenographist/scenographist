@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { env } from "cloudflare:test";
 import { resetDatabase, registerUser, request, requestAs, json, type TestUser } from "./helpers";
 
@@ -95,6 +95,44 @@ describe("generation validation", () => {
     );
     expect(res.status).toBe(503);
     expect(((await res.json()) as { error: string }).error).toMatch(/not available/i);
+  });
+});
+
+describe("image iteration", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const model = (images: (string | undefined)[]) => {
+    const prompts: string[] = [];
+    vi.spyOn(env.AI, "run").mockImplementation((async (_name: string, input: { prompt?: string }) => {
+      if (input.prompt === undefined) return { response: "" }; // the text model that refines a prompt
+      prompts.push(input.prompt);
+      return { image: images.shift() };
+    }) as unknown as typeof env.AI.run);
+    return prompts;
+  };
+  const versions = async (projectId: string) => (await env.DB.prepare("SELECT * FROM project_versions WHERE project_id = ?").bind(projectId).all()).results;
+
+  it("asks for the change, stores the picture for its owner and records one version", async () => {
+    const alice = await registerUser("alice@example.com"), bob = await registerUser("bob@example.com");
+    const project = await createProject(alice), before = await versions(project.id);
+    const prompts = model([btoa("synthetic picture")]);
+    const res = await requestAs(alice, "/api/iterate", json("POST", { projectId: project.id, basePrompt: "A low stage", changes: "Add two columns" }));
+    const body = (await res.json()) as { success: boolean; result: { url: string }; version: { id: string } };
+    expect([res.status, body.success]).toEqual([200, true]);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("A low stage");
+    expect(prompts[0]).toContain("Add two columns");
+    expect(await (await requestAs(alice, body.result.url)).text()).toBe("synthetic picture");
+    expect((await requestAs(bob, body.result.url)).ok).toBe(false);
+    const added = (await versions(project.id)).filter((v) => !before.some((b) => b.id === v.id));
+    expect(added.map((v) => v.id)).toEqual([body.version.id]);
+  });
+
+  it("records no version when the model returns no picture", async () => {
+    const alice = await registerUser("alice@example.com"), project = await createProject(alice), before = await versions(project.id);
+    model([undefined]);
+    const res = await requestAs(alice, "/api/iterate", json("POST", { projectId: project.id, basePrompt: "A low stage", changes: "Add two columns" }));
+    expect(res.status).toBe(503);
+    expect(await versions(project.id)).toEqual(before);
   });
 });
 
