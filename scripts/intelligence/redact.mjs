@@ -37,7 +37,7 @@ const COOKIES = (() => {
   const pairs = (char) => `(?=(?:\\[REDACTED:|${char('\\s=;')}{0,512};|${char('\\s=;@')}{1,64}@)${char('=')}{0,512}=|${char('\\s=;')}{1,512}=)`;
   const body = (stop) => pairs((not) => `(?:(?!${stop})[^\\r\\n${not}])`) + `(?:(?!${stop})[^\\r\\n])+`;
   const quoted = [['\\\\"', '\\\\"'], ["\\\\'", "\\\\'"], ['(?<!\\\\)"', '(?<!\\\\)"'], ["(?<!\\\\)'", "(?<!\\\\)'"]].map(([open, close]) => `(?<=${open})${body(close)}`);
-  const bare = `(?![\\s\\\\"'])(?<!["'])${body('[\\r\\n]')}`;
+  const bare = `(?![\\s\\\\"'])(?<!["'])${body('[\\r\\n]')}(?:\\r?\\n[ \\t]+[^\\r\\n]+)*`;
   return new RegExp(`((?:\\bcookie(?:\\\\?["'])?[ \\t]{0,8}:|HTTP_COOKIE[ \\t]{0,8}[:=])[ \\t]{0,64}(?:\\\\?["'])?)(?:${[...quoted, bare].join('|')})`, 'gi');
 })();
 
@@ -52,8 +52,49 @@ const ASSIGNMENTS = (() => {
   const end = `(?:\\s|$|[,;&](?:[\\s"'\\\\]|$|[A-Za-z0-9_.%-]{1,64}[=:])|\\\\?["'](?:[\\s,;:&|)\\]}>]|$))`;
   const bare = `(?<!["'])(?!\\s|\\\\?["'])(?!${mark}${end})(?:(?!${end})\\S){4,}`;
   const name = '[A-Za-z0-9_.-]{0,64}(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|credential)s?';
-  return new RegExp(`\\b(${name}(?:\\\\?["'])?\\s{0,8}[:=]\\s{0,8}(?:\\\\?["'])?)(?:${[...quoted, bare].join('|')})`, 'gi');
+  return new RegExp(`\\b(${name}(?:\\\\?["'])?\\s{0,64}[:=]\\s{0,64}(?:\\\\?["'])?)(?:${[...quoted, bare].join('|')})`, 'gi');
 })();
+
+// The same assignments in spellings ASSIGNMENTS does not read. They are rare and
+// hard to read safely, so the value goes to its matching quote, or else to the
+// next space, whatever it holds.
+const [MULTILINE, ENCODED, FLAGS] = (() => {
+  const mark = '\\[REDACTED:[a-z0-9-]{1,32}\\]';
+  const plain = '\\\\?["\']';
+  // Escaped more than once, a \u escape, a backtick, an HTML entity or percent-encoded (once or more).
+  const odd = '(?:\\\\{2,16}["\']|\\\\{0,16}(?:`|u002[27])|&(?:quot|apos|#39|#x27|#34|#x22);|%(?:25){0,4}2[27])';
+  const oddSeparator = '(?:=>|:=|[\uff1a\uff1d]|\\\\{1,16}u003[ad]|&#(?:58|61|x3a|x3d);|%(?:25){0,4}3[ad])';
+  const words = 'password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential';
+  const prefix = '[A-Za-z0-9_.%-]{0,64}';
+  const name = `${prefix}(?:${words})s?`;
+  const space = '\\s{0,64}';
+  // "pass", "auth" and "session_id" are ordinary words too: only with "=" and a value that has a digit.
+  const more = `(?:${prefix}(?:passphrase|passcode)s?(?:${plain}|${odd})?${space}(?:[:=]|${oddSeparator})|(?:[A-Za-z0-9]{1,32}[_-]){0,4}(?:pass|auth|session[_-]?id)${space}=(?=${space}\\S{0,255}[0-9]))`;
+  const quoted = (open) => `(?<open>${open})(?!${mark}(?:\\k<open>|[\\r\\n]|$))(?:(?!(?<!\\\\)\\k<open>)[\\s\\S]){4,}`;
+  const bare = `(?!${odd}|${plain}|\\s|${mark}(?:[\\s"',;&)\\]}\\\\]|$))\\S{4,}`;
+  const any = `(?:${quoted(`${odd}|${plain}`)}|${bare})`;
+  const block = `[|>][+-]?[ \\t]{0,64}(?:\\r?\\n[ \\t]+[^\\s][^\\r\\n]*)+`;
+  const lines = `(?<open>["'])(?=[^"'\\r\\n]*\\r?\\n)(?:(?!(?<!\\\\)\\k<open>)[\\s\\S])+(?=\\k<open>(?:[\\s,;:&|)\\]}>]|$))`;
+  return [
+    `(\\b${name}(?:${plain})?[ \\t]{0,64}[:=][ \\t]{0,64})(?:${block}|${lines})`,
+    `(\\b(?:${name}(?:${odd}${space}(?:[:=]|${oddSeparator})|(?:${plain})?${space}(?:${oddSeparator}|[:=](?=${space}${odd})))|${more})${space})${any}`,
+    `(?<![\\w-])(--?${name}[ \\t]{1,8}(?=[^\\s]{0,255}[0-9])(?!-)|(?:-u|--user)[ =]{1,4}["']?[^\\s:"']{1,256}:)${any}`,
+  ].map((source) => new RegExp(source, 'gi'));
+})();
+
+/** Hides "user:password" in a run of text without spaces, to its last "@". "host:8080/" is a port, not a password. Null: nothing to hide. */
+function hideUserinfo(run) {
+  const at = run.lastIndexOf('@');
+  if (at < 0) return null;
+  for (const m of run.slice(0, at).matchAll(/[a-z][a-z0-9+.-]{0,31}:\/\//gi)) {
+    const start = m.index + m[0].length;
+    const userinfo = run.slice(start, at);
+    if (isMark(userinfo)) return null;
+    const [host] = /^[^/?#:@]*/.exec(userinfo);
+    if (userinfo[host.length] === ':' && !/^:[0-9]{1,5}[/?#]/.test(userinfo.slice(host.length, host.length + 7))) return run.slice(0, start) + MARK('url-credentials') + run.slice(at);
+  }
+  return null;
+}
 
 /**
  * Ordered: specific shapes first, then header and URL credentials, then
@@ -63,18 +104,18 @@ const ASSIGNMENTS = (() => {
  * linear time (redact.test.mjs measures it).
  */
 export const PATTERNS = Object.freeze([
-  { kind: 'private-key', re: /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----(?:[\s\S]{0,16384}?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|[\s\S]{0,16384})/g },
-  { kind: 'github-token', re: /(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})/g },
+  { kind: 'private-key', re: /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|[\s\S]*)/g },
+  { kind: 'github-token', re: /(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})/g },
   { kind: 'aws-access-key', re: /(?<![A-Za-z0-9])(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|AIPA)[A-Z0-9]{16}(?![A-Za-z0-9])/g },
-  { kind: 'slack-token', re: /(?<![A-Za-z0-9])(?:xox[abposr]|xapp)-[A-Za-z0-9-]{10,255}/g },
-  { kind: 'api-key', re: /(?<![A-Za-z0-9])sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,255}\b/g },
-  { kind: 'stripe-key', re: /(?<![A-Za-z0-9])(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,255}/g },
-  { kind: 'webhook-secret', re: /(?<![A-Za-z0-9])whsec_[A-Za-z0-9+/=_-]{16,255}/g },
-  { kind: 'gitlab-token', re: /(?<![A-Za-z0-9])glpat-[A-Za-z0-9_.-]{16,255}/g },
-  { kind: 'cloudflare-token', re: /(?<![A-Za-z0-9])cf(?:ut|at|k)_(?=[A-Za-z_-]{0,255}[0-9])[A-Za-z0-9_-]{20,255}/g },
+  { kind: 'slack-token', re: /(?<![A-Za-z0-9])(?:xox[abposr]|xapp)-[A-Za-z0-9-]{10,}/g },
+  { kind: 'api-key', re: /(?<![A-Za-z0-9])sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}/g },
+  { kind: 'stripe-key', re: /(?<![A-Za-z0-9])(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}/g },
+  { kind: 'webhook-secret', re: /(?<![A-Za-z0-9])whsec_[A-Za-z0-9+/=_-]{16,}/g },
+  { kind: 'gitlab-token', re: /(?<![A-Za-z0-9])glpat-[A-Za-z0-9_.-]{16,}/g },
+  { kind: 'cloudflare-token', re: /(?<![A-Za-z0-9])cf(?:ut|at|k)_(?=[A-Za-z_-]{0,255}[0-9])[A-Za-z0-9_-]{20,}/g },
   { kind: 'google-api-key', re: /(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}/g },
   { kind: 'npm-token', re: /(?<![A-Za-z0-9])npm_[A-Za-z0-9]{36}/g },
-  { kind: 'jwt', re: /(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{8,4096}\.eyJ[A-Za-z0-9_-]{8,8192}\.[A-Za-z0-9_-]{8,4096}/g },
+  { kind: 'jwt', re: /(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{16,}(?:\.[A-Za-z0-9_-]+){0,4}/g },
   {
     kind: 'cookie-header',
     re: COOKIES,
@@ -87,9 +128,19 @@ export const PATTERNS = Object.freeze([
     re: new RegExp(`\\b((?:proxy-)?authorization["']?\\s{0,8}[:=]\\s{0,8}["']?(?:bearer|basic|token|digest)\\s{1,8})${NOT_MARK}[^\\s"',;]+`, 'gi'),
     keep: 1,
   },
+  // Any other scheme, or none, may hold several values (Digest, AWS4): all of it goes, to the closing quote or the end of the line.
+  {
+    kind: 'authorization-value',
+    re: /\b((?:proxy-)?authorization\\{0,16}["']?\s{0,8}[:=]\s{0,8}\\{0,16}["']?)(?!\s|\\{0,16}["'])(?!(?:bearer|basic|token|digest)\s{1,8}\[REDACTED:[a-z0-9-]{1,32}\](?:\s|$|\\{0,16}["'](?:[\s,;:)}\]]|$)))(?!\[REDACTED:[a-z0-9-]{1,32}\](?:["'\\\r\n]|$))(?=[^\r\n]{0,512}(?:[0-9]|\[REDACTED:))(?:(?<=["'])(?:(?!(?<=["'])["']|\\{0,16}["']\s{0,8}(?:[,}\]\r\n]|$))[^\r\n])+|(?<!["'])[^\r\n]+)/gi,
+    keep: 1,
+  },
   // A bare "Bearer <token>". A token has a digit; prose after the word does not.
   { kind: 'bearer-token', re: new RegExp(`\\b(bearer\\s{1,8})${NOT_MARK}(?=[A-Za-z._~+/=-]{0,255}[0-9])[A-Za-z0-9._~+/=-]{20,}`, 'gi'), keep: 1 },
-  { kind: 'url-credentials', re: new RegExp(`\\b([a-z][a-z0-9+.-]{0,31}://)${NOT_MARK}[^\\s/:@]{1,256}:[^\\s/@]{1,256}@`, 'gi'), keep: 1, suffix: '@' },
+  // Read run by run: a password may hold "/" or "@" unescaped, and looking for the last "@" from every "://" is not linear.
+  { kind: 'url-credentials', re: /[^\s"'<>]+/g, replace: hideUserinfo },
+  { kind: 'multiline-assignment', re: MULTILINE, keep: 1 },
+  { kind: 'encoded-assignment', re: ENCODED, keep: 1 },
+  { kind: 'flag-value', re: FLAGS, keep: 1 },
   {
     kind: 'assignment',
     re: ASSIGNMENTS,
@@ -107,15 +158,25 @@ const snake = (key) => key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[-.\s
 
 export const isSensitiveKey = (key) => SENSITIVE_KEY.test(snake(key));
 
-/** Redacts one string. Returns { text, redactions: { kind: count } }. */
+/**
+ * Redacts one string. Returns { text, redactions: { kind: count } }. A mark left
+ * by a later pattern can show an earlier one that its value goes on, so it reads
+ * again until nothing changes: assertNoSecrets then agrees with it.
+ */
 export function redactString(text) {
   const redactions = {};
   let out = text;
-  for (const { kind, re, keep, suffix = '' } of PATTERNS) {
-    out = out.replace(re, (...m) => {
-      redactions[kind] = (redactions[kind] ?? 0) + 1;
-      return (keep ? m[keep] : '') + MARK(kind) + suffix;
-    });
+  for (let pass = 0; pass < 5; pass++) {
+    const before = out;
+    for (const { kind, re, keep, replace } of PATTERNS) {
+      out = out.replace(re, (...m) => {
+        const own = replace?.(m[0]);
+        if (own === null) return m[0];
+        redactions[kind] = (redactions[kind] ?? 0) + 1;
+        return own ?? (keep ? m[keep] : '') + (m.at(-1)?.open ?? '') + MARK(kind);
+      });
+    }
+    if (out === before) break;
   }
   return { text: out, redactions };
 }
