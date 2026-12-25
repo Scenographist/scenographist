@@ -118,7 +118,7 @@ export function WorkspaceSwitch({ value, onChange, guidedRef, advancedRef, class
 
 export function GuidedStudio({
   scene, selected, tool, mobile, onSelect, setSelected, onEdit, disabled, assetUrl, history,
-  connection, refusedMessage, refusedBanner, view, onViewChange, goTo, onCamera, onWorkspace, onNext,
+  connection, refusedMessage, refusedBanner, restored, view, onViewChange, goTo, onCamera, onWorkspace, onNext,
   tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, notice, first, measured = null, onMeasured, savedAt, take,
 }: {
   scene: Scene;
@@ -134,6 +134,8 @@ export function GuidedStudio({
   connection: string;
   refusedMessage?: string;
   refusedBanner?: ReactNode;
+  /** Selected again as the scene opened, not chosen: the list shows it, and its panel stays shut. */
+  restored?: MutableRefObject<string | null>;
   view: GuidedView;
   onViewChange: (view: GuidedView) => void;
   goTo?: CameraPose & { key: string };
@@ -233,8 +235,9 @@ export function GuidedStudio({
   // brings the object back, until something else is selected (#5).
   const firstAdd = useRef<string | null>(mobile && object ? object.id : null);
   useEffect(() => {
-    setPanelOpen(!!object && quietId.current !== object.id && firstAdd.current !== object.id);
+    setPanelOpen(!!object && quietId.current !== object.id && firstAdd.current !== object.id && restored?.current !== object.id);
     quietId.current = null;
+    if (object && restored) restored.current = null;
     if (!(selected.length === 1 && selected[0] === firstAdd.current)) firstAdd.current = null;
     setPlacing(false);
     setRenaming(false);

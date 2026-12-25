@@ -66,6 +66,14 @@ the room that is left, and the actions at the bottom stay. Close, Esc or a swipe
 down on a sheet's top closes it, and the list is there again. A size typed and not
 left is saved by a swipe, as by Close.
 
+## The selection when a scene opens again (#149, #543)
+
+Guided, Field and Advanced open a scene with what was selected in it last: in this
+tab after a reload, and otherwise from this device, for the last 20 scenes of the
+account. Only object IDs are stored, in the browser; objects that are gone are left
+out, and a link to an object wins. In Guided it is selected in the list with its
+panel shut, because nobody just chose it.
+
 ## Large text on a phone (#137)
 
 From 1.5 times the usual text size the words need the screen. The top bar keeps
