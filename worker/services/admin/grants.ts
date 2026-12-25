@@ -8,6 +8,7 @@
  * an ordinary user, which closes the hole where an account first registered
  * with a password is later linked to Google while the password still works.
  */
+import { endAccessStatements } from "../access-end";
 import { recordRevoked } from "../withdrawals";
 import type { Env, SessionAuth } from "../../env";
 import { ApiError, badRequest, forbidden, notFound } from "../../lib/errors";
@@ -265,9 +266,8 @@ const USABLE_GRANT = `admin_grants g JOIN users u ON u.id = g.user_id
  */
 export async function revokeAdmin(env: Env, actor: Actor, targetUserId: string, reason: string) {
   const at = now();
-  const revokedNow = "EXISTS (SELECT 1 FROM admin_grants WHERE user_id = ? AND revoked_at = ? AND revoked_by = ?)";
-  const thisRevocation = [targetUserId, at, actor.userId];
-  const [updated, , tokens] = await env.DB.batch<GrantRow & { id: string }>([
+  const revokedNow = "SELECT user_id FROM admin_grants WHERE user_id = ? AND revoked_at = ? AND revoked_by = ?";
+  const results = await env.DB.batch<GrantRow & { id: string }>([
     env.DB.prepare(
       `UPDATE admin_grants SET revoked_at = ?, revoked_by = ?, revoke_reason = ?
         WHERE user_id = ? AND revoked_at IS NULL
@@ -289,23 +289,15 @@ export async function revokeAdmin(env: Env, actor: Actor, targetUserId: string, 
       [],
       at,
     ),
-    env.DB.prepare(
-      `UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND ${revokedNow} RETURNING id`,
-    ).bind(at, targetUserId, ...thisRevocation),
-    env.DB.prepare(
-      `UPDATE oauth_refresh_tokens SET used_at = ? WHERE used_at IS NULL
-          AND token_id IN (SELECT id FROM api_tokens WHERE user_id = ?) AND ${revokedNow}`,
-    ).bind(at, targetUserId, ...thisRevocation),
-    env.DB.prepare(`DELETE FROM oauth_codes WHERE user_id = ? AND ${revokedNow}`).bind(targetUserId, ...thisRevocation),
-    env.DB.prepare(`DELETE FROM sessions WHERE user_id = ? AND ${revokedNow}`).bind(targetUserId, ...thisRevocation),
+    ...endAccessStatements(env.DB, revokedNow, [targetUserId, at, actor.userId]),
   ]);
-  const row = updated.results[0];
+  const row = results[0].results[0];
   if (row) {
     await recordRevoked(
       env,
       row.user_id,
       { kind: "admin-grant", id: row.id },
-      ...tokens.results.map((t) => ({ kind: "api-token" as const, id: t.id })),
+      ...results[results.length - 1].results.map((t) => ({ kind: "api-token" as const, id: t.id })),
     );
     return toGrant(row);
   }

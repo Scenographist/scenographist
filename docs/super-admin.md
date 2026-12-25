@@ -176,9 +176,6 @@ Then check the audit trail (`GET /api/admin/audit`) shows exactly one
   Their account, projects and review links stay, and they can sign in again as
   an ordinary user. A refused revocation ends nothing. Revoking yourself signs
   you out too.
-  - Limit: an API token request that passed the session check just before the
-    revocation can still be saved just after it. Check the person's tokens if
-    this matters.
 - The actor's own authority is checked again **inside** each grant and revoke
   statement: the actor must still hold a usable grant bound to the Google
   subject their session was authenticated as. An actor revoked after

@@ -1,5 +1,6 @@
 /** Taking away admin access ends every session and connector or API token that person has. */
-import { env } from "cloudflare:test";
+import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
+import app from "../index";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { codeChallenge, randomToken } from "../auth/oauth";
 import { hashToken } from "../auth/session";
@@ -122,6 +123,34 @@ it("issues no token to a connection that was finishing while access was taken aw
   });
   await expect(exchangeCode({ ...env, DB }, pending)).rejects.toMatchObject({ code: "invalid_grant" });
   expect(interrupted).toBe(true);
+  expect(await rows("api_tokens", "user_id = ?", operator.id)).toBe(0);
+});
+
+it("saves no API token whose request had passed the session check when access was taken away", async () => {
+  let interrupted = false;
+  const prepare = (sql: string) => {
+    const statement = env.DB.prepare(sql);
+    if (!sql.startsWith("INSERT INTO api_tokens")) return statement;
+    return { bind: (...args: unknown[]) => ({
+      run: async () => {
+        interrupted = true;
+        await revokeAdmin(env, actor(), operator.id, "left");
+        return statement.bind(...args).run();
+      },
+    }) };
+  };
+  const ctx = createExecutionContext();
+  const res = await app.fetch(
+    new Request("https://example.com/api/tokens", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://example.com", Cookie: operator.cookie },
+      body: JSON.stringify({ label: "tool", clientKind: "blender" }),
+    }),
+    { ...env, DB: { prepare, batch: env.DB.batch.bind(env.DB) } as unknown as D1Database },
+    ctx,
+  );
+  await waitOnExecutionContext(ctx);
+  expect([interrupted, res.status]).toEqual([true, 401]);
   expect(await rows("api_tokens", "user_id = ?", operator.id)).toBe(0);
 });
 
