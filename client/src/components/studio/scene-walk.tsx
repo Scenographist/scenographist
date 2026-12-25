@@ -24,9 +24,11 @@ const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isCo
 /** A tap, or a click from a screen reader or a switch, moves for this long, in seconds of walking. */
 const TAP = 0.25;
 
-export function SceneWalk({ scene, mobile, onStop, onStart, announce, stopRef }: {
+export function SceneWalk({ scene, mobile, below = false, onStop, onStart, announce, stopRef }: {
   scene: Scene;
   mobile: boolean;
+  /** Under the scene rather than on it: large text on a phone. */
+  below?: boolean;
   onStop: () => void;
   /** Somebody is walking: there was a place to stand. */
   onStart?: () => void;
@@ -131,7 +133,7 @@ export function SceneWalk({ scene, mobile, onStop, onStart, announce, stopRef }:
 
   return (
     <div role="group" aria-label="Walking the scene" data-testid="scene-walk"
-      className={cn("absolute inset-x-2 bottom-2 z-30 mx-auto max-w-xl space-y-2 rounded-md border bg-background/95 p-2 text-xs", !mobile && "w-fit")}>
+      className={cn("space-y-2 bg-background/95 p-2 text-xs", below ? "border-t" : "absolute inset-x-2 bottom-2 z-30 mx-auto max-w-xl rounded-md border", !mobile && "w-fit")}>
       {blocked ? (
         <p role="alert">There is no free place to stand in this scene. Move or hide what fills it, then walk again.</p>
       ) : (
@@ -143,7 +145,7 @@ export function SceneWalk({ scene, mobile, onStop, onStart, announce, stopRef }:
       <div className="flex flex-wrap items-center gap-1">
         {!blocked && PADS.map(({ way, label, glyph }) => (
           <Button key={way} type="button" size="sm" variant={pressed.has(way) ? "secondary" : "outline"} aria-label={label} title={`${label}: hold, or tap for one step`}
-            className={cn("touch-none select-none", mobile ? "min-h-12 min-w-12 flex-1 text-base" : "min-w-9")}
+            className={cn("touch-none select-none", mobile ? "min-h-[48px] min-w-[48px] flex-1 text-base" : "min-w-9")}
             onContextMenu={(event) => event.preventDefault()}
             onPointerDown={(event) => { event.currentTarget.setPointerCapture?.(event.pointerId); press(way, true); }}
             onPointerUp={() => press(way, false)} onPointerCancel={() => press(way, false)} onLostPointerCapture={() => press(way, false)}
@@ -155,7 +157,7 @@ export function SceneWalk({ scene, mobile, onStop, onStart, announce, stopRef }:
             <span aria-hidden>{glyph}</span>
           </Button>
         ))}
-        <Button ref={stopRef} type="button" size="sm" className={cn("shrink-0", mobile && "min-h-12")} aria-keyshortcuts="Escape" onClick={onStop}>{blocked ? "Close" : "Stop walking"}</Button>
+        <Button ref={stopRef} type="button" size="sm" className={cn("shrink-0", mobile && "min-h-[48px]")} aria-keyshortcuts="Escape" onClick={onStop}>{blocked ? "Close" : "Stop walking"}</Button>
       </div>
       <p className={cn("text-muted-foreground", blocked && "hidden")}>
         {mobile ? "Hold a button, or tap for one step." : "W S or ↑ ↓ walk · A D sideways · Q E or ← → turn · Shift faster · Esc stops."} Generated models are walked round as boxes. Not an access or escape check.
