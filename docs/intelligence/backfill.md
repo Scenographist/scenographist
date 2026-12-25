@@ -93,6 +93,38 @@ finished attempt over it; a crash between the two leaves it. It is removed
 another process writes the attempt while this one downloads it,
 `writeCollection` refuses (`already-collected`) and the same check applies.
 
+### A store from before today's rules
+
+An older collector stored text files and redacted less. A stored file counts as
+collected only if today's rules would store exactly the same bytes. If not, the
+attempt is `store-outdated` and its files are left as they are.
+
+An attempt the checkpoint already calls collected is not read again by a normal
+run, so check the whole store once after a rule changes:
+
+```bash
+node scripts/intelligence/backfill.mjs <owner/name> --check <dir>
+```
+
+It reads only, needs no token and prints run and attempt numbers with a code,
+never contents. Exit 0: every attempt passes. 1: something does not, or there is
+nothing to check.
+
+**If an attempt is `store-outdated`**, treat the whole store as holding secrets:
+
+1. Stop anything that reads the store. Do not open or print its files.
+2. The owner moves it to a private place outside the repository and any backup
+   or sync, readable by them only (`chmod 700`).
+3. Run backfill into a new, empty directory, and run `--check` on that. An
+   artifact GitHub has already deleted comes back as a missing receipt, never as
+   a pass.
+4. The owner deletes the old store. If it may have held a real credential, they
+   replace that credential first: deleting a copy does not make it safe again.
+
+The check reads this store only. A copy made elsewhere, or a batch already sent
+to the ingestion Worker, has to be looked for separately. That Worker deletes
+nothing itself (ingestion.md).
+
 ### Retries and rate limits
 
 - **Transient failures are retried:** the request failed outright, `429`,
@@ -203,6 +235,7 @@ failures. There is no token and no network.
 | Crash between write and checkpoint recovered with no download, count from `_run.json`; a concurrent writer recovered | recovery and race tests |
 | Foreign store, wrong schema, run or attempt, or no artifact list is `store-mismatch`; an empty claim is removed and collected, a non-empty directory kept | mismatch and claim tests |
 | A partly restored attempt (a `record.json` or stored file missing or changed, a record for another outcome or attempt, an artifact name that is a path) is `store-mismatch` and left intact; repaired, it is recovered | partial-restore test |
+| An attempt holding a text file, a multi-line string or a value today's redaction would change is `store-outdated`, recovered or checked, and left intact | outdated-store test |
 | A symbolic link anywhere in the attempt, even to matching content, an unknown outcome, a wrong event ID, a member list that is not a list, an unsafe member path or an oversized file is `store-mismatch`; a record from before event IDs is recovered | recovery tests |
 | `503`/`429`/`502` retried with backoff; `404` and malformed lists not retried | retry tests |
 | Retries exhausted are recorded, retried by key on later invocations, and given up after 5 | retry tests |

@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { SCHEMA, CHECKPOINT_FILE, RECHECK_FILE, RECHECK_SCHEMA, readRecheck, backfill, backoff, readRunPage, readCheckpoint, writeCheckpoint, validateCheckpoint, emptyCheckpoint } from './backfill.mjs';
+import { SCHEMA, checkStore, CHECKPOINT_FILE, RECHECK_FILE, RECHECK_SCHEMA, readRecheck, backfill, backoff, readRunPage, readCheckpoint, writeCheckpoint, validateCheckpoint, emptyCheckpoint } from './backfill.mjs';
 import { LIMITS as BOUNDS } from './bounded-input.mjs';
 import { makeTransport, eventId, collectRun, writeCollection } from './collector.mjs';
 
@@ -1298,3 +1298,48 @@ test('the CLI refuses bad arguments without any network call', () => {
     assert.match(r.stderr, /^backfill: bad-request\n$/);
   }
 });
+
+test('a store from an older collector is outdated: neither recovered nor passed by the check', () =>
+  withStore(async (out) => {
+    const runs = [makeRun(331)];
+    await backfill({ transport: fakeApi(runs).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    assert.deepEqual(checkStore(out, REPO), { checked: 1, unknown: 0, problems: [] });
+    const base = join(out, '331', '1', 'report');
+    const record = JSON.parse(readFileSync(join(base, 'record.json'), 'utf8'));
+    const add = (path, text) => {
+      writeFileSync(join(base, 'files', path), text);
+      const member = { path, size: text.length, sha256: 'a'.repeat(64), stored: true, storedSha256: createHash('sha256').update(text).digest('hex') };
+      writeFileSync(join(base, 'record.json'), JSON.stringify({ ...record, members: [...record.members, member] }));
+    };
+    const token = ['ghp', 'A'.repeat(36)].join('_'); // synthetic
+    for (const [path, text] of [['old.log', 'plain\n'], ['old.txt', 'plain\n'], ['old.json', '{"log":"one\\ntwo"}\n'], ['old2.json', JSON.stringify({ note: token }) + '\n'], ['old.jsonl', JSON.stringify({ note: token }) + '\n']]) {
+      add(path, text);
+      // The checkpoint calls it collected, so only the check can find it.
+      const result = checkStore(out, REPO);
+      assert.deepEqual(result.problems, [{ key: '331/1', code: 'store-outdated' }], path);
+      const cli = spawnSync(process.execPath, [CLI, REPO, '--check', out], { encoding: 'utf8', env: { PATH: process.env.PATH } });
+      assert.deepEqual([cli.status, JSON.parse(cli.stdout), cli.stderr], [1, result, ''], path);
+    }
+    const before = snapshot(join(out, '331'));
+    const c = readCheckpoint(out, REPO);
+    delete c.attempts['331/1'];
+    writeCheckpoint(out, c);
+    const s = await backfill({ transport: fakeApi(runs).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    assert.deepEqual([s.recovered, s.failed], [[], [{ key: '331/1', code: 'store-outdated' }]]);
+    assert.deepEqual(snapshot(join(out, '331')), before, 'left as it is');
+    // A file no rule keeps, such as a script, was never stored by any collector.
+    add('run.sh', 'exit 0\n');
+    assert.equal(checkStore(out, REPO).problems[0].code, 'store-outdated');
+  }));
+
+test('the store check never passes an empty store, and counts what it does not know', () =>
+  withStore(async (out) => {
+    const cli = (...args) => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', env: { PATH: process.env.PATH } });
+    assert.equal(cli(REPO, '--check', out).status, 1);
+    await backfill({ transport: fakeApi([makeRun(332)]).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    assert.equal(cli(REPO, '--check', out).status, 0);
+    assert.deepEqual(checkStore(out, 'other/repo').problems, [{ key: '332/1', code: 'store-mismatch' }]);
+    mkdirSync(join(out, '332', '.2.abc.tmp'));
+    assert.deepEqual([checkStore(out, REPO).unknown, cli(REPO, '--check', out).status], [1, 1]);
+    for (const args of [[REPO, '--check'], [REPO, '--check', out, 'x'], ['bad', '--check', out]]) assert.equal(cli(...args).status, 2);
+  }));

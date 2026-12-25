@@ -137,8 +137,8 @@ recorded by hash only.
 **A log can still be stored in another form.** Written as JSON lines, as an
 array of lines, with its line breaks escaped twice or replaced, or encoded, it
 is not recognised as a log and is stored after pattern redaction. A store made
-before this rule keeps the text files it holds, and backfill accepts it: delete
-it and collect again.
+before this rule keeps the text files it holds. Backfill no longer accepts such
+an attempt: see "A store from before today's rules" in [backfill.md](backfill.md).
 
 Everything else, including every script, binary, image or HTML file, is
 recorded by hash and never written. A member that does not parse strictly is
