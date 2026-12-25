@@ -214,13 +214,16 @@ export async function launchRuntime({ gate, admission, registry, weightsRoot, ru
         const found = listeners(runtime.endpoint);
         const own = socketsOf(pid);
         if (found.length !== 1 || !found[0].exact || !own.includes(found[0].inode)) out.push('endpoint: the approved process is not the only one that listens there');
-        else if (runtime.endpoint.startsWith('unix:')) {
-          // The system lists the path a socket was bound to. Another one can since have been moved there.
-          const at = identity(lstatSync(runtime.endpoint.slice('unix:'.length), { bigint: true }));
-          if ((socketAs ??= at) !== at) out.push('endpoint: another socket has taken its place');
+        else {
+          if (runtime.endpoint.startsWith('unix:')) {
+            // The system lists the path a socket was bound to. Another one can since have been moved there.
+            const at = identity(lstatSync(runtime.endpoint.slice('unix:'.length), { bigint: true }));
+            if ((socketAs ??= at) !== at) out.push('endpoint: another socket has taken its place');
+          }
+          // Only once the approved one was seen: it may begin to listen between these two readings.
+          const all = listening();
+          if (own.some((inode) => all.has(inode) && inode !== found[0].inode)) out.push('endpoint: the runtime also listens somewhere else');
         }
-        const all = listening();
-        if (own.some((inode) => all.has(inode) && !found.some((f) => f.inode === inode))) out.push('endpoint: the runtime also listens somewhere else');
       } catch {
         out.push('runtime: the process cannot be inspected');
       }
