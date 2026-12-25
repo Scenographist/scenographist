@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { SCHEMA, checkStore, CHECKPOINT_FILE, RECHECK_FILE, RECHECK_SCHEMA, readRecheck, backfill, backoff, readRunPage, readCheckpoint, writeCheckpoint, validateCheckpoint, emptyCheckpoint } from './backfill.mjs';
 import { LIMITS as BOUNDS } from './bounded-input.mjs';
-import { makeTransport, eventId, collectRun, writeCollection } from './collector.mjs';
+import { makeTransport, eventId, collectRun, runRecordOf, storable, writeCollection } from './collector.mjs';
 
 test('a checkpoint that does not fit on the disk is an error, and the last good one stays', { skip: process.platform === 'win32' }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'backfill-full-'));
@@ -436,7 +436,9 @@ test('a stored attempt that is not this run is a failure, not a recovery', () =>
       assert.deepEqual(r.failed, [{ key: '401/1', code: 'store-mismatch' }], JSON.stringify(run));
     }
     // Five failures: the attempt is left for the owner, even once the store would match.
-    writeFileSync(join(out, '401', '1', '_run.json'), JSON.stringify({ schema: 'sceno.intelligence.collection/v1', repository: REPO, run: { id: '401', attempt: 1 }, artifacts: [] }));
+    const { transport } = fakeApi([makeRun(401)]);
+    const collected = await collectRun(transport, { repository: REPO, runId: '401', attempt: 1 });
+    writeFileSync(join(out, '401', '1', '_run.json'), JSON.stringify(runRecordOf({ ...collected, artifacts: [] })));
     const left = await backfill({ transport: fakeApi([makeRun(401)]).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
     assert.deepEqual([left.failed, left.recovered, left.gaveUp], [[], [], 1]);
     assert.deepEqual(readCheckpoint(out, REPO).attempts['401/1'], { state: 'failed', tries: 5, code: 'store-mismatch' });
@@ -506,7 +508,7 @@ test('a partly restored attempt is not recovered: each listed record and stored 
     const refused = [{ name: 'other', outcome: 'refused', problems: ['identity-mismatch'] }, { name: null, outcome: 'refused', problems: ['metadata-mismatch'] }];
     writeFileSync(join(base, '_run.json'), JSON.stringify({ ...r, artifacts: [...r.artifacts, ...refused] }));
     // So is a member that was not stored: there is no file to check.
-    writeFileSync(join(base, 'report', 'record.json'), JSON.stringify({ ...rec, members: [...rec.members, { path: 'tools/x.mjs', size: 1, sha256: 'x', stored: false, refused: 'not-text' }] }));
+    writeFileSync(join(base, 'report', 'record.json'), JSON.stringify({ ...rec, members: [...rec.members, { path: 'tools/x.mjs', size: 1, sha256: 'a'.repeat(64), stored: false }] }));
     forget();
     assert.deepEqual((await run()).recovered, ['311/1']);
     // A name that is not an artifact name is never joined into a path, even
@@ -1327,7 +1329,7 @@ test('a store from an older collector is outdated: neither recovered nor passed 
     const s = await backfill({ transport: fakeApi(runs).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
     assert.deepEqual([s.recovered, s.failed], [[], [{ key: '331/1', code: 'store-outdated' }]]);
     assert.deepEqual(snapshot(join(out, '331')), before, 'left as it is');
-    // A file no rule keeps, such as a script, was never stored by any collector.
+    // A type no rule keeps is not stored today either.
     add('run.sh', 'exit 0\n');
     assert.equal(checkStore(out, REPO).problems[0].code, 'store-outdated');
   }));
@@ -1343,3 +1345,44 @@ test('the store check never passes an empty store, and counts what it does not k
     assert.deepEqual([checkStore(out, REPO).unknown, cli(REPO, '--check', out).status], [1, 1]);
     for (const args of [[REPO, '--check'], [REPO, '--check', out, 'x'], ['bad', '--check', out]]) assert.equal(cli(...args).status, 2);
   }));
+
+test('the store check reports what the records do not list and what they should not say', () =>
+  withStore(async (out) => {
+    await backfill({ transport: fakeApi([makeRun(341)]).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    const attempt = join(out, '341', '1'), base = join(attempt, 'report');
+    const runText = readFileSync(join(attempt, '_run.json'), 'utf8'), recordText = readFileSync(join(base, 'record.json'), 'utf8');
+    const run = JSON.parse(runText), record = JSON.parse(recordText);
+    const token = ['ghp', 'A'.repeat(36)].join('_'); // synthetic
+    const write = (r, a) => { writeFileSync(join(attempt, '_run.json'), JSON.stringify(r)); writeFileSync(join(base, 'record.json'), JSON.stringify(a)); };
+    const cases = {
+      // Collectors before 20 December kept the record and files of a refused artifact.
+      'files of a refused artifact': () => write({ ...run, artifacts: run.artifacts.map((a) => ({ ...a, outcome: 'refused', problems: ['invalid-manifest'] })) }, { ...record, outcome: 'refused', problems: ['invalid-manifest'] }),
+      'a secret in a member name': () => write(run, { ...record, members: [...record.members, { path: `${token}.png`, size: 1, sha256: 'a'.repeat(64), stored: false }] }),
+      'a field no record has': () => write({ ...run, note: token }, record),
+      'a file nobody lists': () => writeFileSync(join(base, 'files', 'raw.log'), 'plain\n'),
+      'a link nobody lists': () => symlinkSync('/nowhere', join(base, 'files', 'link')),
+      'an artifact nobody lists': () => { mkdirSync(join(attempt, 'other')); writeFileSync(join(attempt, 'other', 'x'), 'x'); },
+      'a member said not to be stored': () => { writeFileSync(join(base, 'files', 'a.png'), 'x'); write(run, { ...record, members: [...record.members, { path: 'a.png', size: 1, sha256: 'a'.repeat(64), stored: false }] }); },
+    };
+    const added = [join(base, 'files', 'raw.log'), join(base, 'files', 'link'), join(base, 'files', 'a.png'), join(attempt, 'other')];
+    for (const [name, change] of Object.entries(cases)) {
+      change();
+      const result = checkStore(out, REPO);
+      assert.deepEqual(result.problems, [{ key: '341/1', code: 'store-outdated' }], name);
+      assert.ok(!JSON.stringify(result).includes(token), name);
+      for (const path of added) rmSync(path, { recursive: true, force: true });
+      writeFileSync(join(attempt, '_run.json'), runText); writeFileSync(join(base, 'record.json'), recordText);
+      assert.deepEqual(checkStore(out, REPO).problems, [], `after ${name}`);
+    }
+    // A record from before event IDs still passes.
+    const { id: _a, ...oldRecord } = record;
+    write({ ...run, artifacts: run.artifacts.map(({ id: _b, ...a }) => a) }, oldRecord);
+    assert.deepEqual(checkStore(out, REPO).problems, []);
+  }));
+
+test('a value that redaction makes too long to read back is not stored', () => {
+  const mail = Array.from({ length: 14000 }, (_, i) => `a${i % 10}@b.example`).join(' ');
+  const kept = storable('a.json', Buffer.from(JSON.stringify({ mail })));
+  if (kept.text !== undefined) assert.equal(storable('a.json', Buffer.from(kept.text)).text, kept.text);
+  else assert.equal(kept.refused, 'string-too-long');
+});

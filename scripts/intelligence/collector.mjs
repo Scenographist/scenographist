@@ -408,7 +408,9 @@ export function storable(path, data) {
       if (holdsRawText(parsed)) return { refused: 'raw-text' };
       const { value } = redactValue(parsed);
       assertNoSecrets(value);
-      return { text: JSON.stringify(value) + '\n' };
+      const text = JSON.stringify(value) + '\n';
+      parseJson(text); // redaction can make a string longer than the reader accepts
+      return { text };
     }
     if (lower.endsWith('.txt') || lower.endsWith('.log')) return { refused: 'raw-text' };
   } catch (e) {

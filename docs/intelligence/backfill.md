@@ -95,9 +95,14 @@ another process writes the attempt while this one downloads it,
 
 ### A store from before today's rules
 
-An older collector stored text files and redacted less. A stored file counts as
-collected only if today's rules would store exactly the same bytes. If not, the
-attempt is `store-outdated` and its files are left as they are.
+An older collector stored text files, kept the files of refused artifacts and
+redacted less. An attempt counts as collected only if:
+
+- today's rules would store exactly the same bytes for every file;
+- its records fit today's schema, so no name in them holds a secret;
+- nothing is there that the records do not list.
+
+If not, it is `store-outdated` and its files are left as they are.
 
 An attempt the checkpoint already calls collected is not read again by a normal
 run, so check the whole store once after a rule changes:
@@ -107,19 +112,21 @@ node scripts/intelligence/backfill.mjs <owner/name> --check <dir>
 ```
 
 It reads only, needs no token and prints run and attempt numbers with a code,
-never contents. Exit 0: every attempt passes. 1: something does not, or there is
-nothing to check.
+never contents. Exit 0: every attempt it finds passes. 1: something does not, or
+there is nothing to check. It does not notice an attempt that was deleted.
 
-**If an attempt is `store-outdated`**, treat the whole store as holding secrets:
+**If any attempt is reported**, treat the whole store as holding secrets.
+`store-mismatch` counts too, because an incomplete attempt can also be an old one:
 
-1. Stop anything that reads the store. Do not open or print its files.
+1. Stop anything that reads the store. Do not open or print its files. If it may
+   have held a real credential, the owner replaces that credential now: deleting a
+   copy does not make it safe again.
 2. The owner moves it to a private place outside the repository and any backup
    or sync, readable by them only (`chmod 700`).
 3. Run backfill into a new, empty directory, and run `--check` on that. An
    artifact GitHub has already deleted comes back as a missing receipt, never as
    a pass.
-4. The owner deletes the old store. If it may have held a real credential, they
-   replace that credential first: deleting a copy does not make it safe again.
+4. The owner deletes the old store.
 
 The check reads this store only. A copy made elsewhere, or a batch already sent
 to the ingestion Worker, has to be looked for separately. That Worker deletes
