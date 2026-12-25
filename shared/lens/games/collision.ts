@@ -81,20 +81,38 @@ function nearestTop(c: Collider, x: number, z: number): number {
   return top - c.size.height * (1 - along);
 }
 
+interface Footprint { min: Vec3; max: Vec3; local: (x: number, z: number) => { x: number; z: number } }
+/**
+ * What a collider covers on plan, and a map into the frame that is measured in.
+ * A collider turned only about the vertical is measured in its own frame, so a
+ * wall at 45° blocks its own thickness and not the square around it. One tilted
+ * out of plumb keeps its enclosing box.
+ */
+function footprintOf(c: Collider): Footprint {
+  const box = boxOf(c);
+  if (c.rotation.x !== 0 || c.rotation.z !== 0 || c.rotation.y === 0) return { ...box, local: (x, z) => ({ x, z }) };
+  const w = c.size.width / 2, d = c.size.depth / 2;
+  return {
+    min: { x: -w, y: box.min.y, z: -d }, max: { x: w, y: box.max.y, z: d },
+    local: (x, z) => rotate({ x: x - c.position.x, y: 0, z: z - c.position.z }, { x: 0, y: -c.rotation.y, z: 0 }),
+  };
+}
+
 /**
  * Where along a move (0 to 1, ending in 1) to check the capsule. One check
  * falls strictly between every two moments at which it starts or stops
  * overlapping a collider, so no wall is thin enough, and no move long enough,
  * to be stepped over. Even spacing follows ramps between those moments.
  */
-function sweepTimes(p: Vec3, move: { x: number; z: number }, boxes: ReturnType<typeof boxOf>[], radius: number): number[] {
+function sweepTimes(p: Vec3, move: { x: number; z: number }, boxes: Footprint[], radius: number): number[] {
   const edges = [0, 1];
   for (const box of boxes) {
     let from = 0,
       to = 1;
+    const start = box.local(p.x, p.z), end = box.local(p.x + move.x, p.z + move.z);
     for (const [at, by, lo, hi] of [
-      [p.x, move.x, box.min.x - radius, box.max.x + radius],
-      [p.z, move.z, box.min.z - radius, box.max.z + radius],
+      [start.x, end.x - start.x, box.min.x - radius, box.max.x + radius],
+      [start.z, end.z - start.z, box.min.z - radius, box.max.z + radius],
     ]) {
       if (by === 0) {
         if (at <= lo || at >= hi) to = -1;
@@ -132,15 +150,17 @@ export function stepCapsule(
   m: { capsuleRadius: number; capsuleHeight: number; stepHeight: number },
 ): Vec3 {
   const r = m.capsuleRadius;
-  const boxes = list.map((c) => boxOf(c));
+  const boxes = list.map(footprintOf);
   let at = p;
   for (const t of sweepTimes(p, move, boxes, r)) {
     const x = p.x + move.x * t,
       z = p.z + move.z * t;
     let ground = 0;
     for (let i = 0; i < list.length; i++) {
-      const box = boxes[i];
-      if (x + r <= box.min.x || x - r >= box.max.x || z + r <= box.min.z || z - r >= box.max.z) continue;
+      const box = boxes[i], on = box.local(x, z);
+      // Rounding can turn touching into an overlap of about 1e-16 m, which would hold the player against the wall.
+      const reach = r - 1e-9;
+      if (on.x + reach <= box.min.x || on.x - reach >= box.max.x || on.z + reach <= box.min.z || on.z - reach >= box.max.z) continue;
       if (box.min.y >= at.y + m.capsuleHeight) continue;
       const top = list[i].shape === "wedge" ? nearestTop(list[i], x, z) : box.max.y;
       if (top - at.y > m.stepHeight + 1e-9) return p;
