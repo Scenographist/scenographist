@@ -44,7 +44,7 @@ Save draft and the field in view, and the rest scrolls.
 | Action | Keyboard alternative | Closing / focus |
 | --- | --- | --- |
 | Select in the canvas | Q or O opens the real outliner; Tab and Enter select a row | Escape or selecting a row returns to Select |
-| Measure two picked scene points | M opens shared unit-aware coordinate inputs | Enter on Measure coordinates or Escape returns to Measure |
+| Measure two picked places | M opens the sheet: the clear gap from the selected object to another by name, or two points by coordinates | Keep measurement, Measure coordinates or Escape returns to Measure |
 | Note on the selected object | N opens the Note sheet; the draft is kept on this device as you type; Attach adds the last measurement | Escape, Save draft or swipe down returns to Note; the draft stays |
 | Post a note / comment on a saved take | Shift+J, or Post to review in Note, opens the saved-take handoff | Escape returns to Note |
 | Plan or 3D | V, the switch on the canvas, or the palette | Focus stays on the switch |
@@ -61,6 +61,17 @@ The selection/outliner and WebGL-loss recovery behavior is inherited from #137.
 Losing WebGL does not prevent choosing an object or editing it in More.
 
 ## Measurement and comments
+
+A pick goes to the edge or corner it is near, 12 px for a mouse and 24 px for a
+finger; a corner only near the end of
+a side, and an opening's edge before its wall's when both are about as near. Split
+parts do not snap, and an object with a model snaps to its box. The result names the objects
+it is between and is written to two decimals. In Plan it is the distance seen
+from above, without heights; in 3D it is along the line. The sheet also gives the
+selected object's width, depth and height, and the clear gap in plan to an object
+chosen by name, as both are turned. The line and its length stay drawn in Field
+and Guided until the geometry changes or Measure again. A save between the two
+picks keeps the first, unless it changed the geometry. Advanced's own Measure tool is as it was.
 
 Measurements are scene-space distances in canonical metres. The shared formatter
 and `LengthInput` accept the same explicit/mixed units as full Studio, following

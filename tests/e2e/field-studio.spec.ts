@@ -196,7 +196,7 @@ test('keyboard field selection, coordinates, secondary sheets and saved-take com
     const input=measure.getByLabel(label,{exact:true});await input.focus();await page.keyboard.press('ControlOrMeta+a');await page.keyboard.type(value);await page.keyboard.press('Tab');
   }
   await audit('field-measure');await key(measure.getByRole('button',{name:'Measure coordinates',exact:true}));
-  await expect(action(page,'Measure')).toBeFocused();await expect(page.getByTestId('field-measurement')).toHaveText('Scene distance 5.0 m');
+  await expect(action(page,'Measure')).toBeFocused();await expect(page.getByTestId('field-measurement')).toHaveText('Scene distance 5.00 m');
   expect((await f.read()).objects).toEqual(f.scene.objects);
   await page.locator('body').press('Shift+M');const more=page.getByRole('dialog',{name:'More tools'});await expect(more).toBeVisible();
   await audit('field-more');const x=more.getByLabel('position x',{exact:true});await x.focus();await page.keyboard.press('ControlOrMeta+a');await page.keyboard.type('5');await page.keyboard.press('Tab');
@@ -270,7 +270,7 @@ test('touch Plan picking mirrors selection and measures actual points without ed
     await canvas.tap({position:{x:box.width/2+3*px,y:box.height/2}});await expect(page.getByTestId('field-selection')).toContainText('Screen');
     await action(page,'Measure').tap();await page.getByRole('button',{name:'Pick in viewport',exact:true}).tap();
     for(const[x,z]of[[-6,6],[-3,10]])await canvas.tap({position:{x:box.width/2+x*px,y:box.height/2+z*px}});
-    await expect(page.getByTestId('field-measurement')).toHaveText('Scene distance 5.0 m');expect((await f.read()).objects).toEqual(f.scene.objects);
+    await expect(page.getByTestId('field-measurement')).toHaveText('Scene distance 5.00 m');expect((await f.read()).objects).toEqual(f.scene.objects);
     await action(page,'Select').tap();await expect(page.getByRole('button',{name:'Screen',exact:true})).toHaveAttribute('aria-pressed','true');await close(page);
     expect((await canvas.boundingBox())!.height/844).toBeGreaterThanOrEqual(.6);
     await info.attach('touch-environment',{body:JSON.stringify({browser:browser.version(),renderer:await rendererInfo(page),physicalDevice:'NOT RUN',spokenVoiceOver:'NOT RUN',spokenTalkBack:'NOT RUN'}),contentType:'application/json'});

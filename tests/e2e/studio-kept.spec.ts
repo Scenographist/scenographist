@@ -335,7 +335,7 @@ for (const phone of [false, true]) test(`a Field draft and measurement are read 
     await expect(row(page, 'Bench 1')).not.toContainText('note');
     await row(page, 'Vitrine 4').click();
     const panel = page.getByRole('complementary', { name: 'Vitrine 4 size and position' });
-    for (const text of ['Measured in Field · 5.0 m', 'Move 0.30 m west for turning space.', 'Draft · not posted · kept in this browser']) await expect(panel.getByTestId('field-drafts')).toContainText(text);
+    for (const text of ['Measured in Field · 5.00 m', 'Move 0.30 m west for turning space.', 'Draft · not posted · kept in this browser']) await expect(panel.getByTestId('field-drafts')).toContainText(text);
     await info.attach(`drafts-guided-${phone}`, { body: await page.screenshot(), contentType: 'image/png' });
     await panel.getByRole('button', { name: 'Open in Field, draft note on Vitrine 4' }).click();
     await expect(page.getByLabel('Draft note', { exact: true })).toHaveValue('Move 0.30 m west for turning space.');
@@ -350,13 +350,13 @@ for (const phone of [false, true]) test(`a Field draft and measurement are read 
     // Advanced: beside the inspector.
     await page.locator('body').press('i');
     const drafts = page.getByTestId('field-drafts');
-    await expect(drafts).toContainText('Move 0.40 m west for turning space.');await expect(drafts).toContainText('Measured in Field · 5.0 m');
+    await expect(drafts).toContainText('Move 0.40 m west for turning space.');await expect(drafts).toContainText('Measured in Field · 5.00 m');
     await expect(drafts).toBeInViewport({ ratio: 1 });
     await info.attach(`drafts-advanced-${phone}`, { body: await page.screenshot(), contentType: 'image/png' });
     const { default: AxeBuilder } = await import('@axe-core/playwright');
     expect((await new AxeBuilder({ page }).include('[data-testid="field-drafts"]').analyze()).violations.map(v => ({ id: v.id, nodes: v.nodes.map(n => n.html) }))).toEqual([]);
     await drafts.getByRole('button', { name: 'Open in Field, the measurement' }).click();
-    await expect(page.getByTestId('field-measure-result')).toContainText('5.0 m');
+    await expect(page.getByTestId('field-measure-result')).toContainText('5.00 m');
     // Moving something after the measurement makes it untrue: it goes, the draft stays.
     await page.keyboard.press('Escape');await expect(page.getByRole('dialog')).toHaveCount(0);
     await page.locator('body').press('Shift+I');await page.getByRole('dialog').getByLabel('Width', { exact: true }).fill('2');await page.keyboard.press('Tab');
