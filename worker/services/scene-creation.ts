@@ -87,7 +87,7 @@ export async function sceneBrief(env: Env, userId: string, sceneId: string): Pro
  * A receipt without completion committed nothing, so it reads as not found. */
 export async function creationOutcome(env: Env, userId: string, requestId: string): Promise<CreationOutcome> {
   const row = await env.DB.prepare(`SELECT s.id, s.project_id, s.title FROM scene_creations c
-    LEFT JOIN scenes s ON s.id=c.scene_id AND s.user_id=c.user_id AND ${liveScene('s.id')}
+    LEFT JOIN scenes s ON s.id=c.scene_id AND s.user_id=c.user_id AND ${liveScene('s.id')} AND ${liveProject('s.project_id')}
     WHERE c.user_id=? AND c.request_id=? AND c.completed=1`)
     .bind(userId, requestId).first<{ id: string | null; project_id: string; title: string }>();
   if (!row) throw new ApiError(404, 'No saved scene is recorded for this request', { account: userId });
