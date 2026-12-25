@@ -23,17 +23,22 @@ const cross=(a:V,b:V):V=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]
 const sub=(a:V,b:V)=>a.map((x,i)=>x-b[i]) as V;
 const dot=(a:V,b:V)=>a.reduce((s,x,i)=>s+x*b[i],0);
 const unit=(a:V)=>{const n=Math.hypot(...a);if(!(n>0))throw new Error('Degenerate native STEP direction');return a.map(x=>x/n) as V;};
+/** 2 turns the scene onto Z up, as IFC, DXF and MVR do. 1 swapped Y and Z, which wrote the mirror image of
+ * every part: solids stayed valid, with the right volume. It is kept only to write an earlier file again. */
+export type NativeStepWriter=1|2;
+const turn=([x,y,z]:V,writer:NativeStepWriter):V=>writer===1?[x,z,y]:[x,z===0?0:-z,y];
 /** The sole source-to-file position map; do not apply it to already converted values. */
-export const nativeStepPoint=([x,y,z]:V):V=>[x*1000,z*1000,y*1000];
-const permute=([x,y,z]:V):V=>[x,z,y];
+export const nativeStepPoint=(p:V,writer:NativeStepWriter=2):V=>turn(p,writer).map(x=>x*1000) as V;
 /** R'=P R P^-1; file X is source X, file Z is source Y. */
-export function nativeStepAxes(rotation:V){
+export function nativeStepAxes(rotation:V,writer:NativeStepWriter=2){
+  const permute=(v:V)=>turn(v,writer);
   const r={x:rotation[0],y:rotation[1],z:rotation[2]};
   const axis=(v:V)=>{const a=rotate({x:v[0],y:v[1],z:v[2]},r);return permute([a.x,a.y,a.z]);};
   return {x:axis([1,0,0]),z:axis([0,1,0])};
 }
 
-export async function nativeStepBundle(raw:unknown,timestamp:string){
+export async function nativeStepBundle(raw:unknown,timestamp:string,writer:NativeStepWriter=2){
+  const point3=(p:V)=>nativeStepPoint(p,writer),permute=(v:V)=>turn(v,writer);
   const input=nativeStepSchema.parse(raw);
   if(!z.iso.datetime({offset:true}).safeParse(timestamp).success)throw new Error('Native STEP requires a real zoned timestamp');
   const defs=new Map(input.definitions.map(d=>[d.id,d])),nodes=new Map(input.nodes.map(n=>[n.id,n]));
@@ -97,17 +102,17 @@ export async function nativeStepBundle(raw:unknown,timestamp:string){
     };
     const faces:string[]=[];
     if(result.spec.version===2&&'faces' in result){
-      const indices=result.vertices.map(p=>vertex(nativeStepPoint(p)));
+      const indices=result.vertices.map(p=>vertex(point3(p)));
       for(const face of result.faces){
         const original=face.vertices.map(i=>result.vertices[i]);
         const normal=permute(unit(cross(sub(original[1],original[0]),sub(original[2],original[0]))));
-        // P has determinant -1. Reverse every topological loop exactly once.
+        // planeFace takes the loop counter-clockwise about its outward normal; writer 1's map reflects, so it reverses there.
         faces.push(planeFace(normal,polygon(face.vertices.map(i=>indices[i]),normal),[],face.featureId));
       }
     }else if('analyticBoundary' in result){
       const s=result.spec,b=result.analyticBoundary.cylindricalFace;
       const n=unit(permute(b.axis)),u=unit(permute(s.workplane.u)),v=cross(n,u);
-      const base=nativeStepPoint(b.center),radius=b.radius*1000,h=b.height*1000;
+      const base=point3(b.center),radius=b.radius*1000,h=b.height*1000;
       const circlePoint=(angle:number,z:number)=>base.map((x,i)=>x+radius*(u[i]*Math.cos(angle)+v[i]*Math.sin(angle))+n[i]*z) as V;
       const center=(z:number)=>base.map((x,i)=>x+n[i]*z) as V;
       const low=[vertex(circlePoint(0,0)),vertex(circlePoint(Math.PI,0))],high=[vertex(circlePoint(0,h)),vertex(circlePoint(Math.PI,h))];
@@ -126,13 +131,13 @@ export async function nativeStepBundle(raw:unknown,timestamp:string){
         faces.push(planeFace(n.map(x=>-x) as V,{e:reverse(bottom),p:base,x:u}));
       }else{
         const normal=cross(s.workplane.u,s.workplane.v),corners=[[-s.width/2,-s.height/2],[s.width/2,-s.height/2],[s.width/2,s.height/2],[-s.width/2,s.height/2]];
-        const cornersAt=(z:number)=>corners.map(([a,b])=>vertex(nativeStepPoint(s.workplane.origin.map((x,i)=>x+s.workplane.u[i]*a+s.workplane.v[i]*b+normal[i]*z) as V)));
+        const cornersAt=(z:number)=>corners.map(([a,b])=>vertex(point3(s.workplane.origin.map((x,i)=>x+s.workplane.u[i]*a+s.workplane.v[i]*b+normal[i]*z) as V)));
         const lo=cornersAt(0),hi=cornersAt(s.thickness);
         faces.push(planeFace(n,polygon(hi,n),[reverse(top)]));
         faces.push(planeFace(n.map(x=>-x) as V,polygon(lo,n.map(x=>-x) as V),[bottom]));
         for(let i=0;i<4;i++){
           const j=(i+1)%4,q=[lo[i],lo[j],hi[j],hi[i]],middle=vertices[lo[i]].map((x,k)=>(x+vertices[lo[j]][k])/2) as V;
-          const origin=nativeStepPoint(s.workplane.origin),radial=sub(middle,origin);
+          const origin=point3(s.workplane.origin),radial=sub(middle,origin);
           const outward=unit(radial.map((x,k)=>x-n[k]*dot(radial,n)) as V);
           faces.push(planeFace(outward,polygon(q,outward)));
         }
@@ -151,7 +156,7 @@ export async function nativeStepBundle(raw:unknown,timestamp:string){
     }
     properties.push({id:definition.id,featureIds:result.featureIds,recipeId:result.spec.id,recipeRevision:result.spec.revision,recipeSha256:await nativeDigest(new TextEncoder().encode(canonicalNativeJson(result.spec))),volumeM3:result.volumeM3,surfaceAreaM2:result.surfaceAreaM2,centroidM:centroid});
   }
-  const placements=new Map(input.nodes.filter(n=>n.parentId!==null).map(n=>{const r=nativeStepAxes(n.rotation);return [n.id,axes(nativeStepPoint(n.position),r.z,r.x)];}));
+  const placements=new Map(input.nodes.filter(n=>n.parentId!==null).map(n=>{const r=nativeStepAxes(n.rotation,writer);return [n.id,axes(point3(n.position),r.z,r.x)];}));
   const groups=new Map<string,{d:string;representation:string}>();
   for(const n of input.nodes.filter(n=>n.definitionId===null)){
     const p=product(n.id,n.name),children=input.nodes.filter(c=>c.parentId===n.id).map(c=>placements.get(c.id)!);
@@ -166,20 +171,20 @@ export async function nativeStepBundle(raw:unknown,timestamp:string){
     const relationship=add(`(REPRESENTATION_RELATIONSHIP('','',${child.representation},${parent.representation}) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(${transform}) SHAPE_REPRESENTATION_RELATIONSHIP())`);
     add(`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(${relationship},${shape})`);
   }
-  const step=['ISO-10303-21;','HEADER;',"FILE_DESCRIPTION(('Scenographist native recipe port: authored, unreviewed, not a released take'),'2;1');",`FILE_NAME(${stepString(input.id+'.step')},${stepString(timestamp)},('Scenographist'),('Scenographist'),'Scenographist native STEP/v1','Scenographist','');`,"FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));",'ENDSEC;','DATA;',...lines,'ENDSEC;','END-ISO-10303-21;',''].join('\n');
+  const step=['ISO-10303-21;','HEADER;',"FILE_DESCRIPTION(('Scenographist native recipe port: authored, unreviewed, not a released take'),'2;1');",`FILE_NAME(${stepString(input.id+'.step')},${stepString(timestamp)},('Scenographist'),('Scenographist'),'Scenographist native STEP/v${writer}','Scenographist','');`,"FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));",'ENDSEC;','DATA;',...lines,'ENDSEC;','END-ISO-10303-21;',''].join('\n');
   const recipe=canonicalNativeJson(input)+'\n';
   const manifest={schema:'scenographist.native-step-port/v1',source:{id:input.id,revision:input.revision,authority:'caller-supplied-recipe-port',frozenTake:false},
-    units:'mm',axes:'X=x,Y=z,Z=y',orientation:'P R P^-1',provenance:'authored',fidelity:'unreviewed',
+    units:'mm',...(writer===1?{axes:'X=x,Y=z,Z=y'}:{writer,axes:'X=x,Y=-z,Z=y',handedness:'right'}),orientation:'P R P^-1',provenance:'authored',fidelity:'unreviewed',
     stepSha256:await nativeDigest(new TextEncoder().encode(step)),recipeSha256:await nativeDigest(new TextEncoder().encode(recipe)),
-    definitions:properties,occurrences:input.nodes.map(n=>({...n,translationMm:nativeStepPoint(n.position),axes:nativeStepAxes(n.rotation)})),
+    definitions:properties,occurrences:input.nodes.map(n=>({...n,translationMm:point3(n.position),axes:nativeStepAxes(n.rotation,writer)})),
     notices:['No native release/admission, structural certification or receiving-application compatibility is implied.',
       ...(input.definitions.some(d=>/[^\x20-\x7e]/.test(d.name))||input.nodes.some(n=>/[^\x20-\x7e]/.test(n.name))?['STEP display labels use the established ASCII writer; full Unicode names remain in the editable recipe and manifest.']:[])]};
   return {step,recipe,manifest};
 }
 
 /** Portable editable handoff; no persistence, ownership or release claim. */
-export async function nativeStepZipBundle(raw:unknown,timestamp:string){
-  const bundle=await nativeStepBundle(raw,timestamp);
+export async function nativeStepZipBundle(raw:unknown,timestamp:string,writer:NativeStepWriter=2){
+  const bundle=await nativeStepBundle(raw,timestamp,writer);
   const bytes=zipSync({'assembly.step':strToU8(bundle.step),'recipe.json':strToU8(bundle.recipe),'manifest.json':strToU8(canonicalNativeJson(bundle.manifest)+'\n')},{level:6,mtime:new Date(1980,0,1)});
   return {...bundle,bytes,archiveSha256:await nativeDigest(bytes)};
 }

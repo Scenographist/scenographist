@@ -115,9 +115,9 @@ Face/solid counts are optional for future curved topology. The validator
 does not implement a CAD provider, infer dimensions from prose, resolve
 commercial/provider-scope questions, promote provenance or certify engineering.
 
-STEP retains the existing piece-local map `X=x, Y=z, Z=y`. That axis permutation
-reverses handedness; it differs from the proper rotation used by IFC/MVR
-`(x,-z,y)`. The documentation is corrected and bounds test this convention;
+Build-sheet STEP keeps its piece-local map: across, front to back, up. Native and custom CAD STEP use
+the proper rotation of IFC/MVR, `(x,-z,y)`; until writer 2 they were mirrored
+([native-step.md](native-step.md)). Bounds test the build-sheet convention;
 the exchange format units/coordinates have not been silently changed.
 
 ## XML schema investigation: qualified result
