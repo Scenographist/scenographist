@@ -4,7 +4,8 @@
 // docs/intelligence/qualification-levels.json lists every requirement of the owner's thresholds, one row each. A row
 // is met only by an accepted receipt from real work, measured at the exact commit, by one party and reviewed by
 // another. Made-up data never counts. A row whose threshold leaves something open cannot be met until the owner
-// answers it, and a level needs every level before it. Such a row carries a proposal, which never counts as an answer.
+// answers it, and a level needs every level before it. Such a row carries a proposal, which never counts as an answer. `answer`
+// says what settled a question, and where the owner or the specification says it. The measure must then hold any number.
 //
 //   node scripts/intelligence/qualification-levels.mjs [--commit <sha> --receipts receipts.json --accepted digests.json]
 //   node scripts/intelligence/qualification-levels.mjs --register     the text of docs/intelligence/programme-register.md
@@ -22,6 +23,7 @@ const LEVELS = ['L0', 'L1', 'L2', 'L3', 'L4', 'L5'];
 /** none, partly and implemented are the author's own word; tested means that another session exercised it on made-up data. */
 const STATES = ['none', 'partly', 'implemented', 'tested'];
 const PROPOSAL = ['definition', 'threshold', 'rationale', 'test'];
+const ANSWER = ['text', 'source'];
 const MEASURES = { ratio: ['kind', 'metric', 'min', 'minTrials'], count: ['kind', 'metric', 'min'], none: ['kind', 'metric', 'minTrials'], done: ['kind', 'metric'] };
 
 const closed = (value, keys) => Boolean(value) && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
@@ -38,13 +40,14 @@ export function validateLevels(doc) {
     if (level.after?.join() !== LEVELS.slice(Math.max(0, i - 1), i).join()) out.push(`${level.id}: it must follow the level before it`);
     for (const row of level.requirements) {
       const m = row?.measure;
-      if (!closed(row, ['id', 'text', 'measure', 'software', 'blockedBy', 'openQuestions', 'proposal', 'softwareState', 'external']) || !row.id.startsWith(`${level.id}-`) || seen.has(row.id) || !row.text || ![row.software, row.blockedBy, row.openQuestions].every(texts)) { out.push(`${row?.id}: fields`); continue; }
+      if (!closed(row, ['id', 'text', 'measure', 'software', 'blockedBy', 'openQuestions', 'proposal', 'answer', 'softwareState', 'external']) || !row.id.startsWith(`${level.id}-`) || seen.has(row.id) || !row.text || ![row.software, row.blockedBy, row.openQuestions].every(texts)) { out.push(`${row?.id}: fields`); continue; }
       seen.add(row.id);
       if (!Object.hasOwn(MEASURES, m?.kind) || !closed(m, MEASURES[m.kind]) || !m.metric ||
         (m.kind === 'ratio' && m.min !== null && !(m.min > 0 && m.min <= 1)) || (m.kind === 'count' && !whole(m.min, 1)) ||
         ('minTrials' in m && m.minTrials !== null && !whole(m.minTrials, 1))) out.push(`${row.id}: measure`);
       else if (!STATES.includes(row.softwareState) || !(row.external === null || (typeof row.external === 'string' && row.external))) out.push(`${row.id}: state`);
       else if (row.openQuestions.length ? !closed(row.proposal, PROPOSAL) || !texts(Object.values(row.proposal)) : row.proposal !== null) out.push(`${row.id}: a proposal belongs to an open question, and is complete`);
+      else if (row.answer !== null && (row.openQuestions.length || !closed(row.answer, ANSWER) || !texts(Object.values(row.answer)))) out.push(`${row.id}: an answer settles the question, and names its source`);
       // A null trial count is an open question, unless the share is of a whole list (`minTrials: 1`).
       else if ([m.min, m.minTrials].includes(null) && !row.openQuestions.length) out.push(`${row.id}: an open threshold needs its question`);
     }
@@ -54,7 +57,7 @@ export function validateLevels(doc) {
 
 function receiptProblem(receipt, row, { commit, isAccepted, now }) {
   if (!closed(receipt, ['schema', 'requirement', 'commit', 'evidence', 'measured', 'artifact', 'producer', 'reviewer', 'reviewedAt', 'expiresAt'])) return 'fields';
-  if (receipt.schema !== RECEIPT_SCHEMA || !HEX64.test(receipt.artifact) || ![receipt.producer, receipt.reviewer].every((name) => NAME.test(name))) return 'fields';
+  if (receipt.schema !== RECEIPT_SCHEMA || !HEX64.test(receipt.artifact) || ![receipt.producer, receipt.reviewer].every((name) => typeof name === 'string' && NAME.test(name))) return 'fields';
   if (receipt.evidence !== 'real') return 'made-up data never counts';
   if (receipt.commit !== commit) return 'measured at another commit';
   if (receipt.producer === receipt.reviewer) return 'the producer reviewed it';
@@ -115,6 +118,9 @@ export function register(doc) {
     '| Requirement of section 10 | Implemented | Independently software-tested | Tested with an approved real model | Independently qualified | Owner decision | Waits for |',
     '| --- | --- | --- | --- | --- | --- | --- |',
     ...rows.map((row) => `| **${row.id}** ${row.text} | ${have(row).join(' | ')} | No | ${met.get(row.id) ? 'Yes' : 'No'} | ${row.openQuestions.length ? 'Needed' : '–'} | ${row.external ?? '–'} |`), '',
+    '## Settled from what the owner has said', '',
+    'Change these in the JSON file if they are not what was meant.', '',
+    ...rows.filter((row) => row.answer).map((row) => `- **${row.id}**: ${row.answer.text} ${row.answer.source}`), '',
     '## Decisions for the owner', '',
     '**These are proposals, not requirements.** Section 10 of the specification states the requirements above. It does not state the definitions and numbers below, and the check treats each row as unmet until the owner approves an answer.', '',
     ...open.flatMap((row) => [`### ${row.id}: ${row.text}`, '', `**Question:** ${row.openQuestions.join(' ')}`, '', `- **Definition:** ${row.proposal.definition}`, `- **Recommended threshold:** ${row.proposal.threshold}`, `- **Why:** ${row.proposal.rationale}`, `- **How to test it:** ${row.proposal.test}`, '']),

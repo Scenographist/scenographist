@@ -62,6 +62,8 @@ A level also needs the level before it. That order is stated only for L3. For th
 
 **Open questions.** Section 10 of the specification leaves some numbers and definitions out. Each such row asks its question, carries a proposal for the owner, and can't be met until the owner answers. The [programme register](programme-register.md) lists them all.
 
+**When the owner answers**, clear the question and the proposal, put the number in `measure`, and write what was decided and where in `answer`. A row whose measure is `done` holds no number, so its answer must state it. The check can't tell whether the measure matches the answer. Two rows were settled this way from what the owner had already said: L0-rights and L3-provenance.
+
 **Source.** On 25 December 2026 the owner quoted section 10, and the rows were compared with it. That added the dependency index, the nine gates, bounded authority and independent approval, which were missing here. The document itself has still not been read by an agent.
 
 The check trusts the names and digests it is given. It can't tell whether a reviewer is really someone else.
