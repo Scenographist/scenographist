@@ -61,7 +61,7 @@ describe("rail", () => {
   it("does not link to a scene another account had open", async () => {
     window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: "user-other", id: "studio", href: "/studio/scene-9" }));
     serve(user);
-    open("/draw");
+    open("/tasks");
     expect((await screen.findByTestId("link-active-workspace")).getAttribute("href")).toBe("/studio");
   });
 
@@ -74,7 +74,7 @@ describe("rail", () => {
       if (path.startsWith("/api/scenes/scene-7")) return Response.json({ error: "Not here" }, { status });
       return Response.json([]);
     }));
-    open("/draw");
+    open("/tasks");
     fireEvent.click(await screen.findByTestId("link-active-workspace"));
     await waitFor(() => expect(window.location.pathname).toBe("/studio/scene-7"));
     // The Studio page is loaded on first use.
@@ -212,7 +212,7 @@ describe("scenes in Commands", () => {
       if (path === "/api/dashboard/scenes") return fail ? new Response("{}", { status: 503 }) : Response.json([{ id: "scene-3", title: "Mirror pavilion" }, { id: "scene-4", title: "Orbital Opera" }]);
       return Response.json([]);
     }));
-    open("/draw");
+    open("/tasks");
     fireEvent.click(await screen.findByRole("button", { name: /^Open commands/ }));
     let input = await screen.findByPlaceholderText("Find a command");
     expect(asked).not.toContain("/api/dashboard/scenes");
@@ -233,7 +233,7 @@ describe("scenes in Commands", () => {
 });
 
 describe("Enter in Commands", () => {
-  const scenes = [{ id: "scene-5", title: "Winter gallery" }, { id: "scene-6", title: "Winter terrace" }, { id: "scene-8", title: "Voice hall" }];
+  const scenes = [{ id: "scene-5", title: "Winter gallery" }, { id: "scene-6", title: "Winter terrace" }, { id: "scene-8", title: "Files hall" }];
   /** Commands with the scene list held back until release(). */
   const held = async () => {
     let release = () => {};
@@ -273,14 +273,14 @@ describe("Enter in Commands", () => {
     fireEvent.change(input, { target: { value: "winter t" } });
     await waitFor(() => expect(screen.getByRole("option", { name: /Winter terrace/ }).getAttribute("aria-selected")).toBe("true"));
     // Fewer letters bring back a command with a word that starts with them: it goes above the name.
-    fireEvent.change(input, { target: { value: "voice h" } });
-    await screen.findByRole("option", { name: /Voice hall/ });
-    fireEvent.change(input, { target: { value: "voice" } });
-    await screen.findByRole("option", { name: /^Open Voice/ });
+    fireEvent.change(input, { target: { value: "files h" } });
+    await screen.findByRole("option", { name: /Files hall/ });
+    fireEvent.change(input, { target: { value: "files" } });
+    await screen.findByRole("option", { name: /^Open Files/ });
     const first = screen.getAllByRole("option").find((row) => row.getAttribute("aria-disabled") !== "true")!;
-    expect(first.textContent).toMatch(/^Open Voice/);
+    expect(first.textContent).toMatch(/^Open Files/);
     expect(first.getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("option", { name: /^Voice hall/ })).toBeTruthy();
+    expect(screen.getByRole("option", { name: /^Files hall/ })).toBeTruthy();
   });
 
   /** Commands over synthetic names: this scene's objects, then scenes. */
@@ -373,7 +373,7 @@ describe("More, live", () => {
       "/api/tokens": () => Response.json([token, { ...token, id: "u", revokedAt: "2026-12-01T00:00:00Z" }]),
       "/api/billing/credits": () => Response.json({ status: "funded", unit: "microcredits", available: 1_240_500_000, reserved: 0, spent: 0 }),
     });
-    open("/draw");
+    open("/tasks");
     const more = await screen.findByRole("button", { name: /^More: / });
     for (const path of ["/api/generate/jobs", "/api/tokens", "/api/billing/credits"]) expect(asked).not.toContain(path);
     fireEvent.click(more);
@@ -383,7 +383,7 @@ describe("More, live", () => {
   });
   it("does not count more than it read: the jobs list stops at 50", async () => {
     live({ "/api/generate/jobs": () => Response.json(Array.from({ length: 50 }, (_, i) => ({ status: i < 2 ? "running" : "succeeded" }))) });
-    open("/draw");
+    open("/tasks");
     fireEvent.click(await screen.findByRole("button", { name: /^More: / }));
     await waitFor(() => expect(screen.getByTestId("more-note-jobs").textContent).toBe("2+ running"));
   });
@@ -392,7 +392,7 @@ describe("More, live", () => {
       "/api/dashboard/scenes": () => Response.json([{ id: "scene-3", title: "Mirror pavilion" }]),
       "/api/billing/credits": () => Response.json({ status: "unfunded", unit: "microcredits", available: null, reserved: null, spent: null }),
     });
-    open("/draw");
+    open("/tasks");
     const more = await screen.findByRole("button", { name: /^More: / });
     act(() => onlineManager.setOnline(false));
     fireEvent.click(more);
@@ -411,7 +411,7 @@ describe("More, live", () => {
       "/api/generate/jobs": () => new Response("{}", { status: 503 }),
       "/api/billing/credits": () => Response.json({ status: "unfunded", unit: "microcredits", available: null, reserved: null, spent: null }),
     });
-    open("/draw");
+    open("/tasks");
     fireEvent.click(await screen.findByRole("button", { name: /^More: / }));
     await waitFor(() => expect(screen.getByTestId("more-credits").textContent).toBe("No credit balance in this workspace"));
     await waitFor(() => expect(screen.getByTestId("more-note-jobs").textContent).toBe("Count unavailable"));

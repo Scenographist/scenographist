@@ -25,6 +25,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useShortcut, registerShortcut } from "@/lib/shortcuts";
 import { CommandPalette } from "@/components/command-palette";
 import { formatLength } from "@/lib/units";
+import { mergeDecisions, supersedes } from "@/lib/review-thread-order";
 import { clearPostedNote, COMMENT_LIMIT, FIELD_NOTES_KEY, readFieldNotes } from "@/components/studio/field-notes";
 import { useSubmissionKey } from "@/components/review/submission-key";
 import {
@@ -245,11 +246,11 @@ function ReviewView({
   const canComment = data.link.access === "comment";
   const [name, setName] = useState(() => localStorage.getItem("reviewer-name") ?? "");
   const [threads, showThreads] = useState<Thread[]>([]);
-  // Every live frame and write answers with the whole list, newer than the page's first read.
-  const threadsArrived = useRef(false);
-  const setThreads = useCallback((next: Thread[]) => {
-    threadsArrived.current = true;
-    showThreads(next);
+  // Counts the lists that arrived, so a read can tell that one overtook it.
+  const listsArrived = useRef(0);
+  const setThreads = useCallback((next: Thread[], overtaken = false) => {
+    listsArrived.current += 1;
+    showThreads((shown) => (supersedes(next, shown, overtaken) ? next : shown));
   }, []);
   const [decisions, setDecisions] = useState<Decision[]>([]);
   const [peers, setPeers] = useState<Record<string, Peer>>({});
@@ -328,17 +329,18 @@ function ReviewView({
   }, [name]);
 
   const refresh = useCallback(async () => {
+    const asked = listsArrived.current;
     const body = await call("/comments");
-    if (!threadsArrived.current) showThreads(body.threads);
-    setDecisions(body.decisions);
-  }, [call]);
+    setThreads(body.threads, listsArrived.current !== asked);
+    setDecisions((shown) => mergeDecisions(shown, body.decisions));
+  }, [call, setThreads]);
   useEffect(() => {
     void refresh().catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not load comments"));
   }, [refresh]);
 
   // Presence and live comment rows through the scene's Durable Object.
   useEffect(() => {
-    let closed = false,
+    let closed = false, dropped = false,
       timer: ReturnType<typeof setTimeout>;
     const connect = () => {
       const params = new URLSearchParams({ name: (localStorage.getItem("reviewer-name") ?? "").trim() });
@@ -354,6 +356,8 @@ function ReviewView({
         // The viewport reports a pose only while the camera moves. A pose from
         // before this socket opened, or from before a reconnect, is sent now.
         if (cameraPose.current) ws.send(JSON.stringify({ type: "presence", camera: cameraPose.current }));
+        // Nobody sends again what was posted while this page was disconnected. If this read fails, the next connection asks again.
+        if (dropped) { dropped = false; void refresh().catch(() => { dropped = true; }); }
       };
       ws.onmessage = (e) => {
         const event = JSON.parse(e.data);
@@ -366,12 +370,12 @@ function ReviewView({
             return rest;
           });
         else if (event.type === "comments") setThreads(event.threads);
-        else if (event.type === "decision") setDecisions((d) => [event.decision, ...d]);
+        else if (event.type === "decision") setDecisions((d) => mergeDecisions(d, [event.decision]));
       };
       ws.onclose = (e) => {
         if (closed) return;
         if (e.code === 4403) onRefused({ status: 410, message: e.reason || "This review link has been revoked" });
-        else timer = setTimeout(connect, 2000);
+        else { dropped = true; timer = setTimeout(connect, 2000); }
       };
     };
     connect();
@@ -380,7 +384,7 @@ function ReviewView({
       clearTimeout(timer);
       socket.current?.close();
     };
-  }, [token, grant, onRefused]);
+  }, [token, grant, onRefused, refresh, setThreads]);
 
   const onCamera = useCallback((camera: CameraPose) => {
     cameraPose.current = camera;
@@ -706,7 +710,7 @@ function ReviewView({
       latest={decisions[0]}
       onDecide={async (decision, note) => {
         const row = await post("/decision", { decision, note: note || undefined, reviewerName: name.trim() });
-        setDecisions((d) => [row, ...d.filter((x) => x.createdAt !== row.createdAt)]);
+        setDecisions((d) => mergeDecisions(d, [row]));
       }}
     />
   );

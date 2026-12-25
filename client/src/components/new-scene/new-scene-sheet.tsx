@@ -20,6 +20,9 @@ import {
 } from "@/components/ui/sheet";
 import { AudioLines, PenTool, Square } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { LengthInput } from "@/components/ui/length-input";
@@ -896,6 +899,12 @@ function BreakdownFlow({
   // A change made by hand ends the recording first, so what is heard next cannot take its place.
   const writeBrief = (text: string) => { dictation.stop(); setBrief(text); setPrecheck(null); };
   const [sketching, setSketching] = useState(!!initial.sketch);
+  // The board keeps its drawing nowhere else, so leaving one that holds a drawing asks first.
+  // A ref: Escape right after a stroke must already see it.
+  const drawn = useRef(false), [discarding, setDiscarding] = useState(false);
+  const setDrawn = useCallback((now: boolean) => { drawn.current = now; }, []);
+  const leaveBoard = () => (drawn.current ? setDiscarding(true) : setSketching(false));
+  const closeBoard = () => { drawn.current = false; setSketching(false); };
   // The first reply of a creation this sheet just sent is still due: the brief stays on screen meanwhile.
   const firstReplyDue = busy && !attempt && holds(pendingCreation?.requestId);
   // A recording ends whenever its Stop button is not on screen: another step or
@@ -1290,16 +1299,28 @@ function BreakdownFlow({
         </>
       )}
       {/* The board fills the window, as its own page did; the brief waits underneath. */}
-      <Dialog open={sketching} onOpenChange={(next) => !next && setSketching(false)}>
+      <Dialog open={sketching} onOpenChange={(next) => !next && leaveBoard()}>
         <DialogContent className="flex h-dvh max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 p-0 left-0 top-0 sm:rounded-none [&>button]:hidden" data-testid="brief-sketch">
           <DialogTitle className="sr-only">Sketch a reference</DialogTitle>
           <DialogDescription className="sr-only">Draw a plan or an idea. Add to brief puts it with the reference images; nothing is generated here.</DialogDescription>
           {error && <p role="alert" className="border-b border-destructive px-4 py-2 text-xs text-destructive">{error}</p>}
           <div className="min-h-0 flex-1">
             <Suspense fallback={<p role="status" className="p-4 text-sm">Opening the board…</p>}>
-              <SketchBoard sketch={{ onCancel: () => setSketching(false), onUse: async (file) => { if (await upload([file])) setSketching(false); } }} />
+              <SketchBoard sketch={{ onDrawn: setDrawn, onCancel: leaveBoard, onUse: async (file) => { if (await upload([file])) closeBoard(); } }} />
             </Suspense>
           </div>
+          <AlertDialog open={discarding} onOpenChange={setDiscarding}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Discard this sketch?</AlertDialogTitle>
+                <AlertDialogDescription>It has not been added to the brief, and it is not saved anywhere else.</AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Keep drawing</AlertDialogCancel>
+                <AlertDialogAction onClick={closeBoard}>Discard sketch</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
         </DialogContent>
       </Dialog>
       {step === 1 && (

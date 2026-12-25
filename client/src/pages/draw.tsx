@@ -123,7 +123,7 @@ function paintAction(ctx: CanvasRenderingContext2D, action: DrawAction) {
 }
 
 /** A sketch for a new scene's brief: `onUse` gets it as a PNG on white. */
-export interface SketchUse { onUse: (file: File) => Promise<void> | void; onCancel: () => void }
+export interface SketchUse { onUse: (file: File) => Promise<void> | void; onCancel: () => void; onDrawn?: (drawn: boolean) => void }
 
 /**
  * The drawing board. From Files it marks up a photo (`/draw?project=&file=`);
@@ -164,6 +164,8 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
   const [color, setColor] = useState("#000000");
   const [strokeWidth, setStrokeWidth] = useState(3);
   const [actions, setActions] = useState<DrawAction[]>([]);
+  const onDrawn = sketch?.onDrawn, drawn = actions.length > 0;
+  useLayoutEffect(() => { onDrawn?.(drawn); }, [drawn, onDrawn]);
   const [redoStack, setRedoStack] = useState<DrawAction[]>([]);
   const [canvasSize, setCanvasSize] = useState(drawingSize);
   const [isGenerating, setIsGenerating] = useState(false);

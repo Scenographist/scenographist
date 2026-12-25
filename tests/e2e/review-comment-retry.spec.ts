@@ -171,4 +171,69 @@ test.describe('review comment retry (#138)', () => {
       expect((await threads(reviewer, link.token))[0].replies.map(x => x.body)).toEqual(['Synthetic: half written']);
     } finally { await owner.close(); await reviewer.close(); }
   });
+
+  test('a late first read keeps a newer decision, and a list delivered out of order hides no comment', async ({ browser }) => {
+    const owner = await browser.newContext(), reviewer = await browser.newContext(), other = await browser.newContext();
+    try {
+      const link = await fixture(owner, 'review-order');
+      let release!: () => void;
+      const held = new Promise<void>(done => (release = done));
+      await reviewer.route(commentsPath(link.token), async route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        const response = await route.fetch();
+        await held;
+        await route.fulfill({ response });
+      }, { times: 1 });
+      // The live messages reach the page through here, so an older one can be delivered again.
+      let send!: (text: string) => void;
+      const lists: string[] = [];
+      await reviewer.routeWebSocket(/\/api\/review\/[^/]+\/live/, socket => {
+        const server = socket.connectToServer();
+        send = text => socket.send(text);
+        server.onMessage(text => { if (JSON.parse(String(text)).type === 'comments') lists.push(String(text)); socket.send(text); });
+      });
+      const r = await open(reviewer, link.path), bar = r.page.getByRole('region', { name: 'Decision' });
+      const post = async (path: string, data: object) => expect((await other.request.post(`/api/review/${link.token}/${path}`, { data })).status()).toBe(201);
+      const stopId = 'stop-arrival';
+      await post('comments', { authorName: 'Synthetic reviewer', body: 'Synthetic: first', stopId });
+      await expect(listed(r.page, 'Synthetic: first')).toHaveCount(1);
+      await post('comments', { authorName: 'Synthetic reviewer', body: 'Synthetic: second', stopId });
+      await expect(listed(r.page, 'Synthetic: second')).toHaveCount(1);
+      await post('decision', { decision: 'approved', reviewerName: 'Synthetic lead' });
+      await expect(bar).toContainText('Synthetic lead');
+      const answered = r.page.waitForResponse(res => res.request().method() === 'GET' && commentsPath(link.token).test(res.url()));
+      release();
+      await (await answered).finished();
+      send(lists[0]);
+      await r.page.evaluate(() => new Promise(done => setTimeout(done, 200)));
+      await expect(bar).toContainText('Synthetic lead');
+      await expect(listed(r.page, 'Synthetic: second')).toHaveCount(1);
+    } finally { await owner.close(); await reviewer.close(); await other.close(); }
+  });
+
+  test('comments and a decision posted while the page was disconnected appear when it reconnects', async ({ browser }) => {
+    const owner = await browser.newContext(), reviewer = await browser.newContext(), other = await browser.newContext();
+    try {
+      const link = await fixture(owner, 'review-reconnect');
+      let refuse = false, drop!: () => Promise<void>;
+      await reviewer.routeWebSocket(/\/api\/review\/[^/]+\/live/, socket => {
+        if (refuse) { void socket.close({ code: 1011 }); return; }
+        const server = socket.connectToServer();
+        drop = async () => { refuse = true; await server.close(); await socket.close({ code: 1011 }); };
+      });
+      const r = await open(reviewer, link.path), bar = r.page.getByRole('region', { name: 'Decision' });
+      await expect(r.submit).toBeVisible();
+      await expect.poll(() => !!drop).toBe(true);
+      await drop();
+      await r.text.fill('Synthetic: still typing');
+      for (const [path, data] of [['comments', { authorName: 'Synthetic reviewer', body: 'Synthetic: while away', stopId: 'stop-arrival' }], ['decision', { decision: 'changes_requested', note: 'Synthetic: widen it', reviewerName: 'Synthetic lead' }]] as const)
+        expect((await other.request.post(`/api/review/${link.token}/${path}`, { data })).status()).toBe(201);
+      await r.page.waitForTimeout(500);
+      await expect(listed(r.page, 'Synthetic: while away')).toHaveCount(0);
+      refuse = false;
+      await expect(listed(r.page, 'Synthetic: while away')).toHaveCount(1, { timeout: 15_000 });
+      await expect(bar).toContainText('Synthetic lead');
+      await expect(r.text).toHaveValue('Synthetic: still typing');
+    } finally { await owner.close(); await reviewer.close(); await other.close(); }
+  });
 });

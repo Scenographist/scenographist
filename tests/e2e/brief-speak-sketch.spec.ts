@@ -187,6 +187,36 @@ test('what is typed while listening stays: typing, Clear and the board each end 
   await expect(speak).toHaveAccessibleName('Speak');
 });
 
+test('leaving a board that holds a drawing asks first; an empty one just closes', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await fixtureOwner(context, 'brief-sketch-leave');
+  await page.goto('/draw');
+  const board = page.getByTestId('brief-sketch'), canvas = board.locator('canvas').first(), ask = page.getByRole('alertdialog', { name: 'Discard this sketch?' });
+  const use = page.getByTestId('button-use-sketch');
+  await expect(canvas).toBeVisible();
+  await settled(board);
+  const at = (await canvas.boundingBox())!;
+  await page.mouse.move(at.x + 80, at.y + 80);await page.mouse.down();await page.mouse.move(at.x + 180, at.y + 140, { steps: 5 });await page.mouse.up();
+  await expect(use).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await expect(ask.getByRole('button', { name: 'Keep drawing' })).toBeFocused();
+  await settled(ask);
+  // Escape answers the question with the safe choice, and the drawing is still there.
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  await expect(use).toBeEnabled();
+  await board.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await ask.getByRole('button', { name: 'Discard sketch' }).click();
+  await expect(board).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'New scene' })).toBeVisible();
+  // The next board starts empty and closes without a question.
+  await page.getByTestId('button-brief-sketch').click();
+  await expect(use).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  await expect(board).toHaveCount(0);
+});
+
 test('Speak, run from Commands, starts in the project last worked in, and a choice made there stands', async ({ page, context }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await fixtureOwner(context, 'brief-inputs-commands');
