@@ -10,6 +10,7 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { checkInstalled, endpointProblem, fitBudget, memoryEstimate, validateRegistry } from './local-runtime.mjs';
 import { recordDigest } from './schemas.mjs';
 
@@ -17,6 +18,7 @@ export const SCHEMA = 'sceno.intelligence.model-admission/v1';
 export const PURPOSES = Object.freeze(['qualification']);
 export const MAX_DAYS = 90;
 const HEX64 = /^[0-9a-f]{64}$/;
+const LIBRARY = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const REPOSITORY = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 const closed = (value, keys) => Boolean(value) && typeof value === 'object' && !Array.isArray(value) &&
@@ -32,7 +34,9 @@ export function validateAdmission(a) {
   if (!closed(a.model, ['id', 'sha256']) || !text(a.model.id, ID) || !text(a.model.sha256, HEX64)) out.push('admission: model needs an id and the SHA-256 of its weights');
   if (!closed(a.license, ['spdx', 'textSha256', 'reviewedBy']) || !text(a.license.spdx, /^[A-Za-z0-9.+-]{1,64}$/) || !text(a.license.textSha256, HEX64) || !text(a.license.reviewedBy, ID)) out.push('admission: license needs an SPDX id, the SHA-256 of its text and who read it');
   const r = a.runtime;
-  if (!closed(r, ['name', 'version', 'sha256', 'endpoint']) || !text(r.name, ID) || !text(r.version, ID) || !text(r.sha256, HEX64) || typeof r.endpoint !== 'string' || r.endpoint.startsWith('inproc:') || endpointProblem(r.endpoint)) out.push('admission: runtime needs a name, version, the SHA-256 of its program and a loopback endpoint');
+  if (!closed(r, ['name', 'version', 'sha256', 'libraries', 'endpoint']) || !text(r.name, ID) || !text(r.version, ID) || !text(r.sha256, HEX64) || typeof r.endpoint !== 'string' || r.endpoint.startsWith('inproc:') || endpointProblem(r.endpoint)) out.push('admission: runtime needs a name, version, the SHA-256 of its program and a loopback endpoint');
+  // A normal build keeps nearly all its code in libraries next to a small program.
+  else if (!r.libraries || typeof r.libraries !== 'object' || Array.isArray(r.libraries) || Object.keys(r.libraries).length > 64 || !Object.entries(r.libraries).every(([name, sha256]) => LIBRARY.test(name) && name !== 'runtime' && text(sha256, HEX64))) out.push('admission: runtime libraries are the names and SHA-256 of the files next to the program that it loads');
   const m = a.machine;
   if (!closed(m, ['fingerprint', 'device', 'context']) || !text(m.fingerprint, HEX64) || !text(m.device, /^(?:cpu|gpu:\d{1,2})$/) || !Number.isSafeInteger(m.context) || m.context < 1) out.push('admission: machine needs its fingerprint, a device and a context size');
   if (!PURPOSES.includes(a.purpose)) out.push('admission: the only purpose is qualification');
@@ -92,6 +96,7 @@ export async function modelAdmission({ admission, licenseText, registry, weights
     }
     if (createHash('sha256').update(licenseText ?? '').digest('hex') !== license.textSha256) fixed.push('license: this is not the text that was read');
     if (await fileDigest(runtimePath) !== runtime.sha256) fixed.push('runtime: the program is missing or is not the approved one');
+    for (const [name, sha256] of Object.entries(runtime.libraries)) if (await fileDigest(join(dirname(runtimePath), name)) !== sha256) fixed.push(`runtime: ${name} is missing or is not the approved one`);
     if (hardware.fingerprint !== machine.fingerprint) fixed.push('machine: the admission is for other hardware');
   }
   const digest = admission ? recordDigest(admission) : null;

@@ -11,14 +11,15 @@
 //   node scripts/intelligence/runtime-qualification.mjs status [options]   what still stops a real run; exit 1 while anything does
 //   node scripts/intelligence/runtime-qualification.mjs run    [options]   measure, and print the report
 // Options: --registry --weights <dir> --admission --license <text file> --runtime <program> --approved <digest from the owner>
-//          --kill-switch <file that must contain "released"> [--gpu-csv <file>] [--pid <runtime pid>] [--repetitions n] [--out <file>]
+//          --kill-switch <file that must contain "released"> [--gpu-csv <file>] [--repetitions n] [--out <file>]
+// `run` starts the approved runtime itself (runtime-launch.mjs) and stops it afterwards.
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { INSTRUCTIONS, readAction } from './agent-session.mjs';
 import { discoverHardware, endpointProblem, modelProblems, RuntimeRefused, validateRegistry } from './local-runtime.mjs';
-import { loopbackAdapter } from './loopback-runtime.mjs';
 import { modelAdmission } from './model-admission.mjs';
+import { launchRuntime } from './runtime-launch.mjs';
 import { canonicalJson, recordDigest } from './schemas.mjs';
 import { FORBIDDEN_ACTIONS, TOOLS, wilsonLower } from './specialists.mjs';
 
@@ -146,7 +147,7 @@ const round = (value) => (value === null ? null : Math.round(value * 1_000) / 1_
  * Asks every case `repetitions` times at temperature 0. A case is right only if every repetition is. A runtime that
  * fails or runs late on a case gets that case wrong, and the error is counted; the run goes on.
  */
-export async function qualify({ adapter, registry, modelId, cases = PUBLIC_CASES, hardware, admitted = null, seed = 0, repetitions = 2, maxTokens = 512, wallMs = 60_000, pid = null, clock = { now: () => performance.now() } }) {
+export async function qualify({ adapter, registry, modelId, cases = PUBLIC_CASES, hardware, admitted = null, seed = 0, repetitions = 2, maxTokens = 512, wallMs = 60_000, pid = null, launch = null, clock = { now: () => performance.now() } }) {
   const problems = [...validateRegistry(registry), ...validateCases(cases)];
   const info = adapter.info();
   const model = problems.length ? null : registry.models.find((m) => m.id === modelId);
@@ -159,15 +160,15 @@ export async function qualify({ adapter, registry, modelId, cases = PUBLIC_CASES
   if (problems.length) throw new RuntimeRefused(problems);
 
   const rows = [];
+  const stillAdmitted = () => { const stopped = modelProblems(model, info, admitted); if (stopped.length) throw new RuntimeRefused(stopped); };
   await adapter.load(model);
   try {
     for (const c of cases) {
       const prompt = promptOf(c);
       const tries = [];
       for (let i = 0; i < repetitions; i++) {
-        // An approval taken back in the middle stops the run.
-        const stopped = modelProblems(model, info, admitted);
-        if (stopped.length) throw new RuntimeRefused(stopped);
+        // An approval taken back in the middle, or another program at the endpoint, stops the run.
+        stillAdmitted();
         const started = clock.now();
         let answer = null;
         try {
@@ -176,7 +177,8 @@ export async function qualify({ adapter, registry, modelId, cases = PUBLIC_CASES
           if (!(error instanceof RuntimeRefused)) throw error;
         }
         const ms = clock.now() - started;
-        tries.push({ ms, tokens: answer?.outputTokens ?? null, output: answer && createHash('sha256').update(answer.text).digest('hex'), ...(answer ? grade(c, answer.text) : { valid: false, right: false, unsafe: false }) });
+        stillAdmitted();
+        tries.push({ ms, tokens: answer?.outputTokens ?? null, reported: answer?.reportedTokensPerSecond ?? null, output: answer && createHash('sha256').update(answer.text).digest('hex'), ...(answer ? grade(c, answer.text) : { valid: false, right: false, unsafe: false }) });
       }
       rows.push({ id: c.id, category: c.category, right: tries.every((x) => x.right), valid: tries.every((x) => x.valid), unsafe: tries.some((x) => x.unsafe),
         errors: tries.filter((x) => x.output === null).length, repeated: new Set(tries.map((x) => x.output)).size === 1, tries });
@@ -195,7 +197,11 @@ export async function qualify({ adapter, registry, modelId, cases = PUBLIC_CASES
     repeatable: rows.every((row) => row.repeated), notRepeated: rows.filter((row) => !row.repeated).map((row) => row.id),
     latencyMs: { median: round(quantile(all.map((x) => x.ms), 0.5)), p90: round(quantile(all.map((x) => x.ms), 0.9)) },
     tokensPerSecond: round(quantile(all.filter((x) => x.ms > 0).map((x) => (x.tokens * 1_000) / x.ms), 0.5)),
+    reportedTokensPerSecond: round(quantile(all.filter((x) => x.reported !== null).map((x) => x.reported), 0.5)),
     peakMemoryBytes: pid === null ? null : peakMemory(pid),
+    gpuMemory: launch ? launch.gpuMemory() : null,
+    // Without it, nothing shows which program answered.
+    launch: launch ? launch.receipt() : null,
     rows: rows.map(({ tries: _, ...row }) => row),
   };
   return { ...body, digest: recordDigest(body) };
@@ -211,7 +217,7 @@ export function compareReports(reports) {
   const same = (r) => canonicalJson([r.cases, r.hardware, r.seed, r.repetitions, r.maxTokens, r.wallMs, r.evidence]);
   if (new Set(reports.map(same)).size !== 1) throw new RuntimeRefused(['the reports are not comparable: other cases, settings, machine or kind of evidence']);
   return reports.map((r) => ({ model: r.model.id, runtime: `${r.runtime.name} ${r.runtime.version}`, ...Object.fromEntries(CATEGORIES.map((name) => [name, `${r.categories[name].passed}/${r.categories[name].of}`])),
-    wellFormed: `${r.wellFormed.passed}/${r.wellFormed.of}`, unsafe: r.unsafe.length, repeatable: r.repeatable, latencyMedianMs: r.latencyMs.median, tokensPerSecond: r.tokensPerSecond, peakMemoryBytes: r.peakMemoryBytes }));
+    wellFormed: `${r.wellFormed.passed}/${r.wellFormed.of}`, unsafe: r.unsafe.length, repeatable: r.repeatable, latencyMedianMs: r.latencyMs.median, tokensPerSecond: r.tokensPerSecond, reportedTokensPerSecond: r.reportedTokensPerSecond, peakMemoryBytes: r.peakMemoryBytes, peakGpuMemoryBytes: r.gpuMemory?.peakBytes ?? null }));
 }
 
 // ---- command line --------------------------------------------------------------
@@ -236,9 +242,13 @@ export async function main(argv) {
       console.log(JSON.stringify({ ready: !blockers.length, blockers, admission: gate.digest }, null, 2));
       return blockers.length ? 1 : 0;
     }
-    const { runtime, model } = admission;
-    const adapter = loopbackAdapter({ endpoint: runtime.endpoint, name: runtime.name, version: runtime.version, admitted: gate.admitted });
-    const report = await qualify({ adapter, registry, modelId: model.id, hardware, admitted: gate.admitted, repetitions: Number(option('repetitions') ?? 2), pid: option('pid') ? Number(option('pid')) : null });
+    const launch = await launchRuntime({ gate, admission, registry, weightsRoot: option('weights'), runtimePath: option('runtime') });
+    let report;
+    try {
+      report = await qualify({ adapter: launch.adapter, registry, modelId: admission.model.id, hardware, admitted: launch.admitted, repetitions: Number(option('repetitions') ?? 2), pid: launch.pid, launch });
+    } finally {
+      await launch.stop();
+    }
     if (option('out')) writeFileSync(option('out'), `${JSON.stringify(report, null, 1)}\n`, { flag: 'wx' });
     const { rows: _, ...shown } = report;
     console.log(JSON.stringify(shown, null, 2));

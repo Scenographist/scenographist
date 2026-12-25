@@ -90,7 +90,9 @@ export function loopbackAdapter({ endpoint, name, version, admitted = null }) {
       if (answer.content !== '' && answer.tokens.length === 0) throw new RuntimeRefused(['runtime answered with text but no tokens']);
       if (answer.model !== loaded) throw new RuntimeRefused(['runtime answered with another model']);
       if (answer.truncated !== false) throw new RuntimeRefused(['runtime truncated the context']);
-      return { text: answer.content, outputTokens: answer.tokens.length };
+      // What the server says about itself: the writing speed without the time it took to read the prompt.
+      const speed = answer.timings?.predicted_per_second;
+      return { text: answer.content, outputTokens: answer.tokens.length, ...(Number.isFinite(speed) && speed > 0 && { reportedTokensPerSecond: speed }) };
     },
     async unload() { loaded = null; },
   };

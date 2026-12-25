@@ -107,7 +107,7 @@ function admitted(t, over = {}) {
   const state = { approved: true, killed: false, now: Date.parse('2026-12-26T00:00:00Z') };
   const admission = {
     schema: SCHEMA, repository, model: { id: 'tiny', sha256: sha(weights) }, license: { spdx: 'Apache-2.0', textSha256: sha(licenseText), reviewedBy: 'owner' },
-    runtime: { name: 'llama.cpp', version: 'b1', sha256: sha('program'), endpoint: 'http://127.0.0.1:8080' }, machine: { fingerprint: hardware.fingerprint, device: 'cpu', context: 2048 },
+    runtime: { name: 'llama.cpp', version: 'b1', sha256: sha('program'), libraries: {}, endpoint: 'http://127.0.0.1:8080' }, machine: { fingerprint: hardware.fingerprint, device: 'cpu', context: 2048 },
     purpose: 'qualification', requestedBy: 'operator', approver: 'owner', approvedAt: '2026-12-25T00:00:00.000Z', expiresAt: '2027-01-25T00:00:00.000Z', ...over,
   };
   const models = { ...registry, models: [entry] };
@@ -153,7 +153,8 @@ test('anything that differs from what was approved stops it', async (t) => {
   assert.match(await first({ hardware: small }), /memory/);
   const bad = (change) => validateAdmission({ ...f.admission, ...change }).length;
   for (const change of [{ purpose: 'agent-session' }, { approver: 'operator' }, { expiresAt: '2027-12-25T00:00:00.000Z' }, { extra: 1 }, { runtime: { ...f.admission.runtime, endpoint: 'http://example.com:80' } },
-    { runtime: { ...f.admission.runtime, endpoint: 'inproc:x' } }, { license: { ...f.admission.license, reviewedBy: null } }, { model: { id: 'tiny' } }]) assert.equal(bad(change), 1, JSON.stringify(change));
+    { runtime: { ...f.admission.runtime, endpoint: 'inproc:x' } }, { license: { ...f.admission.license, reviewedBy: null } }, { model: { id: 'tiny' } },
+    { runtime: { ...f.admission.runtime, libraries: { '../x': sha('x') } } }, { runtime: { ...f.admission.runtime, libraries: { 'libllama.so': 'x' } } }]) assert.equal(bad(change), 1, JSON.stringify(change));
 });
 
 test('a withdrawn approval stops a run in the middle, and an unapproved model never starts', async (t) => {
@@ -209,7 +210,6 @@ test('the command says what is missing, and runs only when nothing is', async (t
   t.mock.method(console, 'log', (line) => printed.push(JSON.parse(line)));
   assert.equal(await main(['run', ...args('engaged')]), 1);
   assert.deepEqual([printed[0].blockers, existsSync(out)], [['kill switch: engaged, or not readable'], false]);
+  // runtime-launch.test.mjs does a whole run.
   assert.equal(await main(['status', ...args('released')]), 0);
-  assert.equal(await main(['run', ...args('released')]), 0);
-  assert.equal(JSON.parse(readFileSync(out, 'utf8')).model.id, 'tiny');
 });
