@@ -21,7 +21,8 @@ two times. No names, text or file bytes. A file's id is the SHA-256 of its bytes
 
 A project or scene in Recently deleted (#353) has no entry yet: it gets one when the
 hourly sweep deletes it for good, after 30 days. A backup from before it was deleted
-brings it back as live, and it has to be deleted again.
+brings it back as live, and its review links and project tokens work again until it is
+deleted again. Someone has to check for this before the site reopens.
 
 The **last** entry for a target decides. The same file uploaded again to the same
 project adds a `returned` entry, so a restore must not remove it. It is confirmed only once
