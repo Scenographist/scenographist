@@ -23,7 +23,7 @@ import { SceneWalk } from "./scene-walk";
 import { measuredText, type Measured } from "./measure-model";
 import { useCanvasNames } from "./canvas-names";
 import { FirstStepsStrip, type FirstStepsState } from "./first-steps";
-import { cueCaptions } from "./object-list-model";
+import { cueCaptions, objectsByRoom, roomLine } from "./object-list-model";
 import { GuidedPath } from "./guided-path";
 import { contentKey, hasRoute, readPath, writePath, type PathStep } from "./guided-path-model";
 import { hasNativeGeometry } from "./native-starters";
@@ -143,7 +143,8 @@ export function GuidedStudio({
   const units = useDisplayUnits();
   const ids = useId();
   const object = selected.length === 1 ? scene.objects.find((o) => o.id === selected[0]) : undefined;
-  const objects = scene.objects.filter(editable);
+  const objects = useMemo(() => scene.objects.filter(editable), [scene.objects]);
+  const room = useMemo(() => (object ? roomLine(objectsByRoom(scene, [object])?.groups[0]) : ""), [scene.settings, object]);
   const fixed = !object || object.locked || blockoutSettings(scene).structureLocked;
   // Back from Advanced or Field on a phone, the sheet stays closed: it would
   // cover the scene and the note of what was kept (#5).
@@ -274,9 +275,11 @@ export function GuidedStudio({
     if (panelOpen) sizeFields.current?.querySelector("input")?.focus();
   }, [object, panelOpen]);
   const selectFromList = useCallback((id: string, extend: boolean, quiet = false) => {
-    quietId.current = quiet && !extend ? id : null;
+    // Space and Shift+click can leave one object selected too: the list stays then as well.
+    const next = !extend ? [id] : selected.includes(id) ? selected.filter((other) => other !== id) : [...selected, id];
+    quietId.current = quiet && next.length === 1 ? next[0] : null;
     onSelect(id, extend);
-  }, [onSelect]);
+  }, [onSelect, selected]);
   const openFromList = useCallback((id: string, how: "key" | "pointer") => {
     // Enter opens on Length and Esc comes back to the row; a tap or click
     // opens the panel the way a pick on the plan does.
@@ -619,6 +622,7 @@ export function GuidedStudio({
                   <StatusDot status={object.status} decorative />
                   <span className="capitalize">{object.status}</span> · at {formatLength(object.position.x)}, {formatLength(object.position.z)}
                 </p>
+                {room && <p className="text-muted-foreground" data-testid="guided-room">{room}</p>}
               </div>
               <Button size="sm" variant="ghost" type="button" className={mobile ? "min-h-11" : undefined} onClick={closePanel}>Close</Button>
             </div>

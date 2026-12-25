@@ -49,6 +49,15 @@ beside the scene have the objects. Commands has "hide names on the canvas", kept
 this browser. Advanced is as it was, with its planning view. Take thumbnails and
 Compare have their own camera and draw none of this.
 
+## The object list by room (#137)
+
+Where a scene has rooms, Guided lists its objects by room, in the order they are
+visited, with each room's stops. Rooms that no route visits come after those, then
+objects in no room. An object is in the room it stands in; one that stands in none
+is in the room it was saved with. Find takes a room's name too. The room is in the
+size panel, in what is announced, and in Field's selection line. Names and stop
+numbers are the ones on the plan. A scene without rooms keeps its scene order.
+
 ## The first scene's steps (#362)
 
 The first scene an account creates carries its steps on in Guided: one edit, undo,

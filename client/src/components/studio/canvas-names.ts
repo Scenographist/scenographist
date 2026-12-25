@@ -12,6 +12,7 @@ import { experienceOf, type SavedExperiencePlan } from "@shared/lens/experience/
 import { useShortcut } from "@/lib/shortcuts";
 import { useDisplayUnits } from "@/lib/units";
 import { measuredEnds, measuredLength, type Measured } from "./measure-model";
+import { roomName, stopNumber } from "./object-list-model";
 import { viewportBridge } from "./viewport-bridge";
 
 /** A long name still leaves room for its measurements. */
@@ -108,13 +109,11 @@ export function canvasNames(scene: Pick<Scene, "objects" | "settings">, selected
   const area = (o: SceneObject) => o.size.width * o.size.depth + o.size.height * Math.max(o.size.width, o.size.depth);
   const rest = named.filter((o) => !selected.includes(o.id)).sort((a, b) => area(b) - area(a));
   const saved = plan ? planOf(scene) : null, many = (saved?.routes.length ?? 0) > 1, letter = (r: number) => (r < 26 ? String.fromCharCode(65 + r) : `${r + 1}-`);
-  // Rooms that carry their own number keep it, and the others are not given one beside it.
-  const numbered = saved?.zones.some((zone) => /^room\s*\d/i.test(zone.name));
   let stops = 0;
   return [
     ...chosen.slice(0, MAX_NAMES).map((o) => objectName(o, true)),
-    ...(saved?.routes ?? []).flatMap((route, r) => (stops >= MAX_PLAN ? [] : stopPoints(saved!, route).slice(0, MAX_PLAN - stops)).map((p, i): CanvasName => ({ id: `stop-${route.stopIds[i]}`, kind: "stop", text: `${many ? letter(r) : ""}${(stops++, i + 1)}`, at: { x: p.x, y: 0, z: p.z } }))),
-    ...(saved?.zones ?? []).slice(0, MAX_PLAN).map((zone, i): CanvasName => ({ id: `room-${zone.id}`, kind: "room", text: numbered || /^room\b/i.test(zone.name) ? zone.name : `Room ${i + 1} · ${zone.name}`,
+    ...(saved?.routes ?? []).flatMap((route, r) => (stops >= MAX_PLAN ? [] : stopPoints(saved!, route).slice(0, MAX_PLAN - stops)).map((p, i): CanvasName => ({ id: `stop-${route.stopIds[i]}`, kind: "stop", text: (stops++, stopNumber(saved!, r, i)), at: { x: p.x, y: 0, z: p.z } }))),
+    ...(saved?.zones ?? []).slice(0, MAX_PLAN).map((zone, i): CanvasName => ({ id: `room-${zone.id}`, kind: "room", text: roomName(saved!, i),
       at: { ...corner(zone.outline, 1), y: 0 }, below: { ...corner(zone.outline, -1), y: 0 }, far: { x: Math.max(...zone.outline.map((p) => p.x)), y: 0, z: Math.max(...zone.outline.map((p) => p.z)) } })),
     // A phone keeps 55% of its screen clear for the scene (#5): there the list below has the other names.
     ...(few ? [] : rest).slice(0, Math.max(0, MAX_NAMES - chosen.length)).map((o) => objectName(o, false)),
