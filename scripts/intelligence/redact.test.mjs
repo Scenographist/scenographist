@@ -152,6 +152,63 @@ test('a credential in text is redacted to its end, and what follows it stays', (
   }
 });
 
+test('no part of a credential survives a spelling that is hard to read', () => {
+  const [a, b] = [`${filler('p1', 10)}1`, `${filler('p2', 10)}2`];
+  const [A, E, F, H, U] = ['assignment', 'encoded-assignment', 'flag-value', 'authorization-value', 'url-credentials'].map(MARK);
+  const M = MARK('multiline-assignment');
+  for (const [text, want] of [
+    // Encoded, escaped more than once, or quoted in another way.
+    [`password=&quot;${a} ${b}&quot; next`, `password=${A}; next`],
+    [`&quot;password&quot;:&quot;${a}&quot;`, `&quot;password&quot;:&quot;${E}&quot;`],
+    [`%22password%22%3A%22${a}%20${b}%22`, `%22password%22%3A%22${E}%22`],
+    [`password%253D${a}`, `password%253D${E}`],
+    [`"password\\u0022:\\u0022${a} ${b}\\u0022"`, `"password\\u0022:\\u0022${E}\\u0022"`],
+    [`{\\\\\\"token\\\\\\":\\\\\\"${a} ${b}\\\\\\"}`, `{\\\\\\"token\\\\\\":\\\\\\"${E}\\\\\\"}`],
+    [`password=\`${a} ${b}\` next`, `password=${A} next`],
+    [`:password=>"${a} ${b}", x`, `:password=${A}", x`],
+    [`password := ${a}`, `password := ${E}`],
+    [`password\uff1a${a}`, `password\uff1a${E}`],
+    // Names with more than one meaning, and flags.
+    [`KEY_PASSPHRASE=${a}`, `KEY_PASSPHRASE=${E}`],
+    [`pass=${a} session_id=${b}`, `pass=${E} session_id=${E}`],
+    [`login --password ${a} --verbose`, `login --password ${F} --verbose`],
+    [`curl -u user:${a} https://h.test`, `curl -u user:${F} https://h.test`],
+    [`password${' '.repeat(12)}= ${a}`, `password${' '.repeat(12)}= ${A}`],
+    // Over several lines.
+    [`password="${a}\n${b}" next`, `password="${M}" next`],
+    [`password: |\n  ${a}\n  ${b}\nnext: 1`, `password: ${M}\nnext: 1`],
+    [`Cookie: sid=${a};\r\n id=${b}\r\nHost: h`, 'Cookie: [REDACTED:cookie-header]\r\nHost: h'],
+    // Any Authorization scheme, to the end.
+    [`Authorization: ${a}\nnext`, `Authorization: ${H}\nnext`],
+    [`Authorization: AWS4-HMAC-SHA256 Credential=${a}/x, Signature=${b}`, `Authorization: ${H}`],
+    [`Authorization: Digest username="u", response="${a}"\nnext`, `Authorization: ${H}\nnext`],
+    [`{"authorization":"Bearer ${a},${b}","x":1}`, `{"authorization":"${H}","x":1}`],
+    // A password holds "/" or "@", or has no user name.
+    [`postgres://u:${a}@${b}@h.test/db next`, `postgres://${U}@h.test/db next`],
+    [`postgres://u:${a}/${b}@h.test/db`, `postgres://${U}@h.test/db`],
+    [`redis://:${a}@h.test`, `redis://${U}@h.test`],
+    [`https://h.test/x?u=https://u:${a}@h.test`, `https://h.test/x?u=https://${U}@h.test`],
+    // Longer than any cap there used to be.
+    [`${['gh', 'p_'].join('')}${a.repeat(60)} ok`, '[REDACTED:github-token] ok'],
+    [`${['xo', 'xb-'].join('')}${a.repeat(60)} ok`, '[REDACTED:slack-token] ok'],
+    [`${['ey', 'J'].join('')}${a.repeat(600)}.${['ey', 'J'].join('')}${b.repeat(900)}.${a} ok`, '[REDACTED:jwt] ok'],
+    [`https://u:${a.repeat(60)}@h.test`, `https://${U}@h.test`],
+    [`${['-----BEGIN ', 'PRIVATE KEY-----'].join('')}\n${a.repeat(4000)}\n${['-----END ', 'PRIVATE KEY-----'].join('')} ok`, '[REDACTED:private-key] ok'],
+    // Not credentials.
+    ...['https://h.test:8080/a@b', 'https://h.test/a:b@c', 'authorization: only the owner may open it', 'pass = every check', 'auth=required', 'two passwords => refused'.replace('passwords', 'pages'), 'run --token-count 12', 'password: |', 'npx @scope/x@1.2.3'].map((same) => [same, same]),
+  ]) {
+    const { text: out } = redactString(text);
+    assert.equal(out, want);
+    assert.deepEqual(redactString(out), { text: out, redactions: {} }, 'a second pass finds nothing');
+  }
+});
+
+test('what redaction does not recognise is written down, not claimed', () => {
+  const a = `${filler('k', 10)}1`;
+  for (const text of [`the password is ${a}`, `mysql -p${a}`, Buffer.from(`password=${a}`).toString('base64'), `https://h.test/cb?code=${a}`, 'password=abc'])
+    assert.equal(redactString(text).text, text);
+});
+
 test('cookie headers and signed URLs lose the credential and nothing outside it', () => {
   const [a, b] = [filler('c1', 20), filler('c2', 20)];
   const slackApp = ['xa', 'pp-1-', filler('xapp', 30)].join('');
@@ -216,6 +273,10 @@ test('every pattern has a positive case in the fixture or here, and each kind is
     'npm-token': ['np', 'm_', filler('n', 36)].join(''),
     'bearer-token': `Bearer ${SECRETS.BEARER}`,
     assignment: `DB_PASSWORD=${filler('db', 12)}`,
+    'multiline-assignment': `password="${filler('m1', 12)}\n${filler('m2', 12)}"`,
+    'encoded-assignment': `password%3D${filler('en', 12)}`,
+    'flag-value': `--password 1${filler('fl', 12)}`,
+    'authorization-value': `Authorization: ApiKey 1${filler('av', 12)}\n`,
   };
   for (const [kind, sample] of Object.entries(extra)) assert.deepEqual(redactString(`value ${sample} end`).redactions, { [kind]: 1 }, kind);
   const covered = new Set([...Object.keys(extra), ...Object.keys(prepareJsonl(parseJsonl(fill(fixture('secrets.template.jsonl')))).redactions)]);
@@ -290,6 +351,7 @@ test('worst-case strings at the 256 KiB string limit are scanned in linear time'
     'token="'.repeat(Math.floor(n / 7)),
     '?sig='.repeat(Math.floor(n / 5)),
     '&signature=aaaaaaa'.repeat(Math.floor(n / 18)),
+    ...['a://b:c', 'a://', 'eyJ.', 'a.', '%25', 'password="\n', 'password: |\n a\n', 'password%22', 'password=\`', '--password ', '-u a:', 'authorization: a', 'pass=', 'a_', '\\\\', 'Cookie: a=b;\n '].map((s) => s.repeat(Math.floor(n / s.length))),
   ];
   for (const s of inputs) {
     const started = performance.now();
@@ -337,4 +399,14 @@ test('a value that only starts with a mark is not treated as redacted (marker-pr
   }
   // A whole mark followed by a delimiter is already redacted and is left as it is.
   assert.equal(prepareJsonl([{ env: 'PASSWORD=[REDACTED:assignment] next' }]).text, '{"env":"PASSWORD=[REDACTED:assignment] next"}\n');
+});
+
+test('a test result named "pass" is kept only while it is true or false', () => {
+  const report = { cases: [{ name: 'ifc', pass: true }, { name: 'dxf', pass: false }] };
+  assert.deepEqual(redactValue(report), { value: report, redactions: {} });
+  assert.doesNotThrow(() => assertNoSecrets(report));
+  for (const [key, value] of [['pass', 'true'], ['pass', 98765432], ['pass', [true]], ['pass', { ok: true }], ['Pass', true], ['userPass', true], ['password', true], ['token', false]]) {
+    assert.deepEqual(redactValue({ [key]: value }).value, { [key]: '[REDACTED:sensitive-field]' }, `${key}: ${JSON.stringify(value)}`);
+    assert.throws(() => assertNoSecrets({ [key]: value }), { code: 'secret-residue' });
+  }
 });
