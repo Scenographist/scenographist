@@ -91,6 +91,7 @@ const ASKED: Record<RequestQuestion, string> = {
   "ambiguous-direction": "In front and behind depend on where the viewer stands. Say upstage or downstage.",
   "tilted-object": "That object is tilted, so its own sides are not level. Use upstage, downstage, stage left or stage right.",
   "gap-needs-straight-axis": "That object is turned, so a clear gap cannot be measured in this direction. Measure centre to centre.",
+  contradiction: "The new size goes the other way from the word used. Say the size alone, for example make it 2 m wide.",
 };
 
 export interface WorkflowRun {
@@ -191,7 +192,7 @@ export async function runWorkflow(scene: Scene, rawInput: WorkflowInput, adapter
  * the scene and never the evidence.
  */
 export const rulesAdapter: WorkflowAdapter = {
-  capability: "rules", version: "4",
+  capability: "rules", version: "5",
   next({ request, selection, results }) {
     if (!results.length) return { kind: "read", tool: "read scene" };
     const reading = readRequest(request, results[0] as ReturnType<typeof sceneListing>, selection);

@@ -12,7 +12,7 @@ import { offsetPosition, readLength, type Direction, type Observer } from "../..
 export const QUESTIONS = [
   "missing-unit", "ambiguous-number", "unsupported-notation", "negative-number", "unknown-object",
   "unknown-observer", "unknown-measure", "unknown-turn", "unknown-material", "height-and-base", "protected", "no-line-between",
-  "ambiguous-direction", "tilted-object", "gap-needs-straight-axis",
+  "ambiguous-direction", "tilted-object", "gap-needs-straight-axis", "contradiction",
 ] as const;
 export type RequestQuestion = (typeof QUESTIONS)[number];
 
@@ -80,8 +80,49 @@ function cuts(text: string): [string, string][] {
   return found;
 }
 
+const world = "(?:to )?(?:the )?(?:(?:stage |house )?(?:left|right)|upstage|downstage|up|down)";
+const wider: Record<string, string> = { width: "wider", depth: "deeper", height: "taller" };
+const narrower: Record<string, string> = { width: "narrower", depth: "shallower", height: "shorter" };
+/**
+ * Everyday wordings, each rewritten to one of the forms read below. A rewrite only
+ * moves words: whatever it does not expect stays inside the object name or the number,
+ * which then does not match, so "the stage should never be" cannot become an edit.
+ */
+const wordings: [RegExp, string | ((...found: string[]) => string)][] = [
+  [/^(?:i|we)(?: want| need|(?:'d|\u2019d| would) like) (.+?) (?:to be )?(?=[-+.\d])(.+ (?:wide|deep|high|tall|wider|narrower|deeper|shallower|taller|higher))$/i, "make $1 $2"],
+  [/^(.+?) (?:should|must|needs to|has to) be (?=[-+.\d])(.+ (?:wide|deep|high|tall|wider|narrower|deeper|shallower|taller|higher))$/i, "make $1 $2"],
+  [/^(?:make|set|change) (.+?) to (?:be )?(?=[-+.\d])(.+ (?:wide|deep|high|tall))$/i, "make $1 $2"],
+  [/^(?:make|set|change) (.+?)(?:'s|\u2019s)? (width|depth|height) (?:to )?(?=[-+.\d])(.+)$/i, "set the $2 of $1 to $3"],
+  [/^make (.+?) (wider|narrower|deeper|shallower|taller|higher) by (.+)$/i, "make $1 $3 $2"],
+  [/^(?:increase|extend) the (width|depth|height) of (.+) by (.+)$/i, (_, size, name, by) => `make ${name} ${by} ${wider[size.toLowerCase()]}`],
+  [/^(?:reduce|decrease|cut) the (width|depth|height) of (.+) by (.+)$/i, (_, size, name, by) => `make ${name} ${by} ${narrower[size.toLowerCase()]}`],
+  [/^add (.+) to the (width|depth|height) of (.+)$/i, (_, by, size, name) => `make ${name} ${by} ${wider[size.toLowerCase()]}`],
+  [/^take (.+) off the (width|depth|height) of (.+)$/i, (_, by, size, name) => `make ${name} ${by} ${narrower[size.toLowerCase()]}`],
+  // "Bring down" and "push up" can mean downstage and upstage, so these verbs never take up or down.
+  [/^(?:shift|slide|push|pull|bring|nudge) (?!.* (?:up|down)(?: |$))(.+)$/i, "move $1"],
+  [new RegExp(`^move (.+?) (${world}) (?:by )?(?=[-+.\\d])([^,]+)$`, "i"), "move $1 $3 $2"],
+  [/^move (.+?) by (?=[-+.\d])(.+)$/i, "move $1 $2"],
+  [/^((?:put|place|set|move|position) .+?) so (?:that )?it (?:is|sits) (?=[-+.\d])(.+)$/i, "$1 $2"],
+  [/^(?:turn|rotate|spin) (.+?) (clockwise|anticlockwise|counterclockwise) (?:by )?(?=[-+.\d])(.+)$/i, "rotate $1 by $3 $2"],
+  [/^(?:turn|rotate|spin) (.+?) a quarter turn (clockwise|anticlockwise|counterclockwise)$/i, "rotate $1 by 90 degrees $2"],
+  [/^(?:turn|rotate|spin) (?!.* (?:to|by) )(.+?) (?=-?\d+(?:\.\d+)? ?(?:\u00b0|deg|degrees?)(?: |$))(.+)$/i, "rotate $1 by $2"],
+  [/^(?:set|change) the (?:material|finish) of (.+) to (.+)$/i, "finish $1 in $2"],
+  [/^make (.+) out of (.+)$/i, "finish $1 in $2"],
+  [/^(.+?) (?:should|must|needs to|has to) be (?:finished in|made (?:out )?of) (.+)$/i, "finish $1 in $2"],
+  [/^give (.+) an? (.+) finish$/i, "finish $1 in $2"],
+];
+function usual(request: string): string {
+  let text = request.trim().replace(/\s+/g, " ").replace(/,? (?:please|thanks|thank you)(?=[.!?]?$)/i, "");
+  // A question mark is only a request after "can you"; "is the stage 2 m wide?" is not.
+  const polite = /^(?:(?:can|could|would|will) you (?:please )?|please )/i.exec(text);
+  if (polite) text = text.slice(polite[0].length).replace(/\?$/, "");
+  text = text.replace(/[.!]$/, "").trim();
+  for (const [words, form] of wordings) text = typeof form === "string" ? text.replace(words, form) : text.replace(words, form);
+  return text;
+}
+
 export function readRequest(request: string, objects: ListedObject[], selection: string[]): RequestReading {
-  const text = request.trim().replace(/\s+/g, " ").replace(/^please /i, "").replace(/[.!]$/, "").trim();
+  const text = usual(request);
   const picked = objects.filter((o) => selection.includes(o.id));
   const named = (phrase: string) => objects.filter((o) => bare(o.name) !== "" && bare(o.name) === bare(phrase));
 
@@ -129,6 +170,11 @@ export function readRequest(request: string, objects: ListedObject[], selection:
     return apply(m[2], m[3], (o, metres) =>
       verb === "widen" || verb === "narrow" ? resize(o, "width", o.size.width + sign * metres) : move(o, { y: sign * metres }));
   }
+  if ((m = /^(widen|narrow|deepen|(?:increase|extend|reduce|decrease|cut) the (?:width|depth|height) of) (.+) to (.+)$/i.exec(text))) {
+    const verb = m[1].toLowerCase(), dimension = /depth|deepen/.test(verb) ? "depth" : /height/.test(verb) ? "height" : "width", grows = /^(?:widen|deepen|increase|extend)/.test(verb);
+    // "Widen it to" something narrower contradicts itself.
+    return apply(m[2], m[3], (o, metres) => (metres > o.size[dimension]) === grows ? resize(o, dimension, metres) : { kind: "ask", about: "contradiction" });
+  }
   if ((m = /^(?:make|set) (.+?) (wide|deep|high|tall)(?:,? and |, )(.+?) (wide|deep|high|tall)(?:(?:,? and |, )(.+?) (wide|deep|high|tall))?$/i.exec(text))) {
     const sizes = [m[2], m[4], m[6]].filter(Boolean).map((word) => sizeOf[word.toLowerCase()]), more = [m[3], m[5]].filter(Boolean);
     // Two widths are a slip or a choice, not a size.
@@ -143,8 +189,9 @@ export function readRequest(request: string, objects: ListedObject[], selection:
       return sizes.includes("height") ? { kind: "ask", about: "height-and-base" } : { kind: "edit", call: { tool: "resize", input: { id: o.id, size } } };
     });
   }
-  if ((m = /^make (.+) (wider|narrower|deeper|shallower|taller|higher)$/i.exec(text))) {
-    const [dimension, sign] = ({ wider: ["width", 1], narrower: ["width", -1], deeper: ["depth", 1], shallower: ["depth", -1], taller: ["height", 1], higher: ["height", 1] } as Record<string, [Size, number]>)[m[2].toLowerCase()];
+  if ((m = /^make (.+) (wider|narrower|deeper|shallower|taller|higher|shorter)$/i.exec(text))) {
+    // "Shorter" is only made by the wordings above, for a height.
+    const [dimension, sign] = ({ wider: ["width", 1], narrower: ["width", -1], deeper: ["depth", 1], shallower: ["depth", -1], taller: ["height", 1], higher: ["height", 1], shorter: ["height", -1] } as Record<string, [Size, number]>)[m[2].toLowerCase()];
     return measured(m[1], (o, metres) => resize(o, dimension, o.size[dimension] + sign * metres));
   }
   if ((m = /^(?:make|set) (.+) (wide|deep|high|tall)$/i.exec(text))) {

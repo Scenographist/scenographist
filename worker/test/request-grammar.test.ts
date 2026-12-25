@@ -55,6 +55,35 @@ describe("edits", () => {
     ["Put the stage 1 m above the stage door with a clear gap", { x: -2, y: 2.5, z: 1 }],
   ])("measures from another object: %s", (request, position) => { expect(input(request)).toMatchObject({ id: "stage", position }); });
 
+  it.each([
+    ["Can you make the stage 1.8 m wide?", { size: { width: 1.8 } }],
+    ["The stage should be 1.8 m wide", { size: { width: 1.8 } }],
+    ["I want the stage to be 1.8 m wide, please", { size: { width: 1.8 } }],
+    ["We need the stage 1.8 m wide and 2 m deep.", { size: { width: 1.8, depth: 2 } }],
+    ["Set the stage to 1.8 m wide", { size: { width: 1.8 } }],
+    ["Change the stage's width to 1.8 m", { size: { width: 1.8 } }],
+    ["Set the stage depth to 80 cm", { size: { depth: 0.8 } }],
+    ["Make the stage wider by 20 cm", { size: { width: 1.7 } }],
+    ["Widen the stage to 1.8 m", { size: { width: 1.8 } }],
+    ["Reduce the depth of the stage to 80 cm", { size: { depth: 0.8 } }],
+    ["Increase the width of the stage by 20 cm", { size: { width: 1.7 } }],
+    ["Take 20 cm off the depth of the stage", { size: { depth: 0.8 } }],
+    ["Add 20 cm to the width of the stage", { size: { width: 1.7 } }],
+    ["Slide the stage upstage by 750 mm", { position: { z: 0.25 } }],
+    ["Push the stage downstage 1 m", { position: { z: 2 } }],
+    ["Move the stage by 1 m stage left", { position: { x: -1 } }],
+    ["Nudge the stage 10 cm to stage right", { position: { x: -2.1 } }],
+    ["Bring the stage 1 m downstage of the stage door, centre to centre", { position: { z: 2 } }],
+    ["Place the stage so that it is 2 m upstage of wall 2, centre to centre", { position: { z: 2 } }],
+    ["Rotate the stage 10 degrees clockwise", { rotation: { y: 20 } }],
+    ["Turn the stage anticlockwise by 10°", { rotation: { y: 40 } }],
+    ["Turn the stage a quarter turn clockwise", { rotation: { y: -60 } }],
+    ["Make the stage out of birch plywood", { material: "birch plywood" }],
+    ["Change the finish of the stage to brass", { material: "brass" }],
+    ["Finish the stage in oak please", { material: "oak" }],
+    ["Give the stage a brushed steel finish", { material: "brushed steel" }],
+  ])("everyday wording: %s", (request, expected) => { expect(input(request)).toMatchObject({ id: "stage", ...expected }); });
+
   it("changes two sizes in one step, and reads wider and deeper as changes", () => {
     expect(input("Make the stage 2 m wide and 90 cm deep")).toEqual({ id: "stage", size: { width: 2, depth: 0.9, height: 1 } });
     expect(input("Make the stage 90 cm deep, 2 m wide")).toEqual({ id: "stage", size: { width: 2, depth: 0.9, height: 1 } });
@@ -116,12 +145,18 @@ describe("questions", () => {
     ["Make the stage 2 m wide and 90 deep", "missing-unit"],
     ["Make the stage 2 m wide and 1 m tall", "height-and-base"],
     ["Make the stage 20 cm taller", "height-and-base"],
+    ["Reduce the height of the stage by 20 cm", "height-and-base"],
+    ["Widen the stage to 1 m", "contradiction"],
+    ["Reduce the width of the stage to 2 m", "contradiction"],
+    ["Rotate the stage 45 degrees", "unknown-turn"],
+    ["Slide the stage door left 1 m", "unknown-observer"],
+    // Reads as "the" moving stage left, which names nothing.
+    ["Slide the stage left 1 m", "unknown-object"],
     ["Make the ghost 2 m wide", "unknown-object"],
     ["Make the stage 1.8 m tall", "height-and-base"],
     ["Set the height of the stage to 0.4 m", "height-and-base"],
     ["Finish the stage in no paint", "unknown-material"],
     ["Finish the stage in red instead", "unknown-material"],
-    ["Finish the stage in oak please", "unknown-material"],
     ["Finish the stage in steel tomorrow", "unknown-material"],
     ["Finish the stage in never steel", "unknown-material"],
     ["Set the material of the stage to unpainted", "unknown-material"],
@@ -148,6 +183,9 @@ describe("anything else abstains", () => {
   ])("%s", (request) => { expect(read(request)).toEqual({ kind: "none" }); });
 
   it.each(["Make the stage 2 m wide and remove the door", "Move the stage 1 m upstage then 2 m up", "Turn the stage to 45 degrees and lock it", "Make the stage about 2 m wide", "Make the stage 2 m or 3 m wide",
+    "The stage should not be 2 m wide", "The stage should never be 2 m wide", "The stage should be at least 2 m wide", "I don't want the stage to be 2 m wide", "I want the stage not 2 m wide",
+    "Is the stage 2 m wide?", "The stage should be 2 m wide?", "Can you make the stage 2 m wide or leave it?", "If it fits, the stage should be 2 m wide", "Nobody said the stage should be 2 m wide",
+    "Bring the stage down 1 m", "Push the stage 1 m up", "Take 20 cm off the stage", "Slide the stage 1 m upstage and turn it 45 degrees clockwise", "Make the stage out of anything but oak", "Move the stage upstage by 1 m, then lock it",
     "Make the stage 2 m wide and 3 m wide", "Make the stage 2 m wide and the door 1 m deep", "Put the stage 1 m upstage of the stage door, centre to centre, and lock it", "Put the stage not 1 m upstage of the stage door, centre to centre"])(
     "never edits on: %s", (request) => { expect(read(request).kind).not.toBe("edit"); });
 });
