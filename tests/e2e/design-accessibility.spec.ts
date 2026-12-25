@@ -209,8 +209,8 @@ for (const viewport of [
     await expect(
       page.getByLabel("Scene viewport").locator("canvas"),
     ).toBeVisible();
-    // The Dress note sits between the budget bar and the viewport at every
-    // width, so its buttons never cover the bar or the viewport's controls.
+    // The scene comes first (#156), then the budget bar, then the Dress note, at
+    // every width, so no button covers the bar or the viewport's controls.
     const budget = await page.getByLabel("Scene budget").boundingBox();
     const note = await page
       .getByRole("note", { name: "Nothing dressed yet" })
@@ -219,7 +219,7 @@ for (const viewport of [
     const rail = await page.getByTestId("command-rail").boundingBox();
     expect(budget && note && scenery && rail).toBeTruthy();
     expect(note!.y).toBeGreaterThanOrEqual(budget!.y + budget!.height);
-    expect(note!.y + note!.height).toBeLessThanOrEqual(scenery!.y);
+    expect(budget!.y).toBeGreaterThanOrEqual(scenery!.y + scenery!.height);
     expect(note!.y + note!.height).toBeLessThanOrEqual(rail!.y);
     await audit(page, `viewport-${viewport.width}`);
     await page.getByRole("button", { name: "Materials", exact: true }).click();

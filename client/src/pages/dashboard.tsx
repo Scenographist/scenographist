@@ -3,6 +3,7 @@
 // on the last saved scene, then New scene. Every start opens the one New scene
 // sheet (#353); the brief opens it at its Breakdown step. Filters, Needs you
 // and usage fold into Scene options. This page creates no scene itself.
+import { briefLengthRefusal, briefLongEnough } from "@shared/brief-policy";
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { Link } from "wouter";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
@@ -82,7 +83,10 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
     newName,
     brief,
   );
-  const reason = destinationReason(destination);
+  const missing = destinationReason(destination);
+  // The one brief rule the sheet and the server also apply (#836), said before
+  // anything opens instead of after.
+  const reason = missing ?? (brief.trim() ? briefLengthRefusal(brief) : null);
   const existingProject = destination.state === "chosen" ? destination.projectId : undefined;
   const scopedReferences = references.filter(reference => !reference.projectId || reference.projectId === existingProject);
   const fixedDimensions = existingProject && savedDimensions?.projectId === existingProject ? savedDimensions.dimensions : undefined;
@@ -119,7 +123,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
       setUploading(false);
     }
   }
-  const canStart = !!brief.trim() && !uploading && destinationKnown(destination);
+  const canStart = briefLongEnough(brief) && !uploading && destinationKnown(destination);
   // One start per press: while the New scene sheet is open over the page, or
   // in the moment before it renders, a second click or ⌘↵ is ignored, so a
   // rapid double submit opens one flow.
