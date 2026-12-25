@@ -191,10 +191,12 @@ A repair that nobody admitted isn't in the memory at all.
 `limits.maxAgeDays` says how many days an approval lasts, counted from the reviewer's signed decision. **The owner sets it. Without it, nothing expires.**
 
 - When an entry in use expires, the memory goes back to the newest generation without it. A restart, a restored backup or an operator rollback doesn't bring it back.
-- An expired claim isn't withdrawn. It can return once someone has qualified, reviewed and evaluated it again, as a new record.
+- **Once an entry has expired, it stays expired**, also if the clock is put back or the limit is raised. The claim isn't withdrawn: it can return as a new record, once someone has qualified, reviewed and evaluated it again.
+- Don't withdraw the old approval of a claim that was renewed. A withdrawal covers the claim, so the renewed entry would go too, for good. Revoking the reviewer's key has the same effect.
+- A memory that was kept with a limit doesn't open without one. The owner may change the number. A limit with an unknown name is refused.
 - An expired failure still blocks the same patch from being promoted as a success.
-- If the clock says that an approval is still to come, every call is refused and nothing is changed. Once the clock is right, the memory is too.
-- **A clock that runs ahead does lasting harm:** the memory goes back, and the generation has to be evaluated again. Use a machine whose clock is kept right.
+- If the clock says that an approval is still to come, every call is refused with `clock` and nothing is changed. Once the clock is right, the memory is too.
+- **A clock that runs ahead does lasting harm:** entries expire for good, and need a new review. Use a machine whose clock is kept right.
 
 The integration is single-process and exercised with synthetic qualification
 and evaluation receipts. [learning-loop.md](learning-loop.md) joins it to the #605

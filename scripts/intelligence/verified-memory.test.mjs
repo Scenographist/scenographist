@@ -226,6 +226,7 @@ test('knowledge expires when the owner says so, is never lost to a wrong clock, 
 
   now = Date.parse('2026-12-22T00:00:00Z');
   assert.deepEqual([memory.standing(), memory.active(), memory.approved()], [null, null, null], 'the clock went back');
+  assert.equal(memory.assess(root.digest).code, 'clock');
   now = NaN;
   assert.equal(memory.active(), null);
   now = Date.parse('2027-01-19T10:29:59Z');
@@ -247,6 +248,12 @@ test('knowledge expires when the owner says so, is never lost to a wrong clock, 
   const next = candidate(memory.active(), [renewed]);
   assert.equal(memory.promote(next, evidence('promotion', [next, root])).ok, true);
   assert.equal(states()[renewed.id], 'verified');
+
+  now = Date.parse('2027-01-24T11:00:00Z');
+  assert.equal(states()[b.id], 'expired');
+  now = Date.parse('2027-01-24T10:00:00Z');
+  assert.equal(states()[b.id], 'expired', 'a clock put back renews nothing');
+  assert.equal(memory.admit(second.receipt, second.admission.id).code, 'expired');
 });
 
 test('a withdrawal stays a withdrawal after the approval would have expired', () => {
@@ -267,6 +274,7 @@ test('without a limit nothing expires, and a limit must be whole days', () => {
   assert.equal(memory.admit(good.receipt, good.admission.id).ok, true);
   assert.equal(memory.standing()[0].state, 'proposed');
   for (const maxAgeDays of [0, 1.5, '30', null, NaN, 3651]) assert.throws(() => fixture({ limits: { maxAgeDays } }), /invalid memory policy/, String(maxAgeDays));
+  for (const limits of [{ maxAgeDay: 1 }, { maxagedays: 1 }, { maxAgeDays: undefined }]) assert.throws(() => fixture({ limits }), /invalid memory policy/);
 });
 
 test('an operator cannot go back to a generation that holds expired knowledge', () => {
@@ -283,4 +291,36 @@ test('an operator cannot go back to a generation that holds expired knowledge', 
   assert.equal(memory.rollback(first.digest).code, 'invalid-rollback');
   assert.equal(memory.active().digest, second.digest);
   assert.equal(memory.rollback(root.digest).ok, true);
+});
+
+test('expired knowledge leaves use even when the generation before it holds a withdrawn claim', () => {
+  let now = Date.parse('2026-12-26T00:00:00Z');
+  const { memory, authority, qualification, candidate, evidence } = fixture({ limits: { maxAgeDays: 30 }, clock: () => now });
+  const [gone, old, recent] = [['c', '2026-12-20'], ['d', '2026-12-20'], ['e', '2026-12-25']].map(([payload, day]) => qualification({ payload, at: `${day}T10:00:00Z` }));
+  const [g, o, r] = [gone, old, recent].map((q) => memory.admit(q.receipt, q.admission.id).entry);
+  const root = memory.active();
+  const first = candidate(root, [g]);
+  assert.equal(memory.promote(first, evidence('promotion', [first, root])).ok, true);
+  const second = candidate(first, [o, r]);
+  assert.equal(memory.promote(second, evidence('promotion', [second, first, root])).ok, true);
+  authority.revoke(gone.admission.id, recordDigest(gone.admission), { by: reviewer, reason: 'incorrect', at: '2026-12-26T00:00:00Z', keyId: reviewer.principal, privateKey: reviewerKey });
+  assert.equal(memory.active().digest, second.digest);
+  now = Date.parse('2027-01-20T00:00:00Z');
+  assert.equal(memory.active().digest, root.digest);
+  assert.deepEqual(memory.standing().map((row) => row.state), ['withdrawn', 'expired', 'proposed']);
+  const next = candidate(root, [r]);
+  assert.equal(memory.promote(next, evidence('promotion', [next, root])).ok, true, 'and the memory can go on');
+});
+
+test('an expired failure still blocks the same patch from being promoted as a success', () => {
+  let now = Date.parse('2026-12-21T00:00:00Z');
+  const { memory, qualification, candidate, evidence } = fixture({ limits: { maxAgeDays: 30 }, clock: () => now });
+  const failed = qualification({ status: 'rejected' });
+  assert.equal(memory.admit(failed.receipt, failed.admission.id).ok, true);
+  now = Date.parse('2027-02-01T12:00:00Z');
+  const later = qualification({ at: '2027-02-01T10:00:00Z', recordedAt: '2027-02-01T09:00:00Z' });
+  const entry = memory.admit(later.receipt, later.admission.id).entry;
+  const root = memory.active();
+  const next = candidate(root, [entry]);
+  assert.equal(memory.promote(next, evidence('promotion', [next, root])).code, 'conflicting-knowledge');
 });

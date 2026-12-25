@@ -89,7 +89,8 @@ function fixture(t) {
   const roots = [];
   const withdraw = (admission) => authority().revoke(admission.id, recordDigest(admission), { by: reviewer, reason: 'incorrect', at: '2026-12-20T12:00:00Z', ...signer });
   const publicKeys = () => keys;
-  return { publicKeys, authority, base, dir, file, checkpoint, open, learn, evidence, withdraw, repaired, revokeKey: () => { keys = registry('revoked'); } };
+  const anonymous = (digest) => qualified.set(digest, { verifier: 'regression-local', sourceTasks: [] });
+  return { anonymous, publicKeys, authority, base, dir, file, checkpoint, open, learn, evidence, withdraw, repaired, revokeKey: () => { keys = registry('revoked'); } };
 }
 
 test('a restart keeps the promoted knowledge, the learner level and the receipts already used', (t) => {
@@ -301,4 +302,16 @@ test('expired knowledge does not come back with a restart or a restored backup',
   assert.equal(at('2027-02-10T00:00:00Z').active().digest, parent.digest);
   assert.equal(at('2027-01-10T00:00:00Z').active().digest, parent.digest, 'and a clock put back does not return it');
   rejects(() => at('2027-02-10T00:00:00Z').restore(backup), 'older-backup');
+});
+
+test('a limit once set cannot be forgotten at the next start, and a proof without an author can be kept', (t) => {
+  const f = fixture(t);
+  const at = (limits) => f.open({ limits, clock: () => Date.parse('2027-01-10T00:00:00Z') });
+  const { receipt, admission } = f.repaired('c');
+  f.anonymous(receipt.digest);
+  assert.equal(at({ maxAgeDays: 30 }).admit(receipt, admission.id).ok, true);
+  assert.throws(() => at({}).active(), /give it again/);
+  assert.equal(at({ maxAgeDays: 60 }).standing()[0].state, 'proposed');
+  assert.equal(at({ maxAgeDays: 1 }).standing()[0].state, 'expired');
+  assert.equal(at({ maxAgeDays: 60 }).standing()[0].state, 'expired', 'a longer limit renews nothing');
 });
