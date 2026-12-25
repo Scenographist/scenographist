@@ -73,7 +73,11 @@ Advanced also say "from take 3": the take it was last kept as or brought back
 from, which is not what it is after an edit. The time is the server's own, from the
 scene's edit log, in the reader's clock, with the day when it was not today. A live
 edit brings its time; on opening, the last one is read once. A scene that was never
-edited says Saved, as before. Phones have the time, and the take in the full wording.
+edited says Saved, as before. Phones have the time, and the take in the full wording;
+Guided leaves the time out under 380 px and Field under 480 px, where the scene's
+name and the selection need the width. None of it shows while a change is being
+saved, waits for a choice or waits for the connection, and a screen reader is told
+only that everything is saved, not each new time.
 
 ## The first scene's steps (#362)
 

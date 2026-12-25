@@ -2,7 +2,7 @@
  * When the scene on screen was last saved, and which take it came from
  * (#5, #156, #543). The time is the server's own, from its edit log.
  */
-import { useEffect, useRef } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Scene, SceneLog } from "@shared/scene";
 import { takesSettings, type Take } from "@shared/takes";
@@ -35,19 +35,32 @@ export function useSavedAt(scene: Pick<Scene, "id" | "revision"> | undefined, se
 
 /** The number of the take the scene was last kept as, or brought back from. */
 export function useSourceTake(scene: Pick<Scene, "id" | "settings" | "bounds"> | undefined) {
-  const client = useQueryClient(), id = scene ? takesSettings(scene).currentTakeId : null, queryKey = [`/api/scenes/${scene?.id}/takes`];
-  // Asking for the list makes a first take when there is none, so it is asked only when the scene names one.
-  const { data } = useQuery<{ takes: Take[] }>({ queryKey, staleTime: 60_000, enabled: !!id });
-  const take = data?.takes.find((t) => t.id === id), asked = useRef<string | null>(null);
-  useEffect(() => {
-    // Made just now or in another tab: read the list again, once for each.
-    if (!data || !id || take || asked.current === id) return;
-    asked.current = id;
-    void client.invalidateQueries({ queryKey });
-  }, [data, id, take]);
-  return take?.number;
+  const id = scene ? takesSettings(scene).currentTakeId : null;
+  // Its own small answer, read once for each take: the takes list is read again on
+  // every job event. Asking for that list makes a first take when there is none, so
+  // it is asked only when the scene names one.
+  const { data } = useQuery<number | null>({
+    queryKey: ["scene-source-take", scene?.id, id], enabled: !!id, staleTime: Infinity, retry: false,
+    queryFn: async ({ signal }) => {
+      const res = await fetch(`/api/scenes/${scene!.id}/takes`, { credentials: "include", signal });
+      if (!res.ok) throw new Error(String(res.status));
+      return ((await res.json()) as { takes: Take[] }).takes.find((t) => t.id === id)?.number ?? null;
+    },
+  });
+  return data ?? undefined;
 }
 
+/** Today, drawn again when the day changes, also in a tab that slept through midnight. */
+export function useToday() {
+  const [day, setDay] = useState(() => new Date().toDateString());
+  useEffect(() => {
+    const look = () => setDay(new Date().toDateString()), now = new Date();
+    const timer = setTimeout(look, new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1).getTime() - now.getTime());
+    document.addEventListener("visibilitychange", look);
+    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", look); };
+  }, [day]);
+  return day;
+}
 /** "14:02", with the day when it was not today. */
 export function savedClock(time: string, now = new Date()) {
   const at = new Date(time);
@@ -55,9 +68,8 @@ export function savedClock(time: string, now = new Date()) {
   const clock = at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
   return at.toDateString() === now.toDateString() ? clock : `${at.toLocaleDateString(undefined, { day: "numeric", month: "short", ...(at.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) })}, ${clock}`;
 }
-/** What follows "Saved": " 14:02 · from take 3". */
+/** What follows "Saved": all of it, and what a phone's line has room for: the time, or the day when it was not today. */
 export function savedDetail(savedAt: string | undefined, take: number | undefined) {
-  const clock = savedAt ? savedClock(savedAt) : "";
-  // A phone's line has room for one of the two: the day when it was not today.
-  return { clock, brief: clock.includes(", ") ? clock.slice(0, clock.lastIndexOf(", ")) : clock, take: take ? `from take ${take}` : "" };
+  const clock = savedAt ? savedClock(savedAt) : "", day = clock.lastIndexOf(", ");
+  return { full: [clock, take && `from take ${take}`].filter(Boolean).join(" · "), brief: day < 0 ? clock : clock.slice(0, day) };
 }

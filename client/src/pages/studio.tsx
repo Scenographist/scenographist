@@ -74,7 +74,7 @@ import {
 } from "@/components/studio/studio-states";
 import { rejectedPrimitive } from "@/components/studio/blockout";
 import { focusInspector, useStudioShortcuts } from "@/components/studio/studio-shortcuts";
-import { savedClock, useSavedAt, useSourceTake } from "@/components/studio/saved-time";
+import { savedDetail, useSavedAt, useSourceTake, useToday } from "@/components/studio/saved-time";
 import { FieldStudio, type FieldPanel } from "@/components/studio/field-studio";
 import { useFieldMeasurement, useFieldNotes } from "@/components/studio/field-notes";
 import { measuredLength, type Measured } from "@/components/studio/measure-model";
@@ -102,7 +102,10 @@ export default function Studio() {
     id = params?.id;
   const query = useScene(id),
     client = useQueryClient();
-  const savedAt = useSavedAt(query.data, !query.pending && !query.unsaved), sourceTake = useSourceTake(query.data);
+  // Not beside a change that waits for a choice: its own is not in what was saved.
+  const settled = !query.pending && !query.unsaved && !query.conflict && query.connection === "live";
+  const lastSave = useSavedAt(query.data, settled), lastTake = useSourceTake(query.data), savedAt = settled ? lastSave : undefined, sourceTake = settled ? lastTake : undefined;
+  useToday();
   const mobile = useIsMobile(1024),
     [mobilePanel, setMobilePanel] = useState("Viewport");
   const [selected, setSelected] = useState<string[]>([]),
@@ -912,8 +915,9 @@ export default function Studio() {
           </span>
         )}
         {/* Not a status: Advanced says what is not saved, and this stays quiet. */}
-        {scene && !query.pending && !query.unsaved && !query.refused && query.connection === "live" && savedAt && (
-          <span data-testid="studio-saved" className="ml-auto hidden text-xs text-muted-foreground lg:inline">Saved {savedClock(savedAt)}{sourceTake ? ` · from take ${sourceTake}` : ""}</span>
+        {scene && savedAt && !query.refused && (
+          // In what is left of the row: a row of its own would move the canvas at every edit.
+          <span data-testid="studio-saved" title={`Saved ${savedDetail(savedAt, sourceTake).full}`} className="hidden min-w-0 flex-[1_1_0%] truncate text-right text-xs text-muted-foreground lg:block">Saved {savedDetail(savedAt, sourceTake).full}</span>
         )}
         {query.pending && !query.unsaved && (
           <span role="status" className="ml-auto text-xs">

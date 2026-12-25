@@ -5,7 +5,7 @@ import type { Scene } from "@shared/scene";
 import { defaultTakeCamera } from "@shared/takes";
 import { getQueryFn } from "@/lib/queryClient";
 import { GuidedSaveState } from "./guided-studio";
-import { savedClock, savedKey, useSavedAt, useSourceTake } from "./saved-time";
+import { savedClock, savedKey, useSavedAt, useSourceTake, useToday } from "./saved-time";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 const setup = () => {
@@ -43,32 +43,43 @@ it("asks nothing for a scene that was never edited, and survives a refused read"
   expect(second.result.current).toBeUndefined();
 });
 
-it("names the take the scene came from, asks for no list without one, and reads a new take's list once", async () => {
-  const { wrapper } = setup();
-  let takes = [{ id: "t3", number: 3 }];
-  const asked = vi.fn(() => Promise.resolve(Response.json({ takes })));
+it("names the take the scene came from, reads the list once for each take, and not on a job event", async () => {
+  const { client, wrapper } = setup();
+  const asked = vi.fn(() => Promise.resolve(Response.json({ takes: [{ id: "t3", number: 3 }, { id: "t4", number: 4 }] })));
   vi.stubGlobal("fetch", asked);
   const { result, rerender } = renderHook(({ id }) => useSourceTake(scene(1, id)), { wrapper, initialProps: { id: null as string | null } });
   expect(asked).not.toHaveBeenCalled();
   rerender({ id: "t3" });
   await waitFor(() => expect(result.current).toBe(3));
-  takes = [{ id: "t3", number: 3 }, { id: "t4", number: 4 }];
+  // As use-scene does when a generation job reports.
+  await act(() => client.invalidateQueries({ predicate: (q) => typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith("/api/scenes/s/") }));
+  expect(asked).toHaveBeenCalledTimes(1);
   rerender({ id: "t4" });
+  // Not the old number while the new one is read.
   expect(result.current).toBeUndefined();
   await waitFor(() => expect(result.current).toBe(4));
-  expect(asked).toHaveBeenCalledTimes(2);
   rerender({ id: "gone" });
   await waitFor(() => expect(asked).toHaveBeenCalledTimes(3));
-  await new Promise((done) => setTimeout(done, 30));
-  expect(asked).toHaveBeenCalledTimes(3);
+  expect(result.current).toBeUndefined();
+});
+
+it("draws the day again after midnight, also in a tab that slept", () => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 24, 23, 59, 0) });
+  const { result } = renderHook(() => useToday());
+  expect(result.current).toBe(new Date(2026, 11, 24).toDateString());
+  act(() => { vi.advanceTimersByTime(62_000); });
+  expect(result.current).toBe(new Date(2026, 11, 25).toDateString());
+  vi.setSystemTime(new Date(2026, 11, 28, 9));
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(result.current).toBe(new Date(2026, 11, 28).toDateString());
 });
 
 it("writes the clock, with the day when it was not today", () => {
   const now = new Date(2026, 11, 25, 9, 0), at = new Date(2026, 11, 25, 8, 5);
   const clock = at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
   expect(savedClock(at.toISOString(), now)).toBe(clock);
-  expect(savedClock(new Date(2026, 11, 24, 8, 5).toISOString(), now)).toMatch(/24.*, /);
-  expect(savedClock(new Date(2025, 11, 24, 8, 5).toISOString(), now)).toContain("2025");
+  expect(savedClock(new Date(2026, 11, 24, 8, 5).toISOString(), now)).toBe(`${new Date(2026, 11, 24).toLocaleDateString(undefined, { day: "numeric", month: "short" })}, ${clock}`);
+  expect(savedClock(new Date(2025, 11, 24, 8, 5).toISOString(), now)).toContain(new Date(2025, 11, 24).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }));
   expect(savedClock("nonsense", now)).toBe("");
 });
 
@@ -83,6 +94,11 @@ it("says the time only when everything is saved", () => {
   const old = new Date(Date.now() - 3 * 86_400_000).toISOString();
   rerender(<GuidedSaveState {...props} savedAt={old} pending={false} compact />);
   expect(state()).toBe(`✓Saved ${savedClock(old).split(", ").slice(0, -1).join(", ")}`);
+  // Only what changed here is announced: not somebody else's time, nor the take.
+  rerender(<GuidedSaveState {...props} pending={false} />);
+  expect(screen.getByRole("status").textContent).toBe("All changes saved");
+  rerender(<GuidedSaveState {...props} pending={false} inline />);
+  expect(screen.getByRole("status").textContent).toBe("Saved All changes saved");
   for (const wrong of [{ pending: true }, { pending: false, refused: "No" }, { pending: false, unsaved: "offline" }, { pending: false, connection: "reconnecting" }]) {
     rerender(<GuidedSaveState {...props} {...wrong} />);
     expect(state()).not.toContain(clock);

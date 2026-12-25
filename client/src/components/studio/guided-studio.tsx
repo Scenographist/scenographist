@@ -18,7 +18,7 @@ import { lengthInput } from "@shared/units";
 import { useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { drawToOp } from "./blockout";
-import { savedDetail } from "./saved-time";
+import { savedDetail, useToday } from "./saved-time";
 import { GrabHandle, useSwipeDown } from "./swipe-down";
 import { SceneHistoryControls } from "./scene-history-controls";
 import { SceneWalk } from "./scene-walk";
@@ -66,26 +66,36 @@ export const walkedScenes = new Set<string>();
 const focusIsFree = () => !document.activeElement || document.activeElement === document.body;
 
 export function GuidedSaveState({ pending, connection, refused, unsaved, savedAt, take, compact = false, inline = false }: { pending: boolean; connection: string; refused?: string; unsaved?: string | null; savedAt?: string; take?: number; compact?: boolean; inline?: boolean }) {
+  useToday();
   // Status is text plus a mark, never colour alone. Compact (Field's slim
   // header, #156) shows a short word; the full wording stays its title.
   // Inline (Guided's phone header, #5) is the same short word without a box,
   // with the full wording for screen readers.
-  const label = (full: string, short: string) => inline ? <><span aria-hidden title={full}>{short}</span><span className="sr-only">{full}</span></>
-    : compact ? <span title={full}>{short}</span> : full;
-  const className = inline ? "relative shrink-0 border-0 bg-transparent p-0" : undefined;
-  // The status bar says why, and what to do about it.
+  // The status bar says why a change is not saved, and what to do about it.
   const kept = "Your last changes are kept on this page and are not saved yet";
-  if (unsaved) return <StatusLabel role="status" className={className} intent="warning" data-testid="guided-save-state"><span aria-hidden>!</span>{inline ? label(kept, "Not saved yet") : <span title={kept}>Not saved yet</span>}</StatusLabel>;
-  if (pending) return <StatusLabel role="status" className={className} intent="working" data-testid="guided-save-state"><span aria-hidden>◌</span>Saving…</StatusLabel>;
-  if (refused) return <StatusLabel role="status" className={className} intent="error" data-testid="guided-save-state"><span aria-hidden>✕</span>{label("Last edit not saved · rolled back", inline ? "Not saved" : "Not saved · rolled back")}</StatusLabel>;
-  if (connection !== "live")
-    return <StatusLabel role="status" className={className} intent="warning" data-testid="guided-save-state"><span aria-hidden>↻</span>{connection === "connecting" ? "Connecting…" : label("Reconnecting · checking for saved changes", "Reconnecting…")}</StatusLabel>;
-  return <StatusLabel role="status" className={className} data-testid="guided-save-state"><span aria-hidden>✓</span>{(() => {
-    // A phone's line has room for the time; the rest is in its title and read out.
-    const { clock, brief, take: from } = savedDetail(savedAt, take), full = `All changes saved${clock && ` ${clock}`}${from && ` · ${from}`}`;
-    const short = <>Saved{clock && <span className="max-[359px]:hidden"> {brief}</span>}</>;
-    return inline ? <><span aria-hidden title={full}>{short}</span><span className="sr-only">{full}</span></> : compact ? <span title={full}>{short}</span> : full;
-  })()}</StatusLabel>;
+  const [intent, mark, full, short, title]: ["warning" | "working" | "error" | undefined, string, string, string, string?] =
+    unsaved ? ["warning", "!", inline ? kept : "Not saved yet", "Not saved yet", kept]
+      : pending ? ["working", "◌", "Saving…", "Saving…"]
+        : refused ? ["error", "✕", "Last edit not saved · rolled back", inline ? "Not saved" : "Not saved · rolled back"]
+          : connection === "connecting" ? ["warning", "↻", "Connecting…", "Connecting…"]
+            : connection !== "live" ? ["warning", "↻", "Reconnecting · checking for saved changes", "Reconnecting…"]
+              : [undefined, "✓", "All changes saved", "Saved"];
+  // When, and from which take, only once it is all saved. Not part of what is announced:
+  // it also changes when nobody here did anything.
+  const detail = intent ? { full: "", brief: "" } : savedDetail(savedAt, take), said = title ?? [full, detail.full].filter(Boolean).join(" ");
+  // The scene's name and the selection need a phone's width more than the time does.
+  const when = detail.brief && <span aria-hidden={inline || undefined} className={inline ? "max-[379px]:hidden" : "max-[479px]:hidden"}>{" "}{detail.brief}</span>;
+  return (
+    <StatusLabel className={inline ? "relative shrink-0 border-0 bg-transparent p-0" : undefined} intent={intent} data-testid="guided-save-state">
+      <span aria-hidden>{mark}</span>
+      <span title={inline || compact || title ? said : undefined}>
+        <span role="status">
+          {inline ? <><span aria-hidden>{short}</span>{" "}<span className="sr-only">{full}</span></> : compact ? short : full}
+        </span>
+        {inline || compact ? <>{when}{inline && detail.full && <span className="sr-only">{" "}{detail.full}</span>}</> : detail.full && ` ${detail.full}`}
+      </span>
+    </StatusLabel>
+  );
 }
 
 export function WorkspaceSwitch({ value, onChange, guidedRef, advancedRef, className }: {
