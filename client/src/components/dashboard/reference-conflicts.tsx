@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatLength } from "@/lib/units";
 import { resolveReferenceConflict } from "@/lib/brief-draft-client";
+import { SourceRegion } from "./source-region";
 import type { BriefDraft } from "@shared/brief-draft";
 import type { BriefReferenceAssertion } from "@shared/brief-reference-evidence";
 
@@ -78,6 +79,14 @@ export function ReferenceConflicts({ projectId, draft, disabled, onDraft, onStal
           <fieldset key={key} className="space-y-1 border-l-2 pl-2">
             <legend>Conflicting {conflict.axis}: {length(current)} / {length(proposed)}</legend>
             <p>Current: {length(current)} from {sourceName(current)}{current.status === "confirmed" ? ", confirmed" : ""}. Other: {length(proposed)} from {sourceName(proposed)}.</p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {[current, proposed].map(source => (
+                <div key={source.id} className="min-w-0 space-y-1">
+                  <p className="font-medium">{length(source)} · {sourceName(source)}</p>
+                  <SourceRegion projectId={projectId} brief={draft.brief} assertion={source} />
+                </div>
+              ))}
+            </div>
             <label className="block">Reason (optional)
               <Input maxLength={300} value={reasons[key] ?? ""} disabled={disabled || pending}
                 onChange={e => setReasons(all => ({ ...all, [key]: e.target.value }))} />

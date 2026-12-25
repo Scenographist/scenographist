@@ -315,3 +315,29 @@ describe("input validation", () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe("deleting a conversation", () => {
+  it("removes its messages and the project's copy of the latest one, for its owner only", async () => {
+    const owner = await registerUser("owner@example.test"), other = await registerUser("other@example.test");
+    const project = await createProject(owner);
+    const chat = async (title: string) => ((await (await requestAs(owner, `/api/projects/${project.id}/chats`, json("POST", { title }))).json()) as { id: string }).id;
+    const kept = await chat("Kept"), gone = await chat("Gone");
+    const say = (id: string, chatId: string, content: string, at: string) =>
+      env.DB.prepare("INSERT INTO chat_messages (id, chat_id, project_id, user_id, role, content, created_at) VALUES (?, ?, ?, ?, 'user', ?, ?)")
+        .bind(id, chatId, project.id, owner.id, content, at).run();
+    await say("m-kept", kept, "An older brief", "2026-12-01T00:00:00.000Z");
+    await say("m-gone", gone, "A newer brief", "2026-12-02T00:00:00.000Z");
+    await env.DB.prepare("UPDATE projects SET last_message = 'A newer brief' WHERE id = ?").bind(project.id).run();
+    const lastMessage = async () => ((await (await requestAs(owner, `/api/projects/${project.id}`)).json()) as { lastMessage?: string }).lastMessage;
+
+    expect((await requestAs(other, `/api/chats/${gone}`, { method: "DELETE" })).status).toBe(404);
+    expect(await lastMessage()).toBe("A newer brief");
+
+    expect((await requestAs(owner, `/api/chats/${gone}`, { method: "DELETE" })).status).toBe(204);
+    expect((await env.DB.prepare("SELECT id FROM chat_messages").all<{ id: string }>()).results).toEqual([{ id: "m-kept" }]);
+    expect(await lastMessage()).toBe("An older brief");
+    expect((await requestAs(owner, `/api/chats/${gone}`, { method: "DELETE" })).status).toBe(404);
+    expect((await requestAs(owner, `/api/chats/${kept}`, { method: "DELETE" })).status).toBe(204);
+    expect(await lastMessage()).toBeUndefined();
+  });
+});

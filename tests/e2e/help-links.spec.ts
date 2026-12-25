@@ -38,6 +38,8 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     // The menu fades out; its half-transparent text is not what the page check is for.
     await expect(page.getByTestId('menu-help')).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    // The More menu fades out over the page; a scan during the fade reads its half-faded text as low contrast.
+    await expect(page.getByTestId('menu-help')).toHaveCount(0);
     expect(await violations(page)).toEqual([]);
     for (const chapter of CHAPTERS) {
       await page.goto('/help');

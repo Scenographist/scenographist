@@ -91,6 +91,18 @@ test("the inventory lists export files, take publications and thumbnails, and pr
   assert.match(inv.get(`${U}/projects/proj-1/files/${UPLOAD}`)!.owners[0], /^project sha256:\w{12} upload sha256:\w{12}$/);
 });
 
+test("a package's saved limitations are restored with its files, and only when the bucket holds them (#559)", () => {
+  const input = fixture(), saved = `${U}/exports/exp-1/limitations.json`, orphan = `${U}/exports/exp-gone/limitations.json`;
+  input.objectKeys.push(saved, orphan);
+  const inv = restoreInventory(input);
+  assert.deepEqual(inv.get(saved)?.units.map((u) => [u.store, u.revision]), [["export-files", 5]]);
+  assert.match(inv.get(saved)!.owners[0], /^export sha256:\w{12} limitations$/);
+  // exp-2 has none, as every package written before #559: not a missing object.
+  assert.equal(inv.has(`${U}/exports/exp-2/limitations.json`), false);
+  assert.equal(inv.has(orphan), false);
+  assert.equal(inv.size, 10);
+});
+
 for (const [store, key] of [
   ["export-files", `${U}/exports/exp-1/scene.glb`],
   ["archived-takes", `${U}/publications/pub-1/files/scene.glb`],
