@@ -194,6 +194,7 @@ async function observe(w: World): Promise<RestoredState> {
     unfinishedJobs: await ids("SELECT id FROM generation_jobs WHERE status IN ('queued','running')"),
     unfinishedExports: await ids("SELECT id FROM export_packages WHERE status IN ('queued','running') AND cancelled_at IS NULL"),
     sessions: (await env.DB.prepare("SELECT COUNT(*) AS n FROM sessions").first<{ n: number }>())!.n,
+    recoveryLinks: (await env.DB.prepare("SELECT COUNT(*) AS n FROM password_resets").first<{ n: number }>())!.n,
     briefDraft: stored && { version: stored.version, discarded: !!stored.discarded },
   };
 }

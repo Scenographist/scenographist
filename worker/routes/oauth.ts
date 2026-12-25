@@ -12,7 +12,7 @@
 import { Hono, type Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import type { AppEnv } from "../env";
-import { getSessionUser } from "../auth/session";
+import { currentSessionId, getSessionUser } from "../auth/session";
 import { rateLimit } from "../middleware/rateLimit";
 import {
   OAUTH_RESUME_COOKIE,
@@ -270,6 +270,7 @@ oauth.post("/api/oauth/authorize", async (c) => {
   const access: Access = request.access === "write" && field("access") !== "read" ? "write" : "read";
   const code = await issueCode(c.env, {
     userId: user.id,
+    sessionId: await currentSessionId(c),
     clientId: request.client.id,
     clientName: request.client.name,
     redirectUri: request.redirectUri,
