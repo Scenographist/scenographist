@@ -14,6 +14,7 @@ import { callTarget, findTool, parseToolCall, sceneListing, type SceneToolName, 
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { ApiError } from "../lib/errors";
 import { applyCommand, planCommands, type OperationRow, type PlanRow } from "./sceneCommands";
+import { QUESTIONS, readRequest, type RequestQuestion } from "./requestGrammar";
 import { readScene } from "./takes";
 
 export const WORKFLOW_SCHEMA = "scenographist.offline-workflow/v1" as const;
@@ -43,6 +44,7 @@ const stepSchema = z.discriminatedUnion("kind", [
     kind: z.literal("propose"), calls: z.array(z.unknown()).max(WORKFLOW_LIMITS.calls),
     ambiguity: z.object({ phrase: z.string().min(1).max(200), candidates: z.array(id).max(20) }).strict().nullable().default(null),
   }).strict(),
+  z.object({ kind: z.literal("ask"), about: z.enum(QUESTIONS) }).strict(),
   z.object({ kind: z.literal("abstain") }).strict(),
 ]);
 export type WorkflowStep = z.input<typeof stepSchema>;
@@ -61,15 +63,31 @@ export interface WorkflowAdapter {
   next(view: AdapterView): WorkflowStep | Promise<WorkflowStep>;
 }
 
-export type WorkflowOutcome = "proposed" | "ambiguous" | "blocked" | "abstained" | "refused" | "limit";
+export type WorkflowOutcome = "proposed" | "ambiguous" | "question" | "blocked" | "abstained" | "refused" | "limit";
 /** Fixed wording: an explanation never repeats imported or adapter text. */
 const EXPLANATIONS: Record<WorkflowOutcome, string> = {
   proposed: "These changes passed the scene checks. Nothing is applied yet.",
   ambiguous: "More than one object matches. Choose one, or edit it directly.",
+  question: "Something in this request can be read more than one way. Nothing was applied.",
   blocked: "The scene checks refused this change. Nothing was applied.",
   abstained: "No supported change was found in this request. Edit the object directly.",
   refused: "The assistant asked for something this request does not allow. Nothing was applied.",
   limit: "The request needed more steps or data than allowed. Nothing was applied.",
+};
+
+const ASKED: Record<RequestQuestion, string> = {
+  "missing-unit": "Which unit is the number in? For example 2 m or 200 cm.",
+  "ambiguous-number": "The number can be read two ways. Write it with a decimal point and no other separator.",
+  "unsupported-notation": "The size could not be read. Write it as 2 m, 200 cm or 6 ft 6 in.",
+  "negative-number": "The distance is negative. Use a positive number and name the direction.",
+  "unknown-object": "No object in this scene has that exact name. Pick it, or use its name.",
+  "unknown-observer": "Whose left or right? Say stage left, stage right, house left or house right.",
+  "unknown-measure": "Between centres, or the clear space between them? Add “centre to centre”, or set the gap directly.",
+  "unknown-turn": "Which way round? Say clockwise or anticlockwise, or give the heading to turn to.",
+  "unknown-material": "That is not a material this can read. Use a plain name such as brushed steel or birch plywood, or set it in the inspector.",
+  "height-and-base": "A new height also has to move the object to keep its base in place, and this cannot do both. Set the height in the inspector.",
+  protected: "These objects are locked. Unlock one to move it.",
+  "no-line-between": "These objects cannot be set that far apart by sliding one along the floor. Move one directly.",
 };
 
 export interface WorkflowRun {
@@ -82,6 +100,8 @@ export interface WorkflowRun {
   };
   steps: { tool: string; digest: string; bytes: number }[];
   outcome: WorkflowOutcome;
+  /** What has to be answered before anything can be proposed. */
+  question: RequestQuestion | null;
   explanation: string;
   rows: PlanRow[];
   /** A checked proposal is not a measure of how good the adapter is. */
@@ -96,7 +116,9 @@ const words = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/g
 function requested<T extends Pick<SceneObject, "id" | "name">>(objects: T[], request: string, selection: string[]) {
   const picked = objects.filter((o) => selection.includes(o.id));
   if (picked.length) return picked;
-  return objects.filter((o) => words(o.name).trim() && words(request).includes(words(o.name)));
+  // "The Throne" is named by "the throne" and by "throne".
+  const name = (o: T) => words(o.name.replace(/^(?:the|an?) (?=.)/i, ""));
+  return objects.filter((o) => name(o).trim() && words(request).includes(name(o)));
 }
 
 const permitted = (raw: unknown, targets: Set<string>) => {
@@ -120,7 +142,7 @@ export async function runWorkflow(scene: Scene, rawInput: WorkflowInput, adapter
       tools: await digest([READ_TOOLS, PROPOSAL_TOOLS.map((name) => findTool(name)!.jsonSchema), WORKFLOW_LIMITS]),
       evidence: await Promise.all(evidence.map(async (e) => ({ id: e.id, digest: await digest(e) }))),
     },
-    steps: [], outcome: "limit", explanation: "", rows: [], modelQuality: "not-evaluated",
+    steps: [], outcome: "limit", question: null, explanation: "", rows: [], modelQuality: "not-evaluated",
   };
   const finish = (outcome: WorkflowOutcome, rows: PlanRow[] = []): WorkflowRun =>
     ({ ...run, outcome, explanation: EXPLANATIONS[outcome], rows });
@@ -135,6 +157,7 @@ export async function runWorkflow(scene: Scene, rawInput: WorkflowInput, adapter
     if (!parsed.success) return finish("refused");
     const step = parsed.data;
     if (step.kind === "abstain") return finish("abstained");
+    if (step.kind === "ask") return { ...finish("question"), question: step.about, explanation: ASKED[step.about] };
     if (step.kind === "propose") {
       if (!step.calls.every((call) => permitted(call, targets))) return finish("refused");
       const { rows } = planCommands(scene, step.calls, step.ambiguity, {
@@ -159,32 +182,20 @@ export async function runWorkflow(scene: Scene, rawInput: WorkflowInput, adapter
   return finish("limit");
 }
 
-const METRES = { mm: 0.001, cm: 0.01, m: 1 } as const;
 /**
- * Rules, not a model: "<widen|narrow|raise|lower> <object> by <n> <mm|cm|m>".
- * Anything else abstains. It reads the scene and never the evidence.
+ * Rules, not a model: the sentence forms in `requestGrammar.ts`. A form it
+ * knows with something missing is a question; anything else abstains. It reads
+ * the scene and never the evidence.
  */
 export const rulesAdapter: WorkflowAdapter = {
-  capability: "rules", version: "1",
+  capability: "rules", version: "3",
   next({ request, selection, results }) {
     if (!results.length) return { kind: "read", tool: "read scene" };
-    const match = /^(?:please )?(widen|narrow|raise|lower) (.+) by (\d+(?:\.\d+)?) ?(mm|cm|m)[.!]?$/i.exec(request);
-    if (!match) return { kind: "abstain" };
-    const objects = results[0] as ReturnType<typeof sceneListing>;
-    const named = requested(objects, match[2], []), picked = requested(objects, "", selection);
-    const both = named.filter((o) => picked.includes(o));
-    // Naming one object while another is picked is a question, not an edit.
-    const targets = both.length ? both : [...named, ...picked];
-    if (!targets.length) return { kind: "abstain" };
-    if (targets.length > 1)
-      return { kind: "propose", calls: [], ambiguity: { phrase: match[2].slice(0, 200), candidates: targets.slice(0, 20).map((o) => o.id) } };
-    const [{ id, size, position }] = targets;
-    const verb = match[1].toLowerCase();
-    const by = Number(match[3]) * METRES[match[4].toLowerCase() as keyof typeof METRES] * (verb === "narrow" || verb === "lower" ? -1 : 1);
-    const add = (value: number) => Number((value + by).toFixed(6));
-    return { kind: "propose", calls: [verb === "widen" || verb === "narrow"
-      ? { tool: "resize", input: { id, size: { ...size, width: add(size.width) } } }
-      : { tool: "move", input: { id, position: { ...position, y: add(position.y) } } }] };
+    const reading = readRequest(request, results[0] as ReturnType<typeof sceneListing>, selection);
+    if (reading.kind === "none") return { kind: "abstain" };
+    if (reading.kind === "ask") return { kind: "ask", about: reading.about };
+    if (reading.kind === "which") return { kind: "propose", calls: [], ambiguity: { phrase: reading.phrase, candidates: reading.ids } };
+    return { kind: "propose", calls: [reading.call] };
   },
 };
 
