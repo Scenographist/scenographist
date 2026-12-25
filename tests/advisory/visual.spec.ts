@@ -1,6 +1,9 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { seedScene } from './scene-fixture';
 
+// For the receipt (scripts/ci/visual-qualification.mjs): the browser that really ran.
+test.beforeEach(({ browser }, info) => { info.annotations.push({ type: 'browser', description: browser.version() }); });
+
 async function compare(region: Locator, moved: Locator, name: string) {
   expect([process.platform, process.arch]).toEqual(['darwin', 'arm64']);
   await expect(region).toBeVisible();

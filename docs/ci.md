@@ -565,7 +565,8 @@ machine, the baselines' hashes and every result. It says `verified` only when al
 views match and each one then fails by its pixels. A page that did not open is
 not a failed control. On any other machine, or with local changes, the command
 refuses and writes nothing. A run that crashes, or has an error outside its
-tests, is not verified either.
+tests, is not verified either. Each view must have run in the Chromium version
+that the installed Playwright expects, in its default browser folder.
 
 **What the receipt does not show.** It is plain, unsigned JSON that anyone can
 edit, so it records a run and does not prove one. For a hosted run, compare it

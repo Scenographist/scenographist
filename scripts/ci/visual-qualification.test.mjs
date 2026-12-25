@@ -10,7 +10,7 @@ import { judge, readRun, refusal, rows, runEnv } from './visual-qualification.mj
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
 const TITLES = ['a', 'b', 'c', 'd'];
-const report = (list) => ({ suites: [{ specs: [], suites: [{ specs: list.map(([title, status, message, attachments]) => ({ title, tests: [{ results: [{ status, errors: message ? [{ message }] : [], attachments }] }] })) }] }] });
+const report = (list) => ({ suites: [{ specs: [], suites: [{ specs: list.map(([title, status, message, attachments]) => ({ title, tests: [{ annotations: [{ type: 'browser', description: '159.0' }], results: [{ status, errors: message ? [{ message }] : [], attachments }] }] })) }] }] });
 const DIFF = '\u001b[2mexpect(\u001b[22mlocator).toHaveScreenshot(expected) failed\n\n  628 pixels (ratio 0.01 of all image pixels) are different.\n';
 const UNSTABLE = 'expect(locator).toHaveScreenshot(expected) failed\n\nTimeout: 5000ms\n  Failed to take two consecutive stable screenshots.\n\nCall log:\n  - 400 pixels (ratio 0.02 of all image pixels) are different.\n';
 const good = () => rows(report(TITLES.map((t) => [t, 'passed'])));
@@ -18,8 +18,8 @@ const moved = (over = {}) => rows(report(TITLES.map((t) => over[t] ?? [t, 'faile
 const measured = (over = {}) => rows(report([['500 objects', 'passed', null, [{ name: 'scene-measurements', body: Buffer.from(JSON.stringify({ budget: { frameP95Ms: 67 }, controlCeilingMs: 67, slowedControlMs: 100, ...over })).toString('base64') }]]]));
 const MAC = { chip: 'Apple M3', model: 'Mac15,7', macos: '26.5.2', virtual: false };
 const run = (list, exit, runErrors = 0) => ({ exit, runErrors, rows: list });
-const decide = ({ views = 4, machine = MAC, normal = good(), shifted = moved(), budget, runs = {} } = {}) =>
-  judge({ views, machine, runs: { normal: run(normal, 0), shifted: run(shifted, 1), ...(budget ? { budget: run(budget, 0) } : {}), ...runs } });
+const decide = ({ views = 4, machine = MAC, browser = '159.0', normal = good(), shifted = moved(), budget, runs = {} } = {}) =>
+  judge({ views, machine, browser, runs: { normal: run(normal, 0), shifted: run(shifted, 1), ...(budget ? { budget: run(budget, 0) } : {}), ...runs } });
 const verdict = (over) => decide(over).verdict;
 
 test('all views match, and each fails by its pixels when moved', () => {
@@ -40,7 +40,7 @@ test('anything less is not verified', () => {
     'the control did not run': { shifted: [] },
     'the control failed because the page did not open': { shifted: moved({ a: ['a', 'failed', 'page.goto: net::ERR_CONNECTION_REFUSED'] }) },
     'the control timed out': { shifted: moved({ a: ['a', 'timedOut', DIFF] }) },
-    'the control failed by its size': { shifted: moved({ a: ['a', 'failed', 'toHaveScreenshot: Expected an image 300px by 200px, received 301px by 200px.'] }) },
+    'the control failed by its size': { shifted: moved({ a: ['a', 'failed', 'expect(locator).toHaveScreenshot(expected) failed\n\n  Expected an image 300px by 200px, received 301px by 200px. 200 pixels (ratio 0.01 of all image pixels) are different.\n'] }) },
     'the control never held still': { shifted: moved({ a: ['a', 'failed', UNSTABLE] }) },
     'the first run crashed after its tests': { runs: { normal: run(good(), null) } },
     'the first run failed outside its tests': { runs: { normal: run(good(), 1, 1) } },
@@ -49,6 +49,9 @@ test('anything less is not verified', () => {
     'the control had errors outside its tests': { runs: { shifted: run(moved(), 1, 1) } },
     'the budget run crashed': { runs: { budget: run(measured(), null) } },
     'a view passed on a second try': { normal: good().map((r) => (r.title === 'a' ? { ...r, attempts: 2 } : r)) },
+    'another browser ran': { browser: '160.0' },
+    'one view ran in another browser': { shifted: moved().map((r) => (r.title === 'b' ? { ...r, browser: '158.0' } : r)) },
+    'the browser is unknown': { browser: null, normal: good().map((r) => ({ ...r, browser: null })), shifted: moved().map((r) => ({ ...r, browser: null })) },
     'the chip is unknown': { machine: { ...MAC, chip: null } },
     'it is not known whether the Mac is virtual': { machine: { ...MAC, virtual: null } },
     'the budget did not run': { budget: [] },
@@ -74,9 +77,9 @@ test('a report is read with its errors, and an absent or broken one is no result
   } finally { rmSync(dir, { recursive: true }); }
 });
 
-test('a run ignores another browser, shift or budget set in the shell', () => {
-  const env = runEnv({ PATH: '/bin', PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: '/other/chrome', SCENOGRAPHIST_VISUAL_SHIFT: '1', SCENOGRAPHIST_ADVISORY_BUDGET: '1' }, {});
-  assert.deepEqual(env, { PATH: '/bin', PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: '', SCENOGRAPHIST_VISUAL_SHIFT: '', SCENOGRAPHIST_ADVISORY_BUDGET: '' });
+test('a run ignores another browser, report path, shift or budget set in the shell', () => {
+  const env = runEnv({ PATH: '/bin', PWD: '/x', PWDEBUG: '1', PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: '/other', PLAYWRIGHT_BROWSERS_PATH: '/other', PLAYWRIGHT_JSON_OUTPUT_FILE: 'x', PW_TEST_CONNECT_WS_ENDPOINT: 'ws://other', SELENIUM_REMOTE_URL: 'http://other', SCENOGRAPHIST_VISUAL_SHIFT: '1', SCENOGRAPHIST_ADVISORY_BUDGET: '1' }, {});
+  assert.deepEqual(env, { PATH: '/bin', PWD: '/x', SCENOGRAPHIST_VISUAL_SHIFT: '', SCENOGRAPHIST_ADVISORY_BUDGET: '' });
   assert.equal(runEnv({}, { SCENOGRAPHIST_VISUAL_SHIFT: '1' }).SCENOGRAPHIST_VISUAL_SHIFT, '1');
 });
 

@@ -15,7 +15,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { release } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const SCHEMA = 'sceno.ci.visual-qualification/v1';
@@ -31,9 +31,10 @@ export function rows(report) {
       const last = t.results?.at(-1);
       // Only the failure itself: the call log also counts pixels between two unstable frames.
       const text = (last?.errors ?? []).map((e) => (e.message ?? '').replace(/\u001b\[[0-9;]*m/g, '').split(/^\s*Call log:/m)[0]).join('\n');
-      const pixels = /toHaveScreenshot/.test(text) ? /(\d+) pixels \(ratio [\d.]+ of all image pixels\) are different/.exec(text) : null;
+      // Another size is not what one moved pixel gives, though Playwright then counts pixels too.
+      const pixels = /toHaveScreenshot/.test(text) && !/Expected an image/.test(text) ? /(\d+) pixels \(ratio [\d.]+ of all image pixels\) are different/.exec(text) : null;
       const attached = (last?.attachments ?? []).find((a) => a.name === 'scene-measurements')?.body;
-      out.push({ title: spec.title, status: last?.status ?? 'not-run', attempts: t.results?.length ?? 0, errors: last?.errors?.length ?? 0, pixels: pixels ? Number(pixels[1]) : null, ...(attached ? { measured: JSON.parse(Buffer.from(attached, 'base64').toString('utf8')) } : {}) });
+      out.push({ title: spec.title, status: last?.status ?? 'not-run', attempts: t.results?.length ?? 0, browser: t.annotations?.find((a) => a.type === 'browser')?.description ?? null, errors: last?.errors?.length ?? 0, pixels: pixels ? Number(pixels[1]) : null, ...(attached ? { measured: JSON.parse(Buffer.from(attached, 'base64').toString('utf8')) } : {}) });
     }
     for (const child of suite.suites ?? []) walk(child);
   };
@@ -49,11 +50,11 @@ export function readRun(path, exit) {
   } catch { return { exit, runErrors: null, rows: [] }; }
 }
 
-/** The environment of a run. Another browser than Playwright's own, which the receipt names, must not be used. */
-export const runEnv = (env, over) => ({ ...env, PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: '', SCENOGRAPHIST_VISUAL_SHIFT: '', SCENOGRAPHIST_ADVISORY_BUDGET: '', ...over });
+/** The environment of a run, without what makes Playwright use another browser or write its report elsewhere. */
+export const runEnv = (env, over) => ({ ...Object.fromEntries(Object.entries(env).filter(([name]) => !/^(PLAYWRIGHT_|PW_|PWTEST|PWDEBUG|SELENIUM_)/.test(name))), SCENOGRAPHIST_VISUAL_SHIFT: '', SCENOGRAPHIST_ADVISORY_BUDGET: '', ...over });
 
-/** Decides from the runs and the machine alone. `views` is how many baselines the commit holds. */
-export function judge({ views, machine, runs }) {
+/** Decides from the runs and the machine alone. `views` is how many baselines the commit holds, `browser` the version Playwright installs. */
+export function judge({ views, machine, browser, runs }) {
   const problems = [];
   const { normal, shifted, budget } = Object.fromEntries(Object.entries(runs).map(([name, run]) => [name, run?.rows]));
   // Playwright ends with 0 when all is well and 1 when a test failed. A crash, or an error in setup or teardown, is neither run.
@@ -63,6 +64,8 @@ export function judge({ views, machine, runs }) {
     if (run.runErrors !== 0) problems.push(run.runErrors === null ? `the ${name} run left no readable report` : `the ${name} run had errors outside its tests`);
     for (const row of run.rows) if (row.attempts !== 1) problems.push(`"${row.title}" ran ${row.attempts} times in the ${name} run`);
   }
+  // The tests report the version they ran in.
+  for (const row of [...normal, ...shifted]) if (!browser || row.browser !== browser) problems.push(`"${row.title}" ran in browser ${row.browser}, not ${browser}`);
   for (const fact of ['chip', 'model', 'macos', 'virtual']) if (machine?.[fact] == null || machine[fact] === '') problems.push(`the machine did not give its ${fact}`);
   const titles = (list) => JSON.stringify(list.map((r) => r.title));
   if (!views || normal.length !== views) problems.push(`the snapshots ran ${normal.length} of ${views} views`);
@@ -105,6 +108,7 @@ function main(args) {
   const start = state(), why = refusal(start);
   if (why) refuse(why);
   if (existsSync(out)) refuse('the receipt file already exists');
+  if (!existsSync(dirname(out))) refuse('the folder for the receipt does not exist');
 
   const run = (project, env) => {
     rmSync(join(ROOT, RESULTS), { force: true }); // an older report must not be read as this run's
@@ -123,15 +127,17 @@ function main(args) {
   // Taken from the machine itself. A hosted runner is a virtual Mac, which kern.hv_vmm_present reports.
   const machine = { platform: process.platform, arch: process.arch, chip: text('sysctl', '-n', 'machdep.cpu.brand_string'), model: text('sysctl', '-n', 'hw.model'), virtual: { 0: false, 1: true }[text('sysctl', '-n', 'kern.hv_vmm_present')] ?? null, macos: text('sw_vers', '-productVersion'), kernel: release() };
   const runs = { normal, shifted, ...(budget ? { budget } : {}) };
-  const decided = judge({ views: files.length, machine, runs });
-  const env = process.env;
   const json = (path) => JSON.parse(readFileSync(join(ROOT, 'node_modules', path), 'utf8'));
+  const browser = json('playwright-core/browsers.json').browsers.find((b) => b.name === 'chromium')?.browserVersion ?? null;
+  const decided = judge({ views: files.length, machine, browser, runs });
+  const env = process.env;
   const receipt = {
     schema: SCHEMA, commit: start.commit, startedAt, finishedAt: new Date().toISOString(),
     machine,
     run: env.GITHUB_ACTIONS === 'true' ? { repository: env.GITHUB_REPOSITORY, id: env.GITHUB_RUN_ID, attempt: Number(env.GITHUB_RUN_ATTEMPT) } : null,
     playwright: json('@playwright/test/package.json').version,
-    browser: json('playwright-core/browsers.json').browsers.find((b) => b.name === 'chromium')?.browserVersion ?? null,
+    // The version Playwright installs. Each row below has the one that ran.
+    expectedBrowser: browser,
     snapshots: files.map((f) => ({ path: relative(ROOT, join(ROOT, SNAPSHOTS, f)), sha256: createHash('sha256').update(readFileSync(join(ROOT, SNAPSHOTS, f))).digest('hex') })),
     ...decided,
     runs,
