@@ -36,11 +36,38 @@ States are evaluated in this order; the first that applies wins.
 
 Nothing is configured twice. Each state comes from a check that already exists:
 
-- `disabled`: the assistance model list (`assistanceModels.ts`), the provider register (`providers.ts`), the price table (`pricing.ts`; image to layout and split into parts need an approved row, and split has none yet) and the video routes, which are not offered yet.
+- `disabled`: the assistance model list (`assistanceModels.ts`), the provider register (`providers.ts`), the price table (`pricing.ts`; images from a message, 3D from a prompt, image to layout and split into parts need an approved row, and none of them has one yet) and the video routes, which are not offered yet.
 - `unconfigured`: the adapter registry's required settings (`adapters.ts`), `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, the Google and X sign-in settings, the password recovery sender ([password-recovery.md](password-recovery.md)), and the `AI` binding.
 - `unavailable`: `generation_jobs` rows. Only provider, status and finish time are read.
 
-Generation capabilities are listed per registered adapter (`generation.<kind>.<provider>`), so a new adapter appears without a change here.
+Generation capabilities are listed per registered adapter (`generation.<kind>.<provider>`), so a new adapter appears without a change here. `generation.image` is listed by hand because images use the `AI` binding, not an adapter.
+
+`credits` appears only on an available capability that asks for confirmation. Today that is `generation.image`, once its price is approved.
+
+## Confirming an image (#838)
+
+`POST /api/chats/:chatId/messages`, `POST /api/generate` and `POST /api/iterate` make an image only when the request carries
+
+```json
+{ "confirm": { "credits": 3, "operationId": "a new id for each action, 16 to 100 letters, digits, - or _" } }
+```
+
+`credits` must equal the price in this inventory (3 is only an example). Send the same `operationId` when retrying the same action. The server checks in this order, before it saves or sends anything:
+
+| Refusal | `details.reason` |
+| --- | --- |
+| 503: not offered here, or no approved price | the inventory's reason, `price_missing` today |
+| 409: no confirmation | `confirmation_required` |
+| 409: the price is not the current one | `price_changed` |
+| 402: no funded balance, or too little left | `unfunded`, `insufficient` |
+| 409: the id was used for a different request | `operation_reused` |
+| 409: the same request again | `already_submitted` while it is unresolved, `already_finished` after |
+
+The credits are reserved first. A usable image settles the full price, and any failure releases it. If the Worker stops midway, the credits stay reserved until someone resolves them. Nothing clears them automatically yet.
+
+3D from a prompt (`mode` 3D or CAD) is refused, and an old job of that kind cannot be retried. Object generation in Studio is unchanged.
+
+To offer images, the owner approves a price, adds one `image` / `workersai` row to `worker/services/pricing.ts`, and funds balances.
 
 ## Route refusals
 
@@ -79,4 +106,4 @@ Event ids, customers and amounts are never returned. Checking the live Stripe ac
 
 - **Admin panel: wired.** The operations overview has a `capabilities` section, "Environment readiness" in the console (`adminCapabilitySection`; `docs/super-admin.md`). It is the admin view, with setting names but never values. `disabled` never degrades the section, while `unconfigured` and `unavailable` do. If provider runs cannot be read, the section still reports settings states and says that provider failures are not shown. Acceptance against a real account's settings (for example live Stripe keys) is still open.
 - **Client.** The billing messages from #183/#199 still read the Stripe routes directly. Moving them to this endpoint is a later, separate change.
-- **Unchanged behaviour.** Cost preview, refusals and retries are unchanged: no route reads the inventory.
+- **Other routes.** Only the image and prompt-to-3D routes read the inventory. Every other route keeps its own checks.

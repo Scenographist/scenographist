@@ -1,17 +1,24 @@
 import { hasColumns } from "../lib/schema-probe";
-import { Hono, type Context } from "hono";
+import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
-import { badRequest, notFound, capabilityRefused, ApiError } from "../lib/errors";
+import { notFound, capabilityRefused, ApiError } from "../lib/errors";
 import { now } from "../lib/ids";
 import { parseBody, ownedProject, createVersion } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
-import { assertProvider } from "../services/providers";
-import { assertExecution } from "../services/executionPolicy";
-import { insertJob } from "../services/jobs";
-import { generateImage, buildCombinedPrompt, refinePrompt } from "../services/generation";
+import { generateImage } from "../services/generation";
+import { confirmationSchema, requireCapability, runConfirmedImage } from "../services/generation-authorization";
 
 const generation = new Hono<AppEnv>();
+
+/**
+ * 3D from a prompt has no approved price and nothing settles its credits, so
+ * it is refused, never queued. Priced 3D is made per object in Studio (dress.ts).
+ */
+function refuse3D(env: AppEnv["Bindings"]): never {
+  requireCapability(env, "generation.prompt.meshy", "meshy");
+  throw capabilityRefused("3D generation from a prompt is not offered yet.", "generation.prompt.meshy", "not_offered");
+}
 
 const generateSchema = z
   .object({
@@ -34,6 +41,7 @@ const generateSchema = z
       })
       .strict()
       .optional(),
+    confirm: confirmationSchema.optional(),
   })
   .strict();
 
@@ -49,8 +57,9 @@ generation.post("/api/generate", async (c) => {
   }
 
   if (body.mode === "Image") {
-    assertExecution(c.env, "workersai", null);
-    const result = await generateImage(c, body);
+    const { confirm, ...options } = body;
+    const result = await runConfirmedImage(c.env, userId, { route: "generate", ...options }, confirm,
+      () => generateImage(c, options), (r) => r.success);
     if (!result.success) {
       throw new ApiError(result.retryable ? 503 : 502, result.error ?? "Generation failed");
     }
@@ -58,7 +67,7 @@ generation.post("/api/generate", async (c) => {
   }
 
   if (body.mode === "3D" || body.mode === "CAD") {
-    return c.json(await enqueue3D(c, body), 202);
+    refuse3D(c.env);
   }
 
   // Video: the Express build shelled out to ffmpeg for a Ken Burns pan over a
@@ -66,7 +75,7 @@ generation.post("/api/generate", async (c) => {
   // explicitly unavailable until a video provider is wired up the same way
   // Meshy is for 3D.
   throw capabilityRefused(
-    "Video generation is not available yet. Image and 3D modes are supported.",
+    "Video generation is not available yet.",
     "generation.video",
     "not_offered",
   );
@@ -92,41 +101,6 @@ generation.post("/api/animate", rateLimit("RL_GENERATION"), () => {
     "not_offered",
   );
 });
-
-/**
- * Queue a 3D job.
- *
- * Returns 202 with a job id immediately: generation takes minutes, so the
- * client polls rather than holding a request open.
- */
-async function enqueue3D(
-  c: Context<AppEnv>,
-  body: z.infer<typeof generateSchema>,
-) {
-  assertExecution(c.env, "meshy", "generation.prompt.meshy");
-  if (!c.env.MESHY_API_KEY) {
-    throw capabilityRefused("3D generation is not configured", "generation.prompt.meshy", "setting_missing");
-  }
-  // Both the 3D and the CAD mode go to Meshy; refuse if its terms are blocked.
-  assertProvider("meshy", undefined, "prompt");
-
-  const userId = c.get("userId");
-  const prompt = buildCombinedPrompt(body);
-  const refined = await refinePrompt(c, prompt);
-
-  // insertJob checks the provider register and the adapter's secret again
-  // before its INSERT INTO generation_jobs, and sends one queue message.
-  const job = await insertJob(c.env, {
-    userId,
-    projectId: body.projectId ?? null,
-    mode: body.mode,
-    prompt,
-    request: { kind: "prompt", provider: "meshy", userId, prompt: refined },
-  });
-  const id = job.id;
-
-  return { success: true, mode: body.mode, jobId: id, status: "queued" as const };
-}
 
 /** Poll a job. Scoped by user id, so job ids from another account 404. */
 generation.get("/api/generate/jobs/:id", async (c) => {
@@ -214,10 +188,11 @@ const iterateSchema = z
     category: z.string().max(100).optional(),
     styles: z.array(z.string().max(50)).max(20).default([]),
     budgetLevel: z.enum(["Low", "Medium", "High", "Unlimited"]).default("Medium"),
+    confirm: confirmationSchema.optional(),
   })
   .strict();
 
-generation.post("/api/iterate", async (c) => {
+generation.post("/api/iterate", rateLimit("RL_GENERATION"), async (c) => {
   const body = await parseBody(await c.req.json().catch(() => null), iterateSchema);
   const userId = c.get("userId");
   const project = await ownedProject(c.env.DB, body.projectId, userId);
@@ -231,27 +206,27 @@ generation.post("/api/iterate", async (c) => {
   };
 
   if (body.mode === "3D" || body.mode === "CAD") {
-    const queued = await enqueue3D(c, { ...options, colorPalette: "", projectId: project.id });
-    return c.json(queued, 202);
+    refuse3D(c.env);
   }
 
   if (body.mode !== "Image") {
     throw capabilityRefused("Video iteration is not available yet.", "generation.video", "not_offered");
   }
 
-  assertExecution(c.env, "workersai", null);
-  const result = await generateImage(c, { ...options, colorPalette: "" });
-  if (!result.success) {
+  const { confirm, ...request } = body;
+  // The version is part of the work: if it cannot be saved, the credits are released.
+  const { result, version } = await runConfirmedImage(c.env, userId, { route: "iterate", ...request }, confirm, async () => {
+    const result = await generateImage(c, { ...options, colorPalette: "" });
+    // Record the iteration as a version, as the Express build did.
+    const version = result.success
+      ? await createVersion(c.env.DB, project.id, userId,
+          `Iteration: ${body.changes.slice(0, 100)}${body.changes.length > 100 ? "..." : ""}`)
+      : null;
+    return { result, version };
+  }, (r) => r.result.success);
+  if (!result.success || !version) {
     throw new ApiError(result.retryable ? 503 : 502, result.error ?? "Iteration failed");
   }
-
-  // Record the iteration as a version, as the Express build did.
-  const version = await createVersion(
-    c.env.DB,
-    project.id,
-    userId,
-    `Iteration: ${body.changes.slice(0, 100)}${body.changes.length > 100 ? "..." : ""}`,
-  );
 
   return c.json({
     success: true,

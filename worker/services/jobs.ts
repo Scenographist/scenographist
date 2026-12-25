@@ -163,6 +163,9 @@ export async function retryJob(env: Env, userId: string, jobId: string) {
     throw new ApiError(409, `A ${old.status} job cannot be retried`);
   if (!old.request_json) throw new ApiError(409, "Job cannot be retried");
   const request = JSON.parse(old.request_json) as GenerationRequest;
+  // A job from before prices were required has none to confirm (#838).
+  if ((request.kind ?? "prompt") === "prompt")
+    throw new ApiError(409, "This job has no approved price, so it cannot be retried. Nothing was sent or charged.");
   const next = await insertJob(env, {
     userId,
     request,

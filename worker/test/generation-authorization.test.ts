@@ -1,0 +1,218 @@
+/**
+ * #838: a direct request cannot start a chargeable image that nobody priced,
+ * confirmed or funded. The model is a stub and the price and balance are
+ * synthetic: no approved price exists, and these tests do not suggest one.
+ */
+import { env } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { priceTable } from "../services/pricing";
+import { settleWorkspaceCredits, workspaceCreditBalance } from "../services/workspace-credits";
+
+const PRICE = 3, MICRO = 1_000_000;
+const originalAi = env.AI;
+let user: TestUser, projectId: string, chatId: string, aiCalls: number, image: () => Promise<unknown>, unprice: () => void;
+
+const count = (table: string) => env.DB.prepare(`SELECT count(*) AS n FROM ${table}`).first<number>("n");
+const state = async () => ({
+  ai: aiCalls, messages: await count("chat_messages"), versions: await count("project_versions"),
+  jobs: await count("generation_jobs"), reservations: await count("workspace_credit_reservations"),
+});
+const NOTHING = { ai: 0, messages: 0, versions: 0, jobs: 0, reservations: 0 };
+const offer = (credits = PRICE) => {
+  const row = { kind: "image", provider: "workersai", quality: "draft" as const, credits, minutes: 1 };
+  priceTable.push(row);
+  unprice = () => { priceTable.splice(priceTable.indexOf(row), 1); unprice = () => {}; };
+};
+const fund = (credits: number, id = user.id) =>
+  env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, ?)").bind(id, credits * MICRO).run();
+const balance = () => workspaceCreditBalance(env.DB, user.id);
+const confirm = (credits = PRICE, operationId: string = crypto.randomUUID()) => ({ credits, operationId });
+const routes = {
+  message: (body = {}, as = user) => requestAs(as, `/api/chats/${chatId}/messages`, json("POST", { content: "A set", ...body })),
+  generate: (body = {}, as = user) => requestAs(as, "/api/generate", json("POST", { prompt: "A set", mode: "Image", ...body })),
+  iterate: (body = {}, as = user) => requestAs(as, "/api/iterate", json("POST", { projectId, basePrompt: "A set", changes: "Taller", ...body })),
+};
+type Name = keyof typeof routes;
+const names = Object.keys(routes) as Name[];
+const reason = async (res: Response) => ((await res.json()) as { details?: { reason?: string } }).details?.reason;
+
+beforeEach(async () => {
+  await resetDatabase();
+  aiCalls = 0; unprice = () => {};
+  image = async () => ({ image: btoa("synthetic") });
+  env.AI = { run: async (_model: string, input: { messages?: unknown }) => {
+    aiCalls++;
+    return input.messages ? { response: "refined" } : image();
+  } } as unknown as typeof env.AI;
+  user = await registerUser("confirm@example.test");
+  projectId = ((await (await requestAs(user, "/api/projects", json("POST", { title: "Stage", category: "stage-design", chatType: "concept" }))).json()) as { id: string }).id;
+  chatId = ((await (await requestAs(user, `/api/projects/${projectId}/chats`, json("POST", { title: "Chat" }))).json()) as { id: string }).id;
+  expect(await state()).toEqual(NOTHING);
+});
+afterEach(() => { unprice(); vi.restoreAllMocks(); env.AI = originalAi; });
+
+describe.each(names)("%s", (name) => {
+  const send = routes[name];
+
+  it("is refused with no approved price, even when confirmed and funded", async () => {
+    await fund(100);
+    for (const body of [{}, { confirm: confirm() }]) {
+      const res = await send(body);
+      expect(res.status).toBe(503);
+      expect(await reason(res)).toBe("price_missing");
+    }
+    expect(await state()).toEqual(NOTHING);
+  });
+
+  it("is refused without a confirmation, or with another price", async () => {
+    offer(); await fund(100);
+    const none = await send();
+    expect([none.status, await reason(none)]).toEqual([409, "confirmation_required"]);
+    for (const credits of [PRICE - 1, PRICE + 1]) {
+      const res = await send({ confirm: confirm(credits) });
+      expect([res.status, await reason(res)]).toEqual([409, "price_changed"]);
+    }
+    for (const bad of [confirm(0), confirm(-3), confirm(PRICE, "short"), { credits: PRICE }, { ...confirm(), free: true }])
+      expect((await send({ confirm: bad })).status).toBe(400);
+    expect(await state()).toEqual(NOTHING);
+  });
+
+  it("is refused without a balance that covers it", async () => {
+    offer();
+    const unfunded = await send({ confirm: confirm() });
+    expect([unfunded.status, await reason(unfunded)]).toEqual([402, "unfunded"]);
+    await fund(PRICE - 1);
+    const short = await send({ confirm: confirm() });
+    expect([short.status, await reason(short)]).toEqual([402, "insufficient"]);
+    expect(await state()).toEqual(NOTHING);
+  });
+
+  it("runs once and charges once for simultaneous and later repeats", async () => {
+    offer(); await fund(100);
+    const once = { confirm: confirm() };
+    const first = await Promise.all([send(once), send(once), send(once)]);
+    expect(first.filter((r) => r.ok)).toHaveLength(1);
+    expect(first.filter((r) => r.status === 409)).toHaveLength(2);
+    const after = await state();
+    expect(after).toMatchObject({ ai: 2, reservations: 1 });
+    const late = await send(once);
+    expect([late.status, await reason(late)]).toEqual([409, "already_finished"]);
+    expect(await state()).toEqual(after);
+    expect(await balance()).toEqual({ available: 97 * MICRO, reserved: 0, spent: PRICE * MICRO });
+  });
+
+  it("releases the credits when no image comes back", async () => {
+    offer(); await fund(100);
+    for (const broken of [async () => ({}), async () => { throw new Error("synthetic outage"); }]) {
+      image = broken;
+      await send({ confirm: confirm() });
+    }
+    expect(await balance()).toEqual({ available: 100 * MICRO, reserved: 0, spent: 0 });
+  });
+
+  it("is refused to a visitor, an ended session and another account, and charges nobody", async () => {
+    offer(); await fund(100);
+    const body = { confirm: confirm() };
+    expect((await send(body, { ...user, cookie: "" })).status).toBe(401);
+    const other = await registerUser("other-confirm@example.test");
+    await fund(100, other.id);
+    if (name !== "generate") expect((await send(body, other)).status).toBe(404);
+    else expect((await routes.generate({ ...body, projectId }, other)).status).toBe(404);
+    expect((await requestAs(user, "/api/logout", { method: "POST" })).status).toBe(200);
+    expect((await send(body)).status).toBe(401);
+    expect(await state()).toEqual(NOTHING);
+  });
+});
+
+it("refuses an operation id reused for a different request, on the same route or another", async () => {
+  offer(); await fund(100);
+  const used = { confirm: confirm() };
+  expect((await routes.generate(used)).status).toBe(200);
+  const before = await state();
+  for (const res of [await routes.generate({ ...used, prompt: "Another set" }), await routes.iterate(used), await routes.message(used)])
+    expect([res.status, await reason(res)]).toEqual([409, "operation_reused"]);
+  expect(await state()).toEqual(before);
+});
+
+it("keeps one account's operation id apart from another's", async () => {
+  offer(); await fund(100);
+  const other = await registerUser("other-confirm@example.test");
+  await fund(100, other.id);
+  const same = { confirm: confirm() };
+  expect((await routes.generate(same)).status).toBe(200);
+  expect((await routes.generate(same, other)).status).toBe(200);
+  expect(await count("workspace_credit_reservations")).toBe(2);
+});
+
+it("cannot overspend with simultaneous different actions", async () => {
+  offer(); await fund(PRICE * 2);
+  const all = await Promise.all([1, 2, 3, 4].map(() => routes.generate({ confirm: confirm() })));
+  expect(all.map((r) => r.status).sort()).toEqual([200, 200, 402, 402]);
+  expect(await balance()).toEqual({ available: 0, reserved: 0, spent: PRICE * 2 * MICRO });
+});
+
+it("releases the credits when the picture cannot be stored or the version cannot be saved", async () => {
+  offer(); await fund(100);
+  const put = vi.spyOn(env.BUCKET, "put").mockRejectedValue(new Error("synthetic storage failure"));
+  expect((await routes.generate({ confirm: confirm() })).status).toBe(503);
+  put.mockRestore();
+  await env.DB.prepare("CREATE TRIGGER fail_version BEFORE INSERT ON project_versions BEGIN SELECT RAISE(ABORT, 'synthetic'); END").run();
+  try {
+    expect((await routes.iterate({ confirm: confirm() })).status).toBe(500);
+  } finally {
+    await env.DB.prepare("DROP TRIGGER fail_version").run();
+  }
+  expect(await balance()).toEqual({ available: 100 * MICRO, reserved: 0, spent: 0 });
+});
+
+it("does not run an interrupted request again, and keeps its credits reserved", async () => {
+  offer(); await fund(100);
+  let release!: () => void;
+  const started = new Promise<void>((entered) => {
+    image = () => { entered(); return new Promise((done) => { release = () => done({ image: btoa("late") }); }); };
+  });
+  const once = { confirm: confirm() };
+  const running = routes.generate(once);
+  await started;
+  const again = await routes.generate(once);
+  expect([again.status, await reason(again)]).toEqual([409, "already_submitted"]);
+  expect(await balance()).toEqual({ available: 97 * MICRO, reserved: PRICE * MICRO, spent: 0 });
+  release();
+  expect((await running).status).toBe(200);
+  expect(aiCalls).toBe(2);
+});
+
+it("keeps account ledgers apart when settling", async () => {
+  offer(); await fund(100);
+  const other = await registerUser("other-confirm@example.test");
+  const c = confirm();
+  expect((await routes.generate({ confirm: c })).status).toBe(200);
+  expect(await settleWorkspaceCredits(env.DB, other.id, `image:${c.operationId}`, "x", 0)).toBe("missing");
+});
+
+it("refuses 3D from a prompt before refining it, confirmed or not", async () => {
+  offer(); await fund(100);
+  env.MESHY_API_KEY = "synthetic";
+  try {
+    for (const mode of ["3D", "CAD"]) for (const send of [routes.generate, routes.iterate]) {
+      const res = await send({ mode, confirm: confirm() });
+      expect([res.status, await reason(res)]).toEqual([503, "price_missing"]);
+    }
+  } finally { delete (env as { MESHY_API_KEY?: string }).MESHY_API_KEY; }
+  expect(await state()).toEqual(NOTHING);
+});
+
+it("publishes the price only while images are offered, and rejects an unusable one", async () => {
+  const listed = async (i: number) => ((await (await request("/api/capabilities", { headers: { "cf-connecting-ip": `198.51.100.${i}` } })).json()) as
+    { capabilities: { id: string; state: string; credits?: number }[] }).capabilities.find((c) => c.id === "generation.image");
+  expect(await listed(41)).toMatchObject({ state: "disabled", reason: "price_missing" });
+  expect(await listed(42)).not.toHaveProperty("credits");
+  for (const [i, bad] of [0, -1, 1.5, NaN].entries()) {
+    offer(bad);
+    expect((await listed(43 + i))?.state, String(bad)).toBe("disabled");
+    unprice();
+  }
+  offer();
+  expect(await listed(50)).toMatchObject({ state: "available", credits: PRICE });
+});

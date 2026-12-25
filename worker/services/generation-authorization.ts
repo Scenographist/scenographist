@@ -1,0 +1,92 @@
+/**
+ * Permission to run one chargeable image (#838, #360).
+ *
+ * The composer shows a price and asks first, but a direct request never sees
+ * the composer. So the routes decide here, before anything is written or sent:
+ * - the capability inventory says the image is available, which needs an
+ *   approved row in pricing.ts. There is none today, so every request stops here;
+ * - the request names that price and one operation id;
+ * - the credits are reserved against the account's funded balance.
+ *
+ * The reservation is also the replay record: the same operation id never
+ * runs twice, and reusing it for a different request is refused.
+ */
+import { z } from "zod";
+import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
+import type { Env } from "../env";
+import { ApiError, capabilityRefused } from "../lib/errors";
+import { evaluateCapabilities } from "./capabilities";
+import { assertExecution } from "./executionPolicy";
+import { reserveWorkspaceCredits, settleWorkspaceCredits } from "./workspace-credits";
+
+const MICRO = 1_000_000;
+
+/** What the designer agreed to. `operationId` is new per action and repeated on a retry. */
+export const confirmationSchema = z
+  .object({ credits: z.number().int().positive(), operationId: z.string().regex(/^[A-Za-z0-9_-]{16,100}$/) })
+  .strict();
+
+/** Refuse with the inventory's own reason, so the route and /api/capabilities cannot disagree. */
+export function requireCapability(env: Env, id: string, provider: string) {
+  assertExecution(env, provider, id);
+  const found = evaluateCapabilities(env).capabilities.find((c) => c.id === id);
+  if (found?.state !== "available")
+    throw capabilityRefused(`${found?.message ?? "This is not offered yet."} Nothing was sent or charged.`, id, found?.reason ?? "not_offered");
+  return found;
+}
+
+/**
+ * Run `work` once under a confirmed, reserved price. No usable output releases
+ * the whole reservation. If the Worker stops midway the credits stay reserved:
+ * an unresolved charge must not look settled or run again.
+ */
+export async function runConfirmedImage<T>(
+  env: Env,
+  userId: string,
+  request: unknown,
+  confirm: z.infer<typeof confirmationSchema> | undefined,
+  work: () => Promise<T>,
+  usable: (result: T) => boolean,
+): Promise<T> {
+  const capability = "generation.image";
+  const { credits } = requireCapability(env, capability, "workersai");
+  // An available capability without a price would be a mistake here; never run it.
+  if (!credits) throw capabilityRefused("This has no approved price. Nothing was sent or charged.", capability, "price_missing");
+  const price = { capability, credits };
+  if (!confirm) throw new ApiError(409, "Confirm the price first. Nothing was sent or charged.", { ...price, reason: "confirmation_required" });
+  if (confirm.credits !== credits)
+    throw new ApiError(409, "The price changed. Check it and confirm again. Nothing was sent or charged.", { ...price, reason: "price_changed" });
+
+  const operation = `image:${confirm.operationId}`;
+  const status = await reserveWorkspaceCredits(env.DB, userId, operation, {
+    id: capability,
+    version: `${credits}:${await sha256Hex(canonicalJson(request))}`,
+    capMicrocredits: credits * MICRO,
+  });
+  if (status === "unfunded" || status === "insufficient")
+    throw new ApiError(402, "There are not enough credits for this. Nothing was sent or charged.", { ...price, reason: status });
+  if (status === "conflict")
+    throw new ApiError(409, "This confirmation was already used for a different request.", { ...price, reason: "operation_reused" });
+  if (status !== "reserved")
+    throw new ApiError(409, "This request was already submitted. It was not run again.", {
+      ...price,
+      reason: status === "finalized" ? "already_finished" : "already_submitted",
+    });
+
+  const settle = async (actual: number) => {
+    try {
+      await settleWorkspaceCredits(env.DB, userId, operation, `${operation}:end`, actual);
+    } catch {
+      console.error("Image credit settlement deferred; the reservation is still held");
+    }
+  };
+  let result: T;
+  try {
+    result = await work();
+  } catch (error) {
+    await settle(0);
+    throw error;
+  }
+  await settle(usable(result) ? credits * MICRO : 0);
+  return result;
+}
