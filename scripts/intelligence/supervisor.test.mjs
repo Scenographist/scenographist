@@ -293,19 +293,21 @@ test('no store opens as current after an older copy is put back', (t) => {
 
 test('a supervisor killed while it writes leaves claims that open on one side of the write', async (t) => {
   const f = fixture(t);
+  // The child gets every value as an argument, so none is ever part of its code.
   const script = `
-    import { FileCheckpoint } from ${JSON.stringify(new URL('./generation-sync.mjs', import.meta.url).href)};
-    import { TeamStore } from ${JSON.stringify(new URL('./team-store.mjs', import.meta.url).href)};
-    const team = new TeamStore(${JSON.stringify(f.dirs.team)}, { roster: { ${JSON.stringify(AGENT)}: 'audio' }, reviewOf: () => null, checkpoint: new FileCheckpoint(${JSON.stringify(join(f.dirs.checkpoints, 'team.json'))}) });
-    let at = Number(process.argv[1]);
+    const [at0, url, dir, mark, agent, key] = process.argv.slice(1);
+    const { FileCheckpoint } = await import(new URL('./generation-sync.mjs', url));
+    const { TeamStore } = await import(new URL('./team-store.mjs', url));
+    const team = new TeamStore(dir, { roster: { [agent]: 'audio' }, reviewOf: () => null, checkpoint: new FileCheckpoint(mark) });
+    let at = Number(at0);
     process.stdout.write('ready');
-    for (;;) { const got = team.claim(${JSON.stringify(f.key)}, 'portal-1', ${JSON.stringify(AGENT)}, at++, 1_000); if (got.granted) team.release(${JSON.stringify(f.key)}, 'portal-1', ${JSON.stringify(AGENT)}, got.epoch); }`;
+    for (;;) { const got = team.claim(key, 'portal-1', agent, at++, 1_000); if (got.granted) team.release(key, 'portal-1', agent, got.epoch); }`;
   const rounds = Number(process.env.SUPERVISOR_KILLS ?? 8);
   let interrupted = 0;
   let epoch = 0;
   for (let i = 0; i < rounds; i++) {
     const old = readFileSync(join(f.dirs.team, 'team.json'));
-    const child = spawn(process.execPath, ['--input-type=module', '-e', script, String(1_000 + i * 1_000_000)], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script, String(1_000 + i * 1_000_000), import.meta.url, f.dirs.team, join(f.dirs.checkpoints, 'team.json'), AGENT, f.key], { stdio: ['ignore', 'pipe', 'inherit'] });
     await once(child.stdout, 'data');
     await new Promise((resolve) => { setTimeout(resolve, 15 + (i * 7) % 23); });
     child.kill('SIGKILL');
