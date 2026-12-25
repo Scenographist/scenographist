@@ -25,8 +25,8 @@ export const MARK = (kind) => `[REDACTED:${kind}]`;
 const IS_MARK = /^\[REDACTED:[a-z0-9-]{1,32}\]$/;
 const NOT_MARK = '(?!\\[REDACTED:[a-z0-9-]{1,32}\\](?:[\\s"\',;&@]|$))';
 const isMark = (s) => IS_MARK.test(s);
-/** A value under a credential-named key that still needs replacing: anything but null, '' or a whole mark. */
-const hidesSecret = (x) => x !== null && x !== '' && !(typeof x === 'string' && isMark(x));
+/** A value under a credential-named key that still needs replacing: anything but null, '', a whole mark, or the verdict `pass: true` or `pass: false`. */
+const hidesSecret = (x, key) => x !== null && x !== '' && !(typeof x === 'string' && isMark(x)) && !(key === 'pass' && typeof x === 'boolean');
 
 // A cookie header's pairs: to the closing quote when the value is quoted, and
 // to the end of the line when it is not (a cookie value may hold quotes). The
@@ -209,7 +209,7 @@ export function redactValue(value, opts = {}) {
         let key = rk.text;
         if (Object.hasOwn(out, key)) key = `${key}#${Object.keys(out).length}`;
         let value;
-        if (isSensitiveKey(k) && hidesSecret(x)) {
+        if (isSensitiveKey(k) && hidesSecret(x, k)) {
           redactions['sensitive-field'] = (redactions['sensitive-field'] ?? 0) + 1;
           value = MARK('sensitive-field');
         } else value = walk(x, depth + 1);
@@ -246,7 +246,7 @@ export function assertNoSecrets(value) {
     else if (v && typeof v === 'object') {
       for (const [k, x] of Object.entries(v)) {
         check(k, `${path}.<key>`);
-        if (isSensitiveKey(k) && hidesSecret(x)) residue('sensitive-field', `${path}.${k}`);
+        if (isSensitiveKey(k) && hidesSecret(x, k)) residue('sensitive-field', `${path}.${k}`);
         walk(x, `${path}.${k}`);
       }
     }

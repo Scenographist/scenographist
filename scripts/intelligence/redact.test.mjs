@@ -400,3 +400,13 @@ test('a value that only starts with a mark is not treated as redacted (marker-pr
   // A whole mark followed by a delimiter is already redacted and is left as it is.
   assert.equal(prepareJsonl([{ env: 'PASSWORD=[REDACTED:assignment] next' }]).text, '{"env":"PASSWORD=[REDACTED:assignment] next"}\n');
 });
+
+test('a test result named "pass" is kept only while it is true or false', () => {
+  const report = { cases: [{ name: 'ifc', pass: true }, { name: 'dxf', pass: false }] };
+  assert.deepEqual(redactValue(report), { value: report, redactions: {} });
+  assert.doesNotThrow(() => assertNoSecrets(report));
+  for (const [key, value] of [['pass', 'true'], ['pass', 98765432], ['pass', [true]], ['pass', { ok: true }], ['Pass', true], ['userPass', true], ['password', true], ['token', false]]) {
+    assert.deepEqual(redactValue({ [key]: value }).value, { [key]: '[REDACTED:sensitive-field]' }, `${key}: ${JSON.stringify(value)}`);
+    assert.throws(() => assertNoSecrets({ [key]: value }), { code: 'secret-residue' });
+  }
+});
