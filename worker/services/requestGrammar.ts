@@ -6,12 +6,13 @@
  * exactly. Lengths go through `readLength` and world directions follow
  * `spatial-meaning`, so a request means what the same manual edit means.
  */
-import { readLength } from "../../shared/spatial-meaning";
+import { offsetPosition, readLength, type Direction, type Observer } from "../../shared/spatial-meaning";
 
 /** Why the designer has to say more. Fixed codes, so no request text is stored. */
 export const QUESTIONS = [
   "missing-unit", "ambiguous-number", "unsupported-notation", "negative-number", "unknown-object",
   "unknown-observer", "unknown-measure", "unknown-turn", "unknown-material", "height-and-base", "protected", "no-line-between",
+  "ambiguous-direction", "tilted-object", "gap-needs-straight-axis", "contradiction", "tilted-subject",
 ] as const;
 export type RequestQuestion = (typeof QUESTIONS)[number];
 
@@ -58,6 +59,20 @@ const namesMaterial = (text: string, objects: ListedObject[]) => {
   return objects.some((o) => o.material?.toLowerCase() === text.toLowerCase()) || (materialNouns.has(words.at(-1)!) && words.every((word) => materialWords.has(word)));
 };
 
+/** "of" is part of the words, so "1 m upstage" alone is still a plain move. */
+const besideOf: Record<string, [Direction, Observer | null]> = {
+  "left of": ["left", null], "right of": ["right", null], "stage left of": ["left", "performer"], "stage right of": ["right", "performer"],
+  "house left of": ["left", "audience"], "house right of": ["right", "audience"], "upstage of": ["upstage", null], "downstage of": ["downstage", null],
+  "in front of": ["front", null], behind: ["behind", null], above: ["above", null], below: ["below", null],
+};
+/** How the distance is measured and whose side is meant, in either order at the end of the sentence. */
+const tails: [RegExp, { measure?: "centres" | "clear-gap"; observer?: Observer }][] = [
+  [/,? (?:cent(?:re|er) to cent(?:re|er)|between cent(?:re|er)s)$/i, { measure: "centres" }],
+  [/,? (?:edge to edge|(?:as |with )?a? ?clear gap)$/i, { measure: "clear-gap" }],
+  [/,? (?:as the audience sees it|from the audience(?:'s|\u2019s) (?:side|view)|as seen (?:from|by) the audience)$/i, { observer: "audience" }],
+  [/,? (?:as the performers? sees? it|from the performer(?:'s|\u2019s) (?:side|view)|as seen by the performer)$/i, { observer: "performer" }],
+];
+
 /** Every way to cut "<object> <number…>" in two, so "wall 2 1.5 m" can still name "Wall 2". */
 function cuts(text: string): [string, string][] {
   const found: [string, string][] = [];
@@ -65,16 +80,68 @@ function cuts(text: string): [string, string][] {
   return found;
 }
 
+const world = "(?:to )?(?:the )?(?:(?:stage |house )?(?:left|right)|upstage|downstage|up|down)";
+const wider: Record<string, string> = { width: "wider", depth: "deeper", height: "taller" };
+const narrower: Record<string, string> = { width: "narrower", depth: "shallower", height: "shorter" };
+/**
+ * Everyday wordings, each rewritten to one of the forms read below. A rewrite only
+ * moves words: whatever it does not expect stays inside the object name or the number,
+ * which then does not match, so "the stage should never be" cannot become an edit.
+ */
+const wordings: [RegExp, string | ((...found: string[]) => string)][] = [
+  [/^(?:i|we)(?: want| need|(?:'d|\u2019d| would) like) (.+?) (?:to be )?(?=[-+.\d])(.+ (?:wide|deep|high|tall|wider|narrower|deeper|shallower|taller|higher))$/i, "make $1 $2"],
+  [/^(.+?) (?:should|must|needs to|has to) be (?=[-+.\d])(.+ (?:wide|deep|high|tall|wider|narrower|deeper|shallower|taller|higher))$/i, "make $1 $2"],
+  [/^(?:make|set|change) (.+?) to (?:be )?(?=[-+.\d])(.+ (?:wide|deep|high|tall))$/i, "make $1 $2"],
+  [/^(?:make|set|change) (.+?)(?:'s|\u2019s)? (width|depth|height) (?:to )?(?=[-+.\d])(.+)$/i, "set the $2 of $1 to $3"],
+  [/^make (.+?) (wider|narrower|deeper|shallower|taller|higher) by (.+)$/i, "make $1 $3 $2"],
+  [/^(?:increase|extend) the (width|depth|height) of (.+) by (.+)$/i, (_, size, name, by) => `make ${name} ${by} ${wider[size.toLowerCase()]}`],
+  [/^(?:reduce|decrease|cut) the (width|depth|height) of (.+) by (.+)$/i, (_, size, name, by) => `make ${name} ${by} ${narrower[size.toLowerCase()]}`],
+  [/^add (.+) to the (width|depth|height) of (.+)$/i, (_, by, size, name) => `make ${name} ${by} ${wider[size.toLowerCase()]}`],
+  [/^take (.+) off the (width|depth|height) of (.+)$/i, (_, by, size, name) => `make ${name} ${by} ${narrower[size.toLowerCase()]}`],
+  // "Bring down" and "push up" can mean downstage and upstage, so these verbs never take up or down.
+  [/^(?:shift|slide|push|pull|bring|nudge) (?!.* (?:up|down)(?: |$))(.+)$/i, "move $1"],
+  [new RegExp(`^move (.+?) (${world}) (?:by )?(?=[-+.\\d])([^,]+)$`, "i"), "move $1 $3 $2"],
+  [/^move (.+?) by (?=[-+.\d])(.+)$/i, "move $1 $2"],
+  [/^((?:put|place|set|move|position) .+?) so (?:that )?it (?:is|sits) (?=[-+.\d])(.+)$/i, "$1 $2"],
+  [/^(?:turn|rotate|spin) (.+?) (clockwise|anticlockwise|counterclockwise) (?:by )?(?=[-+.\d])(.+)$/i, "rotate $1 by $3 $2"],
+  [/^(?:turn|rotate|spin) (.+?) a quarter turn (clockwise|anticlockwise|counterclockwise)$/i, "rotate $1 by 90 degrees $2"],
+  [/^(?:turn|rotate|spin) (?!.* (?:to|by) )(.+?) (?=-?\d+(?:\.\d+)? ?(?:\u00b0|deg|degrees?)(?: |$))(.+)$/i, "rotate $1 by $2"],
+  [/^(?:set|change) the (?:material|finish) of (.+) to (.+)$/i, "finish $1 in $2"],
+  [/^make (.+) out of (.+)$/i, "finish $1 in $2"],
+  [/^(.+?) (?:should|must|needs to|has to) be (?:finished in|made (?:out )?of) (.+)$/i, "finish $1 in $2"],
+  [/^give (.+) an? (.+) finish$/i, "finish $1 in $2"],
+];
+function usual(request: string): string {
+  let text = request.trim().replace(/\s+/g, " ").replace(/,? (?:please|thanks|thank you)(?=[.!?]?$)/i, "");
+  // A question mark is only a request after "can you"; "is the stage 2 m wide?" is not.
+  const polite = /^(?:(?:can|could|would|will) you (?:please )?|please )/i.exec(text);
+  if (polite) text = text.slice(polite[0].length).replace(/\?$/, "");
+  text = text.replace(/[.!]$/, "").trim();
+  for (const [words, form] of wordings) text = typeof form === "string" ? text.replace(words, form) : text.replace(words, form);
+  return text;
+}
+
 export function readRequest(request: string, objects: ListedObject[], selection: string[]): RequestReading {
-  const text = request.trim().replace(/\s+/g, " ").replace(/^please /i, "").replace(/[.!]$/, "").trim();
+  // One sentence. A longer text is not one, and is not worth reading word by word.
+  if (request.length > 500) return { kind: "none" };
+  const text = usual(request);
   const picked = objects.filter((o) => selection.includes(o.id));
-  const named = (phrase: string) => objects.filter((o) => bare(o.name) !== "" && bare(o.name) === bare(phrase));
+  const names = new Map<string, ListedObject[]>();
+  for (const o of objects) { const name = bare(o.name); if (name) names.set(name, [...(names.get(name) ?? []), o]); }
+  // "the stage < 2 m": a sign left beside the number means something, so it is not dropped from the name.
+  const signed = (phrase: string) => /[^\p{L}\p{N}\s)"'\u2019\u201d.,:]\s*$/u.test(phrase);
+  const named = (phrase: string) => (signed(phrase) ? [] : names.get(bare(phrase)) ?? []);
+  const points = (phrase: string) => !signed(phrase) && pointing.has(plain(phrase));
+  const tilted = ({ rotation }: ListedObject) => rotation.x % 360 !== 0 || rotation.z % 360 !== 0;
+  // "Centre stage left 1 m" may be the object Centre or the object Centre stage, and "this stage left" either too.
+  const side = /(?:^| )(?:put|place|set|position|move|shift|slide|push|pull|bring|nudge) (.+?) (stage|house) (?:left|right)\b/i.exec(request.trim().replace(/\s+/g, " "));
+  if (side && (/^(?:the|this|that|a|an|my|our)$/i.test(side[1]) || (named(side[1]).length && named(`${side[1]} ${side[2]}`).length)))
+    return { kind: "ask", about: "unknown-observer" };
 
   /** One object, or the reading that asks for it. Naming one object while others are picked is a question. */
   const target = (phrase: string): { object: ListedObject } | RequestReading => {
     const byName = named(phrase);
-    const points = !byName.length && pointing.has(plain(phrase));
-    if (!byName.length && !(points && picked.length)) return { kind: "ask", about: "unknown-object" };
+    if (!byName.length && !(points(phrase) && picked.length)) return { kind: "ask", about: "unknown-object" };
     const both = byName.filter((o) => picked.includes(o));
     const options = both.length ? both : [...byName, ...picked];
     return options.length === 1 ? { object: options[0] } : { kind: "which", phrase: phrase.slice(0, 200), ids: options.slice(0, 20).map((o) => o.id) };
@@ -90,7 +157,9 @@ export function readRequest(request: string, objects: ListedObject[], selection:
     // The longest name first, so "wall 2 2 m" is Wall 2 even when there is also a Wall.
     const options = cuts(rest).reverse();
     if (!options.length) return { kind: "none" };
-    const [phrase, written] = options.find(([p]) => named(p).length) ?? options.find(([p]) => pointing.has(plain(p))) ?? options.at(-1)!;
+    const [phrase, written] = options.find(([p]) => named(p).length) ?? options.find(([p]) => points(p)) ?? options.at(-1)!;
+    // "Wall 2 1/2 in" is Wall 2 at half an inch or Wall at two and a half.
+    if (options.filter(([p, l]) => named(p).length && typeof length(l) === "number").length > 1) return { kind: "ask", about: "ambiguous-number" };
     return apply(phrase, written, use);
   };
   const apply = (phrase: string, written: string, use: (object: ListedObject, metres: number) => RequestReading): RequestReading => {
@@ -101,8 +170,13 @@ export function readRequest(request: string, objects: ListedObject[], selection:
   };
   // A position is the centre of the box, so a new height alone would push the base into the
   // floor or lift it off. A rail row holds one operation, so it cannot also move the object.
-  const resize = ({ id, size }: ListedObject, dimension: Size, value: number): RequestReading =>
-    dimension === "height" ? { kind: "ask", about: "height-and-base" } : ({ kind: "edit", call: { tool: "resize", input: { id, size: { ...size, [dimension]: nano(value) } } } });
+  const sized = (object: ListedObject, to: Partial<Record<Size, number>>): RequestReading => {
+    if (tilted(object)) return { kind: "ask", about: "tilted-subject" };
+    if (to.height !== undefined) return { kind: "ask", about: "height-and-base" };
+    if (Object.values(to).some((value) => !(value > 0))) return { kind: "ask", about: "contradiction" };
+    return { kind: "edit", call: { tool: "resize", input: { id: object.id, size: { ...object.size, ...to } } } };
+  };
+  const resize = (object: ListedObject, dimension: Size, value: number) => sized(object, { [dimension]: nano(value) });
   const move = ({ id, position }: ListedObject, by: { x?: number; y?: number; z?: number }): RequestReading =>
     ({ kind: "edit", call: { tool: "move", input: { id, position: {
       x: nano(position.x + (by.x ?? 0)), y: nano(position.y + (by.y ?? 0)), z: nano(position.z + (by.z ?? 0)) } } } });
@@ -113,6 +187,30 @@ export function readRequest(request: string, objects: ListedObject[], selection:
     const verb = m[1].toLowerCase(), sign = verb === "narrow" || verb === "lower" ? -1 : 1;
     return apply(m[2], m[3], (o, metres) =>
       verb === "widen" || verb === "narrow" ? resize(o, "width", o.size.width + sign * metres) : move(o, { y: sign * metres }));
+  }
+  if ((m = /^(widen|narrow|deepen|(?:increase|extend|reduce|decrease|cut) the (?:width|depth|height) of) (.+) to (.+)$/i.exec(text))) {
+    const verb = m[1].toLowerCase(), dimension = /depth|deepen/.test(verb) ? "depth" : /height/.test(verb) ? "height" : "width", grows = /^(?:widen|deepen|increase|extend)/.test(verb);
+    // "Widen it to" something narrower contradicts itself.
+    return apply(m[2], m[3], (o, metres) => (metres > o.size[dimension]) === grows ? resize(o, dimension, metres) : { kind: "ask", about: "contradiction" });
+  }
+  if ((m = /^(?:make|set) (.+?) (wide|deep|high|tall)(?:,? and |, )(.+?) (wide|deep|high|tall)(?:(?:,? and |, )(.+?) (wide|deep|high|tall))?$/i.exec(text))) {
+    const sizes = [m[2], m[4], m[6]].filter(Boolean).map((word) => sizeOf[word.toLowerCase()]), more = [m[3], m[5]].filter(Boolean);
+    // Two widths are a slip or a choice, not a size.
+    if (new Set(sizes).size !== sizes.length) return { kind: "none" };
+    return measured(m[1], (o, first) => {
+      const size: Partial<Record<Size, number>> = { [sizes[0]]: nano(first) };
+      for (const [i, written] of more.entries()) {
+        const metres = length(written);
+        if (typeof metres !== "number") return metres;
+        size[sizes[i + 1]] = nano(metres);
+      }
+      return sized(o, size);
+    });
+  }
+  if ((m = /^make (.+) (wider|narrower|deeper|shallower|taller|higher|shorter)$/i.exec(text))) {
+    // "Shorter" is only made by the wordings above, for a height.
+    const [dimension, sign] = ({ wider: ["width", 1], narrower: ["width", -1], deeper: ["depth", 1], shallower: ["depth", -1], taller: ["height", 1], higher: ["height", 1], shorter: ["height", -1] } as Record<string, [Size, number]>)[m[2].toLowerCase()];
+    return measured(m[1], (o, metres) => resize(o, dimension, o.size[dimension] + sign * metres));
   }
   if ((m = /^(?:make|set) (.+) (wide|deep|high|tall)$/i.exec(text))) {
     const dimension = sizeOf[m[2].toLowerCase()];
@@ -126,6 +224,32 @@ export function readRequest(request: string, objects: ListedObject[], selection:
     const world = worldOf[m[2].toLowerCase()];
     return measured(m[1], (o, metres) => !world ? { kind: "ask", about: "unknown-observer" }
       : move(o, { x: (world.x ?? 0) * metres, y: (world.y ?? 0) * metres, z: (world.z ?? 0) * metres }));
+  }
+  if ((m = /^(?:put|place|set|move|position) (.+)$/i.exec(text))) {
+    let rest = m[1], measure: "centres" | "clear-gap" | null = null, side: Observer | null = null, twice = false;
+    for (let tail; (tail = tails.find(([words]) => words.test(rest)));) {
+      rest = rest.replace(tail[0], "");
+      if (tail[1].measure) { twice ||= measure !== null; measure = tail[1].measure; }
+      if (tail[1].observer) { twice ||= side !== null; side = tail[1].observer; }
+    }
+    // Names may hold these words too, so take the cut where both sides name something.
+    const ways = [...rest.matchAll(/ (?:to (?:the )?|on the |the )?((?:stage |house )?(?:left|right) of|upstage of|downstage of|in front of|behind|above|below) /gi)]
+      .map((w) => ({ before: rest.slice(0, w.index), words: w[1].toLowerCase(), after: rest.slice(w.index! + w[0].length) }))
+      .filter((w) => cuts(w.before).length);
+    const way = ways.find((w) => named(w.after).length && cuts(w.before).some(([p]) => named(p).length || points(p))) ?? ways[0];
+    if (way) {
+      const anchors = named(way.after), [direction, observer] = besideOf[way.words];
+      return measured(way.before, (o, metres) => {
+        if (!anchors.length || (anchors.length === 1 && anchors[0] === o)) return { kind: "ask", about: "unknown-object" };
+        if (anchors.length > 1) return { kind: "which", phrase: way.after.slice(0, 200), ids: anchors.slice(0, 20).map((a) => a.id) };
+        // "Stage left as the audience sees it" says two different things.
+        if (twice || (observer && side && observer !== side)) return { kind: "ask", about: "unknown-observer" };
+        const placed = offsetPosition(o, anchors[0], metres, { direction, observer: observer ?? side, measure });
+        if ("about" in placed) return { kind: "ask", about: QUESTIONS.find((q) => q === placed.about) ?? "unknown-observer" };
+        if (!measure) return { kind: "ask", about: "unknown-measure" };
+        return { kind: "edit", call: { tool: "move", input: { id: o.id, position: placed.to } } };
+      });
+    }
   }
   if ((m = /^(?:put|place|set|move) (.+?) and (.+) apart(, cent(?:re|er) to cent(?:re|er)| between cent(?:re|er)s)?$/i.exec(text))) {
     const centres = !!m[3], first = named(m[1]), options = cuts(m[2]), option = [...options].reverse().find(([p]) => named(p).length) ?? options[0];
@@ -159,6 +283,8 @@ export function readRequest(request: string, objects: ListedObject[], selection:
     const value = Number(angle[1]), by = m[2].toLowerCase() === "by", way = angle[3]?.trim().toLowerCase();
     // A heading has no way round, and a turn needs one.
     if (by ? !way || value < 0 : !!way) return { kind: "ask", about: "unknown-turn" };
+    // Turning a tilted object about its own axis is not a turn seen from above.
+    if (tilted(object)) return { kind: "ask", about: "tilted-subject" };
     // Seen from above, a positive yaw is anticlockwise.
     const y = by ? object.rotation.y + (way === "clockwise" ? -value : value) : value;
     return { kind: "edit", call: { tool: "rotate", input: { id: object.id, rotation: { ...object.rotation, y: nano(y) } } } };

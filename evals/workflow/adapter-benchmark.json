@@ -1,6 +1,6 @@
 {
   "note": "Rules adapter on the frozen #555 families. Written from the development families; held-out counts are recorded once per adapter version and not tuned to.",
-  "adapter": "3",
+  "adapter": "5",
   "benchmark": "intent-benchmark/2026-12-22.1",
   "scorer": "intent-score/v1",
   "results": {

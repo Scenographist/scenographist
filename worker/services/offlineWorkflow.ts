@@ -88,6 +88,11 @@ const ASKED: Record<RequestQuestion, string> = {
   "height-and-base": "A new height also has to move the object to keep its base in place, and this cannot do both. Set the height in the inspector.",
   protected: "These objects are locked. Unlock one to move it.",
   "no-line-between": "These objects cannot be set that far apart by sliding one along the floor. Move one directly.",
+  "ambiguous-direction": "In front and behind depend on where the viewer stands. Say upstage or downstage.",
+  "tilted-object": "That object is tilted, so its own sides are not level. Use upstage, downstage, stage left or stage right.",
+  "gap-needs-straight-axis": "That object is turned, so a clear gap cannot be measured in this direction. Measure centre to centre.",
+  "tilted-subject": "That object is tilted, so this would also move its base or lean it another way. Change it in the inspector.",
+  contradiction: "That does not agree with the current size. Say only the size you want, for example make it 2 m wide.",
 };
 
 export interface WorkflowRun {
@@ -188,7 +193,7 @@ export async function runWorkflow(scene: Scene, rawInput: WorkflowInput, adapter
  * the scene and never the evidence.
  */
 export const rulesAdapter: WorkflowAdapter = {
-  capability: "rules", version: "3",
+  capability: "rules", version: "5",
   next({ request, selection, results }) {
     if (!results.length) return { kind: "read", tool: "read scene" };
     const reading = readRequest(request, results[0] as ReturnType<typeof sceneListing>, selection);
