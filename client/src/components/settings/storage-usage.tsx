@@ -56,7 +56,7 @@ export function StorageUsage() {
         <p className="text-sm text-muted-foreground">
           File usage for <span className="font-medium text-foreground">{project.title}</span> could not be read.
         </p>
-        <Button type="button" size="sm" variant="outline" onClick={() => void filesQuery.refetch()}>
+        <Button type="button" size="sm" variant="outline" className="min-h-11 sm:min-h-8" onClick={() => void filesQuery.refetch()}>
           Try again
         </Button>
       </div>
@@ -96,10 +96,10 @@ export function StorageUsage() {
         Counted per project: uploaded files in the project Files last showed, as Files shows them. Uploads still in progress are
         not included. A total for your whole account and a storage limit are not measured yet, so neither is shown.
       </p>
-      <Button asChild size="sm" variant="outline">
+      <Button asChild size="sm" variant="outline" className="min-h-11 sm:min-h-8">
         <Link href={project ? `/files?project=${encodeURIComponent(project.id)}` : "/files"}>Open Files</Link>
       </Button>
-      <Button type="button" size="sm" variant="outline" className="ml-2" disabled={refreshing} onClick={() => void refresh()}>Refresh storage</Button>
+      <Button type="button" size="sm" variant="outline" className="ml-2 min-h-11 sm:min-h-8" disabled={refreshing} onClick={() => void refresh()}>Refresh storage</Button>
     </section>
   );
 }

@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useDialogReturnFocus } from "@/hooks/use-dialog-return-focus";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
@@ -72,7 +71,6 @@ export function ShareSheet({
   /** Field mode explicitly creates a comment link to this object in a saved take. */
   commentObjectId?: string;
 }) {
-  const returnFocus = useDialogReturnFocus();
   const client = useQueryClient();
   const scenes = useQuery<Scene[]>({
     queryKey: [`/api/projects/${projectId}/scenes`],
@@ -197,7 +195,7 @@ export function ShareSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent {...returnFocus} className="w-full sm:max-w-md overflow-y-auto" data-testid="share-sheet">
+      <SheetContent className="w-full sm:max-w-md overflow-y-auto" data-testid="share-sheet">
         <SheetHeader>
           <SheetTitle>Share for review</SheetTitle>
           <SheetDescription>

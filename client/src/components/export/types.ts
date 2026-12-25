@@ -14,12 +14,16 @@ export interface ExportTarget {
   label: string;
   status: TargetStatus;
   reason?: string;
+  /** What this package does with the target (#842); worker/services/export/target-status.ts. */
+  inPackage?: { state: "included" | "omitted" | "optional" | "unavailable"; paths: string[]; reason: string | null };
 }
 export interface PackagePlan {
   kind: PackKind;
   files: PlannedFile[];
   warnings: string[];
   targets: ExportTarget[];
+  /** Nothing in the scene that this pack can carry is left out. */
+  complete?: boolean;
   totalBytes: number;
 }
 export interface PackageStatus {

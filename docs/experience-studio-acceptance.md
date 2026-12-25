@@ -13,8 +13,8 @@ numbered journey rail, native orthographic Plan and the existing AV inspector.
 Desktop places the rail beside the Plan; phone starts with the Plan and a
 compact horizontal stop rail below it. Object drawing tools remain available in
 a secondary disclosure and through their existing keyboard commands. The
-secondary dock starts collapsed for untouched preset workspaces; explicit dock
-choices and the legacy non-preset default are preserved. The Plan retains at
+secondary dock starts collapsed, as in every scene; the person's own choice to
+open or collapse it is remembered in that browser. The Plan retains at
 least 300 CSS px, with at least 200 px actually visible through all scrolling/
 clipping ancestors before the user scrolls. Scenes without the preset retain
 the existing Plan/perspective layout. The existing discipline,
@@ -59,12 +59,11 @@ journey zone for AV** stages only the zone/route association; the existing
 **Save AV setup** still performs the acknowledged revision-checked write.
 Changing the inspector's zone also selects its journey visit.
 
-The current schema stores one AV setup, not a per-zone equipment catalogue.
-Other zones are not given copies of its optical evidence. Missing lens results
-remain blocked/null; measured/assumed/missing labels, generated-source limits,
-canonical metres/degrees and lens-identity invalidation remain #135's contract.
-No inferred projector specification, eye height or geometry/provenance upgrade
-is introduced.
+The AV inspector keeps the primary and optional comparison setups independent.
+Each setup carries its own zone association and optical evidence. A missing lens
+blocks results that depend on its ratio. The measured, assumed and missing
+labels, generated-source limits, canonical metres/degrees and lens-identity
+checks follow #135's evidence contract.
 
 ## Writes, history and failure
 

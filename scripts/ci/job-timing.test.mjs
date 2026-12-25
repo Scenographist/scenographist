@@ -36,13 +36,13 @@ test('waiting for a runner is kept apart from the work itself', () => {
   assert.equal(queued.lastWork, 'studio-e2e-shard');
 });
 
-test('a third shard saves nothing when another job finishes last', () => {
-  assert.equal(measure(run()).thirdShardBestSaving, 300);
-  assert.equal(measure(run({ validate: 655 })).thirdShardBestSaving, 5);
-  assert.equal(measure(run({ validate: 660 })).thirdShardBestSaving, 0);
+test('one more shard saves nothing when another job finishes last', () => {
+  assert.equal(measure(run()).oneMoreShardBestSaving, 300);
+  assert.equal(measure(run({ validate: 655 })).oneMoreShardBestSaving, 5);
+  assert.equal(measure(run({ validate: 660 })).oneMoreShardBestSaving, 0);
 });
 
-test('only green first attempts with both shards count', () => {
+test('only green first attempts with every shard count', () => {
   const skipped = run();
   skipped.jobs[2].conclusion = 'skipped';
   const failed = run();
@@ -50,4 +50,16 @@ test('only green first attempts with both shards count', () => {
   const rerun = run({ extra: { attempt: 2 } });
   assert.deepEqual([run(), skipped, failed, rerun].map(usable), [true, false, false, false]);
   assert.equal(report([run(), skipped, failed, rerun]).gate.n, 1);
+});
+
+test('runs with two and with three shards are read together, each shard by its name', () => {
+  const three = run();
+  three.jobs.splice(4, 0, shard(3, 10, 40, 450));
+  const m = measure(three);
+  assert.deepEqual(m.browser, [300, 600, 450]);
+  assert.equal(m.shardStartGap, 30);
+  // 1,350 s over four, after the last start at 40 s and its 60 s of set-up: 437.5 s, against 670.
+  assert.equal(m.oneMoreShardBestSaving, 232.5);
+  const { shard: rows } = report([run(), three]);
+  assert.deepEqual(rows.map(r => [r.name, r.browser.n]), [['studio-e2e-shard (1)', 2], ['studio-e2e-shard (2)', 2], ['studio-e2e-shard (3)', 1]]);
 });

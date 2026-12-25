@@ -53,6 +53,7 @@ export function ViewpointEditor({
   const [draft, setDraft] = useState<ReviewViewpoint[]>([]);
   const [state, setState] = useState<"idle" | "saving" | "failed">("idle");
   const [error, setError] = useState("");
+  const [noView, setNoView] = useState(false);
   // Only this take's own stops are edited here; scene-wide ones are shown below.
   const own = (stops.data?.viewpoints ?? []).filter((v) => (v.takeId ?? null) === (takeId ?? null));
   const shared = (stops.data?.viewpoints ?? []).filter((v) => (v.takeId ?? null) !== (takeId ?? null));
@@ -76,6 +77,8 @@ export function ViewpointEditor({
     });
   function add() {
     const pose = camera();
+    // The plan has no camera to keep, and on a narrow screen it may be the only view so far.
+    setNoView(!pose);
     if (!pose) return;
     setDraft((list) => [
       ...list,
@@ -157,6 +160,9 @@ export function ViewpointEditor({
           {state === "saving" ? "Saving…" : "Save stops"}
         </Button>
       </div>
+      <p role="status" className="text-sm text-muted-foreground empty:hidden">
+        {noView && "Open a 3D view first. The stop is saved from its camera."}
+      </p>
       {state === "failed" && (
         <p role="alert" className="text-sm text-destructive">
           {error}

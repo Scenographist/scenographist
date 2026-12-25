@@ -12,6 +12,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
+import { MODEL_FAILED, useFailedModels } from "./model-failures";
 import { clearGap, cueCaptions, type CueCaption } from "./object-list-model";
 
 export interface ObjectListHandle {
@@ -58,6 +59,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
     measureSelect = useRef<HTMLSelectElement>(null),
     focusMeasure = useRef(false);
   const reducedMotion = useReducedMotion();
+  const modelFailed = useFailedModels();
   const needle = filter.trim().toLowerCase();
   const shown = needle ? objects.filter((o) => o.name.toLowerCase().includes(needle)) : objects;
   const single = selected.length === 1 ? objects.find((o) => o.id === selected[0]) : undefined;
@@ -146,8 +148,8 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
       // Desktop: a compact panel over the scene's left edge, so the scene keeps
       // most of the screen (#5); phone: a short strip under the canvas.
       className={cn("flex min-h-0 flex-col text-xs", hidden && "hidden",
-        mobile ? "max-h-[calc(20vh-0.75rem)] shrink-0 gap-1 overflow-y-auto border-t bg-background px-2 py-1" : "gap-1.5 p-2 absolute left-2 top-12 z-20 max-h-[calc(100%-7.5rem)] w-60 rounded-md border bg-background/90")}>
-      <div className="flex items-center gap-2">
+        mobile ? "max-h-[calc(20vh-0.75rem)] shrink-0 gap-1 overflow-y-auto border-t bg-background px-2 py-1 [@media(max-height:499px)]:max-h-none [@media(max-height:499px)]:w-52 [@media(max-height:499px)]:border-l [@media(max-height:499px)]:border-t-0" : "gap-1.5 p-2 absolute left-2 top-12 z-20 max-h-[calc(100%-7.5rem)] w-60 rounded-md border bg-background/90")}>
+      <div className={cn("flex items-center gap-2", mobile && "[@media(max-height:499px)]:flex-wrap")}>
         <h2 id={`${ids}-heading`} className="font-serif text-lg leading-none">Objects</h2>
         <span className="text-muted-foreground">{objects.length}{mobile ? "" : " · scene order"}</span>
         {mobile && find}
@@ -205,9 +207,9 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
             const changed = edited.has(object.id);
             return (
               <li key={object.id} ref={(element) => { if (element) rows.current.set(object.id, element); else rows.current.delete(object.id); }}
-                role="option" aria-selected={on} aria-label={object.name} aria-describedby={`${ids}-${object.id}`}
+                role="option" aria-selected={on} aria-label={object.name} aria-describedby={`${ids}-${object.id}${modelFailed(object) ? ` ${ids}-${object.id}-model` : ""}`}
                 data-object-list-row={object.id} tabIndex={index === activeIndex ? 0 : -1}
-                className={cn("flex cursor-pointer items-center gap-2 border-l-2 px-2 outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                className={cn("flex cursor-pointer flex-wrap content-center items-center gap-x-2 border-l-2 px-2 outline-none focus-visible:ring-1 focus-visible:ring-ring",
                   mobile ? "min-h-12" : "min-h-7", on ? "border-primary bg-primary/10" : "border-transparent hover:bg-accent")}
                 onClick={(event) => {
                   const extend = event.shiftKey || event.metaKey || event.ctrlKey;
@@ -224,6 +226,8 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
                   {on && <span className="mr-1 text-primary">selected</span>}
                   {formatLength(object.size.width)}
                 </span>
+                {/* Its own line: beside the status it leaves the name no room. */}
+                {modelFailed(object) && <span id={`${ids}-${object.id}-model`} className="basis-full pl-4 text-[10px] leading-tight text-amber-700 dark:text-amber-400">{MODEL_FAILED}</span>}
               </li>
             );
           })}

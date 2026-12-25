@@ -383,10 +383,21 @@ export interface NeedsYou {
 export interface SceneUsage {
   sceneId: string;
   title: string;
-  /** Null when no job of the scene recorded a cost. */
+  /** Sum of the credits quoted on the scene's jobs, whatever their outcome. Null when no job recorded a cost. */
   credits: number | null;
+  /** Object and world jobs of any status, including failed and cancelled ones. Not objects in the scene. */
   objects: number;
   worlds: number;
+  /** The fields below are absent from older servers. */
+  /** Every object in the scene graph: the number the scene card and the editor show. */
+  sceneObjects?: number;
+  /** Objects with at least one job that succeeded; an object made again counts once. */
+  generatedObjects?: number;
+  /** World jobs that succeeded. */
+  generatedWorlds?: number;
+  /** All generation jobs of the scene, and how many of them recorded no cost. */
+  jobs?: number;
+  unpricedJobs?: number;
 }
 export interface UsageResponse {
   /** False until #9's job columns (kind, scene_id, cost_credits) exist. */

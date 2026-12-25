@@ -94,6 +94,12 @@ it("lists objects as one keyboard stop: arrows select, Enter opens the inspector
   const length = screen.getByLabelText("Length") as HTMLInputElement;
   fireEvent.change(length, { target: { value: "2.4" } });
   fireEvent.blur(length);
+  // Sent is not applied: nothing says so until the server has saved it.
+  const sent = scene(benches.map((o) => o.id === "Bench 2" ? { ...o, size: { ...o.size, width: 2.4 } } : o));
+  rerender(<GuidedStudio {...props} selected={["Bench 2"]} scene={sent} history={{ ...props.history, pending: true }} />);
+  expect(screen.queryByTestId("guided-applied")).toBeNull();
+  expect(screen.getByTestId("guided-announcer").textContent).toBe("");
+  rerender(<GuidedStudio {...props} selected={["Bench 2"]} scene={{ ...sent, revision: 8 }} />);
   expect(screen.getByTestId("guided-applied").textContent).toContain("Length 2.40 m applied · was 1.80 m at revision 7");
   expect(screen.getByTestId("guided-announcer").textContent).toBe("Length 2.40 m applied.");
   vi.useFakeTimers();
