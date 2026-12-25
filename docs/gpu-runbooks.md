@@ -104,6 +104,7 @@ Use the first row that applies. Each action is audited, and repeating it with th
 |---|---|---|
 | Unsure what is wrong | `pool.pause` | No new leases. Running work finishes. |
 | One node misbehaves | `node.drain`, then `node.revoke` if it may be compromised | After a revoke, the node's next request gets 401 and its job goes to another node. |
+| A signing key is lost or known to someone else | `key.revoke` with the name of the key, then [the other steps](worker-bundle.md) | Every bundle only that key signed is withdrawn, its jobs are queued again and its nodes get 401. |
 | A bundle is bad | `release.withdraw` | Its leases end and nothing new enrols with it. The previous digest still works if it is approved. |
 | A job keeps failing | `job.cancel`, or fix the cause and `job.requeue` | A requeued job gets a new set of attempts if its tenant has device time. |
 | The Worker release is bad | Pause every pool, then redeploy the previous Worker | The earlier Worker ignores the new columns. Leave migrations 0038 and 0039 in place. |

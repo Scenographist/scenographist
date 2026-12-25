@@ -6,12 +6,20 @@ State read on 25 December 2026: every "Recorded" cell in #439 is blank and its c
 
 ## Reported in a working session, not recorded
 
-Issue comments say the owner agreed to these. The comments are not proof, so work treats them as open.
+Issue comments or a working session say the owner answered these. That is not proof, so anything that costs money, changes production or cannot be undone still treats them as open.
 
 | Item | Reported | Where | To make it count |
 |---|---|---|---|
 | D1, first-party direction | Ratified in a session only | #440 | Write D1 in #439 |
 | Licence list for automatic passes | Accepted, with 15 exceptions for development-only packages. `sharp`/libvips is not approved. | #441 | Record the list and the `sharp` decision |
+| D1, first-party direction | "Allow an exception". Which service, for what and for how long is not named yet. | Session 29, 25 December 2026 | Name the exception, then write D1 |
+| D3, RunPod | Serverless is out. Plain machines from the same vendor may be compared. | Session 29 | Write D3 |
+| D5, GPU API | WebGPU on Vulkan | Session 29 | Write D5 |
+| D8, managed services | No, keep them out | Session 29 | Write D8 |
+| D10b, building the bundle | Hosted CI builds. A second machine builds again and must match. Signing happens elsewhere. | Session 29 | Write D10b |
+| D13, evidence | A rented machine is enough | Session 29 | Write D13 |
+| D14, shading | Flat shading is fine for the first release | Session 29 | Write D14 |
+| D17a, environment | A new non-production environment only for the fleet | Session 29 | Write D17a, then someone creates it |
 | 25% margin rule | Applies to hosted-model resale. It is not a GPU price. | #361 | D18 stays open |
 
 D8 in `docs/project-files.md` and D9 in `docs/draw-input.md` belong to #158. They are different decisions with the same numbers.
@@ -28,7 +36,7 @@ These seven unblock the most work, in this order.
 | D10b, D12 | Who builds the worker bundle, and who holds the signing key? | Build: hosted CI, an owner machine, or a rented CPU machine. Key: a hardware token, an offline machine, or a key service. | Hosted CI puts a third party in the build path. A rented builder needs its own approval. A key service is a new dependency (D8). | None. The review tool and the signing interface exist, with an empty list of trusted keys. | #447, enrolment outside tests |
 | D17a, D17b | Which non-production environment, and what may Cloudflare cost? | An isolated staging environment with a ceiling per data class, or none yet. | Without it, fleet routes answer only in tests, so no real node can enrol. | A storage estimate per data class | #376, #381, #388, #390, #450 |
 | D2a, D3 | Which provider, and does RunPod stay out? | (a) One isolated account at zero spend. (b) Owned hardware only. D3: serverless is out; plain machines from the same vendor qualify or not. | (a) needs the #443 record first. (b) avoids rental and its privacy questions, and needs a machine. | `docs/raw-gpu-provider-review.md` filled in privately | #415, #456, #479 |
-| #130 list | Which fleet actions may an operator take? | Accept, trim or refuse: pause and resume a pool, drain, resume and revoke a node, cancel and requeue a job, approve and withdraw a release. | The actions work and are audited in tests, but have no route or button until this is recorded. | Operate permission separate from read (#130) | #390 |
+| #130 list | Which fleet actions may an operator take? | Accept, trim or refuse: pause and resume a pool, drain, resume and revoke a node, cancel and requeue a job, approve and withdraw a release, revoke a signing key. | The actions work and are audited in tests, but have no route or button until this is recorded. | Operate permission separate from read (#130) | #390 |
 
 ## The rest
 

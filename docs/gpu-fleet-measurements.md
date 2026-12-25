@@ -49,6 +49,8 @@ The test now does all that a node does for a job: it reads the job and its input
 | 20 | 60, one | 4 MiB | 123, 603, 1,059 ms | 1.8 | 60 |
 | 3 | 20, four tenants | 64 KiB | 11, 16, 54 ms | 0.1 | **5** |
 
+Measured before the queue kept places for tenants with nothing waiting. [Sharing nodes](fleet-fairness.md) is the answer to the last row.
+
 **No speed here is a pass or a fail.** The owner has set no node count and no limit. The fixture allows 20 waiting or running jobs in all, so at most 20 nodes work at once, whatever the node count.
 
 | Question | Result |

@@ -87,13 +87,17 @@ Three people or roles: the **builder**, the **holder** of the key, and someone w
 **If a key is lost or may be known to someone else**
 
 1. Pause every pool.
-2. Withdraw every bundle that key signed (`release.withdraw`). This is what stops nodes: running leases end and nothing enrols with it. It is final, even if the digest is approved again.
+2. Revoke the key in the control plane (`key.revoke`), as described below. This is what stops nodes.
 3. Mark the key `revoked: true` in `TRUSTED_KEYS`. Do not remove the entry, or the reason is lost.
 4. Make a new key, sign a new build and enrol again. The same bytes cannot return, because their digest was withdrawn.
 
-Revoking a key alone stops new approvals only. **It does not stop a node that already runs.** The control plane does not know which key signed a digest, so keep that list with the release notes.
+**What `key.revoke` does.** Its target is the key's name. In one transaction it withdraws every release that only this key signed and gives their running jobs back. From then on the service refuses every call of a node that enrolled with such a release: heartbeat, renewal of its identity, inputs, uploads and results. The agent stops itself at its next refused call, or after 30 seconds without an answer. A key can be revoked before it was ever used, and revocation is final.
 
-`native/cloud/bundle-sign.test.ts` runs these steps with OpenSSL as the holder's tool: signing, a wrong signature, a revoked key, a second key, and withdrawal in the real Worker in local emulation.
+To change keys without stopping work, let the new key sign the current release as well (`approveSignedRelease` a second time), then revoke the old one. A release with one good signature left stays approved.
+
+The control plane checks the signature itself when it approves, and remembers the key. The unsigned `release.approve` is for local trials and must not get a route.
+
+`native/cloud/bundle-sign.test.ts` runs these steps with OpenSSL as the holder's tool: signing, a wrong signature, a revoked key, a second key, and withdrawal in the real Worker in local emulation. `worker/test/fleet-keys.test.ts` covers revocation with work running.
 
 ## What the digest covers
 

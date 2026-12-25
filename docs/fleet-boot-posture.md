@@ -27,18 +27,21 @@ Two mechanisms exist, and only the second is enforced by the operating system.
 | Output size | Outputs are checked and copied after everything the recipe started has ended. | Yes |
 | Network | The recipe has none. | Yes |
 | Processor time of one process | `RLIMIT_CPU` | Yes |
-| Processor time of all processes together | The kernel counts it exactly, but the agent reads the count and stops the recipe. | **No** |
-| Run time | The agent's timer; its end also ends the recipe. | **No** |
+| Processors all processes use at once | Control group (`cpus`: by default the machine's processors, shared equally between slots) | Yes |
+| Run time | The agent's timer first. Five seconds later a watchdog outside the recipe ends it, also when the agent hangs or is stopped. If the agent is killed, the recipe ends with it. | Yes, with 5 seconds more |
+| Processor time of all processes together | At most processors × run time, from the two rows above. A lower `cpuMs` is reached earlier, but by the agent reading the kernel's count. | Yes for the product, **no** for a lower `cpuMs` |
 
-Before enrolling, the agent overruns the memory, file, process, disk and output limits for real. If one does not hold, it does not start. An unmeasured setting is never trusted.
+Before enrolling, the agent overruns the memory, file, process, disk, output, processor and run time limits for real. If one does not hold, it does not start. An unmeasured setting is never trusted.
 
 **Without a `recipeCgroup` the agent refuses work that needs enforced limits:** every GPU recipe, a recipe marked `enforcedLimits`, and a job sent with `limits.enforced`. It does not offer such recipes to the service either. A rented machine does not start at all.
 
 Because files count as memory, a job's `scratchBytes` must fit in the memory one recipe may use. A job that needs more disk than that is refused; it would need a real disk volume with a quota, which does not exist yet.
 
-Under systemd, give the service `Delegate=memory pids` and `DelegateSubgroup=agent` (version 254 or later), and set `recipeCgroup` to the service's own group, for example `/sys/fs/cgroup/system.slice/scenographist-agent.service`. This unit has not been run on a real node.
+Under systemd, give the service `Delegate=cpu memory pids` and `DelegateSubgroup=agent` (version 254 or later), and set `recipeCgroup` to the service's own group, for example `/sys/fs/cgroup/system.slice/scenographist-agent.service`. This unit has not been run on a real node.
 
-Tested on a Linux container with control groups version 1. `native/agent/limits.test.ts` also covers version 2 on a machine that has it. GPU memory has no such limit here. Nothing ran on a rented machine or a GPU.
+A recipe also stops when the service has not answered a renewal for a whole lease (30 seconds): by then the work may have been given away.
+
+Tested on a Linux container with control groups version 1, as root and as an ordinary user who owns only the delegated groups. `native/agent/limits.test.ts` also covers version 2 on a machine that has it. GPU memory has no such limit here. Nothing ran on a rented machine or a GPU.
 
 | Baseline item | Gate | Evidence required |
 | --- | --- | --- |

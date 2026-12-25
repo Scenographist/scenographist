@@ -24,18 +24,19 @@ Uploads are stored by attempt and digest, so a late upload cannot change an acce
 
 ## Limits, retries and evidence
 
-- **Approved bundles.** A node enrols only with a worker bundle listed as approved in `fleet_releases`. Work for an unapproved bundle stays queued. Withdrawing a bundle ends its running leases and cannot be undone. The digest is what the node reports about itself, not proof of what it runs.
+- **Approved bundles.** A node enrols only with a worker bundle listed as approved in `fleet_releases`. Work for an unapproved bundle stays queued. Withdrawing a bundle ends its running leases at once, refuses its nodes on every call and cannot be undone. Revoking a signing key does the same for every bundle only that key signed. The digest is what the node reports about itself, not proof of what it runs.
 - **Device classes.** A job asks for `cpu`, `gpu-simulated` or `gpu`. GPU work goes only to a slot of exactly that class. A software renderer behind a GPU interface is `gpu-simulated`. The accepted result records `cpu-reference`, `simulated-gpu` or `unqualified-gpu-report`. Nothing here can record a measured GPU result: that needs a run on approved hardware.
 - **Repeated requests.** The same request admits one job. The same request ID for different work is refused.
 - **Retries.** The first retry after a reported failure is immediate, the second waits 15 seconds and later ones a minute. A job that used every attempt is dead-lettered with the cause and last step of each attempt.
 - **Run time.** A lease never runs past its attempt's own limit (run time plus five minutes for transfers), however often it is renewed.
 - **Compute limit.** Each tenant has a total of device time. Admission reserves every attempt a job may make; finished attempts count only the time they used. A tenant without a limit gets no work. These are fixture values, not approved budgets, and contain no prices.
+- **Sharing.** The queue keeps places for tenants with nothing pending. A node can be given up for a tenant that has none; this is [off by default](fleet-fairness.md).
 - **Node health.** A node whose last three attempts failed on three different jobs gets no more work until an operator resumes it.
 
 - **Receipts.** A node makes an Ed25519 key when it enrols and signs every result, success or failure, together with the assignment, the attempt and the bundle digest. The service refuses an unsigned or altered result and keeps the receipt of each accepted one. A receipt shows which enrolled node answered. It does not prove that the node ran honest software.
 - **Output check.** Before a result is accepted, each output must have the first bytes of a PNG or parse as JSON, as assigned. This is not a malware scan and does not decode images.
 
-`worker/services/fleet/operations.ts` pauses and resumes a pool, drains, resumes and revokes a node, cancels and requeues a job, and approves and withdraws a bundle. Each change and its audit row are one transaction, and a repeated operation ID repeats the answer. There is no HTTP route: which actions an operator may take waits for the owner (#130).
+`worker/services/fleet/operations.ts` pauses and resumes a pool, drains, resumes and revokes a node, cancels and requeues a job, approves and withdraws a bundle, and revokes a signing key. Each change and its audit row are one transaction, and a repeated operation ID repeats the answer. There is no HTTP route: which actions an operator may take waits for the owner (#130).
 
 `node --import tsx --test native/agent/fleet-service.test.ts` runs the node agent and the CPU reference renderer against the Worker in local emulation: a 320×180 preview and a 1280×720 still from one frozen take, a lost completion reply, a restart after upload, and an input altered in transit. It is CPU evidence only.
 
