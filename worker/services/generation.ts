@@ -145,18 +145,18 @@ export async function generateImage(
   const refinedPrompt = await refinePrompt(c, buildCombinedPrompt(options));
 
   try {
+    // From here until it answers, nobody knows whether the model ran (generation-authorization.ts).
+    c.set("imageCall", "unknown");
     const response = (await c.env.AI.run(
       IMAGE_MODEL,
       { prompt: refinedPrompt.slice(0, 2000) },
       gatewayOptions(c),
     )) as { image?: string };
 
+    c.set("imageCall", "answered");
     if (!response.image) {
       return { success: false, error: "Image generation returned no data", retryable: true };
     }
-
-    // Whatever fails after this, the model did its work (generation-authorization.ts).
-    c.set("imageMade", true);
 
     // FLUX returns base64; decode once here so what lands in R2 is real bytes
     // rather than a data URL, and nothing base64 reaches the client.
@@ -178,7 +178,9 @@ export async function generateImage(
     console.error("Image generation failed:", error);
     return {
       success: false,
-      error: "Image generation is temporarily unavailable. Please try again.",
+      error: c.get("imageCall") === "unknown"
+        ? "The image service did not answer. These credits stay reserved until the charge is checked."
+        : "Image generation is temporarily unavailable. Please try again.",
       retryable: true,
     };
   }

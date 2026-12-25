@@ -191,7 +191,8 @@ Revoke it and grant again.
 
 ### Credits left reserved
 
-When a request stops between reserving credits and settling them, nobody here
+When a request stops between reserving credits and settling them, or the image
+service fails without an answer, nobody here
 knows whether the provider ran, so the credits stay reserved (#547).
 
 - `GET /api/admin/credits/held` lists those older than 15 minutes, oldest first
