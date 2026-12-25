@@ -319,7 +319,9 @@ remain relative to the storey. No MVD certification or professional application
 import compatibility is asserted. See [the IFC geometry contract and independent
 readback evidence](s08-ifc-geometry.md).
 
-DXF still uses box 3DFACE entities on `EXACT` and `VISUAL_ONLY` layers. CAD/BIM
+DXF still uses 3DFACE entities on `EXACT` and `VISUAL_ONLY` layers, as boxes. A wall has its
+openings cut out, and those openings are not drawn; USD does the same with a closed mesh. The plan
+names any opening that is not cut. Packages queued before this keep whole walls. CAD/BIM
 files are Z up: scene `(x,y,z)` maps to `(x,-z,y)`; lengths remain metres. Generated
 visual-only geometry is never promoted to dimensionally verified engineering
 geometry. Export planning and the IFC properties preserve these limitations.

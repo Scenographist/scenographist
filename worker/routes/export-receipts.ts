@@ -130,7 +130,7 @@ app.post(root, rateLimit("RL_GENERATION"), async (c) => {
   if (!saved) throw held("its limitations were not saved when it was written. Export again.");
   const { release, limitations } = packageLimitationsSchema.parse(await saved.json());
   if (!stored.releases.has(release)) throw held("two releases of Scenographist wrote parts of this package. Export again.");
-  const profile = options.engineWriterProfile ?? options.ifcWriterProfile;
+  const profile = options.engineWriterProfile ?? options.ifcWriterProfile ?? options.openingWriterProfile;
   const { takeId: _take, ...settings } = options;
   const body = {
     format: PACKAGE_RECEIPT_FORMAT as typeof PACKAGE_RECEIPT_FORMAT, packageId: pkg.id,
