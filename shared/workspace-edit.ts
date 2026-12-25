@@ -3,7 +3,7 @@ import { lengthQuestion, spatialMetres, spatialQuantity } from "./spatial-intent
 import { directions, observers, resolveMeaning, type Question } from "./spatial-meaning";
 import { applyOps, validateScene, SceneValidationError, type Scene, type SceneOp } from "./scene";
 import { assessAuthoringRules } from "./authoring-constraints";
-import { centreAtHeight } from "./resize";
+import { resized } from "./resize";
 
 const target = z.string().min(1).max(100);
 const quantity = spatialQuantity;
@@ -76,8 +76,9 @@ export function workspacePlan(scene: Scene, action: WorkspaceAction) {
     if (after <= 0) return clarify("The resulting size must be positive");
     op = { type: "resize", id: target.id, size: { ...target.size, [action.axis]: after } };
     inverse = { type: "resize", id: target.id, size: target.size };
-    if (action.axis === "height") base = {
-      move: { type: "move", id: target.id, position: centreAtHeight(target, after) },
+    const { position } = resized(target, op.size);
+    if (position.y !== target.position.y) base = {
+      move: { type: "move", id: target.id, position },
       undo: { type: "move", id: target.id, position: target.position },
     };
   } else {

@@ -40,7 +40,7 @@ it("re-renders Inspector readouts in feet and inches when the scene switches to 
   expect(screen.queryByText("1.0 m")).toBeNull();
 });
 
-it.each([["an object", object, 1], ["a wall", { ...object, kind: "wall" }, 2]] as const)("keeps the lower end of %s in place from every Height box", (_name, object, count) => {
+it.each([["an object", object, 1], ["a wall", { ...object, kind: "wall" }, 2]] as const)("keeps the base of %s in place from every Height box", (_name, object, count) => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("[]")));
   const onEdit = vi.fn();
   render(

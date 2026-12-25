@@ -11,7 +11,7 @@
  */
 import { assessAuthoringRules, authoringRules, AUTHORING_REQUIREMENTS } from "./authoring-constraints";
 import { diagnose, type Problem, type Rule } from "./constraint-diagnosis";
-import { centreAtHeight, growthDirection } from "./resize";
+import { resized, restingHeight } from "./resize";
 import { boxesOverlap, mayCollide, objectBox, outsideBounds, takesBounds, type Scene, type SceneObject, type SceneOp } from "./scene";
 import { spatialMetres } from "./spatial-intent";
 import { writeLength } from "./spatial-meaning";
@@ -63,8 +63,7 @@ function targetOf(scene: Scene, action: WorkspaceAction): Target | null {
     const turned = Object.values(o.rotation).some(r => r % 360 !== 0);
     const after = delta ? before + metres : metres, write = (value: number) => delta ? value - before : value;
     const { axis } = action;
-    const place = (value: number): SceneObject =>
-      ({ ...o, size: { ...o.size, [axis]: value }, ...(axis === "height" ? { position: centreAtHeight(o, value) } : {}) });
+    const place = (value: number): SceneObject => resized(o, { ...o.size, [axis]: value });
     if (action.axis === "height") {
       const base = o.position.y - before / 2;
       // Below the floor, no height helps.
@@ -107,10 +106,11 @@ export function workspaceHelp(scene: Scene, action: WorkspaceAction): WorkspaceH
   if (unmeasured.length) return { state: "unknown", requirements: unmeasured.map(r => r.requirement) };
   if (min > max) return { state: "no-room" };
   const o = scene.objects.find(x => x.id === action.target)!;
-  if (action.kind === "resize" && action.axis === "height" && parsed.data.length) {
-    // A leaning object's centre moves sideways too, and the requirements measure centres.
-    const { x, z } = growthDirection(o);
-    if (x || z) return { state: "not-searched" };
+  if (action.kind === "resize" && parsed.data.length) {
+    // The requirements measure centres. An upright object's rises by half of a new height and
+    // stays for a new width or depth; a tilted object's moves at another rate.
+    const rise = restingHeight(o, { ...o.size, [action.axis]: before + 1 }) - o.position.y;
+    if (Math.abs(rise - (action.axis === "height" ? 0.5 : 0)) > 1e-6) return { state: "not-searched" };
   }
 
   // The closest allowed value to the request, which is the request itself when it is inside the boundary.

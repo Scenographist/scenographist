@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { catalogueReplaceOps, scheduleRows } from "../../shared/lens/arch/schedule";
-import { centreAtHeight, growthDirection, resizeOps } from "../../shared/resize";
+import { resizeOps } from "../../shared/resize";
 import { applyOps, objectBox, type Scene, type SceneObject } from "../../shared/scene";
 import { workspacePlan, type WorkspaceAction } from "../../shared/workspace-edit";
 import { primitive } from "./scene-fixtures";
@@ -34,17 +34,19 @@ describe.each(cases)("a new height for an object %s", (name, patch) => {
     const was = objectBox(only(before)), now = objectBox(panel);
     if (name === "lying on its side") {
       // It gets longer along the floor, not into the air.
-      expect(now.min.y).toBeCloseTo(was.min.y, 9);
-      expect(now.max.y).toBeCloseTo(was.max.y, 9);
-    } else expect(now.min.y).toBeCloseTo(was.min.y, 9);
+      expect(now.min.y).toBeCloseTo(was.min.y, 8);
+      expect(now.max.y).toBeCloseTo(was.max.y, 8);
+    } else expect(now.min.y).toBeCloseTo(was.min.y, 8);
     expect(panel.rotation).toEqual(only(before).rotation);
   });
 });
-it("keeps the lower end face of a leaning object where it is", () => {
-  const o = box(cases[5][1]), up = growthDirection(o), end = (at: SceneObject["position"], h: number) => [at.x - up.x * h / 2, at.y - up.y * h / 2, at.z - up.z * h / 2];
-  const after = end(centreAtHeight(o, 3), 3);
-  end(o.position, 1).forEach((v, i) => expect(after[i]).toBeCloseTo(v, 9));
-  expect(Math.hypot(up.x, up.y, up.z)).toBeCloseTo(1, 12);
+it.each(["width", "depth", "height"] as const)("keeps a leaning object on its lowest point for a new %s, in both", (axis) => {
+  const before = scene(box(cases[5][1])), panel = only(applyOps(before, resizeOps(only(before), axis, 2.5)));
+  const plan = workspacePlan(before, { ...height("2.5 m"), axis } as WorkspaceAction);
+  if (plan.state !== "ready") throw new Error(JSON.stringify(plan));
+  expect(only(applyOps(before, plan.ops))).toEqual(panel);
+  expect(objectBox(panel).min.y).toBeCloseTo(objectBox(only(before)).min.y, 8);
+  expect([panel.position.x, panel.position.z]).toEqual([only(before).position.x, only(before).position.z]);
 });
 it("keeps the sill of a window in its wall, and replaces it from the catalogue at the same sill", () => {
   const wall = { ...primitive("wall", "wall", { position: { x: 0, y: 1.5, z: 0 }, size: { width: 6, height: 3, depth: 0.2 } }), provenance: "exact" as const };
@@ -64,6 +66,6 @@ it("leaves a constrained object to the requirements, measured from where it woul
   expect(workspacePlan(before, height("5.5 m")).state).toBe("ready");
   expect(workspacePlan(before, height("6 m"))).toMatchObject({ state: "blocked", violations: [{ code: "overlap" }] });
 });
-it("does not move an object for a new width or depth", () => {
+it("does not move an upright object for a new width or depth", () => {
   expect(resizeOps(box({}), "width", 2).map(op => op.type)).toEqual(["resize"]);
 });

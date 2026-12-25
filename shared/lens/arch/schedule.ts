@@ -1,6 +1,6 @@
 // Furniture, fixtures and equipment schedule and finishes board (#18).
 // handoff-packages (#20) calls scheduleRows for the schedule CSV.
-import { centreAtHeight } from "../../resize";
+import { resized } from "../../resize";
 import { materialName, paletteOf, SceneValidationError, type Scene, type SceneObject, type SceneOp, type SceneViolation } from "../../scene";
 import { isFurniture } from "./plan";
 
@@ -177,7 +177,7 @@ export function catalogueReplaceOps(objects: SceneObject[], rows: ScheduleRow[],
         ...(target.asset ? [{type:'set asset' as const,id,asset:null}] : []),
         { type: "rename", id, name: item.name },
         { type: "resize", id, size: { width: item.width, depth: item.depth, height: item.height } },
-        { type: "move", id, position: centreAtHeight(target, item.height) },
+        { type: "move", id, position: resized(target, { width: item.width, depth: item.depth, height: item.height }).position },
         { type: "set material", id, material: options.overrideFinish ? options.material ?? item.finish : target.material ?? options.material ?? item.finish },
         { type: "set notes", id, notes },
       ];

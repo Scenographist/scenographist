@@ -56,17 +56,20 @@ build refuses a new preview of this kind, and refuses to apply one still open.
 
 ## Changing a height
 
-A new height keeps the lower end in place: on the floor, on a riser, at a sill or
-in the air. A position is the centre of the box, so the edit resizes and moves the object in one step, and Undo
-restores both. An older build can't undo an edit like this if it was applied by
-this one, because it expects a single operation. The scene history still can.
+A new size keeps the object's lowest point in place: on the floor, on a riser, at a
+sill or in the air. A position is the centre of the box, so a new height resizes and
+moves the object in one step, and Undo restores both. The same goes for any size of a
+tilted object that changes how far down it reaches. It only ever moves up or down. An
+object lying on its side gets longer both ways along the floor.
 
-Every way to change a height uses the same rule (`shared/resize.ts`): Guided,
-Field, both Height boxes of the Advanced inspector, the resize handle in 3D, the
-door and window catalogue and this proposal. An object lying on its side gets
-longer along the floor. The offline request reader asks instead of proposing a
-height, because it can carry only one operation. The scene API's own `resize`
-still changes the size alone.
+An older build can't undo an edit like this if it was applied by this one, because it
+expects a single operation. The scene history still can.
+
+Every way to change one size uses this rule (`shared/resize.ts`): Guided, Field, the
+size boxes of the Advanced inspector, the resize handle in 3D, the door and window
+catalogue and this proposal. The offline request reader asks instead of proposing a
+height, or any size of a tilted object, because it can carry only one operation. The
+scene API's own `resize` still changes the size alone.
 
 ## When an edit is blocked
 
@@ -82,7 +85,7 @@ no requirement is relaxed.
 | Keep current | The current value is the closest one that passes |
 | In the way | Proved: every value inside the boundary meets one of the named objects or fails a named requirement |
 | Other checks | The requirements can be met, but the closest values fail another check, such as a stair's steps. Values further away were not tried |
-| Not searched | A move in a direction, or the height of a leaning object under a distance requirement. Another value may pass |
+| Not searched | A move in a direction, or a size of a tilted object when the scene has requirements. Another value may pass |
 | Locked, unknown, not decided | Kept separate, and never shown as "impossible" |
 
 A small plan (`conflict-plan.tsx`) shows the clash: the object now, as asked and

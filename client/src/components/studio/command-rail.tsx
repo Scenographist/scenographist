@@ -404,9 +404,9 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
           ))}
         </ul>
       )}
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1 large-text:flex-wrap">
       <form
-        className="flex min-w-0 flex-1 items-center gap-2 border bg-background/95 px-2"
+        className="flex min-w-0 flex-1 large-text:basis-72 items-center gap-2 border bg-background/95 px-2"
         onSubmit={(e) => {
           e.preventDefault();
           if (text.startsWith("/")) {
