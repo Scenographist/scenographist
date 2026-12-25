@@ -75,6 +75,19 @@ describe("doors open the wall they belong to", () => {
     expect(blockedDoors([wall(), door("elsewhere", 0, { parentId: null, position: { x: 0, y: 1.05, z: 5 } })])).toEqual([]);
   });
 
+  it("declares each cut wall's own bounds, also where a door takes the whole end or a strip off the top", () => {
+    const bounds = (over: Partial<SceneObject>) => {
+      const glb = writeLayoutGlb(scene([wall(), door("door", 0, over)]), true, true), json = readGlbJson(glb);
+      const { POSITION } = json.meshes[json.nodes.find((n: { extras: { id?: string } }) => n.extras.id === "wall").mesh].primitives[0].attributes;
+      return [json.accessors[POSITION].min, json.accessors[POSITION].max];
+    };
+    expect(bounds({})).toEqual([[-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]]);
+    // 1 m off the right-hand end of a 4 m wall, full height.
+    expect(bounds({ size: { width: 1, depth: 0.2, height: 3 }, position: { x: 1.5, y: 1.5, z: 0 } })).toEqual([[-0.5, -0.5, -0.5], [0.25, 0.5, 0.5]]);
+    // The top 0.75 m of a 3 m wall, full length.
+    expect(bounds({ size: { width: 4, depth: 0.2, height: 0.75 }, position: { x: 0, y: 2.625, z: 0 } })).toEqual([[-0.5, -0.5, -0.5], [0.5, 0.25, 0.5]]);
+  });
+
   it("lets a player walk, route and see through the door, and blocks once beside it", () => {
     const m = defaultGamesSettings, objects = [wall(), door()], list = colliders(objects);
     const walk = (x: number) => {

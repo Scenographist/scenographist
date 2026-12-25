@@ -41,6 +41,20 @@ const COOKIES = (() => {
   return new RegExp(`((?:\\bcookie(?:\\\\?["'])?[ \\t]{0,8}:|HTTP_COOKIE[ \\t]{0,8}[:=])[ \\t]{0,64}(?:\\\\?["'])?)(?:${[...quoted, bare].join('|')})`, 'gi');
 })();
 
+// A credential's value in text. A quoted one goes to its closing quote. A bare
+// one goes to the next space, and past a "," ";" "&" or quote inside it, unless
+// what follows shows that the value is over: a space, the end, or another
+// "name=" (a query string, a list of settings).
+const ASSIGNMENTS = (() => {
+  const mark = '\\[REDACTED:[a-z0-9-]{1,32}\\]';
+  const quotes = [['\\\\"', '\\\\"'], ["\\\\'", "\\\\'"], ['(?<!\\\\)"', '(?<!\\\\)"'], ["(?<!\\\\)'", "(?<!\\\\)'"]];
+  const quoted = quotes.map(([open, close]) => `(?<=${open})(?!${mark}(?:${close}|[\\r\\n]|$))(?:(?!${close})[^\\r\\n]){4,}`);
+  const end = `(?:\\s|$|[,;&](?:[\\s"'\\\\]|$|[A-Za-z0-9_.%-]{1,64}[=:])|\\\\?["'](?:[\\s,;:&|)\\]}>]|$))`;
+  const bare = `(?<!["'])(?!\\s|\\\\?["'])(?!${mark}${end})(?:(?!${end})\\S){4,}`;
+  const name = '[A-Za-z0-9_.-]{0,64}(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|credential)s?';
+  return new RegExp(`\\b(${name}(?:\\\\?["'])?\\s{0,8}[:=]\\s{0,8}(?:\\\\?["'])?)(?:${[...quoted, bare].join('|')})`, 'gi');
+})();
+
 /**
  * Ordered: specific shapes first, then header and URL credentials, then
  * generic "name = value" assignments, then e-mail addresses. Every quantifier
@@ -78,10 +92,7 @@ export const PATTERNS = Object.freeze([
   { kind: 'url-credentials', re: new RegExp(`\\b([a-z][a-z0-9+.-]{0,31}://)${NOT_MARK}[^\\s/:@]{1,256}:[^\\s/@]{1,256}@`, 'gi'), keep: 1, suffix: '@' },
   {
     kind: 'assignment',
-    re: new RegExp(
-      `\\b([A-Za-z0-9_.-]{0,64}(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|credential)s?["']?\\s{0,8}[:=]\\s{0,8}["']?)${NOT_MARK}([^\\s"',;&]{4,})`,
-      'gi',
-    ),
+    re: ASSIGNMENTS,
     keep: 1,
   },
   { kind: 'email', re: /\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}\b/g },

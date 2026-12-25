@@ -36,8 +36,9 @@ Migration `0041_recently_deleted.sql` adds `deleted_at` to `projects` and
 - The hourly trigger deletes what is past its period, at most 25 items a time, by
   running the same handler that deletion used before, with its file clean-up. It is
   safe to run twice. Due items are picked at random, so failing ones cannot block the rest.
-- The deletion records proposed for #548 (#911, #939, still open) go into that same
-  handler, so an item will be recorded there only when it is gone for good.
+- That handler also writes the [deletion record](withdrawal-record.md) (#548), so an item
+  is recorded only when it is gone for good. If the record cannot be reached, the item
+  stays hidden and the next hourly run tries again.
 - A scene's highest revision (#548) follows the same rule: its coordinator keeps
   everything while the scene is in Recently deleted, and only that number once it is
   gone for good.

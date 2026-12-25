@@ -1,3 +1,4 @@
+import { withdraw } from "../services/withdrawals";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
@@ -178,10 +179,11 @@ tasks.put("/api/tasks/:id/active-sprint", async (c) => {
 });
 
 tasks.delete("/api/tasks/:id", async (c) => {
-  const result = await c.env.DB.prepare("DELETE FROM tasks WHERE id = ? AND user_id = ?")
-    .bind(c.req.param("id"), c.get("userId"))
-    .run();
-  if (!result.meta.changes) throw notFound("Task not found");
+  const userId = c.get("userId"), id = c.req.param("id");
+  if (!(await c.env.DB.prepare("SELECT 1 FROM tasks WHERE id = ? AND user_id = ?").bind(id, userId).first()))
+    throw notFound("Task not found");
+  await withdraw(c.env, userId, { kind: "task", id }, () =>
+    c.env.DB.prepare("DELETE FROM tasks WHERE id = ? AND user_id = ?").bind(id, userId).run());
   return c.body(null, 204);
 });
 

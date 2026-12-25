@@ -3,6 +3,7 @@
  * only: they are not under /api/mcp, so a bearer token gets 401 here, cannot
  * mint another token and cannot approve its own paid proposal.
  */
+import { recordRevoked } from "../services/withdrawals";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
@@ -186,7 +187,7 @@ tokens.delete("/api/tokens/:id", async (c) => {
       tokenId: c.req.param("id"),
       reason: "revoked_in_app",
     });
-  }
+  } else await recordRevoked(c.env, c.get("userId"), { kind: "api-token", id: c.req.param("id") });
   return c.body(null, 204);
 });
 

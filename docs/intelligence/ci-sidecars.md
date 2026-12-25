@@ -91,7 +91,7 @@ nothing was written.
   | No matching file | 1 | 1 |
 
   The JSON report was written in the passing and failing cases.
-- `node --test scripts/intelligence/sidecar.test.mjs`: 12/12 tests pass.
+- `node --test scripts/intelligence/sidecar.test.mjs`: all tests pass (15 on 25 December 2026).
   - If a sidecar step loses `continue-on-error`, the workflow test fails.
   - If the default reporter is dropped from the Vitest step, the workflow test fails.
 - Real reports from an earlier full run at 9f0cde6, through the sidecar:
