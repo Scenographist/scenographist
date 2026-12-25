@@ -11,13 +11,16 @@
 // by people and approved agents; this refuses what they may not combine. See docs/intelligence/research-loop.md.
 import { AdmissionError, effectiveRights } from './admission.mjs';
 import { compareGenerations, routeResearch, validateCurriculum } from './curriculum.mjs';
+import { validateEntry, validateGeneration } from './memory.mjs';
 import { recordDigest, validate } from './schemas.mjs';
-import { contamination, digest as sealedDigest, validateOracle, validateSuite } from './sealed-eval.mjs';
+import { contamination, digest as sealedDigest, MIN_LEAK_CHARS, normalise, validateOracle, validateSuite } from './sealed-eval.mjs';
 
 const NAME = 'sceno.intelligence.';
 export const SCHEMAS = { assignment: `${NAME}research-assignment/v1`, finding: `${NAME}research-finding/v1`, verification: `${NAME}finding-verification/v1`, screen: `${NAME}finding-screen/v1`, outcome: `${NAME}research-outcome/v1` };
 export const PURPOSES = ['retrieval', 'evaluation', 'repair-guidance', 'training'];
 const ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+/** Task ids follow sealed-eval.mjs, which allows capitals. Two that differ only in case are one task here. */
+const TASK = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{3})?Z$/;
 const DAY = 86_400_000;
@@ -29,7 +32,10 @@ const need = (ok, code, detail) => { if (!ok) throw new ResearchError(code, deta
 const closed = (value, keys) => Boolean(value) && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 const id = (value) => typeof value === 'string' && ID.test(value);
 const hex = (value) => typeof value === 'string' && HEX64.test(value);
-const time = (value) => typeof value === 'string' && TIME.test(value) && !Number.isNaN(Date.parse(value));
+/** Date.parse() turns 30 February into 2 March. */
+const time = (value) => typeof value === 'string' && TIME.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 19) === value.slice(0, 19);
+const taskId = (value) => typeof value === 'string' && TASK.test(value);
+const unique = (list) => new Set(list.map((item) => item.toLowerCase())).size === list.length;
 const text = (value, max) => typeof value === 'string' && value.trim() !== '' && value.length <= max;
 const whole = (value, least, most) => Number.isSafeInteger(value) && value >= least && value <= most;
 
@@ -47,18 +53,19 @@ function checkPolicy(policy) {
  * fault, and more reading won't help. Mixed or too few runs settle nothing.
  * Someone wrote a reference for each of these tasks, so all of them are `exposed` and must never measure progress.
  */
-export function diagnose(trials, policy) {
+export function diagnose(trials, policy, generation) {
   checkPolicy(policy);
-  need(Array.isArray(trials) && new Set(trials.map((trial) => trial?.task)).size === trials.length, 'trials', 'one per task');
+  need(hex(generation), 'generation', 'the digest of the generation that ran the trials');
+  need(Array.isArray(trials) && trials.every((trial) => taskId(trial?.task)) && unique(trials.map((trial) => trial.task)), 'trials', 'one per task');
   const causes = {};
   for (const trial of trials) {
-    need(closed(trial, ['task', 'without', 'supplied', 'reference']) && id(trial.task) && hex(trial.reference) && [trial.without, trial.supplied].every((runs) => Array.isArray(runs) && runs.every((run) => typeof run === 'boolean')), 'trials', String(trial?.task));
+    need(closed(trial, ['task', 'without', 'supplied', 'reference']) && hex(trial.reference) && [trial.without, trial.supplied].every((runs) => Array.isArray(runs) && runs.every((run) => typeof run === 'boolean')), 'trials', String(trial?.task));
     const { without, supplied } = trial;
     causes[trial.task] = Math.min(without.length, supplied.length) < policy.minRuns ? 'undetermined'
       : without.some(Boolean) || new Set(supplied).size !== 1 ? 'unstable'
         : supplied[0] ? 'missing-knowledge' : 'failed-reasoning';
   }
-  return { causes, exposed: Object.keys(causes).sort() };
+  return { generation, minRuns: policy.minRuns, causes, exposed: Object.keys(causes).sort() };
 }
 
 /**
@@ -70,6 +77,7 @@ export function plan({ report, curriculum, diagnosis, policy, at }) {
   checkPolicy(policy);
   need(!validateCurriculum(curriculum).length && Array.isArray(report?.rows) && hex(report.generation), 'report');
   need(time(at), 'time');
+  need(diagnosis?.generation === report.generation && diagnosis.minRuns >= policy.minRuns, 'diagnosis', 'of another generation, or with fewer runs than the owner asks');
   const out = { assignments: [], forPerson: [], unrated: [] };
   const ranked = [];
   for (const request of routeResearch(report, curriculum).filter((item) => item.kind === 'research')) {
@@ -101,20 +109,40 @@ function malformed(finding) {
   return null;
 }
 
-/** Run by the evaluator, who holds the oracle. Says whether the finding is clean, and never which answer it holds. */
-export function screenFinding(finding, { suite, oracle, by, at }) {
+const ASSIGNMENT = ['schema', 'generation', 'capability', 'level', 'causes', 'userImpact', 'correctnessRisk', 'question', 'allowedSources', 'maxFindings', 'issuedAt', 'dueBy'];
+/** The form that plan() gives. That it was really issued is for the caller to know. */
+const isAssignment = (a) => closed(a, ASSIGNMENT) && a.schema === SCHEMAS.assignment && hex(a.generation) && id(a.capability) && whole(a.maxFindings, 1, 1000) &&
+  Array.isArray(a.allowedSources) && a.allowedSources.every(id) && time(a.issuedAt) && time(a.dueBy) && Date.parse(a.dueBy) > Date.parse(a.issuedAt);
+
+const strings = (value) => (typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(strings) : []);
+/** The text as written, and again without the characters that hide a match: invisible ones and look-alike forms. */
+const readings = (value) => { const all = strings(value).join('\n'); return [all, all.normalize('NFKC').replace(/\p{Cf}/gu, '')]; };
+
+/**
+ * Run by the evaluator, who holds the oracle. Says whether the finding is clean, and never which answer it holds.
+ * Even yes or no helps someone who may ask again and again, so an assignment gets `maxFindings` screens and no more:
+ * `screened` is the evaluator's own list of the findings already screened for it.
+ */
+export function screenFinding(finding, { suite, oracle, assignment, screened, by, at }) {
   need(!malformed(finding), 'finding', malformed(finding));
   need(!validateSuite(suite).length && !validateOracle(oracle, suite).length, 'oracle');
   need(id(by) && by !== finding.author && time(at), 'not-independent', 'the author cannot screen');
-  const found = contamination(suite, oracle, { docs: [{ id: 'finding', text: [finding.topic, finding.value, finding.statement, finding.source.locator].join('\n') }] });
-  const clean = !found.canary.includes('corpus doc finding') && !found.leaks.some((leak) => leak.where === 'corpus doc finding');
+  need(isAssignment(assignment) && finding.assignment === recordDigest(assignment), 'assignment');
+  need(Array.isArray(screened) && screened.every(hex), 'screened', 'the findings already screened for this assignment');
+  need(new Set([...screened, recordDigest(finding)]).size <= assignment.maxFindings, 'too-many-screens');
+  const read = readings(finding);
+  const found = contamination(suite, oracle, { docs: read.map((words) => ({ id: 'finding', text: words })) });
+  // Copying a question into the knowledge spoils it as much as copying its answer.
+  const quoted = suite.tasks.flatMap((task) => [task.id, task.prompt]).map(normalise).filter((words) => words.length >= MIN_LEAK_CHARS);
+  const clean = !found.canary.includes('corpus doc finding') && !found.leaks.some((leak) => leak.where === 'corpus doc finding') &&
+    !read.some((words) => quoted.some((part) => normalise(words).includes(part)));
   // Answers too short to search for are only counted: naming them would point at the tasks.
-  return { schema: SCHEMAS.screen, finding: recordDigest(finding), suite: sealedDigest(suite), by, at, clean, unchecked: found.unchecked.length };
+  return { schema: SCHEMAS.screen, finding: recordDigest(finding), suite: sealedDigest(suite), oracle: sealedDigest(oracle), by, at, clean, unchecked: found.unchecked.length };
 }
 
-const isVerification = (v) => closed(v, ['schema', 'finding', 'verifier', 'outcome', 'receipt', 'at']) && v.schema === SCHEMAS.verification && hex(v.finding) && id(v.verifier) && time(v.at) &&
-  ['confirmed', 'refuted', 'not-run'].includes(v.outcome) && (v.outcome === 'not-run' ? v.receipt === null : hex(v.receipt));
-const isScreen = (s) => closed(s, ['schema', 'finding', 'suite', 'by', 'at', 'clean', 'unchecked']) && s.schema === SCHEMAS.screen && hex(s.finding) && id(s.by) && typeof s.clean === 'boolean' && whole(s.unchecked, 0, 1e6);
+const isVerification = (v) => closed(v, ['schema', 'finding', 'verifier', 'outcome', 'receipt', 'source', 'at']) && v.schema === SCHEMAS.verification && hex(v.finding) && id(v.verifier) && time(v.at) &&
+  ['confirmed', 'refuted', 'not-run'].includes(v.outcome) && (v.outcome === 'not-run' ? v.receipt === null && v.source === null : hex(v.receipt) && hex(v.source));
+const isScreen = (s) => closed(s, ['schema', 'finding', 'suite', 'oracle', 'by', 'at', 'clean', 'unchecked']) && s.schema === SCHEMAS.screen && [s.finding, s.suite, s.oracle].every(hex) && id(s.by) && time(s.at) && typeof s.clean === 'boolean' && whole(s.unchecked, 0, 1e6);
 
 /**
  * What every finding counts as at `now`. Only `admitted` may be used, and only for the rights listed with it.
@@ -125,20 +153,33 @@ const isScreen = (s) => closed(s, ['schema', 'finding', 'suite', 'by', 'at', 'cl
  *   admitted      confirmed by a run, cleared for retrieval, screened, and approved by a separate reviewer
  * `authority` is an AdmissionAuthority, so a revoked decision or reviewer key counts at once. Each admission names the
  * manifest it approves, and that manifest must hold the finding's exact bytes: canonicalJson(finding).
+ * `assignments` are those really issued. `findings` are in the order they were received, which decides who is over the
+ * limit: a date that a collector wrote must not push out someone else's finding.
+ * Independence is needed to clear a finding, not to stop one: a warning counts whoever gives it and whatever its date.
  */
-export function standing({ assignments, findings, verifications = [], screens = [], admissions = [], withdrawn = [], suite }, { authority, now }) {
-  need(Number.isSafeInteger(now) && hex(suite), 'argument', 'now, and the digest of the suite in use');
+export function standing({ assignments, findings, verifications = [], screens = [], admissions = [], withdrawn = [], suite, oracle }, { authority, now }) {
+  need(Number.isSafeInteger(now) && hex(suite) && hex(oracle), 'argument', 'now, and the digests of the suite and oracle in use');
   need([assignments, findings, verifications, screens, admissions, withdrawn].every(Array.isArray) && withdrawn.every(hex), 'argument', 'lists');
   need(verifications.every(isVerification) && screens.every(isScreen), 'argument', 'a malformed verification or screen');
+  need(assignments.every(isAssignment), 'argument', 'a malformed assignment');
   const issued = new Map(assignments.map((assignment) => [recordDigest(assignment), assignment]));
   const used = new Map();
-  const rows = [...new Map(findings.map((finding) => [recordDigest(finding), finding])).entries()]
-    .sort(([a, x], [b, y]) => (String(x?.at) === String(y?.at) ? (a < b ? -1 : 1) : String(x?.at) < String(y?.at) ? -1 : 1))
-    .map(([digest, finding]) => ({ digest, finding, status: 'proposed', reasons: [], needs: [], rights: null }));
+  const seen = new Set();
+  const rows = [];
+  for (const finding of findings) {
+    let digest = null;
+    // Text that has no canonical bytes has no digest either. It spoils this finding only.
+    try { digest = recordDigest(finding); } catch { /* refused below */ }
+    if (digest && seen.has(digest)) continue;
+    seen.add(digest);
+    rows.push({ digest, finding, status: 'proposed', reasons: [], needs: [], rights: null, unchecked: null });
+  }
+  const receiptsOf = new Map();
+  for (const v of verifications) if (v.receipt) receiptsOf.set(v.receipt, (receiptsOf.get(v.receipt) ?? new Set()).add(v.finding));
   const end = (row, status, reason) => { row.status = status; row.reasons.push(reason); };
   for (const row of rows) {
     const { digest, finding } = row;
-    const wrong = malformed(finding);
+    const wrong = digest === null ? 'content' : malformed(finding);
     if (wrong) { end(row, 'refused', wrong); continue; }
     const assignment = issued.get(finding.assignment);
     if (!assignment) { end(row, 'refused', 'no-assignment'); continue; }
@@ -148,12 +189,18 @@ export function standing({ assignments, findings, verifications = [], screens = 
     if (used.get(finding.assignment) > assignment.maxFindings) { end(row, 'refused', 'over-the-limit'); continue; }
     if (withdrawn.includes(digest)) { end(row, 'withdrawn', 'withdrawn'); continue; }
     if (Date.parse(finding.expiresAt) <= now) { end(row, 'expired', 'expired'); continue; }
-    const screened = screens.filter((screen) => screen.finding === digest && screen.suite === suite && screen.by !== finding.author);
-    if (screened.some((screen) => !screen.clean)) { end(row, 'refused', 'holds-a-hidden-answer'); continue; }
+    row.dated = (when) => Date.parse(when) >= Date.parse(finding.at) && Date.parse(when) <= now;
+    const looked = screens.filter((screen) => screen.finding === digest);
+    if (looked.some((screen) => !screen.clean)) { end(row, 'refused', 'holds-a-hidden-answer'); continue; }
+    const screened = looked.filter((screen) => screen.suite === suite && screen.oracle === oracle && screen.by !== finding.author && row.dated(screen.at));
     if (!screened.length) row.needs.push('screen');
-    const checks = verifications.filter((v) => v.finding === digest && v.verifier !== finding.author);
+    else row.unchecked = Math.max(...screened.map((screen) => screen.unchecked));
+    const checks = verifications.filter((v) => v.finding === digest);
     if (checks.some((v) => v.outcome === 'refuted')) { end(row, 'refuted', 'refuted'); continue; }
-    if (!checks.some((v) => v.outcome === 'confirmed')) row.needs.push('verification');
+    // The verifier read the same source, has a run for this finding alone, and is not the only one who screened it.
+    const confirmed = checks.some((v) => v.outcome === 'confirmed' && v.verifier !== finding.author && v.source === finding.source.digest && v.receipt !== digest &&
+      receiptsOf.get(v.receipt).size === 1 && row.dated(v.at) && (!screened.length || screened.some((screen) => screen.by !== v.verifier)));
+    if (!confirmed) row.needs.push('verification');
     if (finding.rights.retrieval !== 'granted') row.needs.push('rights');
     row.people = [finding.author, ...checks.map((v) => v.verifier), ...screened.map((screen) => screen.by)];
   }
@@ -162,19 +209,25 @@ export function standing({ assignments, findings, verifications = [], screens = 
   for (const row of live) row.clash = live.filter((other) => other.finding.topic === row.finding.topic && other.finding.value.trim() !== row.finding.value.trim()).map((other) => other.digest);
   for (const row of live) {
     if (row.clash.length) { row.status = 'contradicted'; row.reasons = row.clash; continue; }
-    const granted = admissions.filter((item) => item?.finding === row.digest).map((item) => approvedRights(item, row, authority)).find(Boolean);
+    const decisions = admissions.filter((item) => item?.finding === row.digest).map((item) => approvedRights(item, row, authority));
+    // One reviewer's no is not undone by asking another.
+    const refused = decisions.includes('refused');
+    const granted = refused ? null : decisions.find(Boolean);
+    if (refused) row.reasons.push('rejected-or-revoked');
     if (!granted) row.needs.push('admission');
     if (!row.needs.length) { row.status = 'admitted'; row.rights = granted; }
   }
-  return rows.map(({ digest, status, reasons, needs, rights }) => ({ finding: digest, status, reasons, needs: status === 'proposed' ? needs : [], rights }));
+  return rows.map(({ digest, status, reasons, needs, rights, unchecked }) => ({ finding: digest, status, reasons, needs: status === 'proposed' ? needs : [], rights, unchecked }));
 }
 
-/** The rights that both the finding and a current, independent admission of its exact bytes give. */
-function approvedRights({ admissionId, manifest }, { digest, finding, people }, authority) {
+/** The rights that both the finding and a current, independent admission of its exact bytes give, or 'refused' when a reviewer said no. */
+function approvedRights({ admissionId, manifest }, { digest, finding, people, dated }, authority) {
   if (validate('manifest', manifest).length || !manifest.members.some((member) => member.sha256 === digest)) return null;
   let record;
   try { record = authority.get(admissionId); } catch (error) { if (error instanceof AdmissionError) return null; throw error; }
-  if (record?.state !== 'approved' || record.subject.kind !== 'manifest' || record.subject.digest !== recordDigest(manifest)) return null;
+  if (record?.subject.kind !== 'manifest' || record.subject.digest !== recordDigest(manifest)) return null;
+  if (['rejected', 'revoked'].includes(record.state)) return 'refused';
+  if (record.state !== 'approved' || !dated(record.history.find((step) => step.to === 'approved').at)) return null;
   if (record.repository !== manifest.repository || record.testedSha !== manifest.testedSha || people.includes(record.reviewer.principal)) return null;
   const given = effectiveRights(record);
   const rights = Object.fromEntries(PURPOSES.map((purpose) => [purpose, given[purpose] === 'granted' && finding.rights[purpose] === 'granted' ? 'granted' : 'denied']));
@@ -186,11 +239,22 @@ function approvedRights({ admissionId, manifest }, { digest, finding, people }, 
  * `summary` may be shared. `detail` names tasks and stays with the evaluator.
  */
 export function outcome({ curriculum, before, after, approved, entries, tasks, results, exposed }) {
-  need(Array.isArray(exposed) && exposed.every(id), 'exposed', 'the tasks of every earlier diagnosis');
-  const left = tasks.filter((task) => !exposed.includes(task.id));
+  need(Array.isArray(exposed) && exposed.every(taskId), 'exposed', 'the tasks of every earlier diagnosis');
+  need(Array.isArray(tasks) && tasks.every((task) => taskId(task?.id)) && unique(tasks.map((task) => task.id)), 'tasks', 'one of each');
+  need(!validateGeneration(before).length && !validateGeneration(after).length && after.round > before.round, 'generations', 'the later one comes after');
+  // Without its entry, a task that the knowledge was learned from would count as fresh.
+  const supplied = new Set(entries.filter((entry) => !validateEntry(entry).length).map((entry) => entry.id));
+  need([...before.entries, ...after.entries].every((entry) => supplied.has(entry)), 'entries', 'every entry of both generations');
+  need(Array.isArray(results) && results.every((result) => typeof result?.passed === 'boolean') && new Set(results.map((result) => `${result.generation}:${result.task}`)).size === results.length, 'results', 'one per task and generation');
+  const spent = new Set(exposed.map((task) => task.toLowerCase()));
+  const known = new Set(tasks.map((task) => task.id.toLowerCase()));
+  const unknownExposed = [...spent].filter((task) => !known.has(task));
+  const left = tasks.filter((task) => !spent.has(task.id.toLowerCase()));
   const detail = compareGenerations({ curriculum, a: before, b: after, approved, entries, tasks: left, results });
   need(!detail.problems.length, 'comparison', detail.problems.map((problem) => problem.code).join(', '));
   need(detail.tasks > 0, 'no-fresh-tasks', 'every task was exposed, learned from or too old');
-  const levels = detail.levels.map(({ capability, level, tasks: count, a, b }) => ({ capability, level, tasks: count, before: a, after: b }));
-  return { summary: { schema: SCHEMAS.outcome, before: before.digest, after: after.digest, tasks: detail.tasks, removedAsExposed: tasks.length - left.length, improved: detail.improved.length, regressed: detail.regressed.length, levels }, detail };
+  const levels = detail.levels.map(({ capability, level, tasks: count, a, b }) => (
+    // The rate of a very small group gives away single tasks. The curriculum calls such a group unmeasured too.
+    count < curriculum.mastery.minTasks ? { capability, level, tasks: count, before: null, after: null } : { capability, level, tasks: count, before: a, after: b }));
+  return { summary: { schema: SCHEMAS.outcome, before: before.digest, after: after.digest, tasks: detail.tasks, removedAsExposed: tasks.length - left.length, unknownExposed: unknownExposed.length, improved: detail.improved.length, regressed: detail.regressed.length, levels }, detail: { ...detail, unknownExposed } };
 }
