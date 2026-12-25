@@ -88,7 +88,8 @@ hand. It also deletes a chat and a task, and deletes a file and uploads it again
 | Tabletop: operator unavailable, credentials replaced | **Not run.** Needs people; script below. The offline check only shows that a missing or doubled role holds the restore. |
 | Rollback floor and owner per store | **Not assigned.** The owner fills in the table below. |
 | Browser editor rejoining after a restore | **Not run here.** The server's refusal and an open socket are covered. |
-| Credit wallet reservations (#360) | **Not covered.** No wallet is funded. Recorded job cost is checked. |
+| Credits (#360) | **Not restored.** The runner holds until a named person has compared each account that has a wallet with the provider's and Stripe's records. No wallet is funded today. |
+| One account put back into the live database | **Not built.** One account can be reopened from an isolated copy that holds only that account; moving it into the live database is not covered. |
 
 ## Known gaps
 
@@ -117,8 +118,9 @@ hand. It also deletes a chat and a task, and deletes a file and uploads it again
   revokes it, because the database requires one. Other accounts need their own plan.
 - **A record that was put back in time** is noticed when it has had no hourly run since
   closing, is shorter than at the backup, or a coordinator is below the restored scene.
-  One account's record rewound on its own to just after the backup is not noticed. Nothing
-  in the Worker can do that, and a test keeps it so.
+  One account's record rewound on its own, even to just after the backup, is shorter than its
+  witness: a second object per account that holds the highest entry seen. If both are rewound
+  together it is not noticed. Nothing in the Worker can rewind either, and a test keeps it so.
 
 ## Highest revision
 

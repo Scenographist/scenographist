@@ -446,6 +446,8 @@ it.each(["the database statements", "the object deletes"])("stays closed when in
 it("stays closed when the record itself was put back to the time of the backup", async () => {
   const { w, nine } = await timeline();
   await restore(nine.copy);
+  // Every object of the account went back, its witness too.
+  await runInDurableObject(env.WITHDRAWAL_LOG.get(env.WITHDRAWAL_LOG.idFromName(`witness:${owner.id}`)), (_, state) => state.storage.deleteAll());
   // As a copy made with the backup would be: nothing after it, and no hourly run since.
   await runInDurableObject(env.WITHDRAWAL_LOG.get(env.WITHDRAWAL_LOG.idFromName(owner.id)), (_, state) => {
     state.storage.sql.exec("DELETE FROM entries");
@@ -584,4 +586,81 @@ it("runner: holds for work and access that belongs to no restored project", asyn
   const { id } = await ok<{ id: string }>(await requestAs(visitor, "/api/tokens", json("POST", { label: "tool", clientKind: "blender" })));
   const out = await runRestore(run, stores());
   expect(out.state === "held" && out.missing).toEqual([`a decision by hand on API token ${id}, which belongs to no restored project`]);
+});
+
+const record = () => env.WITHDRAWAL_LOG.get(env.WITHDRAWAL_LOG.idFromName(owner.id));
+/** Everything one object stores, and a way to put it back, as point-in-time recovery of that object alone would. */
+async function snapshot(name: string) {
+  const stub = env.WITHDRAWAL_LOG.get(env.WITHDRAWAL_LOG.idFromName(name));
+  const saved = await runInDurableObject(stub, (_, state) => ["entries", "state", "edited_scenes"].map(table => {
+    const exists = state.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE name = ?", table).toArray().length;
+    return { table, rows: exists ? state.storage.sql.exec(`SELECT * FROM ${table}`).toArray() : [] };
+  }));
+  return () => runInDurableObject(stub, (_, state) => {
+    for (const { table, rows } of saved) {
+      state.storage.sql.exec(`DELETE FROM ${table}`);
+      for (const row of rows) state.storage.sql.exec(`INSERT INTO ${table} VALUES (${Object.keys(row).map(() => "?").join(",")})`, ...Object.values(row));
+    }
+  });
+}
+
+it("runner: holds when one account's record alone was put back to just after the backup", async () => {
+  const w = await seed();
+  // The first entries, so the record is not simply empty at the backup.
+  expect((await requestAs(owner, `/api/projects/${w.project}/files/${await upload(w.project, 9)}`, { method: "DELETE" })).status).toBe(204);
+  const takenAt = new Date().toISOString(), taken = await copy(), before = await record().history();
+  const state = await readRestoredState(env, owner.id, w.project), digest = await graphDigest(w.scene);
+  const project: ProjectBackup = { userId: owner.id, neverDispatched: [w.unsentJob], draft: { briefDraftVersion: 2, briefDraftDiscarded: false },
+    mediaDigests: state.media, observedSceneDigest: digest, manifest: { projectId: w.project, revision: state.scenes.find(s => s.id === w.scene)!.revision,
+      sceneDigest: digest, historyThrough: before.through, media: Object.keys(state.media), grants: state.grants } };
+  const putBack = await snapshot(owner.id);
+  await liveOn(w);
+  const after = (await record().history()).through;
+  expect(after).toBeGreaterThan(before.through);
+  const closedAt = new Date().toISOString();
+  await sweepRevocations(env, Date.now());
+  await restore(taken);
+  const run: RestoreRun = { target: "local", takenAt, closedAt, revisionsKeptSince: takenAt, authority: operators, now: Date.now(), projects: [project] };
+  const now = await snapshot(owner.id);
+  await putBack();
+  // The scenes were edited before the backup, the hourly run is recent and the length matches the backup: only the witness knows.
+  const contents = await everything();
+  expect(await runRestore(run, stores())).toEqual({ state: "held", missing: [
+    `${w.project}: a complete withdrawal record: it ends at entry ${before.through}, and its witness saw entry ${after}`] });
+  expect(await everything()).toBe(contents);
+  // With the real record back, the same backup reopens, and what was deleted stays deleted.
+  await now();
+  expect((await runRestore(run, stores())).state).toBe("ready-to-open");
+  expect((await requestAs(await signIn(), `/api/projects/${w.project}/files/${w.deletedFile}`)).status).toBe(404);
+});
+
+it("runner: restores one account from an isolated copy that holds only that account, and touches nobody else", async () => {
+  const { w, neighbour, scene, run } = await twoAccounts();
+  // The operator removes the other account from the isolated copy first.
+  await env.DB.prepare("DELETE FROM users WHERE id = ?").bind(neighbour.id).run();
+  const theirRecord = await env.WITHDRAWAL_LOG.get(env.WITHDRAWAL_LOG.idFromName(neighbour.id)).history();
+  const one = { ...run, projects: run.projects.filter(p => p.userId === owner.id) };
+  // Giving the other account's backup as well is refused, not ignored.
+  const both = await runRestore(run, stores());
+  expect(both.state === "held" && both.missing).toEqual([`project ${scene.projectId} in the restored copy`]);
+  // So is one account's backup under the other's name.
+  const swapped = await runRestore({ ...one, projects: one.projects.map(p => ({ ...p, userId: neighbour.id })) }, stores());
+  expect(swapped.state === "held" && swapped.missing).toEqual([`a backup of project ${w.project}, which is in the restored copy`]);
+  expect(await runRestore(one, stores())).toMatchObject({ state: "ready-to-open", sceneRevisions: { [w.scene]: 13 } });
+  expect(await env.WITHDRAWAL_LOG.get(env.WITHDRAWAL_LOG.idFromName(neighbour.id)).history()).toEqual(theirRecord);
+  // Running it again on the copy it changed is refused and changes nothing more.
+  const reopened = await everything();
+  expect((await runRestore(one, stores())).state).toBe("held");
+  expect(await everything()).toBe(reopened);
+});
+
+it("runner: does not treat credits as restored; a named person must have checked them", async () => {
+  const { run } = await twoAccounts();
+  await env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, 1000000)").bind(owner.id).run();
+  const need = [`a person who checked the credits of account ${owner.id}, which this restore does not repair`];
+  const before = await everything();
+  for (const creditsCheckedBy of [undefined, {}, { [owner.id]: " " }, { someone: "validator" }])
+    expect(await runRestore({ ...run, creditsCheckedBy }, stores())).toEqual({ state: "held", missing: need });
+  expect(await everything()).toBe(before);
+  expect((await runRestore({ ...run, creditsCheckedBy: { [owner.id]: "validator" } }, stores())).state).toBe("ready-to-open");
 });

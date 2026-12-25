@@ -32,6 +32,8 @@ export interface RestoreRecords {
   readAt: string;
   history: WithdrawalHistory;
   coverage: Coverage | null;
+  /** Highest entry the account's second object saw. Null when it saw none. */
+  witnessedThrough: number | null;
   /** By scene id. Null when the coordinator has no number. */
   issuedRevisions: Record<string, number | null>;
   /** Scenes the account's record knows were edited while it was on. Written before a scene's first number. */

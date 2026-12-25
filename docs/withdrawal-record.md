@@ -73,3 +73,12 @@ recorded stays. Do not remove the class: that deletes the record.
   that account.
 - The remote preflight does not check for the deployed `WITHDRAWAL_LOG` binding, because
   that check would block the release that adds it.
+
+## The witness
+
+After each entry the Worker also tells a second object of the same account
+(`witness:{user id}`, same class, no new migration) how long the record is. If the
+record alone is later put back in time, it is shorter than its witness and a restore
+stays closed. Telling it is best effort: if that fails, the deletion still counts, and
+the witness is behind until the next entry. It can miss a rewind, but never report one
+that did not happen.

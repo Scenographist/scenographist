@@ -49,13 +49,19 @@ export async function readRestoredState(
   };
 }
 
-/** Every project in the restored copy, and what works or can still run outside all of them. */
-export async function readRestoredScope(env: Pick<Env, "DB">): Promise<{ projects: { id: string; userId: string }[]; outside: string[] }> {
+/**
+ * Every project in the restored copy, what works or can still run outside all of
+ * them, and the accounts whose credits went back in time with the database.
+ */
+export async function readRestoredScope(
+  env: Pick<Env, "DB">,
+): Promise<{ projects: { id: string; userId: string }[]; outside: string[]; creditAccounts: string[] }> {
   const { results: projects } = await env.DB.prepare("SELECT id, user_id AS userId FROM projects ORDER BY id").all<{ id: string; userId: string }>();
   const { results } = await env.DB.prepare(
     `SELECT 'generation job ' || id AS item FROM generation_jobs WHERE project_id IS NULL AND status IN ('queued','running')
      UNION ALL SELECT 'API token ' || id FROM api_tokens WHERE revoked_at IS NULL AND user_id NOT IN (SELECT user_id FROM projects)
      UNION ALL SELECT 'admin grant ' || id FROM admin_grants WHERE revoked_at IS NULL AND user_id NOT IN (SELECT user_id FROM projects)`,
   ).all<{ item: string }>();
-  return { projects, outside: results.map(r => r.item) };
+  const { results: wallets } = await env.DB.prepare("SELECT user_id FROM workspace_credit_wallets ORDER BY user_id").all<{ user_id: string }>();
+  return { projects, outside: results.map(r => r.item), creditAccounts: wallets.map(r => r.user_id) };
 }

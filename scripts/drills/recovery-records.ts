@@ -65,6 +65,8 @@ export function fromRecords(
     else missing.push(`entry ${sequence} of the withdrawal record`);
   if (entries.length > through - prunedThrough) missing.push("a withdrawal record without extra entries");
   if (!(through >= backup.historyThrough)) missing.push("a withdrawal record at least as long as when the backup was taken");
+  if (records.witnessedThrough !== null && !(through >= records.witnessedThrough))
+    missing.push(`a complete withdrawal record: it ends at entry ${through}, and its witness saw entry ${records.witnessedThrough}`);
 
   const last = new Map<string, number>();
   const withdrawals = entries.map(entry => {

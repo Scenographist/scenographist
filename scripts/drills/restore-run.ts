@@ -32,10 +32,16 @@ export interface RestoreRun {
   authority: Pick<RestoreAuthority, "generation" | "preparedBy" | "verifiedBy" | "approvedBy" | "evidenceFreshUntil">;
   now: number;
   projects: readonly ProjectBackup[];
+  /**
+   * Who compared each account's credits with the provider's and Stripe's records,
+   * by user id. A restore returns charges made after the backup and forgets
+   * credits bought since; nothing here can see or repair that.
+   */
+  creditsCheckedBy?: Readonly<Record<string, string>>;
 }
 export interface RestoreStores {
   /** Every project in the restored copy, and what works or can still run outside all of them. */
-  scope(): Promise<{ projects: { id: string; userId: string }[]; outside: string[] }>;
+  scope(): Promise<{ projects: { id: string; userId: string }[]; outside: string[]; creditAccounts: string[] }>;
   observe(userId: string, projectId: string): Promise<RestoredState & { scenes: RestoredScene[] }>;
   /** From the live objects, through the maintenance Worker. Throws rather than answer in part. */
   records(userId: string, sceneIds: string[]): Promise<RestoreRecords>;
@@ -64,6 +70,8 @@ export async function runRestore(run: RestoreRun, stores: RestoreStores): Promis
     for (const { id, userId } of scope.projects) if (given.get(id)?.userId !== userId) missing.push(`a backup of project ${id}, which is in the restored copy`);
     for (const id of given.keys()) if (!scope.projects.some(p => p.id === id)) missing.push(`project ${id} in the restored copy`);
     for (const item of scope.outside) missing.push(`a decision by hand on ${item}, which belongs to no restored project`);
+    for (const id of scope.creditAccounts)
+      if (!run.creditsCheckedBy?.[id]?.trim()) missing.push(`a person who checked the credits of account ${id}, which this restore does not repair`);
     if (missing.length) return { state: "held", missing };
 
     for (const backup of run.projects) {

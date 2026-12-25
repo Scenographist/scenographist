@@ -15,7 +15,7 @@ const backup = { projectId: "p", revision: 9, sceneDigest: "b".repeat(64), histo
 const point: RestorePoint = { userId: "u", takenAt: day(10), closedAt: day(20), revisionsKeptSince: day(1) };
 const records = (entries: WithdrawalEntry[], more: Partial<RestoreRecords> = {}): RestoreRecords => ({
   readAt: day(21), history: { entries, prunedThrough: 3, through: 3 + entries.length },
-  coverage: { since: day(2), last: day(20) }, issuedRevisions: { s: 12 }, editedScenes: ["s"], registeredScenes: ["s"], liveRevisions: null, ...more,
+  coverage: { since: day(2), last: day(20) }, witnessedThrough: null, issuedRevisions: { s: 12 }, editedScenes: ["s"], registeredScenes: ["s"], liveRevisions: null, ...more,
 });
 const usual = [entry(4, "file", "a", { projectId: "p" }), entry(5, "review-link", "l")];
 const scenes = [{ id: "s", revision: 9, editedAt: day(9) as string | null }];
@@ -146,4 +146,11 @@ test("no Worker code can put a live record or coordinator back to an earlier tim
   const files = readdirSync("worker", { recursive: true, encoding: "utf8" }).filter(f => f.endsWith(".ts") && !f.startsWith("test"));
   assert(files.length > 50);
   for (const f of files) assert.doesNotMatch(readFileSync(`worker/${f}`, "utf8"), /RestoreBookmark|getBookmarkForTime/, f);
+});
+
+test("holds when the record is shorter than its witness saw, or its reader is too old to say", () => {
+  assert.deepEqual(missing(records(usual, { witnessedThrough: 5 })), []);
+  assert.deepEqual(missing(records(usual, { witnessedThrough: 4 })), []);
+  assert.deepEqual(missing(records(usual, { witnessedThrough: 7 })), ["a complete withdrawal record: it ends at entry 5, and its witness saw entry 7"]);
+  assert.equal(missing(records(usual, { witnessedThrough: undefined } as never)).length, 1);
 });

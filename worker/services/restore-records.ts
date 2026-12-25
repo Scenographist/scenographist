@@ -1,6 +1,6 @@
 import type { Env } from "../env";
 import type { RestoreRecords } from "../../shared/withdrawal-history";
-import { COVERAGE_OBJECT } from "../durable/WithdrawalLog";
+import { COVERAGE_OBJECT, witnessObject } from "../durable/WithdrawalLog";
 
 /**
  * Ask the live objects for what a restore needs (#548). A database export can
@@ -30,6 +30,7 @@ export async function readRestoreRecords(
   ).bind(userId, JSON.stringify(sceneIds)).all<{ id: string; revision: number }>()).results;
   return {
     readAt, history: await log(userId).history(), coverage: await log(COVERAGE_OBJECT).covered(),
+    witnessedThrough: await log(witnessObject(userId)).witnessed(),
     issuedRevisions, registeredScenes, editedScenes: await log(userId).editedScenes(),
     liveRevisions: rows ? Object.fromEntries(rows.map(r => [r.id, r.revision])) : null,
   };

@@ -21,6 +21,11 @@ the records must be read from the live objects, not from a copy.
   The projects share one database, so one unanswered question keeps all of them closed.
 - **Every project in the copy needs a backup manifest.** An unfinished job, token or admin
   grant that belongs to no restored project is named, and held for a decision by hand.
+- **Credits are not restored.** Charges made after the backup come back as credits, and credits
+  bought since are missing. The runner holds for every account with a wallet until
+  `creditsCheckedBy` names the person who compared it with the provider's and Stripe's records.
+- **One account at a time is possible only in an isolated copy** from which the other
+  accounts were removed first. The live objects of other accounts are not read or changed.
 - **`ready-to-open` is not opening.** A named person opens.
 - **`stopped` means changed but not as planned.** Start again from the backup in an empty
   target. Continuing on the changed copy is refused.
