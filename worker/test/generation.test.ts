@@ -100,10 +100,10 @@ describe("generation validation", () => {
 
 describe("image iteration", () => {
   afterEach(() => vi.restoreAllMocks());
-  const model = (images: (string | undefined)[]) => {
+  const model = (images: (string | undefined)[], refined = "") => {
     const prompts: string[] = [];
     vi.spyOn(env.AI, "run").mockImplementation((async (_name: string, input: { prompt?: string }) => {
-      if (input.prompt === undefined) return { response: "" }; // the text model that refines a prompt
+      if (input.prompt === undefined) return { response: refined }; // the text model that refines a prompt
       prompts.push(input.prompt);
       return { image: images.shift() };
     }) as unknown as typeof env.AI.run);
@@ -122,9 +122,18 @@ describe("image iteration", () => {
     expect(prompts[0]).toContain("A low stage");
     expect(prompts[0]).toContain("Add two columns");
     expect(await (await requestAs(alice, body.result.url)).text()).toBe("synthetic picture");
-    expect((await requestAs(bob, body.result.url)).ok).toBe(false);
+    expect((await requestAs(bob, body.result.url)).status).toBe(403);
     const added = (await versions(project.id)).filter((v) => !before.some((b) => b.id === v.id));
     expect(added.map((v) => v.id)).toEqual([body.version.id]);
+  });
+
+  it("sends the refined prompt when the text model gives one, and says what was iterated", async () => {
+    const alice = await registerUser("alice@example.com"), project = await createProject(alice);
+    const prompts = model([btoa("synthetic picture")], "A refined synthetic prompt");
+    const res = await requestAs(alice, "/api/iterate", json("POST", { projectId: project.id, basePrompt: "A low stage", changes: "Add two columns" }));
+    const { version } = (await res.json()) as { version: { id: string } };
+    expect(prompts).toEqual(["A refined synthetic prompt"]);
+    expect((await versions(project.id)).find((v) => v.id === version.id)?.description).toContain("Add two columns");
   });
 
   it("records no version when the model returns no picture", async () => {

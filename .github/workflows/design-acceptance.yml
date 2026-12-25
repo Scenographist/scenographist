@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: design-acceptance-${{ github.ref }}
-  # As in ci.yml: only a pull request's older run is cancelled, so main gets results.
+  # Only a pull request's older run is cancelled. A run on main finishes; of those waiting, GitHub keeps the newest.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   design-coverage:
