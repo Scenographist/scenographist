@@ -46,7 +46,7 @@ node --import tsx native/cloud/testing/rehearsal.ts first
 node --import tsx native/cloud/testing/rehearsal.ts second
 ```
 
-Expected, in about 20 seconds each: exit code 0, `"outcome": "rehearsed"`, `"leftovers": []`, and six entries under `notMeasured`. Those six are what only a real node can show: the live posture, the GPU and driver, both renders on the GPU, memory and timings, and the bill.
+Expected, in about 10 seconds each: exit code 0, `"outcome": "rehearsed"`, `"leftovers": []`, and six entries under `notMeasured`. Those six are what only a real node can show: the live posture, the GPU and driver, both renders on the GPU, memory and timings, and the bill.
 
 The provider, prices and boot readings are made up. The Worker, agent, renderer, receipts and accounting are the real code in local emulation, on a CPU. **A rehearsal closes no commissioning requirement.** `native/cloud/commission.test.ts` runs it in CI with one thing broken at a time.
 

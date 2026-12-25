@@ -70,4 +70,4 @@ The control plane keeps its own list of approved digests in `fleet_releases` (lo
 | D17b | Storage budget and removal of old bundles |
 | D5, then #446 | The GPU renderer inside the final bundle |
 
-Also open: an entry for Node in the #441 register, a mirror held somewhere other than the builder's machine, and the size once a GPU renderer is inside.
+Also open: the owner's acceptance of Node's licences, which are now in the #441 register as unverified, a mirror held somewhere other than the builder's machine, and the size once a GPU renderer is inside.

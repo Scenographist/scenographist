@@ -43,4 +43,4 @@ node --import tsx native/agent/testing/load-test.ts 20 100
 
 Each ended attempt gets one log object, found with its IDs. It holds fixed event names, times and the recipe's peak memory, processes and processor time. There is no field for text, so a credential, a link or a file name cannot be sent. If a node crashed or was revoked, the service writes an empty log that says nothing was received; a trusted caller starts that step, and nothing schedules it yet (D19).
 
-On the CPU fixture a log takes 581 bytes for a finished attempt and 524 for a failed one. No log is ever deleted yet: how long to keep them waits for D20, and the space counts against D17b. Observability is built on R2 and D1 only.
+On the CPU fixture a log takes 581 bytes for a finished attempt and 524 for a failed one. No log is ever deleted yet: how long to keep them waits for D20, and the space counts against D17b. Observability is built on R2 and D1 only, and `scripts/ci/hosted-observability.test.mjs` fails if a hosted service on its list is added.
