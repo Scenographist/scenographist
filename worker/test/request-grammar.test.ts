@@ -150,8 +150,12 @@ describe("questions", () => {
     ["Reduce the width of the stage to 2 m", "contradiction"],
     ["Rotate the stage 45 degrees", "unknown-turn"],
     ["Slide the stage door left 1 m", "unknown-observer"],
-    // Reads as "the" moving stage left, which names nothing.
-    ["Slide the stage left 1 m", "unknown-object"],
+    // The object Stage to the left, or something else to stage left.
+    ["Slide the stage left 1 m", "unknown-observer"],
+    ["Make the stage < 2 m wide", "unknown-object"],
+    ["Make the stage ~ 2 m wide", "unknown-object"],
+    ["Move the stage - 1 m upstage", "unknown-object"],
+    ["Make the stage 5 m narrower", "contradiction"],
     ["Make the ghost 2 m wide", "unknown-object"],
     ["Make the stage 1.8 m tall", "height-and-base"],
     ["Set the height of the stage to 0.4 m", "height-and-base"],
@@ -172,6 +176,29 @@ describe("questions", () => {
     const request = "Put the stage and the stage door 5 m apart, centre to centre";
     expect(read(request, [], objects.map((o) => ({ ...o, locked: true })))).toEqual({ kind: "ask", about: "protected" });
     expect(read(request, [], objects.map((o) => ({ ...o, position: { x: 0, y: 0, z: 0 } })))).toEqual({ kind: "ask", about: "no-line-between" });
+  });
+});
+
+describe("two readings", () => {
+  it("asks when a side could belong to the name", () => {
+    const list = [object("c", "Centre", 0), object("cs", "Centre stage", 3), object("s", "Stage", 6)];
+    expect(read("Move centre stage left 1 m", [], list)).toEqual({ kind: "ask", about: "unknown-observer" });
+    expect(read("Move this stage left 1 m", ["s"], list)).toEqual({ kind: "ask", about: "unknown-observer" });
+    expect(input("Move centre 1 m stage left", [], list)).toMatchObject({ id: "c", position: { x: 1 } });
+  });
+  it("asks when a fraction could belong to the number in a name", () => {
+    const list = [object("w", "Wall", 0), object("w2", "Wall 2", 3)];
+    expect(read("Make wall 2 1/2 in wide", [], list)).toEqual({ kind: "ask", about: "ambiguous-number" });
+  });
+  it("asks before turning or resizing a tilted object", () => {
+    const list = [object("p", "Panel", 0, { rotation: { x: 0, y: 0, z: 180 } })];
+    for (const request of ["Rotate the panel 10 degrees clockwise", "Turn the panel to 10 degrees", "Make the panel 2 m wide", "Make the panel 2 m wide and 1 m deep"])
+      expect(read(request, [], list)).toEqual({ kind: "ask", about: "tilted-subject" });
+  });
+  it("answers a long text at once", () => {
+    const list = Array.from({ length: 500 }, (_, i) => object(`o${i}`, `Flat ${i}`, i)), start = Date.now();
+    for (const text of ["1 ", "1 above ", "and "]) { read(`make ${text.repeat(60)}wide`, [], list); read(`make ${text.repeat(240)}wide`, [], list); }
+    expect(Date.now() - start).toBeLessThan(2_000);
   });
 });
 

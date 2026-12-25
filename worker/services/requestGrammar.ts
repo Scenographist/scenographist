@@ -12,7 +12,7 @@ import { offsetPosition, readLength, type Direction, type Observer } from "../..
 export const QUESTIONS = [
   "missing-unit", "ambiguous-number", "unsupported-notation", "negative-number", "unknown-object",
   "unknown-observer", "unknown-measure", "unknown-turn", "unknown-material", "height-and-base", "protected", "no-line-between",
-  "ambiguous-direction", "tilted-object", "gap-needs-straight-axis", "contradiction",
+  "ambiguous-direction", "tilted-object", "gap-needs-straight-axis", "contradiction", "tilted-subject",
 ] as const;
 export type RequestQuestion = (typeof QUESTIONS)[number];
 
@@ -122,15 +122,26 @@ function usual(request: string): string {
 }
 
 export function readRequest(request: string, objects: ListedObject[], selection: string[]): RequestReading {
+  // One sentence. A longer text is not one, and is not worth reading word by word.
+  if (request.length > 500) return { kind: "none" };
   const text = usual(request);
   const picked = objects.filter((o) => selection.includes(o.id));
-  const named = (phrase: string) => objects.filter((o) => bare(o.name) !== "" && bare(o.name) === bare(phrase));
+  const names = new Map<string, ListedObject[]>();
+  for (const o of objects) { const name = bare(o.name); if (name) names.set(name, [...(names.get(name) ?? []), o]); }
+  // "the stage < 2 m": a sign left beside the number means something, so it is not dropped from the name.
+  const signed = (phrase: string) => /[^\p{L}\p{N}\s)"'\u2019\u201d.,:]\s*$/u.test(phrase);
+  const named = (phrase: string) => (signed(phrase) ? [] : names.get(bare(phrase)) ?? []);
+  const points = (phrase: string) => !signed(phrase) && pointing.has(plain(phrase));
+  const tilted = ({ rotation }: ListedObject) => rotation.x % 360 !== 0 || rotation.z % 360 !== 0;
+  // "Centre stage left 1 m" may be the object Centre or the object Centre stage, and "this stage left" either too.
+  const side = /(?:^| )(?:put|place|set|position|move|shift|slide|push|pull|bring|nudge) (.+?) (stage|house) (?:left|right)\b/i.exec(request.trim().replace(/\s+/g, " "));
+  if (side && (/^(?:the|this|that|a|an|my|our)$/i.test(side[1]) || (named(side[1]).length && named(`${side[1]} ${side[2]}`).length)))
+    return { kind: "ask", about: "unknown-observer" };
 
   /** One object, or the reading that asks for it. Naming one object while others are picked is a question. */
   const target = (phrase: string): { object: ListedObject } | RequestReading => {
     const byName = named(phrase);
-    const points = !byName.length && pointing.has(plain(phrase));
-    if (!byName.length && !(points && picked.length)) return { kind: "ask", about: "unknown-object" };
+    if (!byName.length && !(points(phrase) && picked.length)) return { kind: "ask", about: "unknown-object" };
     const both = byName.filter((o) => picked.includes(o));
     const options = both.length ? both : [...byName, ...picked];
     return options.length === 1 ? { object: options[0] } : { kind: "which", phrase: phrase.slice(0, 200), ids: options.slice(0, 20).map((o) => o.id) };
@@ -146,7 +157,9 @@ export function readRequest(request: string, objects: ListedObject[], selection:
     // The longest name first, so "wall 2 2 m" is Wall 2 even when there is also a Wall.
     const options = cuts(rest).reverse();
     if (!options.length) return { kind: "none" };
-    const [phrase, written] = options.find(([p]) => named(p).length) ?? options.find(([p]) => pointing.has(plain(p))) ?? options.at(-1)!;
+    const [phrase, written] = options.find(([p]) => named(p).length) ?? options.find(([p]) => points(p)) ?? options.at(-1)!;
+    // "Wall 2 1/2 in" is Wall 2 at half an inch or Wall at two and a half.
+    if (options.filter(([p, l]) => named(p).length && typeof length(l) === "number").length > 1) return { kind: "ask", about: "ambiguous-number" };
     return apply(phrase, written, use);
   };
   const apply = (phrase: string, written: string, use: (object: ListedObject, metres: number) => RequestReading): RequestReading => {
@@ -157,8 +170,13 @@ export function readRequest(request: string, objects: ListedObject[], selection:
   };
   // A position is the centre of the box, so a new height alone would push the base into the
   // floor or lift it off. A rail row holds one operation, so it cannot also move the object.
-  const resize = ({ id, size }: ListedObject, dimension: Size, value: number): RequestReading =>
-    dimension === "height" ? { kind: "ask", about: "height-and-base" } : ({ kind: "edit", call: { tool: "resize", input: { id, size: { ...size, [dimension]: nano(value) } } } });
+  const sized = (object: ListedObject, to: Partial<Record<Size, number>>): RequestReading => {
+    if (tilted(object)) return { kind: "ask", about: "tilted-subject" };
+    if (to.height !== undefined) return { kind: "ask", about: "height-and-base" };
+    if (Object.values(to).some((value) => !(value > 0))) return { kind: "ask", about: "contradiction" };
+    return { kind: "edit", call: { tool: "resize", input: { id: object.id, size: { ...object.size, ...to } } } };
+  };
+  const resize = (object: ListedObject, dimension: Size, value: number) => sized(object, { [dimension]: nano(value) });
   const move = ({ id, position }: ListedObject, by: { x?: number; y?: number; z?: number }): RequestReading =>
     ({ kind: "edit", call: { tool: "move", input: { id, position: {
       x: nano(position.x + (by.x ?? 0)), y: nano(position.y + (by.y ?? 0)), z: nano(position.z + (by.z ?? 0)) } } } });
@@ -180,13 +198,13 @@ export function readRequest(request: string, objects: ListedObject[], selection:
     // Two widths are a slip or a choice, not a size.
     if (new Set(sizes).size !== sizes.length) return { kind: "none" };
     return measured(m[1], (o, first) => {
-      const size = { ...o.size, [sizes[0]]: nano(first) };
+      const size: Partial<Record<Size, number>> = { [sizes[0]]: nano(first) };
       for (const [i, written] of more.entries()) {
         const metres = length(written);
         if (typeof metres !== "number") return metres;
         size[sizes[i + 1]] = nano(metres);
       }
-      return sizes.includes("height") ? { kind: "ask", about: "height-and-base" } : { kind: "edit", call: { tool: "resize", input: { id: o.id, size } } };
+      return sized(o, size);
     });
   }
   if ((m = /^make (.+) (wider|narrower|deeper|shallower|taller|higher|shorter)$/i.exec(text))) {
@@ -218,7 +236,7 @@ export function readRequest(request: string, objects: ListedObject[], selection:
     const ways = [...rest.matchAll(/ (?:to (?:the )?|on the |the )?((?:stage |house )?(?:left|right) of|upstage of|downstage of|in front of|behind|above|below) /gi)]
       .map((w) => ({ before: rest.slice(0, w.index), words: w[1].toLowerCase(), after: rest.slice(w.index! + w[0].length) }))
       .filter((w) => cuts(w.before).length);
-    const way = ways.find((w) => named(w.after).length && cuts(w.before).some(([p]) => named(p).length || pointing.has(plain(p)))) ?? ways[0];
+    const way = ways.find((w) => named(w.after).length && cuts(w.before).some(([p]) => named(p).length || points(p))) ?? ways[0];
     if (way) {
       const anchors = named(way.after), [direction, observer] = besideOf[way.words];
       return measured(way.before, (o, metres) => {
@@ -265,6 +283,8 @@ export function readRequest(request: string, objects: ListedObject[], selection:
     const value = Number(angle[1]), by = m[2].toLowerCase() === "by", way = angle[3]?.trim().toLowerCase();
     // A heading has no way round, and a turn needs one.
     if (by ? !way || value < 0 : !!way) return { kind: "ask", about: "unknown-turn" };
+    // Turning a tilted object about its own axis is not a turn seen from above.
+    if (tilted(object)) return { kind: "ask", about: "tilted-subject" };
     // Seen from above, a positive yaw is anticlockwise.
     const y = by ? object.rotation.y + (way === "clockwise" ? -value : value) : value;
     return { kind: "edit", call: { tool: "rotate", input: { id: object.id, rotation: { ...object.rotation, y: nano(y) } } } };

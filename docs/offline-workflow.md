@@ -65,6 +65,10 @@ words, so an unexpected one ends up in the name or the number and nothing matche
 `Widen it to` a narrower size is a question. `Bring down` and `push up` are not read,
 because they can mean downstage and upstage.
 
+It also asks when a side could belong to a name (`move centre stage left 1 m`), when a
+fraction could belong to the number in one (`wall 2 1/2 in`), and before turning or
+resizing a tilted object. A text over 500 characters is not read.
+
 Object names must match exactly, apart from case and a leading article. Version 1
 looked for a name anywhere in the phrase, so "widen the stage door" could edit
 an object called "Stage".
@@ -117,7 +121,9 @@ before running anything. The author saw only counts, never the wording of a miss
 So the rules are safe on these cases, but miss more than half of ordinary requests. The
 second set drew no edit from a move measured from another object, so it does not test that
 arithmetic; the unit tests do. The evaluators are models too, and may share the author's
-blind spots. Key digests: `2003b5e3…5310` and `9e75291b…50cc`.
+blind spots. A code review after the second run found wrong readings that neither set
+had, in names such as Centre stage, signs such as `< 2 m` and tilted objects. They now
+ask, each with a test, and were not scored again. Key digests: `2003b5e3…5310` and `9e75291b…50cc`.
 
 ## Not covered
 

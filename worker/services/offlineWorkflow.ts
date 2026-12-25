@@ -91,7 +91,8 @@ const ASKED: Record<RequestQuestion, string> = {
   "ambiguous-direction": "In front and behind depend on where the viewer stands. Say upstage or downstage.",
   "tilted-object": "That object is tilted, so its own sides are not level. Use upstage, downstage, stage left or stage right.",
   "gap-needs-straight-axis": "That object is turned, so a clear gap cannot be measured in this direction. Measure centre to centre.",
-  contradiction: "The new size goes the other way from the word used. Say the size alone, for example make it 2 m wide.",
+  "tilted-subject": "That object is tilted, so this would also move its base or lean it another way. Change it in the inspector.",
+  contradiction: "That does not agree with the current size. Say only the size you want, for example make it 2 m wide.",
 };
 
 export interface WorkflowRun {
