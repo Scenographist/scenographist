@@ -26,10 +26,12 @@ import { StudioConsole } from "@/components/studio/console";
 import { StudioOutputs } from "@/components/studio/outputs";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { nothingFocused } from "@/lib/return-focus";
 import { useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { StatusLabel } from "@/components/ui/status-label";
 import type { JobChild, JobDetail, JobSceneGroup, JobTree } from "@shared/schema";
+import { RECONCILIATION_REQUIRED } from "@shared/dress";
 
 const statuses = ["queued", "running", "succeeded", "failed", "blocked", "interrupted", "cancelled"] as const;
 /** #159: statuses that stop a job with a reason rather than an error. */
@@ -64,7 +66,7 @@ type Confirm =
 type Filters = { scene: string; status: string; provider: string; kind: string };
 const noFilters: Filters = { scene: "", status: "", provider: "", kind: "" };
 /** What the API retries: a failed or interrupted job that no newer job has replaced; never blocked or cancelled (#159). */
-const retryable = (j: JobChild) => (j.status === "failed" || j.status === "interrupted") && !j.superseded;
+const retryable = (j: JobChild) => (j.status === "failed" || j.status === "interrupted") && !j.superseded && !j.reconciliationRequired;
 const sceneKey = (g: JobSceneGroup) => g.sceneId ?? "none";
 /** Sum of retry estimates, or null when any job has no estimate. */
 const sumCosts = (jobs: JobChild[]) =>
@@ -258,6 +260,7 @@ function JobPanel({
   useShortcut({ id: "queue-tab-logs", label: "Queue: job logs", key: "2", run: showLogs, enabled });
   useShortcut({ id: "queue-tab-outputs", label: "Queue: job outputs", key: "3", run: showOutputs, enabled });
   const job = known?.job ?? null;
+  const reconciliationRequired = job?.reconciliationRequired || d?.reconciliationRequired;
   const status = job?.status ?? (known?.status || null);
   const reason = job ? job.error : (known?.error ?? null);
   const stopReason = job ? (job.reason ?? null) : (known?.reason ?? null);
@@ -310,7 +313,9 @@ function JobPanel({
         </dl>
         <p className="mt-1 text-[11px] text-muted-foreground">Credits are platform estimates. Provider USD cost and settled billing are unavailable.</p>
         <div className="mt-3 flex items-center gap-2">
-          {job && retryable(job) ? (
+          {reconciliationRequired ? (
+            <p className="text-xs text-muted-foreground">{RECONCILIATION_REQUIRED}</p>
+          ) : job && retryable(job) ? (
             <Button size="sm" variant="outline" onClick={() => onRetry(job)} aria-keyshortcuts="R">
               Retry <kbd className="ml-2 text-[10px] text-muted-foreground">R</kbd>
             </Button>
@@ -571,8 +576,7 @@ export default function RenderQueue() {
   const onRows = useCallback(() => {
     const s = latest.current;
     if (s.confirm || s.open) return false;
-    const active = document.activeElement;
-    return !active || active === document.body || active.hasAttribute("data-queue-item");
+    return nothingFocused() || !!document.activeElement?.hasAttribute("data-queue-item");
   }, []);
   const toggleView = useCallback(() => {
     setSelected(null);

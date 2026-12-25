@@ -37,7 +37,9 @@ Keep Draw input, Experience Studio and Review walkthrough advisory. GitHub can l
 
 **Changed on 2026-12-23.** The owner turned "up to date" off. The ruleset was last updated at 08:54 UTC and, read again later that day, no longer requires it. The other rules listed above were the same; the bypass list was not read again. Pull requests can now merge without first taking in `main`, so two that pass separately can still break `main` together. Check `main` after merging pull requests that touch the same code.
 
-The live protected-merge exercise is still open: a failing check, an interrupted check and a documentation-only pull request have not been tried against this ruleset.
+**Protected merges, read on 2026-12-23.** All 59 pull requests found merged into `main` since the ruleset was created had the three checks green, from app 15368, before the merge. Four of them (#805, #820, #825, #853) changed only documentation, so that case now has real merges.
+
+Still open: a refusal by GitHub itself. `ci-gate` has reported failure for failed and for cancelled runs, and none of the 39 heads with a failed or cancelled required check was merged, but no record shows GitHub refusing the merge. That needs `mergeable_state` read from a pull request that is not a draft and whose `ci-gate` has finished as failed, and from one whose run was cancelled, or the owner's rule-suite log.
 
 ## Specialist contribution · #465
 

@@ -1,0 +1,13 @@
+{
+  "schema": "scenographist.ranker-recipe/v1",
+  "task": "rank-editable-operations/1",
+  "status": "specified-not-run",
+  "model": { "family": "pairwise logistic ranker over hand-built features", "owned": true, "parameters": 8, "base": null },
+  "features": ["valid", "violations", "constraintFailures", "failureDelta", "opCount", "moved", "unsupportedOps"],
+  "vocabularyVersion": "scene-ops/2026-12-11",
+  "data": { "manifestSchema": "scenographist.corpus-manifest/v1", "manifestDigest": null, "split": "train", "seed": "corpus-seed-2026-12-11" },
+  "objective": "Pairwise logistic loss: an expert's after-revision edit is preferred over seeded alternative candidates for the same before-revision. Validation split selects the L2 weight; the test split is read once, after thresholds are fixed.",
+  "hyperparameters": { "l2": 0.01, "epochs": 200, "learningRate": 0.05, "negativesPerPositive": 4, "candidateSeed": 7 },
+  "thresholdsVersion": "1",
+  "thresholdsDigest": "99c349a4efca2bb98d4b2a8006b7e585195eb81fe4cd18d1461e6bb6b8432b68"
+}

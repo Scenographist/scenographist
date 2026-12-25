@@ -1,18 +1,20 @@
 /**
  * Outbound HTTPS adapter for the ControlPlane interface (#388).
  *
- * The paths and bodies are LOCAL MOCKS until S06 publishes F1/F2 (#376, #381):
- * swapping them for the published routes changes this file only. What this
- * file does own is transport policy:
+ * It speaks the fleet/v1 routes of worker/routes/fleet.ts, which exist only in
+ * the test environment, and holds the transport policy:
  *  - https: only, and every request and redirect stays on the configured origin;
  *  - redirects are followed manually and refused when they leave that origin;
  *  - the credential is sent only as a bearer header to that origin, never in a URL;
  *  - the agent never opens a listening socket.
  */
 import { ProtocolError, type Assignment, type ArtifactRef, type Capabilities, type ControlPlane, type EnrollmentRequest, type FinalResult, type NodeIdentity, type ProgressEvent } from './protocol';
+import { fleetAssignmentSchema, fleetRecipeDigest, sha256Hex, type FleetSlot } from '../../shared/fleet';
 
 type Fetch = (input: string, init: RequestInit) => Promise<Response>;
 const MAX_REDIRECTS = 3;
+const API = '/api/fleet/v1';
+const HEARTBEAT_MS = 15_000;
 
 export class HttpControlPlane implements ControlPlane {
   private readonly origin: string;
@@ -59,37 +61,87 @@ export class HttpControlPlane implements ControlPlane {
   }
   private json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
+  /** One entry per GPU: the registry refuses a device offered twice, and leases one job to a node. */
+  private async slots(capabilities: Capabilities): Promise<FleetSlot[]> {
+    if (capabilities.runtimeDigest.state !== 'available' || !capabilities.recipes.length) return [];
+    const runtime = capabilities.runtimeDigest.value.replace(/^sha256:/, '');
+    const recipeDigests = await Promise.all(capabilities.recipes.map(recipe => fleetRecipeDigest(recipe, runtime)));
+    const devices = new Map<string, FleetSlot>();
+    for (const slot of capabilities.slots) {
+      const deviceId = slot.gpuIndex === null ? 'cpu' : `gpu-${slot.gpuIndex}`;
+      if (!devices.has(deviceId)) devices.set(deviceId, {
+        id: `slot-${slot.slot}`, deviceId, vramBytes: slot.memory.state === 'available' ? slot.memory.value.bytes : 0,
+        runtimeDigests: [runtime], recipeDigests,
+      });
+    }
+    return Array.from(devices.values());
+  }
+  private lastBeat = 0;
+  private heartbeat: { agentBuild: string; slots: FleetSlot[] } | null = null;
+  private async beat(identity: NodeIdentity) {
+    // Clock based, so the sequence still advances after a restart.
+    this.lastBeat = Math.max(this.lastBeat + 1, Date.now());
+    await this.request(`${API}/heartbeat`, this.json({ sequence: this.lastBeat, ...this.heartbeat }), identity.credential);
+  }
+  /** Attempts this process already holds: the service repeats a live lease on every claim. */
+  private readonly held = new Set<string>();
+
+  private identityOf(reply: NodeIdentity, expected: Pick<NodeIdentity, 'environment' | 'pool'> & { nodeId?: string }, what: string) {
+    if (reply.environment !== expected.environment || reply.pool !== expected.pool || (expected.nodeId && reply.nodeId !== expected.nodeId))
+      throw new ProtocolError('rejected', what);
+    return reply;
+  }
   async enroll(request: EnrollmentRequest) {
-    const identity = await (await this.request('/api/fleet/mock/enroll', this.json(request))).json() as NodeIdentity;
-    if (identity.environment !== request.environment || identity.pool !== request.pool)
-      throw new ProtocolError('rejected', 'Enrollment returned an identity for another environment or pool');
-    return identity;
+    const { code, environment, pool, agentVersion, capabilities } = request;
+    const name = capabilities.host?.displayName ?? 'scenographist-node';
+    const response = await this.request(`${API}/enroll`, this.json({ code, environment, pool, name, agentBuild: agentVersion }));
+    return this.identityOf(await response.json() as NodeIdentity, request, 'Enrollment returned an identity for another environment or pool');
   }
   async rotate(identity: NodeIdentity) {
-    const next = await (await this.request('/api/fleet/mock/rotate', this.json({ nodeId: identity.nodeId }), identity.credential)).json() as NodeIdentity;
-    if (next.nodeId !== identity.nodeId || next.environment !== identity.environment || next.pool !== identity.pool)
-      throw new ProtocolError('rejected', 'Rotation returned an identity for another node, environment or pool');
-    return next;
+    const response = await this.request(`${API}/rotate`, { method: 'POST' }, identity.credential);
+    return this.identityOf(await response.json() as NodeIdentity, identity, 'Rotation returned an identity for another node, environment or pool');
   }
-  async claim(identity: NodeIdentity, capabilities: Capabilities) {
-    const response = await this.request('/api/fleet/mock/claim', this.json({ capabilities }), identity.credential);
-    return response.status === 204 ? null : await response.json() as Assignment;
+  async claim(identity: NodeIdentity, capabilities: Capabilities): Promise<Assignment | null> {
+    this.heartbeat = { agentBuild: capabilities.agentVersion, slots: await this.slots(capabilities) };
+    await this.beat(identity);
+    const response = await this.request(`${API}/claim`, { method: 'POST' }, identity.credential);
+    if (response.status === 204) return null;
+    const lease = await response.json() as { jobId: string; attemptId: string; leaseExpiresAt: string; manifestSha256: string };
+    if (this.held.has(lease.attemptId)) return null;
+    const text = await (await this.request(this.attempt(lease), { method: 'GET' }, identity.credential)).text();
+    if (await sha256Hex(text) !== lease.manifestSha256) throw new ProtocolError('rejected', 'Assignment does not match the leased digest');
+    const { recipe, params, inputs, outputs, limits } = fleetAssignmentSchema.parse(JSON.parse(text));
+    this.held.add(lease.attemptId);
+    return {
+      jobId: lease.jobId, attemptId: lease.attemptId, leaseExpiresAt: lease.leaseExpiresAt, recipe, params, outputs, limits,
+      inputs: inputs.map(({ name, bytes, sha256 }) => ({ name, bytes, sha256, url: `${this.attempt(lease)}/inputs/${name}` })),
+    };
   }
+  private attempt = (a: { jobId: string; attemptId: string }) => `${API}/attempts/${encodeURIComponent(a.jobId)}/${encodeURIComponent(a.attemptId)}`;
   async renew(identity: NodeIdentity, jobId: string, attemptId: string) {
-    return await (await this.request('/api/fleet/mock/renew', this.json({ jobId, attemptId }), identity.credential)).json() as { leaseExpiresAt: string };
+    if (this.heartbeat && Date.now() - this.lastBeat > HEARTBEAT_MS) await this.beat(identity);
+    return await (await this.request(`${API}/renew`, this.json({ jobId, attemptId }), identity.credential)).json() as { leaseExpiresAt: string };
   }
   async attemptStatus(identity: NodeIdentity, jobId: string, attemptId: string) {
-    return (await (await this.request('/api/fleet/mock/attempt', this.json({ jobId, attemptId }), identity.credential)).json() as { status: 'current' | 'superseded' | 'cancelled' }).status;
+    try { await this.request(this.attempt({ jobId, attemptId }), { method: 'GET' }, identity.credential); }
+    catch (e) { if (e instanceof ProtocolError && e.code === 'not-current') return 'superseded' as const; throw e; }
+    this.held.add(attemptId);
+    return 'current' as const;
   }
-  async progress(identity: NodeIdentity, event: ProgressEvent) { await this.request('/api/fleet/mock/progress', this.json(event), identity.credential); }
+  /** The service keeps no checkpoints yet. A lost lease is noticed on renewal, upload and completion. */
+  async progress(_identity: NodeIdentity, _event: ProgressEvent) {}
   async download(identity: NodeIdentity, ref: ArtifactRef, signal: AbortSignal) {
     const response = await this.request(ref.url, { method: 'GET', signal }, identity.credential);
     if (!response.body) throw new ProtocolError('rejected', `Input ${ref.name} has no body`);
     return response.body as unknown as AsyncIterable<Uint8Array>;
   }
   async upload(identity: NodeIdentity, assignment: Assignment, name: string, bytes: Uint8Array) {
-    await this.request(`/api/fleet/mock/jobs/${encodeURIComponent(assignment.jobId)}/attempts/${encodeURIComponent(assignment.attemptId)}/outputs/${encodeURIComponent(name)}`,
-      { method: 'PUT', headers: { 'content-type': 'application/octet-stream' }, body: bytes }, identity.credential);
+    await this.request(`${this.attempt(assignment)}/outputs/${encodeURIComponent(name)}`, {
+      method: 'PUT', headers: { 'content-type': 'application/octet-stream', 'x-content-sha256': await sha256Hex(bytes) }, body: Uint8Array.from(bytes),
+    }, identity.credential);
   }
-  async complete(identity: NodeIdentity, result: FinalResult) { await this.request('/api/fleet/mock/complete', this.json(result), identity.credential); }
+  /** The reason stays in the node's own log: it can quote recipe output. */
+  async complete(identity: NodeIdentity, { jobId, attemptId, status, outputs }: FinalResult) {
+    await this.request(`${this.attempt({ jobId, attemptId })}/result`, this.json({ status, outputs }), identity.credential);
+  }
 }

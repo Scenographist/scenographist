@@ -1,4 +1,5 @@
-import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useLayoutEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import { useShortcuts, handleShortcut, formatKey, groupShortcuts } from "@/lib/shortcuts";
 import {
   CommandDialog,
@@ -24,19 +25,25 @@ export function CommandPalette() {
   const commands = useShortcuts(),
     [open, setOpen] = useState(false),
     [help, setHelp] = useState(false), [tasks, setTasks] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || e.repeat) return;
+      const toggle = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k";
+      // The open list has already handled Ctrl+K as "previous row" (cmdk's vim
+      // keys); in this dialog the key still closes it.
+      if ((e.defaultPrevented && !(toggle && (open || help))) || e.isComposing) return;
+      if (e.repeat) {
+        if (!open && !help && !tasks) handleShortcut(e);
+        return;
+      }
       if (e.key === 'Escape' && (open || help)) {
         e.preventDefault();
         setOpen(false);
         setHelp(false);
         return;
       }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if (toggle) {
         e.preventDefault();
-        if (tasks) { setTasks(false); trigger.current?.focus(); return; }
+        if (tasks) { setTasks(false); return; }
         setOpen((v) => !(v || help));
         setHelp(false);
       } else if (
@@ -52,7 +59,7 @@ export function CommandPalette() {
   }, [open, help, tasks]);
   return (
     <>
-      <Button ref={trigger} type="button" variant="outline" size="sm" className="h-11 min-w-11 md:h-8 md:min-w-0" aria-label="Open commands ⌘K" aria-haspopup="dialog" aria-expanded={open || help} aria-keyshortcuts="Control+K Meta+K" onClick={() => setOpen(true)}>
+      <Button type="button" variant="outline" size="sm" className="h-11 min-w-11 md:h-8 md:min-w-0" aria-label="Open commands ⌘K" aria-haspopup="dialog" aria-expanded={open || help} aria-keyshortcuts="Control+K Meta+K" onClick={() => setOpen(true)}>
         <CommandIcon aria-hidden />
         <span className="hidden sm:inline">Commands</span>{" "}<kbd aria-hidden="true" className="hidden sm:inline ml-2 text-xs">⌘K</kbd>
       </Button>
@@ -106,9 +113,10 @@ export function CommandPalette() {
                 key={command.id}
                 disabled={command.enabled?.() === false}
                 onSelect={() => {
+                  // Close first: an open dialog pulls focus back from a
+                  // command that moves it (#543).
+                  flushSync(() => setOpen(false));
                   command.run();
-                  setOpen(false);
-                  setHelp(false);
                 }}
               >
                 {command.label}
@@ -120,7 +128,7 @@ export function CommandPalette() {
           )}
         </CommandList>
       </CommandDialog>
-      {tasks && <Suspense fallback={null}><WorkflowSearch open={tasks} onOpenChange={isOpen => { setTasks(isOpen); if (!isOpen) requestAnimationFrame(() => trigger.current?.focus()); }} onReturn={() => trigger.current?.focus()} /></Suspense>}
+      {tasks && <Suspense fallback={null}><WorkflowSearch open={tasks} onOpenChange={setTasks} /></Suspense>}
     </>
   );
 }

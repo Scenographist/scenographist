@@ -375,6 +375,25 @@ it("moves a focus ring with the arrow keys, collapses and expands scenes, and op
   expect(within(await screen.findByRole("dialog")).getByText(/Job run-0000/)).toBeTruthy();
 });
 
+it("keeps its arrow keys and Enter after a dialog closed with nothing focused before (#543)", async () => {
+  serve({ "/api/jobs/tree": tree([group("s1", "Lobby", [job({ id: "run-00001", status: "running" })])]) });
+  withClient(<main><RenderQueue /></main>);
+  const scene = await screen.findByRole("button", { name: "Toggle Lobby" });
+  const main = screen.getByRole("main");
+  for (const [open, close] of [["?", "Escape"], ["k", "Escape"], ["k", "k"]]) {
+    for (const key of [open, close]) press(key, { ctrlKey: key === "k" });
+    await waitFor(() => expect(document.activeElement).toBe(main));
+    press("ArrowDown");
+    expect(document.activeElement).toBe(scene);
+    act(() => scene.blur());
+  }
+  for (const key of ["?", "Escape"]) press(key);
+  await waitFor(() => expect(document.activeElement).toBe(main));
+  const expanded = scene.getAttribute("aria-expanded");
+  press("Enter");
+  expect(scene.getAttribute("aria-expanded")).toBe(expanded === "true" ? "false" : "true");
+});
+
 it("R retries the selected failed job through the same cost confirmation", async () => {
   serve({ "/api/jobs/tree": tree([group("s1", "Lobby", [job({ id: "fail-0001", objectName: "Sofa", status: "failed", retryCost: 2 })])]) });
   withClient(<RenderQueue />);
@@ -434,6 +453,30 @@ async function openCollapsed(text: string) {
   fireEvent.click(await screen.findByRole("button", { name: "Toggle Lobby" }));
   fireEvent.click((await screen.findByText(text)).closest("tr")!);
 }
+
+it("keeps the recorded estimate and outputs visible without offering retries for an uncertain provider outcome", async () => {
+  serve({
+    "/api/jobs/tree": tree([group("s1", "Lobby", [job({
+      id: "hold-0001", status: "failed", reconciliationRequired: true, cost: 7, retryCost: null,
+    })])]),
+    "/api/generate/jobs/hold-0001/detail": detail({
+      id: "hold-0001", reconciliationRequired: true,
+      outputs: [{ key: "historical.glb", url: "/api/assets/historical.glb", provenance: "visual only" }],
+    }),
+  });
+  withClient(<RenderQueue />);
+  await screen.findByRole("button", { name: "Toggle Lobby" });
+  expect((screen.getByRole("button", { name: /Retry all eligible · 0/ }) as HTMLButtonElement).disabled).toBe(true);
+  await openCollapsed("hold-000");
+  const panel = within(await screen.findByRole("dialog"));
+  expect(panel.getByText(/Reconcile the existing job and its charge/)).toBeTruthy();
+  expect(panel.getByText("7")).toBeTruthy();
+  expect(panel.queryByRole("button", { name: /^Retry/ })).toBeNull();
+  await panel.findByRole("tab", { name: /Outputs/ });
+  press("3");
+  expect((await panel.findByRole("link", { name: "Open output" })).getAttribute("href")).toBe("/api/assets/historical.glb");
+  expect(calls.filter((call) => call.method === "POST")).toEqual([]);
+});
 
 it("#159: the status filter offers blocked, interrupted and cancelled, and stopped jobs show their reason", async () => {
   serve({

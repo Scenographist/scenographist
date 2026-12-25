@@ -2,8 +2,9 @@
 // emulated bindings, generated keys, signed posts. Nothing here reaches a
 // network, a Cloudflare account or a production binding.
 
-import { generateKeyPairSync, randomBytes, type KeyObject } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
 import { encodePublicKey, signIngestionRequest } from '../../scripts/intelligence/authority.mjs';
+import { admissionId, unsignedDigest } from '../../scripts/intelligence/schemas.mjs';
 import { depsFor, type Env } from '../src/index.ts';
 import { handleIngest, type IngestDeps } from '../src/ingest.ts';
 import type { KeysBinding } from '../src/stores.ts';
@@ -78,6 +79,14 @@ export function rig({ released = true, migrationCount }: { released?: boolean; m
   };
   if (released) r.release();
   return r;
+}
+
+/** A golden admission or generation as `keyId` would have signed it: that key is the reviewer throughout. `edit` changes it before signing. */
+export function signedDecision(r: Rig, path: string, { keyId = 'reviewer-k1', edit }: { keyId?: string; edit?: (doc: Record<string, any>) => void } = {}): Record<string, any> {
+  const doc = JSON.parse(golden(path).replaceAll('reviewer-01', keyId)) as Record<string, any>;
+  edit?.(doc);
+  if (doc.subject) doc.id = admissionId(doc);
+  return { ...doc, signature: { keyId, algorithm: 'Ed25519', value: sign(null, Buffer.from(unsignedDigest(doc)), r.pairs[keyId].privateKey).toString('base64url') } };
 }
 
 export const body = async (res: Response) => (await res.json()) as Record<string, any>;

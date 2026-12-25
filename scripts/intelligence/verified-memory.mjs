@@ -4,12 +4,14 @@ import { AdmissionError, effectiveRights } from './admission.mjs';
 import { compareGenerations, discoverGaps, progress, routeResearch, validateCurriculum } from './curriculum.mjs';
 import {
   LIMITS, SCHEMAS, buildGeneration, consolidate, digest, emptyStore, evaluateLongitudinal,
-  install, isRevoked, lineage, revoke, rollback, validateGeneration,
+  install, isRevoked, lineage, revoke, rollback, validateEntry, validateGeneration,
 } from './memory.mjs';
 import { recordDigest, validate } from './schemas.mjs';
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
+/** A string only: a pattern alone also accepts null and ['name'], which then equals no principal. */
+const isId = (value) => typeof value === 'string' && ID.test(value);
 const denied = (code) => ({ ok: false, code });
 const subjectOf = (repair) => ({ kind: 'repair', digest: recordDigest(repair) });
 const approvedFor = (admission, purpose) => effectiveRights(admission)[purpose] === 'granted';
@@ -34,7 +36,7 @@ export class VerifiedMemory {
   #promotions = new Set();
   #limits;
 
-  constructor({ authority, qualificationOf, evaluationOf, repository, baselineSha, tasks, curriculum, limits = {} }) {
+  constructor({ authority, qualificationOf, evaluationOf, repository, baselineSha, tasks, curriculum, limits = {}, saved }) {
     const root = buildGeneration({ parent: null, round: 0, baseSha: baselineSha, entries: [] });
     const taskIds = new Set(tasks.map((task) => task.id));
     const validTasks = tasks.length <= 10_000 && taskIds.size === tasks.length && tasks.every((task) =>
@@ -56,6 +58,40 @@ export class VerifiedMemory {
     this.#store = install(this.#store, root.generation, {
       schema: SCHEMAS.decision, candidate: root.generation.digest, outcome: 'promote',
     }, []).store;
+    if (saved) this.#restore(structuredClone(saved));
+  }
+
+  /**
+   * Everything a restart must not forget, as plain data: entries with their repair
+   * records, generations, revocations, learner levels and the receipts already used.
+   * memory-store.mjs keeps it on disk.
+   */
+  snapshot() {
+    return structuredClone({
+      repository: this.#repository, tasks: this.#tasks, curriculumDigest: recordDigest(this.#curriculum), admissionEpoch: this.#admissionEpoch,
+      entries: [...this.#entries.values()], store: this.#store, learner: this.#learner,
+      measured: [...this.#measured], promotions: [...this.#promotions],
+    });
+  }
+
+  /** A saved state for the same repository and baseline. Rights are not taken from it: the next call checks every admission again. */
+  #restore(saved) {
+    const { store, entries, tasks } = saved;
+    if (saved.repository !== this.#repository || store.approvedRoot !== this.#store.approvedRoot) throw new TypeError('saved memory has another repository or baseline');
+    // Tasks may be added. Changing or dropping one could make a task a repair was learned from count as fresh.
+    const now = new Map(this.#tasks.map((task) => [task.id, recordDigest(task)]));
+    if (!tasks.every((task) => now.get(task.id) === recordDigest(task))) throw new TypeError('a saved task was changed or removed');
+    // The rules may have moved on since this was written.
+    const usable = entries.every(({ entry, repair }) => validateEntry(entry).length === 0 && validate('repair', repair).length === 0 && entry.evidence.repair === repair.id) &&
+      Object.entries(store.generations).every(([id, generation]) => id === generation.digest && validateGeneration(generation).length === 0);
+    if (!usable) throw new TypeError('saved memory does not pass the current checks');
+    this.#store = store;
+    this.#entries = new Map(entries.map((item) => [item.entry.id, item]));
+    this.#admissionEpoch = saved.admissionEpoch;
+    this.#measured = new Set(saved.measured);
+    this.#promotions = new Set(saved.promotions);
+    // Levels are only meaningful for the curriculum they were measured against.
+    this.#learner = saved.curriculumDigest === recordDigest(this.#curriculum) ? saved.learner : {};
   }
 
   #admission(id) {
@@ -79,9 +115,9 @@ export class VerifiedMemory {
     const { digest: qualificationDigest, ...body } = qualification;
     if (qualificationDigest !== recordDigest(body)) return denied('invalid-qualification');
     const proof = this.#qualificationOf(qualificationDigest);
-    if (!proof || !ID.test(proof.verifier ?? '') || !Array.isArray(proof.sourceTasks) ||
+    if (!proof || !isId(proof.verifier) || !Array.isArray(proof.sourceTasks) ||
         proof.sourceTasks.length > LIMITS.sourceTasks || new Set(proof.sourceTasks).size !== proof.sourceTasks.length ||
-        !proof.sourceTasks.every((id) => ID.test(id))) return denied('untrusted-qualification');
+        !proof.sourceTasks.every(isId)) return denied('untrusted-qualification');
 
     const admission = this.#admission(admissionId);
     const subject = subjectOf(repair);
@@ -89,6 +125,10 @@ export class VerifiedMemory {
         admission.subject.digest !== subject.digest || admission.testedSha !== repair.testedSha ||
         admission.repository !== repair.repository) return denied('admission-or-rights');
     if (proof.verifier === admission.producer.principal || proof.verifier === admission.reviewer.principal) {
+      return denied('not-independent');
+    }
+    // Who wrote the patch, when the proof says (learning-loop.mjs): not the reviewer who approved it, nor its verifier.
+    if (proof.author !== undefined && (!isId(proof.author) || proof.author === admission.reviewer.principal || proof.author === proof.verifier)) {
       return denied('not-independent');
     }
 
@@ -103,7 +143,7 @@ export class VerifiedMemory {
     if (!this.#entries.has(entry.id) && this.#entries.size >= LIMITS.entries) return denied('capacity');
     const current = this.#entries.get(entry.id);
     if (current && current.admissionId !== admissionId) return denied('admission-conflict');
-    this.#entries.set(entry.id, { entry, admissionId, admissionDigest: recordDigest(admission) });
+    this.#entries.set(entry.id, { entry, admissionId, admissionDigest: recordDigest(admission), repair: structuredClone(repair), author: proof.author });
     return { ok: true, entry: structuredClone(entry) };
   }
 
@@ -167,6 +207,17 @@ export class VerifiedMemory {
     return structuredClone(this.#store.generations[this.#store.active]);
   }
 
+  /** The promoted knowledge in use, with the admission, repair record and patch author (when known) behind each entry. Null for the empty baseline. */
+  approved() {
+    if (!this.#refresh()) return null;
+    const { digest: id, baseSha, entries } = this.#store.generations[this.#store.active];
+    if (!entries.length || !entries.every((entry) => this.#eligible(entry, 'repair-guidance'))) return null;
+    return { digest: id, baseSha, entries: entries.map((entry) => {
+      const { admissionId, repair, author } = this.#entries.get(entry);
+      return { admissionId, evidence: structuredClone(repair), author };
+    }) };
+  }
+
   promote(generation, receiptDigest) {
     if (!this.#refresh()) return denied('stale-authority');
     const parent = this.#store.generations[this.#store.active];
@@ -222,10 +273,12 @@ export class VerifiedMemory {
   }
 
   // Invoked only by the supervising operator. The candidate API omits this method.
-  rollback(target) {
+  // `before` runs once the target is known to be valid; if it throws, the memory has not moved.
+  rollback(target, before) {
     if (!this.#refresh()) return denied('stale-authority');
     const result = rollback(this.#store, target);
     if (result.problems.length) return denied('invalid-rollback');
+    before?.();
     this.#store = result.store;
     this.#learner = {};
     this.#measured.clear();

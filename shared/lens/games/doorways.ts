@@ -1,0 +1,99 @@
+/**
+ * Doors cut the walls they belong to (#377, #562). A door is an opening whose
+ * type is "door" and whose parent is a visible wall box. It cuts the wall's
+ * whole thickness, so a player can walk through and the exported wall shows
+ * the hole. A window stays solid: a player should not pass through glass.
+ */
+import { objectBox, type SceneObject } from "../../scene";
+import { openingType, rotate, type Vec3 } from "../geometry";
+
+/** A rectangle on a wall's face, in the wall's own frame, metres from its centre. */
+export interface FaceRect { s0: number; s1: number; y0: number; y1: number }
+export interface WallCut {
+  /** The wall's long axis on plan; the other one is its thickness. */
+  along: "x" | "z";
+  /** Edges of the grid the holes make on the face, and which cells are still wall. */
+  s: number[];
+  y: number[];
+  solid: boolean[][];
+}
+const EPS = 1e-6;
+const axes: Vec3[] = [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }];
+const dot = (a: Vec3, b: Vec3) => a.x * b.x + a.y * b.y + a.z * b.z;
+const isDoor = (o: SceneObject) => o.visible && o.kind === "opening" && openingType(o) === "door";
+
+/** The door on the wall's face, or null when it is turned out of the wall or misses it. */
+function hole(wall: SceneObject, door: SceneObject, along: "x" | "z"): FaceRect | null {
+  const w = axes.map((a) => rotate(a, wall.rotation)), d = axes.map((a) => rotate(a, door.rotation));
+  const turn = w.map((a) => d.map((b) => Math.abs(dot(a, b))));
+  if (turn.some((row) => row.some((n) => n > EPS && n < 1 - EPS))) return null;
+  const size = [door.size.width / 2, door.size.height / 2, door.size.depth / 2];
+  const half = turn.map((row) => row.reduce((sum, n, i) => sum + Math.round(n) * size[i], 0));
+  const offset = { x: door.position.x - wall.position.x, y: door.position.y - wall.position.y, z: door.position.z - wall.position.z };
+  const at = w.map((a) => dot(a, offset));
+  const [s, t] = along === "x" ? [0, 2] : [2, 0];
+  const length = along === "x" ? wall.size.width : wall.size.depth, thickness = along === "x" ? wall.size.depth : wall.size.width;
+  if (Math.abs(at[t]) >= half[t] + thickness / 2 - EPS) return null;
+  const rect = {
+    s0: Math.max(-length / 2, at[s] - half[s]), s1: Math.min(length / 2, at[s] + half[s]),
+    y0: Math.max(-wall.size.height / 2, at[1] - half[1]), y1: Math.min(wall.size.height / 2, at[1] + half[1]),
+  };
+  return rect.s1 - rect.s0 > EPS && rect.y1 - rect.y0 > EPS ? rect : null;
+}
+const edges = (limit: number, values: number[]) =>
+  [-limit, ...values, limit].sort((a, b) => a - b).filter((v, i, all) => i === 0 || v - all[i - 1] > EPS);
+
+/** Every cut wall by ID, and which wall each cutting door belongs to. */
+export function doorCuts(objects: SceneObject[]) {
+  const byId = new Map(objects.map((o) => [o.id, o]));
+  const holes = new Map<string, { door: string; rect: FaceRect }[]>();
+  for (const door of objects.filter(isDoor)) {
+    const wall = door.parentId ? byId.get(door.parentId) : undefined;
+    if (!wall?.visible || wall.kind !== "wall" || wall.asset) continue;
+    const rect = hole(wall, door, wall.size.width >= wall.size.depth ? "x" : "z");
+    if (rect) holes.set(wall.id, [...(holes.get(wall.id) ?? []), { door: door.id, rect }]);
+  }
+  const walls = new Map<string, WallCut>(), doors = new Map<string, string>();
+  holes.forEach((list, id) => {
+    const wall = byId.get(id)!, along = wall.size.width >= wall.size.depth ? "x" as const : "z" as const;
+    const s = edges((along === "x" ? wall.size.width : wall.size.depth) / 2, list.flatMap(({ rect }) => [rect.s0, rect.s1]));
+    const y = edges(wall.size.height / 2, list.flatMap(({ rect }) => [rect.y0, rect.y1]));
+    const solid = s.slice(1).map((s1, i) => y.slice(1).map((y1, j) => {
+      const cs = (s[i] + s1) / 2, cy = (y[j] + y1) / 2;
+      return !list.some(({ rect: r }) => cs > r.s0 && cs < r.s1 && cy > r.y0 && cy < r.y1);
+    }));
+    // A door as large as its wall leaves nothing to build; keep the wall and report it.
+    if (!solid.some((column) => column.some(Boolean))) return;
+    walls.set(id, { along, s, y, solid });
+    for (const { door } of list) doors.set(door, id);
+  });
+  return { walls, doors };
+}
+
+/** The wall that is left, as few boxes as the holes allow: full-height piers, then what is over and under a door. */
+export function wallPieces({ s, y, solid }: WallCut): FaceRect[] {
+  const out: FaceRect[] = [];
+  for (let i = 0; i < solid.length; ) {
+    let end = i + 1;
+    while (end < solid.length && solid[end].every((v, j) => v === solid[i][j])) end++;
+    for (let j = 0; j < solid[i].length; ) {
+      if (!solid[i][j]) { j++; continue; }
+      const from = j;
+      while (j < solid[i].length && solid[i][j]) j++;
+      out.push({ s0: s[i], s1: s[end], y0: y[from], y1: y[j] });
+    }
+    i = end;
+  }
+  return out;
+}
+
+/** Doors that stand in a visible wall and do not cut it, so a player is stopped. */
+export function blockedDoors(objects: SceneObject[]): SceneObject[] {
+  const { doors } = doorCuts(objects);
+  const walls = objects.filter((o) => o.visible && o.kind === "wall").map((o) => objectBox(o));
+  return objects.filter((o) => {
+    if (!isDoor(o) || doors.has(o.id)) return false;
+    const b = objectBox(o);
+    return walls.some((w) => (["x", "y", "z"] as const).every((k) => Math.min(b.max[k], w.max[k]) - Math.max(b.min[k], w.min[k]) > EPS));
+  });
+}

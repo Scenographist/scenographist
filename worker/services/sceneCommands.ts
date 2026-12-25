@@ -13,6 +13,7 @@ import { id, now, objectId as newObjectId } from "../lib/ids";
 import { assistanceModelDecision } from "./assistanceModels";
 import { gatewayOptions } from "./generation";
 import { readScene, createTake } from "./takes";
+import { carryMounted } from "../../shared/lens/stage/mounting";
 import { writeScene, sceneRequest } from "./scene";
 import { candidateCredits, candidateProvider, dressableObject, newCandidate } from "./dress";
 import { quoteJob } from "./jobs";
@@ -35,6 +36,7 @@ import {
   sceneTools,
   type ToolCall,
 } from "../../shared/scene-tools";
+import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { UNDRESSED_KINDS, type Quality } from "../../shared/dress";
 
 /* ------------------------------------------------------------------ rows */
@@ -238,8 +240,11 @@ export function planCommands(
         objectIds: [opId],
       });
     let next: Scene;
+    let along = 0;
     try {
-      next = applyOps(scene, [op]);
+      const full = carryMounted(scene, [op]);
+      along = new Set(full.slice(1).flatMap((o) => ("id" in o && o.id !== opId ? [o.id] : []))).size;
+      next = applyOps(scene, full);
     } catch (e) {
       if (e instanceof SceneValidationError) return blocked(opId, object?.name ?? opId, e.violations[0]);
       return blocked(opId, object?.name ?? opId, {
@@ -267,7 +272,7 @@ export function planCommands(
       changes,
       credits: 0,
       free: true,
-      summary: rowSummary({ tool: tool.name, objectName, changes, credits: 0 }),
+      summary: rowSummary({ tool: tool.name, objectName: along ? `${objectName} with ${along} fixture${along === 1 ? "" : "s"}` : objectName, changes, credits: 0 }),
     });
   });
   return { rows, discarded };
@@ -462,26 +467,97 @@ async function sceneError(response: Response, fallback: string) {
  * take and record the command.
  */
 export type CommandSource = "rail" | "mcp";
+/** A retried apply sends the same operation id, and the revision its preview was checked against (#552). */
+export interface CommandGuard {
+  operationId: string;
+  baseRevision: number;
+}
+export interface CommandInput {
+  instruction: string;
+  calls: ToolCall[];
+  guard?: CommandGuard;
+}
+
+/** The same request always gets the same command id, so the primary key admits it once. */
+const guardedId = async (userId: string, sceneId: string, input: CommandInput) =>
+  `cmd-${(await sha256Hex(canonicalJson({ userId, sceneId, ...input }))).slice(0, 32)}`;
+
+async function sceneLog(env: Env, userId: string, sceneId: string, since: number) {
+  const response = await sceneRequest(env, userId, sceneId, `/log?since=${since}`);
+  if (!response.ok) throw await sceneError(response, "Could not read the scene history");
+  return (await response.json()) as SceneLog[];
+}
+
+export interface AppliedCommand {
+  command: CommandRecord;
+  summary: string;
+  takeId: string | null;
+  takeName: string | null;
+  jobs: string[];
+  rows: Omit<OperationRow, "op">[];
+  /** An earlier delivery of the same request applied it; this one wrote nothing. */
+  replayed: boolean;
+}
+
+/** What an earlier delivery of this request recorded, or null. Nothing is written or charged. */
+async function appliedCommand(env: Env, userId: string, commandId: string): Promise<AppliedCommand | null> {
+  const row = await env.DB.prepare(
+    `SELECT c.*, t.name AS take_name, t.summary AS take_summary FROM scene_commands c
+     LEFT JOIN takes t ON t.id = c.take_id WHERE c.id = ? AND c.user_id = ?`,
+  )
+    .bind(commandId, userId)
+    .first<CommandRow & { take_name: string | null; take_summary: string | null }>();
+  if (!row) return null;
+  return {
+    command: toCommand(row),
+    summary: row.take_summary ?? "",
+    takeId: row.take_id,
+    takeName: row.take_name,
+    jobs: [],
+    rows: [],
+    replayed: true,
+  };
+}
+
 export async function applyCommand(
   env: Env,
   userId: string,
   sceneId: string,
-  input: { instruction: string; calls: ToolCall[] },
+  input: CommandInput,
   source: CommandSource = "rail",
-) {
-  const scene = await readScene(env, userId, sceneId);
+): Promise<AppliedCommand> {
+  const { guard } = input;
+  const commandId = guard ? await guardedId(userId, sceneId, input) : id("cmd");
+  if (guard) {
+    const earlier = await appliedCommand(env, userId, commandId);
+    if (earlier) return earlier;
+  }
+  let scene = await readScene(env, userId, sceneId);
+  // The batch committed but its command row did not: finish that delivery
+  // instead of applying the batch again.
+  let batchRevision: number | null = null;
+  if (guard && scene.revision !== guard.baseRevision) {
+    const [next] = await sceneLog(env, userId, sceneId, guard.baseRevision);
+    if (next?.revision !== guard.baseRevision + 1 || next.commandId !== commandId)
+      throw new ApiError(409, "The scene changed since this preview. Send the request again to check it.", {
+        revision: scene.revision,
+      });
+    batchRevision = next.revision;
+  }
+  const resumed = batchRevision !== null;
   const context = await planContext(env, userId, scene, input.calls);
   const { rows, discarded } = planCommands(scene, input.calls, null, context);
   if (discarded) throw badRequest("A selected call does not match its tool");
   const blocked = rows.filter((r): r is BlockedRow => r.kind === "blocked");
-  if (blocked.length)
+  // A resumed command was checked before its batch committed.
+  if (blocked.length && !resumed)
     throw new ApiError(
       422,
       blocked[0].reason,
       blocked.map((b) => b.violation ?? { code: "invalid-operation", message: b.reason, objectIds: [b.objectId] }),
     );
   const operations = rows.filter((r): r is OperationRow => r.kind === "operation");
-  const ops = operations.flatMap((r) => (r.op ? [r.op] : []));
+  const ops = carryMounted(scene, operations.flatMap((r) => (r.op ? [r.op] : [])));
   const regenerate = operations.filter((r) => !r.op);
   // Refuse before any write when a provider is not configured.
   for (const r of regenerate) {
@@ -494,39 +570,49 @@ export async function applyCommand(
     } as never);
   }
 
-  let batchRevision: number | null = null;
-  let current = scene;
-  if (ops.length) {
-    const response = await writeScene(env, userId, sceneId, { baseRevision: scene.revision, ops }, source, "drawn");
+  if (ops.length && !resumed) {
+    const response = await writeScene(
+      env, userId, sceneId, { baseRevision: scene.revision, ops }, source, "drawn", guard && commandId,
+    );
+    // Another delivery of this request may have committed since the read above.
+    // The revision has moved, so this call answers from what is recorded. A 409
+    // at the same revision is a refusal, such as a direct edit of a CAD part.
+    if (guard && response.status === 409 && (await readScene(env, userId, sceneId)).revision !== scene.revision)
+      return applyCommand(env, userId, sceneId, input, source);
     if (!response.ok) throw await sceneError(response, "The scene refused the command");
-    current = (await response.json()) as Scene;
-    batchRevision = current.revision;
+    scene = (await response.json()) as Scene;
+    batchRevision = scene.revision;
   }
+  // Recorded before any job starts: only the delivery that inserts this row
+  // may start paid work, so a duplicate or a retry never charges again.
+  const recorded = await env.DB.prepare(
+    `INSERT INTO scene_commands (id, scene_id, user_id, instruction, batch_revision, credits_charged, take_id, created_at)
+     VALUES (?, ?, ?, ?, ?, 0, NULL, ?) ON CONFLICT(id) DO NOTHING`,
+  )
+    .bind(commandId, sceneId, userId, input.instruction, batchRevision, now())
+    .run();
+  if (!recorded.meta.changes) return (await appliedCommand(env, userId, commandId))!;
+
   const jobs = [];
   for (const r of regenerate) {
-    const object = current.objects.find((o) => o.id === r.objectId);
+    const object = scene.objects.find((o) => o.id === r.objectId);
     if (!object) continue;
     jobs.push(
-      await newCandidate(env, userId, current, object, {
+      await newCandidate(env, userId, scene, object, {
         quality: (r.call.input.quality as Quality) ?? "draft",
         ...(typeof r.call.input.prompt === "string" ? { prompt: r.call.input.prompt } : {}),
       }),
     );
+    await env.DB.prepare("UPDATE scene_commands SET credits_charged = credits_charged + ? WHERE id = ?")
+      .bind(jobs[jobs.length - 1].costCredits ?? 0, commandId)
+      .run();
   }
-  const creditsCharged = jobs.reduce((s, j) => s + (j.costCredits ?? 0), 0);
   const summary = operations.map((r) => r.summary).join("; ");
   const take = await createTake(env, userId, sceneId, {
     name: input.instruction.slice(0, 200),
     summary: summary.slice(0, 300),
   });
-  const commandId = id("cmd"),
-    createdAt = now();
-  await env.DB.prepare(
-    `INSERT INTO scene_commands (id, scene_id, user_id, instruction, batch_revision, credits_charged, take_id, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  )
-    .bind(commandId, sceneId, userId, input.instruction, batchRevision, creditsCharged, take.id, createdAt)
-    .run();
+  await env.DB.prepare("UPDATE scene_commands SET take_id = ? WHERE id = ?").bind(take.id, commandId).run();
   return {
     command: await getCommand(env, userId, commandId),
     summary,
@@ -534,6 +620,7 @@ export async function applyCommand(
     takeName: take.name,
     jobs: jobs.map((j) => j.id),
     rows: operations.map(({ op: _op, ...r }) => r),
+    replayed: false,
   };
 }
 
@@ -570,31 +657,55 @@ export function replay(snapshot: Scene, entries: Pick<SceneLog, "ops">[]): Scene
 }
 
 const opTarget = (op: SceneOp) => (op.type === "add" ? op.object.id : "id" in op ? op.id : null);
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Object fields a command can change. */
+const COMMAND_FIELDS = ["position", "size", "rotation", "material"] as const;
 
 /**
- * The operations that return each object the batch touched to its state
- * before the batch: position, size, rotation and material, and presence.
+ * The operations that undo a batch: each field it changed goes back to its
+ * value before the batch, and added or removed objects are removed or put back.
+ * `conflicts` names every object where that would discard a later edit: the
+ * field no longer holds the command's value, an added object was edited or
+ * given children, or an object was removed or put back since.
  */
-export function inverseOps(before: Scene, current: Scene, batch: SceneOp[]): SceneOp[] {
+export function inverseOps(before: Scene, applied: Scene, current: Scene, batch: SceneOp[]) {
   const ids = [...new Set(batch.map(opTarget).filter((id): id is string => !!id))];
-  const prev = new Map(before.objects.map((o) => [o.id, o]));
-  const now = new Map(current.objects.map((o) => [o.id, o]));
+  const index = (scene: Scene) => new Map(scene.objects.map((o) => [o.id, o]));
+  const prev = index(before), done = index(applied), now = index(current);
+  const comparable = ({ provenance: _p, ...object }: SceneObject) => canonicalJson(object);
+  const conflicts: { id: string; name: string }[] = [];
   const removes: SceneOp[] = [],
     adds: SceneOp[] = [],
     edits: SceneOp[] = [];
   for (const id of ids) {
     const a = prev.get(id),
-      b = now.get(id);
-    if (!a && b) removes.push({ type: "remove", id });
-    else if (a && !b) {
+      b = done.get(id),
+      c = now.get(id);
+    const conflict = () => conflicts.push({ id, name: (c ?? b ?? a)?.name ?? id });
+    if (!a && !b) continue;
+    if (!a) {
+      const children = current.objects.some((o) => o.parentId === id && done.get(o.id)?.parentId !== id);
+      // Already removed by someone: nothing is left to undo.
+      if (c && (children || comparable(c) !== comparable(b!))) conflict();
+      else if (c) removes.push({ type: "remove", id });
+    } else if (!b) {
       const { provenance: _p, ...object } = a;
-      adds.push({ type: "add", object: object as SceneObjectInput });
-    } else if (a && b) {
-      if (!same(a.position, b.position)) edits.push({ type: "move", id, position: a.position });
-      if (!same(a.size, b.size)) edits.push({ type: "resize", id, size: a.size });
-      if (!same(a.rotation, b.rotation)) edits.push({ type: "rotate", id, rotation: a.rotation });
-      if (a.material !== b.material) edits.push({ type: "set material", id, material: a.material });
+      if (c) conflict();
+      else adds.push({ type: "add", object: object as SceneObjectInput });
+    } else {
+      // A bar's height and length go with its transform (#847), so they come back with it.
+      const fields = a.kind === "lighting_position" ? [...COMMAND_FIELDS, "params" as const] : COMMAND_FIELDS;
+      const changed = fields.filter((field) => canonicalJson(a[field]) !== canonicalJson(b[field]));
+      if (!changed.length) continue;
+      if (!c || changed.some((field) => canonicalJson(c[field]) !== canonicalJson(b[field]))) {
+        conflict();
+        continue;
+      }
+      if (changed.includes("position")) edits.push({ type: "move", id, position: a.position });
+      if (changed.includes("size")) edits.push({ type: "resize", id, size: a.size });
+      if (changed.includes("rotation")) edits.push({ type: "rotate", id, rotation: a.rotation });
+      if (changed.includes("params")) edits.push({ type: "set params", id, params: a.params });
+      if (changed.includes("material")) edits.push({ type: "set material", id, material: a.material });
     }
   }
   // Parents before children when re-adding.
@@ -604,13 +715,14 @@ export function inverseOps(before: Scene, current: Scene, batch: SceneOp[]): Sce
       order.indexOf((x as { object: { id: string } }).object.id) -
       order.indexOf((y as { object: { id: string } }).object.id),
   );
-  return [...removes, ...adds, ...edits];
+  return { ops: [...removes, ...adds, ...edits], conflicts };
 }
 
 /**
  * Undo: rebuild the scene before the batch from the latest take at or before
  * it plus the #3 log, then send the inverse as one new batch with the batch's
- * own source ("rail", or "mcp" for a command applied through #21). A second undo returns 409, as does a batch that has left the log.
+ * own source ("rail", or "mcp" for a command applied through #21). If a later
+ * edit changed what the command changed, the whole undo is refused (#552). A second undo returns 409, as does a batch that has left the log.
  * Credits spent on regenerate rows are not refunded and their jobs remain.
  */
 export async function undoCommand(env: Env, userId: string, commandId: string) {
@@ -634,15 +746,19 @@ export async function undoCommand(env: Env, userId: string, commandId: string) {
         .first<{ snapshot: string; scene_revision: number }>();
       const tooOld = new ApiError(409, "This command has left the scene's history; restore a take instead");
       if (!take) throw tooOld;
-      const response = await sceneRequest(env, userId, row.scene_id, `/log?since=${take.scene_revision}`);
-      if (!response.ok) throw await sceneError(response, "Could not read the scene history");
-      const log = ((await response.json()) as SceneLog[]).filter((e) => e.revision <= batchRevision);
+      const log = (await sceneLog(env, userId, row.scene_id, take.scene_revision)).filter((e) => e.revision <= batchRevision);
       const expected = batchRevision - take.scene_revision;
       if (log.length !== expected || log.some((e, i) => e.revision !== take.scene_revision + 1 + i)) throw tooOld;
       const batch = log[log.length - 1];
       if (batch.source !== "rail" && batch.source !== "mcp") throw tooOld;
       const before = replay(JSON.parse(take.snapshot) as Scene, log.slice(0, -1));
-      const ops = inverseOps(before, current, batch.ops);
+      const { ops, conflicts } = inverseOps(before, replay(before, [batch]), current, batch.ops);
+      if (conflicts.length)
+        throw new ApiError(
+          409,
+          `${[...new Set(conflicts.map((o) => o.name))].join(", ")} changed after this command. Nothing was undone, so the later edit is kept.`,
+          { objectIds: conflicts.map((o) => o.id) },
+        );
       if (ops.length) {
         const write = await writeScene(
           env,

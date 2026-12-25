@@ -94,12 +94,14 @@ jobs:
       # SCENO-INT-13 (#593): receipt with parser and application receivers kept apart; extra negative controls.
       - run: python -I scripts/intelligence/domain/mvr/collect.py test-results/mvr --out test-results/mvr-receipt.json --revision "$(git rev-parse HEAD)"
       - run: node scripts/intelligence/domain/mvr/validate.mjs test-results/mvr-receipt.json --root . --archives test-results/mvr --sha "$(git rev-parse HEAD)"
+      # The same receipt as a shared domain-receipt record (#583). Exits non-zero unless it passed.
+      - run: node scripts/intelligence/domain-envelopes.mjs test-results/mvr-receipt.json --archives test-results/mvr --out test-results/domain-receipts --tested-sha "$(git rev-parse HEAD)"
       - run: MVR_PYTHON=python node --test scripts/intelligence/domain/mvr/*.test.mjs
   validate:
     runs-on: ubuntu-latest
     needs: changes
     if: needs.changes.outputs.full == 'true'
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -127,10 +129,14 @@ jobs:
       # sidecar below; the extra reporter does not change the exit code (#588).
       - run: npm run test:worker -- --reporter=default --reporter=json --outputFile.json=test-results/vitest-worker.json && npm run test:client -- --reporter=default --reporter=json --outputFile.json=test-results/vitest-client.json
       - run: node --import tsx --test scripts/security-smoke.test.mjs
+      # #388/#448 node agent, posture and cancellation: local fixtures, no GPU lease.
+      - run: node --import tsx --test native/agent/*.test.ts
       # #415 offline cloud pilot: fixture-only (fake provider, fake clock), no GPU or network.
       - run: node --import tsx --test native/cloud/*.test.ts
       # #391/#392: CPU image and recovery parity. No device setup or external decoder.
-      - run: node --import tsx --test native/render/backend-compare.test.ts native/render/image-fixtures.test.ts native/render/kernel-corpus.test.ts
+      - run: node --import tsx --test native/render/backend-compare.test.ts native/render/backend-spike.test.ts native/render/image-fixtures.test.ts native/render/kernel-corpus.test.ts
+      # #391/#392 still, shot recovery and agent recipes on the CPU reference; no external decoder.
+      - run: node --import tsx --test native/render/still-agent.test.ts native/render/shot.test.ts native/render/shot-agent.test.ts
       # SCENO-INT-14 (#594): GPU device and visual receipt; fixtures only, no GPU.
       - run: node --import tsx --test scripts/intelligence/domain/gpu/*.test.ts
       # SCENO-INT-12 (#592): audio timing and gain receipt against an independent reference; offline, software only.
@@ -139,6 +145,15 @@ jobs:
       - run: node --import tsx --test scripts/intelligence/domain/oracles/render-sim/*.test.ts
       # #620 audio interoperability oracles: integer time, offline render and MVR axes; no audio device.
       - run: node --import tsx --test scripts/intelligence/domain/oracles/audio-interop/*.test.ts
+      # #592, #620: build, replay, then write both audio payloads as shared domain-receipt records (#583).
+      - run: |
+          sha="$(git rev-parse HEAD)" d=scripts/intelligence/domain
+          mkdir -p test-results/domain-payloads
+          node --import tsx $d/audio/receipt.ts --out test-results/domain-payloads/audio.json
+          node --import tsx $d/audio/receipt.ts --verify test-results/domain-payloads/audio.json --sha "$sha"
+          node --import tsx $d/oracles/audio-interop/oracle.ts --out test-results/domain-payloads/audio-interop.json
+          node --import tsx $d/oracles/audio-interop/oracle.ts --verify test-results/domain-payloads/audio-interop.json --sha "$sha"
+          for p in audio audio-interop; do node scripts/intelligence/domain-envelopes.mjs "test-results/domain-payloads/$p.json" --out test-results/domain-receipts --tested-sha "$sha"; done
       - run: node --import tsx scripts/export-fixtures.ts test-results/export-validation
       - run: node scripts/export-validation/gltf.mjs test-results/export-validation
       # SCENO-INT-10 (#590): one domain receipt per GLB from the report above (not uploaded: the artifact allows *report.json only). Exits non-zero unless every receipt passed.
@@ -185,7 +200,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.full == 'true'
     # The single-job suite (195 cases in 61 files on 1d0bc38) ran past the
-    # 25-minute budget on main, so it runs as two Playwright shards in
+    # 25-minute budget on main, so it runs as three Playwright shards in
     # parallel. Each shard has a 35-minute budget (owner-approved headroom for
     # install/build time and software-renderer variance), one worker and every
     # per-test timeout and assertion unchanged.
@@ -193,18 +208,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
-    # Playwright splits by test count and puts the heavy default-worker files
-    # first, so an even split left shard 1 at 17.6-20.3 min and shard 2 at
-    # 11.3-13.0 min. 40:60 moves the boundary only; replaying six measured
-    # runs puts the slower shard at 13.8-16.4 min. Each shard first proves the
+        shard: [1, 2, 3]
+    # With two shards the slower one took 31-34 min of its 35 by 24 Dec 2026,
+    # and was cancelled at the limit several times with no failed test, so the
+    # owner approved a third on 25 Dec (docs/ci.md). Playwright splits by test
+    # count, not time; weights move the boundaries only. Replayed from measured
+    # times of the smallest and the largest open pull request, 34:34:32 puts
+    # the slowest shard at 21 min of tests in both. Each shard first proves the
     # split is an exact partition of Playwright's discovery with unchanged
     # per-test timeouts and skips; an ignored weight warns and falls back to
     # Playwright's even split. The matrix above is the one shard count: the
     # steps read strategy.job-total, and scripts/ci/shards.test.mjs fails if the
     # weight count or any denominator stops following it.
     env:
-      PWTEST_SHARD_WEIGHTS: '40:60'
+      PWTEST_SHARD_WEIGHTS: '34:34:32'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -215,7 +232,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node --test scripts/e2e-shards.test.mjs && node scripts/e2e-shards.mjs ${{ strategy.job-total }} --plan "$RUNNER_TEMP/shard-plan.json"
-      - run: bash scripts/ci/drop-microsoft-apt.sh && npx playwright install --with-deps chromium
+      - run: bash scripts/ci/playwright-install.sh chromium
       - run: npm run test:e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       # Fails on a missing, empty or all-skipped report, a duplicate id, an
       # unapproved skip, or executed ids that differ from this slot's plan.
@@ -271,16 +288,16 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node scripts/device/lanes.mjs --plan "$RUNNER_TEMP/device-plan.json"
-      - run: bash scripts/ci/drop-microsoft-apt.sh && npx playwright install --with-deps chromium
+      - run: bash scripts/ci/playwright-install.sh chromium
       - run: npm run test:device:software -- --trace off
       # Same strict report reconciliation as a normal shard; no all-skipped pass.
       # Raw packet/fixture files may contain local credentials; never upload them.
       - if: always()
         run: node scripts/e2e-diagnostics.mjs test-results/device-software-results.json test-results/device-software-summary.json --plan "$RUNNER_TEMP/device-plan.json" --shard 1 --summary "device packet SOFTWARE only"
 
-  # Keeps the existing `studio-e2e` check name: passes only when both shards pass.
-  # Passes when both shards pass, or when both were skipped on purpose because
-  # the pull request changes only docs Markdown (see docs/ci.md). Two green
+  # Keeps the existing `studio-e2e` check name: passes only when every shard passes.
+  # Passes when all shards pass, or when all were skipped on purpose because
+  # the pull request changes only docs Markdown (see docs/ci.md). Green
   # shards are then reconciled: same commit, run and assignment digest, one
   # result per matrix slot, every planned case completed exactly once.
   studio-e2e:
@@ -530,7 +547,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: bash scripts/ci/drop-microsoft-apt.sh && npx playwright install --with-deps chromium
+      - run: bash scripts/ci/playwright-install.sh chromium
       - run: npm run check:deployment
       - run: npm run test:deployment
       - run: node --import tsx --test scripts/drills/*.test.ts
