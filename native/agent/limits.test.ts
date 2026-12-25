@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmdirSync } from 'node:fs';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -77,7 +77,12 @@ describe('work that needs enforced limits, on a node without them', () => {
 const group = kernelIsolates() ? await testCgroup() : null;
 const sudo = !group && process.getuid?.() !== 0 && cgroupVersion !== null && spawnSync('sudo', ['-n', 'true']).status === 0;
 if (sudo) it('passes again as root, with real control groups', { timeout: 300_000 }, () => {
-  const run = spawnSync('sudo', ['-n', process.execPath, '--import', 'tsx', '--test', '--test-reporter=tap', import.meta.filename], { cwd: path.join(import.meta.dirname, '../..'), encoding: 'utf8' });
+  // This checkout may lie in its user's private folder, where root of a namespace has no rights: show it at an open path.
+  const repo = path.join(import.meta.dirname, '../..'), at = mkdtempSync(path.join(tmpdir(), 'scn-checkout-'));
+  chmodSync(at, 0o755);
+  const run = spawnSync('sudo', ['-n', 'unshare', '--mount', 'sh', '-ec', 'mount --bind "$1" "$2"; cd "$2"; shift 2; exec "$@"', 'sh', repo, at,
+    process.execPath, '--import', 'tsx', '--test', '--test-reporter=tap', path.relative(repo, import.meta.filename)], { encoding: 'utf8' });
+  rmdirSync(at);
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /enforced by control groups, version/);
   assert.doesNotMatch(run.stdout, /# SKIP/);

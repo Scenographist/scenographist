@@ -36,6 +36,8 @@ Before enrolling, the agent overruns the memory, file, process, disk and output 
 
 Because files count as memory, a job's `scratchBytes` must fit in the memory one recipe may use. A job that needs more disk than that is refused; it would need a real disk volume with a quota, which does not exist yet.
 
+Install the bundle in a folder that every user can read, such as one under `/opt`. In a private folder of another user even an agent run as root cannot isolate a recipe, and it refuses to start.
+
 Under systemd, give the service `Delegate=memory pids` and `DelegateSubgroup=agent` (version 254 or later), and set `recipeCgroup` to the service's own group, for example `/sys/fs/cgroup/system.slice/scenographist-agent.service`. This unit has not been run on a real node.
 
 Tested on a Linux container with control groups version 1. `native/agent/limits.test.ts` also covers version 2 on a machine that has it. GPU memory has no such limit here. Nothing ran on a rented machine or a GPU.
