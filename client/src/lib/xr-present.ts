@@ -123,6 +123,10 @@ export async function presentTake(stage: () => XrStage | null, controller: VrCon
   try {
     xr.setReferenceSpaceType(kind as XRReferenceSpaceType);
     await xr.setSession(session as unknown as XRSession);
+    // three.js learns of controllers only from this event, and the headset may have sent it while this
+    // code was still loading. Send it again for those already connected; three.js skips any it knows.
+    const added = Array.from((session as unknown as XRSession).inputSources ?? []);
+    if (added.length) (session as unknown as EventTarget).dispatchEvent(Object.assign(new Event("inputsourceschange"), { session, added, removed: [] }));
     // The same space the controller reads poses in, so the picture and the pose agree.
     xr.setReferenceSpace(space as XRReferenceSpace);
   } catch (error) {

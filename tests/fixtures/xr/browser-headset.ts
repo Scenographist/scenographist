@@ -62,7 +62,8 @@ export function installEmulatedHeadset() {
     constructor() {
       super();
       this.timer = window.setInterval(() => this.pump(), 1000 / 60);
-      setTimeout(() => this.dispatchEvent(Object.assign(new Event("inputsourceschange"), { added: [this.source], removed: [], session: this })), 60);
+      // At once, as a headset may: before the app has loaded its drawing code.
+      setTimeout(() => this.dispatchEvent(Object.assign(new Event("inputsourceschange"), { added: [this.source], removed: [], session: this })), 0);
     }
     updateRenderState(state: object) { Object.assign(this.renderState, state); }
     async requestReferenceSpace(type: string) { return { type }; }
