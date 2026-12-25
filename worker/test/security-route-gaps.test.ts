@@ -6,6 +6,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../index";
+import { authenticatorFor } from "../middleware/auth";
 import { json, registerUser, request, requestAs, resetDatabase } from "./helpers";
 
 type Settings = { X_CLIENT_ID?: string; X_CLIENT_SECRET?: string; STRIPE_SECRET_KEY?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string };
@@ -177,5 +178,13 @@ describe("OAuth preflights", () => {
     expect(res.headers.get("Access-Control-Allow-Methods")).toBe("POST");
     expect(res.headers.get("Access-Control-Allow-Headers")).toBe("Content-Type");
     expect(res.headers.get("Access-Control-Allow-Credentials")).toBeNull();
+  });
+});
+
+describe("the authenticator a path selects", () => {
+  it("covers /api/mcp and everything below it, and no other name that starts the same", () => {
+    expect(authenticatorFor("/api/mcp")?.name).toBe("bearer");
+    expect(authenticatorFor("/api/mcp/tools")?.name).toBe("bearer");
+    for (const path of ["/api/mcpfoo", "/api/mcp-tools", "/api/reviews", "/api/scenes"]) expect(authenticatorFor(path)).toBeUndefined();
   });
 });
