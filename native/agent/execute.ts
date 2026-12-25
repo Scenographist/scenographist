@@ -17,7 +17,7 @@ import { recipeCommand, RECIPE_ENV } from './isolation';
 import type { Logger } from './log';
 import { ProtocolError, type Assignment, type ControlPlane, type FinalResult, type NodeIdentity, type ProgressEvent } from './protocol';
 import { AGENT_ROOT, RECIPES, resolveRecipe, type RecipeEntry } from './recipes';
-import { limitedGroup, needsEnforcedLimits, OUTPUT_TOO_LARGE, SCRATCH_FULL, type LimitedGroup } from './limits';
+import { limitedGroup, needsEnforcedLimits, OUTPUT_TOO_LARGE, SCRATCH_FULL, WATCHDOG_GRACE_MS, type LimitedGroup } from './limits';
 import { overLimit, recipeLimits, treeUsage, type RecipeLimits } from './usage';
 
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
@@ -106,6 +106,8 @@ export interface RunOptions {
   /** Lease renewal cadence; defaults to a third of the remaining lease. */
   renewEveryMs?: number;
   pollMs?: number;
+  /** Longest time without an answer to a renewal, at least the lease. Tests shorten it. */
+  silenceMs?: number;
 }
 
 /** Runs one attempt to a single final result. Returns it, or null when publication was stopped (lease lost / not current). */
@@ -138,10 +140,12 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
   };
   // Lease renewal runs for the whole attempt, including input transfer.
   const lease = Date.parse(a.leaseExpiresAt) - Date.now();
+  let answered = performance.now();
   const renewer = setInterval(async () => {
-    try { await o.control.renew(o.identity(), a.jobId, a.attemptId); }
+    try { await o.control.renew(o.identity(), a.jobId, a.attemptId); answered = performance.now(); }
     catch (e) {
-      if (e instanceof ProtocolError && e.code === 'transient') return;
+      // Without an answer for a whole lease, the service has given the work away, or revoked this node.
+      if (e instanceof ProtocolError && e.code === 'transient' && performance.now() - answered < Math.max(lease, o.silenceMs ?? 30_000)) return;
       publishable = false; stop(new ExecutionError('lease', `Lease lost: ${(e as Error).message}`));
     }
   }, o.renewEveryMs ?? Math.max(250, Math.floor(lease / 3)));
@@ -157,7 +161,7 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
     await writeFile(path.join(dir, 'job.json'), JSON.stringify({ recipe: a.recipe, params: a.params, inputs: a.inputs.map(i => ({ name: i.name, path: `in/${i.name}` })), outputs: a.outputs.map(x => ({ name: x.name, path: `out/${x.name}` })) }), { mode: 0o600 });
     await progress('running');
     const limits = recipeLimits(o.config.limits.recipe, o.config.slots, a.limits.wallClockMs);
-    if (o.config.recipeCgroup) group = await limitedGroup(o.config.recipeCgroup, limits);
+    if (o.config.recipeCgroup) group = await limitedGroup(o.config.recipeCgroup, limits, a.limits.wallClockMs + WATCHDOG_GRACE_MS);
     const inputBytes = a.inputs.reduce((n, i) => n + i.bytes, 0);
     await new Promise<void>((resolve, reject) => {
       // Fixed entry point from the registry; the assignment cannot change the program, interpreter or environment.
@@ -189,6 +193,7 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
       let printed = 0;
       child.stdout!.on('data', d => { if (printed < 200) for (const line of String(d).split('\n')) if (line.startsWith('checkpoint ') && printed++ < 200) o.log('info', 'recipe checkpoint', { jobId: a.jobId, attemptId: a.attemptId, at: line.slice(11, 60) }); });
       child.on('error', e => { clearTimeout(timer); clearInterval(budget); reject(new ExecutionError('recipe', e.message)); });
+      const began = performance.now();
       child.on('exit', async code => {
         clearTimeout(timer); clearInterval(budget);
         if (stopReason) return reject(stopReason);
@@ -196,6 +201,7 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
         if (stopReason) reject(stopReason);
         // Even a recipe that then ended well has lost a process, so its result is not trusted.
         else if (held?.memory) reject(memoryReached(limits));
+        else if (group && code === null && performance.now() - began >= a.limits.wallClockMs) reject(new ExecutionError('timeout', `Recipe exceeded ${a.limits.wallClockMs} ms`));
         else if (group && code === SCRATCH_FULL) reject(new ExecutionError('scratch', `Scratch use reached the ${a.limits.scratchBytes}-byte limit`));
         else if (group && code === OUTPUT_TOO_LARGE) reject(new ExecutionError('output', 'An output is over its byte limit'));
         else if (group && code !== 0 && spent >= limits.cpuMs) reject(new ExecutionError('cpu', `Processor time reached the ${limits.cpuMs} ms limit`));

@@ -11,3 +11,10 @@ if (what === 'tasks') {
   const started = await Promise.all(Array.from({ length: 60 }, () => new Promise(resolve => { const c = spawn('/bin/sleep', ['5'], { stdio: 'ignore' }); c.once('spawn', () => resolve(true)); c.once('error', () => resolve(false)); })));
   process.exit(started.includes(false) ? 0 : 3);
 }
+// Two busy processes: a limit on one process alone would not hold them.
+if (what === 'cpu') { spawn('/bin/sh', ['-c', 'while :; do :; done'], { stdio: 'ignore' }); for (;;); }
+if (what === 'deadline') {
+  for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => {});
+  spawn('/bin/sh', ['-c', "trap '' TERM INT HUP; while :; do sleep 1; done"], { stdio: 'ignore', detached: true }).unref();
+  setInterval(() => {}, 1000);
+}

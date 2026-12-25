@@ -25,6 +25,8 @@ const modes: Record<string, () => unknown> = {
   link: () => symlinkSync('/etc/passwd', out),
   cpu: () => { for (;;); },
   'many-cpu': () => { for (let i = 0; i < 4; i++) spawn('/bin/sh', ['-c', 'while :; do :; done'], { stdio: 'ignore' }); setInterval(() => {}, 1000); },
+  /** Two busy processes for two seconds. */
+  busy: () => { spawn('/bin/sh', ['-c', 'while :; do :; done'], { stdio: 'ignore' }); const end = Date.now() + 2000; while (Date.now() < end); writeFileSync(out, 'ok'); process.exit(0); },
   stuck: () => { for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(s, () => {}); spawn('/bin/sh', ['-c', "trap '' TERM INT HUP; while :; do sleep 1; done"], { stdio: 'ignore', detached: true }).unref(); setInterval(() => {}, 1000); },
   /** Ends well, but leaves a process that would go on writing the output. */
   lingering: () => { writeFileSync(out, 'final'); spawn('/bin/sh', ['-c', `while :; do echo late > ${out}; done`], { stdio: 'ignore', detached: true }).unref(); setTimeout(() => { writeFileSync(out, 'final'); process.exit(0); }, 200); },

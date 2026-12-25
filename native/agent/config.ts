@@ -77,7 +77,7 @@ export function validateConfig(raw: unknown): { ok: true; config: AgentConfig } 
   if (typeof c.scratchRoot === 'string' && ['/', '/tmp', '/home', '/root'].includes(c.scratchRoot.replace(/\/+$/, '') || '/')) errors.push('scratchRoot must be a dedicated directory');
   const l = c.limits;
   if (!l || !POSITIVE(l.wallClockMs) || !POSITIVE(l.scratchBytes) || !POSITIVE(l.inputBytes)) errors.push('limits.wallClockMs, limits.scratchBytes and limits.inputBytes must be positive integers');
-  for (const [key, value] of Object.entries(l?.recipe ?? {})) if (!['memoryBytes', 'processes', 'tasks', 'cpuMs'].includes(key) || !POSITIVE(value)) errors.push(`limits.recipe.${key} must be memoryBytes, processes, tasks or cpuMs, as a positive integer`);
+  for (const [key, value] of Object.entries(l?.recipe ?? {})) if (!['memoryBytes', 'processes', 'tasks', 'cpuMs', 'cpus'].includes(key) || !POSITIVE(value)) errors.push(`limits.recipe.${key} must be memoryBytes, processes, tasks, cpuMs or cpus, as a positive integer`);
   const b = c.backoff;
   if (!b || !POSITIVE(b.initialMs) || !POSITIVE(b.maxMs) || b.maxMs < b.initialMs) errors.push('backoff.initialMs and backoff.maxMs must be positive with max ≥ initial');
   if (c.recipeIsolation !== undefined && c.recipeIsolation !== 'required') errors.push('recipeIsolation must be "required" or absent');

@@ -19,11 +19,13 @@ export interface RecipeLimits {
   tasks: number;
   /** Processor time of all processes together. */
   cpuMs: number;
+  /** Processors all processes together may use at once. Only the kernel holds this one, and only with `recipeCgroup`. */
+  cpus: number;
 }
-export type Usage = Omit<RecipeLimits, 'tasks'>;
+export type Usage = Omit<RecipeLimits, 'tasks' | 'cpus'>;
 
 export const recipeLimits = (configured: Partial<RecipeLimits> | undefined, slots: number, wallClockMs: number): RecipeLimits => ({
-  memoryBytes: Math.floor(totalmem() * 0.75 / slots), processes: 64, tasks: 512, cpuMs: wallClockMs * availableParallelism(), ...configured,
+  memoryBytes: Math.floor(totalmem() * 0.75 / slots), processes: 64, tasks: 512, cpuMs: wallClockMs * availableParallelism(), cpus: Math.max(1, Math.floor(availableParallelism() / slots)), ...configured,
 });
 
 /** Null where there is no /proc, or when the recipe has ended. */

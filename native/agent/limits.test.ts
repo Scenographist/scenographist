@@ -7,9 +7,9 @@
  * otherwise reported as skipped, never as passed.
  */
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, rm, rmdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -69,7 +69,7 @@ describe('work that needs enforced limits, on a node without them', () => {
     const folder = await mkdtemp(path.join(tmpdir(), 'scn-not-a-group-'));
     await writeFile(path.join(folder, 'cgroup.controllers'), 'memory pids cpu');
     const failures = await probeLimits(await tempConfig({ recipeIsolation: 'required', recipeCgroup: folder }));
-    assert.deepEqual(failures.map(f => f.split(' ')[0]), ['memory', 'files', 'tasks'], failures.join());
+    assert.deepEqual(failures.map(f => f.split(' ')[0]), ['memory', 'files', 'tasks', 'cpu', 'deadline'], failures.join());
     await rm(folder, { recursive: true });
   });
 });
@@ -123,6 +123,50 @@ describe(`limits enforced by control groups, version ${cgroupVersion}`, { skip: 
       await clean(config);
     }
   });
+  it('all processes together get no more processors than allowed', { timeout: 30_000 }, async () => {
+    const { runAttempt } = await import('./execute');
+    const { agent, mock, config } = await node({ cpus: 1 });
+    mock.enqueue(job(mock, 'busy'));
+    const logs: { peak?: { cpuMs: number } }[] = [];
+    Object.assign(mock, { attemptLog: async (_i: unknown, _a: unknown, log: (typeof logs)[number]) => { logs.push(log); } });
+    const began = performance.now();
+    const result = await runAttempt((await mock.claim(agent.identity!, agent.capabilities!))!, { control: mock, identity: () => agent.identity!, config, log: () => {}, signal: new AbortController().signal, registry });
+    assert.equal(result?.status, 'succeeded', result?.reason);
+    // Two busy processes on this machine would use about twice the time that passed.
+    assert.ok(logs[0].peak!.cpuMs > 1000 && logs[0].peak!.cpuMs < (performance.now() - began) * 1.15, JSON.stringify(logs[0].peak));
+    await clean(config);
+  });
+  it('ends at the deadline although the agent is stopped and does nothing', { timeout: 40_000 }, async () => {
+    const config = await tempConfig({ slots: 1, recipeIsolation: 'required', recipeCgroup: group!.root });
+    const file = path.join(config.scratchRoot, 'frozen.json');
+    await mkdir(config.scratchRoot, { recursive: true });
+    await writeFile(file, JSON.stringify(config));
+    const agent = spawn(process.execPath, ['--import', 'tsx', path.join(import.meta.dirname, 'fixtures/frozen-agent.ts'), file], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const pid = await new Promise<number>(resolve => agent.stdout.once('data', d => resolve(Number(String(d)))));
+    agent.kill('SIGSTOP');
+    const inside = () => group!.folders.flatMap(f => { try { return readdirSync(f, { withFileTypes: true }).filter(e => e.isDirectory()).flatMap(e => readFileSync(path.join(f, e.name, 'cgroup.procs'), 'utf8').split('\n').filter(Boolean)); } catch { return []; } });
+    try {
+      assert.ok(pid > 0 && inside().length > 0, 'the recipe did not start');
+      const until = Date.now() + 10_000;
+      while (inside().length && Date.now() < until) await new Promise(r => setTimeout(r, 100));
+      assert.deepEqual(inside(), []);
+    } finally { agent.kill('SIGKILL'); }
+    // The next agent removes the empty group.
+    await clean((await node()).config);
+  });
+  it('holds for an agent that is not root', { timeout: 60_000 }, async context => {
+    const base = await mkdtemp(path.join(tmpdir(), 'scn-plain-')), uid = statSync(path.join(import.meta.dirname, '../..')).uid || 65533; // Someone who can read this checkout.
+    const config = await tempConfig({ recipeIsolation: 'required', recipeCgroup: group!.root, scratchRoot: path.join(base, 'scratch'), stateFile: path.join(base, 'state/state.json'), identityFile: path.join(base, 'identity/identity.json') });
+    const probe = `import(${JSON.stringify(path.join(import.meta.dirname, 'limits.ts'))}).then(async m => console.log(JSON.stringify(await m.probeLimits(${JSON.stringify(config)}))))`;
+    // What systemd does for a service with a delegated group: the service owns it and starts in a group below it.
+    const inside = group!.folders.map(f => path.join(f, 'agent'));
+    const run = spawnSync('sh', ['-ec', 'uid=$1 base=$2; shift 2; chown -R $uid:$uid "$base"; while [ "$1" != -- ]; do mkdir -p "$1"; chown -R $uid:$uid "$(dirname "$1")"; echo $$ > "$1/cgroup.procs"; shift; done; shift; exec setpriv --reuid=$uid --regid=$uid --clear-groups --bounding-set=-all --inh-caps=-all -- "$@"',
+      'sh', String(uid), base, ...inside, '--', process.execPath, '--import', 'tsx', '--input-type=module', '-e', probe], { cwd: path.join(import.meta.dirname, '../..'), encoding: 'utf8', env: { PATH: process.env.PATH, HOME: base, TMPDIR: base, TSX_DISABLE_CACHE: '1' } });
+    for (const f of inside) await rmdir(f).catch(() => {});
+    await rm(base, { recursive: true, force: true });
+    context.diagnostic(run.stdout.trim());
+    assert.equal(run.stdout.trim(), '[]', run.stderr);
+  });
   it('a process left behind cannot change the output after the recipe ends', async () => {
     const { agent, mock, bodies } = await node();
     mock.enqueue(job(mock, 'lingering'));
@@ -160,7 +204,7 @@ describe(`limits enforced by control groups, version ${cgroupVersion}`, { skip: 
     assert.equal(mock.finals[0].failure, 'refused');
   });
   it('a restarted agent ends what a killed one left in its group', async () => {
-    const left = await limitedGroup(group!.root, { memoryBytes: 100 * MiB, processes: 5, tasks: 5, cpuMs: 1000 });
+    const left = await limitedGroup(group!.root, { memoryBytes: 100 * MiB, processes: 5, tasks: 5, cpuMs: 1000, cpus: 1 }, 60_000);
     const { file, args } = left.wrap({ file: 'sh', args: ['-c', 'sleep 60 >/dev/null & echo $!'] }), pid = Number(execFileSync(file, args, { stdio: ['ignore', 'pipe', 'ignore'] , timeout: 5000 }).toString());
     const running = () => { try { return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return false; } };
     assert.ok(running());
