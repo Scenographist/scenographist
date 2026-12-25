@@ -41,7 +41,9 @@ export const needsEnforcedLimits = (recipe: Pick<RecipeEntry, 'device' | 'enforc
 interface Files { folders: string[]; memory: string; set: [folder: number, file: string, value: (l: RecipeLimits) => string, optional?: true][]; memoryKills: [number, string]; taskRefusals: [number, string]; cpu(text: string): number; cpuFile: [number, string] }
 /** Version 2 has one folder for every controller, version 1 one for each. */
 async function layout(root: string): Promise<Files> {
-  if (await access(path.join(root, 'cgroup.controllers')).then(() => true, () => false)) return {
+  // The group itself may not exist yet, so the top of the tree counts too.
+  const isV2 = (folder: string) => access(path.join(folder, 'cgroup.controllers')).then(() => true, () => false);
+  if (await isV2(root) || await isV2(MOUNT)) return {
     folders: [root], memory: 'memory.max',
     set: [[0, 'memory.max', l => String(l.memoryBytes)], [0, 'memory.swap.max', () => '0', true], [0, 'memory.oom.group', () => '1'], [0, 'pids.max', l => String(l.tasks)], [0, 'cpu.max', l => `${quota(l)} ${PERIOD_US}`]],
     memoryKills: [0, 'memory.events'], taskRefusals: [0, 'pids.events'],
