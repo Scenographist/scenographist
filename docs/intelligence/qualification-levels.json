@@ -390,7 +390,7 @@
           ],
           "proposal": {
             "definition": "A fix to one known fault, with a test that fails before it. Passed means that the hidden tests pass, a person accepts the patch, and nobody edited it. Tasks that were started all count.",
-            "threshold": "100 sealed tasks. The least that can work is 40, or 81 for cross-file tasks.",
+            "threshold": "100 sealed tasks. The least that can work is 21.",
             "rationale": "Below that, a run exactly at the bar cannot reach the 0.70 lower bound that task routing already asks for. 100 leaves room for unusable tasks.",
             "test": "Sealed tasks from an author who does not work on the agents, run once each under one fixed budget, and graded by someone else."
           },
@@ -417,7 +417,7 @@
           ],
           "proposal": {
             "definition": "A new behaviour within one domain, described before the work starts. Passed means that the hidden tests pass, a person accepts the patch, and nobody edited it. Tasks that were started all count.",
-            "threshold": "100 sealed tasks. The least that can work is 40, or 81 for cross-file tasks.",
+            "threshold": "100 sealed tasks. The least that can work is 35.",
             "rationale": "Below that, a run exactly at the bar cannot reach the 0.70 lower bound that task routing already asks for. 100 leaves room for unusable tasks.",
             "test": "Sealed tasks from an author who does not work on the agents, run once each under one fixed budget, and graded by someone else."
           },
@@ -444,7 +444,7 @@
           ],
           "proposal": {
             "definition": "A failed check that is traced to its cause and fixed without weakening the check. Passed means that the hidden tests pass, a person accepts the patch, and nobody edited it. Tasks that were started all count.",
-            "threshold": "100 sealed tasks. The least that can work is 40, or 81 for cross-file tasks.",
+            "threshold": "100 sealed tasks. The least that can work is 35.",
             "rationale": "Below that, a run exactly at the bar cannot reach the 0.70 lower bound that task routing already asks for. 100 leaves room for unusable tasks.",
             "test": "Sealed tasks from an author who does not work on the agents, run once each under one fixed budget, and graded by someone else."
           },
@@ -471,7 +471,7 @@
           ],
           "proposal": {
             "definition": "A task whose result is a number with a stated tolerance and an independently worked value. Passed means that the hidden tests pass, a person accepts the patch, and nobody edited it. Tasks that were started all count.",
-            "threshold": "100 sealed tasks. The least that can work is 40, or 81 for cross-file tasks.",
+            "threshold": "100 sealed tasks. The least that can work is 35.",
             "rationale": "Below that, a run exactly at the bar cannot reach the 0.70 lower bound that task routing already asks for. 100 leaves room for unusable tasks.",
             "test": "Sealed tasks from an author who does not work on the agents, run once each under one fixed budget, and graded by someone else."
           },
@@ -498,7 +498,7 @@
           ],
           "proposal": {
             "definition": "A change that needs edits in at least three files or two domains. Passed means that the hidden tests pass, a person accepts the patch, and nobody edited it. Tasks that were started all count.",
-            "threshold": "100 sealed tasks. The least that can work is 40, or 81 for cross-file tasks.",
+            "threshold": "100 sealed tasks. The least that can work is 81.",
             "rationale": "Below that, a run exactly at the bar cannot reach the 0.70 lower bound that task routing already asks for. 100 leaves room for unusable tasks.",
             "test": "Sealed tasks from an author who does not work on the agents, run once each under one fixed budget, and graded by someone else."
           },

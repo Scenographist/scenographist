@@ -122,7 +122,7 @@ The software for 25 of them exists. A session other than its author has tested 3
 **Question:** How many trials are enough? The thresholds do not say.
 
 - **Definition:** A fix to one known fault, with a test that fails before it. Passed means that the hidden tests pass, a person accepts the patch, and nobody edited it. Tasks that were started all count.
-- **Recommended threshold:** 100 sealed tasks. The least that can work is 40, or 81 for cross-file tasks.
+- **Recommended threshold:** 100 sealed tasks. The least that can work is 21.
 - **Why:** Below that, a run exactly at the bar cannot reach the 0.70 lower bound that task routing already asks for. 100 leaves room for unusable tasks.
 - **How to test it:** Sealed tasks from an author who does not work on the agents, run once each under one fixed budget, and graded by someone else.
 
@@ -131,7 +131,7 @@ The software for 25 of them exists. A session other than its author has tested 3
 **Question:** How many trials are enough? The thresholds do not say.
 
 - **Definition:** A new behaviour within one domain, described before the work starts. Passed means that the hidden tests pass, a person accepts the patch, and nobody edited it. Tasks that were started all count.
-- **Recommended threshold:** 100 sealed tasks. The least that can work is 40, or 81 for cross-file tasks.
+- **Recommended threshold:** 100 sealed tasks. The least that can work is 35.
 - **Why:** Below that, a run exactly at the bar cannot reach the 0.70 lower bound that task routing already asks for. 100 leaves room for unusable tasks.
 - **How to test it:** Sealed tasks from an author who does not work on the agents, run once each under one fixed budget, and graded by someone else.
 
@@ -140,7 +140,7 @@ The software for 25 of them exists. A session other than its author has tested 3
 **Question:** How many trials are enough? The thresholds do not say.
 
 - **Definition:** A failed check that is traced to its cause and fixed without weakening the check. Passed means that the hidden tests pass, a person accepts the patch, and nobody edited it. Tasks that were started all count.
-- **Recommended threshold:** 100 sealed tasks. The least that can work is 40, or 81 for cross-file tasks.
+- **Recommended threshold:** 100 sealed tasks. The least that can work is 35.
 - **Why:** Below that, a run exactly at the bar cannot reach the 0.70 lower bound that task routing already asks for. 100 leaves room for unusable tasks.
 - **How to test it:** Sealed tasks from an author who does not work on the agents, run once each under one fixed budget, and graded by someone else.
 
@@ -149,7 +149,7 @@ The software for 25 of them exists. A session other than its author has tested 3
 **Question:** How many trials are enough? The thresholds do not say.
 
 - **Definition:** A task whose result is a number with a stated tolerance and an independently worked value. Passed means that the hidden tests pass, a person accepts the patch, and nobody edited it. Tasks that were started all count.
-- **Recommended threshold:** 100 sealed tasks. The least that can work is 40, or 81 for cross-file tasks.
+- **Recommended threshold:** 100 sealed tasks. The least that can work is 35.
 - **Why:** Below that, a run exactly at the bar cannot reach the 0.70 lower bound that task routing already asks for. 100 leaves room for unusable tasks.
 - **How to test it:** Sealed tasks from an author who does not work on the agents, run once each under one fixed budget, and graded by someone else.
 
@@ -158,7 +158,7 @@ The software for 25 of them exists. A session other than its author has tested 3
 **Question:** How many trials are enough? The thresholds do not say.
 
 - **Definition:** A change that needs edits in at least three files or two domains. Passed means that the hidden tests pass, a person accepts the patch, and nobody edited it. Tasks that were started all count.
-- **Recommended threshold:** 100 sealed tasks. The least that can work is 40, or 81 for cross-file tasks.
+- **Recommended threshold:** 100 sealed tasks. The least that can work is 81.
 - **Why:** Below that, a run exactly at the bar cannot reach the 0.70 lower bound that task routing already asks for. 100 leaves room for unusable tasks.
 - **How to test it:** Sealed tasks from an author who does not work on the agents, run once each under one fixed budget, and graded by someone else.
 
