@@ -77,6 +77,18 @@ describe("Connect directory (#141)", () => {
     expect(screen.getByTestId("connector-dcc-bridges").textContent).toContain("Receiving application not verified");
   });
 
+  it("offers published takes where they work, and sends no one to a closed issue", () => {
+    mount([]);
+    const takes = screen.getByTestId("connector-frozen-takes");
+    expect(takes.textContent).toContain("Available");
+    expect(takes.textContent).toContain("does not send the package to anyone");
+    expect(within(takes).getByRole("link", { name: "Open" }).getAttribute("href")).toBe("/studio");
+    const speckle = screen.getByTestId("connector-speckle");
+    expect(speckle.textContent).toContain("Not available yet");
+    expect(speckle.textContent).toContain("cannot connect to Speckle");
+    expect(speckle.textContent).not.toContain("Tracked in issue");
+  });
+
   it("lists each connection with direction, scope, last exchange and state, and revokes it", async () => {
     const calls: string[] = [];
     mount(

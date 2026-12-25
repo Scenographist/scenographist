@@ -4,8 +4,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getQueryFn } from "@/lib/queryClient";
 import { handleShortcut, useShortcuts } from "@/lib/shortcuts";
 import { NewSceneSheet } from "@/components/new-scene/new-scene-sheet";
+import { CommandPalette } from "@/components/command-palette";
 import type { DashboardScene } from "@shared/schema";
 import Dashboard from "./dashboard";
+
+// cmdk measures its list; jsdom has neither API.
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= () => {};
 
 beforeEach(() => window.addEventListener("keydown", handleShortcut));
 afterEach(() => {
@@ -152,6 +157,7 @@ it("offers a newcomer Try a sample first, then Start blank and From brief, with 
     expect.stringContaining("Handed off"),
   ]);
   expect(within(screen.getByTestId("beside-this-step")).getByTestId("beside-spend").textContent).toContain("Spend on this path · 0 credits");
+  expect(screen.getByRole("link", { name: "Studio tool guide" }).getAttribute("href")).toBe("/help");
   fireEvent.click(sample);
   fireEvent.click(within(firstRun).getByRole("button", { name: /^Start blank/ }));
   expect(opened).toEqual([{ projectId: "p1", start: "three-room" }, { projectId: "p1", start: "blank" }]);
@@ -187,6 +193,36 @@ it("shows a returning artist Resume on the last saved scene, then New scene, fou
   expect(screen.getByRole("region", { name: "Brief" })).toBeTruthy();
   expect(screen.getByTestId("button-from-brief").getAttribute("aria-expanded")).toBe("true");
   stop();
+});
+
+it.each([
+  ["after the palette closed onto the page", false, false, "button-resume"],
+  ["while the palette is open over nothing focused", true, false, "button-resume"],
+  ["while the palette is open over a control in use", true, true, "opener"],
+])("initial focus when the list arrives %s (#543)", async (_when, whileOpen, fromControl, target) => {
+  serve(fourScenes);
+  const answer = fetch;
+  let arrive!: () => void;
+  const listed = new Promise<void>((resolve) => { arrive = resolve; });
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/dashboard/scenes") await listed;
+    return answer(url);
+  }));
+  render(<main><button data-testid="opener">Opener</button><CommandPalette /></main>);
+  renderDashboard();
+  if (fromControl) screen.getByTestId("opener").focus();
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  if (whileOpen) {
+    await act(async () => arrive());
+    await waitFor(() => expect(document.querySelector("[data-testid=button-resume]")).toBeTruthy());
+    expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
+  }
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  if (!whileOpen) {
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("main")));
+    await act(async () => arrive());
+  }
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId(target)));
 });
 
 it("states the brief's price before it runs, and continues free when assisted breakdown is unavailable", async () => {

@@ -1,0 +1,13 @@
+{
+  "date": "2026-12-23",
+  "issue": 560,
+  "baseRevision": "6a23bf2da69f6c47c258d653609350bf5d2e8c6d",
+  "fixture": "tests/fixtures/exports/nested-usdz.ts",
+  "fixtureSha256": "a8db582085fcab42c53080c4674b30eb8b2fd7b33a2b29c01edc8ec6e0c9d447",
+  "reader": "OpenUSD 26.11 (usd-core), after copying the package to an empty directory",
+  "expected": "Both layers compose from inside the package; a/albedo.png and b/albedo.png stay distinct",
+  "observed": { "layers": ["scene.usda", "look.usda"], "textureCrc32": { "a/albedo.png": "b95e8c01", "b/albedo.png": "0b2a0cd2" } },
+  "command": "python -I scripts/receiving/check_usdz.py read RELOCATED.usdz",
+  "notRun": ["Apple Quick Look", "Provider-returned USDZ files", "Binary USD layers"],
+  "claims": "Synthetic fixture and software readback only"
+}

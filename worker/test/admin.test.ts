@@ -51,6 +51,7 @@ const ADMIN_ROUTES: { method: "GET" | "POST"; path: string; body?: unknown }[] =
   { method: "GET", path: "/api/admin/grants" },
   { method: "POST", path: "/api/admin/grants", body: { userId: "someone", reason: "test" } },
   { method: "POST", path: "/api/admin/grants/someone/revoke", body: { reason: "test" } },
+  { method: "POST", path: "/api/admin/users/someone/end-access", body: { reason: "test" } },
   { method: "GET", path: "/api/admin" },
   { method: "GET", path: "/api/admin/not-a-route" },
 ];

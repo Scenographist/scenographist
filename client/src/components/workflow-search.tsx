@@ -11,8 +11,8 @@ import { creativeWorkflows, searchWorkflows, workflowAvailability, type Workflow
 const guidePaths: Record<string, string> = {
   C06: "/guides/crew-drawing", C11: "/guides/visitor-reveal", C13: "/guides/second-medium",
 };
-export default function WorkflowSearch({ open, onOpenChange, onReturn }: {
-  open: boolean; onOpenChange: (open: boolean) => void; onReturn: () => void;
+export default function WorkflowSearch({ open, onOpenChange }: {
+  open: boolean; onOpenChange: (open: boolean) => void;
 }) {
   const [query, setQuery] = useState("");
   const capabilities = useQuery({
@@ -28,7 +28,7 @@ export default function WorkflowSearch({ open, onOpenChange, onReturn }: {
     .filter(card => ["C05", "C06", "C11", "C13"].includes(card.id))
     .map(card => ({ card, availability: workflowAvailability(card, inventory) }));
   return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent onCloseAutoFocus={event => { event.preventDefault(); onReturn(); }} className="max-h-[87dvh] max-w-xl overflow-y-auto">
+    <DialogContent className="max-h-[87dvh] max-w-xl overflow-y-auto">
       <DialogHeader><DialogTitle className="font-serif text-2xl">Find a task</DialogTitle>
         <DialogDescription>Find a creative workflow, check what it needs and open an example.</DialogDescription>
       </DialogHeader>

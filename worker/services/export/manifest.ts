@@ -14,8 +14,11 @@ import { drawnObjects } from "./geometry";
 import { ifcWarnings } from "./ifc-geometry";
 import { inspectSiteOpenings } from "./ifc-site";
 import { mvrWarnings } from "../../../shared/export/mvr";
+import { timedOmissions } from "../../../shared/export/timed-omissions";
 import { gamesSettings, verifiedLodKeys } from "../../../shared/lens/games/schema";
 import { packOptions } from "./options";
+import { cutsDoors } from "./collision";
+import { blockedDoors } from "../../../shared/lens/games/doorways";
 import { fileStem } from "./paths";
 import type { WorldParams } from "../../../shared/world";
 
@@ -94,6 +97,9 @@ export function planPackage(
   const warnings: string[] = [];
   if(kind==='engine') {
     if (!files.some(f => f.writer === "engine-collision")) warnings.push("No collision resource is included. Visual import cannot qualify this package as playable.");
+    const collision = extras["engine-collision"] as { profile?: number } | undefined;
+    const blocked = cutsDoors(collision?.profile) ? blockedDoors(scene.objects) : [];
+    if (blocked.length) warnings.push(`${blocked.slice(0, 5).map((o) => o.name).join(", ")}${blocked.length > 5 ? ` and ${blocked.length - 5} more` : ""}: the wall stays closed here. A door opens a wall when the wall is its parent, it lies flat in that wall, and some of the wall is left around it.`);
     const settings=gamesSettings(scene);
     for(const object of drawnObjects(scene)) if(settings.lods[object.id]?.length && !verifiedLodKeys(settings,object).length)
       warnings.push(`${object.name}: LODs omitted because their source model is unverified or has changed; remake LODs.`);
@@ -117,6 +123,7 @@ export function planPackage(
     warnings.push(
       `${boxed.length} generated ${boxed.length === 1 ? "object is" : "objects are"} written as nominal bounding boxes marked visual only; no generated mesh is written`,
     );
+  warnings.push(...timedOmissions(scene));
   if (!drawnObjects(scene).length) warnings.push("The scene has no visible objects");
   return {
     kind,
