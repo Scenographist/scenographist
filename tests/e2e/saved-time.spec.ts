@@ -24,14 +24,15 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }, {
   const kept = await take();
   const last = async () => ((await (await api.get(`/api/scenes/${scene.id}/ops?since=0`)).json()) as SceneLog[]).at(-1)!;
   const asked: string[] = [];
-  page.on('request', (r) => { if (r.method() === 'GET' && r.url().includes('/ops?since=')) asked.push(r.url()); });
+  page.on('request', (r) => { if (r.method() === 'GET' && /\/ops\?since=|\/takes$/.test(r.url())) asked.push(r.url()); });
+  const logs = () => asked.filter((url) => url.includes('/ops?since='));
   const shot = (name: string) => page.screenshot().then((body) => info.attach(`${name}-${size.width}`, { body, contentType: 'image/png' }));
   const state = page.getByTestId('guided-save-state');
 
   // As the server saved it, though this page did not see it happen.
   await page.goto(`/studio/${scene.id}?workspace=guided`);
   await expect(state).toContainText(said('All changes saved', (await last()).time, ` · from take ${kept.number}`));
-  expect(asked).toHaveLength(1);
+  expect(logs()).toHaveLength(1);
   await shot('guided');
   // The narrowest phone keeps its line for the selection.
   if (phone) await expect(state.getByText(clock((await last()).time), { exact: true }).first()).toBeVisible({ visible: !small });
@@ -47,7 +48,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }, {
   await expect(page.getByRole('option', { name: 'Bench one', exact: true })).toBeVisible();
   const next = await take();
   await expect(state).toContainText(said('All changes saved', (await last()).time, ` · from take ${next.number}`));
-  expect(asked).toHaveLength(1);
+  expect(logs()).toHaveLength(1);
   // Nobody here did anything: nothing is announced.
   expect(await spoken()).toEqual([]);
 
@@ -60,9 +61,11 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }, {
   if (!phone) {
     asked.length = 0;
     await page.goto(`/studio/${scene.id}?workspace=advanced`);
-    await expect(page.getByTestId('studio-saved')).toHaveText(said('Saved', (await last()).time, ` · from take ${next.number}`));
-    // The history on the page has the time: no request of its own.
+    await expect(page.getByTestId('studio-saved')).toHaveText(said('Saved', (await last()).time, '$'));
+    // The history on the page has the time, and the take is said once Takes has been open: no request of its own.
     expect(asked.filter((url) => !url.endsWith('?since=0'))).toEqual([]);
+    await page.keyboard.press('t');await expect(page.getByRole('dialog')).toBeVisible();await page.keyboard.press('Escape');
+    await expect(page.getByTestId('studio-saved')).toHaveText(said('Saved', (await last()).time, ` · from take ${next.number}`));
     await shot('advanced');
     // The row keeps its height through an edit, or the canvas jumps.
     for (const width of [1024, 1200, 1280, 1366]) {
