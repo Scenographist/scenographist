@@ -70,6 +70,19 @@ request is needed. The `font-sans` compatibility alias resolves to JetBrains
 Mono, including older chat interfaces; Inter and Source Serif 4 are not loaded.
 Mobile inputs retain the compact interface size and the viewport allows zoom.
 
+### Text size (#137, WCAG 1.4.4)
+
+Write text sizes in px, as the house rule gives them. The build turns every
+`font-size` and `line-height` into rem (`postcss.config.js`), so text follows the
+reader's own size. Spacing steps up to 11 (44 px: padding, gaps, icons, control
+heights) stay in px, so the room goes to the words; larger steps, which are widths
+and offsets, follow the text (`tailwind.config.ts`). At the usual size every value
+is what it was.
+
+From 1.5 times the usual size, `:root` has `data-large-text`. Use the `large-text:`
+variant in classes and `useLargeText()` where the layout itself differs. Heights
+that hold text need `min-h-*` rather than `h-*`.
+
 ## Decisions taken on the open questions in #4
 
 These decisions preserve the approved reference and existing application behavior:

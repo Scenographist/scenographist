@@ -102,7 +102,7 @@ nothing was written.
 ## Limitations
 
 - Cross-slot verification (`browser-receipt.mjs verify`) is not run in CI. It
-  needs both slots' receipts, and the `studio-e2e` reconcile job is
+  needs every slot's receipt, and the `studio-e2e` reconcile job is
   deliberately left untouched. It belongs to the out-of-run collector
   (#595/#596), which has a trusted digest.
 - `device-software` and the other report-producing jobs get no sidecar here.

@@ -1,10 +1,21 @@
 import type { Config } from "tailwindcss";
+import defaults from "tailwindcss/defaultTheme";
+import plugin from "tailwindcss/plugin";
+
+/**
+ * Padding, gaps, icons and control heights (up to 11, 44 px) stay as they are
+ * when the reader enlarges text, so the room goes to the words. Larger steps
+ * are widths and offsets that hold text: they follow it, in rem.
+ */
+const spacing = Object.fromEntries(Object.entries(defaults.spacing).map(([step, size]) =>
+  [step, Number(step) <= 11 && size.endsWith("rem") ? `${parseFloat(size) * 16}px` : size]));
 
 export default {
   darkMode: ["class"],
   content: ["./client/index.html", "./client/src/**/*.{js,jsx,ts,tsx}"],
   theme: {
     extend: {
+      spacing,
       borderRadius: {
         // House rule: 3 to 4 px radii. xl is pinned too so older rounded-xl
         // classes land in range.
@@ -116,5 +127,10 @@ export default {
       },
     },
   },
-  plugins: [require("tailwindcss-animate"), require("@tailwindcss/typography")],
+  plugins: [
+    require("tailwindcss-animate"),
+    require("@tailwindcss/typography"),
+    // The reader's text is 1.5 times the usual size or more (use-large-text.ts).
+    plugin(({ addVariant }) => addVariant("large-text", ":root[data-large-text] &")),
+  ],
 } satisfies Config;

@@ -35,6 +35,8 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await page.getByTestId('menu-help').click();
     await expect(page).toHaveURL(/\/help$/);
     await expect(page.getByRole('heading', { level: 1, name: 'Help' })).toBeVisible();
+    // The menu fades out over the page; half faded, its text has too little contrast.
+    await expect(page.getByTestId('menu-help')).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     expect(await violations(page)).toEqual([]);
     for (const chapter of CHAPTERS) {

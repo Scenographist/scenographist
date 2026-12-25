@@ -94,22 +94,22 @@ test('with the dock expanded before, Field keeps 55% of 390×844 for the model; 
       const input = measure.getByLabel(label, { exact: true });await input.fill(value);await input.press('Tab');
     }
     await measure.getByRole('button', { name: 'Measure coordinates', exact: true }).click();
-    await expect(page.getByTestId('field-measurement')).toHaveText('Scene distance 5.0 m');await expect(action(page, 'Measure')).toBeFocused();
-    await page.locator('body').press('m');await expect(page.getByTestId('field-measure-result')).toContainText('5.0 m');
+    await expect(page.getByTestId('field-measurement')).toHaveText('Scene distance 5.00 m');await expect(action(page, 'Measure')).toBeFocused();
+    await page.locator('body').press('m');await expect(page.getByTestId('field-measure-result')).toContainText('5.00 m');
     // Add to note: the Note sheet opens with the distance, and typing is the draft.
     await page.getByRole('button', { name: 'Add to note', exact: true }).click();
     const note = page.getByRole('dialog', { name: 'Note on Vitrine 4' });await expect(note).toBeVisible();
-    const draft = note.getByLabel('Draft note', { exact: true });await expect(draft).toBeFocused();await expect(draft).toHaveValue('Measured 5.0 m');
+    const draft = note.getByLabel('Draft note', { exact: true });await expect(draft).toBeFocused();await expect(draft).toHaveValue('Measured 5.00 m');
     await page.keyboard.press('Enter');await page.keyboard.type('Move 0.30 m west for turning space.');
     await expect(note.getByTestId('field-note-state')).toHaveText('Draft · not posted · kept on this device');
     await new AxeBuilder({ page }).analyze().then(r => expect(r.violations.map(v => v.id)).toEqual([]));
     // Rotate mid-task: the sheet, draft, selection and measurement stay.
     await page.setViewportSize({ width: 844, height: 390 });
-    await expect(draft).toHaveValue('Measured 5.0 m\nMove 0.30 m west for turning space.');await expect(draft).toBeFocused();
+    await expect(draft).toHaveValue('Measured 5.00 m\nMove 0.30 m west for turning space.');await expect(draft).toBeFocused();
     await page.setViewportSize({ width: 390, height: 844 });
     await escape(page);await expect(action(page, 'Note')).toBeFocused();
     await expect(strip).toContainText('Vitrine 4 · selected');await expect(strip).toContainText('draft note');
-    await expect(page.getByTestId('field-measurement')).toHaveText('Scene distance 5.0 m');
+    await expect(page.getByTestId('field-measurement')).toHaveText('Scene distance 5.00 m');
     // N reopens the same draft; V switches the one canvas to Plan.
     await page.locator('body').press('n');await expect(page.getByLabel('Draft note', { exact: true })).toHaveValue(/turning space/);await escape(page);
     await page.locator('body').press('v');await expect(page.getByRole('button', { name: 'Plan', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -121,7 +121,7 @@ test('with the dock expanded before, Field keeps 55% of 390×844 for the model; 
     await expect(page.getByRole('region', { name: 'Console dock contents' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Field mode', exact: true })).toBeFocused();
     const notice = page.getByTestId('field-return-notice');
-    await expect(notice).toHaveText(/Back from Field · Vitrine 4 selected, 5\.0 m measurement, 1 draft note kept/);
+    await expect(notice).toHaveText(/Back from Field · Vitrine 4 selected, 5\.00 m measurement, 1 draft note kept/);
     await notice.getByRole('button', { name: 'Dismiss' }).click();await expect(notice).toHaveCount(0);
     // Field again: the selection and draft are still there.
     await page.locator('body').press('Shift+B');await expect(page.getByTestId('field-selection')).toContainText('Vitrine 4 · selected');

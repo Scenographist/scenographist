@@ -322,11 +322,11 @@ export default function SettingsPage() {
                       )}
                       <div className="flex flex-wrap items-start justify-between gap-4">
                         <div className="flex items-start gap-3">
-                          <div className="rounded-lg bg-muted p-2">
+                          <div className="rounded-lg bg-muted p-2 large-text:max-sm:hidden">
                             <Icon className="h-5 w-5" />
                           </div>
                           <div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 large-text:flex-wrap">
                               <h3 className="font-semibold">{plan.name}</h3>
                               {isCurrentPlan && (
                                 <Badge variant="outline" className="text-xs">
@@ -405,7 +405,7 @@ export default function SettingsPage() {
                 <span>Language</span>
               </div>
               <Select value={selectedLanguage} onValueChange={handleLanguageChange}>
-                <SelectTrigger className="w-48" data-testid="select-language">
+                <SelectTrigger className="w-48 max-w-full" data-testid="select-language">
                   <SelectValue placeholder="Select language" />
                 </SelectTrigger>
                 <SelectContent>
@@ -795,7 +795,7 @@ export default function SettingsPage() {
             </Button>
           </div>
           
-          <ScrollArea className="flex-1 min-h-0 p-4 sm:p-6">
+          <ScrollArea className="flex-1 min-h-0 p-4 sm:p-6 large-text:[&_[data-radix-scroll-area-viewport]>div]:!block large-text:[overflow-wrap:anywhere]">
             {renderTabContent()}
           </ScrollArea>
         </div>
