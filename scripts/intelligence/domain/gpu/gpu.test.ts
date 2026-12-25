@@ -140,6 +140,43 @@ const CLASSES: Array<[string, { executed: string; adapter: string; device: strin
   ['NVIDIA', { executed: 'gpu', adapter: 'NVIDIA', device: 'NVIDIA GeForce RTX 4090', driver: '550.54.15' }, 'physical'],
   ['ANGLE over NVIDIA', { executed: 'gpu', adapter: 'Google Inc. (NVIDIA)', device: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0)', driver: '31.0.15.4633' }, 'physical'],
   ['AMD', { executed: 'gpu', adapter: 'AMD', device: 'AMD Radeon Pro W7900', driver: '23.40' }, 'physical'],
+  ['PoCL naming only the processor', { executed: 'gpu', adapter: 'Portable Computing Language', device: 'pthread-AMD EPYC 7763 64-Core Processor', driver: 'PoCL 3.1' }, 'software'],
+  ['PoCL on an Apple processor', { executed: 'gpu', adapter: 'pocl', device: 'pthread-Apple M2', driver: '6.0' }, 'software'],
+  ['Xeon', { executed: 'gpu', adapter: 'Intel(R) Corporation', device: 'Intel(R) Xeon(R) Platinum 8370C', driver: '2024.18.12' }, 'software'],
+  ['EPYC', { executed: 'gpu', adapter: 'AMD', device: 'AMD EPYC 7763 64-Core Processor', driver: '25.0' }, 'software'],
+  ['Ryzen', { executed: 'gpu', adapter: 'AMD', device: 'AMD Ryzen 9 7950X 16-Core Processor', driver: '25.0' }, 'software'],
+  ['Core Ultra', { executed: 'gpu', adapter: 'Intel', device: 'Intel(R) Core(TM) Ultra 7 155H', driver: '2024.18' }, 'software'],
+  ['processor name that mentions its GPU', { executed: 'gpu', adapter: 'AMD', device: 'AMD Ryzen 7 7840U w/ Radeon 780M Graphics', driver: '25.0.1' }, 'unknown'],
+  ['Intel integrated graphics', { executed: 'gpu', adapter: 'Intel', device: 'Mesa Intel(R) UHD Graphics 630 (CFL GT2)', driver: '23.2.1' }, 'physical'],
+  ['Intel Arc', { executed: 'gpu', adapter: 'Intel', device: 'Intel(R) Arc(TM) A770 Graphics', driver: '32.0.101' }, 'physical'],
+  ['AMD integrated graphics', { executed: 'gpu', adapter: 'AMD', device: 'AMD Radeon 780M (RADV PHOENIX)', driver: '24.0.5' }, 'physical'],
+  ['Apple GPU', { executed: 'gpu', adapter: 'Apple', device: 'Apple M2 Pro', driver: 'Metal 3.1' }, 'physical'],
+  ['Intel N100', { executed: 'gpu', adapter: 'Intel(R) Corporation', device: 'Intel(R) N100', driver: '2024.18.12' }, 'unknown'],
+  ['Intel N97', { executed: 'gpu', adapter: 'Intel', device: 'Intel(R) Processor N97', driver: '2024.18' }, 'unknown'],
+  ['Intel Core 7', { executed: 'gpu', adapter: 'Intel', device: 'Intel(R) Core 7 150U', driver: '2024.18' }, 'unknown'],
+  ['Intel emulator', { executed: 'gpu', adapter: 'Intel(R) FPGA Emulation Platform for OpenCL(TM)', device: 'Intel(R) FPGA Emulation Device', driver: '2024.18' }, 'software'],
+  ['NVIDIA processor', { executed: 'gpu', adapter: 'NVIDIA', device: 'NVIDIA Grace', driver: '1.0' }, 'unknown'],
+  ['AMD engineering sample', { executed: 'gpu', adapter: 'AuthenticAMD', device: 'AMD Eng Sample: 100-000000897-03', driver: '25.0' }, 'unknown'],
+  ['AMD sample that mentions its GPU', { executed: 'gpu', adapter: 'AMD', device: 'AMD Eng Sample: 100-000000897-03 w/ Radeon Graphics', driver: '25.0' }, 'unknown'],
+  ['Qualcomm processor', { executed: 'gpu', adapter: 'Qualcomm', device: 'Snapdragon(R) X Elite - X1E80100 - Qualcomm(R) Oryon(TM)', driver: '1.0' }, 'unknown'],
+  ['Apple processor without Metal', { executed: 'gpu', adapter: 'Apple', device: 'Apple M2', driver: '1.2' }, 'unknown'],
+  ['vendor name alone', { executed: 'gpu', adapter: 'NVIDIA', device: 'NVIDIA', driver: '550.54' }, 'unknown'],
+  ['a GPU named only in the adapter', { executed: 'gpu', adapter: 'NVIDIA GeForce', device: 'NVIDIA Grace', driver: '550.54' }, 'unknown'],
+  ['NVIDIA A100', { executed: 'gpu', adapter: 'NVIDIA Corporation', device: 'NVIDIA A100-SXM4-40GB', driver: '550.54.15' }, 'physical'],
+  ['NVIDIA H100', { executed: 'gpu', adapter: 'NVIDIA', device: 'NVIDIA H100 80GB HBM3', driver: '550.54.15' }, 'physical'],
+  ['NVIDIA A10G', { executed: 'gpu', adapter: 'NVIDIA', device: 'NVIDIA A10G', driver: '550.54.15' }, 'physical'],
+  ['vGPU profile', { executed: 'gpu', adapter: 'NVIDIA', device: 'NVIDIA A40-8Q', driver: '550.54.15' }, 'virtual'],
+  ['vGPU profile, RTX', { executed: 'gpu', adapter: 'NVIDIA', device: 'NVIDIA RTX6000-Ada-8Q', driver: '550.54.15' }, 'virtual'],
+  ['vGPU profile, GRID', { executed: 'gpu', adapter: 'NVIDIA', device: 'GRID V100D-8Q', driver: '550.54.15' }, 'virtual'],
+  ['MIG partition', { executed: 'gpu', adapter: 'NVIDIA', device: 'NVIDIA A100-SXM4-40GB MIG 1g.5gb', driver: '550.54.15' }, 'virtual'],
+  ['Tesla T4', { executed: 'gpu', adapter: 'NVIDIA', device: 'Tesla T4', driver: '550.54.15' }, 'physical'],
+  ['AMD Instinct', { executed: 'gpu', adapter: 'AMD', device: 'AMD Instinct MI300X', driver: '6.2' }, 'physical'],
+  ['trade mark sign', { executed: 'gpu', adapter: 'Intel', device: 'Intel® Arc™ A770', driver: '32.0.101' }, 'physical'],
+  ['Intel Iris', { executed: 'gpu', adapter: 'Intel', device: 'Intel(R) Iris(R) Xe Graphics', driver: '31.0' }, 'physical'],
+  ['Intel data centre GPU', { executed: 'gpu', adapter: 'Intel', device: 'Intel(R) Data Center GPU Flex 170', driver: '24.1' }, 'physical'],
+  ['Adreno', { executed: 'gpu', adapter: 'Qualcomm', device: 'Adreno (TM) 740', driver: '512.744' }, 'physical'],
+  ['Mali', { executed: 'gpu', adapter: 'ARM', device: 'Mali-G715', driver: '44.1' }, 'physical'],
+  ['Apple through ANGLE', { executed: 'gpu', adapter: 'Google Inc. (Apple)', device: 'ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Version 14.5)', driver: '14.5' }, 'physical'],
   ['unrecognised executed kind', { executed: 'npu', adapter: 'NVIDIA', device: 'NVIDIA L4', driver: '550' }, 'unknown'],
 ];
 for (const [name, input, want] of CLASSES)
@@ -147,7 +184,7 @@ for (const [name, input, want] of CLASSES)
 
 test('adversarial: GPU-labelled runs on CPU or software names never claim physical evidence, even when observed', async () => {
   const provenance = { runner: 'r', runId: '1', collectedAt: '2026-12-19T10:00:00Z', collector: 'c', authorisedBy: 'a' };
-  for (const [adapter, device] of [['farm', 'CPU reference'], ['Mesa', 'llvmpipe'], ['Google', 'SwiftShader Device'], ['Red Hat', 'virgl']]) {
+  for (const [adapter, device] of [['farm', 'CPU reference'], ['Mesa', 'llvmpipe'], ['Google', 'SwiftShader Device'], ['Red Hat', 'virgl'], ['AMD', 'AMD EPYC 7763 64-Core Processor']]) {
     const r = await gpuReceipt(adapter, device, '1.0', { observation: 'observed', provenance });
     assert.equal(r.claims.physicalDeviceEvidence, false, device);
     assert.deepEqual(validateGpuVisualReceipt(r), [], device);
@@ -215,6 +252,7 @@ const tamper: Record<string, [(r: GpuVisualReceipt) => void, string]> = {
   'release authorised': [(r) => { (r as Record<string, unknown>).releaseAuthorized = true; }, 'release-authorised'],
   'device not marked self-reported': [(r) => { (r.device as Record<string, unknown>).selfReported = false; }, 'device-not-self-reported'],
   'renamed device after classification': [(r) => { r.device.device = 'llvmpipe'; }, 'device-class-mismatch'],
+  'reasons that do not follow from the names': [(r) => { r.device.reasons = ['hardware-vendor-and-driver-reported', 'attested']; }, 'device-reasons-mismatch'],
   'CPU run labelled gpu': [(r) => { r.execution.executed = 'cpu-reference'; }, 'cpu-labelled-gpu'],
   'GPU run without a renderer': [(r) => { r.execution.renderer = ''; }, 'gpu-without-renderer'],
   'not-run area dropped': [(r) => { r.notRun = r.notRun.slice(1); }, 'missing-not-run'],

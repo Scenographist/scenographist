@@ -299,11 +299,19 @@ projects.patch("/api/chats/:chatId", async (c) => {
 });
 
 projects.delete("/api/chats/:chatId", async (c) => {
-  const result = await c.env.DB.prepare(
-    "DELETE FROM project_chats WHERE id = ? AND user_id = ?",
-  )
-    .bind(c.req.param("chatId"), c.get("userId"))
-    .run();
+  const id = c.req.param("chatId"), userId = c.get("userId");
+  // Its messages go with it (ON DELETE CASCADE). The project also keeps the
+  // start of its latest message, so that follows what is left.
+  const [, result] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      `UPDATE projects SET last_message = (
+         SELECT substr(content, 1, 200) FROM chat_messages
+         WHERE project_id = projects.id AND chat_id <> ?1 AND role = 'user'
+         ORDER BY created_at DESC LIMIT 1)
+       WHERE user_id = ?2 AND id = (SELECT project_id FROM project_chats WHERE id = ?1 AND user_id = ?2)`,
+    ).bind(id, userId),
+    c.env.DB.prepare("DELETE FROM project_chats WHERE id = ? AND user_id = ?").bind(id, userId),
+  ]);
 
   if (!result.meta.changes) throw notFound("Chat not found");
   return c.body(null, 204);

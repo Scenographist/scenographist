@@ -532,7 +532,7 @@ describe("rate limits", () => {
     expectLoadContract(progress.responses);
     progress.assertionEnded = performance.now();
     console.log(`[review 60-mesh] ${describeLoad(progress)}`);
-  });
+  }, LOAD_CASE_LIMIT_MS);
 
   it("a refused read in the 60-mesh load fails the contract by position and status, not by timeout", async () => {
     // Negative control: the asset limiter refuses exactly one read (the 100th).
@@ -552,7 +552,7 @@ describe("rate limits", () => {
     expect(failure).toBe(
       "review load contract: 1 of 183 responses were not 200: #101 reviewer 2 asset 40 -> 429",
     );
-  });
+  }, LOAD_CASE_LIMIT_MS);
 
   it("a short or empty response list fails the 183-response contract", () => {
     const ok = Array.from({ length: SIXTY_MESH_RESPONSES }, (_, i) => ({ label: `#${i}`, status: 200 }));
@@ -576,7 +576,8 @@ describe("rate limits", () => {
 });
 
 // #461. Three reviewers each read the scene and its 60 assets: 3 x 61 = 183.
-// The case keeps the default test limit: docs/ci.md ("Worker test phases").
+// What they check is every status, not speed. The limit comes from CI timings: docs/ci.md ("Worker test phases").
+const LOAD_CASE_LIMIT_MS = 15_000;
 const SIXTY_MESH_RESPONSES = 183;
 type LoadResponse = { label: string; status: number };
 type LoadProgress = {

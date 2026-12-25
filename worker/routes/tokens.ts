@@ -7,10 +7,10 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import { parseBody } from "./projects";
-import { hashToken } from "../auth/session";
+import { currentSessionId, hashToken } from "../auth/session";
 import { randomToken } from "../auth/oauth";
 import { id as prefixedId, now } from "../lib/ids";
-import { badRequest, notFound } from "../lib/errors";
+import { badRequest, notFound, unauthorized } from "../lib/errors";
 import {
   applyProposal,
   listProposals,
@@ -113,8 +113,9 @@ tokens.post("/api/tokens", async (c) => {
     last_used_at: null,
     revoked_at: null,
   };
-  await c.env.DB.prepare(
-    "INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, scene_id, project_id, access, allow_spending, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  // Ending all of a person's access must not leave a token made at that moment.
+  const inserted = await c.env.DB.prepare(
+    "INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, scene_id, project_id, access, allow_spending, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)",
   )
     .bind(
       row.id,
@@ -128,8 +129,11 @@ tokens.post("/api/tokens", async (c) => {
       row.allow_spending,
       row.created_at,
       row.expires_at,
+      await currentSessionId(c),
+      userId,
     )
     .run();
+  if (!inserted.meta.changes) throw unauthorized();
   // The secret is returned once; only its hash is stored.
   c.header("Cache-Control", "private, no-store");
   return c.json({ ...toToken(row), token: secret }, 201);

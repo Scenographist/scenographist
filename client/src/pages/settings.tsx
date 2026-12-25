@@ -1,6 +1,6 @@
-import { useState, useEffect, useId, useRef } from "react";
+import { useState, useEffect, useId, useRef, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import {
   User,
   Palette,
@@ -11,7 +11,6 @@ import {
   Moon,
   Monitor,
   Languages,
-  Calendar,
   Shield,
   CreditCard,
   RefreshCw,
@@ -22,9 +21,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { AccountIdentity } from "@/components/settings/account-identity";
@@ -38,13 +35,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { useTheme } from "@/components/theme-provider";
 import { useToast } from "@/hooks/use-toast";
 import { creditAmount } from "@/lib/credits";
@@ -72,20 +62,6 @@ const tabs: { id: SettingsTab; label: string; icon: React.ComponentType<{ classN
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "behavior", label: "Behavior", icon: Settings2 },
   { id: "data", label: "Data Controls", icon: Database },
-];
-
-
-const languages = [
-  { code: "en", name: "English", native: "English" },
-  { code: "es", name: "Spanish", native: "Español" },
-  { code: "fr", name: "French", native: "Français" },
-  { code: "de", name: "German", native: "Deutsch" },
-  { code: "it", name: "Italian", native: "Italiano" },
-  { code: "pt", name: "Portuguese", native: "Português" },
-  { code: "zh", name: "Chinese", native: "中文" },
-  { code: "ja", name: "Japanese", native: "日本語" },
-  { code: "ko", name: "Korean", native: "한국어" },
-  { code: "ar", name: "Arabic", native: "العربية" },
 ];
 
 interface CreditBalance {
@@ -153,6 +129,34 @@ const plans: Array<{ id: PlanTier; name: string; description: string; icon: type
 ];
 
 
+/** 44 px on phones, the compact size from 640 px. */
+const touch = "min-h-11 sm:min-h-9";
+
+/** A setting that lives on another screen: what it does there, and the way to it. */
+function Destination({ title, href, action, testId, children }: { title: string; href: string; action: string; testId: string; children: ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-4 flex-wrap">
+      <div className="flex-1 min-w-40">
+        <p className="font-medium">{title}</p>
+        <p className="text-sm text-muted-foreground">{children}</p>
+      </div>
+      <Button asChild variant="outline" className={touch}>
+        <Link href={href} data-testid={testId}>{action}</Link>
+      </Button>
+    </div>
+  );
+}
+
+/** Something a person may look for here that the app cannot do: words, never a control. */
+function Unavailable({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="space-y-0.5">
+      <p className="font-medium">{title}</p>
+      <p className="text-sm text-muted-foreground">{children}</p>
+    </div>
+  );
+}
+
 /** Each section is also a palette command (⌘K), so the chooser has a keyboard alternative. */
 function SectionCommand({ id, label, run }: { id: SettingsTab; label: string; run: (id: SettingsTab) => void }) {
   const latest = useRef(run);
@@ -181,14 +185,6 @@ export default function SettingsPage() {
     }
   };
   
-  const [wrapLongLines, setWrapLongLines] = useState(false);
-  const [showConversationPreviews, setShowConversationPreviews] = useState(true);
-  const [enableStarryBackground, setEnableStarryBackground] = useState(true);
-  const [improveModel, setImproveModel] = useState(false);
-  const [personalizeWithHistory, setPersonalizeWithHistory] = useState(false);
-  const [allowChatSharing, setAllowChatSharing] = useState(true);
-  const [interfaceDensity, setInterfaceDensity] = useState<"compact" | "default" | "comfortable">("default");
-  const [selectedLanguage, setSelectedLanguage] = useState("en");
   const { user, isLoading: authLoading } = useAuth();
   const billingUser = (user ?? null) as BillingUser | null;
   const currentPlan = currentTier(billingUser);
@@ -205,12 +201,9 @@ export default function SettingsPage() {
   });
 
   useEffect(() => {
-    const storedLanguage = localStorage.getItem("language");
-    
-    if (storedLanguage) {
-      setSelectedLanguage(storedLanguage);
-    }
-    
+    // Language never changed anything on screen: clear the choice an earlier version stored.
+    localStorage.removeItem("language");
+
     // Colour overrides were removed (house rules: mint is fixed). Clear any
     // value an earlier version stored so it cannot linger.
     for (const key of ["color-preset", "custom-primary", "custom-accent"]) localStorage.removeItem(key);
@@ -220,27 +213,12 @@ export default function SettingsPage() {
 
   const resetToDefaults = () => {
     setTheme("dark");
-    setInterfaceDensity("default");
-    setWrapLongLines(false);
-    setShowConversationPreviews(true);
-    setEnableStarryBackground(true);
-    toast({ title: "Reset complete", description: "Appearance is back to the defaults." });
+    toast({ title: "Reset complete", description: "The theme is Dark again." });
   };
 
   const handleClose = () => {
     setOpen(false);
     setTimeout(() => setLocation("/dashboard"), 150);
-  };
-
-
-  const handleLanguageChange = (code: string) => {
-    setSelectedLanguage(code);
-    localStorage.setItem("language", code);
-    const lang = languages.find(l => l.code === code);
-    toast({
-      title: "Language Updated",
-      description: `Language changed to ${lang?.name || code}`,
-    });
   };
 
   const planPrice = (planId: PlanTier) => {
@@ -279,12 +257,7 @@ export default function SettingsPage() {
       case "account":
         return (
           <div className="space-y-6">
-            <div className="flex items-center justify-between gap-4 flex-wrap">
-              <AccountIdentity user={user} isLoading={authLoading} />
-              <Button variant="outline" data-testid="button-manage-account">
-                Manage
-              </Button>
-            </div>
+            <AccountIdentity user={user} isLoading={authLoading} />
             
             <Separator />
             
@@ -342,6 +315,7 @@ export default function SettingsPage() {
                             action.kind === "unavailable" ||
                             action.kind === "pending"
                           }
+                          className={touch}
                           onClick={() => handleUpgradePlan(plan.id)}
                           aria-label={`${label} – ${plan.name} plan`}
                           data-testid={`button-plan-${plan.id}`}
@@ -383,6 +357,7 @@ export default function SettingsPage() {
               </div>
               <Button
                 variant="outline"
+                className={touch}
                 disabled={!billingUser?.stripeCustomerId || planMutation.isPending || planMutation.isSuccess}
                 onClick={() => planMutation.mutate({ kind: "portal" })}
                 data-testid="button-manage-billing"
@@ -393,39 +368,12 @@ export default function SettingsPage() {
             
             <Separator />
             
-            <div className="flex items-center justify-between gap-4 flex-wrap">
-              <div className="flex items-center gap-3">
-                <Languages className="h-5 w-5 text-muted-foreground" />
-                <span>Language</span>
+            <div className="flex items-center gap-3" data-testid="settings-language">
+              <Languages className="h-5 w-5 text-muted-foreground" aria-hidden />
+              <div>
+                <p className="font-medium">Language</p>
+                <p className="text-sm text-muted-foreground">English is the only language for now.</p>
               </div>
-              <Select value={selectedLanguage} onValueChange={handleLanguageChange}>
-                <SelectTrigger className="w-48" data-testid="select-language">
-                  <SelectValue placeholder="Select language" />
-                </SelectTrigger>
-                <SelectContent>
-                  {languages.map((lang) => (
-                    <SelectItem 
-                      key={lang.code} 
-                      value={lang.code}
-                      data-testid={`select-language-${lang.code}`}
-                    >
-                      <span className="flex items-center gap-2">
-                        {lang.name} <span className="text-muted-foreground">({lang.native})</span>
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            
-            <div className="flex items-center justify-between gap-4 flex-wrap">
-              <div className="flex items-center gap-3">
-                <Calendar className="h-5 w-5 text-muted-foreground" />
-                <span>Birth Year</span>
-              </div>
-              <Button variant="outline" data-testid="button-change-birthyear">
-                Change
-              </Button>
             </div>
           </div>
         );
@@ -479,76 +427,9 @@ export default function SettingsPage() {
 
             <Separator />
 
-            <div className="space-y-3">
-              <Label className="text-base font-medium">Interface Density</Label>
-              <div className="grid grid-cols-3 gap-2">
-                <Button 
-                  variant={interfaceDensity === "compact" ? "default" : "outline"} 
-                  className="justify-center"
-                  onClick={() => setInterfaceDensity("compact")}
-                  data-testid="button-density-compact"
-                >
-                  Compact
-                </Button>
-                <Button 
-                  variant={interfaceDensity === "default" ? "default" : "outline"} 
-                  className="justify-center"
-                  onClick={() => setInterfaceDensity("default")}
-                  data-testid="button-density-default"
-                >
-                  Default
-                </Button>
-                <Button 
-                  variant={interfaceDensity === "comfortable" ? "default" : "outline"} 
-                  className="justify-center"
-                  onClick={() => setInterfaceDensity("comfortable")}
-                  data-testid="button-density-comfortable"
-                >
-                  Comfortable
-                </Button>
-              </div>
-            </div>
-            
-            <Separator />
-            
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <p className="font-medium">Wrap Long Lines For Code Blocks By Default</p>
-              </div>
-              <Switch
-                checked={wrapLongLines}
-                onCheckedChange={setWrapLongLines}
-                data-testid="switch-wrap-lines"
-              />
-            </div>
-            
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <p className="font-medium">Show Conversation Previews in History</p>
-              </div>
-              <Switch
-                checked={showConversationPreviews}
-                onCheckedChange={setShowConversationPreviews}
-                data-testid="switch-conversation-previews"
-              />
-            </div>
-            
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <p className="font-medium">Enable Starry Background</p>
-              </div>
-              <Switch
-                checked={enableStarryBackground}
-                onCheckedChange={setEnableStarryBackground}
-                data-testid="switch-starry-background"
-              />
-            </div>
-            
-            <Separator />
-            
             <Button 
               variant="outline" 
-              className="w-full gap-2"
+              className="w-full gap-2 min-h-11 sm:min-h-9"
               onClick={resetToDefaults}
               data-testid="button-reset-customization"
             >
@@ -560,47 +441,17 @@ export default function SettingsPage() {
         
       case "behavior":
         return (
-          <div className="space-y-6">
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex-1 pr-4">
-                <p className="font-medium">Improve the Model</p>
-                <p className="text-sm text-muted-foreground mt-1">
-                  By allowing your data to be used for training our models, you help enhance your own experience and improve the quality of the model for all users.
-                </p>
-              </div>
-              <Switch
-                checked={improveModel}
-                onCheckedChange={setImproveModel}
-                data-testid="switch-improve-model"
-              />
+          <div className="space-y-6" data-testid="settings-behavior">
+            <div className="space-y-1">
+              <p className="font-medium">No behavior settings yet</p>
+              <p className="text-sm text-muted-foreground">
+                Switches for model training, personalization from your conversations and chat link sharing were shown here
+                before. They never saved a choice, so they were removed.
+              </p>
             </div>
-            
-            <Separator />
-            
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex-1 pr-4">
-                <p className="font-medium">Personalize with your conversation history</p>
-                <p className="text-sm text-muted-foreground mt-1">
-                  Allow Scenographist to remember details from your previous conversations. You can delete individual conversations to forget the associated details.
-                </p>
-              </div>
-              <Switch
-                checked={personalizeWithHistory}
-                onCheckedChange={setPersonalizeWithHistory}
-                data-testid="switch-personalize-history"
-              />
-            </div>
-            
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex-1 pr-4">
-                <p className="font-medium">Allow chat link sharing</p>
-              </div>
-              <Switch
-                checked={allowChatSharing}
-                onCheckedChange={setAllowChatSharing}
-                data-testid="switch-chat-sharing"
-              />
-            </div>
+            <Unavailable title="Chat links">
+              A conversation cannot be shared by link. To show work to someone, share a take from its scene.
+            </Unavailable>
           </div>
         );
         
@@ -611,93 +462,28 @@ export default function SettingsPage() {
 
             <StorageUsage />
             
-            <div className="flex items-center justify-between gap-4 flex-wrap">
-              <div className="flex-1 min-w-0">
-                <p className="font-medium">See Files and Assets</p>
-                <p className="text-sm text-muted-foreground">
-                  See all the files and assets you have uploaded. You can also delete them here.
-                </p>
-              </div>
-              <Button variant="outline" data-testid="button-manage-files">
-                Manage
-              </Button>
-            </div>
-            
-            <div className="flex items-center justify-between gap-4 flex-wrap">
-              <div className="flex-1 min-w-0">
-                <p className="font-medium">See Shared Links</p>
-                <p className="text-sm text-muted-foreground">
-                  See all the shared links you have created. You can also delete them and revoke access here.
-                </p>
-              </div>
-              <Button variant="outline" data-testid="button-manage-links">
-                Manage
-              </Button>
-            </div>
-            
-            <div className="flex items-center justify-between gap-4 flex-wrap">
-              <div className="flex-1 min-w-0">
-                <p className="font-medium">See Deleted Conversations</p>
-                <p className="text-sm text-muted-foreground">
-                  View and restore conversations that you have deleted. Deleted conversations are permanently removed after 30 days.
-                </p>
-              </div>
-              <Button variant="outline" data-testid="button-manage-deleted">
-                Manage
-              </Button>
-            </div>
-            
+            <Destination title="Files" href="/files" action="Manage files" testId="link-manage-files">
+              See, download and delete the files you uploaded, one project at a time.
+            </Destination>
+
+            <Destination title="Review links" href="/dashboard" action="Open Scenes" testId="link-manage-links">
+              Each scene keeps its own review links. Open the scene and choose Share to see or revoke them.
+            </Destination>
+
+            <Destination title="Conversations" href="/projects" action="Open Projects" testId="link-manage-conversations">
+              Delete a conversation from its project, under Project options. It is deleted at once and cannot be restored.
+            </Destination>
+
             <Separator />
-            
-            <div className="flex items-center justify-between gap-4 flex-wrap">
-              <div className="flex-1 min-w-0">
-                <p className="font-medium">Clear Cache</p>
-                <p className="text-sm text-muted-foreground">
-                  Clear the local cache and application state on your device.
-                </p>
-              </div>
-              <Button variant="outline" data-testid="button-clear-cache">
-                Clear
-              </Button>
-            </div>
-            
-            <div className="flex items-center justify-between gap-4 flex-wrap">
-              <div className="flex-1 min-w-0">
-                <p className="font-medium">Export Account Data</p>
-                <p className="text-sm text-muted-foreground">
-                  You can download all data associated with your account below.
-                </p>
-              </div>
-              <Button variant="outline" data-testid="button-export-data">
-                Export
-              </Button>
-            </div>
-            
-            <Separator />
-            
-            <div className="flex items-center justify-between gap-4 flex-wrap">
-              <div className="flex-1 min-w-0">
-                <p className="font-medium">Delete All Conversations</p>
-                <p className="text-sm text-muted-foreground">
-                  Delete all of your conversation data.
-                </p>
-              </div>
-              <Button variant="outline" data-testid="button-delete-conversations">
-                Delete
-              </Button>
-            </div>
-            
-            <div className="flex items-center justify-between gap-4 flex-wrap">
-              <div className="flex-1 min-w-0">
-                <p className="font-medium text-destructive">Delete Account</p>
-                <p className="text-sm text-muted-foreground">
-                  Permanently delete your account and associated data. Deletions are immediate and cannot be undone.
-                </p>
-              </div>
-              <Button variant="destructive" data-testid="button-delete-account">
-                Delete
-              </Button>
-            </div>
+
+            <Unavailable title="Export account data">
+              Exporting your whole account is not available in the app yet. Files download one at a time from Files, and scenes
+              export from Studio.
+            </Unavailable>
+
+            <Unavailable title="Delete account">
+              Deleting your account is not available in the app yet.
+            </Unavailable>
           </div>
         );
         
@@ -781,6 +567,7 @@ export default function SettingsPage() {
             <Button
               variant="ghost"
               size="icon"
+              className="h-11 w-11 sm:h-9 sm:w-9"
               onClick={handleClose}
               aria-label="Close settings"
               data-testid="button-close-settings"

@@ -1,4 +1,5 @@
 import { liveScene } from "../db/deleted";
+import { briefLengthRefusal } from "../../shared/brief-policy";
 import {
   modelBreakdownSchema,
   normalizeBreakdownRows,
@@ -267,11 +268,9 @@ export async function runBreakdown(
     .run();
   if (!claimed.meta.changes) throw new ApiError(409, "The breakdown run changed; reload it");
   try {
-    if (breakdown.brief.trim().length < 30)
-      throw new ApiError(
-        422,
-        "Add a place and the objects or spatial details to break down",
-      );
+    // The rule the page shows (#836), before any reference read or model call.
+    const short = briefLengthRefusal(breakdown.brief);
+    if (short) throw new ApiError(422, `${short} Add a place and the objects or spatial details.`);
     await validateBreakdownReferences(env, record.user_id, breakdown.referenceKeys);
     assertProvider(provider);
     if (provider === "workersai-vision")

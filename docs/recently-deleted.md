@@ -22,7 +22,7 @@ After that it is deleted for good.
 
 ## How it works
 
-Migration `0040_recently_deleted.sql` adds `deleted_at` to `projects` and
+Migration `0041_recently_deleted.sql` adds `deleted_at` to `projects` and
 `scenes`, and `deleted_with_project` to `scenes`. A null `deleted_at` is a live row.
 
 - `worker/db/deleted.ts` has the conditions every list and lookup adds.

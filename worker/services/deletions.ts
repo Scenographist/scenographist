@@ -21,7 +21,7 @@ import { ownedScene } from "./scene";
 const PERIOD = DELETED_DAYS * 86_400_000;
 const cutoff = (now: number) => new Date(now - PERIOD).toISOString();
 
-/** Before migration 0040 nothing can be recoverable, so nothing is deleted either. */
+/** Before migration 0041 nothing can be recoverable, so nothing is deleted either. */
 async function migrated<T>(run: () => Promise<T>, before: () => T): Promise<T> {
   try {
     return await run();
@@ -157,7 +157,7 @@ final.onError(onError);
 const SWEEP_LIMIT = 25;
 
 /**
- * A Worker from before migration 0040 shows deleted items as live and does not
+ * A Worker from before migration 0041 shows deleted items as live and does not
  * clear their marks. If one ran in between, what was worked on then is live and
  * must not be deleted: nothing in this Worker writes to a deleted item, so a
  * later save, or a scene made in a deleted project, can only be that. The minute

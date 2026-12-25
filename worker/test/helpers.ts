@@ -87,6 +87,7 @@ export async function resetDatabase(): Promise<void> {
     "stripe_pending_events",
     "stripe_events",
     "sessions",
+    "password_resets",
     "users",
   ];
   for (const table of tables) {

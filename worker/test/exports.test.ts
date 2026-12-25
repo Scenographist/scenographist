@@ -739,10 +739,10 @@ describe("per-pack options", () => {
     await env.DB.prepare("UPDATE export_packages SET options = ? WHERE id = ?")
       .bind(JSON.stringify({ target: "godot4" }), legacy).run();
     const row = await env.DB.prepare("SELECT options FROM export_packages WHERE id = ?").bind(profiled).first<string>("options");
-    expect(JSON.parse(row!)).toMatchObject({ engineWriterProfile: 1 });
+    expect(JSON.parse(row!)).toMatchObject({ engineWriterProfile: 2 });
     await handleQueueBatch(batch(sent.map((m) => m.body)), env);
     const manifest = async (id: string) => (await requestAs(user, `/api/exports/${id}/files/engine/manifest.json`)).json();
-    expect(await manifest(profiled)).toMatchObject({ profile: { version: 1, collision: "absent" } });
+    expect(await manifest(profiled)).toMatchObject({ profile: { version: 2, collision: "absent" } });
     expect(await manifest(legacy)).not.toHaveProperty("profile");
     const body = await (await status(profiled)).json();
     expect(body).toMatchObject({ options: { target: "godot4", collision: false } });

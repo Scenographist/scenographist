@@ -4,6 +4,8 @@ import type { Scene, SceneObject, SceneOp } from '../../scene';
 import { avInspectorInputSchema, inspectAv, type AvInspectorInput } from './av-inspector';
 import { experienceOf } from './saved';
 export const AV_KEY = 'lens-av';
+export const AV_COMPARISON_KEY = 'lens-av-comparison';
+export type AvSetupKey = typeof AV_KEY | typeof AV_COMPARISON_KEY;
 const id = z.string().min(1).max(100).refine(v => !!v.trim(), 'Object IDs must not be empty').nullable();
 export const savedAvSchema = z.object({
   version: z.literal(1), units: z.literal('m'),
@@ -25,11 +27,11 @@ export function emptyAv(): SavedAv {
     input: { screenWidthM: { state: 'missing' }, screenHeightM: { state: 'missing' }, screenPlacement: { state: 'missing' },
       lensThrowRatio: { state: 'missing' }, lensPosition: { state: 'missing' }, viewerEye: { state: 'missing' }, ceilingHeightM: { state: 'missing' } } };
 }
-export function avOf(scene: Pick<Scene, 'settings'>): SavedAv | null {
-  const raw = scene.settings[AV_KEY];
+export function avOf(scene: Pick<Scene, 'settings'>, key: AvSetupKey = AV_KEY): SavedAv | null {
+  const raw = scene.settings[key];
   return raw == null ? null : savedAvSchema.parse(raw);
 }
-export function avOp(value: SavedAv | null): SceneOp { return { type: 'set scene setting', key: AV_KEY, value }; }
+export function avOp(value: SavedAv | null, key: AvSetupKey = AV_KEY): SceneOp { return { type: 'set scene setting', key, value }; }
 /** Scene positions are world-space box centres; no parent transform or eye offset is inferred. */
 function generated(scene: Pick<Scene, 'objects'>, object: SceneObject): boolean {
   const seen = new Set<string>(), byId = new Map(scene.objects.map(o => [o.id, o])); let current: SceneObject | undefined = object;
@@ -81,9 +83,11 @@ export function resolveAvInput(raw: SavedAv, scene: Pick<Scene, 'objects'>): AvI
   return avInspectorInputSchema.parse(input);
 }
 /** Canonical handoff for #136/#140. Display conversions must not rewrite this payload. */
-export function avEvidenceHandoff(scene: Scene, setup = avOf(scene)) {
+export function avEvidenceHandoff(scene: Scene, setup: SavedAv | null | undefined = undefined, key: AvSetupKey = AV_KEY) {
+  const saved = avOf(scene, key);
+  if (setup === undefined) setup = saved;
   if (!setup) return null;
-  const source = JSON.stringify(savedAvSchema.parse(setup)) === JSON.stringify(avOf(scene)) ? 'saved' as const : 'preview' as const;
+  const source = JSON.stringify(savedAvSchema.parse(setup)) === JSON.stringify(saved) ? 'saved' as const : 'preview' as const;
   const report = inspectAv(resolveAvInput(setup, scene)), plan = experienceOf(scene);
   const unresolvedReferences = [
     ...(setup.zoneId && !plan?.zones.some(z => z.id === setup.zoneId) ? [{ input: 'zoneId', question: 'Selected zone is missing', blocks: [] as string[] }] : []),
