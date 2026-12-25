@@ -5,6 +5,7 @@
 | Module | What it does |
 | --- | --- |
 | `scripts/intelligence/model-admission.mjs` | Decides whether one exact model may run in one exact runtime on this machine |
+| `scripts/intelligence/runtime-preflight.mjs` | Looks at the account, the network and the files before a run. `status` and `run` refuse while it finds anything |
 | `scripts/intelligence/runtime-launch.mjs` | Starts that runtime and proves that it is the program that answers |
 | `scripts/intelligence/runtime-qualification.mjs` | Asks it fixed cases, grades the answers by rule and writes a report |
 
@@ -48,6 +49,8 @@ node scripts/intelligence/runtime-qualification.mjs run \
 
 `kill.txt` must contain the word `released`. Anything else, or no file, stops the run.
 
+Both commands also refuse root, an account with other processes or privileges, a network, and weights or a program that the account could change. [runtime-verification.md](runtime-verification.md) is the operator's order of work.
+
 ## Which program answers
 
 An endpoint alone says nothing about who is behind it. The launcher ties the four parts together. It needs Linux and `setpriv`, which is part of util-linux.
@@ -57,12 +60,12 @@ An endpoint alone says nothing about who is behind it. The launcher ties the fou
 | Program and libraries | Copied into a private directory and hashed on the way. The copy is what runs |
 | Weights | Hashed through an open file, and given to the process as that same open file, so no path can be swapped |
 | Process | A direct child. Its running image is hashed, and every file it runs code from is approved, or can be changed by root only. Those system files are listed in the report |
-| Endpoint | One listener on that port or socket, held by that process. A second one, even on another address, is refused |
+| Endpoint | One listener on that port or socket, held by that process. A second one, even on another address, is refused. So are a socket moved over the approved one, and a runtime that also listens somewhere else |
 | Settings | Fixed arguments and an empty environment. llama.cpp reads `LLAMA_ARG_*`, and shrinks the context to fit unless told not to |
 
-All of this is checked again before and after every question. If it no longer holds, the run stops without a report. The runtime is killed when the run ends, and also when the program that started it is killed.
+All of this is checked again before and after every question. If it no longer holds, the run stops without a report. The approval and the kill switch are also checked just before the program starts and while it loads. Every approved file is hashed again after the last question, because a program that has a file mapped can change it without changing its times. The runtime is killed when the run ends, and also when the program that started it is killed. In that last case its private copy, a `runtime-*` directory, stays in the temporary directory.
 
-`libraries` must name every file that the program loads from its own directory, such as `libllama.so` and `libggml-cuda.so`. A missing one is refused by name when the runtime starts. llama.cpp's own programs were not run: the arguments follow its [server documentation](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) as read on 25 December 2026, and other versions may need others.
+`libraries` must name every file that the program loads from its own directory, such as `libllama.so` and `libggml-cuda.so`. One that is found elsewhere is refused by name. One that isn't found at all ends the runtime, and the message says only that. llama.cpp's own programs were not run: the arguments follow its [server documentation](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) as read on 25 December 2026, and other versions may need others.
 
 ## What is measured
 
@@ -86,12 +89,12 @@ The model sees an agent session's real instructions and answers in its format. E
 ## Limits
 
 - **The 36 built-in cases are public**, six per measure, so a model may have seen them. Six right out of six still allows a true rate near 61%. A report always says `countsTowardsLevel: false`. Levels need sealed cases from an independent author.
-- **Another program of the same account** could still interfere between two checks, for example with a debugger. Run the qualification under its own account.
-- **The approved program is trusted.** The check shows that it runs with the approved weights open, not what it does with them. It can also still reach the network.
+- **Another program of the same account** could still interfere between two checks, for example with a debugger, or by changing the weights and changing them back. The commands refuse an account that has other processes when they start. `launchRuntime()` itself doesn't look.
+- **The approved program is trusted.** The check shows that it runs with the approved weights open, not what it does with them. It can also open connections; only the missing network of the procedure stops that. A child that it moves to another process group isn't found.
 - **GPU memory has not been read on a real GPU.** The machine used has none, so a made-up `nvidia-smi` stands in.
 - **The approval is a digest the operator types.** It records a decision. It does not stop an operator who wants to cheat.
 - The adapter hasn't met a real llama.cpp server.
 
 ## Checks and removal
 
-`node --test scripts/intelligence/runtime-launch.test.mjs scripts/intelligence/runtime-qualification.test.mjs`. The first compiles a small C program that plays the server, and is skipped without a C compiler. To remove it, revert the commit; nothing imports these modules.
+`node --test scripts/intelligence/runtime-launch.test.mjs scripts/intelligence/runtime-preflight.test.mjs scripts/intelligence/runtime-qualification.test.mjs`. The first compiles a small C program that plays the server, and is skipped without a C compiler. To remove it, revert the commit; nothing imports these modules.

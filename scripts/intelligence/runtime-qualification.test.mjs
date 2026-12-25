@@ -208,8 +208,9 @@ test('the command says what is missing, and runs only when nothing is', async (t
     '--runtime', join(f.root, 'server'), '--approved', recordDigest(admission), '--kill-switch', put('kill', kill), '--out', out];
   const printed = [];
   t.mock.method(console, 'log', (line) => printed.push(JSON.parse(line)));
-  assert.equal(await main(['run', ...args('engaged')]), 1);
+  assert.equal(await main(['run', ...args('engaged')], { inspect: () => [] }), 1);
   assert.deepEqual([printed[0].blockers, existsSync(out)], [['kill switch: engaged, or not readable'], false]);
   // runtime-launch.test.mjs does a whole run.
-  assert.equal(await main(['status', ...args('released')]), 0);
+  assert.equal(await main(['status', ...args('released')], { inspect: () => [] }), 0);
+  assert.equal(await main(['status', ...args('released')], { inspect: () => ['account: it is root'] }), 1);
 });

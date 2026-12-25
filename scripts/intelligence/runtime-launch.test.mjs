@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,7 +29,8 @@ after(() => rmSync(built, { recursive: true, force: true }));
 const cc = (...args) => spawnSync('cc', args, { cwd: built, encoding: 'utf8' });
 const ready = process.platform === 'linux' && existsSync('/usr/bin/setpriv') &&
   cc('-shared', '-fPIC', '-o', 'libanswer.so', source('library.c')).status === 0 &&
-  cc('-o', 'server', source('server.c'), '-L.', '-lanswer', '-ldl', '-Wl,-rpath,$ORIGIN').status === 0;
+  cc('-o', 'server', source('server.c'), '-L.', '-lanswer', '-ldl', '-Wl,-rpath,$ORIGIN').status === 0 &&
+  cc('-o', 'mapper', source('mapper.c')).status === 0;
 const skip = ready ? false : 'needs Linux, setpriv and a C compiler';
 
 async function freePort() {
@@ -106,6 +107,9 @@ test('nothing the caller has set reaches the runtime', { skip }, async (t) => {
   }
   const launched = await f.start();
   const { text } = await launched.adapter.generate({ prompt: 'x', seed: 0, maxTokens: 1, temperature: 0 });
+  assert.match(readFileSync(`/proc/${launched.pid}/status`, 'utf8'), /^NoNewPrivs:\s+1$/m);
+  const given = serverArguments(f.admission);
+  assert.equal(given[given.indexOf('--fit') + 1], 'off');
   assert.match(text, /^PATH=\/usr\/bin:\/bin\|/);
   assert.doesNotMatch(text, /LLAMA_ARG|LD_|SECRET|x\|/);
 });
@@ -136,6 +140,10 @@ test('a script, a hidden child and code from elsewhere are refused', { skip }, a
   copyFileSync(join(built, 'libanswer.so'), extra);
   const h = await setup(t, { mode: `d${extra}` });
   await refused(h.start(), /code from a file that is not approved: .*extra\.so/);
+  const i = await setup(t, { mode: 'b' });
+  await refused(i.start(), /has ended/);
+  await sleep(50);
+  assert.equal(listeners(i.admission.runtime.endpoint).length, 0, 'what it left behind is gone too');
 });
 
 test('another program at the endpoint is noticed before and during a run', { skip }, async (t) => {
@@ -159,6 +167,81 @@ test('another program at the endpoint is noticed before and during a run', { ski
   await refused(g.ask(launched), /not the only one that listens/);
 });
 
+test('the runtime listens at the approved address and nowhere else', { skip }, async (t) => {
+  await refused((await setup(t, { mode: 'l' })).start(), /also listens somewhere else/);
+  await refused((await setup(t, { mode: 'a' })).start({ readyMs: 1_000 }), /not the only one that listens/);
+});
+
+test('a socket that is moved over the approved one is noticed', { skip }, async (t) => {
+  const place = mkdtempSync(join(tmpdir(), 'socket-'));
+  t.after(() => rmSync(place, { recursive: true, force: true }));
+  const f = await setup(t, { runtime: { endpoint: `unix:${place}/r.sock` } });
+  const launched = await f.start();
+  const rival = spawn(join(f.root, 'server'), ['--model', join(f.root, 'weights/tiny.gguf'), '--alias', 'tiny', '--host', join(place, 'rival')], { stdio: 'ignore' });
+  t.after(() => rival.kill('SIGKILL'));
+  while (!listeners(`unix:${place}/rival`).length) await sleep(10);
+  assert.equal((await f.ask(launched)).runtimeErrors, 0);
+  renameSync(join(place, 'rival'), join(place, 'r.sock'));
+  await refused(f.ask(launched), /another socket has taken its place/);
+});
+
+test('an approval taken back while the runtime starts stops it at once', { skip }, async (t) => {
+  for (const when of ['before', 'during']) {
+    const f = await setup(t, { mode: 'w' });
+    const gate = await f.gate();
+    const { blockers } = gate;
+    // Asked once at the beginning, once before the program starts, and then while it loads.
+    let asked = 0;
+    gate.blockers = () => { if (++asked === (when === 'before' ? 2 : 4)) f.state.approved = false; return blockers(); };
+    const from = performance.now();
+    await refused(f.start({ gate }), /has not approved/);
+    assert.ok(performance.now() - from < 1_000, 'before it was ready');
+    assert.equal(listeners(f.admission.runtime.endpoint).length, 0);
+  }
+});
+
+test('a library that is changed while the others are copied never counts as approved', { skip }, async (t) => {
+  const f = await setup(t);
+  const big = Buffer.alloc(200 * 1024 * 1024, 7);
+  writeFileSync(join(f.root, 'libbig.so'), big);
+  f.admission.runtime.libraries['libbig.so'] = sha(big);
+  const temporary = join(f.root, 'tmp');
+  mkdirSync(temporary);
+  const before = process.env.TMPDIR;
+  process.env.TMPDIR = temporary;
+  t.after(() => { if (before === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = before; });
+  const gate = await f.gate();
+  const starting = f.start({ gate });
+  starting.catch(() => {});
+  let changed = false;
+  for (let i = 0; i < 5_000 && !changed; i++) {
+    const [name] = readdirSync(temporary);
+    // The big file is being written, so the small one before it has been checked.
+    if (name && existsSync(join(temporary, name, 'libbig.so'))) {
+      chmodSync(join(temporary, name, 'libanswer.so'), 0o700);
+      appendFileSync(join(temporary, name, 'libanswer.so'), 'x');
+      changed = true;
+    }
+    await sleep(1);
+  }
+  assert.ok(changed);
+  await refused(starting, /an approved file has changed/);
+});
+
+test('bytes that change without a trace void the result', { skip }, async (t) => {
+  const f = await setup(t);
+  const mapper = spawn(join(built, 'mapper'), [join(f.root, 'weights/tiny.gguf')], { stdio: ['pipe', 'pipe', 'ignore'] });
+  t.after(() => mapper.kill('SIGKILL'));
+  await once(mapper.stdout, 'data');
+  const launched = await f.start();
+  const before = statSync(join(f.root, 'weights/tiny.gguf'), { bigint: true }).ctimeNs;
+  mapper.stdin.write('x');
+  await once(mapper.stdout, 'data');
+  assert.equal(readFileSync(join(f.root, 'weights/tiny.gguf'), 'latin1')[0], '#');
+  assert.equal(statSync(join(f.root, 'weights/tiny.gguf'), { bigint: true }).ctimeNs, before, 'the times show nothing');
+  await refused(f.ask(launched), /weights: no longer the approved ones/);
+});
+
 test('a run stops when the runtime ends, its files change or the approval goes', { skip }, async (t) => {
   const f = await setup(t, { mode: 'q' });
   await refused(f.ask(await f.start()), /process (has ended|cannot be inspected)/); // a moment passes before the system reports the end
@@ -166,6 +249,11 @@ test('a run stops when the runtime ends, its files change or the approval goes',
   const launched = await g.start();
   appendFileSync(join(g.root, 'weights/tiny.gguf'), 'x');
   await refused(g.ask(launched), /weights: the file has changed/);
+  const i = await setup(t);
+  const third = await i.start();
+  const library = join(readFileSync(`/proc/${third.pid}/maps`, 'utf8').match(/\/\S*libanswer\.so/)[0]);
+  chmodSync(library, 0o700);
+  await refused(i.ask(third), /an approved file has changed/);
   const h = await setup(t);
   const other = await h.start();
   h.state.approved = false;
@@ -182,7 +270,7 @@ test('the runtime does not outlive a supervisor that is killed', { skip }, async
     const { launchRuntime } = await import(launcher);
     const { pid } = await launchRuntime({ ...JSON.parse(readFileSync(input, 'utf8')), gate: { digest: null, blockers: () => [], admitted: () => [] } });
     process.stdout.write(String(pid));
-    setInterval(() => {}, 1_000);`, new URL('./runtime-launch.mjs', import.meta.url).href, input], { stdio: ['ignore', 'pipe', 'inherit'] });
+    setInterval(() => {}, 1_000);`, new URL('./runtime-launch.mjs', import.meta.url).href, input], { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, TMPDIR: f.root } }); // its private copy stays behind
   const pid = Number(String((await once(child.stdout, 'data'))[0]));
   assert.equal(alive(pid), true);
   child.kill('SIGKILL');
@@ -220,9 +308,11 @@ test('the command starts the runtime itself, writes the report and stops it', { 
   t.mock.method(console, 'log', () => {});
   const args = ['--registry', put('registry.json', JSON.stringify(f.models)), '--weights', f.root, '--admission', put('admission.json', JSON.stringify(f.admission)), '--license', put('LICENSE', 'licence'),
     '--runtime', join(f.root, 'server'), '--approved', recordDigest(f.admission), '--out', out];
-  assert.equal(await main(['run', ...args, '--kill-switch', put('kill', 'engaged')]), 1);
+  const fit = { inspect: () => [] };
+  assert.equal(await main(['run', ...args, '--kill-switch', put('kill', 'engaged')], fit), 1);
+  assert.equal(await main(['run', ...args, '--kill-switch', put('kill', 'released')]), 1, 'this account can change the weights');
   assert.equal(existsSync(out), false);
-  assert.equal(await main(['run', ...args, '--kill-switch', put('kill', 'released')]), 0);
+  assert.equal(await main(['run', ...args, '--kill-switch', put('kill', 'released')], fit), 0);
   const report = JSON.parse(readFileSync(out, 'utf8'));
   assert.deepEqual([report.model.id, report.launch.admission, report.countsTowardsLevel], ['tiny', recordDigest(f.admission), false]);
   assert.equal(listeners(f.admission.runtime.endpoint).length, 0);

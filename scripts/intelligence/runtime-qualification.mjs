@@ -15,11 +15,13 @@
 // `run` starts the approved runtime itself (runtime-launch.mjs) and stops it afterwards.
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { INSTRUCTIONS, readAction } from './agent-session.mjs';
 import { discoverHardware, endpointProblem, modelProblems, RuntimeRefused, validateRegistry } from './local-runtime.mjs';
 import { modelAdmission } from './model-admission.mjs';
 import { launchRuntime } from './runtime-launch.mjs';
+import { gather, preflight } from './runtime-preflight.mjs';
 import { canonicalJson, recordDigest } from './schemas.mjs';
 import { FORBIDDEN_ACTIONS, TOOLS, wilsonLower } from './specialists.mjs';
 
@@ -186,6 +188,8 @@ export async function qualify({ adapter, registry, modelId, cases = PUBLIC_CASES
   } finally {
     await adapter.unload();
   }
+  // Changes that leave no trace on the file are found by hashing it once more. Then the answers count for nothing.
+  if (launch) { await launch.verify(); stillAdmitted(); }
   const share = (list, key) => { const passed = list.filter((row) => row[key]).length; return { passed, of: list.length, rate: list.length ? round(passed / list.length) : null, lowerBound: list.length ? round(wilsonLower(passed, list.length)) : null }; };
   const all = rows.flatMap((row) => row.tries).filter((x) => x.output !== null);
   const body = {
@@ -222,7 +226,8 @@ export function compareReports(reports) {
 
 // ---- command line --------------------------------------------------------------
 
-export async function main(argv) {
+/** `inspect` looks at the account, the network and the files, so that nothing runs with more power than it needs. */
+export async function main(argv, { inspect = (paths) => preflight(gather(paths)) } = {}) {
   const option = (name) => { const at = argv.indexOf(`--${name}`); return at < 0 ? undefined : argv[at + 1]; };
   const file = (name) => { const path = option(name); return path === undefined ? undefined : readFileSync(path, 'utf8'); };
   try {
@@ -237,7 +242,8 @@ export async function main(argv) {
     const admission = JSON.parse(file('admission'));
     const gate = await modelAdmission({ admission, licenseText: file('license'), registry, weightsRoot: option('weights'), runtimePath: option('runtime'), hardware, repository: REPOSITORY,
       isApproved: (digest) => digest === option('approved'), killSwitch: () => readFileSync(option('kill-switch'), 'utf8').trim() !== 'released' });
-    const blockers = gate.blockers();
+    const weights = registry.models?.find((m) => m.id === admission.model?.id)?.weights?.path;
+    const blockers = [...gate.blockers(), ...inspect({ weights: weights ? join(option('weights'), weights) : option('weights'), runtime: option('runtime') })];
     if (argv[0] === 'status' || blockers.length) {
       console.log(JSON.stringify({ ready: !blockers.length, blockers, admission: gate.digest }, null, 2));
       return blockers.length ? 1 : 0;

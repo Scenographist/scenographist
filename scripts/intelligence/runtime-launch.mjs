@@ -26,7 +26,10 @@ const NVIDIA_SMI = '/usr/bin/nvidia-smi';
 const MiB = 1024 * 1024;
 const run = promisify(execFile);
 const refuse = (problem) => { throw new RuntimeRefused([problem]); };
-/** Changes whenever the bytes, the owner or the mode do. An ordinary account cannot set the change time back. */
+/**
+ * Changes with the file, its owner or its mode, but not always at once with its bytes: a program that already has the file
+ * mapped can write to it unseen. So the bytes are hashed again by verify(), before a result counts.
+ */
 const identity = (s) => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(':');
 
 /** The arguments of llama-server. They are fixed here, so the admission's context, device and endpoint are what runs. */
@@ -62,6 +65,8 @@ async function stage(from, to, sha256, label) {
       await target.writeFile(chunk);
     }
     if (hash.digest('hex') !== sha256) refuse(`${label} is not the approved one`);
+    // Taken now: a change while the other files are copied must not become the baseline.
+    return identity(await target.stat({ bigint: true }));
   } finally {
     await source.close();
     await target.close();
@@ -85,6 +90,9 @@ export function listeners(endpoint, read = lines) {
     .map((line) => line.trim().split(/\s+/)).filter((f) => f[3] === '0A' && f[1].endsWith(`:${port}`))
     .map((f) => ({ inode: f[9], exact: f[1] === `${ADDRESS[url.hostname]}:${port}` }));
 }
+/** Every TCP or Unix socket that listens, on any port or path. */
+const listening = () => new Set([...['/proc/net/tcp', '/proc/net/tcp6'].flatMap((file) => { try { return lines(file).slice(1).map((line) => line.trim().split(/\s+/)).filter((f) => f[3] === '0A').map((f) => f[9]); } catch { return []; } }),
+  ...lines('/proc/net/unix').slice(1).map((line) => line.trim().split(/\s+/)).filter((f) => Number.parseInt(f[3], 16) & 0x10000).map((f) => f[6])]);
 const socketsOf = (pid) => readdirSync(`/proc/${pid}/fd`).flatMap((fd) => {
   try { return /^socket:\[(\d+)\]$/.exec(readlinkSync(`/proc/${pid}/fd/${fd}`))?.[1] ?? []; } catch { return []; }
 });
@@ -117,7 +125,8 @@ export function gpuBytes(csv, pid) {
  *   gate          modelAdmission(): nothing starts while it has a blocker
  *   admission, registry, weightsRoot, runtimePath   as given to modelAdmission()
  *   readyMs       how long loading the weights may take
- * Returns { pid, adapter, admitted, receipt, gpuMemory(), stop() }. `admitted` is the gate's own check and check() together.
+ * Returns { pid, adapter, admitted, verify(), receipt, gpuMemory(), stop() }. `admitted` is the gate's own check and check()
+ * together. verify() hashes every approved file again; call it before a result counts.
  */
 export async function launchRuntime({ gate, admission, registry, weightsRoot, runtimePath, readyMs = 300_000, gpuEveryMs = 1_000, nvidiaSmi = NVIDIA_SMI }) {
   if (process.platform !== 'linux') refuse('launch: only Linux can show which process answers');
@@ -141,11 +150,12 @@ export async function launchRuntime({ gate, admission, registry, weightsRoot, ru
   let weights;
   let child;
   let timer;
+  const killGroup = () => { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* the whole group has ended */ } };
   const stop = async () => {
     clearInterval(timer);
     if (child?.pid && child.exitCode === null && child.signalCode === null) {
       const ended = new Promise((resolve) => { child.once('exit', resolve); });
-      try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
+      killGroup();
       await ended;
     }
     await weights?.close();
@@ -153,24 +163,37 @@ export async function launchRuntime({ gate, admission, registry, weightsRoot, ru
     rmSync(directory, { recursive: true, force: true });
   };
   try {
-    for (const [path, sha256] of staged) await stage(path === program ? runtimePath : join(dirname(runtimePath), path.slice(directory.length + 1)), path, sha256, path === program ? 'runtime: the program' : `runtime: ${path.slice(directory.length + 1)}`);
-    const stagedAs = new Map([...staged.keys()].map((path) => [path, identity(statSync(path, { bigint: true }))]));
+    const stagedAs = new Map();
+    for (const [path, sha256] of staged) stagedAs.set(path, await stage(path === program ? runtimePath : join(dirname(runtimePath), path.slice(directory.length + 1)), path, sha256, path === program ? 'runtime: the program' : `runtime: ${path.slice(directory.length + 1)}`));
 
     weights = await open(join(await realpath(weightsRoot), entry.weights.path), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const weightsAs = identity(await weights.stat({ bigint: true }));
-    const hash = createHash('sha256');
-    for await (const chunk of weights.createReadStream({ autoClose: false, start: 0 })) hash.update(chunk);
-    if (hash.digest('hex') !== model.sha256) refuse('weights: not the approved ones');
+    const digestOf = async (handle) => {
+      const hash = createHash('sha256');
+      for await (const chunk of handle.createReadStream({ autoClose: false, start: 0 })) hash.update(chunk);
+      return hash.digest('hex');
+    };
+    if (await digestOf(weights) !== model.sha256) refuse('weights: not the approved ones');
+    const verify = async () => {
+      if (await digestOf(weights) !== model.sha256) refuse('weights: no longer the approved ones');
+      for (const [path, sha256] of staged) if (createHash('sha256').update(readFileSync(path)).digest('hex') !== sha256) refuse('runtime: a file is no longer the approved one');
+    };
+    /** Hashing and loading take minutes. An approval taken back meanwhile stops the start. */
+    const stillApproved = () => { const out = gate.blockers(); if (out.length) throw new RuntimeRefused(out); };
+    stillApproved();
 
     const args = serverArguments(admission);
     const env = serverEnvironment(admission);
     // setpriv replaces itself with the program, so the process number stays the child's.
     child = spawn(SETPRIV, ['--pdeathsig', 'KILL', '--no-new-privs', '--', program, ...args], { cwd: directory, env, detached: true, stdio: ['ignore', 'ignore', 'ignore', weights.fd] });
     let failed = null;
+    // A program that leaves a child behind and ends must not leave it running.
+    child.once('exit', killGroup);
     child.once('error', () => { failed = 'runtime: it could not be started'; });
     const { pid } = child;
     const weightsFile = `/proc/self/fd/${weights.fd}`;
     const system = new Map();
+    let socketAs = null;
 
     /** What no longer holds, or an empty list. */
     const check = () => {
@@ -189,7 +212,15 @@ export async function launchRuntime({ gate, admission, registry, weightsRoot, ru
           else out.push(`runtime: it runs code from a file that is not approved: ${path}`);
         }
         const found = listeners(runtime.endpoint);
-        if (found.length !== 1 || !found[0].exact || !socketsOf(pid).includes(found[0].inode)) out.push('endpoint: the approved process is not the only one that listens there');
+        const own = socketsOf(pid);
+        if (found.length !== 1 || !found[0].exact || !own.includes(found[0].inode)) out.push('endpoint: the approved process is not the only one that listens there');
+        else if (runtime.endpoint.startsWith('unix:')) {
+          // The system lists the path a socket was bound to. Another one can since have been moved there.
+          const at = identity(lstatSync(runtime.endpoint.slice('unix:'.length), { bigint: true }));
+          if ((socketAs ??= at) !== at) out.push('endpoint: another socket has taken its place');
+        }
+        const all = listening();
+        if (own.some((inode) => all.has(inode) && !found.some((f) => f.inode === inode))) out.push('endpoint: the runtime also listens somewhere else');
       } catch {
         out.push('runtime: the process cannot be inspected');
       }
@@ -200,17 +231,19 @@ export async function launchRuntime({ gate, admission, registry, weightsRoot, ru
     const adapter = loopbackAdapter({ endpoint: runtime.endpoint, name: runtime.name, version: runtime.version, admitted });
     const deadline = performance.now() + readyMs;
     for (;;) {
+      stillApproved();
       // Nothing is sent before the listener is known to be this process.
       const problems = check();
       if (!problems.length) {
         try { await adapter.load(entry); break; } catch (error) { if (!(error instanceof RuntimeRefused)) throw error; }
-      } else if (failed || child.exitCode !== null || child.signalCode !== null || problems.some((p) => p !== STARTING && !p.startsWith('endpoint:'))) throw new RuntimeRefused(problems);
+      } else if (failed || child.exitCode !== null || child.signalCode !== null || problems.some((p) => p !== STARTING && !p.startsWith('endpoint: the approved process'))) throw new RuntimeRefused(problems);
       if (performance.now() > deadline) throw new RuntimeRefused(problems.length ? problems : ['runtime: it was not ready in time']);
       await sleep(100);
     }
     // The image in memory, not the file it came from.
     const image = createHash('sha256').update(readFileSync(`/proc/${pid}/exe`)).digest('hex');
     if (image !== runtime.sha256) refuse('runtime: the process is not running the approved program');
+    await verify();
 
     const gpu = { peakBytes: null, samples: 0 };
     const sample = async () => {
@@ -225,7 +258,7 @@ export async function launchRuntime({ gate, admission, registry, weightsRoot, ru
       timer.unref();
     }
     return {
-      pid, adapter, admitted, stop,
+      pid, adapter, admitted, verify, stop,
       gpuMemory: () => (machine.device === 'cpu' ? { peakBytes: null, reason: 'the runtime uses no GPU' }
         : gpu.samples ? { ...gpu, source: 'nvidia-smi' } : { peakBytes: null, reason: 'nvidia-smi is missing or does not list this process' }),
       receipt: () => ({ admission: gate.digest, program: image, libraries: { ...runtime.libraries }, weights: model.sha256, endpoint: runtime.endpoint, arguments: args,

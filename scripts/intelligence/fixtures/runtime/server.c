@@ -2,7 +2,9 @@
  * the first line of its "weights". The letters on that first line make it misbehave:
  *   f  a child process serves instead       d<path>  loads code from <path>
  *   r  shares its port (SO_REUSEPORT)       e        answers with its environment
- *   q  ends after three answers             w        waits a second before it listens */
+ *   q  ends after three answers             w        waits a second before it listens
+ *   b  leaves a child behind and ends       l        also listens on another port
+ *   a  listens on every address */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <dlfcn.h>
@@ -39,6 +41,9 @@ int main(int argc, char **argv) {
   }
   if (weights[0] == 'f' && fork() > 0) { pause(); return 0; }
 
+  if (weights[0] == 'b' && fork() > 0) return 0;
+  if (weights[0] == 'l') listen(socket(AF_INET, SOCK_STREAM, 0), 1); /* the system picks the port, on every address */
+
   const char *host = option(argc, argv, "--host");
   int fd, one = 1;
   if (host[0] == '/') {
@@ -48,7 +53,7 @@ int main(int argc, char **argv) {
     if (bind(fd, (struct sockaddr *)&at, sizeof at)) return 6;
   } else {
     struct sockaddr_in at = { .sin_family = AF_INET, .sin_port = htons(atoi(option(argc, argv, "--port"))) };
-    inet_pton(AF_INET, host, &at.sin_addr);
+    if (weights[0] != 'a') inet_pton(AF_INET, host, &at.sin_addr);
     fd = socket(AF_INET, SOCK_STREAM, 0);
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
     if (weights[0] == 'r') setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof one);
