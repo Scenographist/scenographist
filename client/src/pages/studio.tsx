@@ -1,5 +1,6 @@
+import { cn } from "@/lib/utils";
 import { hasNativeGeometry } from "@/components/studio/native-starters";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { useIsMobile, useWindowUnder } from "@/hooks/use-mobile";
 import { useAuth } from "@/hooks/use-auth";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useRoute, useSearch } from "wouter";
@@ -38,6 +39,7 @@ import { ExplodeSlider } from "@/components/studio/part-view";
 import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
 import { ExportDialog } from "@/components/export/ExportDialog";
 import { ViewpointEditor } from "@/components/review/viewpoint-editor";
+import { viewportBridge } from "@/components/studio/viewport-bridge";
 import { RehearsalDock } from "@/components/rehearsal/rehearsal-dock";
 import type { CameraPose } from "@/components/studio/viewport";
 import { BuildSheet } from "@/components/build-sheet/BuildSheet";
@@ -51,8 +53,7 @@ import { useShortcut } from "@/lib/shortcuts";
 import { blockoutSettings, type Scene, type SceneOp } from "@shared/scene";
 import { CAD_KIND } from "@shared/native-cad/saved";
 import { BlockoutWorkspace } from "@/components/studio/blockout";
-import { experienceOf } from "@shared/lens/experience/saved";
-import { usePlanFirstDock } from "@/components/experience/plan-first-dock";
+import { useStudioDock } from "@/components/studio/dock-preference";
 import {
   BudgetBar,
   chosenJob,
@@ -97,12 +98,14 @@ export default function Studio() {
   const query = useScene(id),
     client = useQueryClient();
   const mobile = useIsMobile(1024),
+    // #156: a phone on its side has no height for stacked toolbars.
+    short = useWindowUnder("height", 500) && mobile,
     [mobilePanel, setMobilePanel] = useState("Viewport");
   const [selected, setSelected] = useState<string[]>([]),
     [mode, setMode] = useState<StudioMode>("Blockout"),
     [tool, setTool] = useState<ViewportTool>("select"),
     [dock, setDock] = useState("Scene"),
-    [dockOpen, setDockOpen] = usePlanFirstDock(mode === "Blockout" && !!query.data && !!experienceOf(query.data)),
+    [dockOpen, setDockOpen, showDock] = useStudioDock(id),
     [projectId, setProjectId] = useState(""),
     [isolated, setIsolated] = useState<string | null>(null),
     [hovered, setHovered] = useState<string | null>(null),
@@ -125,6 +128,8 @@ export default function Studio() {
   useEffect(()=>{ if(requestedWorkspace) setWorkspace(requestedWorkspace); },[requestedWorkspace, id]);
   const guided=workspace==='guided';
   const [guidedView,setGuidedView]=useState<GuidedView>("perspective");
+  // Kept here so a trip through Field mode returns to the same Blockout view.
+  const [blockoutView,setBlockoutView]=useState<GuidedView>("plan");
   const guidedButton=useRef<HTMLButtonElement>(null);
   const modeRef=useRef(mode);
   modeRef.current=mode;
@@ -157,13 +162,13 @@ export default function Studio() {
   guidedViewRef.current=guidedView;
   const [walkRequested,setWalkRequested]=useState<string|null>(null);
   const walkDone=useCallback(()=>setWalkRequested(null),[]);
-  const dockContents = useRef<HTMLDivElement>(null);
+  const dockBar = useRef<HTMLDivElement>(null), dockContents = useRef<HTMLDivElement>(null);
   const [rehearsalRequested, setRehearsalRequested] = useState(false);
   const openRehearsal = useCallback(() => {
     setDock("Rehearsal");
-    setDockOpen(true);
+    showDock();
     setRehearsalRequested(true);
-  }, [setDockOpen]);
+  }, [showDock]);
   useEffect(() => {
     if (rehearsalRequested && dock === "Rehearsal" && dockOpen) {
       dockContents.current?.focus();
@@ -421,6 +426,8 @@ export default function Studio() {
         label: "Toggle Studio dock",
         key: "`",
         run: () => setDockOpen((v) => !v),
+        // Guided, Field and the scene list draw no dock to toggle.
+        enabled: () => !!dockBar.current,
       }),
     ];
     return () => unregister.forEach((fn) => fn());
@@ -435,13 +442,24 @@ export default function Studio() {
     setExplode,
     openDressAll: () => setDressAll(true),
   });
+  const layouts = (
+    <>
+      <Button ref={fieldEntry} size="sm" variant="outline" aria-keyshortcuts="Shift+B" onClick={() => setFieldMode(true)}>
+        Field mode
+      </Button>
+      {/* #5: Guided/Advanced sits with Field mode, the other layout
+          switch. In the mode toolbar it wrapped that row to two lines at
+          1280 px and left the Plan view no height. */}
+      <WorkspaceSwitch value="advanced" onChange={(value) => changeGuidance(value === "guided")} />
+    </>
+  );
   const header = (
-    <header className="flex flex-wrap items-center justify-between border-b p-3 gap-3">
+    <header className={`flex shrink-0 items-center justify-between border-b ${short ? "gap-3 border-l px-3 py-1" : `flex-wrap ${mobile ? "gap-1.5 px-3 py-2" : "gap-3 p-3"}`}`}>
       {/* The name truncates before the actions wrap: a second header or
           toolbar row leaves Blockout's Plan view no height at 1280×800 (#368). */}
-      <div className="min-w-0 flex-1 basis-48">
+      <div className={short ? "max-w-48 shrink-0" : "min-w-0 flex-1 basis-48"}>
         <h1 className="truncate text-sm font-mono" title={scene?.title}>{scene?.title ?? "Studio"}</h1>
-        {scene && (
+        {scene && !short && (
           <p className="truncate text-[11px] text-muted-foreground font-mono">
             {scene.discipline} · {formatLength(scene.bounds.width)} ×{" "}
             {formatLength(scene.bounds.depth)} ×{" "}
@@ -449,9 +467,13 @@ export default function Studio() {
           </p>
         )}
       </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {/* #156: one scrolling row on the smallest phones, like the dock bar.
+          Wrapped, it took the height of the scene. */}
+      <div className={cn("flex min-w-0 max-w-full items-center gap-2 [&>*]:shrink-0", short ? "p-1" : "flex-wrap max-[359px]:-m-1 max-[359px]:flex-nowrap max-[359px]:overflow-x-auto max-[359px]:p-1")}>
         {id && scene && (
           <>
+            {/* The two layouts made for a phone come first in its scrolling row. */}
+            {mobile && layouts}
             <label className="text-xs">Display units
               <select aria-label="Display units" className="ml-1 rounded border bg-background p-1" value={sceneUnits} disabled={query.pending}
                 onChange={e => void query.edit([{ type: 'set scene setting', key: 'lens-arch', value: { ...archSettings(scene), units: e.target.value } }])}>
@@ -464,13 +486,7 @@ export default function Studio() {
             <Button size="sm" variant="outline" onClick={openExport}>
               Export
             </Button>
-            <Button ref={fieldEntry} size="sm" variant="outline" aria-keyshortcuts="Shift+B" onClick={() => setFieldMode(true)}>
-              Field mode
-            </Button>
-            {/* #5: Guided/Advanced sits with Field mode, the other layout
-                switch. In the mode toolbar it wrapped that row to two lines at
-                1280 px and left the Plan view no height. */}
-            <WorkspaceSwitch value="advanced" onChange={(value) => changeGuidance(value === "guided")} />
+            {!mobile && layouts}
           </>
         )}
         <Button
@@ -561,7 +577,7 @@ export default function Studio() {
     mode === "Blockout" && !isolated && !!rejectedPrimitive(query.refused);
   const openConsole = () => {
     setDock("Console");
-    setDockOpen(true);
+    showDock();
   };
   const toDressMode = () => {
     if (isolated) setSelected([isolated]);
@@ -570,7 +586,7 @@ export default function Studio() {
   };
   const openMaterials = () => {
     setDock("Materials");
-    setDockOpen(true);
+    showDock();
   };
   const selection = scene.objects.filter((o) => selected.includes(o.id));
   const edit = (ops: SceneOp[]) => {
@@ -683,16 +699,34 @@ export default function Studio() {
         </Button>
       </div>
     ) : undefined;
+  const panelTabs = ["Outliner", "Viewport", "Inspector"].map((name) => (
+    <Button
+      size="sm"
+      variant={mobilePanel === name ? "secondary" : "ghost"}
+      aria-pressed={mobilePanel === name}
+      key={name}
+      onClick={() => setMobilePanel(name)}
+    >
+      {name}
+    </Button>
+  ));
+  // These follow the scene: above it they pushed it out of a short window.
+  const dressBar = mode === "Dress" && <BudgetBar scene={scene} onEdit={edit} disabled={query.pending} />;
+  const dressNote = mode === "Dress" && !isolated && !query.refused && (
+  <DressEmptyNote
+    scene={scene}
+    onDressAll={() => setDressAll(true)}
+    onSelect={(objectId) => setSelected([objectId])}
+  />
+);
+  // #156: the scene keeps a usable height at every window size. The centre is
+  // never shorter than its canvas, summary and command field (or the whole
+  // column, if that is shorter); what no longer fits scrolls.
   const centre = (
-    <div className={`flex-1 relative flex flex-col ${mobile ? "min-h-[560px]" : "min-h-0"}`}>
-      {mode === "Dress" && (
-        <BudgetBar scene={scene} onEdit={edit} disabled={query.pending} />
-      )}
+    <div className="relative flex min-h-[min(100%,25rem)] flex-1 flex-col">
       <DressAllSheet scene={scene} open={dressAll} onOpenChange={setDressAll} />
       {mode === "Blockout" && !isolated ? (
-        // Bottom padding keeps the footer (Dress this blockout, cost line)
-        // clear of the command rail, which floats over the bottom edge.
-        <div className="flex-1 min-h-0 flex flex-col pb-14" data-testid="blockout-area">
+        <div className="flex-1 min-h-0 flex flex-col" data-testid="blockout-area">
         <BlockoutWorkspace
           scene={scene}
           selected={selected}
@@ -711,21 +745,16 @@ export default function Studio() {
           onNewScene={() => openNewScene({ projectId: scene.projectId })}
           goTo={goTo}
           onCamera={(p) => (pose.current = p)}
+          view={blockoutView}
+          onView={setBlockoutView}
         />
         </div>
       ) : (
-        <>
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {/* In the page flow, not over the viewport: an overlay with buttons
             would cover the viewport's own controls at some width. The
             rollback alert takes this place while it shows. */}
-        {mode === "Dress" && !isolated && !query.refused && (
-          <DressEmptyNote
-            scene={scene}
-            onDressAll={() => setDressAll(true)}
-            onSelect={(objectId) => setSelected([objectId])}
-          />
-        )}
-        <div className="relative flex-1 min-h-0" data-testid="viewport-area">
+        <div className="relative min-h-52 flex-1" data-testid="viewport-area">
         <Viewport
           scene={scene}
           selected={selected}
@@ -751,8 +780,13 @@ export default function Studio() {
           </p>
         )}
         </div>
-        </>
+        {dressBar}
+        {dressNote}
+        </div>
       )}
+      {/* Room for the command field, which is placed over the bottom edge: the
+          Dress action, the cost and the canvas readouts end above it. */}
+      <div aria-hidden className="h-14 shrink-0" />
       <CommandRail
         ref={rail}
         scene={scene}
@@ -770,7 +804,7 @@ export default function Studio() {
     </div>
   );
   const panelArea = (
-    <div className="p-2 border-t text-xs text-muted-foreground max-h-[45%] min-h-0 overflow-auto space-y-2">
+    <div className="p-2 border-t text-xs text-muted-foreground max-h-[45%] min-h-24 overflow-auto space-y-2">
       {isolated && (
         <div className="flex items-center gap-3">
           <ExplodeSlider value={explode} onChange={setExplode} />
@@ -839,8 +873,9 @@ export default function Studio() {
         walkAvailable={scene.discipline === "game" && !walkRequested}
         edited={edited}
       /> : <>
-      {header}
-      <div className="flex flex-wrap items-center gap-1 border-b p-2">
+      {!short && header}
+      <div className={`flex shrink-0 items-center gap-1 border-b ${mobile ? "overflow-x-auto p-1 [&>*]:shrink-0" : "flex-wrap p-2"}`} data-testid="studio-toolbar">
+        {short && panelTabs}
         {modes.map((m, i) => (
           <Button
             key={m}
@@ -874,6 +909,7 @@ export default function Studio() {
             {query.unsaved ? "Not saved yet" : query.connection === "connecting" ? "Connecting…" : "Reconnecting · checking for saved changes…"}
           </span>
         )}
+        {short && header}
         {query.pending && !query.unsaved && (
           <span role="status" className="ml-auto text-xs">
             Saving…
@@ -883,22 +919,10 @@ export default function Studio() {
       {/* Wrapped mobile chrome must not collapse the workspace to zero and let
           the dock cover drawing controls. Full Studio scrolls at short sizes;
           opt-in Field mode retains its separate viewport-first layout. */}
-      <div className={`flex-1 ${mobile ? 'min-h-80 shrink-0' : 'min-h-0'}`}>
+      <div className={`flex-1 ${mobile ? 'min-h-[30rem] shrink-0' : 'min-h-0'}`}>
         {mobile ? (
           <div className="h-full min-h-0 flex flex-col">
-            <div className="flex border-b p-1">
-              {["Outliner", "Viewport", "Inspector"].map((name) => (
-                <Button
-                  size="sm"
-                  variant={mobilePanel === name ? "secondary" : "ghost"}
-                  aria-pressed={mobilePanel === name}
-                  key={name}
-                  onClick={() => setMobilePanel(name)}
-                >
-                  {name}
-                </Button>
-              ))}
-            </div>
+            {!short && <div className="flex shrink-0 border-b p-1">{panelTabs}</div>}
             <div className="flex-1 min-h-0">
               {mobilePanel === "Outliner" ? (
                 <Outliner
@@ -966,7 +990,7 @@ export default function Studio() {
             </ResizablePanel>
             <ResizableHandle withHandle aria-label="Resize outliner and viewport" />
             <ResizablePanel id="studio-viewport" defaultSize={55} minSize={25}>
-              <div className="flex flex-col h-full">
+              <div className="flex flex-col h-full overflow-y-auto" role="region" aria-label="Viewport and mode controls" tabIndex={0}>
                 {centre}
                 {panelArea}
               </div>
@@ -988,7 +1012,7 @@ export default function Studio() {
           </ResizablePanelGroup>
         )}
       </div>
-      <div className="border-t">
+      <div ref={dockBar} className="border-t">
         <div className="flex items-center gap-1 p-1 overflow-x-auto [&>button]:shrink-0">
           {["Console", "Outputs", "Materials", "Viewpoints", "Rehearsal", "Scene"].map((name) => (
             <Button
@@ -1014,13 +1038,13 @@ export default function Studio() {
           </Button>
         </div>
         {dockOpen && (
-          <div ref={dockContents} role="region" aria-label={`${dock} dock contents`} tabIndex={0} className={`${dock === "Rehearsal" ? "max-h-[min(55dvh,36rem)]" : "max-h-44"} overflow-auto border-t focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring`}>
+          <div ref={dockContents} role="region" aria-label={`${dock} dock contents`} tabIndex={0} className={`${dock === "Rehearsal" ? "max-h-[min(55dvh,36rem)]" : "max-h-[min(11rem,20dvh)]"} overflow-auto border-t focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring`}>
             {dock === "Console" ? (
               <StudioConsole rows={consoleRows} />
             ) : dock === "Viewpoints" ? (
               <ViewpointEditor
                 sceneId={scene.id}
-                camera={() => pose.current}
+                camera={() => viewportBridge.orbit() ?? pose.current}
                 onGoTo={setGoTo}
               />
             ) : dock === "Materials" ? (
