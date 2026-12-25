@@ -59,6 +59,11 @@ and `visitor-routes.csv`).
 | `route.<id>.below-target` | count | 1 when the recomputed width is below the authored target (builder's comparison) | layout `underTarget` | 0 |
 | `route.<id>.name`, `route.<id>.assumed-speed`, `route.<id>.assumed-travel` | count | 2 | matches with the authored route, one in the layout and one in the schedule. Without an authored speed both must be empty; travel is distance over speed | 0 (speed and travel compared at 1e-9) |
 
+Two exported scenes have an authored speed: `experiential-retail` (0.7 m/s) and
+one of the two routes of `festival` (1.2 m/s). The rest have none, so both rules
+are checked on what the product writes. These are test values, not walking-speed
+advice.
+
 1e-9 m is the checker's own tolerance (`TOLERANCE_M`). The builder refuses a
 route report made with any other tolerance.
 

@@ -256,7 +256,7 @@
           }
         ],
         "targetWidthM": 2,
-        "assumedSpeedMps": null
+        "assumedSpeedMps": 0.7
       }
     ],
     "pointsOfInterest": [
