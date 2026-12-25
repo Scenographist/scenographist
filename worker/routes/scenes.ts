@@ -1,4 +1,5 @@
 import { withdraw } from "../services/withdrawals";
+import { currentSessionId } from "../auth/session";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
@@ -171,7 +172,8 @@ scenes.get("/api/scenes/:id/live", async (c) => {
   const origin = c.req.header("Origin");
   if (origin && origin !== new URL(c.req.url).origin)
     return c.json({ error: "Origin not allowed" }, 403);
-  return sceneRequest(c.env, c.get("userId"), c.req.param("id"), "/live");
+  return sceneRequest(c.env, c.get("userId"), c.req.param("id"), "/live", "GET", undefined, "drawn", "client", "owner", undefined,
+    (await currentSessionId(c)) ?? undefined);
 });
 scenes.delete("/api/scenes/:id", async (c) => {
   const userId = c.get("userId"), id = c.req.param("id");

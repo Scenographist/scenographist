@@ -1096,6 +1096,9 @@ describe("grants", () => {
     open("/admin/grants");
     fireEvent.click(await screen.findByRole("button", { name: "Revoke access for user-operator-1" }));
     const confirm = screen.getByRole("button", { name: "Confirm revoke" }) as HTMLButtonElement;
+    expect(text(screen.getByTestId("admin-revoke-effect"))).toBe(
+      "This also signs them out everywhere and revokes all their connector and API tokens. Their account stays.",
+    );
     expect(confirm.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Reason for revoking user-operator-1"), { target: { value: "Rotation ended" } });
     fireEvent.click(confirm);

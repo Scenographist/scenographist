@@ -107,8 +107,8 @@ hand. It also deletes a chat and a task, and deletes a file and uploads it again
 - **Runs started after the backup** have no restored row, so their cost is missing
   from usage figures. Take it from the provider's own records.
 - **A review comment, decision or export made after the backup** is lost and is not counted.
-- **An editor's open connection** outlives its deleted session until the Worker restarts.
-  Its old edits are refused, but restart the Worker before opening.
+- **An editor's open connection** ends with its session: it is closed before it can write or be
+  told anything.
 - **Admin access is checked, not changed.** The environment stays closed while an admin
   grant of this account that was revoked after the backup works again. A named operator
   revokes it, because the database requires one. Other accounts need their own plan.
