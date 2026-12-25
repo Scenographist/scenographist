@@ -71,8 +71,8 @@ left is saved by a swipe, as by Close.
 Guided, Field and Advanced open a scene with what was selected in it last: in this
 tab after a reload, and otherwise from this device, for the last 20 scenes of the
 account. Only object IDs are stored, in the browser; objects that are gone are left
-out, and a link to an object wins. In Guided it is selected in the list with its
-panel shut, because nobody just chose it.
+out. A scene that opens in Guided has it selected in the list with its panel shut,
+because nobody just chose it; choosing it opens the panel.
 
 ## Large text on a phone (#137)
 

@@ -1,4 +1,5 @@
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
+import { useEffect, useState } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { Scene } from "@shared/scene";
 import { SCENE_SELECTIONS_KEY, TAB_SELECTION_KEY, readSelection, storeSelection, useKeptSelection } from "./kept-selection";
@@ -49,9 +50,37 @@ it("restores once as the scene opens, says so, follows later choices, and rememb
   expect(set).toHaveBeenCalledTimes(1);
 });
 
-it("does not replace what a link selected", () => {
+it("does not replace what is selected already as the first scene opens", () => {
   storeSelection("user-a", "scene-1", ["bench"]);
   const set = vi.fn(), linked = ["stool"];
   renderHook(() => useKeptSelection("user-a", scene("scene-1", "bench", "stool"), linked, set));
   expect(set).not.toHaveBeenCalled();
+});
+
+// As the Studio page does: the selection is cleared when the scene changes, then this hook runs.
+const usePage = (s: Scene | undefined, id: string | undefined) => {
+  const [selected, setSelected] = useState<string[]>([]);
+  useEffect(() => { setSelected([]); }, [id]);
+  useKeptSelection("user-a", s, selected, setSelected);
+  return { selected, setSelected };
+};
+
+it("keeps each scene's own through the scene list and straight from one to another", () => {
+  const a = scene("a", "bench", "case"), b = scene("b", "bench", "case");
+  const { result, rerender } = renderHook(({ s }: { s?: Scene }) => usePage(s, s?.id), { initialProps: { s: a } as { s?: Scene } });
+  act(() => result.current.setSelected(["case"]));
+  rerender({ s: undefined });
+  rerender({ s: a });
+  expect(result.current.selected).toEqual(["case"]);
+  // B was never opened: it gets nothing of A's.
+  rerender({ s: b });
+  expect(result.current.selected).toEqual([]);
+  expect(readSelection("user-a", b)).toEqual([]);
+  act(() => result.current.setSelected(["bench"]));
+  rerender({ s: a });
+  expect(result.current.selected).toEqual(["case"]);
+  rerender({ s: b });
+  expect(result.current.selected).toEqual(["bench"]);
+  sessionStorage.clear();
+  expect(readSelection("user-a", a)).toEqual(["case"]);
 });

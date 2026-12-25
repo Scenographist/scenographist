@@ -581,7 +581,8 @@ export function GuidedStudio({
             // A walk only looks: no selection to drag, and a tap picks nothing.
             selected={walking ? NOTHING : selected}
             tool={walking ? "select" : tool}
-            onSelect={walking ? undefined : onSelect}
+            // Picking what is selected already, as after a reload, opens its panel too.
+            onSelect={walking ? undefined : (id, extend) => { if (!extend && object?.id === id) setPanelOpen(true); onSelect(id, extend); }}
             // The Measure tool stays on after Back: one answer, not a second line beside it.
             onDistanceMeasured={onMeasured}
             measureReadout={onMeasured && (measured ? `Measured · ${measuredText(scene, measured)}` : "Measure · pick two points")}

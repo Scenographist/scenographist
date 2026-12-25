@@ -48,17 +48,21 @@ export function storeSelection(account: string, scene: string, ids: string[]) {
 export function useKeptSelection(account: string | undefined, scene: Scene | undefined, selected: string[], setSelected: (ids: string[]) => void, restored?: MutableRefObject<string | null>) {
   const opened = useRef<string>();
   useEffect(() => {
+    if (!scene) opened.current = undefined;
     if (!account || !scene) return;
     // Once, as the scene opens; from then on the person's choices are stored.
     const visit = `${account}:${scene.id}`;
     if (opened.current !== visit) {
+      // Straight from another scene, what is selected is still that one's: it is being cleared.
+      const moved = !!opened.current;
       opened.current = visit;
-      const kept = selected.length ? [] : readSelection(account, scene);
+      const kept = selected.length && !moved ? [] : readSelection(account, scene);
       if (kept.length) {
         if (restored) restored.current = kept.length === 1 ? kept[0] : null;
         setSelected(kept);
         return;
       }
+      if (moved) return;
     }
     storeSelection(account, scene.id, selected);
   }, [account, scene?.id, selected, setSelected]);
