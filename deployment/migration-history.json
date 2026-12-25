@@ -144,6 +144,10 @@
     {
       "name": "0037_password_resets.sql",
       "sha256": "2246a545948ac4608944f22b1dee4b438743b51b93b03b3ef5531da1498634c6"
+    },
+    {
+      "name": "0040_credit_reservation_time.sql",
+      "sha256": "20211f1c973993bc076dc1a4983256da80fd73f698f2c308ee922826f4346a39"
     }
   ],
   "durableObjects": [

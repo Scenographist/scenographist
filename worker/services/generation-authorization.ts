@@ -6,16 +6,19 @@
  * - the capability inventory says the image is available, which needs an
  *   approved row in pricing.ts. There is none today, so every request stops here;
  * - the request names that price and one operation id;
- * - the credits are reserved against the account's funded balance.
+ * - the credits are reserved against the account's funded balance, and stay
+ *   within the approved spend ceilings (#547). There is no approved ceiling today.
  *
  * The reservation is also the replay record: the same operation id never
  * runs twice, and reusing it for a different request is refused.
  */
 import { z } from "zod";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
-import type { Env } from "../env";
+import type { Context } from "hono";
+import type { AppEnv, Env } from "../env";
 import { ApiError, capabilityRefused } from "../lib/errors";
 import { evaluateCapabilities } from "./capabilities";
+import { approvedCeiling } from "./pricing";
 import { assertExecution } from "./executionPolicy";
 import { reserveWorkspaceCredits, settleWorkspaceCredits } from "./workspace-credits";
 
@@ -37,21 +40,26 @@ export function requireCapability(env: Env, id: string, provider: string) {
 
 /**
  * Run `work` once under a confirmed, reserved price. No usable output releases
- * the whole reservation. If the Worker stops midway the credits stay reserved:
+ * the whole reservation, but an image the model did make still counts towards
+ * the spend ceiling: otherwise failing the save on purpose would make images
+ * without limit. If the Worker stops midway the credits stay reserved:
  * an unresolved charge must not look settled or run again.
  */
 export async function runConfirmedImage<T>(
-  env: Env,
+  c: Context<AppEnv>,
   userId: string,
   request: unknown,
   confirm: z.infer<typeof confirmationSchema> | undefined,
   work: () => Promise<T>,
   usable: (result: T) => boolean,
 ): Promise<T> {
+  const env = c.env;
   const capability = "generation.image";
   const { credits } = requireCapability(env, capability, "workersai");
   // An available capability without a price would be a mistake here; never run it.
   if (!credits) throw capabilityRefused("This has no approved price. Nothing was sent or charged.", capability, "price_missing");
+  const ceiling = approvedCeiling();
+  if (!ceiling) throw capabilityRefused("This has no approved spend limit. Nothing was sent or charged.", capability, "ceiling_missing");
   const price = { capability, credits };
   if (!confirm) throw new ApiError(409, "Confirm the price first. Nothing was sent or charged.", { ...price, reason: "confirmation_required" });
   if (confirm.credits !== credits)
@@ -62,7 +70,13 @@ export async function runConfirmedImage<T>(
     id: capability,
     version: `${credits}:${await sha256Hex(canonicalJson(request))}`,
     capMicrocredits: credits * MICRO,
+  }, {
+    accountMicrocredits: ceiling.accountCredits * MICRO,
+    totalMicrocredits: ceiling.totalCredits * MICRO,
+    since: Math.floor(Date.now() / 1000) - ceiling.days * 86_400,
   });
+  if (status === "ceiling")
+    throw new ApiError(429, "The spending limit for this period is reached. Nothing was sent or charged.", { ...price, reason: "spend_ceiling" });
   if (status === "unfunded" || status === "insufficient")
     throw new ApiError(402, "There are not enough credits for this. Nothing was sent or charged.", { ...price, reason: status });
   if (status === "conflict")
@@ -75,7 +89,7 @@ export async function runConfirmedImage<T>(
 
   const settle = async (actual: number) => {
     try {
-      await settleWorkspaceCredits(env.DB, userId, operation, `${operation}:end`, actual);
+      await settleWorkspaceCredits(env.DB, userId, operation, `${operation}:end`, actual, c.get("imageMade") ? credits * MICRO : 0);
     } catch {
       console.error("Image credit settlement deferred; the reservation is still held");
     }
