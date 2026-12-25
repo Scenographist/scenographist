@@ -14,7 +14,6 @@ import type { Env, SessionAuth } from "../../env";
 import { ApiError, badRequest, forbidden, notFound } from "../../lib/errors";
 import { secureId, now } from "../../lib/ids";
 import { conditionalAuditStatement, writeAudit } from "./audit";
-import { endAccessStatements } from "../access-end";
 import { redactPrivate } from "../../../shared/admin";
 
 /**
