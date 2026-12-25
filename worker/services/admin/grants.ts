@@ -8,10 +8,12 @@
  * an ordinary user, which closes the hole where an account first registered
  * with a password is later linked to Google while the password still works.
  */
+import { recordRevoked } from "../withdrawals";
 import type { Env, SessionAuth } from "../../env";
 import { ApiError, badRequest, forbidden, notFound } from "../../lib/errors";
 import { secureId, now } from "../../lib/ids";
 import { conditionalAuditStatement, writeAudit } from "./audit";
+import { endAccessStatements } from "../access-end";
 import { redactPrivate } from "../../../shared/admin";
 
 /**
@@ -243,6 +245,27 @@ export async function grantAdmin(env: Env, actor: Actor, targetUserId: string, r
 }
 
 /**
+ * End everything another person is signed in with: sessions and connected apps.
+ * One batch with its audit row, all conditional on the actor still being an
+ * admin. It is not a ban: the account stays, and its owner can sign in again.
+ */
+export async function endUserAccess(env: Env, actor: Actor, targetUserId: string, reason: string) {
+  const entry = { actorUserId: actor.userId, action: "admin.end-access" as const, reason, correlationId: actor.correlationId };
+  const allowed = `SELECT id FROM users WHERE id = ? AND ${ACTOR_AUTHORIZED}`;
+  const binds = [targetUserId, actor.userId, actor.googleSub];
+  // The audit row goes first: ending one's own sessions leaves it in place.
+  const [audited, sessions, , , apps] = await env.DB.batch([
+    conditionalAuditStatement(env.DB, { ...entry, target: targetUserId, outcome: "success" }, `EXISTS (${allowed})`, binds),
+    ...endAccessStatements(env.DB, allowed, binds),
+  ]);
+  if (audited.meta.changes) return { userId: targetUserId, sessionsEnded: sessions.meta.changes, appsEnded: apps.meta.changes };
+  const authorized = await actorAuthorized(env, actor);
+  const known = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(targetUserId).first();
+  await writeAudit(env, { ...entry, target: known ? targetUserId : "(unknown user)", outcome: "refused" });
+  throw authorized ? notFound("No such user") : actorRevoked();
+}
+
+/**
  * A grant that can actually open an admin session: active, and bound to the
  * Google subject its user still holds. A grant whose user has since changed
  * Google identity counts for nothing.
@@ -260,13 +283,13 @@ const USABLE_GRANT = `admin_grants g JOIN users u ON u.id = g.user_id
  */
 export async function revokeAdmin(env: Env, actor: Actor, targetUserId: string, reason: string) {
   const at = now();
-  const [updated] = await env.DB.batch<GrantRow>([
+  const [updated] = await env.DB.batch<GrantRow & { id: string }>([
     env.DB.prepare(
       `UPDATE admin_grants SET revoked_at = ?, revoked_by = ?, revoke_reason = ?
         WHERE user_id = ? AND revoked_at IS NULL
           AND EXISTS (SELECT 1 FROM ${USABLE_GRANT} AND g.user_id <> ?)
           AND ${ACTOR_AUTHORIZED}
-        RETURNING ${GRANT_COLUMNS}`,
+        RETURNING id, ${GRANT_COLUMNS}`,
     ).bind(at, actor.userId, reason, targetUserId, targetUserId, actor.userId, actor.googleSub),
     conditionalAuditStatement(
       env.DB,
@@ -284,7 +307,10 @@ export async function revokeAdmin(env: Env, actor: Actor, targetUserId: string, 
     ),
   ]);
   const row = updated.results[0];
-  if (row) return toGrant(row);
+  if (row) {
+    await recordRevoked(env, row.user_id, { kind: "admin-grant", id: row.id });
+    return toGrant(row);
+  }
 
   // Authority is decided before the target: a revoked actor gets 403 (and a
   // refused audit row) even when there was nothing to revoke.

@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, expect, it, vi } from "vitest";
 import app from "../index";
-import { json, registerUser, requestAs, resetDatabase } from "./helpers";
+import { json, registerUser, requestAs, resetDatabase, TEST_ORIGIN } from "./helpers";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -19,7 +19,7 @@ it("refuses checkout before any Stripe request when payment confirmation is unco
   const payload = json("POST", { priceId: "price_studio_fixture" });
   const headers = new Headers(payload.headers);
   headers.set("Cookie", user.cookie);
-  const response = await app.fetch(new Request("http://localhost/api/stripe/checkout", {
+  const response = await app.fetch(new Request(`${TEST_ORIGIN}/api/stripe/checkout`, {
     ...payload, headers,
   }), { ...env, STRIPE_WEBHOOK_SECRET: undefined });
   expect(response.status).toBe(503);
@@ -55,7 +55,7 @@ it("uses one provider intent for concurrent checkout and retry after the provide
   const rotated = json("POST", { priceId: "price_studio_fixture" });
   const headers = new Headers(rotated.headers);
   headers.set("Cookie", user.cookie);
-  const afterRotation = await app.fetch(new Request("http://localhost/api/stripe/checkout", {
+  const afterRotation = await app.fetch(new Request(`${TEST_ORIGIN}/api/stripe/checkout`, {
     ...rotated, headers,
   }), { ...env, STRIPE_SECRET_KEY: "sk_test_rotated_synthetic" });
   expect(afterRotation.status).toBe(503);
@@ -71,6 +71,53 @@ it("uses one provider intent for concurrent checkout and retry after the provide
   expect(sessions.size).toBe(1);
   await start("price_studio_fixture");
   expect(sessions.size).toBe(1);
+});
+
+it("lists each product once with its prices, to anyone, and sends the key only to Stripe", async () => {
+  const [studio, production] = prices;
+  const yearly = { ...studio, id: "price_studio_yearly", recurring: { ...studio.recurring, interval: "year" } };
+  const asked = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ data: [studio, production, yearly, { ...studio, id: "price_unexpanded", product: "prod_studio_fixture" }] }));
+  vi.stubGlobal("fetch", asked);
+  const get = (path: string) => app.fetch(new Request(`http://localhost${path}`), env);
+  const listed = await get("/api/stripe/products");
+  expect(listed.status).toBe(200);
+  const body = await listed.text();
+  const { data } = JSON.parse(body) as { data: { id: string; metadata: object; prices: { id: string; unit_amount: number }[] }[] };
+  expect(data.map((p) => [p.id, p.prices.map((x) => x.id)])).toEqual([
+    ["prod_studio_fixture", ["price_studio_fixture", "price_studio_yearly"]],
+    ["prod_production_fixture", ["price_production_fixture"]],
+  ]);
+  expect(data[0]).toMatchObject({ metadata: { tier: "studio" }, prices: [{ unit_amount: 1234 }, { unit_amount: 1234 }] });
+  const raw = await get("/api/stripe/prices");
+  expect(raw.status).toBe(200);
+  expect(body + (await raw.text())).not.toContain(env.STRIPE_SECRET_KEY);
+  expect(asked.mock.calls.every(([url]) => new URL(url).host === "api.stripe.com")).toBe(true);
+});
+
+it("starts checkout only for an active monthly price of a paid plan", async () => {
+  await resetDatabase();
+  const user = await registerUser("checkout-price@example.test");
+  const [plan] = prices, monthly = plan.recurring;
+  const priced = (id: string, change: object, product: object = {}) => ({ ...plan, id, ...change, product: { ...plan.product, ...product } });
+  const listed = [
+    priced("price_yearly", { recurring: { ...monthly, interval: "year" } }),
+    priced("price_quarterly", { recurring: { ...monthly, interval_count: 3 } }),
+    priced("price_metered", { recurring: { ...monthly, usage_type: "metered" } }),
+    priced("price_one_time", { recurring: null }),
+    priced("price_archived", { active: false }),
+    priced("price_zero", { unit_amount: 0 }),
+    priced("price_wrong_key", { lookup_key: "production" }),
+    priced("price_free_plan", { lookup_key: "concept" }, { metadata: { tier: "concept" } }),
+    priced("price_no_plan", {}, { metadata: {} }),
+    priced("price_retired_product", {}, { active: false }),
+  ];
+  const sessions = vi.fn(() => Response.json({ id: "cs_test_synthetic", url: "https://checkout.stripe.com/c/pay/synthetic" }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.startsWith("https://api.stripe.com/v1/prices") ? Response.json({ data: [...listed, plan] }) : sessions())));
+  const start = async (priceId: string) => (await requestAs(user, "/api/stripe/checkout", json("POST", { priceId }))).status;
+  for (const { id } of listed) expect([id, await start(id)]).toEqual([id, 400]);
+  expect(sessions).not.toHaveBeenCalled();
+  expect(await start(plan.id)).toBe(200);
+  expect(sessions).toHaveBeenCalledTimes(1);
 });
 
 it("exposes only the signed-in workspace balance and distinguishes an unfunded wallet", async () => {

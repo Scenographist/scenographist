@@ -221,6 +221,10 @@ export function checkString(s, at = {}, opts = {}) {
   return s;
 }
 
+/** Writes each character that checkString() refuses as visible text: U+200F becomes the six characters `\\u200f`. */
+export const escapeForbidden = (s) =>
+  s.replace(new RegExp(FORBIDDEN_CHAR, 'g'), (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
 // ---------------------------------------------------------------- JSON
 
 /**

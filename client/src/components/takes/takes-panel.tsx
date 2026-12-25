@@ -20,8 +20,8 @@ import {
   type TakeDifference,
 } from "@shared/takes";
 import { apiRequest } from "@/lib/queryClient";
+import { serverReason as reasonText } from "@/lib/request-reason";
 import { registerShortcut } from "@/lib/shortcuts";
-import { useDialogReturnFocus } from "@/hooks/use-dialog-return-focus";
 import { formatLength } from "@/lib/units";
 import {
   AlertDialog,
@@ -39,6 +39,7 @@ import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Viewport, type ViewportExtras } from "@/components/studio/viewport";
 import { PublishTake } from "./publish-take";
+import { FrozenCells } from "./frozen-cells";
 import { SightlineReviewPanel } from "./sightline-review";
 import { StillRequest } from "./still-request";
 
@@ -82,6 +83,12 @@ export function takeTree(takes: Take[]) {
 
 function useTake(id: string | null) {
   return useQuery<Take>({ queryKey: [`/api/takes/${id}`], enabled: !!id, staleTime: Infinity });
+}
+
+function NativeTakeTools({ takeId }: { takeId: string }) {
+  const take = useTake(takeId);
+  if (!take.data) return null;
+  return <><NativeStepDownload take={take.data} /><FrozenCells take={take.data} /></>;
 }
 
 function NativeStepDownload({ take }: { take: Take }) {
@@ -362,10 +369,10 @@ export function Compare({
         {mode === "wipe" ? (
           <>
             <div className="absolute inset-0">
-              <Viewport scene={left.data.snapshot} assetUrl={assetUrl} readOnly cameraPose={camera} />
+              <Viewport scene={left.data.snapshot} assetUrl={assetUrl} readOnly cameraPose={camera} noticeSide="left" />
             </div>
             <div className="absolute inset-0" style={{ clipPath: `inset(0 0 0 ${split}%)` }}>
-              <Viewport scene={right.data.snapshot} assetUrl={assetUrl} readOnly cameraPose={camera} />
+              <Viewport scene={right.data.snapshot} assetUrl={assetUrl} readOnly cameraPose={camera} noticeSide="right" />
             </div>
             <div
               role="slider"
@@ -463,17 +470,8 @@ const noun: Record<ActionKind, string> = {
   rename: "Rename",
 };
 
-/** "422: {"error":"…"}" from apiRequest → the server's reason. */
-export function serverReason(e: Error) {
-  const text = e.message.replace(/^\d{3}:\s*/, "");
-  try {
-    const body = JSON.parse(text) as { error?: unknown };
-    if (typeof body.error === "string" && body.error) return body.error;
-  } catch {
-    // Not JSON: keep the plain text.
-  }
-  return text || "request failed";
-}
+/** The server's reason from an apiRequest error, never raw transport text. */
+export const serverReason = (e: Error) => reasonText(e.message);
 
 export function TakesPanel({
   scene,
@@ -486,8 +484,6 @@ export function TakesPanel({
   onOpenChange: (open: boolean) => void;
   initialTakeId?: string | null;
 }) {
-  const returnFocus = useDialogReturnFocus();
-  const restoreFocus = useDialogReturnFocus();
   const client = useQueryClient();
   const key = [`/api/scenes/${scene.id}/takes`];
   const list = useQuery<TakeList>({ queryKey: key, enabled: open });
@@ -692,7 +688,6 @@ export function TakesPanel({
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
-        {...returnFocus}
         side="right"
         className="w-full sm:w-[720px] sm:max-w-[720px] overflow-auto font-mono"
         // Escape in the rename field cancels the rename; it must not also close the panel.
@@ -911,7 +906,7 @@ export function TakesPanel({
                           Publish…
                         </Button>
                       </div>
-                      {open && focused?.id === take.id && <NativeStepDownload key={take.id} take={take} />}
+                      {open && focused?.id === take.id && <NativeTakeTools key={take.id} takeId={take.id} />}
                       {(restoreWhy || approveWhy) && (
                         <p className="text-muted-foreground">
                           {restoreWhy && <span id={`restore-why-${take.id}`}>Restore is off · {restoreWhy}. </span>}
@@ -987,7 +982,7 @@ export function TakesPanel({
         )}
       </SheetContent>
       <AlertDialog open={!!confirming} onOpenChange={(next) => !next && setConfirming(null)}>
-        <AlertDialogContent {...restoreFocus}>
+        <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Restore Take {confirming?.take.number} over the working scene?</AlertDialogTitle>
             <AlertDialogDescription>

@@ -101,7 +101,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: changes
     if: needs.changes.outputs.full == 'true'
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -145,7 +145,7 @@ jobs:
       - run: node --import tsx --test scripts/intelligence/domain/oracles/render-sim/*.test.ts
       # #620 audio interoperability oracles: integer time, offline render and MVR axes; no audio device.
       - run: node --import tsx --test scripts/intelligence/domain/oracles/audio-interop/*.test.ts
-      # #592, #620: build, replay, then write both audio payloads as shared domain-receipt records (#583).
+      # #592, #619, #620: build, replay, then write the audio, render and simulation payloads as shared domain-receipt records (#583).
       - run: |
           sha="$(git rev-parse HEAD)" d=scripts/intelligence/domain
           mkdir -p test-results/domain-payloads
@@ -153,7 +153,9 @@ jobs:
           node --import tsx $d/audio/receipt.ts --verify test-results/domain-payloads/audio.json --sha "$sha"
           node --import tsx $d/oracles/audio-interop/oracle.ts --out test-results/domain-payloads/audio-interop.json
           node --import tsx $d/oracles/audio-interop/oracle.ts --verify test-results/domain-payloads/audio-interop.json --sha "$sha"
-          for p in audio audio-interop; do node scripts/intelligence/domain-envelopes.mjs "test-results/domain-payloads/$p.json" --out test-results/domain-receipts --tested-sha "$sha"; done
+          node --import tsx $d/oracles/render-sim/oracle.ts --out test-results/domain-payloads/render-sim.json
+          node --import tsx $d/oracles/render-sim/oracle.ts --verify test-results/domain-payloads/render-sim.json --sha "$sha"
+          for p in audio audio-interop render-sim; do node scripts/intelligence/domain-envelopes.mjs "test-results/domain-payloads/$p.json" --out test-results/domain-receipts --tested-sha "$sha"; done
       - run: node --import tsx scripts/export-fixtures.ts test-results/export-validation
       - run: node scripts/export-validation/gltf.mjs test-results/export-validation
       # SCENO-INT-10 (#590): one domain receipt per GLB from the report above (not uploaded: the artifact allows *report.json only). Exits non-zero unless every receipt passed.

@@ -4,7 +4,7 @@ import { AdmissionError, effectiveRights } from './admission.mjs';
 import { compareGenerations, discoverGaps, progress, routeResearch, validateCurriculum } from './curriculum.mjs';
 import {
   LIMITS, SCHEMAS, buildGeneration, consolidate, digest, emptyStore, evaluateLongitudinal,
-  install, isRevoked, lineage, revoke, rollback, validateGeneration,
+  install, isRevoked, lineage, revoke, rollback, validateEntry, validateGeneration,
 } from './memory.mjs';
 import { recordDigest, validate } from './schemas.mjs';
 
@@ -36,7 +36,7 @@ export class VerifiedMemory {
   #promotions = new Set();
   #limits;
 
-  constructor({ authority, qualificationOf, evaluationOf, repository, baselineSha, tasks, curriculum, limits = {} }) {
+  constructor({ authority, qualificationOf, evaluationOf, repository, baselineSha, tasks, curriculum, limits = {}, saved }) {
     const root = buildGeneration({ parent: null, round: 0, baseSha: baselineSha, entries: [] });
     const taskIds = new Set(tasks.map((task) => task.id));
     const validTasks = tasks.length <= 10_000 && taskIds.size === tasks.length && tasks.every((task) =>
@@ -58,6 +58,40 @@ export class VerifiedMemory {
     this.#store = install(this.#store, root.generation, {
       schema: SCHEMAS.decision, candidate: root.generation.digest, outcome: 'promote',
     }, []).store;
+    if (saved) this.#restore(structuredClone(saved));
+  }
+
+  /**
+   * Everything a restart must not forget, as plain data: entries with their repair
+   * records, generations, revocations, learner levels and the receipts already used.
+   * memory-store.mjs keeps it on disk.
+   */
+  snapshot() {
+    return structuredClone({
+      repository: this.#repository, tasks: this.#tasks, curriculumDigest: recordDigest(this.#curriculum), admissionEpoch: this.#admissionEpoch,
+      entries: [...this.#entries.values()], store: this.#store, learner: this.#learner,
+      measured: [...this.#measured], promotions: [...this.#promotions],
+    });
+  }
+
+  /** A saved state for the same repository and baseline. Rights are not taken from it: the next call checks every admission again. */
+  #restore(saved) {
+    const { store, entries, tasks } = saved;
+    if (saved.repository !== this.#repository || store.approvedRoot !== this.#store.approvedRoot) throw new TypeError('saved memory has another repository or baseline');
+    // Tasks may be added. Changing or dropping one could make a task a repair was learned from count as fresh.
+    const now = new Map(this.#tasks.map((task) => [task.id, recordDigest(task)]));
+    if (!tasks.every((task) => now.get(task.id) === recordDigest(task))) throw new TypeError('a saved task was changed or removed');
+    // The rules may have moved on since this was written.
+    const usable = entries.every(({ entry, repair }) => validateEntry(entry).length === 0 && validate('repair', repair).length === 0 && entry.evidence.repair === repair.id) &&
+      Object.entries(store.generations).every(([id, generation]) => id === generation.digest && validateGeneration(generation).length === 0);
+    if (!usable) throw new TypeError('saved memory does not pass the current checks');
+    this.#store = store;
+    this.#entries = new Map(entries.map((item) => [item.entry.id, item]));
+    this.#admissionEpoch = saved.admissionEpoch;
+    this.#measured = new Set(saved.measured);
+    this.#promotions = new Set(saved.promotions);
+    // Levels are only meaningful for the curriculum they were measured against.
+    this.#learner = saved.curriculumDigest === recordDigest(this.#curriculum) ? saved.learner : {};
   }
 
   #admission(id) {

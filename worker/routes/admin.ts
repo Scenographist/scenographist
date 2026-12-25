@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { AppEnv } from "../env";
 import { badRequest, notFound } from "../lib/errors";
 import { decodeCursor, listAudit } from "../services/admin/audit";
-import { grantAdmin, listGrants, revokeAdmin } from "../services/admin/grants";
+import { endUserAccess, grantAdmin, listGrants, revokeAdmin } from "../services/admin/grants";
 import { buildOverview, findIncident } from "../services/admin/overview";
 import { findPrivateShape, privateShapeMessage } from "../../shared/admin";
 import { HELD_OUTCOMES, listHeldCredits, settleHeldCredits, type HeldOutcome } from "../services/admin/credits";
@@ -123,6 +123,13 @@ admin.post("/api/admin/credits/settle", async (c) => {
   const parsed = settleSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
   return c.json({ settled: await settleHeldCredits(c.env, actorOf(c), parsed.data) });
+});
+
+/** Offboarding (#580): ends sign-ins and connected apps, not the account. */
+admin.post("/api/admin/users/:userId/end-access", async (c) => {
+  const parsed = revokeSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
+  return c.json({ ended: await endUserAccess(c.env, actorOf(c), c.req.param("userId"), parsed.data.reason) });
 });
 
 export default admin;

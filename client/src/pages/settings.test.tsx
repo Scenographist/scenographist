@@ -276,6 +276,42 @@ it("names the current section in the chooser, collapses on choice and on Esc, an
   expect(screen.getByTestId("settings-modal")).toBeTruthy();
 });
 
+// Nothing in Settings may look as if it works or saves when it does not.
+it("has no control without an effect: real destinations are links, the rest is said in words", async () => {
+  serve(userA, (path) => (path === "/api/projects" ? Response.json([]) : undefined));
+  localStorage.setItem("language", "fr"); // an earlier version stored a choice nothing read
+  open();
+  const modal = await screen.findByTestId("settings-modal");
+  expect(within(modal).getByTestId("settings-language").textContent).toContain("English is the only language");
+  expect(localStorage.getItem("language")).toBeNull();
+  expect(modal.textContent).not.toMatch(/Birth Year/i);
+  expect(within(modal).queryByTestId("button-manage-account")).toBeNull();
+
+  fireEvent.click(screen.getByTestId("tab-appearance"));
+  expect(within(modal).queryAllByRole("switch")).toEqual([]);
+  expect(modal.textContent).not.toMatch(/Density|Starry|Code Blocks|Previews/i);
+  // Reset still does something: it puts the theme back.
+  fireEvent.click(screen.getByTestId("button-theme-light"));
+  expect(document.documentElement.classList.contains("dark")).toBe(false);
+  fireEvent.click(screen.getByTestId("button-reset-customization"));
+  expect(document.documentElement.classList.contains("dark")).toBe(true);
+
+  fireEvent.click(screen.getByTestId("tab-behavior"));
+  expect(within(screen.getByTestId("settings-behavior")).queryAllByRole("switch")).toEqual([]);
+  expect(within(screen.getByTestId("settings-behavior")).queryAllByRole("button")).toEqual([]);
+
+  fireEvent.click(screen.getByTestId("tab-data"));
+  expect(screen.getByTestId("link-manage-files").getAttribute("href")).toBe("/files");
+  expect(screen.getByTestId("link-manage-links").getAttribute("href")).toBe("/dashboard");
+  expect(screen.getByTestId("link-manage-conversations").getAttribute("href")).toBe("/projects");
+  expect(modal.textContent).toContain("Deleting your account is not available in the app yet");
+  expect(modal.textContent).toContain("Exporting your whole account is not available in the app yet");
+  expect(within(modal).queryByRole("button", { name: /Delete|Export|Clear/ })).toBeNull();
+  expect(modal.textContent).not.toMatch(/30 days\.$|cannot be undone|permanently removed/);
+  fireEvent.click(screen.getByTestId("link-manage-files"));
+  await waitFor(() => expect(window.location.pathname).toBe("/files"));
+});
+
 describe("credits held by an unknown outcome (#547)", () => {
   const credits = (count: number) => serve(userA, (path) => path === "/api/billing/credits"
     ? Response.json({ status: "funded", unit: "microcredits", available: 1, reserved: 3000000, spent: 0, held: { count, items: [] } }) : undefined);
