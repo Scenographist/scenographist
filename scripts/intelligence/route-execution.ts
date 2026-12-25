@@ -70,7 +70,8 @@ export function buildRouteExecution(raw: RawRun, expectedFiles: readonly string[
     if (states.size !== f.tests.length) throw new Error(`${f.file} records a test twice`);
     tests += states.size;
     passed += f.tests.filter((t) => t.state === "passed").length;
-    if (!f.tests.length) problems.push(`${f.file}: no test ran`);
+    // Vitest calls a file whose tests were all skipped ok, but nothing in it ran.
+    if (!f.tests.some((t) => t.state === "passed" || t.state === "failed")) problems.push(`${f.file}: no test ran`);
     if (!f.ok) problems.push(`${f.file}: failed`);
     if (!f.events) { problems.push(`${f.file}: no record of its routes`); continue; }
     for (const e of f.events) {
