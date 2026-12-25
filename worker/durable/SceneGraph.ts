@@ -31,6 +31,7 @@ import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { CAD_KIND, cadApplySchema, type CadApplyReceipt } from "../../shared/native-cad/saved";
 import { prepareCadApply } from "../services/cad-design";
 import { deriveStage, handoffSucceeded } from "../services/stage";
+import { noteSceneEdited } from "../services/withdrawals";
 
 interface Identity {
   sceneId: string;
@@ -76,6 +77,7 @@ interface WorkspaceReceipt {
 }
 
 const WORKSPACE_PREVIEWS = "workspace-edit-previews/v1";
+const REGISTERED = "edited-scene-registered";
 const APPROVAL_TTL = 5 * 60_000;
 const PREVIEW_RETENTION = 24 * 60 * 60_000;
 
@@ -126,7 +128,7 @@ export class SceneGraph implements DurableObject {
   private async handle(request: Request): Promise<Response> {
     const url = new URL(request.url);
     // Internal (#548): asked while restoring, when D1 may not have the scene. No route leads here.
-    if (url.pathname === "/issued-revision") return Response.json({ revision: this.issuedRevision() });
+    if (url.pathname === "/issued-revision") return Response.json({ revision: this.issuedRevision(), registered: this.registered() });
     const identity = {
       sceneId: request.headers.get("X-Scene-Id")!,
       userId: request.headers.get("X-User-Id")!,
@@ -375,6 +377,15 @@ export class SceneGraph implements DurableObject {
     if (!sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'issued_revision'").toArray().length) return null;
     return sql.exec<{ revision: number }>("SELECT revision FROM issued_revision").toArray()[0]?.revision ?? null;
   }
+  /** Whether this scene is in the account's list of edited scenes (#548). Remembered here so it is asked once. */
+  private registered(): boolean {
+    return this.state.storage.kv.get(REGISTERED) === true;
+  }
+  /** The list first, the memory second, the number last: an interruption leaves too much evidence, never too little. */
+  private async register(identity: Identity) {
+    if (!this.registered() && await noteSceneEdited(this.env, identity.userId, identity.sceneId))
+      this.state.storage.kv.put(REGISTERED, true);
+  }
   private async commit(
     identity: Identity,
     scene: Scene,
@@ -532,6 +543,7 @@ export class SceneGraph implements DurableObject {
         break;
       }
     }
+    await this.register(identity);
     this.noteIssued(next.revision);
     // D1 is the recovery source. Snapshot, accepted batch and both retention
     // limits share one transaction. Only then acknowledge or broadcast.

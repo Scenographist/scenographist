@@ -90,6 +90,19 @@ export class WithdrawalLog extends DurableObject<Env> {
     if (last?.change !== "withdrawn") return null;
     return this.append(target, "returned", new Date().toISOString(), null);
   }
+  /**
+   * A scene is about to be edited for the first time since recording began. Its
+   * coordinator then keeps the highest revision; this keeps the fact that there
+   * is one, so a coordinator that lost it does not look like an unedited scene.
+   */
+  sceneEdited(id: string): void {
+    this.sql.exec("CREATE TABLE IF NOT EXISTS edited_scenes (id TEXT PRIMARY KEY, at TEXT NOT NULL)");
+    this.sql.exec("INSERT INTO edited_scenes VALUES (?, ?) ON CONFLICT(id) DO NOTHING", id, new Date().toISOString());
+  }
+  editedScenes(): string[] {
+    this.sql.exec("CREATE TABLE IF NOT EXISTS edited_scenes (id TEXT PRIMARY KEY, at TEXT NOT NULL)");
+    return this.sql.exec<{ id: string }>("SELECT id FROM edited_scenes ORDER BY id").toArray().map(r => r.id);
+  }
   history(): WithdrawalHistory {
     const entries = this.sql.exec<Row>("SELECT * FROM entries ORDER BY seq").toArray().map((r): WithdrawalEntry => ({
       sequence: r.seq, kind: r.kind, id: r.id, ...(r.project_id ? { projectId: r.project_id } : {}),

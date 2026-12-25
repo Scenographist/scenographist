@@ -74,6 +74,22 @@ export async function storeFile<T>(env: LogEnv, userId: string, projectId: strin
   return stored;
 }
 
+/**
+ * Before a scene's first edit since recording began. False when recording is
+ * off. If it cannot be noted the edit is refused: letting it through would make
+ * a coordinator that later loses its data look like a scene nobody edited.
+ */
+export async function noteSceneEdited(env: LogEnv, userId: string, sceneId: string): Promise<boolean> {
+  if (!recording(env)) return false;
+  try {
+    await log(env, userId).sceneEdited(sceneId);
+    return true;
+  } catch (e) {
+    console.error("Withdrawal record unavailable", e);
+    throw new ApiError(503, "This change could not be saved right now. Nothing was changed; try again.");
+  }
+}
+
 const SWEEP_LIMIT = 1000;
 
 /**

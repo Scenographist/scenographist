@@ -35,6 +35,10 @@ the file is stored.
   front only, when the account next records something. Do not restore an older backup.
 - **No gap:** every sequence after `prunedThrough` up to `through` must be present.
 
+It also lists the scenes edited while recording was on, by id. That tells a coordinator that
+lost its data from a scene nobody edited:
+[how it is used](project-restore-rehearsal.md#no-number-never-edited-or-lost).
+
 The object named `coverage` holds `since`: recording has been on, with revocations caught
 up, from then to `last`. Hold a restore to any earlier point. `since` starts again if the
 hourly job fails for more than two days, and is cleared when it finds recording off.
