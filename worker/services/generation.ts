@@ -155,6 +155,9 @@ export async function generateImage(
       return { success: false, error: "Image generation returned no data", retryable: true };
     }
 
+    // Whatever fails after this, the model did its work (generation-authorization.ts).
+    c.set("imageMade", true);
+
     // FLUX returns base64; decode once here so what lands in R2 is real bytes
     // rather than a data URL, and nothing base64 reaches the client.
     const binary = Uint8Array.from(atob(response.image), (ch) => ch.charCodeAt(0));

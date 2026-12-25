@@ -58,7 +58,7 @@ generation.post("/api/generate", async (c) => {
 
   if (body.mode === "Image") {
     const { confirm, ...options } = body;
-    const result = await runConfirmedImage(c.env, userId, { route: "generate", ...options }, confirm,
+    const result = await runConfirmedImage(c, userId, { route: "generate", ...options }, confirm,
       () => generateImage(c, options), (r) => r.success);
     if (!result.success) {
       throw new ApiError(result.retryable ? 503 : 502, result.error ?? "Generation failed");
@@ -215,7 +215,7 @@ generation.post("/api/iterate", rateLimit("RL_GENERATION"), async (c) => {
 
   const { confirm, ...request } = body;
   // The version is part of the work: if it cannot be saved, the credits are released.
-  const { result, version } = await runConfirmedImage(c.env, userId, { route: "iterate", ...request }, confirm, async () => {
+  const { result, version } = await runConfirmedImage(c, userId, { route: "iterate", ...request }, confirm, async () => {
     const result = await generateImage(c, { ...options, colorPalette: "" });
     // Record the iteration as a version, as the Express build did.
     const version = result.success

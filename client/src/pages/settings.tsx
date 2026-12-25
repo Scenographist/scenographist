@@ -93,6 +93,8 @@ interface CreditBalance {
   available: number | null;
   reserved: number | null;
   spent: number | null;
+  /** Requests whose outcome is unknown. Their credits stay reserved. */
+  held?: { count: number };
 }
 
 function creditAmount(microcredits: number | null) {
@@ -114,6 +116,9 @@ function WorkspaceCredits() {
       <div><dt>Reserved</dt><dd>{creditAmount(balance.data.reserved)}</dd></div>
       <div><dt>Spent</dt><dd>{creditAmount(balance.data.spent)}</dd></div>
     </dl>}
+    {!!balance.data?.held?.count && <p className="text-sm text-muted-foreground" data-testid="text-held-credits">
+      {balance.data.held.count === 1 ? "1 request" : `${balance.data.held.count} requests`} did not finish. We do not know the outcome, so the credits stay reserved until it is checked. Nothing runs again.
+    </p>}
   </section>;
 }
 

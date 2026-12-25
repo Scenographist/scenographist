@@ -6,7 +6,8 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
-import { priceTable } from "../services/pricing";
+import { priceTable, spendCeiling } from "../services/pricing";
+import { recoverySection } from "../services/recovery/consistency";
 import { settleWorkspaceCredits, workspaceCreditBalance } from "../services/workspace-credits";
 
 const PRICE = 3, MICRO = 1_000_000;
@@ -40,6 +41,7 @@ const reason = async (res: Response) => ((await res.json()) as { details?: { rea
 beforeEach(async () => {
   await resetDatabase();
   aiCalls = 0; unprice = () => {};
+  spendCeiling.approved = { accountCredits: 1000, totalCredits: 1000, days: 30 };
   image = async () => ({ image: btoa("synthetic") });
   env.AI = { run: async (_model: string, input: { messages?: unknown }) => {
     aiCalls++;
@@ -50,7 +52,7 @@ beforeEach(async () => {
   chatId = ((await (await requestAs(user, `/api/projects/${projectId}/chats`, json("POST", { title: "Chat" }))).json()) as { id: string }).id;
   expect(await state()).toEqual(NOTHING);
 });
-afterEach(() => { unprice(); vi.restoreAllMocks(); env.AI = originalAi; });
+afterEach(() => { spendCeiling.approved = null; unprice(); vi.restoreAllMocks(); env.AI = originalAi; });
 
 describe.each(names)("%s", (name) => {
   const send = routes[name];
@@ -215,4 +217,123 @@ it("publishes the price only while images are offered, and rejects an unusable o
   }
   offer();
   expect(await listed(50)).toMatchObject({ state: "available", credits: PRICE });
+});
+
+describe("the spend ceiling (#547)", () => {
+  const listed = async () => ((await (await request("/api/capabilities")).json()) as
+    { capabilities: { id: string; state: string; reason: string }[] }).capabilities.find((c) => c.id === "generation.image");
+  const age = (seconds: number) =>
+    env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - ?").bind(seconds).run();
+  const DAY = 86_400;
+
+  it.each([
+    ["none is approved", null],
+    ["the account part is zero", { accountCredits: 0, totalCredits: 100, days: 30 }],
+    ["the total is not a number", { accountCredits: 100, totalCredits: NaN, days: 30 }],
+    ["the period is negative", { accountCredits: 100, totalCredits: 100, days: -1 }],
+  ])("keeps images off when %s, even priced, confirmed and funded", async (_name, approved) => {
+    offer(); await fund(100);
+    spendCeiling.approved = approved;
+    expect(await listed()).toMatchObject({ state: "disabled", reason: "ceiling_missing" });
+    for (const name of names) {
+      const res = await routes[name]({ confirm: confirm() });
+      expect([res.status, await reason(res)]).toEqual([503, "ceiling_missing"]);
+    }
+    expect(await state()).toEqual(NOTHING);
+  });
+
+  it("lets simultaneous requests from one account reach its ceiling and no further", async () => {
+    offer(); await fund(100);
+    spendCeiling.approved = { accountCredits: PRICE * 2 + 1, totalCredits: 1000, days: 30 };
+    const all = await Promise.all([1, 2, 3, 4].map(() => routes.generate({ confirm: confirm() })));
+    expect(all.map((r) => r.status).sort()).toEqual([200, 200, 429, 429]);
+    expect(await reason(all.find((r) => r.status === 429)!)).toBe("spend_ceiling");
+    expect(await balance()).toEqual({ available: 94 * MICRO, reserved: 0, spent: PRICE * 2 * MICRO });
+    expect((await state()).ai).toBe(4);
+    // One account's ceiling is not another's.
+    const other = await registerUser("other-confirm@example.test");
+    await fund(100, other.id);
+    expect((await routes.generate({ confirm: confirm() }, other)).status).toBe(200);
+  });
+
+  it("stops every account together at the total", async () => {
+    offer(); await fund(100);
+    spendCeiling.approved = { accountCredits: 1000, totalCredits: PRICE * 2, days: 30 };
+    const other = await registerUser("other-confirm@example.test");
+    await fund(100, other.id);
+    const all = await Promise.all([user, other, user, other].map((who) => routes.generate({ confirm: confirm() }, who)));
+    expect(all.map((r) => r.status).sort()).toEqual([200, 200, 429, 429]);
+  });
+
+  it("says the balance is short before it mentions the ceiling", async () => {
+    offer(); await fund(PRICE - 1);
+    spendCeiling.approved = { accountCredits: 1, totalCredits: 1, days: 30 };
+    const res = await routes.generate({ confirm: confirm() });
+    expect([res.status, await reason(res)]).toEqual([402, "insufficient"]);
+  });
+
+  it("frees the ceiling when a request fails or its period ends, but never for an unknown outcome", async () => {
+    offer(); await fund(100);
+    spendCeiling.approved = { accountCredits: PRICE, totalCredits: 1000, days: 30 };
+    const works = image;
+    image = async () => { throw new Error("synthetic outage"); };
+    await routes.generate({ confirm: confirm() });
+    image = works;
+    expect((await routes.generate({ confirm: confirm() })).status).toBe(200);
+    await age(29 * DAY);
+    expect((await routes.generate({ confirm: confirm() })).status).toBe(429);
+    await age(DAY + 1);
+    expect((await routes.generate({ confirm: confirm() })).status).toBe(200);
+    // The Worker stopped midway: nobody knows whether this was charged.
+    await env.DB.prepare("UPDATE workspace_credit_reservations SET settlement_event_id = NULL, settled_microcredits = NULL").run();
+    await age(400 * DAY);
+    expect((await routes.generate({ confirm: confirm() })).status).toBe(429);
+  });
+
+  it.each(["message", "iterate"] as const)("counts an image that %s could not save, and does not charge for it", async (name) => {
+    offer(); await fund(100);
+    spendCeiling.approved = { accountCredits: PRICE * 2, totalCredits: 1000, days: 30 };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    // The person deletes the project while the image is being made.
+    const gone = projectId, goneChat = chatId;
+    image = async () => { await env.DB.prepare("DELETE FROM projects WHERE id = ?").bind(gone).run(); return { image: btoa("synthetic") }; };
+    const seen: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      await env.DB.prepare("INSERT OR IGNORE INTO projects (id, user_id, title, category, chat_type) VALUES (?, ?, 'S', 'stage-design', 'concept')").bind(gone, user.id).run();
+      await env.DB.prepare("INSERT OR IGNORE INTO project_chats (id, project_id, user_id, title) VALUES (?, ?, ?, 'C')").bind(goneChat, gone, user.id).run();
+      seen.push((await routes[name]({ confirm: confirm() })).status);
+    }
+    expect(seen).toEqual([500, 500, 429]);
+    expect(await balance()).toEqual({ available: 100 * MICRO, reserved: 0, spent: 0 });
+  });
+
+  it("still answers a repeat as a repeat once the ceiling is reached", async () => {
+    offer(); await fund(100);
+    spendCeiling.approved = { accountCredits: PRICE, totalCredits: PRICE, days: 30 };
+    const once = { confirm: confirm() };
+    expect((await routes.generate(once)).status).toBe(200);
+    const again = await routes.generate(once);
+    expect([again.status, await reason(again)]).toEqual([409, "already_finished"]);
+  });
+});
+
+it("shows credits left reserved by an unknown outcome to their owner and, as a count, to an admin", async () => {
+  offer(); await fund(100);
+  const credits = async (who = user) => ((await (await requestAs(who, "/api/billing/credits")).json()) as { held?: { count: number; items: unknown[] } }).held;
+  await routes.generate({ confirm: confirm() });
+  await env.DB.prepare("UPDATE workspace_credit_reservations SET settlement_event_id = NULL, settled_microcredits = NULL, created_at = created_at - 600").run();
+  // Ten minutes: it may still be running.
+  expect(await credits()).toEqual({ count: 0, items: [] });
+  expect(await recoverySection(env)).toMatchObject({ status: "ok", data: { heldCredits: { count: 0, oldestAt: null } } });
+  await env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = 1700000000").run();
+  const since = "2023-11-14T22:13:20.000Z";
+  expect(await credits()).toEqual({ count: 1, items: [{ capability: "generation.image", reserved: PRICE * MICRO, since }] });
+  const other = await registerUser("other-confirm@example.test");
+  await fund(100, other.id);
+  expect(await credits(other)).toEqual({ count: 0, items: [] });
+  const report = await recoverySection(env);
+  expect(report).toMatchObject({ status: "degraded", reason: "1 credit reservation(s) were never settled", data: { heldCredits: { count: 1, oldestAt: since } } });
+  expect(JSON.stringify(report)).not.toContain(user.id);
+  // Looking changes nothing.
+  expect(await balance()).toEqual({ available: 97 * MICRO, reserved: PRICE * MICRO, spent: 0 });
 });
