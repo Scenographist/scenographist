@@ -96,12 +96,16 @@ test('after a lost acknowledgement the open page lists exactly what the Worker s
     await r.stop.selectOption('stop-immersive');
     await r.text.fill('Acknowledgement lost');
     // The Worker commits, but the response never reaches the page.
+    let acknowledge!: () => void;
+    const committed = new Promise<void>(resolve => { acknowledge = resolve; });
     await r.page.route(commentsPath(f.token), async route => {
       if (route.request().method() !== 'POST') return route.fallback();
       await route.fetch();
+      acknowledge();
       await route.abort('connectionreset');
     }, { times: 1 });
     await r.submit.click();
+    await committed; // the click resolves before the Worker has stored the comment
     const [thread, ...rest] = await stored(second, f.token);
     expect(rest).toEqual([]);
     expect(thread).toMatchObject({ stopId: 'stop-immersive', takeId: f.take.id, body: 'Acknowledgement lost', stop: { number: 2 } });
