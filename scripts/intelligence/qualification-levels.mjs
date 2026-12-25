@@ -4,9 +4,10 @@
 // docs/intelligence/qualification-levels.json lists every requirement of the owner's thresholds, one row each. A row
 // is met only by an accepted receipt from real work, measured at the exact commit, by one party and reviewed by
 // another. Made-up data never counts. A row whose threshold leaves something open cannot be met until the owner
-// answers it, and a level needs every level before it.
+// answers it, and a level needs every level before it. Such a row carries a proposal, which never counts as an answer.
 //
 //   node scripts/intelligence/qualification-levels.mjs [--commit <sha> --receipts receipts.json --accepted digests.json]
+//   node scripts/intelligence/qualification-levels.mjs --register     the text of docs/intelligence/programme-register.md
 // Exit 0 when every level is met, 1 when not, 2 for unusable input.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -18,6 +19,9 @@ const HEX64 = /^[0-9a-f]{64}$/;
 const SHA = /^[0-9a-f]{40}$/;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const LEVELS = ['L0', 'L1', 'L2', 'L3', 'L4', 'L5'];
+/** none, partly and implemented are the author's own word; tested means that another session exercised it on made-up data. */
+const STATES = ['none', 'partly', 'implemented', 'tested'];
+const PROPOSAL = ['definition', 'threshold', 'rationale', 'test'];
 const MEASURES = { ratio: ['kind', 'metric', 'min', 'minTrials'], count: ['kind', 'metric', 'min'], none: ['kind', 'metric', 'minTrials'], done: ['kind', 'metric'] };
 
 const closed = (value, keys) => Boolean(value) && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
@@ -25,7 +29,7 @@ const texts = (value) => Array.isArray(value) && value.every((text) => typeof te
 const whole = (value, least = 0) => Number.isSafeInteger(value) && value >= least;
 
 export function validateLevels(doc) {
-  if (!closed(doc, ['schema', 'thresholds', 'levels']) || doc.schema !== SCHEMA || !closed(doc.thresholds, ['setBy', 'on', 'recordedIn', 'specificationRead'])) return ['fields or schema'];
+  if (!closed(doc, ['schema', 'thresholds', 'levels']) || doc.schema !== SCHEMA || !closed(doc.thresholds, ['setBy', 'on', 'recordedIn', 'specificationRead', 'sectionTenQuotedByOwner'])) return ['fields or schema'];
   if (!Array.isArray(doc.levels) || doc.levels.map((level) => level?.id).join() !== LEVELS.join()) return ['levels: L0 to L5 in order'];
   const out = [];
   const seen = new Set();
@@ -34,11 +38,13 @@ export function validateLevels(doc) {
     if (level.after?.join() !== LEVELS.slice(Math.max(0, i - 1), i).join()) out.push(`${level.id}: it must follow the level before it`);
     for (const row of level.requirements) {
       const m = row?.measure;
-      if (!closed(row, ['id', 'text', 'measure', 'software', 'blockedBy', 'openQuestions']) || !row.id.startsWith(`${level.id}-`) || seen.has(row.id) || !row.text || ![row.software, row.blockedBy, row.openQuestions].every(texts)) { out.push(`${row?.id}: fields`); continue; }
+      if (!closed(row, ['id', 'text', 'measure', 'software', 'blockedBy', 'openQuestions', 'proposal', 'softwareState', 'external']) || !row.id.startsWith(`${level.id}-`) || seen.has(row.id) || !row.text || ![row.software, row.blockedBy, row.openQuestions].every(texts)) { out.push(`${row?.id}: fields`); continue; }
       seen.add(row.id);
       if (!Object.hasOwn(MEASURES, m?.kind) || !closed(m, MEASURES[m.kind]) || !m.metric ||
         (m.kind === 'ratio' && m.min !== null && !(m.min > 0 && m.min <= 1)) || (m.kind === 'count' && !whole(m.min, 1)) ||
         ('minTrials' in m && m.minTrials !== null && !whole(m.minTrials, 1))) out.push(`${row.id}: measure`);
+      else if (!STATES.includes(row.softwareState) || !(row.external === null || (typeof row.external === 'string' && row.external))) out.push(`${row.id}: state`);
+      else if (row.openQuestions.length ? !closed(row.proposal, PROPOSAL) || !texts(Object.values(row.proposal)) : row.proposal !== null) out.push(`${row.id}: a proposal belongs to an open question, and is complete`);
       // A null trial count is an open question, unless the share is of a whole list (`minTrials: 1`).
       else if ([m.min, m.minTrials].includes(null) && !row.openQuestions.length) out.push(`${row.id}: an open threshold needs its question`);
     }
@@ -93,11 +99,34 @@ export function assess(doc, { commit = null, receipts = [], isAccepted = () => f
   });
 }
 
+/** The programme register, as Markdown. `docs/intelligence/programme-register.md` is this text. */
+export function register(doc) {
+  const levels = assess(doc);
+  const rows = doc.levels.flatMap((level) => level.requirements);
+  const met = new Map(levels.flatMap((level) => level.requirements).map((row) => [row.id, row.met]));
+  const open = rows.filter((row) => row.openQuestions.length);
+  const have = (row) => ({ none: ['No', 'No'], partly: ['Partly', 'No'], implemented: ['Yes', 'No'], tested: ['Yes', 'Yes'] })[row.softwareState];
+  const count = (state) => rows.filter((row) => row.softwareState === state).length;
+  return [
+    '# Programme register, L0 to L5', '',
+    'Written by `node scripts/intelligence/qualification-levels.mjs --register` from [qualification-levels.json](qualification-levels.json). Change that file, not this one.', '',
+    `**No level is met.** Of ${rows.length} requirements, ${rows.filter((row) => met.get(row.id)).length} are met, ${open.length} need an owner decision and ${rows.filter((row) => row.external).length} wait for something outside this repository. No approved real model has been run, so nothing here is evidence of any agent's ability.`, '',
+    `The software for ${count('implemented') + count('tested')} of them exists. A session other than its author has tested ${count('tested')} of those, on made-up data or on this repository. That is not independent qualification.`, '',
+    '| Requirement of section 10 | Implemented | Independently software-tested | Tested with an approved real model | Independently qualified | Owner decision | Waits for |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
+    ...rows.map((row) => `| **${row.id}** ${row.text} | ${have(row).join(' | ')} | No | ${met.get(row.id) ? 'Yes' : 'No'} | ${row.openQuestions.length ? 'Needed' : '–'} | ${row.external ?? '–'} |`), '',
+    '## Decisions for the owner', '',
+    '**These are proposals, not requirements.** Section 10 of the specification states the requirements above. It does not state the definitions and numbers below, and the check treats each row as unmet until the owner approves an answer.', '',
+    ...open.flatMap((row) => [`### ${row.id}: ${row.text}`, '', `**Question:** ${row.openQuestions.join(' ')}`, '', `- **Definition:** ${row.proposal.definition}`, `- **Recommended threshold:** ${row.proposal.threshold}`, `- **Why:** ${row.proposal.rationale}`, `- **How to test it:** ${row.proposal.test}`, '']),
+  ].join('\n');
+}
+
 export function main(argv) {
   const option = (name) => { const at = argv.indexOf(`--${name}`); return at < 0 ? undefined : argv[at + 1]; };
   const json = (path) => JSON.parse(readFileSync(path, 'utf8'));
   try {
     const doc = json(new URL('../../docs/intelligence/qualification-levels.json', import.meta.url));
+    if (argv.includes('--register')) { process.stdout.write(register(doc)); return 0; }
     const accepted = new Set(option('accepted') ? json(option('accepted')) : []);
     const levels = assess(doc, { commit: option('commit'), receipts: option('receipts') ? json(option('receipts')) : [], isAccepted: (digest) => accepted.has(digest) });
     for (const level of levels) {

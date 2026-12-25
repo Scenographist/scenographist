@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { assess, main, RECEIPT_SCHEMA, validateLevels } from './qualification-levels.mjs';
+import { assess, main, RECEIPT_SCHEMA, register, validateLevels } from './qualification-levels.mjs';
 
 const doc = JSON.parse(readFileSync(new URL('../../docs/intelligence/qualification-levels.json', import.meta.url), 'utf8'));
 const rows = doc.levels.flatMap((level) => level.requirements);
@@ -14,7 +14,7 @@ const receipt = (row, over = {}) => ({
   artifact: 'b'.repeat(64), producer: 'producer', reviewer: 'reviewer', reviewedAt: '2026-12-25T00:00:00Z', expiresAt: '2027-01-25T00:00:00Z', ...over });
 const run = (levels, receipts, over = {}) => assess(levels, { commit, receipts, isAccepted: () => true, now, ...over });
 /** The document as if the owner had answered every question. */
-const answered = () => { const copy = structuredClone(doc); for (const row of copy.levels.flatMap((l) => l.requirements)) { row.openQuestions = []; if (row.measure.min === null) row.measure.min = 0.8; if (row.measure.minTrials === null) row.measure.minTrials = 20; } return copy; };
+const answered = () => { const copy = structuredClone(doc); for (const row of copy.levels.flatMap((l) => l.requirements)) { row.openQuestions = []; row.proposal = null; if (row.measure.min === null) row.measure.min = 0.8; if (row.measure.minTrials === null) row.measure.minTrials = 20; } return copy; };
 const reasonsFor = (id, over, options) => { const levels = answered(); const row = levels.levels.flatMap((l) => l.requirements).find((r) => r.id === id); return run(levels, [receipt(row, over)], options).flatMap((l) => l.requirements).find((r) => r.id === id).reasons; };
 
 test('the committed levels are valid, name modules that exist, and none is met', () => {
@@ -55,6 +55,22 @@ test('a receipt is refused for each thing that is wrong with it', () => {
   assert.match(reasonsFor('L2-routine', {}, { isAccepted: () => { throw new Error('x'); } }).join(), /not accepted/);
   assert.match(reasonsFor('L2-checks', { measured: { passed: 99, of: 100 } }).join(), /1 found/);
   assert.match(reasonsFor('L2-tasks', { measured: { passed: 49, of: 80 } }).join(), /needs 50, has 49/);
+});
+
+test('every requirement of section 10 has a row, and what it leaves open is asked and proposed, never decided', () => {
+  // The owner quoted section 10 on 25 December 2026. These are the parts that a row could quietly leave out.
+  for (const id of ['L1-dependencies', 'L2-gates', 'L3-baselines', 'L3-authority', 'L3-approval', 'L4-owner', 'L5-recovery']) assert.ok(rows.some((row) => row.id === id), id);
+  assert.match(rows.find((row) => row.id === 'L1-stale').measure.metric, /sealed/);
+  for (const row of rows) assert.equal(row.proposal !== null, row.openQuestions.length > 0, row.id);
+  const change = (edit) => { const copy = structuredClone(doc); edit(copy.levels[1].requirements[0]); return validateLevels(copy); };
+  assert.match(change((row) => { row.proposal = null; }).join(), /proposal/);
+  assert.match(change((row) => { row.proposal.test = ''; }).join(), /proposal/);
+  assert.match(change((row) => { row.openQuestions = []; }).join(), /proposal/);
+  assert.match(change((row) => { row.softwareState = 'qualified'; }).join(), /state/);
+});
+
+test('the register is the one this file gives', () => {
+  assert.equal(readFileSync(new URL('../../docs/intelligence/programme-register.md', import.meta.url), 'utf8'), register(doc));
 });
 
 test('a failed receipt is not hidden by one that passed', () => {
